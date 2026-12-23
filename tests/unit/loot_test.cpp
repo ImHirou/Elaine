@@ -318,6 +318,21 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     EXPECT_EQ(dies(et::kItem), Drops{});
 }
 
+// entities/pillager.json: an ominous bottle, of nought to four levels more (Mth.nextInt: a draw below five), of a captain that
+// has no raid - the table asks "is_captain" alone, and what it does not say of "has_raid" is no (RaiderPredicate) -, whoever did
+// it. A vindicator may lead as well: its table does not ask.
+TEST(Loot, ACaptainWithoutARaidLeavesItsBottle) {
+    constexpr i8 kHasRaid = 1, kCaptain = 2;
+    Death d;
+    d.dead.raider = kCaptain;
+    EXPECT_EQ(dies(et::kPillager, drawn({3}), d), (Drops{{it::kOminousBottle, 1}}));
+    EXPECT_EQ(dies(et::kVindicator, {}, d), Drops{});
+    for (const i8 other : {i8{-1}, i8{0}, kHasRaid, static_cast<i8>(kHasRaid | kCaptain)}) {
+        d.dead.raider = other;
+        EXPECT_EQ(dies(et::kPillager, {}, d), Drops{}) << static_cast<i32>(other);
+    }
+}
+
 // entities/husk.json and zombie.json: a pool of its own for one that dies on its camel husk, on its zombie horse
 // ("minecraft:vehicle"): nothing or one of what it holds, behind the rotten flesh - and no draw for it of any other.
 TEST(Loot, WhoComesOnAMountHasSomethingWithIt) {

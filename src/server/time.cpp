@@ -114,6 +114,7 @@ void Game::save_time() {
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
     save_maps();
     save_poi();
+    save_raids();
     save_portals();  // (with what the world knows of them: their count, where they led)
     save_fight();    // (how far the calling back of a dragon is: what changes it for good is written as it does)
 }

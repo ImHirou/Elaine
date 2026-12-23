@@ -38,7 +38,7 @@ def test_raiders_a_witch_drinks_what_she_needs(srv: Server):
     def drinks(potion: str, more: str, at: tuple, ticks: int, then) -> None:
         """A witch of this tag, there, until she has drunk what she wants first: the potion of that name. `then()`: what it gave her."""
         witch = _mob(a, "kWitch", f"summon witch {at[0]} {at[1]} {at[2]} {{{more}}}")
-        speed = float(_entity_tag(a, one, SPEED_BASE).rstrip("d"))
+        speed = _attribute(a, [witch], "movement_speed base get")[0]        # (her tag has it from her first tick on)
         heard = len(a.sounds)
         drinking = lambda: witch.data.get(WITCH_DRINKS, (0, False))[1]      # noqa: E731
         _raiders_until(a, drinking, ticks, f"she drinks no {potion}")
@@ -143,8 +143,8 @@ def test_raiders_a_ravager_stands_when_it_has_struck(srv: Server):
 @test()
 def test_raiders_a_shield_stuns_a_ravager(srv: Server):
     """Ravager.blockedByItem: a shield that keeps its blow off stuns it, one time in two - it is told, and forty ticks later it is
-    heard, gathers its breath for ten and roars, which hurts who is within four blocks by six - and else throws its holder: by four
-    blocks a tick over how far off they are, of which a tick of the stone leaves 0.546."""
+    heard, gathers its breath for ten and roars, which hurts who is within four blocks by six; the two are pushed apart a little - and
+    else throws its holder: by four blocks a tick over how far off they are, of which a tick of the stone leaves 0.546."""
     a = monster_start(srv)
     _, y, z = SPAWN
     one = "@e[type=ravager,limit=1]"
@@ -152,10 +152,11 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
     change_mode(a, "gamemode survival")
     run_command(a, "give @s shield[unbreakable={}]")
     hold(a, 0)
-    # (Its speed is what it makes of it, so a pen holds it: two blocks by three within a fence, over which they see each other,
-    # and she at the fence. Its blow reaches 0.778 further than its box.)
+    # (Its speed is what it makes of it, so a pen holds it: a fence, over which they see each other, and she at that - and a wall
+    # behind it, so that its middle is never further east than 11.03. Its blow reaches 0.778 further than its box: to 9.28.)
     run_command(a, "fill 9 -60 6 12 -60 10 oak_fence outline")
     run_command(a, "fill 10 -60 7 11 -60 9 air")
+    run_command(a, "fill 12 -60 6 12 -58 10 stone")
     x = 9.05
     a.send("move_player_pos_rot", struct.pack(">dddffB", x, y, z, -90.0, 0.0, 1))       # (she looks east, where it is)
     settle(a)
@@ -177,6 +178,8 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
         if ("entity_event", ravager.id, 39) in a.entity_log[log:]:
             stunned = True
             assert mc.SOUND["kEntityRavagerStunned"] in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+            # ("defender.push(this)": as two that stand in each other push, a twentieth of a block a tick.)
+            assert -0.05 < a.own_velocity[0] < -0.01, a.own_velocity
             break
         thrown += 1
         # (From where it stood, which she was told a tick or two ago. What she is told is what a tick of the stone has left of it:
@@ -206,7 +209,8 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
 @test()
 def test_raiders_a_roar_hurts_who_is_no_illager(srv: Server):
     """Ravager.roar, of one whose tag says that it is about to: a cow within four blocks of its box is hurt by six and thrown, a
-    vindicator is thrown and not hurt, another ravager neither, nor a cow that is further off. (A player is thrown by her own
+    vindicator is thrown and not hurt - but a witch, a raider that is no illager, is both -, another ravager neither, nor a cow that is
+    further off; an armor stand is thrown where the game rule mob_griefing says so, and else let be. (A player is thrown by her own
     client, which is told that it roared: entity event 69.)"""
     a = monster_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
@@ -216,21 +220,36 @@ def test_raiders_a_roar_hurts_who_is_no_illager(srv: Server):
     near, far = stand("cow", "near", 3, 0), stand("cow", "far", 8, 0)
     # (A ravager makes its own speed of what it is about: that one stands because it has struck.)
     friend, other = stand("vindicator", "friend", 0, 3), stand("ravager", "other", 0, -3.5, ",AttackTick:100")
+    witch = stand("witch", "witch", 3, 3)
+    a_stand = lambda: _mob(a, "kArmorStand", f"summon armor_stand {x + 3} {y} {z - 3}")       # noqa: E731
+    wood = a_stand()
     step_game(a, 3)
     ravager = _mob(a, "kRavager", f'summon ravager {x} {y} {z} {{Tags:["it"],RoarTick:13}}')
     log = len(a.entity_log)
-    stood = {e.id: e.pos for e in (near, far, friend, other)}
+    them = (near, far, friend, other, witch, wood)
+    stood = {e.id: e.pos for e in them}
     step_game(a, 2)
-    health = lambda: [float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in ("near", "far", "friend", "other")]       # noqa: E731
-    assert health() == [40.0] * 4 and _entity_tag(a, "@e[tag=it,limit=1]", "RoarTick") == "11"
+    health = lambda: [float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in ("near", "far", "friend", "other", "witch")]       # noqa: E731
+    assert health() == [40.0] * 5 and _entity_tag(a, "@e[tag=it,limit=1]", "RoarTick") == "11"
     step_game(a, 1)
-    assert health() == [34.0, 40.0, 40.0, 40.0], health()
+    assert health() == [34.0, 40.0, 40.0, 40.0, 34.0], health()
     assert ("entity_event", ravager.id, 69) in a.entity_log[log:]
     # (4 / 3 blocks a tick, and what the air and the ground leave of it: over a block by the third.)
     step_game(a, 3)
-    went = {e.id: math.hypot(e.pos[0] - stood[e.id][0], e.pos[2] - stood[e.id][2]) for e in (near, far, friend, other)}
-    assert went[near.id] > 1.0 and went[friend.id] > 1.0 and went[far.id] < 0.1 and went[other.id] < 0.1, went
+    went = lambda e: math.hypot(e.pos[0] - stood[e.id][0], e.pos[2] - stood[e.id][2])       # noqa: E731
+    assert min(went(near), went(friend)) > 1.0 and min(went(witch), went(wood)) > 0.5 and max(went(far), went(other)) < 0.1, [went(e) for e in them]
     assert near.pos[0] > stood[near.id][0] and friend.pos[2] > stood[friend.id][2]
+
+    # ---- ...and where a mob may not grieve
+    _raiders_gone(a)
+    run_command(a, "gamerule minecraft:mob_griefing false")
+    near, wood = stand("cow", "near", 3, 0), a_stand()
+    step_game(a, 3)
+    ravager, log = _mob(a, "kRavager", f"summon ravager {x} {y} {z} {{RoarTick:12}}"), len(a.entity_log)
+    stood = {e.id: e.pos for e in (near, wood)}
+    step_game(a, 5)
+    assert ("entity_event", ravager.id, 69) in a.entity_log[log:]
+    assert went(near) > 1.0 and went(wood) < 0.1, (went(near), went(wood))
 
 
 @test()
@@ -262,7 +281,7 @@ def test_raiders_a_ravager_goes_through_leaves(srv: Server):
 @test()
 def test_raiders_a_ravager_breaks_crops(srv: Server):
     """CropBlock.entityInside, PitcherCropBlock.entityInside: whatever grows where a ravager's box is breaks and leaves what it leaves -
-    of a ravager alone, and where the game rule mob_griefing says so."""
+    of a ravager alone, of one that is alive, and where the game rule mob_griefing says so."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     x += 6
@@ -282,8 +301,12 @@ def test_raiders_a_ravager_breaks_crops(srv: Server):
     plant("wheat[age=7]")
     assert not steps_in("cow")
     run_command(a, "gamerule minecraft:mob_griefing false")
-    assert not steps_in("ravager")
+    assert not steps_in("ravager", gone=False)
+    # (One that is dying - for twenty ticks it lies there - no block is told of.)
+    run_command(a, "kill @e[type=ravager]")
     run_command(a, "gamerule minecraft:mob_griefing true")
+    assert not step_game(a, 8) and len(of_type(a, "kRavager")) == 1
+    _raiders_gone(a)
     got = steps_in("ravager", gone=False)
     # (Its box is 1.95 wide: in nine cells, and in none of the sixteen about them.)
     assert set(got) == cells and set(got.values()) == {AIR}, got
@@ -296,6 +319,44 @@ def test_raiders_a_ravager_breaks_crops(srv: Server):
     run_command(a, f"setblock {x} {y + 1} {z} pitcher_crop[age=4,half=upper]")
     got = steps_in("ravager")
     assert got == {(x, y, z): AIR, (x, y + 1, z): AIR}, got
+
+
+@test()
+def test_raiders_a_ravager_jumps_at_a_wall(srv: Server):
+    """Ravager.aiStep: one that runs into something that is no leaves, and stands, jumps - but only where the game rule mob_griefing lets
+    it break what is in its way."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f"fill {math.floor(x) + 3} -60 0 {math.floor(x) + 3} -57 15 stone")
+    for griefs in ("false", "true"):
+        run_command(a, f"gamerule minecraft:mob_griefing {griefs}")
+        # (Its side is 1.2 from the wall: it is there in its second tick, the first in which it stands on something.)
+        ravager = _mob(a, "kRavager", f"summon ravager {x + 5.7} {y} {z} {{Motion:[-0.8d,0.0d,0.0d]}}")
+        high = 0.0
+        for _ in range(8):
+            step_game(a, 1)
+            high = max(high, ravager.pos[1] - y)
+        assert (high > 0.4) == (griefs == "true") and (griefs == "true" or high < 0.01), (griefs, high)
+        _raiders_gone(a)
+
+
+@test()
+def test_raiders_an_illager_lets_a_child_be(srv: Server):
+    """AbstractIllager.canAttack, and what a ravager is after of the villagers (Ravager.registerGoals): a villager's child is let be, and
+    a grown one gone for, though it stands behind the child."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    for kind, goal in (("vindicator", "MeleeAttackGoal"), ("ravager", "MeleeAttackGoal"), ("pillager", "RangedCrossbowAttackGoal")):
+        run_command(a, f"summon villager {x + 7} {y} {z} {{NoAI:1b,Age:-24000}}")
+        # (An illager stands. What a ravager makes of its speed is its own.)
+        illager = _mob(a, "k" + kind.capitalize(), f"summon {kind} {x + 3} {y} {z} "
+                                                   f'{{{NO_SPEED},equipment:{{mainhand:{{id:"minecraft:crossbow"}}}}}}')
+        # (One look in five, every other tick: that none of fifty would have found it is once in 70,000.)
+        step_game(a, 100)
+        assert goal not in _running(a, illager), (kind, _running(a, illager))
+        run_command(a, f"summon villager {x + 9} {y} {z} {{NoAI:1b}}")
+        _raiders_until(a, lambda: goal in _running(a, illager), 200, f"a {kind} lets a grown villager be")
+        _raiders_gone(a)
 
 
 @test()
@@ -348,17 +409,17 @@ def test_raiders_a_pillager_shoots_its_crossbow(srv: Server):
 @test()
 def test_raiders_a_pillager_takes_up_a_banner_alone(srv: Server):
     """Pillager.pickUpItem: of what lies about it - it always may take things up, once it was loaded - a banner, as any mob would, into
-    a hand that is empty, and nothing else. What it carries is what its tag says: five stacks, put together as a chest's are. (One of
+    a hand that is empty, and nothing else. What it carries is what its tag says: five stacks, put together as a chest's are, and none larger. (One of
     them has a name of its own: what it holds of that it gives back as the server stops, which a debug build asks.)"""
     a = monster_start(srv)
     x, y, z = SPAWN
     one = "@e[type=pillager,limit=1]"
-    stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("dirt", 1), ("sand", 1), ("clay", 1)))
+    stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("dirt", 99), ("sand", 1), ("clay", 1)))
     stacks = '{id:"minecraft:stone",count:1,components:{"minecraft:custom_name":"Rock"}},' + stacks
     pillager = _mob(a, "kPillager", f"summon pillager {x + 6} {y} {z} {{{NO_SPEED},CanPickUpLoot:0b,Inventory:[{stacks}]}}")
     assert _entity_tag(a, one, "CanPickUpLoot") == "1b" and MAINHAND not in pillager.equipment
     got = [_entity_tag(a, one, f"Inventory[{i}].{key}").strip('"') for i in range(5) for key in ("id", "count")]
-    assert got == ["minecraft:stone", "1", "minecraft:arrow", "64", "minecraft:arrow", "16", "minecraft:dirt", "1", "minecraft:sand", "1"], got
+    assert got == ["minecraft:stone", "1", "minecraft:arrow", "64", "minecraft:arrow", "16", "minecraft:dirt", "64", "minecraft:sand", "1"], got
     run_command(a, f'summon item {x + 6} {y} {z} {{Item:{{id:"minecraft:diamond_sword"}}}}')
     step_game(a, 20)
     assert MAINHAND not in pillager.equipment and len(items_of(a, "kDiamondSword")) == 1, pillager.equipment

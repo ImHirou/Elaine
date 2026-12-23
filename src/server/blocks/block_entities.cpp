@@ -175,17 +175,31 @@ bool Game::copper_chest_may_weather(BlockState state, BlockPos pos) const {
     return be && ((be->data & kOpaqueBlockEntity) || chests_[be->data].open == 0);
 }
 
-// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut. (Or a cat that sits there.)
-bool Game::chest_blocked(BlockPos at) const {
-    return (world::flags_of(world_.block(at.x, at.y + 1, at.z)) & world::state::kRedstoneConductor) != 0;
-}
-
 // ChestBlock.getConnectedBlockPos, of a chest that is half of a pair: where the other half is.
 bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) const {
     const ChestState c = chest_state(state);
     if (c.type == kSingle) return false;
     other = step(pos, connected_direction(c));
     return true;
+}
+
+// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut (isBlockedChestByBlock), or a cat that sits there
+// (isCatSittingOnChest) - in the block above it, told to or not (isInSittingPose). (Of a chest alone: an ender chest asks for the
+// block only.)
+bool Game::chest_blocked(BlockPos pos) const {
+    if (world::flags_of(world_.block(pos.x, pos.y + 1, pos.z)) & world::state::kRedstoneConductor) return true;
+    if (LIKELY(type_count(entity_type::kCat) == 0)) return false;
+    const world::Aabb over{{static_cast<double>(pos.x), static_cast<double>(pos.y + 1), static_cast<double>(pos.z)},
+                           {static_cast<double>(pos.x + 1), static_cast<double>(pos.y + 2), static_cast<double>(pos.z + 1)}};
+    const double reach = static_cast<double>(push_half_width_);
+    bool sat_on = false;
+    push_grid_.for_each(push_cell_of(over.min[0] - reach), push_cell_of(over.min[2] - reach), push_cell_of(over.max[0] + reach),
+                        push_cell_of(over.max[2] + reach), [&](u32 slot) {
+                            const u32 row = ents_.by_slot(slot);
+                            if (row == kNone || ents_.type[row] != entity_type::kCat || !sits(row)) return;
+                            sat_on |= world::intersects(over, box_of(row));
+                        });
+    return sat_on;
 }
 
 // RandomizableContainer.getLootTable() != null: the chest is still to be filled.
@@ -734,7 +748,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
             if (!watching) chest_opened(barrel, pi);  // Container.startOpen comes before the screen opens
-            p.open_counted = !watching;
+            p.open_counted = true;
             // (ShulkerBoxMenu: a ChestMenu of three rows in all but its type and what its slots take - no shulker box.)
             open_menu(pi, Menu::Kind::kChest, shulker ? gen::menu::kShulkerBox : gen::menu::kGeneric9x3, title, 3, 0, false,
                       shulker);
@@ -804,7 +818,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_opened(first, pi);
                 if (second != kNone) chest_opened(second, pi);
             }
-            p.open_counted = !watching;
+            p.open_counted = true;
             open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
                       second == kNone ? 3 : 6);
             p.open_pos = pos;
@@ -1237,7 +1251,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
         merchant_menu_closed(hold, pi);  // (server/mobs/merchants.cpp)
     else if (UNLIKELY(hold != 0))
         hold_closed(hold, pi);
-    if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
+    if (kind == Menu::Kind::kChest && p.counted_down()) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
             if (c != kNone && chests_[c].alive) chest_closed(c, pi);
     }

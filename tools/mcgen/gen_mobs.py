@@ -302,7 +302,7 @@ GOALS = {
     "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                         "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
     # DefendVillageTargetGoal (mob_iron_golem.cpp): a player of whom a villager about it thinks a hundred worse than nothing -
-    # by what that one has made of the blows it took, and what a tag says it has heard (Game::villager_reputation).
+    # by what that one has made of the blows it took, and has heard of others (Villagers::reputation).
     "DefendVillageTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                 "digest": {"target.DefendVillageTargetGoal": "f6c2e00b778d", "target.TargetGoal": "49958e882dbb"}},
     # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
@@ -522,8 +522,6 @@ ENTITY = "net.minecraft.world.entity."
 # predicate that a loot table has of one (server/items/loot.cpp: `components`), and by ConversionType, of its name and its data
 # alone (Game::convert_mob).
 TO_STACK = "elsewhere"
-RAIDS = "left out: raids"
-PATROLS = "left out: patrols"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -809,8 +807,8 @@ PORTED_MOBS = {
         },
     },
     # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
-    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (The game rule mob_griefing, which
-    # its aiStep asks before it lays snow: as it is made, on - there are no rules of griefing here yet.)
+    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (Its aiStep asks
+    # the game rule mob_griefing before it lays snow.)
     "SnowGolem": {
         "class": ENTITY + "animal.golem.SnowGolem",
         "ambient": "entity.snow_golem.ambient", "water_sensitive": True,
@@ -1305,31 +1303,31 @@ PORTED_MOBS = {
             "finalizeSpawn": "ported",
         },
     },
-    # server/mobs/mob_vindicator.cpp: what patrols, what raids, what is an illager, and the one of them that thinks. There
-    # are no patrols and no raids: what a tag says of either is kept, and six in a hundred lead - with the banner on their heads.
+    # server/mobs/raids.cpp, goals_raid.cpp (docs/conventions/raids.md): what patrols, what raids. And server/mobs/mob_vindicator.cpp:
+    # what is an illager, and the first of them that thought.
     "PatrollingMonster": {
         "class": ENTITY + "monster.PatrollingMonster",
         "goals": PATROL_GOALS,
         "declares": {
             "registerGoals": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "canBeLeader": "ported", "finalizeSpawn": "ported", "checkPatrollingMonsterSpawnRules": "elsewhere",
-            "removeWhenFarAway": "ported", "setPatrolTarget": PATROLS, "getPatrolTarget": PATROLS, "hasPatrolTarget": PATROLS,
-            "setPatrolLeader": PATROLS, "isPatrolLeader": "ported", "canJoinPatrol": PATROLS, "findPatrolTarget": PATROLS,
-            "isPatrolling": PATROLS, "setPatrolling": PATROLS,      # (its two goals ask it; removeWhenFarAway reads the field)
+            "removeWhenFarAway": "ported", "setPatrolTarget": "ported", "getPatrolTarget": "ported", "hasPatrolTarget": "ported",
+            "setPatrolLeader": "ported", "isPatrolLeader": "ported", "canJoinPatrol": "ported", "findPatrolTarget": "ported",
+            "isPatrolling": "ported", "setPatrolling": "ported",
         },
     },
     "Raider": {
         "class": ENTITY + "raid.Raider",
         "goals": RAIDER_GOALS,
         "declares": {
-            "registerGoals": "ported", "defineSynchedData": RAIDS, "applyRaidBuffs": RAIDS, "canJoinRaid": RAIDS,
-            "setCanJoinRaid": "ported", "aiStep": RAIDS, "updateNoActionTime": "ported", "die": RAIDS, "canJoinPatrol": PATROLS,
-            "setCurrentRaid": RAIDS, "getCurrentRaid": RAIDS, "hasRaid": RAIDS, "hasActiveRaid": RAIDS,
-            "isCaptain": "left out: the raider predicate of a loot table asks it, a pillager's alone (gen_mining: never)",
-            "setWave": RAIDS, "getWave": RAIDS, "isCelebrating": RAIDS, "setCelebrating": RAIDS,
-            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": RAIDS,
-            "removeWhenFarAway": "ported", "requiresCustomPersistence": RAIDS, "getTicksOutsideRaid": RAIDS,
-            "setTicksOutsideRaid": RAIDS, "hurtServer": RAIDS, "finalizeSpawn": "ported", "getCelebrateSound": RAIDS,
+            "registerGoals": "ported", "defineSynchedData": "ported", "applyRaidBuffs": "ported", "canJoinRaid": "ported",
+            "setCanJoinRaid": "ported", "aiStep": "ported", "updateNoActionTime": "ported", "die": "ported", "canJoinPatrol": "ported",
+            "setCurrentRaid": "ported", "getCurrentRaid": "ported", "hasRaid": "ported", "hasActiveRaid": "ported",
+            "isCaptain": "ported",
+            "setWave": "ported", "getWave": "ported", "isCelebrating": "client", "setCelebrating": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "pickUpItem": "ported",
+            "removeWhenFarAway": "ported", "requiresCustomPersistence": "ported", "getTicksOutsideRaid": "ported",
+            "setTicksOutsideRaid": "ported", "hurtServer": "ported", "finalizeSpawn": "ported", "getCelebrateSound": "ported",
         },
     },
     "AbstractIllager": {
@@ -1361,9 +1359,9 @@ PORTED_MOBS = {
         ],
         "declares": {
             "registerGoals": "ported", "customServerAiStep": "ported", "createAttributes": "engine", "addAdditionalSaveData": "ported",
-            "getArmPose": "client", "readAdditionalSaveData": "ported", "getCelebrateSound": RAIDS, "finalizeSpawn": "ported",
+            "getArmPose": "client", "readAdditionalSaveData": "ported", "getCelebrateSound": "ported", "finalizeSpawn": "ported",
             "populateDefaultEquipmentSlots": "ported", "setCustomName": "ported", "getAmbientSound": "engine",
-            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": RAIDS,
+            "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "applyRaidBuffs": "ported",
         },
     },
     # ---- a camel (server/mobs/mob_camel.cpp), and what it is of a horse. The goals of a horse, its rearing and its taming
@@ -2205,7 +2203,14 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     # The goals it keeps in fields and adds as it lives: each as its constructor makes it.
     if entry.get("late"):
         ctor = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
-        for _, _, cls, args, _, field in entry["late"]:
+        for sel, prio, cls, args, _, field in entry["late"]:
+            if field.endswith("()"):    # (kept in no field: the method that adds it makes it - a rabbit's setVariant)
+                given, alerts, _ = args.partition(" .setAlertOthers(")
+                line = (f"this.{sel}Selector.addGoal({prio}, new {cls}(this{given and ', ' + given})"
+                        f"{'.setAlertOthers(new Class[0])' if alerts else ''});")
+                if line not in methods.get(field[:-2], []):
+                    die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']}.{field} has no line '{line}'")
+                continue
             if f"this.{field} = new {cls}(this{args and ', ' + args});" not in ctor:
                 die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']} does not make its {field} as 'new {cls}(this, {args})'")
     return entry.get("goals", [])
@@ -2899,6 +2904,8 @@ inline constexpr unsigned char kFloor[] = {
         own = chain[:chain.index("Mob")]
         if not own or any(c not in PORTED_MOBS for c in own):
             continue
+        if any("left_out" in gen_brains.BRAINS.get(c, {}) for c in own):
+            continue    # (its class is here and its brain is not yet: it does not think - gen_brains.brains_here)
         facts = dict(MOB_DEFAULTS)
         for cls in reversed(own):           # (the class nearest the type's own says last)
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
@@ -2913,8 +2920,6 @@ inline constexpr unsigned char kFloor[] = {
                      for sel, prio, cls, args, params in goals]
         # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
         late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
-        if any(sel != "goal" for sel, *_ in late):
-            die(f"{t['name']}: a goal of the target selector that comes and goes - Mind::absent is the goal selector's")
         in_part = any(w.startswith("left out") for c in own for w in PORTED_MOBS[c]["declares"].values()) or any(
             "left_out" in GOALS[cls] for _, _, cls, _, _ in goals)
         # A goal that ends in RangedAttackMob.performRangedAttack calls the class's own (Game::perform_ranged_attack,
@@ -2928,6 +2933,7 @@ inline constexpr unsigned char kFloor[] = {
                     f"the class in gen_mobs.RANGED_ATTACKERS")
         first = {"goal": len(rows_out)}
         count = {"goal": 0, "target": 0}
+        late_of = {selector: sum(sel == selector for sel, *_ in late) for selector in count}
         for selector in ("goal", "target"):
             first[selector] = len(rows_out)
             for sel, prio, cls, args, params in goals + late:
@@ -2994,7 +3000,7 @@ inline constexpr unsigned char kFloor[] = {
         chains_out.append(own)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
-            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
+            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {late_of['goal']}, {late_of['target']}, "
             f"kNav{''.join(p.capitalize() for p in nav.split('_'))}, kFall{facts['fall'].capitalize()}, "
             f"{'true' if short in burns else 'false'}, {'true' if facts['water_sensitive'] else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
@@ -3072,6 +3078,7 @@ inline constexpr unsigned char kNavStrider = 3;      // Strider.StriderPathNavig
 inline constexpr unsigned char kNavFlying = 4;       // FlyingPathNavigation
 inline constexpr unsigned char kNavBee = 5;          // ...a bee's: it stops over whatever is no air
 inline constexpr unsigned char kNavGhastling = 6;    // ...HappyGhast.BabyFlyingPathNavigation: a fluid is not in its way
+inline constexpr unsigned char kNavWarden = 7;       // Warden's: the ground's, to which going up or down is no way at all
 // (...and from here on what goes in the water: ai::in_the_water)
 inline constexpr unsigned char kNavFirstOfWater = 16;
 inline constexpr unsigned char kNavAmphibious = 16;  // AmphibiousPathNavigation: it walks and swims
@@ -3248,6 +3255,7 @@ struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
     unsigned char late;                      // the last `late` goals come and go while it lives (Mind::absent)
+    unsigned char late_targets;              // ...and the last of its targets (Mind::absent_targets)
     unsigned char nav;                       // kNav*: its PathNavigation
     unsigned char fall;                      // kFall*: Mob.getMaxFallDistance, or its class's
     bool burns;                              // #burn_in_daylight: Mob.aiStep sets it alight under the sun (burnUndead)

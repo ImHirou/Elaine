@@ -46,7 +46,9 @@ CLASSES = {
 
 # What its C++ was written from beside the classes above: how fast its group makes young ones, its two controls, its variants, and
 # what a bucket keeps of anybody.
+# (Itself too: its numbers - a draw in three, one in twelve hundred, twenty blocks - are written into the C++, and held by nothing else.)
 HELD = {
+    AXOLOTL + "Axolotl": "536c712d1aed",
     AXOLOTL + "Axolotl$AxolotlGroupData": "6f9b9a239989",
     AXOLOTL + "Axolotl$AxolotlMoveControl": "b49442d9ca04",
     AXOLOTL + "Axolotl$AxolotlLookControl": "ac9c13fd146e",

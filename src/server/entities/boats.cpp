@@ -190,30 +190,39 @@ void Game::tick_boat(u32 slot, u32 row) {
     if (phys::same_state(motion_before, body_before, motion_after, movers_[slot].body)) sleep(slot);
 }
 
+// The frost of what does not live and is no item - a boat, a cart -, taken. InsideBlockEffectType.FREEZE, once a step:
+// "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))" - and nothing thaws it but a fire
+// (Entity.igniteForTicks: clearFreeze), which is heard ("wasFreezing && !isFreezing()"): only what lives thaws by itself
+// (LivingEntity.aiStep). True: it is another than it was.
+bool Game::frost_of(u32 row, phys::Body& body) {
+    const u32 freezes = body.freezes;
+    const bool ignited = body.ignited;
+    body.freezes = 0, body.ignited = false;
+    const i32 before = ents_.frozen(row);
+    i32 frozen = before;
+    if (ignited && before > 0) hiss(row, body);
+    for (u32 i = 0; i < freezes; ++i) frozen = std::min(140, java_add(frozen, 1));
+    if (ignited) frozen = 0;
+    ents_.set_frozen(row, frozen);
+    return frozen != before;
+}
+
 // What the blocks and the fluids of a tick took of it - VehicleEntity.hurtServer knows no cooldown, so each of them counts: a
 // tick of burning, a cactus it touches, each fire, each cell of lava -, and what else a tick said of it that its keeper does.
 // False: it is broken.
 bool Game::boat_burnt(u32 slot, const Burnt& burnt) {
     phys::Body& body = movers_[slot].body;
     const u32 cacti = (body.hurts & phys::kHurtCactus) ? body.cacti : 0;
-    const bool stepped = body.stepped, melted = body.melted, ignited = body.ignited;
-    const u32 freezes = body.freezes;
+    const bool stepped = body.stepped;
+    if (UNLIKELY(body.freezes || body.ignited)) frost_of(ents_.by_slot(slot), body);
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
-    const BlockPos melt_at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
-    body.hurts = 0, body.cacti = 0, body.freezes = 0;
-    body.stepped = body.melted = body.ignited = false;
-    if (LIKELY(!burnt.any() && !cacti && !stepped && !melted && !freezes && !ignited)) return true;
+    body.hurts = 0, body.cacti = 0;
+    body.stepped = false;
+    if (LIKELY(!burnt.any() && !cacti && !stepped && !body.melted)) return true;
     // (`body` is not touched again: what follows may make entities, and the Movers move.)
+    const bool melted = body.melted != 0;
     if (stepped) stepped_on(ents_.by_slot(slot), stepped_at, false);
-    if (melted) melt(melt_at, ents_.by_slot(slot));  // it burns in powder snow, or in a cauldron
-    // InsideBlockEffectType.FREEZE, once a step: "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))" -
-    // and nothing thaws it but a fire (Entity.igniteForTicks: clearFreeze): only what lives thaws by itself
-    // (LivingEntity.aiStep).
-    if (const u32 row = ents_.by_slot(slot); UNLIKELY(freezes || ignited) && row != kNone) {
-        i32 frozen = ents_.frozen(row);
-        for (u32 i = 0; i < freezes; ++i) frozen = std::min(140, java_add(frozen, 1));
-        ents_.set_frozen(row, ignited ? 0 : frozen);
-    }
+    if (melted) melt_all(movers_[slot].body, ents_.by_slot(slot));  // it burns in powder snow, or in a cauldron
     const auto strike = [&](u32 type, float amount) {
         const u32 row = ents_.by_slot(slot);
         return row == kNone ? false : hurt(row, entity::damage_of(type), amount);

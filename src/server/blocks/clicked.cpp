@@ -88,6 +88,20 @@ BlockState Game::compost(BlockState state, BlockPos pos, u32 chance, u32 by) {
     return filled;
 }
 
+// ComposterBlock.extractProduce, of a ready one: bone meal out of its top, and it is empty. Returns the state it is in then.
+// (`by`: a player, or a farmer. Rows move.)
+BlockState Game::take_compost(BlockState state, BlockPos pos, u32 by) {
+    const BlockState empty = static_cast<BlockState>(world::block_info_of(state).first_state);
+    const u32 slot = ents_.slot[by];
+    const double x = pos.x + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
+    const double z = pos.z + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
+    spawn_item(ItemStack(gen::item::kBoneMeal, 1), x, pos.y + 1.01, z, 10);
+    set_block(pos, empty);
+    game_event(events::kBlockChange, pos, ents_.by_slot(slot), empty);
+    play_sound(gen::sound::kBlockComposterEmpty, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    return empty;
+}
+
 // RespawnAnchorBlock.charge: one more, of an anchor that holds fewer than four; heard by everybody. (`by`: kNone, a dispenser.)
 void Game::charge_anchor(BlockPos pos, BlockState state, u32 by) {
     const BlockState charged = static_cast<BlockState>(state + 1);
@@ -120,14 +134,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
                 return Used::kSuccess;
             }
             if (!main_hand || level != 8) return Used::kPass;
-            // extractProduce: bone meal out of its top, and it is empty.
-            const double x = pos.x + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
-            const double z = pos.z + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
-            spawn_item(ItemStack(gen::item::kBoneMeal, 1), x, pos.y + 1.01, z, 10);
-            set_block(pos, static_cast<BlockState>(info.first_state));
-            game_event(events::kBlockChange, pos, pi, static_cast<BlockState>(info.first_state));
-            play_sound(gen::sound::kBlockComposterEmpty, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
-                       1.0f);
+            take_compost(state, pos, pi);
             return Used::kSuccess;
         }
         case block_kind::kRespawnAnchor: {

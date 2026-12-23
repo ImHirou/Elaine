@@ -110,6 +110,22 @@ def record(p) -> dict:
             again = click(eid)
             out.append((f"a trade and {name}: the next", {"opened": "open_screen" in again}))
 
+    # ---- one that was hit trades, and stands still for it only when that is ten ticks ago (wasHurtRecently): from which tick on
+    for before in (4, 5):
+        begin()
+        eid, tag = p.summon_even("wandering_trader", x + 0.5, float(y), z + 0.5, STILL + goods)
+        lock.run(before)
+        lock.console(f"damage @e[tag={tag},limit=1] 1")
+        lock.sync()
+        opened, since = "open_screen" in click(eid), None
+        for tick in range(1, 16):
+            lock.run(1)
+            a.absorb()
+            if "TradeWithPlayerGoal" in p.running(eid):
+                since = tick
+                break
+        out.append((f"a trade with one that was hit in its tick {before}", {"opened": opened, "stands still from": since}))
+
     # ---- what else a hand does to it
     for name, item, more in (("the egg of a villager", "kVillagerSpawnEgg", goods), ("its own egg", "kWanderingTraderSpawnEgg", goods), ("nothing to sell", None, ",Offers:{}"),
                              ("a lead", "kLead", goods), ("an age", None, goods + ",Age:-500")):
@@ -182,8 +198,8 @@ def record(p) -> dict:
     # ---- its time, and its llama's
     for stays in (0, 1, 6):
         begin()
-        eid, tag = p.summon_even("wandering_trader", x + 0.5, float(y), z + 0.5, STILL + f",DespawnDelay:{stays},UUID:[I;9,9,9,{stays + 1}]")
-        llama, of_llama = p.summon_even("trader_llama", x + 0.5, float(y), z + 2.5, STILL + f",DespawnDelay:900,leash:{{UUID:[I;9,9,9,{stays + 1}]}},PersistenceRequired:0b")
+        eid, tag = p.summon_even("wandering_trader", x + 0.5, float(y), z + 0.5, STILL + f",DespawnDelay:{stays}")
+        llama, of_llama = p.summon_even("trader_llama", x + 0.5, float(y), z + 2.5, STILL + f",DespawnDelay:900,leash:{{UUID:{p.of_tag(tag, 'UUID')}}},PersistenceRequired:0b")
         lock.sync()
         known, gone = len(a.added), {}
         for tick in range(1, 13):
@@ -197,10 +213,10 @@ def record(p) -> dict:
     # ---- who hurts it is spat at by the llama it leads
     for led in (True, False):
         begin()
-        eid, tag = p.summon_even("wandering_trader", x + 0.5, float(y), z + 0.5, STILL + f",UUID:[I;9,9,8,{1 + led}]")
-        lead = f",leash:{{UUID:[I;9,9,8,{1 + led}]}}" if led else ""
+        eid, tag = p.summon_even("wandering_trader", x + 0.5, float(y), z + 0.5, STILL)
+        lead = f",leash:{{UUID:{p.of_tag(tag, 'UUID')}}}" if led else ""
         llama, of_llama = p.summon_even("trader_llama", x + 0.5, float(y), z + 2.5, STILL + lead)
-        cow, of_cow = p.summon_even("cow", x + 5.5, float(y), z + 1.5, STILL)
+        cow, of_cow = p.summon_even("cow", x + 3.5, float(y), z + 1.5, STILL)      # (within its home: five blocks about the trader)
         lock.run(4)
         a.absorb()
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:mob_attack by @e[tag={of_cow},limit=1]")

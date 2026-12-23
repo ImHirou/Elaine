@@ -1550,6 +1550,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", ((ents_.shared_flags[row] >> entity::shared_flag::kFallFlying) & 1) != 0);
+        if (ents_.sleeping(row)) {  // "getSleepingPos().ifPresent(pos -> output.store("sleeping_pos", BlockPos.CODEC, pos))"
+            const BlockPos bed = unpack_block_pos(ents_.sleeping_pos(row));
+            w.put_int_array("sleeping_pos", {{bed.x, bed.y, bed.z}});
+        }
         nbt::Doc unread;  // (what nothing here reads of one without a mind may have its brain in it: below)
         if (c.unread.empty() || unread.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
             !unread.root().get("Brain"))
@@ -1768,6 +1772,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_int("warning_level", p.warnings.level);
         w.put_int("cooldown_ticks", p.warnings.cooldown);
         w.end_compound();
+        if (p.has_raid_omen_at) {  // "output.storeNullable("raid_omen_position", BlockPos.CODEC, raidOmenPosition)"
+            const i32 at[3] = {p.raid_omen_at.x, p.raid_omen_at.y, p.raid_omen_at.z};
+            w.put_int_array("raid_omen_position", at);
+        }
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));
         if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);
@@ -1781,6 +1789,10 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
         w.put_string("Dimension", dim_.name);
+        static constexpr std::string_view kShoulders[2] = {"ShoulderEntityLeft", "ShoulderEntityRight"};
+        for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
+            if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))
+                w.put_raw(kShoulders[side], nbt::kCompound, {who.data() + 1, who.size() - 1});
         if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
             w.begin_compound("respawn");
             w.put_string("dimension", kDimensions[p.respawn.dimension].name);

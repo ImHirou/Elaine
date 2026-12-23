@@ -9,12 +9,14 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "entity/bucketed.hpp"
 #include "proto/wire.hpp"
 
 namespace proto::gen::spawning {
 struct List;
 }
 namespace world {
+struct Chunk;
 class Dimension;
 struct StructureBox;
 }  // namespace world
@@ -34,6 +36,7 @@ enum class SpawnReason : u8 {
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
     kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
     kEvent,         // ...and of a raid's wave (EVENT: Raid.joinRaid), of which a raider's class asks
+    kTriggered,     // a warden that a shrieker calls up (TRIGGERED), of which its class asks
 };
 
 // SpawnUtil.Strategy: on what Game::try_spawn_mob puts somebody.
@@ -62,6 +65,10 @@ i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 const proto::gen::spawning::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
                                                    bool on_nether_bricks);
 
+// The categories, a bit each, of which something may come in this chunk by itself: by the lists of its biomes and of the
+// structures in it, and of these what is made here at all (a mind, its rules).
+u32 natural_categories(const world::Chunk& c);
+
 // What a mob of a type that costs something in the biome it is in weighs on the others (PotentialCalculator.PointCharge).
 struct SpawnCharge {
     proto::BlockPos at;
@@ -86,7 +93,8 @@ inline double potential_energy_change(std::span<const SpawnCharge> there, proto:
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish, kAxolotl } kind = kNone;
     u8 size = 0;  // AgeableMobGroupData.groupSize
-    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1; 0: AgeableMobGroupData(false) (mob_animals.cpp)
+    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's and a rabbit's group, 1; 0: AgeableMobGroupData(false)
+    // (mob_animals.cpp)
     float baby_chance = 0.05f;
     bool baby = false;  // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
@@ -97,7 +105,9 @@ struct SpawnGroup {
     bool unplaced = false;
     proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
-    i16 coat = -1;  // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type: every one of a herd has the first one's
+    // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type, RabbitGroupData.variant: every one of a herd has the
+    // first one's
+    i16 coat = -1;
     u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
     // SchoolSpawnGroupData.leader, as an entity handle: whom the others of a school swim behind; TropicalFishGroupData.variant
     // (mob_fish.cpp)
@@ -105,6 +115,28 @@ struct SpawnGroup {
     i32 fish = 0;
     bool full = false;  // the mob it was last given says that no other comes to it (Mob.isMaxGroupSizeReached)
 };
+
+// AbstractSchoolingFish.finalizeSpawn: whom one that is made with a group follows, by its handle - nobody (0), the first of it,
+// whom the others will ("new SchoolSpawnGroupData(this)"). `self`: its own.
+inline u64 school_joins(SpawnGroup& group, u64 self) {
+    if (group.kind != SpawnGroup::kNone) return group.leader;
+    group.kind = SpawnGroup::kSchool;
+    group.leader = self;
+    return 0;
+}
+// TropicalFish.finalizeSpawn, behind the school's: which of them it is, and what its group is from then on. A school is of one
+// kind, which the first of a common one draws - and leads from there (TropicalFishGroupData). One that is of no common kind gives
+// the others nothing, and ends its group ("isSchool = false").
+template <class NextFloat, class NextInt>
+i32 tropical_fish_joins(SpawnGroup& group, u64 self, NextFloat&& next_float, NextInt&& next_int) {
+    group.full = false;
+    if (group.kind == SpawnGroup::kTropicalFish) return group.fish;
+    bool common = false;
+    const i32 fish = entity::tropical_fish_drawn(next_float, next_int, common);
+    if (common) group.kind = SpawnGroup::kTropicalFish, group.leader = self, group.fish = fish;
+    group.full = !common;
+    return fish;
+}
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how
 // many players have it so - loaded or not: their number is what the caps are measured by. An open-addressing

@@ -3462,8 +3462,8 @@ ENTITY_DATA_CLASSES = [
     # The dragon of the end: which phase it is in (its client plays the phases' sounds and breath by it).
     ("ender_dragon", "net.minecraft.world.entity.boss.enderdragon.EnderDragon", "mob"),
     ("frog", "net.minecraft.world.entity.animal.frog.Frog", "ageable_mob"),
-    # What stands in a structure and has no mind yet, for what it looks like: a villager's kind and trade, the coat of a
-    # cat and a horse, the variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
+    # What a structure comes with, for what it looks like: a villager's kind and trade, the coat of a cat and a horse, the
+    # variant of a zombie nautilus. (Monster, between Mob and Zombie, defines nothing: ENTITY_DATA_NONE.)
     ("abstract_villager", "net.minecraft.world.entity.npc.villager.AbstractVillager", "ageable_mob"),
     ("villager", "net.minecraft.world.entity.npc.villager.Villager", "abstract_villager"),
     ("zombie_villager", "net.minecraft.world.entity.monster.zombie.ZombieVillager", "zombie"),
@@ -3589,7 +3589,7 @@ PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrys
             "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
 # Entity.canBeCollidedWith - who is a wall to whatever else moves (EntityGetter.getEntityCollisions) -, likewise. (A shulker is
 # one while it lives: the game asks. A happy ghast is one while it keeps still for somebody who stands on it, and to another
-# one while it is ridden: neither is anything it does here.)
+# one while it is ridden: Game::be_wall, which its class calls as that begins and ends - no type's.)
 SOLID = {"Entity": False, "Shulker": True, "AbstractBoat": True, "HappyGhast": False}
 # Entity.blocksBuilding - whom no block is placed into (EntityGetter.isUnobstructed) - is a field: the classes that name it, and
 # whether each sets it for every one that is made. (A FallingBlockEntity's is set by the constructor of one that fell of itself

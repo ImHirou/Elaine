@@ -4,8 +4,8 @@
 //   ServerLevel (tickThunder, findLightningTargetAround, findLightningRod)  ->  thunder_in(), lightning_target(), nearest_rod()
 //   LightningBolt (tick, spawnFire, powerLightningRod, clearCopperOnLightningStrike, randomWalkCleaningCopper,
 //     randomStepCleaningCopper), LightningRodBlock.onLightningStrike, WeatheringCopper (getFirst, getPrevious)
-//   Entity.thunderHit and those that are a class's own: Creeper's, Pig's, Villager's, MushroomCow's, Turtle's, ArmorStand's,
-//     BlockAttachedEntity's, Cushion's
+//   Entity.thunderHit and those that are a class's own: Creeper's, Pig's, MushroomCow's, Turtle's, ArmorStand's,
+//     BlockAttachedEntity's, Cushion's (others are their classes' hooks, `struck`: a villager's, server/mobs/mob_villager.cpp)
 //
 // A bolt is a row of the entity table that shows nothing but where it is, and a Bolt (bolts_). It moves nowhere, and has its turn
 // among the entities that tick for the second or so it is there: what is lit, cleaned and powered is so in its first tick, whom
@@ -278,9 +278,6 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
         case entity_type::kPig:
             if (difficulty_ != Difficulty::kPeaceful && pig_struck(row)) return;
             break;
-        case entity_type::kVillager:
-            if (difficulty_ != Difficulty::kPeaceful && villager_struck(row)) return;
-            break;
         default: break;
     }
     thunder_hit(row);
@@ -328,18 +325,6 @@ bool Game::pig_struck(u32 row) {
     populate_equipment(slot, mobs::kClassZombifiedPiglin, special);
     if (const u32 made = ents_.by_slot(slot); made != kNone)
         ents_.make_cold(made).bits |= static_cast<u16>(entity::cold::kPersistent | (picks_up ? entity::cold::kPickUpLoot : 0));
-    return true;
-}
-
-// Villager.thunderHit: "convertTo(EntityTypes.WITCH, ConversionParams.single(this, false, false), w -> {
-// w.finalizeSpawn(level, level.getCurrentDifficultyAt(w.blockPosition()), CONVERSION, null); w.setPersistenceRequired();
-// releaseAllPois(); })". (No villager holds a place of work or a bed here.)
-bool Game::villager_struck(u32 row) {
-    const u32 slot = convert_mob(row, entity_type::kWitch, false, false);
-    if (slot == kNone) return false;
-    finalize_spawn(slot, nullptr, SpawnReason::kConversion);
-    if (const u32 made = ents_.by_slot(slot); made != kNone)
-        ents_.make_cold(made).bits |= static_cast<u16>(entity::cold::kPersistent);
     return true;
 }
 

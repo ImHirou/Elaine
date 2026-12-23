@@ -17,31 +17,36 @@ def _tadpole_pool(a: Client, x1: int, z1: int, x2: int, z2: int) -> None:
 def test_tadpole_grows_into_a_frog(srv: Server):
     """A tadpole is a tick older with every tick (Tadpole.aiStep) and a frog when it is 24000 of them old (setAge, ageUp): of its biome's
     kind, where it was, with its name, one that stays (setPersistenceRequired) and that leaps no sooner than any frog that is made; it
-    is heard. One with NoAI grows as well; one that is kept young does not."""
+    is heard. One with NoAI grows as well, and one that a tag says is older than any at once; one that is kept young does not."""
     a = brain_start(srv)
     _tadpole_pool(a, 11, 6, 16, 11)
     one = _tadpole(a, 12.5, -59.5, 8.5, 'Age:23990,Tags:["one"],CustomName:"Tad"')
     _tadpole(a, 14.5, -59.5, 10.5, 'NoAI:1b,Age:23999,Tags:["still"]')
     _tadpole(a, 14.5, -59.5, 6.5, 'NoAI:1b,Age:23990,AgeLocked:1b,Tags:["locked"]')
     young = _tadpole(a, 24.5, -60, 8.5, 'NoAI:1b,Tags:["young"]')
+    _tadpole(a, 20.5, -60, 8.5, 'NoAI:1b,Age:2147483647,Tags:["oldest"]')
     del a.sounds[:]
     step_game(a, 1)
-    (still,) = of_type(a, "kFrog").values()
-    assert still.pos == (14.5, -59.5, 10.5) and _entity_tag(a, "@e[tag=still,limit=1]", "NoAI") == "1b", still.pos
+    assert not _no_tag(a, "@e[type=frog,tag=oldest,limit=1]", "UUID")
+    frogs = lambda: [e for e in of_type(a, "kFrog").values() if e.pos[0] < 20]       # noqa: E731   (in the tank: the oldest is at 20.5)
+    (still,) = frogs()
+    # (Its middle is where a tadpole's was - fudgePositionAfterSizeChange -, and it is 0.5 high, not 0.3.)
+    assert still.pos[0::2] == (14.5, 10.5) and abs(still.pos[1] + 59.6) < 1e-6, still.pos
+    assert _entity_tag(a, "@e[tag=still,limit=1]", "NoAI") == "1b"
     assert _entity_tag(a, "@e[tag=young,limit=1]", "Age") == "1"
     step_game(a, 8)
-    assert one.id in a.entities and _entity_tag(a, "@e[tag=one,limit=1]", "Age") == "23999" and len(of_type(a, "kFrog")) == 1
+    assert one.id in a.entities and _entity_tag(a, "@e[tag=one,limit=1]", "Age") == "23999" and len(frogs()) == 1
     was = one.pos
     step_game(a, 1)
-    assert one.id not in a.entities and len(of_type(a, "kFrog")) == 2, a.entities
-    (frog,) = [e for i, e in of_type(a, "kFrog").items() if i != still.id]
+    assert one.id not in a.entities and len(frogs()) == 2, a.entities
+    (frog,) = [e for e in frogs() if e is not still]
     assert max(abs(p - q) for p, q in zip(frog.spawned[0], was)) < 0.6, (frog.spawned, was)
     who = "@e[tag=one,limit=1]"
     assert _entity_tag(a, who, "variant") == '"minecraft:temperate"' and _entity_tag(a, who, "PersistenceRequired") == "1b"
     assert _entity_tag(a, who, "CustomName") == '"Tad"', _entity_tag(a, who, "CustomName")
     cooldown = re.search(r'long_jump_cooling_down"?: \{value: (\d+)\}', _entity_tag(a, who, "Brain"))
     assert cooldown and 100 <= int(cooldown.group(1)) <= 140, _entity_tag(a, who, "Brain")
-    assert len([s for s in a.sounds if s[0] == mc.SOUND["kEntityTadpoleGrowUp"]]) == 2, a.sounds
+    assert len([s for s in a.sounds if s[0] == mc.SOUND["kEntityTadpoleGrowUp"]]) == 3, a.sounds
     step_game(a, 20)
     assert _entity_tag(a, "@e[tag=locked,limit=1]", "Age") == "23990" and young.id in a.entities
     assert not of_type(a, "kExperienceOrb") and not of_type(a, "kItem")
@@ -101,9 +106,9 @@ def test_tadpole_has_a_brain_and_the_goals_of_a_fish(srv: Server):
     settle(a)
     assert _until(a, lambda: _does(a, tad, "FollowTemptation"), 60) is not None, (tad.pos, _brain(a, tad))
     assert _memories(a, tad)["tempting_player"] == "Alice", _memories(a, tad)
-    # (To two and a half blocks of her, and the bank is one and a half from her. A fish's own strolls are in the way of that, one in
-    # eighty ticks or so.)
-    assert _until(a, lambda: tad.pos[0] < 12.8, 400) is not None, (tad.pos, _brain(a, tad))
+    # (To two and a half blocks of her, and the bank is one and a half from her: 0.1 of a block a tick at the most, and a fish's own
+    # strolls are in the way of that, one in forty ticks: half are there in some sixty ticks, one in a thousand not in six hundred.)
+    assert _until(a, lambda: tad.pos[0] < 12.8, 1000) is not None, (tad.pos, _brain(a, tad))
     # A survivor: every fish minds her.
     give(a, 36, 0)
     change_mode(a, "gamemode survival")
@@ -116,7 +121,7 @@ def test_tadpole_has_a_brain_and_the_goals_of_a_fish(srv: Server):
     _tadpole(a, x, y, z, 'NoAI:1b,Tags:["far"]')
     run_command(a, f"tp @s {x + 135} {y} {z}")
     step_game(a, 5)
-    assert run_command(a, "tag @e[tag=far] list")["said"][0] != failure(tr("argument.entity.notfound.entity"))
+    assert not _no_tag(a, "@e[tag=far,limit=1]", "UUID")
     run_command(a, f"tp @s {x} {y} {z}")
     settle(a)
 

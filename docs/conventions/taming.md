@@ -9,7 +9,7 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
 
 | Where | What |
 |---|---|
-| `entity::Cold::tame`, `owner`, `told_to_sit` | `DATA_FLAGS_ID` as it is (`tame::kSits`, `kTame`), `DATA_OWNERUUID_ID` (an `entity::Ref`), `orderedToSit`, which nobody is told. The entity's and not the mind's: a cat that does not think has them, shown and kept. Written by `Store::set_tame_flag` and `set_owner`, and by the game's functions below |
+| `entity::Cold::tame`, `owner`, `told_to_sit` | `DATA_FLAGS_ID` as it is (`tame::kSits`, `kTame`), `DATA_OWNERUUID_ID` (an `entity::Ref`), `orderedToSit`, which nobody is told. The entity's and not the mind's: one that does not think has them, shown and kept. Written by `Store::set_tame_flag` and `set_owner`, and by the game's functions below |
 | `src/server/mobs/tame.cpp` | everything the game does about them, a function a method of `TamableAnimal` |
 | `src/server/mobs/class_hooks.hpp`, "what may be tame" | what a class below `TamableAnimal` says of itself: `tamed`, `wants_to_attack`, `flies_to_owner`, and `may_mate`, `use_item`, `eats` |
 | `src/server/mobs/goals_tame.cpp` | the six goals: `SitWhenOrderedToGoal`, `FollowOwnerGoal`, `OwnerHurtByTargetGoal`, `OwnerHurtTargetGoal`, `NonTameRandomTargetGoal`, `TamableAnimal$TamableAnimalPanicGoal` |
@@ -21,8 +21,9 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   that one is here and lives), `owner_ref(row)` (`getOwnerReference`: the UUID, for ever), `owned_by(row, who)` (`isOwnedBy`: no
   lookup). `isTame()` in the jar is the first, `getOwner() != null` the second: a dog whose player is not on the server is tame and
   has no owner.
-- **`told_to_sit` is what it was told, `sits` what is seen**: a hand calls `tell_to_sit`, and `SitWhenOrderedToGoal` alone calls
-  `set_sits`.
+- **`told_to_sit` is what it was told, `sits` what is seen**: a hand calls `tell_to_sit`, and goals call `set_sits`: `SitWhenOrderedToGoal`,
+  and a cat's own, which sits down on a chest that nobody told it to (`CatSitOnBlockGoal`). Who asks whether one sits there, as a chest
+  does (`Game::chest_blocked`), asks `sits`.
 - **One becomes somebody's by `tame_by(row, pi)`** (`tame(player)`), a young one by `Offspring::owner` (`tame_offspring`, which
   `offspring_of` runs for every tamable class; an egg used on a tame one goes the same way), one that is read by its tag.
   All of them end in `set_tame`, which runs the class's `tamed` hook: a class changes what goes with it - a wolf's health, a cat's goal
@@ -47,8 +48,8 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   player's too; what hurt one that may be tame is kept in `fights_` (`record_fight`), of no other mob. An owner in another
   dimension is told by a note (`Note::kSays`: a system message for a player who is elsewhere).
 - **Its eating** is heard by `tame_eats`: the `eats` hook, or the eating sound of its variant at a pitch of one (a cat's). A wolf has none.
-- **What only a tame one may wear** is asked where slots are: `can_use_slot` (a nautilus's saddle and armor), and
-  `dispense_equipment` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is
+- **What only a tame one may wear** is asked where slots are: the hook `can_use_slot` (a nautilus's saddle and armor),
+  and `dispenser_slot` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is
   dressed by one only if it may pick things up.
 - **While it follows, water costs it nothing** (`FollowOwnerGoal` sets the malus): `TamableOwn::water_free`, which `self_of` asks by
   `malus_of`. A class that writes the malus of water at another time does it there too.
@@ -76,3 +77,25 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
 4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
    among the keys kept unread (`kUnread`, entity_tags.cpp).
 5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.
+
+## On a shoulder
+
+`src/server/mobs/shoulders.cpp`, a function a method of `ServerPlayer`; whoever wants to sit there is a class below
+`ShoulderRidingEntity` - of which there is the parrot.
+
+- **Who sits on a player is no entity**: it is its tag (`Player::shoulders[2]`, the left one first; `saveWithoutId` and its `id`), in no
+  level, with no tick and no id. It is an entity again, of the UUID it had, when it comes off - and anew: what no tag keeps (how long ago
+  it was hurt, where it was going, the hundred ticks before it may sit down again) begins at nought.
+- **`put_on_shoulder(pi, side, tag)` is the one writer** (`setShoulderEntityLeft`, `Right`): with the tag goes what everybody who sees the
+  player is shown, the coat of the parrot it names (`entity::Cold::shoulder_parrot`: DATA_SHOULDER_PARROT_LEFT and `_RIGHT`, a variant and
+  one, 0 for nobody), and whether it is heard (`Shoulder::voice`).
+- **`sit_on_shoulder(pi, row)`** says no to who rides, flies, or stands in water or powder snow, and to a third. The mob is the caller's to
+  take away, behind its own tick (`ParrotOwn::landed`, the class's `after` hook): nothing in the middle of a tick loses its row.
+- **`empty_shoulders(pi)`** (`removeEntitiesOnShoulder`) takes both off, the left one first, seven tenths of a block over the player's feet,
+  and does nothing until twenty-one ticks after the last sat down. Who calls it: a hit, ahead of what the difficulty makes of it - one that
+  hurts nobody in peace has them off -, a death, riptide, becoming a spectator, and the end of the player's tick (`tick_shoulders`: fallen
+  more than half a block, in water or powder snow, flying, asleep). A new way for a player to be thrown about is asked in the jar whether it
+  calls it too. A tick of a player with nobody on it is one test (`Player::shouldered`).
+- **They go where the player goes**: through a portal and into its file with it (`what-is-kept-on-disk.md`, a player's file 17), and it is
+  only in that file that they are, not in a chunk's. Whoever dies within those twenty ticks still has them when it comes back (`restoreFrom` takes both over).
+- Compared by `mob_probe.py -k parrot`; the scenarios are `tests/integration/scenarios/parrot.py`.

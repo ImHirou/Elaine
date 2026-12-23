@@ -12,7 +12,7 @@
 // through wax, an axe and the weather (Game::set_block: shouldChangedStateKeepBlockEntity), which are the
 // honeycomb's, the axe's transformer's and the random tick's, as for any copper.
 //
-// What is NOT here: what a small happy ghast does: it stays where it comes out (its kind moves by itself: gen_physics).
+// (What a small happy ghast does from there on: server/mobs/mob_happy_ghast.cpp.)
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -90,6 +90,9 @@ Game::Used Game::use_statue(u32 pi, BlockPos pos, BlockState state, const ItemSt
             if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
                 golem = summon(entity_type::kCopperGolem, x, y, z, doc.root(), why, yaw);
             if (golem == kNone) golem = summon(entity_type::kCopperGolem, x, y, z, yaw);
+            // (No tag is read of it there, and what its constructor says stands: setPersistenceRequired.)
+            if (const u32 row = golem == kNone ? kNone : ents_.by_slot(golem); row != kNone)
+                ents_.make_cold(row).bits |= entity::cold::kPersistent;
             play_sound(gen::sound::kEntityCopperGolemSpawn, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f);
         }
         hurt_and_break(pi, hand, 1);

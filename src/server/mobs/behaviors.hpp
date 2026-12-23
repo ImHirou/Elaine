@@ -8,8 +8,9 @@
 // The functions are vanilla's methods. Of a class of Behavior: can_start (checkExtraStartConditions - none: yes),
 // start, can_still_use (canStillUse - none: no, which is Behavior's own), tick, stop. Of a one-shot
 // (BehaviorBuilder.create): can_start is its trigger, and that is all of it. `state`: the object's fields, a POD
-// that is zeroed when the brain is made. A behaviour does through the game what anything does through the game,
-// and after what may make or remove an entity asks for its row again (mob-ai.md, "What a goal may do").
+// that is zeroed when the brain is made; what it keeps on the heap `end` gives back, which is called of every row of a brain that
+// is gone or made anew, begun or not. A behaviour does through the game what anything does through the game, and after what may
+// make or remove an entity asks for its row again (mob-ai.md, "What a goal may do").
 #pragma once
 
 #include "server/mobs/goals.hpp"
@@ -28,6 +29,7 @@ struct BehaviorOps {
     void (*tick)(Game::MobTick& t, const Row& row, void* state) = nullptr;
     void (*stop)(Game::MobTick& t, const Row& row, void* state) = nullptr;
     u16 state_size = 0;
+    void (*end)(void* state) = nullptr;
 };
 // By kind (gen::mobs::kBehavior*).
 extern const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds];

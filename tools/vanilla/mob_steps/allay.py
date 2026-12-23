@@ -10,7 +10,7 @@ PARTS = {"allay"}
 
 STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:flying_speed",base:0d}]'
 ALLAY = mc._constants("entities.hpp", "allay")
-MEMORIES = ("liked_player", "liked_noteblock_position", "liked_noteblock_cooldown_ticks", "item_pickup_cooldown_ticks")
+MEMORIES = ("liked_player", "liked_noteblock", "liked_noteblock_cooldown_ticks", "item_pickup_cooldown_ticks")
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 
 
@@ -157,14 +157,14 @@ def record(p) -> dict:
     for name, beside in (("a note block", (11, 0, 6)), ("another, which it does not hear", (5, 0, 9))):
         lock.console(f"setblock {at(beside)} redstone_block")
         lock.sync()
-        before = memories(eid).get("liked_noteblock_position")
-        tick = wait(lambda: memories(eid).get("liked_noteblock_position") != before, 12)
+        before = memories(eid).get("liked_noteblock")
+        tick = wait(lambda: memories(eid).get("liked_noteblock") != before, 12)
         told = memories(eid)
-        out.append((name, {"in": tick, "what it was": told.get("liked_noteblock_position") == before, "for": told.get("liked_noteblock_cooldown_ticks")}))
+        out.append((name, {"in": tick, "what it was": told.get("liked_noteblock") == before, "for": told.get("liked_noteblock_cooldown_ticks")}))
     lock.console(f"setblock {at((10, 0, 6))} stone")
     lock.sync()
     step(3)
-    out.append(("no note block any more", {"position": memories(eid).get("liked_noteblock_position"), "likes": memories(eid).get("liked_player")}))
+    out.append(("no note block any more", {"position": memories(eid).get("liked_noteblock"), "likes": memories(eid).get("liked_player")}))
 
     # ---- it finds, and brings: what of it is not drawn
     begin((2, 0, 4))

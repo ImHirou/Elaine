@@ -97,7 +97,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     spawn_item(taken, ents_.x[row] + at[0], ents_.y[row] + at[1], ents_.z[row] + at[2], 10);
     if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
     if (const entity::Cold* c = ents_.cold(row); !(c && (c->bits & entity::cold::kSilent)))
-        play_sound(sound, gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+        play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     return Used::kSuccess;
 }
 

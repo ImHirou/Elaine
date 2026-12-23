@@ -2004,6 +2004,34 @@ TEST(Packets, DebugSubscriptionLayouts) {
     EXPECT_EQ(rb.varint(), 0u);  // pois
     EXPECT_EQ(rb.varint(), 0u);  // potentialPois
     EXPECT_TRUE(rb.done());
+
+    // ...and of a villager, which has all of it.
+    const std::string gossips[] = {"SlimFox: MINOR_NEGATIVE: 25"};
+    const BlockPos places[] = {{1, 64, 2}, {-3, 70, 4}}, maybe[] = {{5, 6, 7}};
+    cb::DebugBrain villager = brain;
+    villager.profession = "minecraft:farmer", villager.xp = 12, villager.wants_golem = true;
+    villager.gossips = gossips, villager.places = places, villager.potential_places = maybe;
+    std::vector<u8> large(villager.bound());
+    const usize villager_len = static_cast<usize>(villager.encode(large.data()) - large.data());
+    ASSERT_LE(villager_len, large.size());
+    Reader rv(large.data(), villager_len);
+    EXPECT_EQ(rv.str(255), "SlimFox");
+    EXPECT_EQ(rv.str(255), "minecraft:farmer");  // profession
+    EXPECT_EQ(rv.be32(), 12u);                   // xp
+    rv.f32(), rv.f32();
+    EXPECT_EQ(rv.str(255), "");
+    EXPECT_EQ(rv.u8v(), 1);  // wantsGolem
+    rv.be32();
+    for (u32 lists = 0; lists < 3; ++lists)
+        for (u32 left = rv.varint(); left > 0; --left) rv.str(255);
+    EXPECT_EQ(rv.varint(), 1u);  // gossips
+    EXPECT_EQ(rv.str(255), "SlimFox: MINOR_NEGATIVE: 25");
+    EXPECT_EQ(rv.varint(), 2u);  // pois
+    EXPECT_EQ(rv.be64(), pack_block_pos(1, 64, 2));
+    EXPECT_EQ(rv.be64(), pack_block_pos(-3, 70, 4));
+    EXPECT_EQ(rv.varint(), 1u);  // potentialPois
+    EXPECT_EQ(rv.be64(), pack_block_pos(5, 6, 7));
+    EXPECT_TRUE(rv.done());
 }
 
 namespace {

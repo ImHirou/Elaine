@@ -49,21 +49,6 @@ struct ClassCode<Fish> {
     using Row = mobs::GoalRow;
     static constexpr u32 kNone = entity::kNone;
 
-    // Whoever is in a grid and touches `area`, by its row (Level.getEntitiesOfClass): in the order of the grids' cells, where
-    // vanilla has that of its entity sections. `fn` makes and removes nobody.
-    template <class Fn>
-    static void each_near(const Game& g, const world::Aabb& area, Fn&& fn) {
-        const double reach = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));
-        const i32 x0 = Game::push_cell_of(area.min[0] - reach), z0 = Game::push_cell_of(area.min[2] - reach);
-        const i32 x1 = Game::push_cell_of(area.max[0] + reach), z1 = Game::push_cell_of(area.max[2] + reach);
-        const auto look = [&](u32 slot) {
-            const u32 row = g.ents_.by_slot(slot);
-            if (row != kNone && world::intersects(area, g.box_of(row)) && g.in_search(row, area)) fn(row);
-        };
-        g.push_grid_.for_each(x0, z0, x1, z1, look);
-        g.still_grid_.for_each(x0, z0, x1, z1, look);
-    }
-
     // ---------------------------------------------------------------------------- AbstractFish
 
     static bool from_bucket(const Game& g, u32 row) {
@@ -136,7 +121,7 @@ struct ClassCode<Fish> {
     template <class Fn>
     static void each_of_its_kind(const Game& g, u32 row, Fn&& fn) {
         const u32 type = g.ents_.type[row];
-        each_near(g, world::inflated(g.box_of(row), 8.0, 8.0, 8.0), [&](u32 other) {
+        g.each_near(world::inflated(g.box_of(row), 8.0, 8.0, 8.0), [&](u32 other) {
             if (g.ents_.type[other] == type) fn(other);
         });
     }
@@ -214,12 +199,8 @@ struct ClassCode<Fish> {
         const u32 row = g.ents_.by_slot(slot);
         ai::Mind* m = g.mind_of(slot);
         if (row == kNone || !m) return;
-        if (group.kind == SpawnGroup::kNone) {
-            group.kind = SpawnGroup::kSchool;
-            group.leader = g.ents_.handle(row);
-        } else if (const u32 leader = g.ents_.resolve(group.leader); leader != kNone) {
-            follow(g, *m, leader);
-        }
+        if (const u64 first = school_joins(group, g.ents_.handle(row)); first != 0)
+            if (const u32 leader = g.ents_.resolve(first); leader != kNone) follow(g, *m, leader);
     }
 
     // Salmon.finalizeSpawn: how large it is, before the rest of it.
@@ -228,31 +209,14 @@ struct ClassCode<Fish> {
         finalize(g, slot, group, reason);
     }
 
-    // TropicalFish.finalizeSpawn, behind the school's: a school is of one kind, which its first one draws - nine times in ten one
-    // of the common ones (TropicalFishGroupData). Else it is any there may be, and stays alone ("isSchool = false":
-    // SpawnGroup::full).
+    // TropicalFish.finalizeSpawn, behind the school's: its colours (tropical_fish_joins).
     static void finalize_tropical(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         finalize(g, slot, group, reason);
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone) return;
-        if (group.kind != SpawnGroup::kTropicalFish) {
-            bool common = false;
-            const i32 fish = entity::tropical_fish_drawn(
-                [&] {
-                    const float drawn = g.random_float();
-                    common = static_cast<double>(drawn) < 0.9;
-                    return drawn;
-                },
-                [&](u32 bound) { return g.random_int(bound); });
-            if (!common) {
-                group.full = true;
-                return g.set_figure(row, fish);
-            }
-            group.kind = SpawnGroup::kTropicalFish;
-            group.leader = g.ents_.handle(row);
-            group.fish = fish;
-        }
-        g.set_figure(row, group.fish);
+        g.set_figure(row, tropical_fish_joins(
+                              group, g.ents_.handle(row), [&] { return g.random_float(); },
+                              [&](u32 bound) { return g.random_int(bound); }));
     }
 
     // ---------------------------------------------------------------------------- Pufferfish
@@ -316,8 +280,9 @@ struct ClassCode<Fish> {
     static bool puffer_after(Game& g, u32 slot, u32 row, ai::Mind&) {
         const i32 puffed = g.figure(row);
         if (LIKELY(puffed <= 0) || !g.alive(row)) return false;
-        std::vector<entity::Handle> near;  // (a hit may make entities, and rows move; it holds nothing where nobody touches it)
-        each_near(g, world::inflated(g.box_of(row), 0.3, 0.3, 0.3), [&](u32 other) {
+        std::vector<entity::Handle>& near = g.stung_scratch_;  // (handles: a hit may make entities, and rows move)
+        near.clear();
+        g.each_near(world::inflated(g.box_of(row), 0.3, 0.3, 0.3), [&](u32 other) {
             if (other != row && entity_type::kInfo[g.ents_.type[other]].mob && g.can_be_seen(other) && scares(g, other))
                 near.push_back(g.ents_.handle(other));
         });
@@ -352,7 +317,7 @@ struct ClassCode<Fish> {
     static bool puff_can_use(T& t, const Row&, void*) {
         const Game& g = t.g;
         bool some = false;
-        each_near(g, world::inflated(g.box_of(t.row), 2.0, 2.0, 2.0), [&](u32 other) {
+        g.each_near(world::inflated(g.box_of(t.row), 2.0, 2.0, 2.0), [&](u32 other) {
             some = some || (other != t.row && g.living(other) && g.can_be_seen(other) && scares(g, other));
         });
         return some;

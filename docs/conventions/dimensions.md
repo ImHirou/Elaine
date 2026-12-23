@@ -366,7 +366,8 @@ is put.
   hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
   is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
   (the game rule `ender_pearls_vanish_on_death`, which is as it is made), and whom it led is let go of - as where it sees
-  the credits (`Note::kSeesCredits`), and is another player when it is back.
+  the credits (`Note::kSeesCredits`), and is another player when it is back. A villager's bed and workplace may be in another
+  dimension than where it dies: they are given back by a note to that one (`Note::kPlaceFree`: `Game::release_place`).
 - **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
   player is marked to leave and the one an entity is - `Entity.teleportSpectators`, which both
   `ServerPlayer.teleport` and `Entity.teleportCrossDimension` end with): the same arrival, so a place the game
@@ -837,6 +838,8 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    coordinates, in its own dimension, and hangs there).
 11. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
    dimension it left, sits on it, and is moved to its seat with the vehicle's next tick.
+12. The bed or the workplace of a villager that dies in another dimension, or is turned into somebody else there, is free for the
+   next one a loop after that; in vanilla in that tick (`Note::kPlaceFree`).
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
