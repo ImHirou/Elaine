@@ -915,7 +915,8 @@ void Game::remake_spike(const worldgen::EndSpike& spike) {
         for (i32 y = spike.height - kRadius; y <= spike.height + kRadius; ++y)
             for (i32 x = spike.x - kRadius; x <= spike.x + kRadius; ++x)
                 if (world_.block(x, y, z) != world::kAir) remove_block({x, y, z});
-    const Blast blast = tnt_blast();
+    Blast blast = tnt_blast();
+    blast.interaction = Blast::kBlock;
     explode(static_cast<double>(static_cast<float>(spike.x) + 0.5f), spike.height,
             static_cast<double>(static_cast<float>(spike.z) + 0.5f), 5.0f, kNone, &blast);
     live_run({spike.x, spike.height, spike.z}, [&](worldgen::Decorator& decorator) {

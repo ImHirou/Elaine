@@ -222,7 +222,7 @@ GOALS = {
                                            "digest": {ENTITY_ + "monster.Enderman$EndermanLookForPlayerGoal": "6ad2cffe3adc",
                                                       "target.NearestAttackableTargetGoal": "038d5a069099",
                                                       "target.TargetGoal": "49958e882dbb"}},
-    # (The game rule universal_anger is as it is made - off: its canUse answers no.)
+    # (Its one argument, alertOthersOfSameType, is read off the constructor's text: kOptAlert, and the types of its class.)
     "ResetUniversalAngerTargetGoal": {"flags": "", "declares": {"canUse", "start"},
                                       "digest": {"target.ResetUniversalAngerTargetGoal": "a2c909b7ba3c"}},
     # ---- a shulker's (server/mobs/mob_shulker.cpp). Its ShulkerNearestAttackGoal is a NearestAttackableTargetGoal of a
@@ -238,7 +238,8 @@ GOALS = {
                                                     "target.TargetGoal": "49958e882dbb"}},
     # ---- rows that are there and never run
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
-    "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
+    # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
+    "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
@@ -893,7 +894,7 @@ PORTED_MOBS = {
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
-            ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
             ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
@@ -1223,7 +1224,7 @@ PORTED_MOBS = {
     },
     # server/mobs/mob_zombified_piglin.cpp: a zombie of the nether that is neutral (NeutralMob, as an enderman is), calls
     # its kind when it is after somebody, is made with a golden sword - or one time in twenty a golden spear, whose use is
-    # SpearUseGoal's (left out) - and never drowns. Its rows are Zombie.registerGoals with its own addBehaviourGoals.
+    # SpearUseGoal's (tools/mcgen/mobs/spears.py) - and never drowns. Its rows are Zombie.registerGoals with its own addBehaviourGoals.
     "ZombifiedPiglin": {
         "class": ENTITY + "monster.zombie.ZombifiedPiglin",
         "ambient": "entity.zombified_piglin.ambient", "baby": (0.49, 0.98, 0.78),
@@ -1233,7 +1234,7 @@ PORTED_MOBS = {
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
-            ("goal", 1, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 1, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 2, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
@@ -1667,6 +1668,7 @@ PORTED_MOBS = {
             ("goal", 3, "TemptGoal", "1.25d, &ZombieHorse.lambda$addBehaviourGoals$0, 0", {"speed": 1.25, "items": "#zombie_horse_food"}),
         ],
         "lambdas": {"lambda$addBehaviourGoals$0": "return i.is(ItemTags.ZOMBIE_HORSE_FOOD);"},
+        "reads": {"chargeSpeedModifier": "return 1.4f;"},      # (Goals::charge_speed: goals_weapons.cpp)
         "declares": {
             "createAttributes": "engine", "interact": "ported", "removeWhenFarAway": "engine", "isMobControlled": "ported",
             "randomizeAttributes": "ported", "generateZombieHorseJumpStrength": "ported", "generateZombieHorseSpeed": "ported",
@@ -1674,7 +1676,7 @@ PORTED_MOBS = {
             "getEatingSound": "ported", "getBreedOffspring": "engine", "canFallInLove": "ported", "addBehaviourGoals": "ported",
             "finalizeSpawn": "ported", "mobInteract": "ported", "canUseSlot": "ported", "canBeLeashed": "elsewhere",
             "isFood": "engine", "sunProtectionSlot": "ported", "getQuadLeashOffsets": "client",
-            "getDefaultDimensions": "engine", "chargeSpeedModifier": "left out: no mob uses a spear yet", "canAgeUp": "ported",
+            "getDefaultDimensions": "engine", "chargeSpeedModifier": "ported", "canAgeUp": "ported",
         },
     },
     "Llama": {      # server/mobs/mob_llama.cpp
@@ -1747,7 +1749,7 @@ PORTED_MOBS = {
         },
     },
     # server/mobs/tame.cpp: an animal that may be somebody's - a wolf, a cat, a parrot, a nautilus (docs/conventions/taming.md).
-    # What a class below it says otherwise is its server::TameClass.
+    # What a class below it says otherwise is a hook of its own.
     "TamableAnimal": {
         "class": ENTITY + "TamableAnimal",
         "declares": {
@@ -2665,8 +2667,8 @@ inline constexpr unsigned char kFloor[] = {
 
     named_selectors = list(dict.fromkeys(list(SELECTORS.values())[SELECTORS_HERE:]))
 
-    def row_of(t: dict, prio: int, cls: str, params: dict) -> str:
-        """A goal as a GoalRow: what its constructor was given, by kind."""
+    def row_of(t: dict, prio: int, cls: str, params: dict, args: str) -> str:
+        """A goal as a GoalRow: what its constructor was given, by kind (`args`: the same as the jar's text)."""
         short = t["name"].split(":", 1)[1]
         kind = GOALS.get(cls)
         if kind is None:
@@ -2762,6 +2764,9 @@ inline constexpr unsigned char kFloor[] = {
                                                     if chains[name][0] not in params.get("but", ())])
             elif "but" in params:
                 die(f"{t['name']}: a HurtByTargetGoal that alerts nobody, and classes it does not alert")
+        if cls == "ResetUniversalAngerTargetGoal" and args == "1":
+            opts.append("kOptAlert")
+            type_first, type_count = type_list(of_class(t["class"][0], t["name"]))
         if cls == "AvoidEntityGoal":
             type_first, type_count = type_list(of_class(params["avoid"], t["name"]))
             f[0], speed, speed2 = params["distance"], params["walk"], params["sprint"]
@@ -2873,10 +2878,10 @@ inline constexpr unsigned char kFloor[] = {
         count = {"goal": 0, "target": 0}
         for selector in ("goal", "target"):
             first[selector] = len(rows_out)
-            for sel, prio, cls, _, params in goals + late:
+            for sel, prio, cls, args, params in goals + late:
                 if sel != selector:
                     continue
-                rows_out.append(row_of(t, prio, cls, params))
+                rows_out.append(row_of(t, prio, cls, params, args))
                 count[selector] += 1
             if count[selector] > 32:
                 die(f"{t['name']} has more than 32 goals in a selector: a mind keeps a bit a row")

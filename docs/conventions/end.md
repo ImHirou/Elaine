@@ -47,7 +47,7 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   chunk (`Chunk::made_entities`) and become entities when it first ticks, in a world of before this too - once: the tag is gone then.
 - **What a crystal's blast is told apart by** is in `Game::Blast`: `cause`, who is behind it though somebody else blows up
   (`DamageSources.explosion(crystal, whoever hit it)`), and `keeps_blocks` (`ExplosionInteraction.NONE`: the four that called the
-  dragon). Drops do not decay by it (`block_explosion_drop_decay`), as they do not for a bed's.
+  dragon). Drops decay by it as they do by a bed's: `Blast::interaction` says by which rule (`kBlock`: `block_explosion_drop_decay`).
 - **The fight keeps its state in a file of its own**, `dragon_fight.bin` beside the end's chunks (`KeptFight`; a version, a reader that
   refuses): it is this game's alone and has nothing to say to the hub, which `world.json` is. What changes it for good - the dragon is
   dead, a stage begins - is written as it happens (`fight_changed`), **and in the same loop every chunk it speaks of**: whatever the
