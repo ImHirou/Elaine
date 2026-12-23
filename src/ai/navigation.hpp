@@ -153,4 +153,8 @@ Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::Bloc
 inline constexpr u32 kMostTargets = 12;
 Path* nav_create_path_to_any(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach);
 
+// BlockState.entityCanStandOn(level, pos, mob): "Block.isFaceFull(getCollisionShape(level, pos, CollisionContext.of(entity)),
+// Direction.UP)", of who is at the height `y`: the top of the shape is whole.
+bool can_stand_on(const world::Dimension& blocks, proto::BlockPos pos, double y);
+
 }  // namespace ai

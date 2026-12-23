@@ -133,6 +133,7 @@ Game::Used Game::use_armor_stand(u32 pi, u32 row, u32 hand, double y) {
     } else {
         equip_in_world(row, slot, held);
         in_hand = worn;
+        p.menu.inv.hand_moved += hand == 0;
         touch_inventory(pi);
     }
     return Used::kSuccessServer;
