@@ -17,7 +17,7 @@
 //
 // What is NOT here:
 //   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
-//   * a ravager in a crop (CropBlock.entityInside, PitcherCropBlock's): no mob walks;
+// What a ravager does to a crop (CropBlock.entityInside, PitcherCropBlock's) is its own: server/mobs/mob_ravager.cpp.
 #include "server/game.hpp"
 
 namespace server {

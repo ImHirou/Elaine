@@ -43,7 +43,7 @@ PORTED_ENTITY_HOOKS = {
     ("fallOn", "HoneyBlock"): "kFallHoney",            # a fifth of it, a sound and particles (not sent)
     ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
     ("entityInside", "CactusBlock"): "kInsideCactus",
-    ("entityInside", "PitcherCropBlock"): None,        # a ravager breaks it: no mob walks
+    ("entityInside", "PitcherCropBlock"): None,        # a ravager breaks it: its own code asks (phys::cells_passed)
     ("entityInside", "PowderSnowBlock"): "kInsidePowderSnow",   # holds, freezes, puts out (and is gone under what burns)
     ("fallOn", "PowderSnowBlock"): None,                        # no hurt, the thud alone (FALL_ON: kFallPowderSnow)
     # ...to what has fallen far it is the nine tenths of the block that hold that up (phys::check_inside_leg)
@@ -63,7 +63,7 @@ PORTED_ENTITY_HOOKS = {
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
     ("stepOn", "SculkShriekerBlock"): "kStepTold",
-    ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
+    ("entityInside", "CropBlock"): None,               # ...and this (server/mobs/mob_ravager.cpp)
     ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
     ("entityInside", "TripWireBlock"): "kInsideTold",

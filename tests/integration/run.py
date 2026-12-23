@@ -38003,7 +38003,7 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse")      # (...ten and five of the plain's 515: one, some nights)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kWitch")     # (...ten, five and five of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
@@ -38013,7 +38013,7 @@ def mobs_spawn_by_themselves(srv: Server):
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
     reaches it may overshoot by a pack or two; by day none does, and on one tick in four
     hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
-    entered: the slimes and witches of the list are drawn and make nothing. The game rules spawn_mobs
+    entered: the slimes of the list are drawn and make nothing. The game rules spawn_mobs
     and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
     a = srv.client()
     join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
@@ -40278,7 +40278,7 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    # (Some of them have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
@@ -47293,10 +47293,13 @@ OWN_KEYS = {
     # PatrollingMonster's, Raider's, Vindicator's
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b"},
+    "ravager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                "AttackTick": "3", "StunTick": "-4", "RoarTick": "5"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
+    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47319,7 +47322,6 @@ OWN_KEYS = {
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
     "evoker": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4",
                "SpellTicks": "5"},
-    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, a zombie's own tracker counts nothing, and how
 # long one has been under water, or in powder snow, is -1 of one that is not.

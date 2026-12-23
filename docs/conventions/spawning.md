@@ -39,7 +39,7 @@ lives in the water the rules, the places and the obstruction are entered already
 for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
 `TropicalFish.isMaxGroupSizeReached`.)
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
 before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
@@ -117,7 +117,7 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: a villager, a witch or an evoker is a body that stands where it was
+mind to be made: a villager or an evoker is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
