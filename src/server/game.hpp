@@ -3374,6 +3374,11 @@ class Game {
     void reward_advancement(u32 pi, u32 advancement);
     void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
     std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
+    AdvancementFrame advancement_frame_;                // what several are told of theirs, made once
+    // How many were awarded in this loop, and when: one reading of the clock for all of them, so that whoever is awarded the same
+    // is told the same bytes.
+    u32 awards_ = 0;
+    i64 awards_ms_ = 0;
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
@@ -5984,8 +5989,9 @@ class Game {
     u32 heard_ = 0, said_ = 0;
     // The last of what this game said, as it mailed them - the record whose count is n is at n modulo
     // kSaidKept: who arrives from another dimension is said those the hub had not read when it handed the
-    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one.
-    static constexpr u32 kSaidKept = 64;
+    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one. That is a loop's
+    // worth or two: a few, but that whoever is granted every advancement is 121 of them.
+    static constexpr u32 kSaidKept = 1024;
     std::vector<HubWord> said_log_;
     std::vector<HubWord> for_one_;  // MailKind::kFor, of this loop's mail: said when those who arrived are players
     std::vector<HubWord> owed_;     // ...and what everyone hears, read behind an arrival of this loop's mail

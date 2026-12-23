@@ -3,8 +3,11 @@
 what comes of it; a selector that asks for them; what somebody is told who dies, goes to another dimension, leaves and comes back; the tab.
 
 Where one lies among its siblings is each run's own on a vanilla server (AdvancementNode keeps them in a set by their addresses): of its
-place there is only how far to the right it is. What a player makes by itself - the crafting table's recipe in its first tick, the biome it
+place there is only how far to the right it is, and what a command gives of those below one is read in the order of their names (made).
+What a player makes by itself - the crafting table's recipe in its first tick, the biome it
 stands in - comes in no loop that two servers have in common: a step looks at the tree it is about."""
+import itertools
+
 import mcproto as mc
 
 PARTS = {"advancement_table", "advancement_shown", "advancement_command", "advancement_selector", "advancement_kept", "advancement_tab"}
@@ -30,9 +33,42 @@ def told(c, mark: int, tree: str) -> list:
     return out
 
 
-def made(c, mark: int) -> list:
-    """Who has made which, in the order in which everybody reads it."""
-    return [m[1] for m in c.chat[mark:] if m[0] == "system" and isinstance(m[1], dict) and str(m[1].get("translate")).startswith("chat.type.advancement.")]
+def made(p, c, mark: int) -> list:
+    """Who has made which, in the order in which everybody reads it - but that those right below one, each with its own behind it, go by their
+    names: a vanilla server comes to them in another order after each start (AdvancementCommands.addChildren, over AdvancementNode.children).
+    An order that no such walk has stays as it came: `everything` goes by id - and a mistake is to be seen."""
+    said = [m[1] for m in c.chat[mark:] if m[0] == "system" and isinstance(m[1], dict) and str(m[1].get("translate")).startswith("chat.type.advancement.")]
+    parents = {name: it["parent"] for client in (p.a, p.b) for name, it in client.advancements.items()}
+
+    def path(message: dict) -> tuple:           # from the root of its tree down to it, which is "advancements.story.mine_stone.title"
+        title = message["with"][1]["with"][0]["translate"]
+        way = ["minecraft:" + title.removeprefix("advancements.").removesuffix(".title").replace(".", "/", 1)]
+        while parents.get(way[0]):
+            way.insert(0, parents[way[0]])
+        return tuple(way)
+
+    def by_name(walk: list, depth: int) -> list:
+        below: dict[str, list] = {}
+        last = None
+        for one in walk:
+            name = one[0][depth]
+            if name != last and name in below or len(one[0]) == depth + 1 and below.get(name):
+                raise LookupError               # (it comes back to what it had left, or to one behind what is below that)
+            below.setdefault(last := name, []).append(one)
+        return [one for name in sorted(below) for own in [len(below[name][0][0]) == depth + 1]
+                for one in below[name][:own] + by_name(below[name][own:], depth + 1)]
+
+    out = []
+    for _, group in itertools.groupby(said, lambda message: str(message["with"][0])):
+        walk, top = [(path(message), message) for message in group], 0
+        while top + 1 < len(walk) and len(walk[top + 1][0]) < len(walk[top][0]) and walk[top][0][:len(walk[top + 1][0])] == walk[top + 1][0]:
+            top += 1                            # (first those above the one that was named, from its parent up)
+        try:
+            walk[top:] = by_name(walk[top:], 0)
+        except LookupError:
+            pass
+        out += [message for _, message in walk]
+    return out
 
 
 def slid_in(c, mark: int) -> list:
@@ -111,7 +147,7 @@ def command(p) -> None:
         out = {"said": p.said(who or p.a, "advancement " + line.format(b=p.b.name))}
         p.sync()
         for c, packets, chat, toasts, had in marks:
-            out[p.names[c.name]] = {"is told": told(c, packets, tree), "has": has(c, tree), "reads": made(c, chat), "slides in": slid_in(c, toasts),
+            out[p.names[c.name]] = {"is told": told(c, packets, tree), "has": has(c, tree), "reads": made(p, c, chat), "slides in": slid_in(c, toasts),
                                     "points": points(c) - had}
         steps.append((f"{len(steps) + 1}. {line}", out))
 

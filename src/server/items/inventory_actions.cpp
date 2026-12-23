@@ -21,6 +21,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 
 namespace server {
 
@@ -324,6 +325,7 @@ void Game::sync_menus() {
         if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone)) continue;
         // ServerPlayer.tick, behind its menu and its camera: "CriteriaTriggers.TICK.trigger(this)".
         if (UNLIKELY(Criteria::heard(*this, pi, trigger::kTick))) Criteria::tick(*this, pi);
+        Tracks::tick(*this, pi);  // ...then how far it has got in what it is in the middle of
     }
 }
 

@@ -256,7 +256,13 @@ class _Wire:
 
 def _key(advancement: str, criterion: str) -> int:
     """What a player's file knows a criterion by (32 bits of FNV-1a over both names): it stays what it is when a later version of the
-    game puts others in between, as its number does not."""
+    game puts others in between, as its number does not.
+
+    One that a later version RENAMES is another to it: whoever had met it has not, and the log counts what was left out (vanilla's own
+    file goes through a data fixer, DataFixTypes.ADVANCEMENTS). If such a thing comes, the old names' keys are to be read as the new
+    ones' (Advancements::load). And should two criteria ever have one key - of three hundred new ones that is one chance in three
+    thousand -, emit() stops, and another function here is not all it takes: every file that is there has the keys of this one. That is
+    version 2 of what Advancements::save writes, and a table of these keys beside the new ones, for load() to read version 1 by."""
     h = 0x811C9DC5
     for b in advancement.encode() + b"\0" + criterion.encode():
         h = (h ^ b) * 0x01000193 & 0xFFFFFFFF
@@ -333,7 +339,7 @@ def emit(hdr: str, version: str, static_regs: dict, item_ids: dict[str, int], co
 
     keys = [_key(ids[c.advancement], c.name) for c in data.criteria]
     if len(set(keys)) != len(keys):
-        die("two criteria of one key: a player's file could not tell them apart (gen_advancements._key)")
+        die("two criteria of one key: a player's file could not tell them apart (what it takes: gen_advancements._key)")
     distinct = sorted(set(names))
     name_at = {s: i for i, s in enumerate(distinct)}
 

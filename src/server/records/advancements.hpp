@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -101,14 +102,17 @@ class Advancements {
     bool listening(u32 criterion) const { return has(state_->now.open, criterion); }  // activeTriggers has it
     bool done(u32 advancement) const { return has(state_->now.done, advancement); }   // AdvancementProgress.isDone
     bool met(u32 criterion) const { return has(state_->now.met, criterion); }         // CriterionProgress.isDone
-    i64 met_at(u32 criterion) const { return state_->met_at[criterion]; }  // ...getObtained, in milliseconds: of one that is met
-    u64 listens() const { return state_->now.listens; }                    // a bit a trigger: some criterion of it listens
+    // ...getObtained, in milliseconds: of one that is met.
+    i64 met_at(u32 criterion) const { return state_->met_at[criterion] >> kWithin; }
+    bool begun(u32 advancement) const { return met_of(advancement) != 0; }  // AdvancementProgress.hasProgress
+    bool begun() const;                                                     // ...of any
+    u64 listens() const { return state_->now.listens; }                     // a bit a trigger: some criterion of it listens
 
     // PlayerAdvancements.award, but for what comes of it to others (Game::award_criterion): the criterion is met, and who
     // listened for it - of an advancement that is done with it, for any of its criteria - listens no more. kDone: it is that that
-    // did it.
+    // did it. `nth`: as the how-manieth of all that are awarded at this time (`news` tells them in that order).
     enum class Award : u8 { kNothing, kMet, kDone };
-    Award award(u32 criterion, i64 now_ms);
+    Award award(u32 criterion, i64 now_ms, u32 nth = 0);
     // PlayerAdvancements.revoke. False: it was not met.
     bool revoke(u32 criterion);
 
@@ -116,6 +120,7 @@ class Advancements {
     struct News {
         bool reset = false;                         // isFirstPacket: whatever its client had is forgotten
         std::vector<u16> added, removed, progress;  // by number, in the order one of vanilla's sets hands them out
+        std::vector<std::pair<i64, u16>> came;      // (`progress` as it is put in order)
     };
     bool news(News& out);
 
@@ -135,6 +140,7 @@ class Advancements {
   private:
     static constexpr u32 kWords = (advancement::kCount + 63) / 64;
     static constexpr u32 kCriterionWords = (advancement::kCriteria + 63) / 64;
+    static constexpr u32 kWithin = 20;  // State::met_at: the bits below its milliseconds
 
     struct Now {
         u64 open[kCriterionWords];       // who listens: not met, and what it is a criterion of not done
@@ -146,17 +152,22 @@ class Advancements {
         u16 listening[trigger::kCount];  // how many criteria of each trigger listen
         u16 tab;                         // lastSelectedTab
         u8 trees;                        // rootsToUpdate, a bit a tree
+        u8 buckets;                      // progressChanged's table: two to the power of this
         bool first_packet;               // isFirstPacket
     };
     static_assert(advancement::gen::kRoots <= 8 && trigger::kCount <= 64);
     struct State {
         Now now;
-        i64 met_at[advancement::kCriteria];  // CriterionProgress.obtained, of those that are met: nobody writes the others
+        // CriterionProgress.obtained, of those that are met: nobody writes the others. The milliseconds, and in the kWithin bits
+        // below them which of all that was awarded in that one it was - for nothing, for a time has the room.
+        i64 met_at[advancement::kCriteria];
     };
 
     static const Now& fresh();
     static bool has(const u64* bits, u32 i) { return (bits[i >> 6] >> (i & 63) & 1) != 0; }
+    u64 met_of(u32 advancement) const;  // which of its criteria are met: a bit each, from its first
     bool complete(u32 advancement) const;
+    i64 came(u32 advancement) const;
     void listen(u32 criterion);
     void unlisten(u32 criterion);
 
@@ -171,6 +182,28 @@ struct UpdateAdvancements {
     bool show;  // showAdvancements: what is done with it slides in at the corner of the screen
     usize bound() const;
     u8* encode(u8* p) const;
+};
+
+// The last of them that was framed, for whoever is told the very same next (AGENTS.md, "Serialize once"): `/recipe give @a *` has
+// 395 KB for each, `/advancement grant @a everything` 463, and to deflate those is three milliseconds. Everybody who is given the
+// same stands one behind the other, so the last is enough.
+//
+// (The recipe book has BookFrames for the same end, and they stay two: that one is asked by two sets of bits what a packet would
+// say, and writes it only if nobody has had it. What this says - which, how far, when - is as long as the packet is: it is
+// written, and compared.)
+class AdvancementFrame {
+  public:
+    void write(base::ByteBuf& out, i32 threshold, const UpdateAdvancements& packet);
+    void forget_a_long_one();  // ...and the memory it took is given back
+
+    u32 framed = 0;  // how many were not the last one's
+
+  private:
+    static constexpr u32 kKept = 64u << 10;
+    base::ByteBuf bodies_[2];  // the last one's, and room for the next
+    u32 last_ = 0;             // which is which
+    base::ByteBuf frame_;
+    i32 threshold_ = 0;
 };
 
 }  // namespace server
