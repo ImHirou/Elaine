@@ -1017,6 +1017,8 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     if (UNLIKELY(!living(row))) return;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
+    // ..."if (fallDistance >= 2.0) awardStat(Stats.FALL_ONE_CM, (int) Math.round(fallDistance * 100.0))": whatever comes of it.
+    if (row < players_.size() && distance >= 2.0) award_stat(row, stat::gen::kFallOneCm, stat::hundredths(distance));
     // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
     // from where that was, and one that ends above it not at all.
     if (row < players_.size() && UNLIKELY(players_[row].impulse)) {
@@ -1573,7 +1575,8 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
-    p.since_rest = 0;  // resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))
+    reset_stat(pi, stat::gen::kTimeSinceDeath);
+    reset_stat(pi, stat::gen::kTimeSinceRest);
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
     // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
     phys::Body& body = movers_[ents_.slot[pi]].body;
@@ -1643,9 +1646,7 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
-    // doTick, right behind it: "if (!isSleeping()) awardStat(Stats.TIME_SINCE_REST)" (StatsCounter.increment: to the most an int
-    // is).
-    if (LIKELY(!sleeping(pi)) && LIKELY(p.since_rest != std::numeric_limits<i32>::max())) ++p.since_rest;
+    tick_stats(pi);
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
     const bool empty = p.food.saturation == 0.0f;
@@ -1853,10 +1854,11 @@ void Game::tick_player_body(u32 pi) {
     if (UNLIKELY(told)) entities_told(slot);
 }
 
-// handleClientCommand: the death screen's button. (The other two - statistics, the game rules -
-// ask for what is not here.)
+// handleClientCommand: the death screen's button, and the screen of the statistics. (The third asks for the values of the game
+// rules: that is not here.)
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
     acted(pi);
+    if (c.action == sb::ClientCommand::kRequestStats) return send_stats(pi);
     if (c.action != sb::ClientCommand::kPerformRespawn) return;
     // "if (player.wonGame) { player.wonGame = false; player = playerList.respawn(player, true, CHANGED_DIMENSION); ..."
     // - the credits are over: back into a level, with all it has.

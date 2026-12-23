@@ -418,9 +418,6 @@ class Game {
         // (server/entities/effects.cpp).
         bool has_raid_omen_at = false;
         proto::BlockPos raid_omen_at{};
-        // Stats.TIME_SINCE_REST, the one statistic that is kept, for the phantoms come by it (tick_phantom_spawner): the ticks
-        // since it last lay down to sleep or died (tick_player_health). It is the player's, not a life's.
-        i32 since_rest = 0;
         // ---- its arm (server/entities/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
@@ -3319,7 +3316,10 @@ class Game {
     void award_stat(u32 pi, stat::Id id, i32 n = 1);
     void award_stat(u32 pi, stat::gen::Custom which, i32 n = 1) { award_stat(pi, stat::custom(which), n); }
     void reset_stat(u32 pi, stat::Id id);
+    void reset_stat(u32 pi, stat::gen::Custom which) { reset_stat(pi, stat::custom(which)); }
     void send_stats(u32 pi);  // ServerStatsCounter.sendStats: what changed since it asked last
+    void tick_stats(u32 pi);  // ServerPlayer.doTick: what a tick of it counts
+    void rode_so_far(u32 pi, u32 vehicle, double dx, double dy, double dz);  // ServerPlayer.checkRidingStatistics
     // PlayerAdvancements (server/records/advancements.cpp): of who has just joined, before anything is told; award, revoke
     // (false: nothing changed); flushDirty.
     void begin_advancements(u32 pi);
@@ -3389,7 +3389,7 @@ class Game {
     bool mob_teleports_randomly(u32 slot, float diameter);
     bool lands_at(double x, double& y, double z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
-    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
+    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body);
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);
     void kill(u32 row);

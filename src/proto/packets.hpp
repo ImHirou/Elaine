@@ -1303,6 +1303,25 @@ struct SetHealth {
     u8* encode(u8* p) const { return put_f32(put_varint(put_f32(p, health), food), saturation); }
 };
 
+// award_stats (ClientboundAwardStatsPacket): what a client that asked (REQUEST_STATS) has yet to be told of its player's
+// statistics. A map (VarInt n x (key, value)): a Stat - its StatType by its id (minecraft:stat_type), then what it is of by its
+// id in the registry of that type (a block, an item, an entity type, a minecraft:custom_stat) - and how much it is, a VarInt. In
+// no particular order: vanilla's is that of a hash set.
+struct AwardStats {
+    static constexpr u32 kId = ids::play::cb::kAwardStats;
+    struct Count {
+        u32 type, value;
+        i32 count;
+    };
+    std::span<const Count> counts;
+    usize bound() const { return kVarIntMaxBytes + counts.size() * 3 * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(counts.size()));
+        for (const Count& c : counts) p = put_varint(put_varint(put_varint(p, c.type), c.value), static_cast<u32>(c.count));
+        return p;
+    }
+};
+
 // set_experience (ClientboundSetExperiencePacket): a player's own experience - how far into its
 // level (the bar), its level, all it has (which a client shows nowhere). On the wire in that
 // order: "writeFloat(experienceProgress); writeVarInt(experienceLevel); writeVarInt(totalExperience)" -
@@ -2497,7 +2516,7 @@ struct SpectatorAction {
 // client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
 // screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
 struct ClientCommand {
-    static constexpr u32 kPerformRespawn = 0, kActionCount = 3;
+    static constexpr u32 kPerformRespawn = 0, kRequestStats = 1, kActionCount = 3;
     u32 action;
     static ClientCommand decode(Reader& r) {
         const ClientCommand c{r.varint()};

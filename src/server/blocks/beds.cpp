@@ -17,7 +17,7 @@
 //
 // What is NOT here:
 //   * a piston (PushReaction.POPPED);
-//   * the statistics of it but time_since_rest (Player::since_rest: the phantoms come for who does not sleep), the advancement.
+//   * the statistics of it but time_since_rest (the phantoms come for who does not sleep), the advancement.
 #include <cmath>
 #include <limits>
 
@@ -240,7 +240,7 @@ bool Game::start_sleeping(u32 pi, BlockPos head) {
     ents_.set_pose(pi, pose::kSleeping);
     ents_.set_sleeping_pos(pi, true, pack_block_pos(head.x, head.y, head.z));
     ents_.flags[pi] |= entity::flag::kNeedsSync;  // "setDeltaMovement(Vec3.ZERO); needsSync = true"
-    players_[pi].since_rest = 0;                  // resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))
+    reset_stat(pi, stat::gen::kTimeSinceRest);
     resend_position(pi);
     return true;
 }
