@@ -406,8 +406,8 @@ void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3], c
 }
 
 // Who may touch `area`, by the cells they are in: what lives and moves, players among them (push_grid_), and what stays where it
-// was put because nothing here moves it (still_grid_: an allay, an elder guardian - and what does not live, a crystal). Slots,
-// which stay where rows move, into push_scratch_; whether the box of one touches is for the caller to see.
+// was put because nothing here moves it (still_grid_: an allay - and what does not live, a crystal). Slots, which stay where
+// rows move, into push_scratch_; whether the box of one touches is for the caller to see.
 void Game::gather_near(const world::Aabb& area) {
     push_scratch_.clear();
     const auto in = [&](const PushGrid& grid, float half_width) {

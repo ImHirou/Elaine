@@ -392,7 +392,7 @@ LAVA_WALKERS = {"Strider"}
 # input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
 # nowhere. phys::Body::holds_still is refuseToMove(), the game's to set (Game::camel_holds_still); the size it has while it
 # sits is its pose's (Game::size_of). A camel husk is a Camel that says nothing of its body itself, but that it is never a
-# young one (canBeABaby): it moves as one, with no mind yet. A camel's walks are in mob_probe.py walks(); how both fall
+# young one (canBeABaby): it moves as one. A camel's walks are in mob_probe.py walks(); how both fall
 # and are pushed, in its part `camel`.
 # LivingEntity.isPushable asks whether its chunk ticks, whether it lives, and whether it is on a ladder. AbstractHorse's is
 # "!isVehicle()" alone and a parrot's `true`: none of the three is asked of those, so a horse is pushed where nothing ticks.
