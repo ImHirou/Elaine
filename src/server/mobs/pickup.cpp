@@ -5,7 +5,7 @@
 //   Mob (aiStep: its "looting", pickUpItem, equipItemIfPossible, canReplaceCurrentItem, compareArmor, compareWeapons,
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
-//   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
+//   onEquipItem, onItemPickup, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
 //   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
 //   Strider, AbstractNautilus and Camel (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot,
 //   EquipmentDispenseItemBehavior.dispenseEquipment.
@@ -14,8 +14,6 @@
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
 //
 // What is NOT here:
-//   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
-//     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * the dragon of the end, which has no mind: it picks nothing up and a dispenser passes it by, whatever its tag says of
 //     CanPickUpLoot.
 #include "server/mobs/pickup.hpp"
@@ -31,6 +29,7 @@
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -359,8 +358,20 @@ pickup::Bases Game::pickup_bases(u32 slot) const {
 bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     const ItemStack found = ents_.item[ents_.by_slot(lies)];
     const u32 count = equip_if_possible(slot, found, bases);
-    if (count != 0) take_item(ents_.by_slot(slot), lies, count);
-    return count != 0;
+    if (count == 0) return false;
+    item_picked_up(ents_.by_slot(slot), lies);
+    take_item(ents_.by_slot(slot), lies, count);
+    return true;
+}
+
+// LivingEntity.onItemPickup(entity): "if (entity.getOwner() instanceof ServerPlayer serverPlayer)
+// THROWN_ITEM_PICKED_UP_BY_ENTITY.trigger(serverPlayer, entity.getItem(), this)" - its owner is whoever threw it. Each class's
+// pickUpItem says it where vanilla's does; the stack is what lies there at that moment, before what is taken of it is.
+void Game::item_picked_up(u32 row, u32 lies) {
+    const u32 by = item_thrower(lies);
+    if (by >= players_.size() || !Criteria::heard(*this, by, trigger::kThrownItemPickedUpByEntity)) return;
+    const ItemStack stack = ents_.item[ents_.by_slot(lies)];
+    Criteria::thrown_item_picked_up_by_entity(*this, by, stack, row);
 }
 
 // LivingEntity.take(entity, count), of so many of what lies there, which are the mob's now: whoever sees the item sees it go to

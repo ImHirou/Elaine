@@ -16,6 +16,7 @@
 #include "server/items/trades.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_LOOT_HPP
@@ -373,16 +374,18 @@ void Game::on_select_trade(u32 pi, i32 selection) {
 }
 
 // AbstractVillager.notifyTrade, behind "offer.increaseUses()" (Menu::trade_taken): "ambientSoundTime =
-// -getAmbientSoundInterval(); rewardTradeXp(offer)". (CriteriaTriggers.TRADE: an advancement's.)
+// -getAmbientSoundInterval(); rewardTradeXp(offer); if (tradingPlayer instanceof ServerPlayer) TRADE.trigger(tradingPlayer, this,
+// offer.getResult())".
 void Game::merchant_traded(u32 pi, u32 offer) {
-    const u32 row = ents_.resolve(players_[pi].open_entity);
+    const entity::Handle self = players_[pi].open_entity;
+    const u32 row = ents_.resolve(self);
     const Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
     if (!m || offer >= m->offers.size()) return;
     if (ai::Mind* const mind = mind_of(ents_.slot[row])) reset_ambient_sound(row, *mind);
-    if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->reward_trade_xp) {
-        const item::Offer sold = m->offers[offer];
+    const item::Offer sold = m->offers[offer];
+    if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->reward_trade_xp)
         (this->*c->reward_trade_xp)(row, sold);
-    }
+    Criteria::villager_trade(*this, pi, ents_.resolve(self), sold.result);
 }
 
 // AbstractVillager.notifyTradeUpdated: "if (ambientSoundTime > -getAmbientSoundInterval() + 20)" - once a second at the most.

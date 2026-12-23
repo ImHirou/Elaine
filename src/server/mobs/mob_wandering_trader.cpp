@@ -8,8 +8,6 @@
 //   InteractGoal                a LookAtPlayerGoal that stands still for it
 //   WanderToPositionGoal        it goes where whoever brought it said
 //   mobInteract, updateTrades, rewardTradeXp, getAmbientSound, getConsumeSound, maybeDespawn, its tag
-//
-// What is NOT here: the statistic TALKED_TO_VILLAGER.
 #include <algorithm>
 #include <cmath>
 
@@ -142,6 +140,8 @@ struct ClassCode<WanderingTrader> {
         if (!g.alive(row) || g.is_trading(row) || (c && g.is_small(row, *c))) return false;
         used = Game::Used::kSuccessServer;
         if (!g.offers_ready(pi, row, hand)) return true;
+        // "if (hand == InteractionHand.MAIN_HAND) player.awardStat(Stats.TALKED_TO_VILLAGER)", whether it sells anything or not
+        if (hand == 0) g.award_stat(pi, stat::gen::kTalkedToVillager);
         if (g.offers_of(row)->empty()) {
             used = Game::Used::kConsume;
             return true;

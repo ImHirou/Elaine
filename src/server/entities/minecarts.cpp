@@ -18,7 +18,7 @@
 //   * NewMinecartBehavior and the game rule max_minecart_speed, an experiment's that is off (minecart_improvements);
 //   * a cart of TNT whose fuse ends in the tick in which it runs into something explodes twice in vanilla: once here;
 //   * a `CustomName` its command block had, once the cart was renamed: the cart's name is what is saved;
-//   * statistics; the smoke of a fuse and of a fire, which are the client's.
+//   * the smoke of a fuse and of a fire, which are the client's.
 #include "server/entities/minecarts.hpp"
 
 #include <algorithm>

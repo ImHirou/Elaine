@@ -26,8 +26,7 @@
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
-//   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
-//     goes down to the grass, the particles of taming.
+//   * what is a client's: the tail, the mouth, the head that goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"
 
 #include <algorithm>
@@ -38,6 +37,7 @@
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -402,10 +402,11 @@ void Game::modify_temper(u32 row, i32 amount) {
     c.temper = std::min(std::max(java_add(c.temper, amount), 0), max_temper(ents_.type[row]));
 }
 
-// tameWithName: whose it is, and hearts.
+// tameWithName: whose it is, TAME_ANIMAL, and hearts.
 void Game::tame_horse(u32 row, u32 pi) {
     if (HorseOwn* h = own_of(mind_of(ents_.slot[row]))) h->owner = ents_.uuid[pi], h->has_owner = true;
     ents_.set_horse_flag(row, entity::horse::kTame, true);
+    Criteria::tame_animal(*this, pi, row);
     entity_event(row, kEventTamingSucceeded);
 }
 

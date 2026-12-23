@@ -462,6 +462,8 @@ A mob is entered **by family, in files of its own**; what is left to touch of th
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |
 
+- **A `pick_up` says `Game::item_picked_up(row, lies)`** where its class's `pickUpItem` says `onItemPickup(entity)`: before anything is
+  taken of what lies there (Mob's own, behind `equipItemIfPossible`). It is an advancement's of whoever threw the item, and nothing else.
 - **What a hook has to know of the game**: `mob_interact_shared` is "super.mobInteract(..)", for a class whose hand goes on behind it.
   `turn_body` of a class whose `aiStep` turns its body (a squid) only notes where the tick began and says that it did it, and `after`
   calls `ai::body_rotation`: vanilla's order is `aiStep`, then `tickHeadTurn`. A class whose `size` may be wider than its type says so
@@ -505,7 +507,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   (a name tag, the egg of its kind) -> `mob_interact`: one function, the classes of the mob from the nearest up, each
   `return super.mobInteract(...)` the next paragraph - then the item's own `interactLivingEntity`. Its answer is a
   `Used` (`InteractionResult`): `kSuccess` swings the arm for the others, `kSuccessServer` for the player too,
-  `kConsume` and `kPass` for nobody. What a hand gives or takes is the inventory's ways (`consume`, `filled_result`,
+  `kConsume` and `kPass` for nobody. An advancement hears of the first three (`player_interacted_with_entity`, said by
+  `on_interact` alone), with the stack as it was before the click - and with none where vanilla's answer is
+  `withoutItem()`: whoever returns that sets `Game::without_item_`. What a hand gives or takes is the inventory's ways (`consume`, `filled_result`,
   `hurt_and_break`): a creative player keeps what it held. The egg of its kind (`egg_on_mob`,
   `SpawnEggItem.spawnOffspringFromSpawnEgg`) makes a young one of an `AgeableMob` by its offspring
   (`getBreedOffspring`; nothing of one that is never young) and of any other by its class's `setBaby` (Zombie and what extends

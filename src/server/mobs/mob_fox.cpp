@@ -26,7 +26,6 @@
 //     == getDirection()": Entity's answers by its yaw).
 //
 // What is NOT here:
-//   * statistics and advancements (ANIMALS_BRED, BRED_ANIMALS, THROWN_ITEM_PICKED_UP_BY_ENTITY);
 //   * whom it trusts and who is in another dimension: that one it cannot see hurt (EntityReference.getEntity asks every level) -
 //   and,
 //     as there, it looks at no second one for it.
@@ -332,6 +331,7 @@ struct ClassCode<Fox> {
         if (found.count() > 1) {  // dropItemStack: "new ItemEntity(level(), getX(), getY(), getZ(), itemStack)" - no delay
             g.spawn_item(found.with_count(found.count() - 1), g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], 0);
             row = g.ents_.by_slot(slot);
+            g.ents_.item[g.ents_.by_slot(lies)].shrink(found.count() - 1);  // "itemStack.split(count - 1)"
         }
         if (const ItemStack held = g.equipment(row, eq::kMainhand); !held.empty()) {  // spitOutItem
             ai::Self looks{};
@@ -343,6 +343,7 @@ struct ClassCode<Fox> {
             if (spat != kNone) g.set_item_thrower(spat, g.ents_.uuid[row]);
             g.mob_play_sound(row, gen::sound::kEntityFoxSpit, 1.0f, 1.0f);
         }
+        g.item_picked_up(row, lies);
         g.equip_in_world(row, eq::kMainhand, found.with_count(1));
         row = g.ents_.by_slot(slot);
         g.ents_.make_cold(row).drop_chance[eq::kMainhand] = pickup::kGuaranteedDrop;

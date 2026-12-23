@@ -10,13 +10,11 @@
 // How the one becomes the other is Mob.convertTo's, whatever the mob (Game::convert_mob, server/mobs/mob_animals.cpp).
 //
 // The other killedEntity there are: Entity's ("return true"), Creeper's (Game::killed_entity, server/mobs/mob_monsters.cpp) and
-// Player's, which counts a statistic - there are none here.
+// Player's, which counts a statistic.
 //
 // What one hands the other it hands as a tag (what_it_keeps), and the villager's class writes it and reads it as it does its own
 // (server/mobs/mob_villager.cpp). A zombie villager does nothing with its offers and its gossip: they lie in
 // entity::Cold::unread, and its experience behind its mind.
-//
-// What is NOT here: the advancement of whoever cured one (CURED_ZOMBIE_VILLAGER).
 #include <algorithm>
 
 #include "entity/variants.hpp"
@@ -24,6 +22,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/drowned.hpp"
 #include "server/mobs/villager.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -279,12 +278,8 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
         else if (was.drop_chance[s] > 1.0f)
             g.spawn_item(was.worn[s], x, y, z, 10);
     }
-    // "level.getPlayerByUUID(conversionStarter)": who cured it, if they are here to be thanked (onReputationEvent).
-    const auto here = [&] {
-        for (u32 pi = 0; pi < g.players_.size(); ++pi)
-            if (ents.uuid[pi] == how.starter) return true;
-        return false;
-    };
+    // "level.getPlayerByUUID(conversionStarter)": who cured it, if they are here to be thanked.
+    const u32 by = how.has_starter ? g.entity_with(how.starter) : kNone;
     // "villager.setVillagerDataFinalized(getVillagerDataFinalized()); villager.setVillagerData(getVillagerData())": one that was
     // never told what it is, is of its biome's kind in the end (finalizeSpawn, below).
     u32 made = ents.by_slot(slot);
@@ -295,12 +290,15 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
     c.bits |= cold::kPickUpLoot;  // (Villager's constructor: "setCanPickUpLoot(true)" - preserveCanPickUpLoot is not asked for)
     hand_to_villager(g, made, kept, undropped);
     // "villager.finalizeSpawn(level, ..., CONVERSION, null)" - and refreshBrain, which is the end of `loaded` here: nothing it
-    // goes by is another behind that -; then who cured it is thanked: "level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player,
-    // villager)".
+    // goes by is another behind that -; then who cured it is thanked: "CURED_ZOMBIE_VILLAGER.trigger(serverPlayer, this,
+    // villager); level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player, villager)". (The zombie is told of as nobody: it is gone
+    // here, where vanilla lets go of it behind this. No advancement of the jar's asks about it.)
     g.finalize_spawn(slot, nullptr, SpawnReason::kConversion);
     if ((made = ents.by_slot(slot)) != kNone) {
-        if (how.has_starter && here())
+        if (by < g.players_.size()) {
+            Game::Criteria::cured_zombie_villager(g, by, Game::Criteria::kNobody, made);
             Villagers::on_reputation_event(g, made, ReputationEvent::kZombieVillagerCured, how.starter);
+        }
         g.add_effect(made, entity::Effect{200, static_cast<u8>(fx::kNausea), 0});
     }
     if (!quiet) g.level_event(kZombieConverted, at, 0);

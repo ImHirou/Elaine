@@ -12,7 +12,7 @@
 // They all think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp, mob_sulfur_cube.cpp): what their minds make of
 // it - that one that was in a bucket is never removed for being far from everybody, that an axolotl's bucket keeps for how long
 // it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. That one has no gravity is not known of
-// it as it comes out: no bucket says so. Nor are here: statistics and advancements.
+// it as it comes out: no bucket says so.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
 
@@ -334,7 +335,15 @@ Game::Used Game::take_into_bucket(u32 pi, u32 row, u32 hand, const ItemStack& he
     game_event_of(events::kEntityInteract, row, pi);  // (Mob.interact's, of one that is gone by then: now)
     let_go(slot, true);                               // "if (pickupEntity instanceof Leashable leashable) leashable.dropLeash()"
     remove_entity(slot);
+    // "FILLED_BUCKET.trigger(serverPlayer, bucket)", behind createFilledResult. That puts `bucket` itself into the hand that is
+    // empty now, or on the ground; but where it goes into the inventory - a creative player's, and beside the rest of a stack of
+    // buckets - Inventory.add leaves nothing in it ("itemStack.setCount(addResource(itemStack))"), and what is told of is an
+    // empty stack: a creative player gets none of these advancements.
+    const Inventory& inv = players_[pi].menu.inv;
+    const bool put_away = players_[pi].instabuild() || (held.count() > 1 && inv.free_slot() != -1);
+    const ItemStack filled = put_away || !Criteria::heard(*this, pi, trigger::kFilledBucket) ? ItemStack() : full;
     filled_result(pi, hand, std::move(full), false);
+    Criteria::filled_bucket(*this, pi, filled);
     return Used::kSuccess;
 }
 

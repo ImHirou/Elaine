@@ -8,9 +8,8 @@
 //   Vindicator.applyRaidBuffs, Pillager.applyRaidBuffs (those of the others do nothing)
 // The goals of raiders are goals_raid.cpp's; what brings a patrol is spawner_patrols.cpp's.
 //
-// What is NOT here: the statistics raid_trigger and raid_win, and the criterion (no statistics, no advancements); /raid, which a
-// server registers only for a developer (RaidCommand: SharedConstants.DEBUG_DEV_COMMANDS); the debug subscription
-// minecraft:raids.
+// What is NOT here: /raid, which a server registers only for a developer (RaidCommand: SharedConstants.DEBUG_DEV_COMMANDS); the
+// debug subscription minecraft:raids.
 #include "server/mobs/raids.hpp"
 
 #include <algorithm>
@@ -26,6 +25,7 @@
 #include "server/items/loot.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/records/criteria.hpp"
 #include "text/text.hpp"
 
 #include PROTO_GEN_DIMENSION_TYPES_HPP
@@ -269,6 +269,7 @@ bool Game::raider_takes_banner(u32 slot, u32 item_slot) {
     }
     lies = ents_.by_slot(item_slot);
     const ItemStack banner = ents_.item[lies];
+    item_picked_up(row, item_slot);
     equip_in_world(row, equip::kHead, banner);
     row = ents_.by_slot(slot), lies = ents_.by_slot(item_slot);
     // "take(entity, itemStack.getCount()); entity.discard()"
@@ -407,11 +408,15 @@ Raid* Game::create_or_extend_raid(u32 pi, BlockPos at) {
     return r;
 }
 
-// absorbRaidOmen: "raidOmenLevel += effect.getAmplifier() + 1; raidOmenLevel = Mth.clamp(raidOmenLevel, 0, 5)".
+// absorbRaidOmen: "raidOmenLevel += effect.getAmplifier() + 1; raidOmenLevel = Mth.clamp(raidOmenLevel, 0, 5); if
+// (!hasFirstWaveSpawned()) { player.awardStat(Stats.RAID_TRIGGER); RAID_OMEN.trigger(player); }".
 void Game::absorb_raid_omen(Raid& r, u32 pi) {
     const entity::Active* omen = ents_.effects.find(ents_.slot[pi], fx::kRaidOmen);
     if (!omen) return;
     r.omen_level = std::clamp(r.omen_level + static_cast<i32>(omen->now.amplifier) + 1, 0, Raid::kMaxOmenLevel);
+    if (r.first_wave_spawned()) return;
+    award_stat(pi, stat::gen::kRaidTrigger);
+    Criteria::voluntary_exile(*this, pi);
 }
 
 // stop: it is over for good, and whoever saw its bar sees it no more. (Raids.tick takes it out of the list.)
@@ -556,7 +561,7 @@ void Game::tick_raid(Raid& r) {
 }
 
 // Raid.tick, forty ticks from the last blow: "status = VICTORY", and every hero that is in this dimension, lives and is no
-// spectator has the effect for as long as it lasts.
+// spectator has the effect for as long as it lasts - and, if it is a player, has won a raid.
 void Game::win_raid(Raid& r) {
     r.status = RaidStatus::kVictory;
     for (const Uuid& id : r.heroes) {
@@ -568,6 +573,9 @@ void Game::win_raid(Raid& r) {
                             static_cast<u8>(std::max(r.omen_level - 1, 0))};
         hero.flags = entity::Effect::kShowIcon;
         add_effect(row, hero);
+        if (row >= players_.size()) continue;
+        award_stat(row, stat::gen::kRaidWin);
+        Criteria::hero_of_the_village(*this, row);
     }
 }
 

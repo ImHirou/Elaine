@@ -23,8 +23,7 @@
 // whoever sees it.
 //
 // What is NOT here:
-//   * what lightning makes of a mooshroom and of a pig: server/lightning.cpp;
-//   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding).
+//   * what lightning makes of a mooshroom and of a pig: server/lightning.cpp.
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -36,6 +35,7 @@
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
@@ -335,16 +335,36 @@ void Game::breed(MobTick& t, u32 partner) {
         if (young.type == mobs::kNoOffspring || !can_spawn(young.type)) return;
         type = young.type;
     }
-    both_bred(t, partner);  // finalizeSpawnChildFromBreeding
+    // finalizeSpawnChildFromBreeding: "cause.awardStat(Stats.ANIMALS_BRED); BRED_ANIMALS.trigger(cause, this, partner,
+    // offspring)", before anything else of it. (The young one is told of once it is in the level, for only then is there one to
+    // ask about - at the end; vanilla's is an object that comes into it behind all this.)
+    const u32 by = who_bred(t.row, partner), partner_slot = ents_.slot[partner];
+    if (by != kNone) award_stat(by, stat::gen::kAnimalsBred);
+    both_bred(t, partner);
     entity_event(t.row, 18);
     if (mob_drops_) spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
+    u32 child = kNone;  // (its slot. "finalizeSpawnChildFromBreeding(level, partner, null)": a sniffer's, a frog's)
     if (lays)
         sniffer_lays(t.row);
     else if (!frog)
-        spawn_offspring(type, x, y, z, young);
+        child = spawn_offspring(type, x, y, z, young);
     t.row = ents_.by_slot(t.slot);
+    if (by != kNone) Criteria::bred_animals(*this, by, t.row, ents_.by_slot(partner_slot), ents_.by_slot(child));
     if (frog)
         ai::set_unit(*t.brain, *t.def, mobs::kMemoryIsPregnant);  // "setMemory(MemoryModuleType.IS_PREGNANT, Unit.INSTANCE)"
+}
+
+// "Optional.ofNullable(getLoveCause()).or(() -> partner.getLoveCause())": whose hand brought the two together. (getLoveCause
+// looks for a ServerPlayer in every dimension: EntityReference.getEntity, getPlayerInAnyDimension. So one who fed `row` and is in
+// another by now has it in vanilla, and not whoever fed the partner - and here nobody has.)
+u32 Game::who_bred(u32 row, u32 partner) {
+    for (const u32 of : {row, partner}) {
+        Uuid who;
+        if (!love_cause(of, who)) continue;
+        if (const u32 pi = entity_with(who); pi < players_.size()) return pi;
+        if (others_.who(who)) return kNone;
+    }
+    return kNone;
 }
 
 // "setAge(6000); partner.setAge(6000); resetLove(); partner.resetLove()", of the two whose goal this is. (Of the six thousand
