@@ -341,7 +341,7 @@ Shared places first; a class says it itself where vanilla's class does.
 | `filled_bucket`, of somebody in it | `Game::take_into_bucket` |
 | `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, in the click itself - though its screen may have to wait for a map (`Game::offers_ready`: `talks`) |
 | `villager_trade` | `Game::merchant_traded` (`AbstractVillager.notifyTrade`): once an offer that was sold, so several times a shift-click |
-| `raid_trigger`, `voluntary_exile`; `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
+| `raid_trigger`, `voluntary_exile` (no advancement asks for that trigger: the one of its name is a captain's death, `player_killed_entity`); `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
 | `cured_zombie_villager` | `ZombieVillagers::finish` |
 | `allay_drop_item_on_block` | the allay's `throw_one` |
 | `fishing_rod_hooked`, `fish_caught` | `Game::draw_in_hook` |
