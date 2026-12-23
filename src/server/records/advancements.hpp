@@ -160,7 +160,7 @@ class Advancements {
     void listen(u32 criterion);
     void unlisten(u32 criterion);
 
-    std::unique_ptr<State> state_;  // (36 KB a player, most of it never touched: it moves with the player and is not copied)
+    std::unique_ptr<State> state_;  // (34 KB a player, most of it never touched: it moves with the player and is not copied)
 };
 
 // update_advancements (ClientboundUpdateAdvancementsPacket).
