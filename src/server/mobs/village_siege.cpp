@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// VillageSiege (26.3): at midnight, one night in ten, twenty zombies come to a village a player is in - one every three ticks, by
-// where they last found a way in. (A custom spawner: docs/conventions/spawning.md; what a village is: villages.md.)
+// VillageSiege (26.3): at midnight it is drawn whether this night is one of a siege, as one in ten is; then, until it is day,
+// twenty zombies come to the first village a player is in - one every three ticks, about the place where one was found to stand.
+// (A custom spawner: docs/conventions/spawning.md; what a village is: villages.md.)
 //
 // A zombie is finished before it is put where it goes, as vanilla has it: how hard its place is, it asks of (0, 0, 0)
-// (SpawnGroup::unplaced) - so that one of a siege is seldom armed where players have lived for long. What differs: one that comes
-// on a chicken comes on it here; vanilla leaves the chicken at (0, 0, 0), and the zombie that sits on it where it was put,
-// without a tick, for as long as nobody is there.
+// (SpawnGroup::unplaced) - so that one of a siege is seldom armed where players have lived for long. What differs is a young
+// one's chicken, which vanilla looks for, or makes, about (0, 0, 0) as well: villages.md, "Where this differs from vanilla".
 #include <cmath>
 
 #include "server/game.hpp"
@@ -49,7 +49,8 @@ void Game::tick_village_siege(bool enemies) {
 }
 
 // tryToSetupSiege: about the first player that is in a village, on a circle of thirty-two blocks, the first of ten places with a
-// way in. (With none of the ten it is set up all the same: there are no zombies to send, and the night is over.)
+// way in. (With none of the ten it is set up all the same: what there is to send is what the dawn kept back of the last siege,
+// nearly always none, and then the night is over.)
 bool Game::set_up_siege() {
     VillageSiege& s = custom_spawners_.siege;
     for (u32 pi = 0; pi < players_.size(); ++pi) {

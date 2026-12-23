@@ -245,7 +245,7 @@ chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`
   where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
   weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
 - **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let
-  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: never wrong by more than that. `effective_difficulty` asks it. As
+  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: up to 64 off each time somebody comes or goes, and right on the average. `effective_difficulty` asks it. As
   in vanilla it does not mark its chunk: it is written when something else does.
 
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
