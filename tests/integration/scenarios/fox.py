@@ -218,11 +218,20 @@ def test_fox_lands_in_the_snow(srv: Server):
     run_command(a, f"fill {fx - 2} {fy} {fz - 7} {fx + 10} {fy} {fz + 12} snow")
     fox = _mob(a, "kFox", f"summon fox {x + 4} {y} {z - 6} {{}}")
     _mob(a, "kChicken", f"summon chicken {x + 4} {y} {z + 3} {{NoAI:1b}}")
-    _fox_until(a, 1200, lambda: _fox_flags(a, fox) & FOX_POUNCES)
-    # (It goes eight blocks at the most: 0.8 a tick, and 0.91 of that in the next. She is ten further on than she was.)
-    run_command(a, f"tp @e[type=chicken] {x + 4} {y} {z + 13}")
-    events = len(a.level_events)
-    _fox_until(a, 60, lambda: _fox_flags(a, fox) & FOX_FACEPLANTED)
+    # The goal is asked every other tick, and between two of them it looks at the hen again, up to thirty degrees a tick (LookControl): if it
+    # comes down in the tick behind one that asked, it is hardly pitched when it is asked, and only stands there. So: until it sticks - a jump
+    # in two or so; twenty of them.
+    for _ in range(20):
+        _fox_until(a, 1200, lambda: _fox_flags(a, fox) & FOX_POUNCES)
+        # (It goes eight blocks at the most: 0.8 a tick, and 0.91 of that in the next. She is ten further on than she was.)
+        run_command(a, f"tp @e[type=chicken] {x + 4} {y} {z + 13}")
+        events = len(a.level_events)
+        _fox_until(a, 60, lambda: _fox_flags(a, fox) & FOX_FACEPLANTED or not _fox_flags(a, fox) & FOX_POUNCES)
+        if _fox_flags(a, fox) & FOX_FACEPLANTED:
+            break
+        run_command(a, f"tp @e[type=fox] {x + 4} {y} {z - 6}")
+        run_command(a, f"tp @e[type=chicken] {x + 4} {y} {z + 3}")
+    assert _fox_flags(a, fox) & FOX_FACEPLANTED
     _fox_until(a, 45, lambda: not _fox_flags(a, fox) & FOX_FACEPLANTED)
     # (One tick in five: that forty of them have none is one time in 7000.)
     assert [e for e in a.level_events[events:] if e[0] == 2001 and e[2] == snow], a.level_events[events:]
