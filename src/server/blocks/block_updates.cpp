@@ -229,16 +229,21 @@ bool Game::remove_block(BlockPos pos) {
     return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(world_.block(pos.x, pos.y, pos.z))));
 }
 
-// Level.destroyBlock(pos, dropResources, `by`, updateLimit): the block breaks by itself - whoever
-// is near sees and hears it, it drops what its loot table gives no tool and nobody (Block.dropResources:
-// server/items/loot.cpp), and is gone.
+// Level.destroyBlock(pos, dropResources, `by`, updateLimit): the block breaks by itself, or by whom `by` names - whoever
+// is near sees and hears it, it drops what its loot table gives no tool, and that one or nobody (Block.dropResources:
+// server/items/loot.cpp; snow and a chorus flower drop nothing where there is nobody), and is gone.
 bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::is_air(state)) return false;
+    const u32 breaker = by == kNone ? kNone : ents_.slot[by];  // (what comes out of a block is an entity: rows move)
     spawn_destroy_particles(pos, state);
-    if (drop) drop_resources(state, pos);
+    if (drop) {
+        if (UNLIKELY(breaker != kNone) && world::block_info_of(state).kind == block_kind::kBeehive)
+            hive_broken_by(pos, state, breaker);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
+        drop_resources(state, pos, {}, breaker != kNone);
+    }
     if (!set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit)) return false;
-    game_event(events::kBlockDestroy, pos, by, state);
+    game_event(events::kBlockDestroy, pos, breaker == kNone ? kNone : ents_.by_slot(breaker), state);
     return true;
 }
 

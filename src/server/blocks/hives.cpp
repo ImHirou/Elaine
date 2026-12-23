@@ -389,6 +389,7 @@ u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeR
     const double delta = blocked ? 0.0 : 0.55 + static_cast<double>(size.width / 2.0f);
     snap_mob(row, x + delta * world::kStepX[facing], y - static_cast<double>(size.height / 2.0f),
              z + delta * world::kStepZ[facing]);
+    tracker_.created_as_it_is(row);  // (it is added to its level there: nobody is shown one in the middle of its hive)
     play_sound(gen::sound::kBlockBeehiveExit, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     game_event(events::kBlockChange, pos, row, world_.block(pos.x, pos.y, pos.z));
     return slot;
@@ -635,9 +636,9 @@ void Game::hive_destroyed(u32 pi, BlockPos pos, BlockState state, const ItemStac
     anger_bees_near(pos);
 }
 
-// BeehiveBlock.getDrops of an explosion: what TNT, a creeper, a wither or its skull or a minecart of TNT blew up lets
-// its bees out first.
-void Game::hive_exploded(BlockPos pos, BlockState state, u32 source) {
+// BeehiveBlock.getDrops, of who broke it (LootContextParams.THIS_ENTITY): what TNT, a creeper, a wither or its skull or a
+// minecart of TNT blew up - or a wither broke (Game::break_block) - lets its bees out first. Of anybody else it is nothing.
+void Game::hive_broken_by(BlockPos pos, BlockState state, u32 source) {
     if (source == kNone) return;
     const u32 row = ents_.by_slot(source);
     if (row == kNone) return;

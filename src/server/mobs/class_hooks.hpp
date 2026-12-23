@@ -41,7 +41,7 @@ struct ClassHooks {
     // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
     // What its tick() does ahead of "super.": where it is, how it moves (`ents_.vx`) and how large it is afterwards is what the
     // rest of its tick goes by. `row` is where the mob is then; false: it is gone. (Of one that rests, too, which wakes if it
-    // moves.)
+    // moves: so what an aiStep counts ahead of "super." while it rests - a fox, since when it has not eaten - is done here.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
     // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
     // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
@@ -55,6 +55,8 @@ struct ClassHooks {
     // behind that in the method is this function's to do, and first of all `XAi.updateActivity(this)`: nobody else does
     // (ai::set_active_to_first_valid: mob-brains.md).
     void (*step)(Game::MobTick& t) = nullptr;
+    // Whether its Brain has a tick there at all ("if (isBaby()) getBrain().tick(level, this)"): false, not in this one.
+    bool (*brain_ticks)(const Game& g, u32 row) = nullptr;
     // A MoveControl, a LookControl, a JumpControl of its own: tick(). "super." is ai::move_control, ai::look_control,
     // ai::jump_control (ai/control.hpp).
     void (*move_control)(Game::MobTick& t) = nullptr;
@@ -78,6 +80,12 @@ struct ClassHooks {
     // wantsToSwim (a drowned's), of one that has its AI: asked as its tick begins (updateSwimming) and as it moves.
     bool (*wants_to_swim)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
 
+    // ---- how it goes
+    // isCrouching, isSprinting, isSteppingCarefully, of a class that is ever one of them: `kind` is how this one moves, and each
+    // of the three is set in it, as it is now (Kind::crouches, sprints, steps_lightly). Asked as its tick begins and again behind
+    // its thought.
+    void (*goes)(const Game& g, u32 row, phys::Kind& kind) = nullptr;
+
     // ---- what is heard of it
     // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
     u32 (*ambient)(Game& g, u32 row, const ai::Mind& m, u32 sound) = nullptr;
@@ -85,6 +93,10 @@ struct ClassHooks {
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
+    // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
+    float (*volume)(const Game& g, u32 row, float volume) = nullptr;
+    // getAmbientSoundInterval: `interval` is its type's.
+    i32 (*ambient_interval)(const Game& g, u32 row, i32 interval) = nullptr;
 
     // ---- what it hears (docs/conventions/game-events.md, "A mob that listens")
     // Its VibrationSystem.Data, in what its class keeps: whoever has this listens, and has the next two; Game::tick_mob_ear(slot,
@@ -129,6 +141,13 @@ struct ClassHooks {
     void (*anger_ends)(Game& g, u32 row, i64 end) = nullptr;
     // isInvulnerableTo, beside LivingEntity's: true, nothing of this source hurts it.
     bool (*invulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ...and ahead of it: true, what LivingEntity's says of this source is not asked - that no fire hurts its type, that nothing
+    // hurts it.
+    bool (*vulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ignoreExplosion: true, a blast neither hurts it nor throws it.
+    bool (*ignores_explosion)(const Game& g, u32 row) = nullptr;
+    // getSecondsToDisableBlocking, in the place of LivingEntity's (what its weapon says): Game::disables_blocking asks.
+    float (*disables_blocking)(const Game& g, u32 row) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -168,6 +187,9 @@ struct ClassHooks {
     void (*teleports)(Game& g, u32 row) = nullptr;
     // getWalkTargetValue(pos)
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
+    // canBeCollidedWith(other), of one that is a wall now and not then - `other` kNone: to nobody in particular. It is asked
+    // while the game has it among the walls: Game::be_wall, which its class calls wherever that may change.
+    bool (*solid)(const Game& g, u32 row, u32 other) = nullptr;
     // getLightLevelDependentMagicValue
     float (*brightness)(const Game& g, u32 row) = nullptr;
     // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence. (Where one comes by itself the
@@ -176,7 +198,8 @@ struct ClassHooks {
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
-    // isSleeping, of what sleeps in no bed: it goes through no portal, nobody pushes it, and no wall smothers it.
+    // isSleeping, of what sleeps in no bed: it goes through no portal, no wall smothers it, and who pushes it moves neither
+    // (LivingEntity.push(entity)) - in its own turn it pushes who is awake, as anybody does.
     bool (*sleeps)(const Game& g, u32 row) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;
@@ -204,6 +227,8 @@ struct ClassHooks {
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and of what a tag describes and is no entity yet: a spawner looks whether there is room for it.
+    PoseSize (*size_to_be)(u32 type, const nbt::Tag& tag) = nullptr;
     // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
     // (EntityDimensions.scale: "attachments.scale(..)").
     float (*scale)(const Game& g, u32 row) = nullptr;
@@ -290,6 +315,9 @@ struct ClassHooks {
     // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
     // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
     void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
+    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk.)
+    void (*boarded)(Game& g, u32 row, u32 rider) = nullptr;
+    void (*got_off)(Game& g, u32 row, u32 rider) = nullptr;
     // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.
     // (handleStopJump is empty in every class that has it.)
     bool (*can_jump)(const Game& g, u32 row) = nullptr;
@@ -298,6 +326,10 @@ struct ClassHooks {
     void (*open_screen)(Game& g, u32 row, u32 pi) = nullptr;
     // canBeLeashed, of a class whose row in gen::leashes says that it goes by what the mob is at (kCanUnlessAngry)
     bool (*can_be_leashed)(const Game& g, u32 row) = nullptr;
+    // notifyLeashHolder: `led`, whose lead it holds, says so in every tick of its own.
+    void (*leads)(Game& g, u32 row, u32 led) = nullptr;
+    // onElasticLeashPull, behind Leashable's: the lead that it is on itself has pulled it.
+    void (*pulled)(Game& g, u32 row, ai::Mind& m) = nullptr;
 
     // ---- what an operator is told of it
     // registerDebugValues, of the one value its class registers beside Mob's: written into `out` as its codec has it - and which

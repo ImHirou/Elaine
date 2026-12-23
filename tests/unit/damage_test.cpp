@@ -129,6 +129,9 @@ TEST(Damage, TheTablesAreTheJars) {
     EXPECT_TRUE(dmg::kEntity[et::kEnderman].flags & dmg::kWaterSensitive);
     EXPECT_NE(dmg::kEntity[et::kDrowned].hurt, dmg::kEntity[et::kDrowned].hurt_wet);
     EXPECT_EQ(dmg::kEntity[et::kPlayer].pitch, dmg::kPitchOne);
+    // getVoicePitch of a baby is "+ 1.5f" (LivingEntity) - and "+ 2.0f" of a ZombieVillager.
+    EXPECT_EQ(dmg::kEntity[et::kZombie].pitch, dmg::kPitchVoice);
+    EXPECT_EQ(dmg::kEntity[et::kZombieVillager].pitch, dmg::kPitchYoungTwo);
     EXPECT_EQ(dmg::kEntity[et::kBat].volume, 0.1f);
     EXPECT_EQ(dmg::kEntity[et::kItem].hurt, 0) << "what does not live has no row";
 }

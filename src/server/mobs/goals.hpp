@@ -133,6 +133,14 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// The fields of TemptGoal (goals_idle.cpp): a goal that is one begins with them.
+struct TemptState {
+    double p[3];    // px, py, pz: where the player stood as it began - and, of one that can be scared, last was six blocks off
+    float rot[2];   // pRotX, pRotY: how they looked, of one that can be scared
+    u64 player;     // the player it follows (an entity handle)
+    i32 calm_down;  // calmDown: selector ticks until it may be tempted again
+    bool running;
+};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -242,8 +250,8 @@ struct VindicatorOwn {  // Vindicator
     bool johnny;        // isJohnny
 };
 // The fields of the goals that a class has one of its own of, which is that and a question more - it begins with them:
-// FollowParentGoal (goals_animals.cpp; BreedGoal's are above), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), AvoidEntityGoal and
-// FleeSunGoal (goals_attack.cpp; MeleeAttackGoal's are below).
+// FollowParentGoal (goals_animals.cpp; BreedGoal's are above), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), AvoidEntityGoal
+// and FleeSunGoal (goals_attack.cpp; MeleeAttackGoal's are below).
 struct FollowParentState {
     u64 parent;          // parent: an entity handle
     i32 time_to_recalc;  // timeToRecalcPath
@@ -254,7 +262,7 @@ struct PanicState {
 };
 struct AvoidState {
     ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
+    u64 to_avoid;    // toAvoid: an entity handle
 };
 struct LookAtState {
     u64 look_at;    // lookAt: an entity handle
@@ -460,6 +468,7 @@ struct BlockGoal {
     double accepted = 1.0;  // acceptedDistance
     i32 recalculate = 40;   // shouldRecalculatePath: every so many ticks on its way it asks for its way anew
     bool itself = false;    // getMoveToTarget: the block, and not the cell above it
+    i32 wait = 0;           // nextStartTick: the looks until it searches again, where they are not drawn
 };
 
 // DoorBlock.isWoodenDoor: a door a hand opens (goals_doors.cpp).
@@ -487,6 +496,7 @@ struct Goals {
     static void panic_start(T& t, const Row& row, void* state);
     static void panic_stop(T& t, const Row& row, void* state);
     static bool tempt_can_use(T& t, const Row& row, void* state);
+    static bool tempt_keeps_still(T& t, TemptState& s);
     static void tempt_start(T& t, const Row& row, void* state);
     static void tempt_stop(T& t, const Row& row, void* state);
     static void tempt_tick(T& t, const Row& row, void* state);

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The axolotl (net.minecraft.world.entity.animal.axolotl: Axolotl, AxolotlAi, PlayDead, ValidatePlayDead; and
-// AxolotlAttackablesSensor; 26.3): it walks and swims along one path, is after whatever hunts in the water and hunts what lives
-// there
-// - and then nobody for two minutes -, lies as if it were dead when it is hurt in it and heals meanwhile, and whoever kills what
-// it is after gets some of that health too. Its brain's rows are generated (tools/mcgen/mobs/axolotl.py); each function is named
-// for the method it follows:
+// AxolotlAttackablesSensor; 26.3): it walks and swims along one path, hunts what lives in the water and then nobody for two
+// minutes, and is after what hunts there whenever it sees it; hurt in the water it lies as if it were dead, and mends; and it
+// lends some of that to the player who kills what it is after. Its brain's rows are generated (tools/mcgen/mobs/axolotl.py); each
+// function is named for the method it follows:
 //   AxolotlAi.updateActivity, Axolotl.customServerAiStep   what it is at, and that it is seen to play dead
 //   hurtServer, PlayDead, ValidatePlayDead                 when it does, and for how long
 //   AxolotlAttackablesSensor, findNearestValidAttackTarget whom it is after
@@ -18,6 +17,7 @@
 #include "server/mobs/class_hooks.hpp"
 
 #include "ai/control.hpp"
+#include "base/among.hpp"
 #include "nbt/nbt.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
@@ -41,11 +41,6 @@ constexpr i64 kHuntingCooldown = 2400;                       // AxolotlAi.update
 constexpr float kSpeedOnLand = 0.15f;                        // AxolotlAi.SPEED_MULTIPLIER_ON_LAND
 constexpr u32 kRareOneIn = 1200, kCommon = 4, kRare = 4;     // RARE_VARIANT_CHANCE; LUCY .. CYAN; BLUE
 constexpr double kDetection = 8.0 * 8.0, kHelpRange = 20.0;  // AxolotlAttackablesSensor; PLAYER_REGEN_DETECTION_RANGE
-
-template <usize N>
-bool one_of(const unsigned short (&types)[N], u32 type) {
-    return std::find(std::begin(types), std::end(types), type) != std::end(types);
-}
 
 }  // namespace
 
@@ -134,7 +129,7 @@ struct ClassCode<Axolotl> {
         const bool sated = ai::has_memory(b, d, mobs::kMemoryHasHuntingCooldown);
         const u32 found = Behaviors::visible_closest(t, [&](u32 row) {
             const u32 type = g.ents_.type[row];
-            if (!one_of(mobs::axolotl::kAlwaysHostiles, type) && (sated || !one_of(mobs::axolotl::kHuntTargets, type)))
+            if (!base::among(mobs::axolotl::kAlwaysHostiles, type) && (sated || !base::among(mobs::axolotl::kHuntTargets, type)))
                 return false;
             const double dx = g.ents_.x[row] - t.self.x, dy = g.ents_.y[row] - t.self.y, dz = g.ents_.z[row] - t.self.z;
             return dx * dx + dy * dy + dz * dz <= kDetection && in_water(g, row) && Behaviors::attackable(t, row);
@@ -157,8 +152,7 @@ struct ClassCode<Axolotl> {
     // (Whoever has died is here for twenty ticks more, and this is asked in each: one that is gone by then died in no fight of
     // its.)
     static bool stop_attacking(T& t, const Row& row, void* state) {
-        const ai::Memory* after = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
-        const u32 target = after ? t.g.ents_.resolve(after->v.entity) : kNone;
+        const u32 target = Behaviors::attack_target(t);
         const bool done = Behaviors::stop_attacking_trigger(t, row, state);
         if (target != kNone && !ai::has_memory(*t.brain, *t.def, mobs::kMemoryAttackTarget)) on_stop_attacking(t, target);
         return done;

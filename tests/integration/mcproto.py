@@ -153,6 +153,7 @@ DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAG
 BOAT_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_boat")}   # ...of a boat: its hits, its paddles, how long it rocks over bubbles
 CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
+WARDEN_DATA = _constants("entities.hpp", "warden")        # ...of a warden: how angry it is at whom it is angriest at, or is after
 FISH_DATA = _constants("entities.hpp", "abstract_fish")   # ...of a fish: FISH_DATA["kFromBucket"]
 TROPICAL_FISH_DATA = _constants("entities.hpp", "tropical_fish")    # ...of a tropical fish: its pattern and two colours in one int
 SALMON_DATA = _constants("entities.hpp", "salmon")        # ...of a salmon: SALMON_DATA["kType"] (0 small, 1 medium, 2 large)
@@ -168,6 +169,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS |= {SOUND[k] for k in ("kEntityCatPurreow", "kEntityCatRoyalPurreow", "kEntityBabyCatPurreow")}  # (...and one of two of a cat that is tame)
 AMBIENT_SOUNDS |= {SOUND_IDS["entity.allay.ambient_with_item"], SOUND_IDS["entity.allay.ambient_without_item"]}
 AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")

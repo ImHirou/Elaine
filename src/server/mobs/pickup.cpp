@@ -17,7 +17,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a happy ghast...).
+//     some of them say otherwise than Mob does of what they take (a sulfur cube, a villager).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -292,20 +292,31 @@ bool Game::pick_up_loot(u32 slot) {
 }
 
 // "level.getEntitiesOfClass(ItemEntity.class, area, e -> !e.hasPickUpDelay() && e.isAlive() && ...)", and of what it finds the
-// first: the one that has lain there longest, as pick_up_loot has them. (A goal's of what it goes to: Fox's ALLOWED_ITEMS,
-// Panda.canPickUpAndEat - of which `takes` is what is asked of the stack.) Its row; kNone: none is there.
+// first: of the section that comes first (EntitySectionStorage.forEachAccessibleNonEmptySection: by x from the least up, and in
+// one x as the sections' keys sort, z and then y from nought up and those below nought behind) the one that has lain there
+// longest. (A goal's of what it goes to: Fox's ALLOWED_ITEMS, Panda.canPickUpAndEat - of which `takes` is what is asked of the
+// stack.) Its row; kNone: none is there.
 u32 Game::first_item_in(u32 slot, const world::Aabb& area, bool (*takes)(const ItemStack& stack)) const {
     if (LIKELY(item_slot_.empty())) return kNone;
     constexpr double kHalf = 0.125;  // (the cells are by where an item stands: pick_up_loot)
-    u32 found = kNone, order = ~0u;
+    struct Place {                   // where one is in that order
+        i32 x;
+        u32 z, y, order;
+        auto operator<=>(const Place&) const = default;
+    };
+    u32 found = kNone;
+    Place first{};
     item_grid_.for_each(item_cell_of(area.min[0] - kHalf), item_cell_of(area.min[2] - kHalf), item_cell_of(area.max[0] + kHalf),
                         item_cell_of(area.max[2] + kHalf), [&](u32 lies) {
                             const u32 row = ents_.by_slot(lies), k = item_of_slot_[lies];
-                            if (row == kNone || k == kNone || movers_[lies].order >= order) return;
+                            if (row == kNone || k == kNone) return;
+                            const Place at{floor_int(ents_.x[row]) >> 4, static_cast<u32>(floor_int(ents_.z[row]) >> 4),
+                                           static_cast<u32>(floor_int(ents_.y[row]) >> 4), movers_[lies].order};
+                            if (found != kNone && first < at) return;
                             const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
                             if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) return;
                             if (ents_.item[row].empty() || (takes && !takes(ents_.item[row]))) return;
-                            if (world::intersects(area, box_of(row))) found = row, order = movers_[lies].order;
+                            if (world::intersects(area, box_of(row))) found = row, first = at;
                         });
     return found;
 }
