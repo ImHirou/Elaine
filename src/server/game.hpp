@@ -767,6 +767,15 @@ class Game {
     void tell_hub(Setting setting, std::span<const u8> value, Uuid key = {});
     void hear_setting(std::span<const u8> record);
     void hear_number(Setting setting, i64 value);
+    // The game rules by their rows (server/game_rules.hpp): for /gamerule and the hub's word. Whoever goes by one reads its
+    // field.
+    struct RuleField {
+        bool Game::* flag = nullptr;
+        i32 Game::* number = nullptr;
+    };
+    static const RuleField kRuleFields[];
+    i32 game_rule(u32 rule) const;
+    void put_game_rule(u32 rule, i32 value);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
@@ -1207,6 +1216,7 @@ class Game {
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
+    bool shot_may_interact(u32 slot);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
     void shot_knocks(u32 slot, u32 victim, u32 owner);      // AbstractArrow.doKnockback
@@ -1381,10 +1391,11 @@ class Game {
     ItemStack ammo_at(u32 pi, i32 at) const;
     static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
     u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
+    static u32 draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, std::vector<ItemStack>& drawn);
     void shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
                            bool critical, u32 target);
     void use_crossbow(u32 pi, const ItemStack& held, u32 hand);
-    void crossbow_tick(u32 pi, u32 hand, i32 remaining);
+    void crossbow_tick(u32 row, u32 hand, i32 used);
     bool load_crossbow(u32 pi, u32 hand);
     void shoot_crossbow(u32 row, u32 hand, float power, float uncertainty, u32 target);
     // CrossbowItem.startSoundPlayed, midLoadSoundPlayed: fields of the item and not of whoever loads one, so that two who do it
@@ -1696,7 +1707,8 @@ class Game {
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
     void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept);
-    void change_brain(u32 row, u32 brain);
+    void change_brain(u32 row, u32 brain);  // (of who has no MobTick of it in hand: the caller's would keep the old brain's rows)
+    void change_brain(MobTick& t, u32 brain);
     void renew_brain(MobTick& t, u32 brain);
     u32 scheduled_activity(u32 schedule) const;
     struct Sensed {  // one a sensor found, and how far off (squared)
@@ -1856,6 +1868,7 @@ class Game {
     void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
+    Used mob_interact_shared(u32 pi, u32 row, u32 hand);  // ...behind a class's own of it: "super."
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
@@ -2027,8 +2040,48 @@ class Game {
     void perform_ranged_attack(MobTick& t, u32 target, float power);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
-    void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
-    void mob_stop_using(u32 row, ai::Mind& mind);
+    // ---- what a mob uses in a hand (server/mobs/item_use.cpp): any mob, any item
+    bool mob_uses(u32 row) const { return (ents_.living_flags[row] & entity::living_flag::kUsingItem) != 0; }  // isUsingItem
+    void mob_start_using(u32 row, ai::Mind& mind, u32 hand);           // `hand`: 0 the main one, 1 the other
+    void mob_stop_using(u32 row, ai::Mind& mind, bool spent = false);  // spent: it was the last of its stack that it used
+    void mob_release_using(u32& row, ai::Mind& mind);
+    bool mob_use_tick(u32& row, ai::Mind& mind);
+    void mob_finish_using(u32& row, ai::Mind& mind);
+    void show_used(u32 row, u32 slot);
+    // ...a crossbow (CrossbowAttackMob, Monster.getProjectile, CrossbowItem.tryLoadProjectiles)
+    bool mob_load_crossbow(u32 row, u32 hand);
+    void perform_crossbow_attack(MobTick& t, float power);
+    void set_charging_crossbow(u32 row, bool charging);
+    i32 crossbow_charge(u32 row, const ai::Mind& mind) const;  // CrossbowItem.getChargeDuration(getUseItem(), this)
+    bool holds_in_main(u32 row, u32 item) const {              // "getMainHandItem().is(item)"
+        const ItemStack& held = equipment(row, item::equip::kMainhand);
+        return !held.empty() && held.item() == item;
+    }
+    bool can_use_non_melee(u32 row, const ItemStack& stack) const;             // Mob.canUseNonMeleeWeapon
+    bool within_attack_range(const MobTick& t, u32 target, i32 margin) const;  // BehaviorUtils.isWithinAttackRange
+    // ...and a spear that is held out
+    struct Stab {  // LivingEntity.recentKineticEnemies: whom, and at which tick of the game
+        entity::Handle whom;
+        u64 at;
+        u32 next;  // of the same mob's - or of the free ones; ~0: the last
+    };
+    std::vector<Stab> stabs_;
+    u32 free_stab_ = ~0u;
+    bool recently_stabbed(ai::Mind& mind, entity::Handle whom, u64 within);
+    void forget_stabbed(ai::Mind& mind);
+    bool mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
+    // Entity.lastKnownPosition and lastKnownSpeed, of whatever lives and moves by itself: how far each came in the tick before
+    // its last. By slot, and noted only while somebody holds a spear out - nothing else asks (known_speed).
+    struct KnownSpeed {
+        double at[3];     // where it was as its last tick began
+        double speed[3];  // ...less where it was as the one before that did
+        entity::Handle who;
+        u64 pass;  // the pass over the entities that tick was in
+    };
+    std::vector<KnownSpeed> known_speeds_;
+    u64 speeds_from_ = 0, speeds_until_ = 0;  // the passes in which they are noted; both 0: none
+    void ask_known_speeds();
+    void note_known_speed(u32 slot, u32 row);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
@@ -2152,6 +2205,10 @@ class Game {
     const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
     bool angry_at(u32 row, const ai::Mind& mind, u32 target) const;
     bool angry(const struct NeutralOwn& anger) const;
+    void set_anger_end(u32 row, struct NeutralOwn& n, i64 end);
+    bool valid_player_target(u32 who) const;
+    void start_anger_timer(u32 row, struct NeutralOwn& anger);
+    void refresh_universal_anger(u32 row, ai::Mind& mind);
     void stop_being_angry(u32 row, ai::Mind& mind);
     void update_persistent_anger(u32 row, ai::Mind& mind, bool stay_angry);
     void forgive_dead_player(u32 pi);
@@ -2297,6 +2354,7 @@ class Game {
     Used camel_interact(u32 pi, u32 row, u32 hand);
     void write_camel_tag(u32 row, nbt::Writer& w, bool all) const;
     phys::Kind kind_of(u32 slot, u32 row) const;
+    void resize_body(u32 row, phys::Kind& kind) const;  // ...as large as it is now, and what goes by that (ClassHooks::body)
     // ---- who sits on whom (server/riding.cpp; docs/conventions/riding.md). The relation is the entity table's: read
     // ents_.riding (by slot) or these (by row; kNone: nobody). What changes it is start_riding and stop_riding alone. Either may
     // put somebody elsewhere, and what a dismount does may make or remove entities: ask for rows again behind them.
@@ -3130,7 +3188,11 @@ class Game {
     i32 safe_for(u32 row) const;
     void keep_safe(u32 row, i32 ticks);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
+    bool invulnerable_to(u32 row, const DamageSource& source) const;  // ...LivingEntity's, with its class's own
     bool scales_with_difficulty(const DamageSource& source) const;
+    // "!getGameRules().get(MOB_GRIEFING) && who instanceof Mob": of who is behind a hit (DamageSource.getEntity), or by its row.
+    bool spared_by_rule(const DamageSource& source) const;
+    bool spared_by_rule(u32 row) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
@@ -3148,7 +3210,7 @@ class Game {
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
     static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
-    void use_sound(u32 pi, const item::Edible& e);
+    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
@@ -3178,7 +3240,14 @@ class Game {
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
-    void knockback(u32 row, double power, double xd, double zd);
+    // LivingEntity.knockback(power, xd, zd, source, damage, comesFromEffect): what it is thrown for, which a class of its own
+    // asks (ClassHooks::knockback).
+    struct Thrown {
+        const DamageSource* source = nullptr;
+        float damage = 0.0f;
+        bool from_effect = false;
+    };
+    void knockback(u32 row, double power, double xd, double zd, const Thrown& by);
     void mark_hurt(u32 row);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
@@ -3214,7 +3283,7 @@ class Game {
     DamageSource attack_source(u32 pi, const ItemStack& weapon) const;
     bool can_crit(u32 pi, u32 row) const;
     void attack(u32 pi, u32 row, u32 part = kNone);
-    void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
+    void extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
@@ -3238,10 +3307,10 @@ class Game {
         entity::Handle who;
         u32 part = kNone;
     };
-    void entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit);
+    void entities_along(u32 row, const ItemStack& weapon, std::vector<Touched>& hit);
     bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
     void piercing_attack(u32 pi);
-    void kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining);
+    void kinetic_tick(u32 row, const ItemStack& stack, u32 hand, i32 used);
     void post_piercing_attack(u32 pi);
     bool can_smash(u32 pi) const;
     float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
@@ -3695,8 +3764,9 @@ class Game {
     bool remove_block(proto::BlockPos pos);
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit, u32 by = kNone);
     // ---- what a block drops (server/items/loot.cpp)
+    // `radius`: that of an explosion whose drops decay (LootContextParams.EXPLOSION_RADIUS); null: none.
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
-                     std::vector<ItemStack>& out, u32 interact = 0);
+                     std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
     void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
@@ -3970,7 +4040,7 @@ class Game {
     // ---- cauldrons (server/blocks/cauldrons.cpp)
     Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lower_cauldron(world::BlockState state, proto::BlockPos pos);
-    void melt(proto::BlockPos pos);  // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void melt(proto::BlockPos pos, u32 by);  // what burns in powder snow or in a cauldron (phys::Body::melted)
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
@@ -5236,7 +5306,7 @@ class Game {
     i32 random_between(i32 least, i32 most) { return static_cast<i32>(random_int(static_cast<u32>(most - least + 1))) + least; }
 
     // ---- TNT and explosions (server/entities/explosion.cpp)
-    void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound, u32 by = kNone, u32 event = events::kPrimeFuse);
+    bool prime_tnt(proto::BlockPos pos, i32 fuse, bool sound, u32 by = kNone, u32 event = events::kPrimeFuse);
     void tick_tnt(u32 slot, u32 row);
     // What kind of explosion: TNT's unless it says otherwise (ExplosionDamageCalculator and the
     // ExplosionInteraction of Level.explode).
@@ -5259,6 +5329,10 @@ class Game {
         bool keeps_blocks = false;
         bool from_centre = false;   // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
         bool spares_rails = false;  // a cart of TNT that was primed: a rail stays, and what is under it (BlastRule::kSparesRails)
+        // Level.ExplosionInteraction, of one that breaks blocks: which rule says whether what they drop decays - and a mob's
+        // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
+        enum Interaction : u8 { kTnt, kBlock, kMob };
+        Interaction interaction = kTnt;
     };
     static Blast tnt_blast();
     static Blast wind_blast(float knockback, u32 sound);  // a burst of wind (server/entities/wind_charges.cpp)
@@ -5361,7 +5435,7 @@ class Game {
     // it tick by tick (take_monsters).
     bool turned_peaceful_ = false;
     bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
-    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting, /gamerule
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
     i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
@@ -5377,6 +5451,15 @@ class Game {
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
     bool spawner_blocks_work_ = true;
     bool spawn_wardens_ = true;
+    // The game rules mobs go by, each by its name (server/game_rules.hpp; /gamerule, kept by the world).
+    bool mob_griefing_ = true;
+    bool universal_anger_ = false, forgive_dead_players_ = true;
+    i32 max_entity_cramming_ = 24;  // 0: any number
+    bool mob_drops_ = true, block_drops_ = true, entity_drops_ = true;
+    bool block_explosion_drop_decay_ = true, mob_explosion_drop_decay_ = true, tnt_explosion_drop_decay_ = false;
+    bool tnt_explodes_ = true, projectiles_can_break_blocks_ = true;
+    bool show_death_messages_ = true;
+    bool spawn_patrols_ = true, spawn_phantoms_ = true, spawn_wandering_traders_ = true;
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;

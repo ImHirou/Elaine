@@ -365,12 +365,16 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
     item::potion_effects(stack, given);
     const float scale = item::potion_duration_scale(stack);
     const u32 self = ents_.slot[pi];
+    // ("Player player = user instanceof Player p ? p : null": what a mob drinks is nobody's doing.)
+    const u32 by = pi < players_.size() ? self : kNone;
     for (const item::EffectInstance& i : given) {
+        const u32 row = ents_.by_slot(self);  // (one of them may be the end of a mob, and what it leaves moves rows)
+        if (row == kNone) return;
         const entity::Effect e = entity::Effect::of(i).scaled(scale);
         if (fx::kInfo[e.effect].instantaneous)
-            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self, self);
+            apply_instant_effect(row, e.effect, e.amplifier, 1.0, by, by);
         else
-            add_effect(pi, e);
+            add_effect(row, e);
     }
 }
 
@@ -538,9 +542,10 @@ void Game::tell_effects(u32 pi, u32 of) {
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
-            // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
-            // made with here, on. Fifteen places drawn in the cube about its feet; of them the first
-            // two or three that can be replaced and have something sturdy under them become cobwebs.
+            // WeavingMobEffect: "if (mob instanceof Player || getGameRules().get(MOB_GRIEFING))".
+            // Fifteen places drawn in the cube about its feet; of them the first two or three that can be replaced and have
+            // something sturdy under them become cobwebs.
+            if (!mob_griefing_ && row >= players_.size()) break;
             const u32 wanted = 2 + random_int(2);  // Mth.randomBetweenInclusive(random, 2, 3)
             const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
             BlockPos webs[3];
@@ -578,17 +583,25 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
         }
         case fx::kKindOozing: {
             // OozingMobEffect: two slimes of size two - "spawnedCount.applyAsInt(random)" is a two that nothing is drawn for -,
-            // but no more than there is room for: "Mth.clamp(0, maxEntityCramming - nearbySlimes.count(maxEntityCramming),
-            // requested)", of the slimes within two blocks of it, itself not among them. (The rule max_entity_cramming as it is
-            // made.)
-            constexpr i32 kRequested = 2, kMaxCramming = 24;
-            std::vector<u32> near;
-            entities_in(world::inflated(box_of(row), 2.0, 2.0, 2.0), near);
-            const auto slimes = static_cast<i32>(std::count_if(near.begin(), near.end(), [&](u32 other) {
-                return other != row && ents_.type[other] == gen::entity_type::kSlime;
-            }));
+            // but no more than there is room for: "if (maxEntityCramming < 1) return numberRequested; return Mth.clamp(0,
+            // maxEntityCramming - nearbySlimes.count(maxEntityCramming), numberRequested)", of the slimes within two blocks of
+            // it, itself not among them.
+            constexpr i32 kRequested = 2;
+            i32 slimes = 0;
+            if (max_entity_cramming_ >= 1) {
+                std::vector<u32> near;
+                entities_in(world::inflated(box_of(row), 2.0, 2.0, 2.0), near);
+                const auto about = std::count_if(near.begin(), near.end(), [&](u32 other) {
+                    return other != row && ents_.type[other] == gen::entity_type::kSlime;
+                });
+                slimes = std::min(static_cast<i32>(about), max_entity_cramming_);  // (it stops counting there)
+            }
+            // (Mth.clamp(value, min, max) with a nought for its value: "min(max(value, min), max)" - the room there is, held to
+            // what was asked for.)
+            const i32 come =
+                max_entity_cramming_ < 1 ? kRequested : std::min(std::max(0, max_entity_cramming_ - slimes), kRequested);
             const double x = ents_.x[row], y = ents_.y[row] + 0.5, z = ents_.z[row];
-            for (i32 i = 0; i < std::min(std::max(0, kMaxCramming - slimes), kRequested); ++i)
+            for (i32 i = 0; i < come; ++i)
                 CubeCode::make(*this, gen::entity_type::kSlime, x, y, z, 2);  // OozingMobEffect.SLIME_SIZE
             break;
         }

@@ -2326,8 +2326,7 @@ tick queue under load and the random pass belong with the first claim that any o
   the signal is a block
   of redstone's and nothing else's; and in a packet that names several blocks of one section -
   both halves of a door - the order is this server's, where vanilla's is a hash set's.
-- **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
-  entities always drop.
+- **Game rules.** `advance-time` is a setting of the server.
 - **Comparators** (`updateNeighbourForOutputSignal`) and redstone wire's shape updates at a
   distance (`updateIndirectNeighbourShapes`): neither block exists. A signal is still "a block
   of redstone beside me".
@@ -3006,8 +3005,9 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 
 ### What differs, and what is not there
 
-- **A mob's speed, to a spear held out**, is what it moves by - its velocity, none of it downward
-  on the ground - where vanilla has where it was a tick ago (`Entity.lastKnownSpeed`).
+- **How fast somebody is, to a spear held out**, is how far it came in the tick before its last (`Entity.lastKnownSpeed`:
+  `Game::note_known_speed`, noted only while a spear is held out somewhere) - of whatever lives; what does not live (primed TNT, a
+  boat) has its velocity instead, none of it downward on the ground.
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
   mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a bat, a fish)
   is found by a hit that names it, and by none of these. Several of them are taken in the order
@@ -3358,8 +3358,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
-entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
-`keep_inventory`; trading; statistics and advancements.
+entity that is gone, and flies on to where it was; the rule `keep_inventory`; trading; statistics and advancements.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -5544,8 +5543,7 @@ becomes of a hole in the grass. What differs is listed here:
 
 ### Not there
 
-Weather (and what rain takes from the sky's light), game rules as such (`/gamerule` has two),
-everything else the timelines carry for a server - when monsters burn, when villagers work.
+Weather (and what rain takes from the sky's light), everything else the timelines carry for a server - when monsters burn, when villagers work.
 (The one thing in vanilla that moves a clock without a command, a night that is slept through,
 is in "Beds, sleep and the night".)
 

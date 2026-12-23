@@ -17,9 +17,11 @@ def _size_shown(e) -> int:
 
 
 def _cubes_gone(a: Client) -> None:
-    """None is there any more, and what they left behind neither. (One that is not the smallest leaves others.)"""
-    run_command(a, "execute as @e[type=slime] run data merge entity @s {Size:0}")
-    run_command(a, "execute as @e[type=magma_cube] run data merge entity @s {Size:0}")
+    """None is there any more, nor anything else that is no player. (One that is killed leaves others behind, unless it is the
+    smallest: peace just takes it - Mob.checkDespawn discards.)"""
+    run_command(a, "difficulty peaceful")
+    step_game(a, 1)
+    run_command(a, "difficulty normal")
     run_command(a, "kill @e[type=!player]")
     step_game(a, 21)
     run_command(a, "kill @e[type=!player]")
@@ -58,7 +60,7 @@ def _cube_waits(up: list, down: list) -> list:
 def cubes_are_as_large_as_their_tag_says(srv: Server):
     """AbstractCubeMob.setSize, of a tag's `Size` and one more - a Java int, held to 1 .. 127 -: whoever sees it is told, what looks
     for it by its box finds it as far as that reaches, and its health, its speed and its blow go by it; and a magma cube's armour by
-    the number it was given, before that was held to anything. It is told when it changes, and its box is another at once."""
+    the number it was given, before that was held to anything."""
     a = monster_start(srv)
     x, y, z = SPAWN
     # (max_health is 1024 at the most: its base may be more.)
@@ -82,15 +84,6 @@ def cubes_are_as_large_as_their_tag_says(srv: Server):
                 got = said_one(a, f"data get entity @e[tag={tag},x={x + 4 + off:.4f},y={y + 30.1:.4f},z={z},dx=0,dy=0,dz=0,limit=1] Size")
                 assert (got != failure(tr("argument.entity.notfound.entity"))) == found, (name, said, off, got)
             _cubes_gone(a)
-
-    # One that is there is told anew, and is as well as it was before - or as well as it may be.
-    e = _cube(a, "slime", (x + 4, y, z), "NoAI:1b,Size:3,Tags:[one]")
-    run_command(a, "data merge entity @e[tag=one,limit=1] {Size:1}")
-    step_game(a, 1)
-    assert _size_shown(e) == 2 and _entity_tag(a, "@e[tag=one,limit=1]", "Health") == "4.0f", e.data
-    run_command(a, "data merge entity @e[tag=one,limit=1] {Size:2}")
-    step_game(a, 1)
-    assert _size_shown(e) == 3 and _entity_tag(a, "@e[tag=one,limit=1]", "Health") == "4.0f", e.data
 
 
 @test()

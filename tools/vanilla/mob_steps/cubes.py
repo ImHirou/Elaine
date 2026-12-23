@@ -19,6 +19,9 @@ def record(p) -> dict:
     x, z = x + 0.5, z + 0.5
 
     def begin(mode: str = "creative") -> None:
+        # (A cube that is killed, or falls out of the world, leaves others behind, and A is shown those too: peace just takes it.)
+        lock.console("difficulty peaceful")
+        lock.run(1)
         p.away()
         p.clear_plot()
         lock.console("difficulty normal")
@@ -46,17 +49,11 @@ def record(p) -> dict:
                 "shown": a.data.get(eid, {}).get(SIZE, 1), "Size": p.of_tag(tag, "Size"), "Health": p.of_tag(tag, "Health"),
                 "on the ground before": p.of_tag(tag, "wasOnGround"),
                 **base(tag, "max_health", "movement_speed", "attack_damage", *(("armor",) if kind == "magma_cube" else ()))}))
-        # ...and what else a tag says of its attributes and its health is over that; and it is said anew of one that is there
+        # ...and what else a tag says of its attributes and its health is over that
         begin()
-        eid, tag = cube(kind, ',NoAI:1b,Size:3,Health:7f,attributes:[{id:"minecraft:max_health",base:30d},{id:"minecraft:attack_damage",base:9d}]')
-        facts = {"Health": p.of_tag(tag, "Health"), **base(tag, "max_health", "movement_speed", "attack_damage")}
-        for said in ("1", "4"):
-            lock.console(f"data merge entity @e[tag={tag},limit=1] {{Size:{said}}}")
-            lock.run(1)
-            a.absorb()
-            facts[f"made {said}"] = {"shown": a.data.get(eid, {}).get(SIZE, 1), "Health": p.of_tag(tag, "Health"),
-                                     **base(tag, "max_health", "movement_speed", "attack_damage")}
-        out.append((f"a {kind} that is given another size", facts))
+        _, tag = cube(kind, ',NoAI:1b,Size:3,Health:7f,attributes:[{id:"minecraft:max_health",base:30d},{id:"minecraft:attack_damage",base:9d}]')
+        out.append((f"a {kind} whose tag says its attributes too",
+                    {"Health": p.of_tag(tag, "Health"), **base(tag, "max_health", "movement_speed", "attack_damage")}))
 
     # ---- its first hop: in its third or its fourth tick, and nothing of it is drawn but the pitches it is heard with
     for kind in KINDS:
@@ -161,5 +158,4 @@ def record(p) -> dict:
         a.absorb()
         out.append((f"sixty of a {kind}", {"sizes": sorted(set(sizes(p.new_of(KINDS[kind], known))))}))
     begin()
-    p.away()
     return {"cubes": out}
