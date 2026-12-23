@@ -2920,8 +2920,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         # Twenty tries for a warden, five blocks about, each at a block with a whole top that has nothing on it: one is made there, and
         # heard, before it is asked whether it has room. So with slabs on all of that ground nobody tries - the two stand beyond it:
         # a block that somebody stands on is a floor with no room, and how many of the tries fall on it is drawn -; and with a floor
-        # over all of it, and a roof two blocks above, every try is heard. (Where there is room vanilla has its warden, and none comes
-        # here before it has a mind: docs/conventions/game-events.md.) Nobody walks there, which the sensor would hear.
+        # over all of it, and a roof two blocks above, every try is heard. (Where there is room one comes: mob_steps/warden.py.) Nobody
+        # walks there, which the sensor would hear.
         about_it = lambda y0, y1: (*at(-5, y0, -2), *at(5, y1, 8))
         aside = lambda x, z: console("tp {} {} {} {}".format(name_a, at(x, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, z)[2] + 0.5))
         setblock(at(1, 1, 1), "minecraft:air")

@@ -150,6 +150,7 @@ DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAG
 BOAT_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_boat")}   # ...of a boat: its hits, its paddles, how long it rocks over bubbles
 CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
 FROG_DATA = _constants("entities.hpp", "frog")            # ...of a frog: its variant (0 cold, 1 temperate, 2 warm), whom its tongue is out for
+WARDEN_DATA = _constants("entities.hpp", "warden")        # ...of a warden: how angry it is at whom it is angriest at, or is after
 FISH_DATA = _constants("entities.hpp", "abstract_fish")   # ...of a fish: FISH_DATA["kFromBucket"]
 TROPICAL_FISH_DATA = _constants("entities.hpp", "tropical_fish")    # ...of a tropical fish: its pattern and two colours in one int
 SALMON_DATA = _constants("entities.hpp", "salmon")        # ...of a salmon: SALMON_DATA["kType"] (0 small, 1 medium, 2 large)
