@@ -81,7 +81,8 @@ TEST(Cats, HaveTheGoalsOfTheirClasses) {
         EXPECT_EQ(away.f[0], 16.0f);
         EXPECT_EQ(away.speed, 0.8);
         EXPECT_EQ(away.speed2, 1.33);
-        EXPECT_TRUE(away.opts & mobs::kOptPlayers);
+        ASSERT_EQ(away.type_count, 1);
+        EXPECT_EQ(mobs::kTypes[away.types], et::kPlayer);
     }
     // CatRelaxOnOwnerGoal sets no flags: it runs beside whatever moves the cat. Its two of a block ask for every tick.
     EXPECT_EQ(goal(et::kCat, 3).flags, 0);

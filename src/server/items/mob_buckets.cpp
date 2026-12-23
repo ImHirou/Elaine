@@ -9,13 +9,13 @@
 //     an animal of its kind looks like: an axolotl's and a tropical fish's variant, a salmon's size, how far a pufferfish is
 //     blown up, a tadpole's age (entity::Cold::figure, entity/bucketed.hpp) - and that it was in a bucket (Cold::from_bucket)
 //
-// None of the seven has a mind here, so what comes out of a bucket is what /summon makes: a fish, a tadpole and a cube stay where
-// they are put, an axolotl falls and is pushed. What is therefore not here: that they swim, flop, puff up, play dead, heal; that
-// a tadpole grows into a frog (its age is kept as it is, and goes into the bucket and out of it); that being out of a bucket
-// keeps one from being removed far from everybody (nothing here removes them). An axolotl's HuntingCooldown, which is its
-// brain's, is lost in a bucket. That one of those that stand still has no gravity is not known of them (they all have the flag
-// here): no bucket says so. A sulfur cube is of size one (gen_attributes.py), so a grown one comes out as small as a young one.
-// Nor are here: statistics and advancements.
+// The four fish think (server/mobs/mob_fish.cpp). A tadpole, an axolotl and a cube have no mind here, so what comes out of a
+// bucket of theirs is what /summon makes: a tadpole and a cube stay where they are put, an axolotl falls and is pushed. What is
+// therefore not here: that they swim, play dead, heal; that a tadpole grows into a frog (its age is kept as it is, and goes into
+// the bucket and out of it); that being out of a bucket keeps one from being removed far from everybody (nothing here removes
+// them). An axolotl's HuntingCooldown, which is its brain's, is lost in a bucket. That one of those that stand still has no
+// gravity is not known of them (they all have the flag here): no bucket says so. A sulfur cube is of size one
+// (gen_attributes.py), so a grown one comes out as small as a young one. Nor are here: statistics and advancements.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -96,26 +96,13 @@ void Game::set_from_bucket(u32 row) {
     ents_.dirty[row] |= 1u << of.from_bucket;
 }
 
-// The finalizeSpawn of the class, of one that comes by itself: Axolotl's and Salmon's before Mob's, TropicalFish's `behind` it.
-// (An axolotl's "getVariant" is one of two that were drawn for its group: of one alone, one of the two. Its variants but the blue
-// one.)
-void Game::finalize_bucketed(u32 row, bool behind) {
-    switch (ents_.type[row]) {
-        case entity_type::kAxolotl: {
-            if (behind) return;
-            const u32 pair[2] = {random_int(4), random_int(4)};  // Axolotl.Variant.getCommonSpawnVariant
-            return set_figure(row, static_cast<i32>(pair[random_int(2)]));
-        }
-        case entity_type::kSalmon:
-            if (!behind) set_figure(row, entity::salmon_drawn(random_int(95)));
-            return;
-        case entity_type::kTropicalFish:
-            if (behind)
-                set_figure(row, entity::tropical_fish_drawn([this] { return random_float(); },
-                                                            [this](u32 bound) { return random_int(bound); }));
-            return;
-        default: return;
-    }
+// The finalizeSpawn of the class, of one that comes by itself: Axolotl's before Mob's. (A fish's is behind its hook:
+// mob_fish.cpp.) (An axolotl's "getVariant" is one of two that were drawn for its group: of one alone, one of the two. Its
+// variants but the blue one.)
+void Game::finalize_bucketed(u32 row) {
+    if (LIKELY(ents_.type[row] != entity_type::kAxolotl)) return;
+    const u32 pair[2] = {random_int(4), random_int(4)};  // Axolotl.Variant.getCommonSpawnVariant
+    set_figure(row, static_cast<i32>(pair[random_int(2)]));
 }
 
 // applyImplicitComponents of the seven: what a stack - an egg, a bucket - says its mob is.
@@ -158,13 +145,11 @@ void Game::take_bucketed_components(u32 row, const ItemStack& stack) {
     }
 }
 
-// Mob.playAmbientSound of those of them that say anything (Axolotl.getAmbientSound: "isInWater() ? AXOLOTL_IDLE_WATER :
-// AXOLOTL_IDLE_AIR" - one that has just been made has not looked yet, and is in none).
+// Mob.playAmbientSound of those of them that say anything and do not think - one that does has said it (Axolotl.getAmbientSound:
+// "isInWater() ? AXOLOTL_IDLE_WATER : AXOLOTL_IDLE_AIR" - one that has just been made has not looked yet, and is in none).
 void Game::play_bucketed_ambient(u32 row) {
+    if (mind_of(ents_.slot[row])) return;
     switch (ents_.type[row]) {
-        case entity_type::kCod: return make_sound(row, gen::sound::kEntityCodAmbient);
-        case entity_type::kSalmon: return make_sound(row, gen::sound::kEntitySalmonAmbient);
-        case entity_type::kTropicalFish: return make_sound(row, gen::sound::kEntityTropicalFishAmbient);
         case entity_type::kAxolotl: return make_sound(row, gen::sound::kEntityAxolotlIdleAir);
         default: return;
     }
@@ -303,6 +288,7 @@ bool Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
             tag = kept.root();
         load_from_bucket(row, tag);
         set_from_bucket(row);
+        if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
         play_bucketed_ambient(row);
         wake(slot);
     }

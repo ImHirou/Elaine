@@ -119,6 +119,9 @@ TEST(Damage, TheTablesAreTheJars) {
     EXPECT_TRUE(dmg::kEntity[et::kAxolotl].flags & dmg::kBreathesWater);
     EXPECT_TRUE(dmg::kEntity[et::kZombie].flags & dmg::kBreathesWater) << "#can_breathe_under_water has #undead in it";
     EXPECT_TRUE(dmg::kEntity[et::kZombie].flags & dmg::kUndead);
+    // HappyGhast.canBreatheUnderwater: "if (isBaby()) return true; return super.canBreatheUnderwater()" - and of nobody else.
+    EXPECT_FALSE(dmg::kEntity[et::kHappyGhast].flags & dmg::kBreathesWater);
+    for (u32 type = 0; type < et::kCount; ++type) EXPECT_EQ(dmg::kEntity[type].young_breathe, type == et::kHappyGhast) << type;
     EXPECT_TRUE(dmg::kEntity[et::kChicken].flags & dmg::kFallImmune);
     EXPECT_TRUE(dmg::kEntity[et::kStray].flags & dmg::kFreezeImmune);
     EXPECT_TRUE(dmg::kEntity[et::kSkeleton].flags & dmg::kFreezeImmune) << "a skeleton's canFreeze is false: it turns";
