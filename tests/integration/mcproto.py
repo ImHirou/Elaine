@@ -1517,7 +1517,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open"}
+                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1529,6 +1529,7 @@ WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 
                 "kBrewingStand": 5,     # (BrewingStandMenu: three bottles, the reagent, the fuel)
                 "kLectern": 1,          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
                 "kBeacon": 1,           # (BeaconMenu: the payment)
+                "kMerchant": 3,         # (MerchantMenu: the two payments and the result)
                 "kEnchantment": 2}      # (EnchantmentMenu: the item, the lapis)
 NO_INVENTORY = {"kLectern"}
 
@@ -1694,6 +1695,25 @@ def _read_patch(r: Reader) -> dict:
     return comps
 
 
+def _item_cost(r: Reader) -> tuple:
+    """ItemCost.STREAM_CODEC: the item, how many, and the components it has to have (DataComponentExactPredicate: a list of typed
+    components, each its type and its value)."""
+    item, count = r.varint(), r.varint()
+    wanted: dict = {}
+    for _ in range(r.varint()):
+        name = _COMPONENT_NAME[r.varint()]
+        assert name in COMPONENT_READERS and name not in wanted, name
+        wanted[name] = COMPONENT_READERS[name](r)
+    return (item, count, wanted)
+
+
+def _merchant_offer(r: Reader) -> dict:
+    """MerchantOffer.createFromStream."""
+    offer = {"a": _item_cost(r), "result": read_item(r), "b": _item_cost(r) if r.bool() else None, "out": r.bool()}
+    offer |= {"uses": r.i32(), "max": r.i32(), "xp": r.i32(), "special": r.i32()}
+    return offer | {"multiplier": r.f32(), "demand": r.i32()}
+
+
 def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     """ClientPacketListener.handleContainerContent / handleContainerSetSlot / handleSetCursorItem /
     handleSetPlayerInventory / handleSetHeldSlot / handleOpenScreen / handleContainerSetData /
@@ -1762,6 +1782,15 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
                        "slots": [None] * base + self.slots[9:45] * (types[kind] not in NO_INVENTORY) +
                        [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
+    elif name == "merchant_offers":
+        # ClientboundMerchantOffersPacket; ClientPacketListener.handleMerchantOffers: for the menu that is open, or for nobody.
+        cid = r.varint()
+        offers = [_merchant_offer(r) for _ in range(r.varint())]
+        level, xp, progress, restocks = r.varint(), r.varint(), r.bool(), r.bool()
+        if self.window and cid == self.window["id"]:
+            assert self.window["type"] == "kMerchant", self.window["type"]
+            self.window["trades"] = {"offers": offers, "level": level, "xp": xp, "progress": progress, "restocks": restocks}
+        self.menu_log.append((name, cid, len(offers)))
     elif name == "mount_screen_open":
         # ClientboundMountScreenOpenPacket: the container's id, how many columns of three its chest has, and the mount as an int
         # of four bytes. HorseInventoryMenu: the saddle, the armour, the chest, then the inventory.

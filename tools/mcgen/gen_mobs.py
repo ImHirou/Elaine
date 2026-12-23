@@ -367,7 +367,7 @@ GOALS = {
                                   "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
-    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "tools/mcgen/mobs/trader.py enters it"},
     # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim; the way back into water of what
     # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -1731,7 +1731,7 @@ PORTED_MOBS = {
         "declares": {
             "isTraderLlama": "client", "makeNewLlama": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "registerGoals": "ported",
-            "setDespawnDelay": "left out: a wandering trader's (WanderingTraderSpawner), and none comes yet",
+            "setDespawnDelay": "ported",     # (nobody calls it: its tag says it, or it is as it is made)
             "doPlayerRide": "ported", "aiStep": "ported", "maybeDespawn": "ported", "canDespawn": "ported",
             "isLeashedToWanderingTrader": "ported",
             "isLeashedToSomethingOtherThanTheWanderingTrader": "ported", "finalizeSpawn": "ported",

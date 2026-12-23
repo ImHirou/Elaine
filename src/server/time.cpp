@@ -110,6 +110,7 @@ void Game::save_time() {
     state->game_time = static_cast<i64>(time_);
     for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
+    state->trader = custom_spawners_.trader.visits;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
     save_maps();
     save_poi();
