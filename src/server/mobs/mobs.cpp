@@ -517,9 +517,10 @@ bool Game::think_at_rest(u32 slot) {
     phys::Kind own;
     const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
     if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot)), kind = &own;
-    bool picks = false;  // Mob.canPickUpLoot
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    bool picks = own_code.picks_up != nullptr;  // Mob.canPickUpLoot (of which its class is asked in its place: pick_up_loot)
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr)) {
-        picks = (cold->bits & entity::cold::kPickUpLoot) != 0;
+        picks |= (cold->bits & entity::cold::kPickUpLoot) != 0;
         if (has_own_size(row, *cold)) {
             if (kind != &own) own = *kind, kind = &own;
             const PoseSize size = size_of(row);
@@ -529,7 +530,6 @@ bool Game::think_at_rest(u32 slot) {
     // What a monster's class does before and behind its tick is done of one that stands too: the light it
     // stands in, a creeper's fuse, the sun (mob_before, mob_after) - a sniffer's: it digs where it stands -, and a strider's.
     const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes;
-    const ClassHooks& own_code = hooks_of(ents_.type[row]);
     const bool before = (classes & (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) != 0 || own_code.before;
     // (a snow golem's: its snow; an iron golem's: its anger; a camel's: a point of health now and then, and the grass; any
     // mob's that may: what lies by it; a strider's: lava bears it)
@@ -537,15 +537,20 @@ bool Game::think_at_rest(u32 slot) {
                        (classes & (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
                                    mobs::kClassAbstractHorse | mobs::kClassStrider)) != 0;
     u32 at = row;
-    if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
-    ambient_sound(at, m);
     const double vel[3] = {ents_.vx[at], ents_.vy[at], ents_.vz[at]};
+    if (UNLIKELY(before) && !mob_before(slot, at, m)) return false;
+    if (UNLIKELY(own_code.before != nullptr && own_code.size != nullptr)) {  // (as large as that left it)
+        if (kind != &own) own = *kind, kind = &own;
+        const PoseSize size = size_of(at);
+        phys::resize(own, size.width, size.height, size.eyes);
+    }
+    ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
     MobTick t = tick_of(slot, at, m, *kind);
     const float yaw = t.self.yaw;
     think(t);
     if (UNLIKELY(t.row == kNone)) return false;
-    // (A goal that set its velocity - a leap - moved it.)
+    // (A goal that set its velocity - a leap - moved it, and so did what its class does ahead of its tick.)
     if (UNLIKELY(ents_.vx[t.row] != vel[0] || ents_.vy[t.row] != vel[1] || ents_.vz[t.row] != vel[2])) wake(slot);
     // (...or its class counts something down that is shown: that is its tick's, behind the move. Or something
     // woke it while it thought - a blow that threw it back.)
@@ -1253,7 +1258,7 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     if (thrown > 0.0f && target != kNone && living(target)) {
         const double yaw = static_cast<double>(t.self.yaw * 0.017453292f);
         knockback(target, static_cast<double>(thrown), static_cast<double>(phys::mth_sin(yaw)),
-                  static_cast<double>(-phys::mth_cos(yaw)));
+                  static_cast<double>(-phys::mth_cos(yaw)), {&source, damage, true});
         ents_.vx[t.row] = ents_.vx[t.row] * 0.6, ents_.vz[t.row] = ents_.vz[t.row] * 0.6;
     }
     // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.

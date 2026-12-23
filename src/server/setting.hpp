@@ -26,7 +26,7 @@ enum class Setting : u8 {
     kDifficulty,       // LevelData.getDifficulty: `/difficulty`
     kDefaultGameMode,  // MinecraftServer.getDefaultGameType: `/defaultgamemode`
     kIdleTimeout,      // DedicatedServer.playerIdleTimeout: `/setidletimeout`
-    // The game rules `/gamerule` writes, by their names.
+    // The game rules `/gamerule` writes, by their names: one after another, in the order of kGameRules (server/game_rules.hpp).
     kNaturalHealthRegeneration,
     kAdvanceWeather,
     kPlayersSleepingPercentage,
@@ -39,12 +39,29 @@ enum class Setting : u8 {
     kSpawnerBlocksWork,
     kSpawnMobs,
     kSpawnMonsters,
-    kSpawnWanderingTraders,
     kPlayerMovementCheck,
     kElytraMovementCheck,
     kMaxCommandSequenceLength,
     kSpawnWardens,
     kMaxSnowAccumulationHeight,
+    kPvp,
+    kMobGriefing,
+    kUniversalAnger,
+    kForgiveDeadPlayers,
+    kMaxEntityCramming,
+    kMobDrops,
+    kBlockDrops,
+    kEntityDrops,
+    kBlockExplosionDropDecay,
+    kMobExplosionDropDecay,
+    kTntExplosionDropDecay,
+    kTntExplodes,
+    kProjectilesCanBreakBlocks,
+    kShowDeathMessages,
+    kRaids,
+    kSpawnPatrols,
+    kSpawnPhantoms,
+    kSpawnWanderingTraders,
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first

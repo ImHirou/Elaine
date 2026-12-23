@@ -307,7 +307,7 @@ def trader_waits_its_day():
         srv, _ = _trader_day(world, "gamerule spawn_wandering_traders false")
         assert srv.stop() == 0, srv.read_log()
         assert _trader_kept(world) == {"spawn_delay": 1201, "spawn_chance": -200}
-        srv, _ = _trader_day(world)
+        srv, _ = _trader_day(world, "gamerule spawn_wandering_traders true")        # (what it was set to is the world's, too)
         assert srv.stop() == 0, srv.read_log()
         assert _trader_kept(world, {"spawn_delay": 1200, "spawn_chance": -200}) == {"spawn_delay": 1, "spawn_chance": -200}
         srv, a = _trader_day(world)

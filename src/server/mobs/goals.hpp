@@ -549,6 +549,8 @@ struct Goals {
     static void look_for_player_stop(T& t, const Row& row, void* state);
     static void look_for_player_tick(T& t, const Row& row, void* state);
     static bool reset_anger_can_use(T& t, const Row& row, void* state);
+    static void reset_anger_start(T& t, const Row& row, void* state);
+    static const u16 kResetAngerState;
     static bool anger_inducing(const T& t, u32 pi);
     static bool carries(const T& t, u32 who);  // Entity.hasIndirectPassenger
     static const u16 kFreezeState, kLookForPlayerState;

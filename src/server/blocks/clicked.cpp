@@ -157,6 +157,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             blast.spares_blocks = in_water;
             blast.from_centre = true;  // (badRespawnPointExplosion(boomPos))
             blast.fire = true;         // "level.explode(null, source, calculator, pos, 5.0F, true, BLOCK)"
+            blast.interaction = Blast::kBlock;
             explode(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 5.0f, kNone, &blast);
             return Used::kSuccessServer;
         }

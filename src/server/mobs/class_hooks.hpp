@@ -39,15 +39,21 @@ constexpr Answer answer(bool yes) { return yes ? Answer::kYes : Answer::kNo; }
 
 struct ClassHooks {
     // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
-    // What its tick() and aiStep() do ahead of "super.". `row` is where the mob is afterwards; false: it is gone. (Of one that
-    // rests, too.)
+    // What its tick() does ahead of "super.": where it is, how it moves (`ents_.vx`) and how large it is afterwards is what the
+    // rest of its tick goes by. `row` is where the mob is then; false: it is gone. (Of one that rests, too, which wakes if it
+    // moves.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
+    // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
+    // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
+    void (*acts)(Game& g, u32 row, phys::Motion& m, phys::Body& b) = nullptr;
     // isImmobile: in the place of LivingEntity's, "isDeadOrDying()".
     bool (*immobile)(const Game& g, u32 row) = nullptr;
     // What its goals and controls read of it, where its class has it otherwise this tick (a head that turns further, another
     // malus).
     void (*self)(const Game& g, u32 row, const ai::Mind& m, ai::Self& s) = nullptr;
-    // customServerAiStep, behind its navigation, and behind "getBrain().tick(...)" and its updateActivity where it has a Brain.
+    // customServerAiStep, behind its navigation - and, where it has a Brain, behind "getBrain().tick(level, this)": what stands
+    // behind that in the method is this function's to do, and first of all `XAi.updateActivity(this)`: nobody else does
+    // (ai::set_active_to_first_valid: mob-brains.md).
     void (*step)(Game::MobTick& t) = nullptr;
     // A MoveControl, a LookControl, a JumpControl of its own: tick(). "super." is ai::move_control, ai::look_control,
     // ai::jump_control (ai/control.hpp).
@@ -72,7 +78,7 @@ struct ClassHooks {
     // ---- what is heard of it
     // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
     u32 (*ambient)(Game& g, u32 row, const ai::Mind& m, u32 sound) = nullptr;
-    // getHurtSound (`death` false), getDeathSound: `sound` is what the tables say.
+    // getHurtSound (`death` false), getDeathSound: `sound` is what the tables or its sound variant say.
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
@@ -93,11 +99,14 @@ struct ClassHooks {
     bool (*non_melee)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // CrossbowAttackMob.setChargingCrossbow: what it shows of it
     void (*charging)(Game& g, u32 row, bool charging) = nullptr;
-    // NeutralMob: its anger, which its own state begins with or holds.
+    // NeutralMob: its anger, which its own state begins with or holds. (Who has one is asked when a player dies, too:
+    // forgive_dead_player.) setPersistentAngerEndTime, where others are shown it: `end` is what it is from now on.
     NeutralOwn* (*neutral)(ai::Mind& m) = nullptr;
+    void (*anger_ends)(Game& g, u32 row, i64 end) = nullptr;
     // isInvulnerableTo, beside LivingEntity's: true, nothing of this source hurts it.
     bool (*invulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
-    // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super.". True: it was hurt.
+    // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
+    // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
     // actuallyHurt, in the place of LivingEntity's: Game::actually_hurt is "super.".
     void (*actually_hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -105,15 +114,16 @@ struct ClassHooks {
     float (*after_magic)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
     // setLastHurtByMob, behind LivingEntity's: `by` is who hurt it.
     void (*hurt_by)(Game& g, u32 row, u32 by) = nullptr;
-    // knockback, before LivingEntity's: false, it is thrown nowhere.
-    bool (*knockback)(Game& g, u32 row, double& power, double& xd, double& zd) = nullptr;
+    // knockback(power, xd, zd, source, damage, comesFromEffect), before LivingEntity's: false, that is all.
+    bool (*knockback)(Game& g, u32 row, double& power, double& xd, double& zd, const Game::Thrown& by) = nullptr;
     // causeFallDamage, ahead of LivingEntity's. False: nothing of that.
     bool (*fell)(Game& g, u32 row, double distance) = nullptr;
     // die, ahead of LivingEntity's
     void (*die)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // killedEntity, of whom it killed. False: nothing more of that one's death happens (it is somebody else now).
     bool (*killed)(Game& g, u32 row, u32 dead, const entity::DamageSource& source) = nullptr;
-    // dropCustomDeathLoot, dropEquipment, behind what its table gave and what it wore
+    // dropCustomDeathLoot - while the rule mob_drops holds and of one that is grown (shouldDropLoot): the hook's to ask,
+    // `g.mob_drops_` -, dropEquipment - whatever it says -, behind what its table gave and what it wore
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
@@ -131,16 +141,22 @@ struct ClassHooks {
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
     // getLightLevelDependentMagicValue
     float (*brightness)(const Game& g, u32 row) = nullptr;
-    // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence.
+    // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence. (Where one comes by itself the
+    // table's `stays` is asked, of a type: that is what a new one of it answers.)
     bool (*stays)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;
-    // isPushable; doPush(entity) - true: and as Entity's pushes.
+    // isPushable, in the place of LivingEntity's ("isAlive() && !onClimbable()", which kSuper asks); doPush(entity), whatever it
+    // is
+    // - a boat, too -, ahead of "super.": false, it is not pushed; behind it, of whom it pushed; and push(entity), behind
+    // Entity's: `by` pushes it.
     Answer (*pushable)(const Game& g, u32 row) = nullptr;
     bool (*push)(Game& g, u32 row, u32 other) = nullptr;
+    void (*pushes)(Game& g, u32 row, u32 other) = nullptr;
+    void (*pushed)(Game& g, u32 row, u32 by) = nullptr;
 
     // ---- how it is made, how large it is, its young
     // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
@@ -165,10 +181,12 @@ struct ClassHooks {
     bool (*offspring)(Game& g, u32 row, u32 partner, Game::Offspring& young) = nullptr;
     void (*born)(Game& g, u32 row, const Game::Offspring& young) = nullptr;
     // readAdditionalSaveData, of the keys its class entered (`"saves"`): once the entity is all else its tag says. The tag is
-    // there whatever it says: a key that is missing is what getIntOr's default is.
+    // there whatever it says - of a plain /summon and of a chunk that has nothing to say of it, too -: a key that is missing is
+    // what getIntOr's default is. (With a tag the mob is a new one that is given all of it: what `made` showed is shown again
+    // here, or it is not.)
     void (*loaded)(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) = nullptr;
-    // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what is not as it is
-    // made.
+    // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what a key that is
+    // missing would not be read as.
     void (*write)(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) = nullptr;
 
     // ---- what may be tame (TamableAnimal: docs/conventions/taming.md)
@@ -182,7 +200,8 @@ struct ClassHooks {
     bool (*flies_to_owner)(const Game& g, u32 row) = nullptr;
 
     // ---- a hand on it, and what it takes up
-    // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked (Game::mob_interact goes on).
+    // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked. Where the method goes on behind
+    // "super.mobInteract(player, hand)", that is Game::mob_interact_shared.
     bool (*interact)(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) = nullptr;
     // playEatingSound, where that is not the eating sound of its sound variant
     void (*eats)(Game& g, u32 row) = nullptr;
@@ -196,8 +215,10 @@ struct ClassHooks {
     void (*named)(Game& g, u32 row) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
     Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
-    // canPickUpLoot, where it is more than the flag: whether a Brain sends it after an item (GoToWantedItem)
+    // canPickUpLoot, where it is not the flag: asked where Mob.aiStep asks it, for its tag, and by a Brain that sends it after an
+    // item (GoToWantedItem). getPickupReach: how far up and down (Mob's is a block to each side, and nought).
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
+    double (*pickup_reach)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
 };

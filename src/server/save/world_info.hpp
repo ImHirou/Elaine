@@ -28,6 +28,7 @@
 #include "server/clock.hpp"
 #include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
+#include "server/game_rules.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
 #include "server/settings.hpp"
@@ -73,8 +74,9 @@ struct WorldKept {
     std::vector<RandomSequence> sequences;
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
-    CustomBars bars;  // CustomBossEvents: the bars of /bossbar
+    CustomBars bars;      // CustomBossEvents: the bars of /bossbar
     TraderVisits trader;  // WanderingTraderData: when the next trader may come
+    KeptRules rules;      // GameRuleMap: the game rules somebody has set
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];

@@ -105,7 +105,7 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
         put_uuid(put_u8(d.vehicle.data(), record::kEntitiesVersion), d.arrival.mount);
         d.vehicle.insert(d.vehicle.end(), cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
     } else {
-        const u32 to = owner_of(dimension);
+        const u32 to = owner_of_dimension(dimension);
         if (!crossing_[to]) {
             crossing_[to] = std::make_unique<Crossers>();
             crossing_[to]->version = record::kEntitiesVersion;
@@ -503,7 +503,7 @@ void Game::place_crossers(bool at_once) {
         if (found == Found::kBounces) {
             // Back the way it came, as it left - or, where that game ticks no more, it stays here, at the place it
             // left there: it is not lost.
-            const u32 from = c.one.arrival.from, to = owner_of(from);
+            const u32 from = c.one.arrival.from, to = owner_of_dimension(from);
             if (c.one.arrival.kind != Arrival::kBounce && from != dimension_ && from < kDimensionCount && !game_stands(from) &&
                 !at_once) {
                 if (!crossing_[to]) {

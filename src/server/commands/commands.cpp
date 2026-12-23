@@ -2909,108 +2909,24 @@ struct Game::Commands {
         return static_cast<i32>(g.difficulty_);
     }
 
-    // ---- /gamerule minecraft:natural_health_regeneration [<value>]: a rule of GameRuleCommand's
-    // that is more than a setting here - what is hurt in one part of a session must not heal in another.
-    static i32 gamerule_regeneration(Invocation& in) {
+    // ---- /gamerule <rule> [<value>]: a row of kGameRules (GameRuleCommand.setRule / queryRule)
+    static i32 gamerule(Invocation& in) {
+        const GameRuleRow& row = *static_cast<const GameRuleRow*>(in.user);
+        const u32 rule = game_rule_of(row.setting);
         Game& g = in.game;
-        static constexpr std::string_view kRule = "natural_health_regeneration";  // GameRule.id(): its path
-        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
-        if (const cmd::Value* value = in.value("value")) {
-            const bool on = value->flag;
-            if (g.natural_regeneration_ == on)
-                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
-            g.natural_regeneration_ = on;
-            g.tell_hub(Setting::kNaturalHealthRegeneration, on);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
-            return on;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.natural_regeneration_)));
-        return g.natural_regeneration_;
-    }
-
-    // ---- /gamerule minecraft:advance_weather [<value>]: does the weather go through its cycle?
-    static i32 gamerule_weather(Invocation& in) {
-        Game& g = in.game;
-        static constexpr std::string_view kRule = "advance_weather";
-        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
-        if (const cmd::Value* value = in.value("value")) {
-            const bool on = value->flag;
-            if (g.advance_weather_ == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
-            g.advance_weather_ = on;
-            g.tell_hub(Setting::kAdvanceWeather, on);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
-            return on;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.advance_weather_)));
-        return g.advance_weather_;
-    }
-
-    // ---- /gamerule <a rule that is a boolean or an integer and no more than a field> [<value>]: the rules of commands
-    // and of the blocks that run them (GameRuleCommand.setRule / queryRule, as the five above)
-    struct BoolRule {
-        std::string_view name;  // GameRule.id(): its path
-        bool Game::* field;
-        Setting setting;  // what the other games hear it as (server/setting.hpp)
-    };
-    struct IntRule {
-        std::string_view name;
-        i32 Game::* field;
-        Setting setting;
-        const char* value;  // (its IntegerArgumentType, by the rule's least and most)
-    };
-    static constexpr BoolRule kBoolRules[] = {
-        {"command_blocks_work", &Game::command_blocks_work_, Setting::kCommandBlocksWork},
-        {"command_block_output", &Game::command_block_output_, Setting::kCommandBlockOutput},
-        {"log_admin_commands", &Game::log_admin_commands_, Setting::kLogAdminCommands},
-        {"send_command_feedback", &Game::send_command_feedback_, Setting::kSendCommandFeedback},
-        {"spawner_blocks_work", &Game::spawner_blocks_work_, Setting::kSpawnerBlocksWork},
-        // Do mobs spawn by themselves - and, of them, the ones that are no friends (ServerLevel.isSpawningMonsters
-        // asks both: server/mobs/spawning.cpp)?
-        {"spawn_mobs", &Game::spawn_mobs_, Setting::kSpawnMobs},
-        {"spawn_monsters", &Game::spawn_monsters_, Setting::kSpawnMonsters},
-        {"spawn_wandering_traders", &Game::spawn_wandering_traders_, Setting::kSpawnWanderingTraders},
-        // Is a player put back that says it is further than it can have got (Game::moved_too_quickly)?
-        {"player_movement_check", &Game::player_movement_check_, Setting::kPlayerMovementCheck},
-        {"elytra_movement_check", &Game::elytra_movement_check_, Setting::kElytraMovementCheck},
-        // Does a sculk shrieker that can summon warn anybody, and bring a warden (SculkShriekerBlockEntity.canRespond)?
-        {"spawn_wardens", &Game::spawn_wardens_, Setting::kSpawnWardens},
-    };
-    static constexpr IntRule kIntRules[] = {
-        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength,
-         " [<value:int(0)>]"},
-        // How many layers of snow a snowfall lays (server/precipitation.cpp).
-        {"max_snow_accumulation_height", &Game::max_snow_height_, Setting::kMaxSnowAccumulationHeight, " [<value:int(0,8)>]"}};
-    static i32 gamerule_bool(Invocation& in) {
-        const BoolRule& rule = *static_cast<const BoolRule*>(in.user);
-        bool& field = in.game.*rule.field;
-        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
-        if (const cmd::Value* value = in.value("value")) {
-            const bool on = value->flag;
-            if (field == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(on)));
-            field = on;
-            if (rule.setting == Setting::kSpawnMonsters)
-                in.game.update_mob_spawning_flags();  // MinecraftServer.onGameRuleChanged
-            in.game.tell_hub(rule.setting, on);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(on)));
-            return on;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(rule.name)).arg(said(field)));
-        return field;
-    }
-    static i32 gamerule_int(Invocation& in) {
-        const IntRule& rule = *static_cast<const IntRule*>(in.user);
-        i32& field = in.game.*rule.field;
-        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
-        if (in.value("value")) {
-            const i32 now = in.integer("value");
-            if (field == now) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(now)));
-            field = now;
-            in.game.tell_hub(rule.setting, now);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(now)));
+        const auto said = [&](i32 v) { return Text::literal(row.flag ? std::string(v ? "true" : "false") : std::to_string(v)); };
+        const cmd::Value* value = in.value("value");
+        if (!value) {
+            const i32 now = g.game_rule(rule);
+            in.success(tr("commands.gamerule.query").arg(Text::literal(row.name)).arg(said(now)));
             return now;
         }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(rule.name)).arg(said(field)));
-        return field;
+        const i32 now = row.flag ? value->flag : in.integer("value");
+        if (g.game_rule(rule) == now) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(row.name)).arg(said(now)));
+        g.put_game_rule(rule, now);
+        g.tell_hub(row.setting, now);
+        in.success(tr("commands.gamerule.set").arg(Text::literal(row.name)).arg(said(now)));
+        return now;
     }
 
     // ---- /weather (clear|rain|thunder) [<duration>]
@@ -3087,63 +3003,6 @@ struct Game::Commands {
         g.set_world_spawn(pos, yaw, pitch);
         in.success(tr("commands.setworldspawn.success").arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg(g.dim_.name));
         return 1;
-    }
-
-    // ---- /gamerule minecraft:players_sleeping_percentage [<value>]: an integer rule of the same command.
-    static i32 gamerule_sleeping(Invocation& in) {
-        Game& g = in.game;
-        static constexpr std::string_view kRule = "players_sleeping_percentage";
-        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
-        if (const cmd::Value* value = in.value("value")) {
-            const i32 now = in.integer("value");
-            (void)value;
-            if (g.sleeping_percentage_ == now)
-                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
-            g.sleeping_percentage_ = now;
-            g.tell_hub(Setting::kPlayersSleepingPercentage, now);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
-            return now;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.sleeping_percentage_)));
-        return g.sleeping_percentage_;
-    }
-
-    // ---- /gamerule minecraft:random_tick_speed [<value>]: how many cells of a section tick at random, a tick.
-    // A rule here because what is compared with vanilla tick by tick must stand still on both (tools/vanilla).
-    static i32 gamerule_random_ticks(Invocation& in) {
-        Game& g = in.game;
-        static constexpr std::string_view kRule = "random_tick_speed";
-        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
-        if (in.value("value")) {
-            const i32 now = in.integer("value");
-            if (g.random_tick_speed_ == now)
-                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
-            g.random_tick_speed_ = now;
-            g.tell_hub(Setting::kRandomTickSpeed, now);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
-            return now;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.random_tick_speed_)));
-        return g.random_tick_speed_;
-    }
-
-    // ---- /gamerule minecraft:fire_spread_radius_around_player [<value>]: how near somebody must be for a fire to
-    // burn on and for lava to light one (ServerLevel.canSpreadFireAround) - everywhere at -1, nowhere at 0.
-    static i32 gamerule_fire_spread(Invocation& in) {
-        Game& g = in.game;
-        static constexpr std::string_view kRule = "fire_spread_radius_around_player";
-        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
-        if (in.value("value")) {
-            const i32 now = in.integer("value");
-            if (g.fire_spread_radius_ == now)
-                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
-            g.fire_spread_radius_ = now;
-            g.tell_hub(Setting::kFireSpreadRadiusAroundPlayer, now);
-            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
-            return now;
-        }
-        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.fire_spread_radius_)));
-        return g.fire_spread_radius_;
     }
 
     // ---- /op <targets>, /deop <targets>
@@ -3298,19 +3157,17 @@ void Game::init_commands() {
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
     // GameRuleCommand: a rule goes by its name, and by its name with the namespace. (In the order the client is sent vanilla's
     // rules in: the tree is compared.)
-    const auto rule_named = [&r](std::string_view name, const char* value, auto run, void* user = nullptr) {
+    for (const GameRuleRow& rule : kGameRules) {
+        std::string value = " [<value:bool>]";
+        if (!rule.flag) {
+            value = " [<value:int(" + std::to_string(rule.least);
+            if (rule.most != kAnyMost) value += "," + std::to_string(rule.most);
+            value += ")>]";
+        }
         for (const char* space : {"", "minecraft:"})
-            r.add("gamerule " + std::string(space) + std::string(name) + value, cmd::kGamemasters, run, user);
-    };
-    rule_named("players_sleeping_percentage", " [<value:int(0)>]", &C::gamerule_sleeping);
-    rule_named("natural_health_regeneration", " [<value:bool>]", &C::gamerule_regeneration);
-    rule_named("random_tick_speed", " [<value:int(0)>]", &C::gamerule_random_ticks);
-    rule_named("advance_weather", " [<value:bool>]", &C::gamerule_weather);
-    rule_named("fire_spread_radius_around_player", " [<value:int(-1)>]", &C::gamerule_fire_spread);
-    for (const C::BoolRule& rule : C::kBoolRules)
-        rule_named(rule.name, " [<value:bool>]", &C::gamerule_bool, const_cast<C::BoolRule*>(&rule));
-    for (const C::IntRule& rule : C::kIntRules)
-        rule_named(rule.name, rule.value, &C::gamerule_int, const_cast<C::IntRule*>(&rule));
+            r.add("gamerule " + std::string(space) + std::string(rule.name) + value, cmd::kGamemasters, &C::gamerule,
+                  const_cast<GameRuleRow*>(&rule));
+    }
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
