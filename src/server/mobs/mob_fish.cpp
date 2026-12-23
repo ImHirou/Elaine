@@ -299,8 +299,8 @@ struct ClassCode<Fish> {
         return true;
     }
 
-    // getDefaultDimensions: "super.getDefaultDimensions(pose).scale(getScale(getPuffState()))" - as large as any that is so by what it
-    // is one of (sized_by_figure). A hook, for its tick changes it: what has one is sized again behind `before`.
+    // getDefaultDimensions: "super.getDefaultDimensions(pose).scale(getScale(getPuffState()))" - as large as any that is so by
+    // what it is one of (sized_by_figure). A hook, for its tick changes it: what has one is sized again behind `before`.
     static PoseSize puffer_size(const Game& g, u32 row) { return g.size_by_age(row); }
 
     static entity::DamageSource sting(u32 slot) {  // "damageSources().mobAttack(this)"
