@@ -1043,9 +1043,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1)), b.select(4), b.use(at(2, 2, 1)), b.select(5),
                              against(at(2, 3, 1), SOUTH)))
         step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
-        # (Vanilla leaves a copper chest where the block was; here the block goes: the pumpkin's place is compared.)
-        step("B puts a carved pumpkin on a block of copper: a copper golem, and the pumpkin gone", ticks=2,
-             action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 2, 1)])
+        step("B puts a carved pumpkin on a block of copper: a copper golem, a chest of copper, and the pumpkin gone", ticks=2,
+             action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 1, 1), at(1, 2, 1)])
         step("the console takes it away", ticks=4, loose=True,
              action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
         # (A dispenser's: DispenseItemBehavior.bootStrap. That it puts them on somebody else is mob_probe's, part pickup.)

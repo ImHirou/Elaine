@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What a dispenser's shears take off whoever stands before it, and what is done to two mobs that have no mind here. Ports
+// What a dispenser's shears take off whoever stands before it, and what is done to a mob that has no mind here. Ports
 // of (26.3):
 //   ShearsDispenseItemBehavior.tryShearEntity   the first of those in the block that is `Shearable` and ready: a sheep, a
 //                                               mooshroom, a snow golem, a bogged - each shorn by its own function, in its
 //                                               class's file -, a copper golem and a sulfur cube, which are here
-//   CopperGolem.shear, readyForShearing         the flower off its antenna - by a hand too (mobInteract)
+//   CopperGolem.shear, readyForShearing         the flower off its antenna - by a hand too (mob_copper_golem.cpp)
 //   SulfurCube.shear, readyForShearing, equipItem   the block it has swallowed out of it, and another into it - by a hand
 //                                               too (mobInteract), and by a dispenser: SulfurCubeBlockDispenseItemBehavior
 //   SulfurCube, Tadpole, Animal.mobInteract, AgeableMob.setAgeLocked   what the young of those without a mind eat out of a hand,
 //                                               and the golden dandelion that keeps them young
 //
-// Both of the two stand and do nothing here. Of a copper golem's hand what it holds, its wax and its weather are left out
-// (CopperGolem.mobInteract: nothing keeps them); of a sulfur cube what the block in it makes of it (SulfurCubeArchetype: its
+// A sulfur cube stands and does nothing here. Left out of it: what the block in it makes of it (SulfurCubeArchetype: its
 // attributes, what hurts who touches it, whether it floats), that it is hurt by little while it has one, and its fuse - one
 // with TNT in it is lit by nothing, a dispenser's flint and steel included. A cube is of size one here (gen_attributes.py).
 #include <algorithm>
@@ -138,7 +137,7 @@ bool Game::feed_sulfur_cube(BlockPos at, const ItemStack& stack) {
     return false;
 }
 
-// Mob.mobInteract of a mob without a mind, of the classes that are here: the shears that take a copper golem's flower and a
+// Mob.mobInteract of a mob without a mind, of the classes that are here: the shears that take a
 // sulfur cube's block, the block that a cube is given, the bucket that takes up who goes into one (server/items/mob_buckets.cpp),
 // what a young axolotl, a tadpole and a young cube eat, and the flower that keeps them young. kPass: there is nothing of it here.
 Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
@@ -153,7 +152,6 @@ Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
         return used != Used::kPass ? used : lock_age_mindless(pi, row, hand, held);
     };
     switch (type) {
-        case entity_type::kCopperGolem: break;
         case entity_type::kSulfurCube:  // "if (isBaby())": it is asked for food alone, whatever block is in it
             if (young) return fed();
             break;
@@ -166,15 +164,11 @@ Game::Used Game::mindless_interact(u32 pi, u32 row, u32 hand) {
         default: return entity::bucketed_of(type).is_one ? take_into_bucket(pi, row, hand, held) : Used::kPass;
     }
     if (held.item() == it::kShears && shears_ready(row)) {
-        if (type == entity_type::kCopperGolem)
-            shear_copper_golem(row, cb::Sound::kSourcePlayers);
-        else
-            shear_sulfur_cube(row);
+        shear_sulfur_cube(row);
         mob_sheared(slot, pi);
         hurt_and_break(pi, hand, 1);
         return Used::kSuccess;
     }
-    if (type != entity_type::kSulfurCube) return Used::kPass;
     if (!base::among(gen::kSulfurCubeSwallowable, held.item())) return take_into_bucket(pi, row, hand, held);
     if (!may_use(pi, held)) return Used::kFail;  // (what the stack says is kept with the cube)
     if (!sulfur_cube_swallows(row, held)) return Used::kPass;

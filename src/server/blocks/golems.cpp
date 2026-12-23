@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Golems out of blocks: a carved pumpkin or a jack o'lantern that comes to be on two blocks of
 // snow is a snow golem, on a T of four blocks of iron an iron golem, on a block of copper (#copper)
-// a copper golem. And the wither: three skulls on a T of soul sand (WitherSkullBlock.checkSpawn).
+// a copper golem - as green as that block, which is a chest of its copper from then on. And the wither: three skulls on a T of
+// soul sand (WitherSkullBlock.checkSpawn).
 //
 // A dispenser puts the head on as well (the behaviours of a carved pumpkin and of a wither skeleton's skull).
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
-//   CarvedPumpkinBlock (onPlace, trySpawnGolem, canSpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks),
+//   CarvedPumpkinBlock (onPlace, trySpawnGolem, canSpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks,
+//   replaceCopperBlockWithChest, getWeatherStateFromPattern), CopperChestBlock (getFromCopperBlock: Game::copper_chest_at),
 //   WitherSkullBlock (checkSpawn, canSpawnMob), and of DispenseItemBehavior.bootStrap what those two items do
 //   BlockPattern (find, matches, translateAndRotate) - the patterns are that class's own, and so
 //   they are code here: one aisle each, rows from the top.
@@ -15,17 +17,13 @@
 // every way a pattern can be turned - a golem may be built lying down, or on its head - and the
 // first that fits is taken, which decides where the golem stands.
 //
-// What is NOT here:
-//   * what vanilla does besides for the copper golem: the golem is as weathered as its block was
-//     (CopperGolem.spawn - data of its own, which nothing keeps of an entity here: it is new copper),
-//     and the block becomes a copper chest (replaceCopperBlockWithChest) - here it goes like the pumpkin;
-//   * a copper golem's mind (it has none here): it stands where it was made;
-//   * the advancement.
+// What is NOT here: the advancement.
 #include <algorithm>
 
 #include "server/game.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_MOBS_HPP
 
 namespace server {
 
@@ -112,11 +110,12 @@ bool find(const Pattern& p, BlockPos at, const StateAt& state_at, Match& m) {
 }  // namespace
 
 // CarvedPumpkinBlock.trySpawnGolem, from its onPlace: the snow golem first, then the one of iron,
-// then the one of copper - which stands where the pumpkin was.
+// then the one of copper - which stands where the pumpkin was, over a chest.
 void Game::try_spawn_golem(BlockPos pos) {
     const auto state_at = [&](BlockPos p) { return state_for_client(p); };
+    Match m;
+    u32 made = kNone;  // the golem's slot
     const auto make = [&](const Pattern& p, u32 type, i32 right, i32 down) {
-        Match m;
         if (!find(p, pos, state_at, m)) return false;
         if (ents_.full()) return true;  // (no room for one more: the blocks stay)
         // spawnGolemInWorld: the blocks go, each seen to break (clearPatternBlocks); the golem stands in the
@@ -129,17 +128,30 @@ void Game::try_spawn_golem(BlockPos pos) {
                 level_event(kLevelEventDestroyBlock, at, was);
             }
         const BlockPos feet = cell(m, right, down);
-        const u32 slot = summon(type, feet.x + 0.5, feet.y + 0.05, feet.z + 0.5, 0.0f);
+        made = summon(type, feet.x + 0.5, feet.y + 0.05, feet.z + 0.5, 0.0f);
         // trySpawnGolem: "ironGolem.setPlayerCreated(true)" - before it is in the world: what it is shown as first.
-        if (type == gen::entity_type::kIronGolem && slot != entity::kNone && ents_.by_slot(slot) != entity::kNone)
-            set_player_created(ents_.by_slot(slot), true);
+        if (type == gen::entity_type::kIronGolem && made != kNone && ents_.by_slot(made) != kNone)
+            set_player_created(ents_.by_slot(made), true);
         for (i32 x = 0; x < p.width; ++x)
             for (i32 y = 0; y < p.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
         return true;
     };
     if (make(kSnowGolem, gen::entity_type::kSnowGolem, 0, 2)) return;
     if (make(kIronGolem, gen::entity_type::kIronGolem, 1, 2)) return;
-    make(kCopperGolem, gen::entity_type::kCopperGolem, 0, 0);
+    // (What the two blocks were is asked before they are gone: BlockInWorld.getState keeps it.)
+    if (!find(kCopperGolem, pos, state_at, m)) return;
+    const BlockPos body = cell(m, 0, 1);
+    const BlockState copper = state_at(body), head = state_at(cell(m, 0, 0));
+    if (!make(kCopperGolem, gen::entity_type::kCopperGolem, 0, 0) || made == kNone) return;
+    for (const auto& built : gen::mobs::copper_golem::kBuilt) {
+        if (built.copper != world::block_of(copper)) continue;
+        // replaceCopperBlockWithChest: a chest of the same copper, turned as the pumpkin was; beside another, half of a pair.
+        const u32 facing = world::kNorth + (head - world::block_info_of(head).first_state);  // `facing` is all a pumpkin has
+        set_block(body, copper_chest_at(world::block_info(built.chest), facing, body), kUpdateClients);
+        // "copperGolem.spawn(getWeatherStateFromPattern(match))"
+        if (const u32 row = ents_.by_slot(made); row != kNone) golem_built(row, built.weather);
+        return;
+    }
 }
 
 // WitherSkullBlock.checkSpawn, from its setPlacedBy: a wither skeleton's skull that is the third on a T of soul

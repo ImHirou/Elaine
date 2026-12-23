@@ -145,6 +145,8 @@ void Game::play_step(u32 row, phys::Body& b) {
             else if ((how.when == steps::kYoung && young) || (how.when == steps::kOnSand && one_of(steps::kCamelSand, id)) ||
                      (how.when == steps::kInLava && !b.first_tick && b.lava_height > 0))
                 sound = how.other;
+            else if (UNLIKELY(how.when == steps::kGreen))
+                sound = steps::kCopperGolem[ents_.shown(row, gen::entity_data::copper_golem::kWeatherState) & 3];
             play(sound, how.volume, 1.0f);
             break;
         }

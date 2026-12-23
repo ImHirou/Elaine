@@ -115,6 +115,7 @@ CREEPER_DATA = _constants("entities.hpp", "creeper")      # ...of a creeper: its
 SPIDER_DATA = _constants("entities.hpp", "spider")        # ...of a spider: SPIDER_DATA["kFlags"] (1 at a wall)
 SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SKELETON_DATA["kStrayConversion"] (it shakes)
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
+COPPER_GOLEM_DATA = _constants("entities.hpp", "copper_golem")  # ...of a copper golem: kWeatherState (0 unaffected .. 3 oxidized), kCopperGolemState
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
 HOGLIN_DATA = _constants("entities.hpp", "hoglin")        # ...of a hoglin: HOGLIN_DATA["kImmuneToZombification"]
@@ -1976,8 +1977,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
-            value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"], SERIALIZER["kCopperGolemState"],
+                     SERIALIZER["kWeatheringCopperState"]):
+            value = r.varint()                          # (an armadillo's state, a sniffer's, a golem's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
