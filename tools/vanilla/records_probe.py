@@ -20,20 +20,29 @@ recipe's display goes by - is for a step to leave out.
 Players and a scoreboard are kept by a server that is stopped: so the names are new every run (compare.py), and before and behind each
 module every objective and team is taken away (`Probe.clean`).
 
-A module that breaks off does not take the others with it: a step says so, with the error, and differs from a server where it did not.
+A module that breaks off does not take the others with it, nor what it had recorded by then: a row of the part "clients" says so, with the
+error and where in the module it was, and counts as a difference. Nothing is waited for without an end: a packet for so many answers to a
+ping (Client.wait), a mark of the lockstep's for thirty seconds, a whole module for LIMIT. When the server answers nothing any more, what
+there is by then is the recording.
 What a client could make nothing of - a layout that does not fit, a score of an objective it was never told of - is a row of the part
 "clients", and nothing on a vanilla server: there it is the test client that is wrong.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
 import re
+import signal
 import socket
 import struct
 import sys
+import tempfile
+import threading
 import time
 import traceback
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
@@ -49,6 +58,12 @@ FLOOR = -60         # where one stands on the grass of a flat world
 # A player's own ticks go on while the game stands, one a loop. Its first give it what a newcomer is given - the advancements of
 # `tick` and `inventory_changed` -, and every twentieth asks for `location` (ServerPlayer.tick): so many loops, and it is quiet.
 SETTLED = 25
+WAIT = 30.0         # seconds a server that has let one in may say nothing (pace.PATIENCE)
+LIMIT = 240         # ...and that a module may take: none is near it
+
+
+class Overrun(Exception):
+    """A module has had its time. (Not a TimeoutError: that is a quiet socket, which a bot takes for the end of what there is to read.)"""
 
 
 class Player(mc.Client):
@@ -70,7 +85,9 @@ class Player(mc.Client):
     def begin(self, lock: Lockstep) -> None:
         """Join, and be there: in step with the server, the view's chunks taken, the client loaded, its first ticks behind it."""
         self.login(self.name)
+        end = time.time() + PATIENCE
         while True:                         # (tolerant of whatever else a server sends while configuring)
+            assert time.time() < end, f"{self.name} was not let into the game within {PATIENCE:.0f} s"
             got, r = self.recv()
             if got == "select_known_packs":
                 packs = [(r.str(), r.str(), r.str()) for _ in range(r.varint())]
@@ -89,6 +106,7 @@ class Player(mc.Client):
         got, r = self.recv_any()
         assert got == "login", got
         self.entity_id = r.i32()
+        self.sock.settimeout(WAIT)
         lock.join(self)
         lock.chunks(self)
         self.send("player_loaded")
@@ -153,7 +171,7 @@ class Player(mc.Client):
                 n += 1
                 self.take(name, r)
         finally:
-            self.sock.settimeout(PATIENCE)
+            self.sock.settimeout(WAIT)
         return n
 
 
@@ -207,6 +225,7 @@ class Probe:
         self.names = {name_a: "<A>", name_b: "<B>"}     # what each stands as in a recording
         self._thirds: dict[str, str] = {}               # label -> name
         self._here: list[Player] = []                   # who has joined later, and not gone
+        self._kept: dict[str, list] = {}                # part -> the steps of the module that is played
         self.origin = (0, FLOOR, 0)
         self.a, self.b = Player(port, name_a), Player(port, name_b)
         self.a.begin(self.lock)
@@ -297,8 +316,26 @@ class Probe:
         for name in sorted(self.a.teams):
             self.console(f"team remove {name}")
 
+    def steps(self, part: str) -> list:
+        """The list a part's steps are put into, `(name, {what: value})` each: what is in it is recorded even if the module breaks off
+        before it returns. (For a module of several parts: what one of a single part, or one that keeps a dict of them, had at hand is
+        found without.)"""
+        return self._kept.setdefault(part, [])
+
     # -- between the modules
+    def answers(self) -> bool:
+        """Is the server still there, for both clients? (After a module that broke off: whatever the lockstep was in is over.)"""
+        for client in self.lock.bots:
+            client.watch.rate = client.watch.pong = client.watch.sprint = None
+            client.watch.driving = False
+        try:
+            self.lock.sync()
+        except (Exception, SystemExit):     # noqa: BLE001
+            return False
+        return self.a in self.lock.bots and self.b in self.lock.bots
+
     def begin(self, module: str) -> None:
+        self._kept = {}
         both = (self.a, self.b)
         for client in both:
             self.console(f"gamemode creative {client.name}")
@@ -339,9 +376,44 @@ def wanted(words: list[str]) -> frozenset:
     return frozenset(found)
 
 
-def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: frozenset) -> None:
+def _at_hand(e: BaseException, module) -> tuple[list[str], dict[str, list]]:
+    """Of a module that broke off: the lines of it that it was in, the outermost first, and the steps it had by then - a dict of its
+    parts, or the list of its only one, among what those functions had in their hands."""
+    lines = [f"{Path(at.filename).name}:{at.lineno}: {at.line}" for at in traceback.extract_tb(e.__traceback__) if at.filename == module.__file__]
+    found: dict[str, list] = {}
+
+    def is_steps(v) -> bool:
+        return isinstance(v, list) and bool(v) and all(isinstance(row, tuple) and len(row) == 2 and isinstance(row[0], str) and isinstance(row[1], dict) for row in v)
+    for frame, _ in traceback.walk_tb(e.__traceback__):
+        if frame.f_code.co_filename != module.__file__:
+            continue
+        for v in frame.f_locals.values():
+            if isinstance(v, dict) and v and all(part in module.PARTS and isinstance(rows, list) for part, rows in v.items()):
+                found.update((part, rows) for part, rows in v.items() if is_steps(rows))
+            elif is_steps(v) and len(module.PARTS) == 1:
+                found.setdefault(next(iter(module.PARTS)), v)
+    return lines, found
+
+
+def _limited(seconds: int, what):
+    """what(), and Overrun if it takes longer. (Where there is no such signal - Windows -, as long as it takes.)"""
+    if not hasattr(signal, "setitimer"):
+        return what()
+
+    def over(*_) -> None:
+        raise Overrun(f"not through after {seconds} s")
+    before = signal.signal(signal.SIGALRM, over)
+    signal.setitimer(signal.ITIMER_REAL, seconds, 10.0)     # (again and again: a module may catch what it did not expect)
+    try:
+        return what()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def play(p: Probe, modules: list, limit: int = LIMIT) -> dict[str, list]:
+    """The modules one after another: {part: [[name, facts], ...]}, with what there was of one that broke off."""
     parts: dict[str, list] = {}
-    p = Probe(port, name_a, name_b, console, only)
 
     def keep(part: str, name: str, facts: dict) -> None:
         rows = parts.setdefault(part, [])
@@ -350,32 +422,69 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             name += " (again)"
         rows.append([name, plain(facts, p.names)])
 
-    for module in record_steps.modules():
-        if only and not only & module.PARTS:
-            continue
+    def broken(word: str, e: BaseException, lines: list[str]) -> None:
+        traceback.print_exception(e, file=sys.stdout)
+        keep("clients", f"{word} {BROKEN}", {"with": f"{type(e).__name__}: {e}", "at": lines})
+
+    def steps_of(module) -> dict:
+        p.begin(module.__name__.rpartition(".")[2])
+        found = module.record(p)
+        assert found.keys() <= module.PARTS, f"no parts of this module's: {found.keys() - module.PARTS}"
+        return found
+
+    answers = True
+    for module in modules:
         word = module.__name__.rpartition(".")[2]
+        if not answers:
+            keep("clients", f"{word} {BROKEN}", {"with": "not played: the server answers no more"})
+            continue
         t0 = time.time()
         count = 0
+        whole = True
         try:
-            p.begin(word)
-            for part, rows in module.record(p).items():
-                assert part in module.PARTS, f"{word} has no part {part}"
-                if only and part not in only:
-                    continue
-                for name, facts in rows:
+            found = _limited(limit, lambda module=module: steps_of(module))
+        except (Exception, SystemExit) as e:        # noqa: BLE001 (whatever a module trips over; the lockstep gives up with a SystemExit)
+            whole = False
+            lines, found = _at_hand(e, module)
+            found = found | {part: rows for part, rows in p._kept.items() if rows}
+            broken(word, e, lines)
+        for part, rows in found.items():
+            if p.only and part not in p.only:
+                continue
+            for name, facts in rows:
+                try:
                     keep(part, name, facts)
                     count += 1
-        except Exception as e:      # noqa: BLE001 (whatever a module trips over: the others are played all the same)
-            traceback.print_exc(file=sys.stdout)
-            keep("clients", f"{word} {BROKEN}", {"with": f"{type(e).__name__}: {e}"})
-        if p.a not in p.lock.bots or p.b not in p.lock.bots:
-            raise SystemExit(f"{word}: a client is gone ({p.a.put_out!r}, {p.b.put_out!r})")
-        keep("clients", f"{word}: what the clients could make nothing of", p.end())
-        print(f"{word}: {count} steps in {time.time() - t0:.1f} s")
-    p.close()
+                except TypeError as e:              # (a value that no recording holds)
+                    broken(f"{word}, {name}:", e, [])
+        answers = whole and p.a in p.lock.bots and p.b in p.lock.bots or p.answers()
+        if answers:
+            try:
+                keep("clients", f"{word}: what the clients could make nothing of", _limited(limit, p.end))
+            except (Exception, SystemExit) as e:    # noqa: BLE001
+                broken(f"{word}, tidied up behind,", e, [])
+                answers = p.answers()
+        print(f"{word}: {count} steps in {time.time() - t0:.1f} s" + ("" if whole else ", and then it broke off"), flush=True)
+    return parts
+
+
+def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: frozenset) -> None:
+    parts: dict[str, list] = {"clients": []}
+    p = None
+    try:
+        p = Probe(port, name_a, name_b, console, only)
+        parts = play(p, [module for module in record_steps.modules() if not only or only & module.PARTS])
+    except (Exception, SystemExit) as e:            # noqa: BLE001 (the two did not get in: that is what was found, then)
+        traceback.print_exc(file=sys.stdout)
+        parts["clients"].append([f"the beginning {BROKEN}", {"with": plain(f"{type(e).__name__}: {e}", {name_a: "<A>", name_b: "<B>"})}])
     with open(out_path, "w") as f:
         json.dump({"parts": parts}, f, indent=1)
     print(f"wrote {out_path}: {sum(len(rows) for rows in parts.values())} steps")
+    if p:
+        try:
+            p.close()
+        except (Exception, SystemExit) as e:        # noqa: BLE001
+            print(f"not as it was found: {e}")
 
 
 # ---------------------------------------------------------------------------------------------- diff
@@ -397,19 +506,20 @@ def compare(ref: dict, ours: dict, whole: bool = False) -> tuple[int, int, list[
     """Two recordings: how many steps there are, how many differ, and what is to be read of it."""
     steps = different = 0
     out = []
-    for part in list(ref["parts"]) + [part for part in ours["parts"] if part not in ref["parts"]]:
+    # (First what broke off: why the steps of a part are missing.)
+    for part in sorted(list(ref["parts"]) + [part for part in ours["parts"] if part not in ref["parts"]], key=lambda part: part != "clients"):
         left, right = dict(ref["parts"].get(part, [])), dict(ours["parts"].get(part, []))
         for name in list(left) + [name for name in right if name not in left]:
             steps += 1
+            if part == "clients" and name.endswith(BROKEN):         # (on both, too: then nothing was compared)
+                different += 1
+                out += [f"== {part}: {name}: DIFFERENT", f" < {left.get(name, "(played through)")}", f" > {right.get(name, "(played through)")}"]
+                continue
             if name not in left or name not in right:
                 different += 1
                 out.append(f"== {part}: {name}: DIFFERENT (only {'vanilla' if name in left else 'ours'} has this step)")
                 continue
             x, y = left[name], right[name]
-            if part == "clients" and name.endswith(BROKEN):         # (on both: then nothing was compared)
-                different += 1
-                out += [f"== {part}: {name}: DIFFERENT", f" < {left[name]}", f" > {right[name]}"]
-                continue
             keys = [key for key in list(x) + [key for key in y if key not in x] if x.get(key, MISSING) != y.get(key, MISSING)]
             out.append(f"== {part}: {name}: " + (f"DIFFERENT ({len(keys)} of {len(x.keys() | y.keys())})" if keys else "same"))
             different += bool(keys)
@@ -604,11 +714,101 @@ def selftest() -> int:
             got += server.recv(65536)
         holds(got, body)
     server.settimeout(5.0)
-    assert server.recv(65536) == b"\x02" + bytes([mc.IDS["play"]["sb"]["client_command"], 1])        # (ask_stats, above)
+    asked = b"\x02" + bytes([mc.IDS["play"]["sb"]["client_command"], 1]) + b"\x09" + bytes([mc.IDS["play"]["sb"]["ping_request"]])
+    got = server.recv(65536)
+    holds((got[:len(asked)], len(got)), (asked, len(asked) + 8))        # (ask_stats, above: and a ping, to know when it is too late)
     sent(lambda: c.place_recipe(300, True), ("place_recipe", b"\x00\xac\x02\x01"))
     sent(lambda: c.saw_recipe(7), ("recipe_book_seen_recipe", b"\x07"))
     sent(lambda: c.set_book("smoker", True, False), ("recipe_book_change_settings", b"\x03\x01\x00"))
     sent(lambda: (c.open_tab("a:b"), c.close_advancements()), ("seen_advancements", b"\x00" + s("a:b")), ("seen_advancements", b"\x01"))
+
+    # ---- a server that does not send what is waited for: one that answers pings and says something else, and one that says nothing
+    def answering() -> None:
+        rest = b""
+        got = mc.Reader(rest)
+        try:
+            while True:
+                try:
+                    body = mc.Reader(got.take(got.varint()))
+                except AssertionError:      # (no whole packet yet)
+                    more = server.recv(65536)
+                    if not more:
+                        return
+                    rest += more
+                    got = mc.Reader(rest)
+                    continue
+                rest = got.d[got.i:]
+                if body.varint() == mc.IDS["play"]["sb"]["ping_request"]:
+                    server.sendall(packet("reset_score", s("Al") + b"\x00") + packet("set_health", bytes(9)) + packet("tab_list", text("") * 2) + packet("pong_response", body.take(8)))
+        except OSError:
+            return
+
+    def gives_up(what, *why: str) -> None:
+        try:
+            what()
+        except AssertionError as e:
+            assert all(w in str(e) for w in why), e
+            done[0] += 1
+            return
+        raise AssertionError("it was not waited for in vain")
+    c.sock.settimeout(0.2)
+    gives_up(c.ask_stats, "waited for award_stats", "has not answered a ping", "what came: nothing")
+    c.sock.settimeout(5.0)
+    server.settimeout(None)
+    threading.Thread(target=answering, daemon=True).start()
+    c._backlog.clear()
+    gives_up(c.ask_stats, "waited for award_stats: 40 pings were answered", "'reset_score': 4", "'tab_list': 4")
+    holds({name for name, _ in c._backlog} - {"pong_response"}, {"tab_list"})       # (what is the scenario's is kept for it)
+    c.wait("tab_list")
+    c.wait("reset_score")
+
+    # ---- a module that breaks off, one that never ends, one that is well: what each had is recorded, the third is played
+    ways = {"m1": """
+def record(p):
+    out = [("before", {"k": 1})]
+    out.append(("in vain", p.client.wait("award_stats", rounds=2)))
+    return {"m1": out}
+""", "m2": """
+import time
+def record(p):
+    p.steps("m2").append(("before", {"k": 2}))
+    while True:
+        time.sleep(0.01)
+""", "m3": """
+def record(p):
+    return {"m3": [("s", {"k": 3})]}
+"""}
+    if not hasattr(signal, "setitimer"):    # (Windows has nothing to end it with)
+        del ways["m2"]
+
+    def module(name: str, where: str) -> types.ModuleType:
+        m = types.ModuleType(name)
+        m.PARTS, m.__file__ = {name}, str(Path(where) / f"{name}.py")
+        Path(m.__file__).write_text(ways[name])
+        exec(compile(ways[name], m.__file__, "exec"), m.__dict__)
+        return m
+
+    class Tame(Probe):
+        def __init__(self):             # noqa: (no server: what play() asks of one)
+            self.a, self.b, self.client = None, None, c
+            self.lock, self.only, self.names = types.SimpleNamespace(bots=[None]), frozenset(), {}
+
+        def begin(self, module: str) -> None:
+            self._kept = {}
+
+        def end(self) -> dict:
+            return {}
+
+        def answers(self) -> bool:
+            return True
+    with tempfile.TemporaryDirectory() as where, contextlib.redirect_stdout(io.StringIO()):
+        parts = play(Tame(), [module(name, where) for name in ways], limit=1)
+    holds({part: rows for part, rows in parts.items() if part != "clients"},
+          {part: rows for part, rows in {"m1": [["before", {"k": 1}]], "m2": [["before", {"k": 2}]], "m3": [["s", {"k": 3}]]}.items() if part in ways})
+    rows = dict(parts["clients"])
+    assert "waited for award_stats" in rows["m1 breaks off"]["with"] and "in vain" in rows["m1 breaks off"]["at"][0], rows
+    assert ("m2" not in ways or "Overrun" in rows["m2 breaks off"]["with"]) and "m3 breaks off" not in rows, rows
+    done[0] += 1
 
     # ---- what a recording is made of, and how two are compared
     names = {"P0axyz": "<A>", "P0bxyz": "<B>"}

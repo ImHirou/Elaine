@@ -80,7 +80,7 @@ and `toasts` are lists, in the order things came.
   that is there already, a recipe removed that it does not know. One thing looks like that and is vanilla's: `set_display_objective` with an objective
   the client does not have shows nothing there (`ServerScoreboard.setDisplayObjective`, `getStopTrackingPackets`).
 - **`recv()` hands none of these packets out**; `wait(name)` does, for this and for whatever else the model takes. It waits for the next one:
-  what came before it is in the model.
+  what came before it is in the model. It gives up after `rounds` answers to a ping (600; `ask_stats` 40), or when none comes, and says what did.
 - An entry of a registry has its namespace (`"minecraft:crafting_shaped"`), an item is its number, a stack `(item, count, components)`; a display
   has the field names of its codec (`crafting_station`, `contents`). A tag among a recipe's ingredients is `"#minecraft:planks"`. `teams[...]["death_messages"]`
   is None: no packet says it.
@@ -95,8 +95,10 @@ out by hand, without a server: run it after a change of either. What to know whe
   (`play_time`, `time_since_rest`) is compared by its being there.
 - Whoever joins has had its first twenty-five loops before `third()` returns: the advancements and recipes of `tick`, `inventory_changed` and
   `location` have come.
-- The part `clients` says what a module broke off with, and what a client could make nothing of. A row there on vanilla's side is a mistake of
-  the module or of the test client.
+- The part `clients` says what a module broke off with and where, and what a client could make nothing of. A row there on vanilla's side is a
+  mistake of the module or of the test client.
+- A module that breaks off, or is not through in four minutes, loses none of the steps it had - if it has one part, keeps a dict of its parts,
+  or puts them into `p.steps(part)` -, and the next one is played. A loop of a module's own that waits for something counts its rounds.
 
 ## What is left out
 
