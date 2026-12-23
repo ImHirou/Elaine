@@ -1630,7 +1630,6 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     write_creaking_tag(row, w);       // ---- Creaking: its heart
     write_monster_tag(row, w, true);  // ---- Zombie, Creeper
     write_own_tag(row, w, true);      // ---- what the hooks of its classes write
-    write_zombie_body_tag(row, w, true);
     write_bucketed_tag(row, w, true);  // ---- who goes into a bucket: what it is one of
     write_villager_tag(row, w);        // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for

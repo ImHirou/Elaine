@@ -185,11 +185,16 @@ struct ClassHooks {
     void (*ate)(Game& g, u32 row) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
     void (*named)(Game& g, u32 row) = nullptr;
+    // canReplaceCurrentItem: would it have what it `found` in the place of what it has in this slot? "super." is
+    // pickup::can_replace.
+    Answer (*replaces)(const Game& g, u32 row, const item::ItemStack& found, const item::ItemStack& current, u32 slot) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
     Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // canPickUpLoot, where it is more than the flag: whether a Brain sends it after an item (GoToWantedItem)
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
+    std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
 };
 

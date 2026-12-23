@@ -508,8 +508,6 @@ PORTED_MIND = {
 #                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
 TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
-DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
-          "is ported for a husk, which becomes a zombie)")
 RAIDS = "left out: raids"
 PATROLS = "left out: patrols"
 NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
@@ -910,13 +908,13 @@ PORTED_MOBS = {
         "declares": {
             "registerGoals": "ported", "addBehaviourGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
             # (isUnderWaterConverting, setInWaterTime, setConversionTime: no class of the server calls them; the
-            # tracker's state they read and write is ported, a husk's.)
+            # tracker's state they read and write is ported.)
             "isUnderWaterConverting": "ported", "canBreakDoors": "ported", "setCanBreakDoors": "ported", "isBaby": "ported",
-            "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
-            "tick": DROWNS, "convertVillagerToZombieVillager": "ported", "isSunSensitive": "engine",
+            "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": "ported",
+            "tick": "ported", "convertVillagerToZombieVillager": "ported", "isSunSensitive": "engine",
             "hurtServer": "ported",
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "getStepSound": "engine", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
+            "getStepSound": "engine", "getConversionSound": "ported", "convertsToWhenDrowning": "ported",
             "playStepSound": "engine", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
             "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "ported", "getDefaultDimensions": "engine",

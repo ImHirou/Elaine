@@ -240,6 +240,20 @@ struct MoveToBlockState {
     i32 max_stay;        // maxStayTicks
     bool reached;        // reachedTarget
 };
+// The fields of MeleeAttackGoal and of RangedAttackGoal (goals_attack.cpp): a goal that is one begins with them.
+struct MeleeState {
+    ai::Path* path;       // path: from canUse to start
+    double pathed[3];     // pathedTargetX, Y, Z: where the target was when the way to it was last asked for
+    i64 last_can_use;     // lastCanUseCheck
+    i32 until_recalc;     // ticksUntilNextPathRecalculation
+    i32 until_attack;     // ticksUntilNextAttack
+    i32 raise_arm_ticks;  // ZombieAttackGoal.raiseArmTicks
+};
+struct RangedState {
+    u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
+    i32 attack_time1;  // attackTime + 1: -1 as it is made
+    i32 see_time;      // seeTime
+};
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
     i32 stand_counter;   // standCounter: the ticks it stays on its hind legs for

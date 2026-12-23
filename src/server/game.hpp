@@ -2029,28 +2029,12 @@ class Game {
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
-    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
-    struct Curing {
-        entity::Handle who;
-        i32 left;          // villagerConversionTime
-        bool has_starter;  // conversionStarter: the player who gave it the apple
-        Uuid starter;
-    };
-    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    // ---- a villager that a zombie kills (server/mobs/mob_zombie_villager.cpp)
     bool zombie_killed(u32 zombie, u32 row);
-    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
-    void start_curing(u32 row, const Uuid* starter, i32 time);
-    i32 cure_progress(u32 row);
-    void tick_curing();
-    bool finish_curing(u32 row, const Curing& how);
-    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
-    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
-    void finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason);
     // ...and what a villager and a zombie villager are (VillagerDataHolder)
     void draw_trade(u32 row);
     void finalize_villager_kind(u32 row);
     void settle_villager(u32 row, u32 kind);
-    void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
     void villager_hurt(u32 row, u32 by);
     i32 villager_reputation(u32 row, const Uuid& of) const;
@@ -3574,11 +3558,8 @@ class Game {
         bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         i8 creeper_radius = 3;
-        // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
+        // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
-        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
-        Uuid cure_starter{};
-        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;

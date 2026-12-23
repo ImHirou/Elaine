@@ -223,7 +223,6 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
-    if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
@@ -766,7 +765,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (Of one at
+    // ...and of a body that has no mind here, where it is one that the sun burns. (Of one at
     // rest too: burn_at_rest. One that has just been set alight has a tick in full before it.)
     if (UNLIKELY(sunned)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;

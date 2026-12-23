@@ -663,14 +663,14 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
                                  cold::kLeftHanded | (keep && keep_pick_up ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
         // "if (from.isBaby()) to.setBaby(true)": of an AgeableMob an age - and between two of them "setAge(oldAgeable.getAge())"
-        // -, of a zombie, with a mind or without one, its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
+        // -, of a zombie its flag; and "if (from instanceof Zombie && fromZombie.canBreakDoors() &&
         // to instanceof Zombie) toZombie.setCanBreakDoors(true)".
         if (entity_type::kInfo[type].ageable) {
             const bool aged = entity_type::kInfo[ents_.type[row]].ageable;
             if (const i32 its_age = aged ? age : baby ? baby_start_age(type) : 0; its_age != 0) set_age(made, its_age);
         }
         const u8 mob = mobs::kMobOf[type];
-        if ((mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) || entity::is_zombie_body(type)) {
+        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
             if (baby) set_baby_zombie(made, true);
             if (doors) set_can_break_doors(ents_.by_slot(slot), true);
         }
@@ -741,7 +741,6 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
 // Mob.mobInteract, down the classes of the mob (each "return super.mobInteract(player, hand)" is the next
 // paragraph): what the stack in the hand does to it.
 Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
-    if (UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) return zombie_villager_interact(pi, row, hand);  // (no mind)
     // What is ridden: a rider gets on, a saddle on it - a horse's own (mob_horse.cpp), and a pig's, a strider's, a camel's
     // (mounts.cpp); where that passes, the rest is asked.
     if (const u32 type = ents_.type[row];

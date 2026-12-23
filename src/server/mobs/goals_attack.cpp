@@ -43,14 +43,6 @@ constexpr u32 kNone = entity::kNone;
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 // The goal objects' fields.
-struct MeleeState {
-    ai::Path* path;       // path: from canUse to start
-    double pathed[3];     // pathedTargetX, Y, Z: where the target was when the way to it was last asked for
-    i64 last_can_use;     // lastCanUseCheck
-    i32 until_recalc;     // ticksUntilNextPathRecalculation
-    i32 until_attack;     // ticksUntilNextAttack
-    i32 raise_arm_ticks;  // ZombieAttackGoal.raiseArmTicks
-};
 struct SwellState {
     u64 target;  // target: whom it was after as it began (an entity handle)
 };
@@ -67,11 +59,6 @@ struct BowState {
     i32 strafing_time1;         // strafingTime + 1: -1 as it is made
     i32 see_time;               // seeTime
     bool clockwise, backwards;  // strafingClockwise, strafingBackwards
-};
-struct RangedState {
-    u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
-    i32 attack_time1;  // attackTime + 1: -1 as it is made
-    i32 see_time;      // seeTime
 };
 struct FleeSunState {
     double wanted[3];

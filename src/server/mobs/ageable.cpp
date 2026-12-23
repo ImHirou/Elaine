@@ -113,10 +113,6 @@ PoseSize Game::young_size(u32 type) {
     if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
     if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
-    // ZombieVillager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.67f)".
-    if (type == entity_type::kZombieVillager) return {0.49f, 0.98f, 0.67f};
-    // Drowned.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.775f)".
-    if (type == entity_type::kDrowned) return {0.49f, 0.98f, 0.775f};
     // Axolotl.BABY_DIMENSIONS: "EntityDimensions.scalable(0.375f, 0.21f).withEyeHeight(0.09375f)".
     if (type == entity_type::kAxolotl) return {0.375f, 0.21f, 0.09375f};
     // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
