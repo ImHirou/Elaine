@@ -150,17 +150,13 @@ bool Behaviors::can_move(const T& t) { return !t.g.creaking_frozen(t.row); }
 // ---------------------------------------------------------------------------- a blow
 
 // Creaking.blameSourceForDamage: "resolveMobResponsibleForDamage(source); return resolvePlayerResponsibleForDamage(source)" -
-// which answers with the player who hit it last, for the hundred ticks that is remembered, though this blow be another's. (A wolf
-// that is somebody's has no mind yet, and hits nobody.) Their row; kNone.
+// which answers with the player who hit it last, for the hundred ticks that is remembered, though this blow be another's. Their
+// row; kNone.
 u32 Game::creaking_blames(u32 row, const DamageSource& source) {
     hurt_by_mob(row, source);
     entity::Vitals& v = vitals_of(row);
-    if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
-        by != kNone && by < players_.size()) {
-        v.by_player = refer_to(by);
-        v.by_player_time = entity::kPlayerMemory;
-        wake(ents_.slot[row]);
-    }
+    hurt_by_player(row, source);
+    if (v.by_player_time > 0) wake(ents_.slot[row]);
     const u32 who = referred(v.by_player);
     return who != kNone && who < players_.size() ? who : kNone;
 }

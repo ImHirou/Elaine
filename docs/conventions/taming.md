@@ -2,7 +2,8 @@
 
 Whose a mob is and what it does for being somebody's: `OwnableEntity` and `TamableAnimal` - a wolf, a cat, a parrot, a nautilus and
 its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and its temper are `mob_horse.cpp`'s; and a vex is the evoker's
-that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all three.)
+that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all three; `is_tame` and `owned_by` are a
+`TamableAnimal`'s alone.) The first that is whole is the wolf, `mob_wolf.cpp`: read it before writing another.
 
 ## Where things are
 
@@ -39,6 +40,16 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   `hurt_somebody` where vanilla calls `setLastHurtMob`: a player's blow and stab, a mob's (`mob_attack` - a class with a blow of its own
   that ends in `Mob.doHurtTarget` calls it itself), an arrow and a burst of wind, hurt or not. What hurt it, within so many ticks, is
   `last_damage(row, ticks)`.
+- **What a wolf bites, its owner bit**: `hurt_by_player` (`LivingEntity.resolvePlayerResponsibleForDamage`) is the one place that says
+  whose the last hit was. It goes by the UUID - the owner may be anywhere -, and it is a wolf's alone, not a cat's.
+- **Its owner reads what it died of** (`TamableAnimal.die`; the rule `show_death_messages`): `tell_owner_of_death`, which
+  `Game::die` runs for every tamable type behind its class's `die` - no class does it. The message is `death_message(row)`, a
+  player's too; what hurt one that may be tame is kept in `fights_` (`record_fight`), of no other mob. An owner in another
+  dimension is told by a note (`Note::kSays`: a system message for a player who is elsewhere).
+- **Its eating** is heard by `tame_eats`: the `eats` hook, or the eating sound of its variant at a pitch of one (a cat's). A wolf has none.
+- **What only a tame one may wear** is asked where slots are: `can_use_slot` (a nautilus's saddle and armor), and
+  `dispense_equipment` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is
+  dressed by one only if it may pick things up.
 - **While it follows, water costs it nothing** (`FollowOwnerGoal` sets the malus): `TamableOwn::water_free`, which `self_of` asks by
   `malus_of`. A class that writes the malus of water at another time does it there too.
 - **An owner who is elsewhere** - in another dimension - is nobody to `owner_of`, where vanilla's `getOwner` finds them (`owner_elsewhere`
@@ -58,7 +69,10 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
    "selector": "Turtle.BABY_ON_LAND_SELECTOR"})`; a selector that asks for nothing but types is `"only": ["sheep", ...]`.
 2. Its hooks (`mob-ai.md`, "A class's hooks"), with whatever of `flies_to_owner`, `tamed`, `wants_to_attack`, `may_mate`, `use_item`,
    `eats` it has of its own.
-3. Its hand (`interact`): what it does with the functions above, before `Animal`'s.
+3. Its hand (`interact`). A wolf and a cat act on both sides of `Animal`'s: what is behind it - "`interactionResult = super.
+   mobInteract(player, hand); if (!interactionResult.consumesAction() && isOwnedBy(player)) setOrderedToSit(...)`" - asks
+   `Game::mob_interact_shared(pi, row, hand)`, which is "`super.`", and answers for good. (Food for one that is whole has it fall in
+   love; one that sat down before `Animal`'s hand would never.) Ask for the row by its slot behind it.
 4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
    among the keys kept unread (`kUnread`, entity_tags.cpp).
 5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.

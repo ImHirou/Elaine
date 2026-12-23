@@ -34,9 +34,9 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   player rows is turned by a pull and no more: its velocity is nought on the server, and its client knows of no pull. It snaps as any.
 - **A dispenser's shears** cut the leads of the first in the block that has any, of what does not live too (`living_in_block(...,
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
-- **What a class says of itself is a row**, not a test of a type in `leashes.cpp` - and where that row is `kCanUnlessAngry`, its hook
-  `can_be_leashed` (the nautiluses: not while one is after somebody). A class without the hook is led always: a wolf that can be angry comes
-  with whoever ports it.
+- **What a class says of itself is a row**, not a test of a type in `leashes.cpp` - and where that row is `kCanUnlessAngry`, who has an
+  anger is not led while it lasts (`neutral_of`, `angry`: a wolf's "!isAngry()"), and its hook `can_be_leashed` is asked (the
+  nautiluses: not while one is after somebody). A class with neither is led always.
 - **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
   holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's, in its
   `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,

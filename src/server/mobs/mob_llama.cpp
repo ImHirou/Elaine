@@ -9,8 +9,7 @@
 //
 // What is NOT here:
 //   * the wandering trader, who brings two of them, leads them, has them defend him (TraderLlamaDefendWanderingTraderGoal) and
-//     says how long they stay;
-//   * a tame wolf, which no llama is after: nothing tames one here yet (LlamaAttackWolfGoal: "!((Wolf) target).isTame()").
+//     says how long they stay.
 #include <algorithm>
 #include <cmath>
 

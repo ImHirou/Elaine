@@ -88,7 +88,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Sniffer.emitDiggingParticles": ("ENTITY_ACTION", "server/mobs/mob_sniffer.cpp"),
     "Turtle$TurtleLayEggGoal.tick": ("BLOCK_PLACE", "server/mobs/mob_turtle.cpp"),
     "Turtle.aiStep": ("ENTITY_ACTION", "server/mobs/mob_turtle.cpp"),
-    "Wolf.tick": ("ENTITY_ACTION", "left out: it has no mind here"),
+    "Wolf.tick": ("ENTITY_ACTION", "server/mobs/mob_wolf.cpp"),
     "EnderDragon.kill": ("ENTITY_DIE", "server/end/dragon.cpp"),
     "EnderDragon.tickDeath": ("ENTITY_DIE", "server/end/dragon.cpp"),
     "ArmorStand.hurtServer": ("ENTITY_DAMAGE", "server/entities/damage.cpp"),

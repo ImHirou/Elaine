@@ -2628,14 +2628,15 @@ class Game {
     void teleport_to_owner(MobTick& t);
     bool can_teleport_to(const MobTick& t, proto::BlockPos pos) const;
     const float* malus_of(u32 row, const ai::Mind* mind) const;  // getPathfindingMalus: water is nothing while it follows
-    // ...canMate, of two of one class that may be tame; whose their young is ("if (isTame()) { baby.setOwnerReference(..); baby.
-    // setTame(true, true); }"), and DyeColor.getMixedColor
-    bool tame_pair(u32 row, u32 partner) const;
+    // ...whose the young of two is ("if (isTame()) { baby.setOwnerReference(..); baby.setTame(true, true); }"), and
+    // DyeColor.getMixedColor. (canMate is their class's: ClassHooks::may_mate.)
     void tame_offspring(u32 row, Offspring& young) const;
     u8 mixed_dye(u8 one, u8 other);
     static void read_tame_tag(nbt::Tag tag, entity::Cold& c);
     void tame_loaded(u32 row);
     void write_tame_tag(u32 row, nbt::Writer& w, bool all) const;
+    void tell_owner_of_death(u32 row);  // TamableAnimal.die, ahead of LivingEntity's
+    void say_to(const Note& note, std::span<const u8> message);
     // LivingEntity.setLastHurtMob, getLastHurtMob, getLastHurtMobTimestamp; getLastDamageSource(ticks), of its type alone
     void hurt_somebody(u32 row, u32 target);
     u32 last_hurt_mob(u32 row);
@@ -3308,9 +3309,20 @@ class Game {
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
+    // CombatTracker. A player's is its own (Player::combat); that of what may be somebody's (entity::is_tamable) is a Fight, for
+    // its owner is told what it died of; nobody reads any other's.
+    struct Fight {
+        std::vector<Player::CombatEntry> hits;
+        i32 last_damage_tick = 0;  // in its own ticks
+        bool in_combat = false;
+    };
+    entity::BySlot<Fight> fights_;
+    Player::CombatEntry combat_entry(u32 row, const DamageSource& source, float damage) const;
     void record_damage(u32 pi, const DamageSource& source, float damage);
+    void record_fight(u32 row, const DamageSource& source, float damage);
     void recheck_combat(u32 pi);
-    text::Text death_message(u32 pi);
+    text::Text death_message(u32 row);
+    void hurt_by_player(u32 row, const DamageSource& source);  // LivingEntity.resolvePlayerResponsibleForDamage
     void tick_player_health(u32 pi);
     void tick_player_body(u32 pi);
     // (mob effects, of what only server/entities/effects.cpp calls)

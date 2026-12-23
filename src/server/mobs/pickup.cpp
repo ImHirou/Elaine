@@ -6,8 +6,9 @@
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
-//   getPreferredWeaponType), Pig, Strider and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig, Strider and Camel
-//   (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
+//   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
+//   Strider, AbstractNautilus and Camel (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot,
+//   EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -16,7 +17,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a happy ghast, a wolf...).
+//     several of them say otherwise than Mob does of their slots (a happy ghast...).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -29,6 +30,7 @@
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "world/fluid.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -150,7 +152,8 @@ constexpr bool wears_saddle(u32 type) {
 }
 
 // LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
-// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
+// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE. (A nautilus' is
+// its hook's.)
 u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
     if (slot == eq::kSaddle) {
         if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;

@@ -104,8 +104,8 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // ---------------------------------------------------------------------------- NeutralMob
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
-// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp). (The jar's others - Bee, Wolf - are a line each
-// here when they think, and one in forgive_dead_player's list.)
+// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whoever says it by a hook, as a wolf does. (Each is
+// in forgive_dead_player's list, too.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
@@ -775,6 +775,8 @@ void Game::loaded_without_tag(u32 slot) {
     // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false))" - of one whose constructor says yes: a dolphin.
     if (const entity::Cold* c = row != kNone ? ents_.cold(row) : nullptr; c && (c->bits & cold::kPickUpLoot))
         ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPickUpLoot);
+    // TamableAnimal.readAdditionalSaveData, of a tag that says nothing: "setTame(false, true)".
+    if (row != kNone && UNLIKELY(entity::is_tamable(ents_.type[row]))) tame_loaded(row);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});

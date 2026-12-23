@@ -301,7 +301,7 @@ All of it is behind its class's hooks (`mob-ai.md`), and of both, the living and
 
 ## Not here
 
-Who rides a happy ghast by its harness; a wolf's armor under its owner's shears; `NewMinecartBehavior` (an experiment that is off).
+Who rides a happy ghast by its harness; `NewMinecartBehavior` (an experiment that is off).
 
 ## A boat
 

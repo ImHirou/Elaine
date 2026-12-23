@@ -2965,8 +2965,9 @@ hearts, exhaustion. `hurt` may drop things and so move rows: the target is its h
 twenty-fifth a point, less what the hit is hard for the armor's toughness, a fifth of the armor at
 least; breach is asked of the weapon in the main hand of what hit), then the enchantments of what
 is worn (DAMAGE_PROTECTION rows, by the tags of the damage: a twenty-fifth a point, of twenty at
-most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`); a mob's does not wear,
-as in vanilla. Before any of that a shield takes what comes from before its holder
+most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`), and so does what is on
+the body of a horse and of a wolf (`Horse.hurtArmor`, `Wolf.hurtArmor`); any other mob's does not wear, as in vanilla. (A wolf's
+armor takes the whole of most hits before that: `Wolf.actuallyHurt`.) Before any of that a shield takes what comes from before its holder
 (`applyItemBlocking`: the angle on the ground between where the head looks and where the hit came
 from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds.
 

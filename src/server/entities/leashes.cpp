@@ -72,7 +72,10 @@ bool Game::can_be_leashed(u32 row) const {
     };
     switch (r.can) {
         case leashes::kCanAlways: return true;
-        case leashes::kCanUnlessAngry: {  // AbstractNautilus.isAggravated: its class's. (Wolf.isAngry: it has no mind here.)
+        case leashes::kCanUnlessAngry: {
+            // Wolf.isAngry; AbstractNautilus.isAggravated is its class's.
+            if (const ai::Mind* m = mind_of(ents_.slot[row]))
+                if (const NeutralOwn* n = neutral_of(*m); n && angry(*n)) return false;
             const auto fn = hooks_of(type).can_be_leashed;
             return !fn || fn(*this, row);
         }

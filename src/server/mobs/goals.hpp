@@ -133,6 +133,11 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// AvoidEntityGoal, and every class of it.
+struct AvoidState {
+    ai::Path* path;  // path: from canUse to start
+    u64 to_avoid;    // toAvoid: an entity handle
+};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
