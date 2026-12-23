@@ -31990,8 +31990,9 @@ def turtle_eggs(srv: Server):
     BABY = mc.AGEABLE_DATA["kBaby"]
     turtles = of_type(a, "kTurtle")
     assert len(turtles) == 3 and all(t.data[BABY] == (BOOL, True) for t in turtles.values()), turtles
-    at = sorted(t.spawned[0] for t in turtles.values())      # a fifth of a block apart, from three tenths in
-    assert [(round(x, 9), y, round(z, 9)) for x, y, z in at] == [(12.3, -60.0, 11.3), (12.5, -60.0, 11.3), (12.7, -60.0, 11.3)], at
+    # A fifth of a block apart, from three tenths in - and each a little further, for they push one another from their first tick on.
+    at = sorted(t.spawned[0] for t in turtles.values())
+    assert all(math.dist(place, (x, -60.0, 11.3)) < 0.06 for place, x in zip(at, (12.3, 12.5, 12.7))), at
     # Where its egg lay is its home ("turtle.setHomePos(pos)").
     homes = [_entity_tag(a, _dashed(t), "home_pos") for t in turtles.values()]
     assert homes == ["[I; 12, -60, 11]"] * 3, homes
