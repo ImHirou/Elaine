@@ -510,6 +510,7 @@ MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact"),
               "kChargedCreeper": ("minecraft:charged_creeper/root", "minecraft:entity"),
               "kSnifferDigging": ("minecraft:gameplay/sniffer_digging", "minecraft:gift"),
+              "kTurtleGrow": ("minecraft:gameplay/turtle_grow", "minecraft:gift"),
               "kPiglinBartering": ("minecraft:gameplay/piglin_bartering", "minecraft:barter")}
 # ...and what a fishing rod draws out of the water (FishingHook.retrieve: BuiltInLootTables.FISHING), whose three tables name no
 # mob, and which has a quality by which luck weighs them.

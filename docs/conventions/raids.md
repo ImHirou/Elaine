@@ -63,6 +63,24 @@ and `NearestAttackableWitchTargetGoal` (`{"target": "Player", "interval": 10, "m
 
 To be made for a raid or a patrol is a reason: `SpawnReason::kEvent`, `kPatrol`.
 
+## An illager that casts spells
+
+An evoker (`mob_evoker.cpp`) and an illusioner (`mob_illusioner.cpp`) are `SpellcasterIllager`s, which is `spells.hpp`: `Spellcaster` has the time a
+spell takes (`SpellTicks`), what is shown of it, and the two kinds of goal every spell is made of. To cast one more: a `constexpr Spell` of
+its numbers and its two sounds, a goal whose state begins with a `SpellState`, and four functions - `spell_can_use` and what the spell asks
+beside it, `spell_can_continue`, `begin`, and a tick that is `if (!due(state)) return;`, the spell, `cast` (its mob may be gone by then: `t.row`
+is asked for again after whatever makes or hurts). Such a goal has no flags and is ticked with every other tick, so a warmup of twenty ticks
+is ten of its ticks. Around it stands the casting goal, which has the mob stand and look on until the time is up.
+
+- **Fangs** (`evoker_fangs.cpp`, and `fangs.hpp` for what needs no game: where a spell puts them, what one does in which of its ticks) are no
+  projectile, whatever their package says: a row of the entity table that goes nowhere, in `still_grid_`, with a turn of its own
+  (`kMoverFangs`) and a `Game::Fangs` by slot. `cast_fangs` is the one way the game makes one, `fangs_made` + `load_fangs` the way out of a tag or
+  a chunk. Nothing hurts or throws them; a piston and a lid move them. `Warmup` and `Owner` are all that is kept.
+- **A vex** (`mob_vex.cpp`, and `vexes.hpp`: how it steers and withers) has its owner as an `entity::Ref` in `VexOwn`, which `Game::owner_of` answers of;
+  that the evoker and its friends count it among themselves is the evoker's `ally` hook. How it flies through things is `gen_physics.FLIES`'s.
+- Compared by `compare.py mob_probe -k evoker`, `-k fangs`, `-k illusioner`, `-k vex`. With eight vexes about it an evoker calls no more, and what it
+  does then is not drawn.
+
 ## A raid
 
 `tick_raids` runs once a tick, between the scheduled ticks of the fluids and the chunks' (`ServerLevel.tick`), in a game that does not stand.

@@ -891,8 +891,8 @@ constinit const ClassHooks kHooksPiglin = {.step = ClassCode<Piglin>::step,
                                            .loaded = ClassCode<Piglin>::loaded,
                                            .write = ClassCode<Piglin>::write,
                                            .interact = ClassCode<Piglin>::interact,
-                                           .wants = ClassCode<Piglin>::wants,
                                            .replaces = ClassCode<Piglin>::replaces,
+                                           .wants = ClassCode<Piglin>::wants,
                                            .preferred_weapon = ClassCode<Piglin>::preferred_weapon,
                                            .pick_up = ClassCode<Piglin>::pick_up};
 

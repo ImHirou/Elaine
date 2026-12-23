@@ -320,7 +320,7 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             // (DIGGING_DIMENSIONS), which says of no point: its top.
             const float scale = UNLIKELY(sized_by_figure(type))  ? entity::body_scale(type, figure(vehicle))
                                 : UNLIKELY(jumps_small(vehicle)) ? 0.7f
-                                                                 : 1.0f;
+                                                                 : scale_by_class(vehicle);
             phys::passenger_point(young ? v.young : v.grown, place, scale, yaw, seat);
             const entity::Cold* c = type == entity_type::kSniffer ? ents_.cold(vehicle) : nullptr;
             if (UNLIKELY(type == entity_type::kShulker || (c && c->state == entity::sniffer::kDigging)))
@@ -338,8 +338,8 @@ void Game::riding_position(u32 vehicle, u32 row, double at[3]) const {
     if (r.climbs != 0.0 && size_of(vehicle).width <= size_of(row).width)
         own[0] = 0.0, own[1] = r.climbs, own[2] = 0.0;  // Spider, CaveSpider.getVehicleAttachmentPoint
     else
-        phys::vehicle_point(row >= players_.size() && Behaviors::is_baby(*this, row) ? r.young : r.grown, 1.0f, ents_.yaw[row],
-                            own);
+        phys::vehicle_point(row >= players_.size() && Behaviors::is_baby(*this, row) ? r.young : r.grown, scale_by_class(row),
+                            ents_.yaw[row], own);
     for (u32 a = 0; a < 3; ++a) at[a] = at[a] - own[a];
 }
 

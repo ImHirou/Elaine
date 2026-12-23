@@ -22,11 +22,11 @@
 // "onGround() && playerJumpPendingScale == 0.0f && isStanding() && !allowStandSliding").
 //
 // What is NOT here:
-//   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): who comes on whom is another's;
+//   * the zombie that a zombie horse comes with (ZombieHorse.finalizeSpawn: NATURAL): server/mobs/jockeys.cpp;
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
-//   * /item and /loot into what one wears and carries (AbstractHorse.getSlot);
+//   * AbstractHorse.getSlot: /item and /loot ask it, and neither command is here;
 //   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
 //     goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"

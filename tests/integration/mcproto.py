@@ -146,6 +146,8 @@ CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL
 PIG_DATA = _constants("entities.hpp", "pig")              # ...of a pig: PIG_DATA["kBoostTime"] (how long it runs for its rider's carrot), its variant
 STRIDER_DATA = _constants("entities.hpp", "strider")      # ...of a strider: its boost time, whether it shivers (STRIDER_DATA["kSuffocating"])
 GOAT_DATA = _constants("entities.hpp", "goat")            # ...of a goat: whether it screams (GOAT_DATA["kIsScreamingGoat"]), which horns it has
+GLOW_SQUID_DATA = _constants("entities.hpp", "glow_squid")   # ...of a glow squid: GLOW_SQUID_DATA["kDarkTicksRemaining"]
+DOLPHIN_DATA = _constants("entities.hpp", "dolphin")      # ...of a dolphin: whether it was given a fish (DOLPHIN_DATA["kGotFish"]), ["kMoistnessLevel"]
 DRAGON_DATA = _constants("entities.hpp", "ender_dragon")  # ...of a dragon: DRAGON_DATA["kPhase"], what it is about
 BOAT_DATA = {**_constants("entities.hpp", "vehicle_entity"), **_constants("entities.hpp", "abstract_boat")}   # ...of a boat: its hits, its paddles, how long it rocks over bubbles
 CREAKING_DATA = _constants("entities.hpp", "creaking")    # ...of a creaking: whether it may move, is after somebody, falls to pieces, its heart
@@ -157,6 +159,7 @@ PUFFERFISH_DATA = _constants("entities.hpp", "pufferfish")    # ...of a pufferfi
 AXOLOTL_DATA = _constants("entities.hpp", "axolotl")      # ...of an axolotl: its variant, whether it was in a bucket
 SULFUR_CUBE_DATA = _constants("entities.hpp", "sulfur_cube")    # ...of a sulfur cube: SULFUR_CUBE_DATA["kFromBucket"]
 TADPOLE_DATA = _constants("entities.hpp", "tadpole")      # ...of a tadpole: TADPOLE_DATA["kAgeLocked"]
+TURTLE_DATA = _constants("entities.hpp", "turtle")        # ...of a turtle: whether it has an egg (TURTLE_DATA["kHasEgg"]), whether it digs
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -164,6 +167,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
@@ -606,6 +610,7 @@ class Client:
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
+        self.particle_spells: list[tuple] = []
         self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
@@ -1855,6 +1860,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         if particle == PARTICLE["kTrail"]:
             trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
         way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
+        if particle in (PARTICLE["kEffect"], PARTICLE["kInstantEffect"]):    # SpellParticleOption: a colour, a power
+            self.particle_spells.append((r.i32(), r.f32()))
         shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
@@ -2519,6 +2526,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
       brains          DebugBrainDump: name, profession, xp (an int), health and maxHealth (floats), inventory,
                       wantsGolem, angerLevel (an int), then four lists of strings - activities, behaviors,
                       memories, gossips - and two sets of block positions (pois, potentialPois)
+      breezes         DebugBreezeInfo: attackTarget (an optional VarInt: its entity id) and jumpTarget (an optional block position)
     Of any other subscription the value is what is left of the packet, as bytes."""
     eid, sub = r.varint(), r.varint()
     if not r.bool():
@@ -2539,6 +2547,8 @@ def read_debug_entity_value(r: Reader) -> tuple:
         for part in ("pois", "potential_pois"):
             value[part] = [unpack_block_pos(r.u64()) for _ in range(r.varint())]
         return eid, sub, value
+    if sub == DEBUG_SUBSCRIPTION["kBreezes"]:
+        return eid, sub, {"target": r.varint() if r.bool() else None, "jump": unpack_block_pos(r.u64()) if r.bool() else None}
     return eid, sub, r.take(r.remaining())
 
 

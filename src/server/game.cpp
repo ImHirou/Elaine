@@ -199,6 +199,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     DCHECK(owner_ < mail.owners());
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
+    ask_who_sees();
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
     world_.random_ticks_go_further(s.simulation_distance > s.view_distance);
@@ -381,6 +382,7 @@ void Game::run() {
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
         tracker_.tick(out_.data());
+        if (UNLIKELY(!tracker_.sightings().empty())) tell_seen();     // (whose bar goes with it)
         if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
         if (UNLIKELY(!new_entity_events_.empty())) send_new_entity_events();
         track_ns += base::now_ns() - t1;
@@ -440,6 +442,7 @@ void Game::run() {
         if (UNLIKELY(!framed_.empty() || !tracker_.frames_shown().empty())) tend_framed();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
+        if (UNLIKELY(poi_.writing())) tend_poi_file();
         if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());                   // looked at once a second
         // The date once a minute: it changes once a day, and localtime_r takes glibc's lock of the time zone - in each
         // game's loop, a lock for nothing every second. (A mob made in the minute after midnight is made as the day
@@ -1127,6 +1130,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
+        p.since_rest = saved->since_rest;      // (vanilla's is in the player's stats/<uuid>.json)
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1443,6 +1447,7 @@ void Game::respawn(u32 pi) {
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
     ents_.make_cold(pi).arrows = 0;         // (...which is what whoever sees it is shown of its vitals)
+    ents_.make_cold(pi).stingers = 0;
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
     set_health(pi, whole ? health_was : max_health(pi));
@@ -1665,6 +1670,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    d.since_rest = p.since_rest;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

@@ -63,6 +63,9 @@ bool marker_of_clock(u32 index, u32 clock, MarkerRef& out);
 enum class Move : u8 { kNoMarker, kNotMoved, kMoved };
 Move move_to_marker(Clock& c, u32 clock, std::string_view marker);
 
+// ServerClockManager.isAtTimeMarker: does it come round just now?
+bool at_marker(const Clock& c, u32 clock, std::string_view marker);
+
 // The clock a dimension's `/time` means (DimensionType.defaultClock); ~0u: none.
 u32 default_clock(u32 dimension_type);
 

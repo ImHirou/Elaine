@@ -696,12 +696,13 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     }
     for (const u32 slot : tnt_) take(ents_.by_slot(slot));
     for (const u32 slot : falling_slots_) take(ents_.by_slot(slot));
-    // (...and beside that an end crystal alone can be moved: Game::move_entity.)
+    // (...and beside that an end crystal and an evoker's fangs can be moved, and nothing else: Game::move_entity.)
     if (UNLIKELY(type_count(entity_type::kEndCrystal) != 0)) {
         std::vector<u32>& rows = crystal_rows_;
         crystals_in(box, rows);
         for (const u32 row : rows) out.push_back(ents_.handle(row));
     }
+    if (UNLIKELY(!fangs_.none())) fangs_.each([&](u32 slot, const Fangs&) { take(ents_.by_slot(slot)); });
 }
 
 // PistonMovingBlockEntity.moveEntityByPiston: Entity.move(MoverType.PISTON, ...) - no more than 0.51 a tick along
@@ -802,6 +803,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
                              : mv.kind == gp::kMoverFallingBlock ? phys::kFallingBlock
                              : mv.kind == gp::kMoverOrb          ? phys::kOrb
                              : mv.kind == kMoverCrystal          ? phys::kCrystal
+                             : mv.kind == kMoverFangs            ? phys::kFangs
                              : mv.kind == gp::kMoverBoat         ? phys::kBoat
                              : mv.kind == gp::kMoverMinecart     ? phys::kMinecart
                              : own_body                          ? own
@@ -854,7 +856,7 @@ void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
-    else if (UNLIKELY(mv.kind == kMoverCrystal))
+    else if (UNLIKELY(mv.kind == kMoverCrystal || mv.kind == kMoverFangs))
         move_in_still_grid(slot, m.pos[0], m.pos[2]);
     else if (UNLIKELY(arrow)) {
         sync_arrow_grid(slot);

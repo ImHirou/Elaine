@@ -21,9 +21,6 @@
 //
 // Each of them is a game event as well - STEP, SWIM, SPLASH; and of a move, that it came down, bounced or flapped (tell_move) -,
 // told to whoever listens (server/game_events.cpp) whether anybody hears the sound or not.
-//
-// Left out:
-//   * the hiss of a freeze that a block ended ("wasFreezing && !isFreezing()"): Body::extinguished is a fire's alone.
 #include <algorithm>
 #include <cmath>
 
@@ -253,8 +250,10 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
         return;  // Entity.playSound: "if (!isSilent())" - which Player.playSound does not ask
     }
     static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
-                                      gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash};
-    static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3);
+                                      gen::sound::kEntityAxolotlSplash, gen::sound::kEntityPlayerSplash,
+                                      gen::sound::kEntityDolphinSplash};
+    static_assert(gp::kSplashGeneric == 0 && gp::kSplashHostile == 1 && gp::kSplashAxolotl == 2 && gp::kSplashPlayer == 3 &&
+                  gp::kSplashDolphin == 4);
     const gp::EntityPhysics& how = gp::kEntity[ents_.type[row]];
     // "speed < 0.25f ? getSwimSplashSound() : getSwimHighSpeedSplashSound()" - and only a player has one of its own for the
     // second: what is hostile comes down hard like anything.
@@ -264,9 +263,9 @@ void Game::splash(u32 row, double x, double y, double z, float volume) {
     play_sound(sound, how.sound_source, x, y, z, volume, 1.0f + (random_float() - random_float()) * 0.4f, player ? row : kNone);
 }
 
-// Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished) - played and
-// taken. It does not ask whether it is silent, and whoever burned hears it too: it is "level().playSound(null, ...)", and
-// nothing on a client.
+// Entity.playEntityOnFireExtinguishedSound: its fire went out in a block, or in the rain (Body::extinguished), or - of what lives
+// - a fire ended its frost (tick_health). Played and taken. It does not ask whether it is silent, and whoever burned hears it
+// too: it is "level().playSound(null, ...)", and nothing on a client.
 void Game::hiss(u32 row, phys::Body& b) {
     b.extinguished = false;
     play_sound(gen::sound::kEntityGenericExtinguishFire, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],

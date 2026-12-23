@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <type_traits>
 #include <utility>
 
 #include "proto/entity_codec.hpp"
@@ -72,10 +73,15 @@ class JumpCandidates {
 inline double jump_sin(double x) { return x < 0 ? -worldgen::jmath::sin(-x) : worldgen::jmath::sin(x); }
 inline double jump_cos(double x) { return worldgen::jmath::cos(std::fabs(x)); }
 
-// LongJumpUtil.calculateJumpVectorForAngle(body, targetPos, maxJumpVelocity, angle, checkCollision = true): the
+// "checkCollision = false" (a Breeze's: what is in its way it finds out), for `clear` below.
+struct Unchecked {
+    bool operator()(const world::Aabb&) const { return true; }
+};
+// LongJumpUtil.calculateJumpVectorForAngle(body, targetPos, maxJumpVelocity, angle, checkCollision): the
 // velocity something at `from` leaves the ground with, `angle` degrees up from it, to come down half a block short of
 // `to` - if it is no faster than `max_velocity` and the way there is clear of the first samples to the last. `width`,
-// `height`: getDimensions(Pose.LONG_JUMPING). `clear(box)`: Level.noCollision(body, box). False: there is none.
+// `height`: getDimensions(Pose.LONG_JUMPING). `clear(box)`: Level.noCollision(body, box) - Unchecked: no way is looked at.
+// False: there is none.
 // (Math.atan2 is the C library's here: HotSpot's may be another double in its last bit.)
 template <class Clear>
 bool jump_vector(const double from[3], const double to[3], float max_velocity, i32 angle, double gravity, float width,
@@ -100,6 +106,9 @@ bool jump_vector(const double from[3], const double to[3], float max_velocity, i
     const double v0 = std::sqrt(v0_sqr);
     if (v0 > static_cast<double>(max_velocity)) return false;
     const double v0_r = v0 * cos_up, v0_y = v0 * sin_up;
+    out[0] = v0_r * cos_plane * 0.949999988079071, out[1] = v0_y * 0.949999988079071;
+    out[2] = v0_r * sin_plane * 0.949999988079071;
+    if constexpr (std::is_same_v<std::remove_cvref_t<Clear>, Unchecked>) return true;
     // "Mth.ceil(r / v0r) * 2": twice the ticks it is in the air. (A mob's gravity is an attribute, and a tag may say one
     // that is next to nothing: what would be in the air for longer than 256 ticks - a goat is for some twenty - does not
     // jump here. With none at all it does not ask: Entity.move has on the ground only what "delta.y < 0" brought there.)
@@ -127,8 +136,6 @@ bool jump_vector(const double from[3], const double to[3], float max_velocity, i
         }
         for (u32 k = 0; k < 3; ++k) last[k] = at[k];
     }
-    out[0] = v0_r * cos_plane * 0.949999988079071, out[1] = v0_y * 0.949999988079071;
-    out[2] = v0_r * sin_plane * 0.949999988079071;
     return true;
 }
 
