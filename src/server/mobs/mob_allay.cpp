@@ -308,7 +308,7 @@ struct ClassCode<Allay> {
             ai::Brain& b = *brain_of(m);
             ai::erase_memory(b, brain_def(b.def), mobs::kMemoryLikedPlayer);
             ItemStack back = held;
-            g.players_[pi].menu.inv.add(-1, back, g.players_[pi].instabuild());  // (into the hand that took it, if nowhere else)
+            g.players_[pi].menu.inv.add(-1, back, g.players_[pi].instabuild());  // (addItem: where there is room for it)
             g.touch_inventory(pi);
             return true;
         }
