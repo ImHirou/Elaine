@@ -2745,6 +2745,10 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
+            # setUnseenMemoryTicks: how long it goes on after one it does not see - sixty ticks, where nobody says otherwise.
+            if params.get("memory", 60) not in (60, 300):
+                die(f"{t['name']}: setUnseenMemoryTicks({params['memory']}) - goals_target.cpp knows 60 and 300")
+            opts += ["kOptLongMemory"] * (params.get("memory", 60) == 300)
         if "target.HurtByTargetGoal" in kind.get("digest", {}):     # (and the classes of it)
             opts.append("kOptMustSee")      # "super(mob, true)"
             # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
@@ -2975,7 +2979,8 @@ inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a f
 inline constexpr unsigned short kOptMobs = 512;            // LookAtPlayerGoal of Mob.class, in the place of Player.class
 inline constexpr unsigned short kOptLiving = 1024;         // NearestAttackableTargetGoal of LivingEntity.class: no `types`
 inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(this, Raider.class): a hit of kRaiders it lets be
-// (Twelve of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
+inline constexpr unsigned short kOptLongMemory = 4096;     // NearestAttackableTargetGoal.setUnseenMemoryTicks(300)
+// (Thirteen of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an

@@ -1056,9 +1056,8 @@ bool Game::can_attack(u32 row, u32 target) const {
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
         return false;
     // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false".
-    if (UNLIKELY(ents_.type[row] == entity_type::kVindicator) &&
-        (ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
-        age_of(target) < 0)
+    if (UNLIKELY(ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
+        listed(mobs::kIllagers, ents_.type[row]) && age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
     if (target < players_.size()) {

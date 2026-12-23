@@ -1068,6 +1068,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (type == entity_type::kEndCrystal) {
         crystal_made(slot);  // server/end/crystals.cpp
+    } else if (type == entity_type::kEvokerFangs) {
+        fangs_made(slot);  // server/mobs/evoker_fangs.cpp
     } else if (entity::is_hull(type)) {
         vehicle_made(slot);  // server/entities/vehicles.cpp
     } else if (!entity_type::kInfo[type].living) {
@@ -1104,6 +1106,7 @@ void Game::remove_entity(u32 slot, bool leaves) {
     if (is_cloud(slot)) return remove_cloud(slot);
     if (is_item_spawner(slot)) return remove_item_spawner(slot);
     if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
+    if (UNLIKELY(!fangs_.none())) fangs_.drop(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
