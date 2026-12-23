@@ -38930,7 +38930,7 @@ def a_blast_finds_what_there_is_of_a_mob(srv: Server):
 
 @test()
 def what_nothing_moves_is_hurt_like_the_others(srv: Server):
-    """What nothing here moves yet - an allay, an elder guardian: who an outpost and a monument come with - is found by whatever
+    """What nothing here moves yet - an allay, who an outpost comes with - is found by whatever
     looks for who lives about a place: a creeper's blast (ServerExplosion.hurtEntities), of which one allay dies and one that is
     hardy loses what two blocks leave of it; a sweep beside the pig that is hit (Player.doSweepAttack), a point; and an anvil that
     comes down on it (FallingBlockEntity.causeFallDamage). But nothing throws it, where it would never come down: it is told no
@@ -38973,14 +38973,14 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
     assert (left("pig"), left("beside")) == (94.0, 99.0), (left("pig"), left("beside"))
     assert any(thrown(a, pig.id, mark)), a.entity_log[mark:]
     stands("beside", beside, (x + 2, y, z + 1), mark)
-    # An anvil that is set six blocks over an elder guardian falls on it.
-    elder = _mob(a, "kElderGuardian", f'summon elder_guardian {x - 5} {y} {z} {{Tags:["elder"]}}')
-    mark, hits, had = len(a.entity_log), len(a.damage_events), left("elder")
+    # An anvil that is set six blocks over one falls on it.
+    under = _mob(a, "kAllay", f'summon allay {x - 5} {y} {z} {{Tags:["under"],{hardy}}}')
+    mark, hits, had = len(a.entity_log), len(a.damage_events), left("under")
     setblock(a, (math.floor(x) - 5, math.floor(y) + 6, math.floor(z)), "anvil")
     step_game(a, 40)
-    assert [n[:2] for n in a.damage_events[hits:]] == [(elder.id, mc.DAMAGE_TYPE["minecraft:falling_anvil"])], a.damage_events[hits:]
-    assert had == 80.0 and left("elder") <= 70.0, (had, left("elder"))
-    stands("elder", elder, (x - 5, y, z), mark)
+    assert [n[:2] for n in a.damage_events[hits:]] == [(under.id, mc.DAMAGE_TYPE["minecraft:falling_anvil"])], a.damage_events[hits:]
+    assert had == 100.0 and left("under") <= 90.0, (had, left("under"))
+    stands("under", under, (x - 5, y, z), mark)
 
 
 @test()
@@ -40478,8 +40478,9 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
     /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
-    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) One value is another, as in
-    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it."""
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Two values are others, as in
+    vanilla: when an anger ends that never was - 0, and -1 where /summon has loaded a tag that says nothing of it -, and whether what
+    its constructor has stay does (an elder guardian: /summon has loaded a tag that does not say so)."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40508,6 +40509,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         one, other = _as_made(kind, egg), _as_made(kind, command)
         if "anger_end_time" in one:
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+        if kind == "elder_guardian":
+            assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
