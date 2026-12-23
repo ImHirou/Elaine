@@ -1049,14 +1049,10 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             entity_event(row, kEventHoneyFall);
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
-        case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
-            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
-            // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
-                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
-                !carefully)
-                cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+        case gp::kFallSlime:  // "if (!entity.isSuppressingBounce()) entity.causeFallDamage(fallDistance, 0.0f, fall())"
+            // (Of everybody: it hurts nobody, but a horse and a breeze are heard to land, a creeper's fuse is shorter for it, a
+            // cart of TNT goes off - and who rides falls as far.)
+            if (!carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone
@@ -1231,8 +1227,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     for (u32 i = 0; i < burnt.fire; ++i)
         if (!strike(dmg::kInFire, burnt.fire_damage(i))) return false;
     for (u32 i = 0; i < burnt.lava; ++i) {  // Entity.lavaHurt, once a cell: a hit that lands is heard
-        if (!hurt(row, entity::damage_of(dmg::kLava), 4.0f)) continue;
+        // (A squid that nobody hurt says that it was not, and may have died of it: Squid.hurtServer.)
+        const bool was_hurt = hurt(row, entity::damage_of(dmg::kLava), 4.0f);
         if ((row = ents_.resolve(self)) == kNone) return false;
+        if (!was_hurt) continue;
         const entity::Cold* cold = ents_.cold(row);
         if (!(cold && (cold->bits & entity::cold::kSilent)))
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],

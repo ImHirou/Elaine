@@ -635,9 +635,9 @@ void Game::hive_destroyed(u32 pi, BlockPos pos, BlockState state, const ItemStac
     anger_bees_near(pos);
 }
 
-// BeehiveBlock.getDrops of an explosion: what TNT, a creeper, a wither or its skull or a minecart of TNT blew up lets
-// its bees out first.
-void Game::hive_exploded(BlockPos pos, BlockState state, u32 source) {
+// BeehiveBlock.getDrops, of who broke it (LootContextParams.THIS_ENTITY): what TNT, a creeper, a wither or its skull or a
+// minecart of TNT blew up - or a wither broke (Game::break_block) - lets its bees out first. Of anybody else it is nothing.
+void Game::hive_broken_by(BlockPos pos, BlockState state, u32 source) {
     if (source == kNone) return;
     const u32 row = ents_.by_slot(source);
     if (row == kNone) return;

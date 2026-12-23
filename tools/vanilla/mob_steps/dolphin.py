@@ -24,6 +24,19 @@ def record(p) -> dict:
         lock.sync()
         a.absorb()
 
+    def hole(long: int = 3) -> None:
+        """Water three wide and two deep in stone, up to x 13 of the plot: a stroll, which goes before a fight and before what one plays
+        with, finds hardly a place there (WaterBoundPathNavigation.isStableDestination) - and what is behind it is not left to draws."""
+        begin(False)
+        lock.console(f"fill {at((1, 0, -3))} {at((24, 9, 19))} minecraft:stone")
+        lock.console(f"fill {at((14 - long, 0, 7))} {at((13, 1, 9))} minecraft:water")
+        lock.sync()
+
+    def filled() -> None:
+        """What of the stone lies outside the plot, too."""
+        p.away()
+        lock.console(f"fill {at((1, 0, -3))} {at((24, 9, 19))} minecraft:air")
+
     def told(tag: str, *paths: str) -> list:
         return [p.of_tag(tag, path) for path in paths]
 
@@ -107,12 +120,30 @@ def record(p) -> dict:
     facts["once B does not"] = "DolphinSwimWithPlayerGoal" in p.running(eid)
     out.append(("a dolphin and a swimmer", facts))
 
+    # ---- it goes to what floats six blocks off, and is heard to
+    hole(9)
+    hx, hy, hz = w((13, 0, 8))
+    _, tag = p.summon_even("dolphin", hx + 0.5, hy + 0.5, hz + 0.5)
+    lock.console(f"summon minecraft:item {hx - 5.5!r} {hy + 0.5!r} {hz + 0.5!r} {stick}")
+    lock.sync()
+    a.absorb()
+    sounds, nearest = len(a.sounds), 6.0
+    for _ in range(60):
+        lock.run(5)
+        nearest = min(nearest, abs(float(p.of_tag(tag, "Pos[0]").rstrip("d")) - float(p.of_tag("stick", "Pos[0]").rstrip("d"))))
+        if nearest < 1.5:
+            break
+    a.absorb()
+    out.append(("a dolphin and a stick six blocks off", {"plays": mc.SOUND["kEntityDolphinPlay"] in a.sounds[sounds:], "gets there": nearest < 1.5,
+                                                          "holds": p.of_tag(tag, "equipment")}))
+    filled()
+
     # ---- whom it goes for: what is hurt within three hundred ticks
     for by, more in (("cow", ""), ("cow", ",Age:-24000"), ("guardian", ""), ("elder_guardian", "")):
-        begin(True)
-        lock.console(f'summon minecraft:{by} {x + 0.5!r} {y + 1.0!r} {z + 2.0!r} {{Tags:["mp","by"],NoAI:1b,PersistenceRequired:1b,'
+        hole()
+        lock.console(f'summon minecraft:{by} {hx - 0.5!r} {float(hy)!r} {hz + 0.5!r} {{Tags:["mp","by"],NoAI:1b,PersistenceRequired:1b,'
                      'active_effects:[{id:"minecraft:water_breathing",duration:-1}]}')
-        _, tag = p.summon_even("dolphin", x + 0.5, y + 1.0, z + 0.5, more)
+        _, tag = p.summon_even("dolphin", hx - 0.5, float(hy), hz + 0.5, more)
         lock.run(24)
         whole = p.of_tag("by", "Health")
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:mob_attack by @e[tag=by,limit=1]")
@@ -122,5 +153,6 @@ def record(p) -> dict:
             if now != whole:
                 break
         out.append((f"a dolphin{more} that a {by} hurt", {"Health of who did": [whole, now]}))
+        filled()
     p.away()
     return {"dolphin": out}
