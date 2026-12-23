@@ -1239,8 +1239,10 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     for (u32 i = 0; i < burnt.fire; ++i)
         if (!strike(dmg::kInFire, burnt.fire_damage(i))) return false;
     for (u32 i = 0; i < burnt.lava; ++i) {  // Entity.lavaHurt, once a cell: a hit that lands is heard
-        if (!hurt(row, entity::damage_of(dmg::kLava), 4.0f)) continue;
+        // (A squid that nobody hurt says that it was not, and may have died of it: Squid.hurtServer.)
+        const bool was_hurt = hurt(row, entity::damage_of(dmg::kLava), 4.0f);
         if ((row = ents_.resolve(self)) == kNone) return false;
+        if (!was_hurt) continue;
         const entity::Cold* cold = ents_.cold(row);
         if (!(cold && (cold->bits & entity::cold::kSilent)))
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],

@@ -149,16 +149,9 @@ bool Villagers::has_farm_seeds(const Game& g, u32 row) {
 // InventoryCarrier.pickUpItem, of what it wants and has room for one of (`wants`): as much of it as goes in, and the rest lies
 // on.
 bool Villagers::pick_up(Game& g, u32 slot, u32 lies) {
-    const u32 row = g.ents_.by_slot(slot), at = g.ents_.by_slot(lies);
-    const ItemStack found = g.ents_.item[at];
-    const u32 taken = found.count() - item::add_to(inventory(g, row), found).count();
-    // LivingEntity.take(itemEntity, count - remainder.getCount()): whoever sees the item sees it go to the villager - and takes
-    // so many off it by that: nobody is told of what is left.
-    g.scratch_.clear();
-    write_packet(g.scratch_, g.s_.compression_threshold, cb::TakeItemEntity{g.ents_.net_id(at), g.ents_.net_id(row), taken});
-    g.tracker_.broadcast(at, {g.scratch_.data, g.scratch_.len}, g.out_.data());
-    g.ents_.item[at].shrink(taken);
-    if (g.ents_.item[at].empty()) g.remove_item(lies);
+    const u32 row = g.ents_.by_slot(slot);
+    const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
+    g.take_item(row, lies, found.count() - item::add_to(inventory(g, row), found).count());
     return true;
 }
 

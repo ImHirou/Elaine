@@ -67,13 +67,13 @@ class Gossips {
     // drawn, told or not. `next_int(bound)`.
     template <class NextInt>
     u32 transfer_from(const Gossips& source, u32 most, NextInt&& next_int) {
-        struct Told {
+        struct Topic {
             u32 entry;
             u8 kind;
             i32 end;  // ranges[i] + 1
             bool drawn;
         };
-        std::vector<Told> all;
+        std::vector<Topic> all;
         i32 end = 0;
         for (u32 i = 0; i < source.heard_.size(); ++i)
             for (u32 k = 0; k < kKinds; ++k) {
@@ -84,16 +84,16 @@ class Gossips {
             }
         // ("random.nextInt(rangesEnd)" throws of a bound that is none: values as large as only a tag has them, and a villager
         // that would stop a vanilla server. It tells nothing here.)
-        if (all.empty() || end <= 0 || std::ranges::any_of(all, [](const Told& t) { return t.end <= 0; })) return 0;
+        if (all.empty() || end <= 0 || std::ranges::any_of(all, [](const Topic& t) { return t.end <= 0; })) return 0;
         u32 drawn = 0;
         for (u32 n = 0; n < most; ++n) {
             const i32 choice = static_cast<i32>(next_int(static_cast<u32>(end)));
             // (Arrays.binarySearch over the ends: the first that is not below it.)
-            Told& t = *std::ranges::lower_bound(all, choice, {}, [](const Told& of) { return of.end - 1; });
+            Topic& t = *std::ranges::lower_bound(all, choice, {}, [](const Topic& of) { return of.end - 1; });
             drawn += !t.drawn;
             t.drawn = true;
         }
-        for (const Told& t : all) {
+        for (const Topic& t : all) {
             if (!t.drawn) continue;
             const Entry& e = source.heard_[t.entry];
             const i32 worth = java_sub(e.value[t.kind], kind(t.kind).decay_per_transfer);

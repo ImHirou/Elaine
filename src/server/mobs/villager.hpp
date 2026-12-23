@@ -145,8 +145,7 @@ struct ClassCode<Villager> {
     static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used);              // mobInteract
     static Answer wants(const Game& g, u32 row, const item::ItemStack& stack);               // wantsToPickUp
     static bool pick_up(Game& g, u32 slot, u32 lies);                                        // pickUpItem
-
-    static std::span<const item::ItemStack> carried(const Game& g, u32 row);  // its eight - or none, of one that never had any
+    static std::span<const item::ItemStack> carried(const Game& g, u32 row);  // getInventory: none, of one that never had any
 
   private:
     static VillagerOwn* own_of(const Game& g, u32 row);  // null: it has no mind

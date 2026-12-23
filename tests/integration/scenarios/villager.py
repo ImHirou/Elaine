@@ -505,18 +505,22 @@ def villager_rides_and_sells(srv: Server):
 
 @test()
 def villager_tells_a_debug_screen_what_it_knows(srv: Server):
-    """DebugBrainDump.takeBrainDump, of a villager: beside what anybody's brain holds its trade, its experience, whether it wants a golem -
-    it has slept within a day -, what it has heard of whom, and its places: those it has, and the one it may come to have."""
+    """DebugBrainDump.takeBrainDump, of a villager: beside what anybody's brain holds its trade, its experience, what it carries, whether it
+    wants a golem - it has slept within a day -, what it has heard of whom, and its places: those it has, and the one it may come to
+    have."""
     a = brain_start(srv)
     place = lambda key, x: f'"minecraft:{key}":{{value:{{dimension:"minecraft:overworld",pos:[I;{x},-60,3]}}}}'         # noqa: E731
-    more = (_villager_data("farmer") + ",Xp:12" + _villager_heard(("trading", 9, "[I;1,2,3,4]"), ("minor_negative", 25, "[I;1,2,3,4]"))
+    more = (_villager_data("farmer") + ',Xp:12,Inventory:[{id:"minecraft:bread",count:3},{id:"minecraft:stick",count:1}]'
+            + _villager_heard(("trading", 9, "[I;1,2,3,4]"), ("minor_negative", 25, "[I;1,2,3,4]"))
             + f',Brain:{{memories:{{{place("home", 1)},{place("meeting_point", 5)},{place("potential_job_site", 7)}}}}}')
     v = _villager(a, more.replace("Brain:{memories:{", 'Brain:{memories:{"minecraft:last_slept":{value:1L},'), how="NoAI:1b")
     told = _brain(a, v)
     assert (told["profession"], told["xp"], told["wants_golem"]) == ("minecraft:farmer", 12, True), told
+    assert told["inventory"] == "[3 minecraft:bread, 1 minecraft:stick]", told
     names = {line.partition(": ")[0] for line in told["gossips"]}
     assert len(names) == 1 and sorted(line.partition(": ")[2] for line in told["gossips"]) == ["MINOR_NEGATIVE: 25", "TRADING: 9"], told["gossips"]
     assert sorted(told["pois"]) == [(1, -60, 3), (5, -60, 3)] and told["potential_pois"] == [(7, -60, 3)], told
     other = _villager(a, _villager_data("nitwit"), at=f"{SPAWN[0] - 4} {SPAWN[1]} {SPAWN[2]}", how="NoAI:1b")
     told = _brain(a, other)
     assert (told["profession"], told["xp"], told["wants_golem"], told["gossips"], told["pois"]) == ("minecraft:nitwit", 0, False, [], []), told
+    assert told["inventory"] == "", told

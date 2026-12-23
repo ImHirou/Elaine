@@ -24,6 +24,7 @@
 
 #include "base/java_number.hpp"
 #include "nbt/nbt.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/villager.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
