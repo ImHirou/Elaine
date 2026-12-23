@@ -35,7 +35,9 @@ owner, and what one asks of another is a function of Game's block "the end" (`se
   Who goes is taken off every bar by the game, not by the bar's owner: one that leaves the server (`drop_from_bars`), and one
   that leaves the dimension, which is told so before it goes (`leave_bars`; vanilla finds it out with the fight's next look at
   who is near). Who is marked to leave is added to none. Bars that are the server's and not a dimension's (`BossBar::everywhere`) are
-  `/bossbar`'s: `dimensions.md`, "What everyone hears".
+  `/bossbar`'s: `dimensions.md`, "What everyone hears". **A mob's own** (`ServerBossEvent` in a mob's class: a wither) stays in
+  `Game::mob_bars_`, by the mob's slot, from its class's `made` to its `removed`; who sees the mob sees the bar, by the hook `seen`
+  (`startSeenByPlayer`, `stopSeenByPlayer`: `Tracker::tell_seen_of`), and `named` and `loaded` say what it is called.
 - **What is known of a crystal** is two columns of the entity table (`Store::set_crystal_beam`, `set_crystal_bottom`: its synchronized
   values) and `cold::kInvulnerable`. It goes nowhere by itself: it stands in `still_grid_`, and has a turn among what ticks
   (`kMoverCrystal`: what the blocks do to it, a portal, and last the fire at its feet - of whatever has become of it by then, for
