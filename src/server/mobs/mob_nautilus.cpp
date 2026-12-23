@@ -65,11 +65,11 @@ struct ChargeState {     // ChargeAttack
 };
 
 // What is heard of one: under water (isUnderWater), and out of it. (A young one dashes for nobody: getDashSound does not ask.)
-struct Voice {
+struct WetOrDry {
     unsigned short under, out;
 };
 struct Voice {
-    Voice ambient, hurt, death, dash, ready;
+    WetOrDry ambient, hurt, death, dash, ready;
     unsigned short eats;
 };
 constexpr Voice kGrown{
@@ -105,7 +105,7 @@ struct ClassCode<AbstractNautilus> {
         if (g.ents_.type[row] == entity_type::kZombieNautilus) return kZombie;
         return Behaviors::is_baby(g, row) ? kYoung : kGrown;
     }
-    static u32 heard(const Game& g, u32 row, const Voice& what) {
+    static u32 heard(const Game& g, u32 row, const WetOrDry& what) {
         return phys::under_water(g.movers_[g.ents_.slot[row]].body) ? what.under : what.out;
     }
     static u32 ambient(Game& g, u32 row, const ai::Mind&, u32) { return heard(g, row, voice(g, row).ambient); }
