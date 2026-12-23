@@ -280,6 +280,12 @@ inline constexpr Kind kCloud = [] {
     return k;
 }();
 inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
+// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp): a current pushes them no more than a cloud.
+inline constexpr Kind kFangs = [] {
+    Kind k{0.5f, 0.8f, 0.0f, 0.0, 0.500001f, false};
+    k.pushed_by_fluid = false;
+    return k;
+}();
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }

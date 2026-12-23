@@ -1706,6 +1706,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         write_hung_tag(row, w);
     } else if (type == gen::entity_type::kEndCrystal) {  // ---- EndCrystal
         write_crystal_tag(row, w);
+    } else if (type == gen::entity_type::kEvokerFangs) {  // ---- EvokerFangs
+        write_fangs_tag(row, w);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
         w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);

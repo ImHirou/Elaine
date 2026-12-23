@@ -60,9 +60,10 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
-        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
-                                   row.kind == mobs::kGoalLlamaHurtByTarget
+        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on, and of a goal that was told so
+        // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
+        const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
+                                   row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))

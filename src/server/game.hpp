@@ -61,6 +61,7 @@
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
+#include "server/mobs/fangs.hpp"
 #include "server/mobs/horses.hpp"
 #include "server/mobs/merchants.hpp"
 #include "server/mobs/mounts.hpp"
@@ -1614,6 +1615,8 @@ class Game {
     static constexpr u8 kMoverEmptyItem = 0xFF;
     // A crystal of the end (server/end/crystals.cpp): it has a tick, in which it goes nowhere.
     static constexpr u8 kMoverCrystal = 0xFE;
+    // An evoker's fangs (server/mobs/evoker_fangs.cpp): likewise.
+    static constexpr u8 kMoverFangs = 0xFD;
     void start_ticking(u32 slot, u8 mover);
     phys::World phys_world(u32 mover = kNone);
     // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat - and to a boat and a cart
@@ -2951,6 +2954,22 @@ class Game {
     bool cloud_shrinks(u32 slot, float by, float& radius);
     void creeper_cloud(u32 row);
     void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    // ---- what an evoker lets come out of the ground (server/mobs/evoker_fangs.cpp: EvokerFangs), by entity slot
+    struct Fangs : fangs::Life {
+        entity::Ref owner;  // owner: whose they are
+    };
+    struct FangsTag {  // ...and what is kept of one: `Warmup`, `Owner`
+        i32 warmup = 0;
+        entity::Ref owner;
+    };
+    entity::BySlot<Fangs> fangs_;
+    void fangs_made(u32 slot);
+    void cast_fangs(double x, double y, double z, float yaw, i32 warmup, u32 owner);
+    void tick_fangs(u32 slot, u32 row);
+    void fangs_bite(u32 slot);
+    static FangsTag read_fangs_tag(nbt::Tag tag);
+    void load_fangs(u32 slot, const FangsTag& tag);
+    void write_fangs_tag(u32 row, nbt::Writer& w) const;
     // ---- what hangs over an ominous trial spawner's players (server/entities/item_spawners.cpp: OminousItemSpawner). Its stack
     // is in its row of the entity table.
     struct ItemSpawnerTag {
@@ -3718,6 +3737,7 @@ class Game {
         double bullet_steer[3] = {0, 0, 0};
         CloudTag cloud;               // an AreaEffectCloud's
         ItemSpawnerTag item_spawner;  // an OminousItemSpawner's
+        FangsTag fangs;               // an EvokerFangs's
         BoatTag boat;  // (server/entities/boats.hpp, minecarts.hpp; server/mobs/horses.hpp: each its own file's to fill)
         CartTag cart;
         HorseTag horse;

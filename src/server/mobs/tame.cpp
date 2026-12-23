@@ -56,7 +56,8 @@ static_assert(
     }(),
     "entity::is_tamable is not the types of class TamableAnimal");
 
-constexpr bool ownable(u32 type) { return entity::is_tamable(type) || entity::is_horse(type); }  // "instanceof OwnableEntity"
+// "instanceof OwnableEntity"
+constexpr bool ownable(u32 type) { return entity::is_tamable(type) || entity::is_horse(type) || type == entity_type::kVex; }
 
 }  // namespace
 
@@ -127,8 +128,9 @@ entity::Ref Game::owner_ref(u32 row) const {
         const entity::Cold* c = ents_.cold(row);
         return c ? c->owner : entity::Ref{};
     }
-    if (!entity::is_horse(type)) return {};
+    if (!ownable(type)) return {};
     const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (type == entity_type::kVex) return m ? own<VexOwn>(*m, mobs::kClassVex).owner : entity::Ref{};
     if (!m || !is_a(*m, mobs::kClassAbstractHorse)) return {};
     const HorseOwn& h = own<HorseOwn>(*m, mobs::kClassAbstractHorse);
     return {h.owner, 0, h.has_owner};
@@ -142,6 +144,9 @@ u32 Game::owner_of(u32 row) {
         const entity::Cold* c = ents_.cold(row);
         if (LIKELY(!c || !c->owner.some)) return kNone;
         owner = referred(ents_.make_cold(row).owner);
+    } else if (ents_.type[row] == entity_type::kVex) {  // (likewise)
+        ai::Mind* m = mind_of(ents_.slot[row]);
+        owner = m ? referred(own<VexOwn>(*m, mobs::kClassVex).owner) : kNone;
     } else {
         entity::Ref of = owner_ref(row);
         owner = referred(of);

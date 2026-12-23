@@ -203,6 +203,7 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
         case gp::kMoverItemSpawner: return tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
         case gp::kMoverBolt: return tick_lightning(slot, row);            // server/lightning.cpp
         case kMoverCrystal: return tick_crystal(slot, row);               // server/end/crystals.cpp
+        case kMoverFangs: return tick_fangs(slot, row);                   // server/mobs/evoker_fangs.cpp
         case kMoverEmptyItem: return remove_entity(slot);                 // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
         default: DCHECK(!"a kind of entity that nothing ticks");
     }
@@ -432,11 +433,11 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
 
 // Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
 // good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
-// given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
+// given none, whatever throws it. Nor is a crystal of the end, or an evoker's fangs, whose tick takes them nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
-    return row >= players_.size() &&
-           (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone || movers_[slot].kind == kMoverCrystal);
+    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone ||
+                                      movers_[slot].kind == kMoverCrystal || movers_[slot].kind == kMoverFangs);
 }
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.

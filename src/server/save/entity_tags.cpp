@@ -146,7 +146,6 @@ constexpr struct {
     {entity_type::kAllay, kAllayKeys},
     {entity_type::kAxolotl, kBrainKeys},
     {entity_type::kCat, kCatKeys},
-    {entity_type::kEvoker, kRaiderKeys},
     {entity_type::kPiglin, kPiglinKeys},
     {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
@@ -642,6 +641,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     if (type == entity_type::kAreaEffectCloud && !read_cloud_tag(tag, out.cloud, why))
         return false;  // (server/entities/clouds.cpp)
+    if (type == entity_type::kEvokerFangs) out.fangs = read_fangs_tag(tag);
     if (type == entity_type::kOminousItemSpawner && !read_item_spawner_tag(tag, out.item_spawner, why))
         return false;  // (server/entities/item_spawners.cpp)
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
@@ -707,6 +707,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         set_beam_target(row, t.has_beam ? &beam : nullptr);
         ents_.set_crystal_bottom(row, t.show_bottom);
     }
+    if (UNLIKELY(ents_.type[row] == entity_type::kEvokerFangs)) load_fangs(slot, t.fangs);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
     if (UNLIKELY(hangs(row))) apply_hung_tag(slot, t);
@@ -1165,6 +1166,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_goat_tag(row, w, false);
     write_dragon_tag(row, w);
     write_crystal_tag(row, w);
+    write_fangs_tag(row, w);
     write_creaking_tag(row, w);
     if (entity::is_boat(ents_.type[row])) write_boat_tag(row, w, false);
     if (entity::is_cart(ents_.type[row])) write_cart_tag(row, w, false);
