@@ -236,7 +236,9 @@ i32 Game::Scores::players(Invocation& in) {
     if (what == "list") {
         if (!in.value("target")) {
             std::vector<Text> each;
-            for (const std::string& name : Scoreboard::Held(board).tracked()) each.push_back(Text::literal(name));
+            // (Taken first: a temporary in the head of a loop lives as long as the loop, and this one holds the mutex.)
+            const std::vector<std::string> all = Scoreboard::Held(board).tracked();
+            for (const std::string& name : all) each.push_back(Text::literal(name));
             const i32 n = static_cast<i32>(each.size());
             in.success(n == 0 ? tr("commands.scoreboard.players.list.empty")
                               : tr("commands.scoreboard.players.list.success").arg(n).arg(format_list(std::move(each))),
@@ -402,13 +404,39 @@ i32 Game::Scores::operation(Invocation& in) {
         const Objective* const o = objective(held, to, true, why);
         const Objective* const s = o ? objective(held, from, false, why) : nullptr;
         if (s) title = formatted(*o);
+        // A source's score is looked up once, in the first target's round and in its turn there - one that is never come to is
+        // never made -, and not by every target anew. Of another objective, and not swapped, none of them changes meanwhile: the
+        // later targets take the numbers alone, and are written once. (All of it is one hold, which every dimension waits out.
+        // Measured over the store alone, 1000 entities += 1000 entities: 0.5 ms, 0.7 where the objective is shown; with a score
+        // looked up for each pair it was 150 ms and more.)
+        std::vector<Scoreboard::Held::Access> theirs;
+        std::vector<i32> numbers;
+        const bool apart = !swaps && from != to;
+        theirs.reserve(sources.size());
         for (const ScoreHolder& target : targets) {
             if (!why.empty()) break;
             Scoreboard::Held::Access a = held.access(target.name, *o);
-            for (const ScoreHolder& source : sources) {
-                Scoreboard::Held::Access b = held.access(source.name, *s);
+            if (apart && !theirs.empty()) {
+                i32 now = a.get();
+                usize i = 0;
+                while (i < numbers.size() && operate(op, now, numbers[i], now)) ++i;
+                if (i > 0) a.set(now, target.called);
+                if (i < numbers.size())
+                    why = tr("arguments.operation.div0");
+                else
+                    done.track(target, now);
+                continue;
+            }
+            for (usize i = 0; i < sources.size(); ++i) {
+                const ScoreHolder& source = sources[i];
+                if (i == theirs.size())
+                    theirs.push_back(held.access(source.name, *s));
+                else
+                    theirs[i].asked_again();
+                Scoreboard::Held::Access& b = theirs[i];
                 const i32 was = a.get();
                 i32 now = b.get();
+                if (apart) numbers.push_back(now);
                 if (!swaps && !operate(op, was, now, now)) {
                     why = tr("arguments.operation.div0");
                     break;

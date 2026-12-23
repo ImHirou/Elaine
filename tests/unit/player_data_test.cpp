@@ -905,6 +905,8 @@ TEST(Files, AWriteThatCannotBeDoneIsForgotten) {
     files.write(path, Bytes{1});
     files.finish();
     EXPECT_FALSE(std::filesystem::exists(path));
+    EXPECT_TRUE(files.failed(path));  // (said once: whoever writes it again asks again)
+    EXPECT_FALSE(files.failed(path));
     Answer a;
     files.read(path, &a, 1, &Answer::take);
     files.finish();

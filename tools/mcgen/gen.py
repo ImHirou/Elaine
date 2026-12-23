@@ -73,6 +73,7 @@ from pathlib import Path
 import gamedata
 import worldgen
 import gen_advancements
+import check_criteria
 import gen_attributes
 import gen_combat
 import gen_damage
@@ -4077,6 +4078,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["criteria.hpp"] = gen_criteria.emit(hdr, version, data, static_regs, synced, blocks,
                                                sorted(flatten_tags(data.tags("damage_type"), damage_ids, "minecraft:damage_type")),
                                                flatten_tags, nbt_of_json, gen_physics.cdouble)     # (the bits: gen_damage's kTag*)
+    check_criteria.check(version, tables["criteria.hpp"], tables["damage.hpp"])
     tables["leashes.hpp"] = gen_leashes.emit(hdr, version, game, {n.split(":", 1)[1]: e["protocol_id"] for n, e in
                                                                   static_regs["minecraft:entity_type"]["entries"].items()},
                                              block_ids, flatten_tags(data.tags("block"), block_ids, "minecraft:block")["minecraft:fences"],

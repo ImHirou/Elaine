@@ -524,7 +524,8 @@ const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& wo
 }  // namespace
 
 // What a chunk knows already stays: it is of a file from before the pieces of more structures were kept (world/chunk_io.hpp: the
-// flag `pieces`), and may be an import's, whose structures stand where its own files had them. The others are added to that.
+// flag `pieces`), and may be an import's, whose structures stand where its own files had them. The others are added to that - and
+// none of one that it knows: a build from before, which writes no such flag, writes what boxes it has read.
 bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) {
     const std::span<const world::StructureBox> known = world::boxes_of(c);
     out.assign(known.begin(), known.end());
@@ -548,7 +549,11 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     }
     spawn_boxes(references, notes, c.x, c.z, out);
     if (c.boxes_known) {
-        std::erase_if(out, [](const world::StructureBox& b) { return says_what_spawns(b.structure); });
+        std::erase_if(out, [&](const world::StructureBox& b) {
+            return says_what_spawns(b.structure) || std::any_of(known.begin(), known.end(), [&](const world::StructureBox& k) {
+                       return k.structure == b.structure;
+                   });
+        });
         out.insert(out.end(), known.begin(), known.end());
         std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure < b.structure; });
     }

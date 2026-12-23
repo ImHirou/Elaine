@@ -13,6 +13,7 @@
 
 #include "nbt/nbt.hpp"
 #include "server/mobs/spawning.hpp"
+#include "world/chunk_io.hpp"
 #include "world/gen_chunk.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/locate.hpp"
@@ -214,11 +215,45 @@ TEST(SpawnBoxesOf, WhatAChunkKnowsStays) {
     ASSERT_TRUE(gen.find_structure_boxes(*chunk, more));
     all.push_back(known[0]);  // (a hut's place among the structures is behind a stronghold's)
     EXPECT_EQ(more, all);
+    // ...and nothing of one that it knows: where an import's stronghold is, this generator's is not.
+    known[0] = {static_cast<u8>(hold), 0, 1 | 7 << 4, 2 | 10 << 4, -20, -14};
+    ASSERT_TRUE(gen.find_structure_boxes(*chunk, more));
+    EXPECT_EQ(more, std::vector<world::StructureBox>{known[0]});
     // Where a world makes no structures what is known is all there is.
     NoiseGenerator bare(20261123, 0);
     ASSERT_TRUE(bare.find_structure_boxes(*chunk, more));
     EXPECT_EQ(more, std::vector<world::StructureBox>{known[0]});
     chunk->structure_boxes = {};
+}
+
+// A build from before a stronghold's pieces were kept reads a file that has them - a box is a box to it - and writes all it has
+// read, without the flag that says that they are all there. So the generator is asked once more, however often a chunk goes that
+// way, and finds what is there already: each is there once, and there is nothing to write.
+TEST(SpawnBoxesOf, WhatABuildFromBeforeHasWrittenIsThereOnce) {
+    constexpr world::Layout kLayout{-64, -4, 24, true};
+    NoiseGenerator gen(20261123, u64{1} << find_structure("stronghold"));
+    const Search::Claim at = nearest(gen, "stronghold");
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = kLayout.sections, chunk->light_count = kLayout.sections + 2;
+    chunk->x = at.cx, chunk->z = at.cz;
+    std::vector<world::StructureBox> all;
+    ASSERT_TRUE(gen.find_structure_boxes(*chunk, all));
+    ASSERT_FALSE(all.empty());
+    base::ByteBuf bytes;
+    world::encode_chunk(*chunk, {}, bytes);
+    for (u32 turn = 0; turn < 4; ++turn) {
+        SCOPED_TRACE(turn);
+        world::LoadedChunk read;
+        std::string err;
+        ASSERT_TRUE(world::load_chunk({bytes.data, bytes.len}, at.cx, at.cz, kLayout, gen, read, err)) << err;
+        const std::span<const world::StructureBox> held = world::boxes_of(read.chunk);
+        EXPECT_EQ(std::vector<world::StructureBox>(held.begin(), held.end()), all);
+        EXPECT_EQ(read.chunk.dirty, turn == 0);  // (the first time it knew of none)
+        bytes.clear();
+        world::encode_chunk(read.chunk, {}, bytes);
+        ASSERT_EQ(bytes.data[1] & (16 | 64), 16 | 64);
+        bytes.data[1] &= static_cast<u8>(~64);
+    }
 }
 
 // A thread keeps the squares of starts that it worked out for one chunk for the next (worldgen/generator.cpp: BoxedSquares) - by

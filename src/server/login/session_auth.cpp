@@ -51,7 +51,7 @@ struct SessionAuth::Pool {
     std::mutex mu;
     std::condition_variable cv;
     std::deque<Job> jobs;
-    u64 last = 0;  // the number of the newest
+    u64 last = 0;                   // the number of the newest
     std::atomic<bool> stop{false};  // (written under the lock; read without it by a request that is under way)
     std::vector<std::thread> threads;
 };

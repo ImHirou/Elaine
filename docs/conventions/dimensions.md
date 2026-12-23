@@ -574,7 +574,7 @@ back in the next; here it is always the next.
     the game the player left behind that count, and what that game said itself behind its own.
   - *The game it arrives in* is told with the traveller how many of its own records the hub had read
     (`Traveller::hub_read`): what it said behind those it said to its own players before this one was one, and
-    says it to this one as it arrives (`Game::said_log_`, its last 64). And what it reads of the hub's mail
+    says it to this one as it arrives (`Game::said_log_`, its last 1024). And what it reads of the hub's mail
     behind the arrival and before it has made the player - in the same reading of its mail - it owes it
     (`Game::owed_`).
   - *The tab list* is not said again word by word: the traveller carries what its client has
@@ -923,7 +923,7 @@ their order; every id a client is told.
   scenarios that go through it (`run.py build/tsan/<exe> -k join -k duplicate_login -k server_full -k tick_command
   -k kick_stop -k setworldspawn -k is_kept -k three_dimensions -k the_nether_and_the_end -k chat -j 2`; for who
   crosses, `-k cross -k on_the_way -k another_dimension`) and the
-  suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*'`).
+  suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*:Scoreboard*'`).
   A report makes the server leave with 66, which a scenario takes for a failure.
 
 ## How many dimensions

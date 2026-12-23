@@ -297,6 +297,10 @@ def record(p) -> dict:
 
     if wants("blocks_heard"):
         def jumps(sneaks: bool) -> None:
+            # Who jumped less than seven ticks ago has nothing to jump from: the server's own body of it is still up (stats.py, "stat_jumps":
+            # on both servers so). How many ticks lie between two steps is drawn - it was seven or eight -, so it is let down first.
+            for _ in range(8):
+                p.sync()
             a.send("player_input", bytes([0x20 if sneaks else 0]))
             x, y, z = a.pos
             for dy in (1.0, 0.0):       # (once in a tick of its own a client says where it is, or it is thrown out)

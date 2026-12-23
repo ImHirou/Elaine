@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstring>
+#include <limits>
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
@@ -34,16 +36,24 @@ void each_bit(u64 bits, u32 from, Do&& todo) {
 void set_bit(u64* bits, u32 i) { bits[i >> 6] |= 1ull << (i & 63); }
 void clear_bit(u64* bits, u32 i) { bits[i >> 6] &= ~(1ull << (i & 63)); }
 
-// The order in which a HashSet has what was put into it, one by one: by buckets - sixteen, and twice as many whenever more than
-// three quarters of that are in it -, and in a bucket as they came. It is seen: a client lays out the tabs of its advancements in
-// the order it was sent the roots. (Of the progress it makes a map of its own.)
-void in_the_order_of_a_set(std::vector<u16>& all) {
+// How many buckets a HashSet has that so many were put into, as a power of two: sixteen, and twice as many whenever more than
+// three quarters of that are in it. (HashSet.clear leaves it as many as it had.)
+u8 buckets_for(usize n, u8 buckets = 4) {
+    while (n * 4 > usize{3} << buckets) ++buckets;
+    return buckets;
+}
+
+// The order in which a HashSet has what was put into it one by one: by buckets, and in a bucket as they came. A client sees it:
+// it lays out the tabs of its advancements in the order it was sent the roots, and what is done slides in at the corner of its
+// screen in the order of the map it reads the progress into - by buckets again, and in one as they were sent.
+void in_the_order_of_a_set(std::vector<u16>& all, u8 buckets) {
     if (all.size() < 2) return;
-    usize buckets = 16;
-    while (all.size() * 4 > buckets * 3) buckets *= 2;
-    const u32 mask = static_cast<u32>(buckets) - 1;
+    const u32 mask = (1u << buckets) - 1;
     std::stable_sort(all.begin(), all.end(), [mask](u16 a, u16 b) { return (kRows[a].hash & mask) < (kRows[b].hash & mask); });
 }
+void in_the_order_of_a_set(std::vector<u16>& all) { in_the_order_of_a_set(all, buckets_for(all.size())); }
+
+constexpr i64 kMostSeconds = 8'000'000'000;  // (in the year 2223: a time is any number, and has room for so much)
 
 }  // namespace
 
@@ -131,6 +141,7 @@ const Advancements::Now& Advancements::fresh() {
             n.listens |= 1ull << table::kTriggerOf[c];
         }
         n.tab = advancement::kNone;
+        n.buckets = 4;
         n.first_packet = true;
         return n;
     }();
@@ -153,23 +164,36 @@ void Advancements::unlisten(u32 criterion) {
     if (--s.listening[which] == 0) s.listens &= ~(1ull << which);
 }
 
-// AdvancementRequirements.test: of each of its lists one is met. (There is a list: gen_advancements.py.)
-bool Advancements::complete(u32 advancement) const {
+u64 Advancements::met_of(u32 advancement) const {
     const table::Row& row = kRows[advancement];
     const u64* const from = state_->now.met + (row.first >> 6);
     const u32 at = row.first & 63;
     const u64 met = at ? from[0] >> at | from[1] << (64 - at) : from[0];
+    return met & ~0ull >> (64 - row.criteria);  // (it has one at the least and sixty-four at the most: gen_advancements.py)
+}
+
+bool Advancements::begun() const {
+    return std::any_of(std::begin(state_->now.met), std::end(state_->now.met), [](u64 word) { return word != 0; });
+}
+
+// AdvancementRequirements.test: of each of its lists one is met. (There is a list: gen_advancements.py.)
+bool Advancements::complete(u32 advancement) const {
+    const table::Row& row = kRows[advancement];
+    const u64 met = met_of(advancement);
     for (u32 i = 0; i < row.requirements; ++i)
         if (!(met & table::kRequirements[row.requirement + i])) return false;
     return true;
 }
 
-Advancements::Award Advancements::award(u32 criterion, i64 now) {
+Advancements::Award Advancements::award(u32 criterion, i64 now_ms, u32 nth) {
     Now& s = state_->now;
     if (has(s.met, criterion)) return Award::kNothing;  // AdvancementProgress.grantProgress
     const u32 a = table::kAdvancementOf[criterion];
     set_bit(s.met, criterion);
-    state_->met_at[criterion] = now;
+    // (One that is among those that changed already keeps its place there, which its first has: the last of them says it,
+    // `came`.)
+    const i64 place = has(s.changed, a) ? 0 : std::min(nth, (1u << kWithin) - 1);
+    state_->met_at[criterion] = std::clamp(now_ms, -kMostSeconds * 1000, kMostSeconds * 1000) * (i64{1} << kWithin) + place;
     set_bit(s.changed, a);
     if (has(s.done, a)) return Award::kMet;  // (by another of its criteria: none of them listens)
     // unregisterListeners: whichever is met - or, of an advancement that is done, any
@@ -206,9 +230,18 @@ bool Advancements::revoke(u32 criterion) {
     return true;
 }
 
+// Where an advancement stands among those that changed (progressChanged): when it was awarded. One that is not done stands behind
+// all of those - nobody sees where: nothing slides in of it.
+i64 Advancements::came(u32 advancement) const {
+    if (!done(advancement)) return std::numeric_limits<i64>::max();
+    i64 last = std::numeric_limits<i64>::min();
+    each_bit(met_of(advancement), kRows[advancement].first, [&](u32 c) { last = std::max(last, state_->met_at[c]); });
+    return last;
+}
+
 bool Advancements::news(News& out) {
     Now& s = state_->now;
-    out.added.clear(), out.removed.clear(), out.progress.clear();
+    out.added.clear(), out.removed.clear(), out.progress.clear(), out.came.clear();
     each_bit(s.trees, 0, [&](u32 t) {  // updateTreeVisibility
         const table::Tree& tree = table::kTrees[t];
         const u16* const nodes = table::kTree + tree.begin;
@@ -234,16 +267,23 @@ bool Advancements::news(News& out) {
             });
     });
     s.trees = 0;
+    usize changed = 0;
     for (u32 w = 0; w < kWords; ++w) {
-        each_bit(s.changed[w] & s.visible[w], w * 64, [&](u32 a) { out.progress.push_back(static_cast<u16>(a)); });
+        each_bit(s.changed[w] & s.visible[w], w * 64, [&](u32 a) { out.came.emplace_back(came(a), static_cast<u16>(a)); });
+        changed += static_cast<usize>(std::popcount(s.changed[w]));
         s.changed[w] = 0;
     }
+    s.buckets = buckets_for(changed, s.buckets);
     // Whoever has nothing yet is sent nothing, and that was its first packet all the same.
     out.reset = s.first_packet;
     s.first_packet = false;
-    if (out.added.empty() && out.removed.empty() && out.progress.empty()) return false;
+    if (out.added.empty() && out.removed.empty() && out.came.empty()) return false;
     in_the_order_of_a_set(out.added);
     in_the_order_of_a_set(out.removed);
+    // progressChanged is gone through, and what is visible of it put into the packet's map.
+    std::sort(out.came.begin(), out.came.end());
+    for (const auto& [when, a] : out.came) out.progress.push_back(a);
+    in_the_order_of_a_set(out.progress, s.buckets);
     in_the_order_of_a_set(out.progress);
     return true;
 }
@@ -290,6 +330,28 @@ u8* UpdateAdvancements::encode(u8* p) const {
     return put_bool(p, show);
 }
 
+void AdvancementFrame::write(base::ByteBuf& out, i32 threshold, const UpdateAdvancements& packet) {
+    const base::ByteBuf& had = bodies_[last_];
+    base::ByteBuf& body = bodies_[last_ ^ 1];
+    body.clear();
+    u8* const p = body.reserve(kVarIntMaxBytes + packet.bound());
+    body.commit(packet.encode(put_varint(p, UpdateAdvancements::kId)));
+    if (threshold != threshold_ || body.len != had.len || std::memcmp(body.data, had.data, body.len) != 0) {
+        last_ ^= 1;
+        threshold_ = threshold;
+        ++framed;
+        frame_.clear();
+        [[maybe_unused]] const bool fits = frame_raw(frame_, threshold, {body.data, body.len});
+        DCHECK(fits);  // (all there is comes to 463 KB)
+    }
+    out.append(frame_.data, frame_.len);
+}
+
+void AdvancementFrame::forget_a_long_one() {
+    if (LIKELY(bodies_[0].cap <= kKept && bodies_[1].cap <= kKept && frame_.cap <= kKept)) return;
+    bodies_[0].reset(), bodies_[1].reset(), frame_.reset();
+}
+
 // ---------------------------------------------------------------------------- as a player's file keeps it
 //
 // A version, how many criteria are met, and each: what it is known by (gen_advancements._key: a number made of both its names,
@@ -301,7 +363,6 @@ namespace {
 
 constexpr u8 kVersion = 1;
 constexpr u32 kCriterionBytes = 4 + 8;
-constexpr i64 kMostSeconds = 1'000'000'000'000;  // (what a file says is any number, and is told in milliseconds)
 
 }  // namespace
 
@@ -313,7 +374,7 @@ void Advancements::save(base::ByteBuf& out) const {
     u8* p = put_be32(put_u8(out.reserve(1 + 4 + usize{n} * kCriterionBytes), kVersion), n);
     for (u32 w = 0; w < kCriterionWords; ++w)
         each_bit(s.met[w], w * 64, [&](u32 c) {
-            const i64 seconds = std::chrono::floor<std::chrono::seconds>(std::chrono::milliseconds(state_->met_at[c])).count();
+            const i64 seconds = std::chrono::floor<std::chrono::seconds>(std::chrono::milliseconds(met_at(c))).count();
             p = put_be64(put_be32(p, table::kKeyOf[c]), static_cast<u64>(seconds));
         });
     out.commit(p);
@@ -365,7 +426,8 @@ void Game::begin_advancements(u32 pi) {
 // happens to it (`recipe_unlocked`) -: by then all of this one is written, and it listens no more.
 bool Game::award_criterion(u32 pi, u32 criterion) {
     Player& p = players_[pi];
-    const Advancements::Award got = p.records.advancements.award(criterion, base::unix_ms());
+    if (awards_++ == 0) awards_ms_ = base::unix_ms();
+    const Advancements::Award got = p.records.advancements.award(criterion, awards_ms_, awards_);
     if (got == Advancements::Award::kNothing) return false;
     p.listens = p.records.advancements.listens();
     note_advancements(pi);
@@ -403,8 +465,9 @@ bool Game::revoke_criterion(u32 pi, u32 criterion) {
 // PlayerAdvancements.flushDirty
 void Game::flush_advancements(u32 pi, bool show) {
     static thread_local Advancements::News news;  // (kept: as a rule there is one advancement in it)
-    Advancements& mine = players_[pi].records.advancements;
-    if (mine.news(news)) send(pi, UpdateAdvancements{news, mine, show});
+    Player& p = players_[pi];
+    Advancements& mine = p.records.advancements;
+    if (mine.news(news)) advancement_frame_.write(out(pi), p.threshold, UpdateAdvancements{news, mine, show});
 }
 
 // ServerPlayer.tick: "this.updatePlayerAttributes(); this.advancements.flushDirty(this, true)" - here, of whom anything changed.
@@ -423,6 +486,7 @@ void Game::tell_advancements() {
         flush_advancements(pi, true);
     }
     advancements_changed_.resize(wait);
+    advancement_frame_.forget_a_long_one();
 }
 
 // ServerGamePacketListenerImpl.handleSeenAdvancements, PlayerAdvancements.setSelectedTab: a client that turns to the tree of a

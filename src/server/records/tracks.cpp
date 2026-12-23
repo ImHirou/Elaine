@@ -16,9 +16,10 @@ void Game::Tracks::tick(Game& g, u32 pi) {
     Deeds& d = g.players_[pi].deeds;
     const u32 slot = g.ents_.slot[pi];
     // "if (levitationStartPos != null) CriteriaTriggers.LEVITATION.trigger(this, levitationStartPos, tickCount -
-    // levitationStartTime)"
+    // levitationStartTime)" - and tickCount has this tick in it (Entity.commonTick), which is counted later in the loop here
+    // (tick_player_health).
     if (UNLIKELY(d.levitates_from.set))
-        Criteria::levitation(g, pi, d.levitates_from.at, java_sub(g.tick_count(pi), d.levitates_since));
+        Criteria::levitation(g, pi, d.levitates_from.at, java_sub(java_add(g.tick_count(pi), 1), d.levitates_since));
     // trackStartFallingPosition: "if (fallDistance > 0.0 && startingToFallPosition == null) { startingToFallPosition =
     // position(); if (currentExplosionImpactPos != null && currentExplosionImpactPos.y <= startingToFallPosition.y)
     // CriteriaTriggers.FALL_AFTER_EXPLOSION.trigger(this, currentExplosionImpactPos, currentExplosionCause);

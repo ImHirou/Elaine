@@ -89,6 +89,12 @@ class NameTable {
         for (usize at = slots_.size(); at-- > 0;)
             if (slots_[at].node) fn(*slots_[at].node);
     }
+    // ...until fn says that this was the last.
+    template <class F>
+    void down_until(F&& fn) const {
+        for (usize at = slots_.size(); at-- > 0;)
+            if (slots_[at].node && fn(*slots_[at].node)) return;
+    }
     template <class F>
     void up(F&& fn) const {
         for (const Slot& s : slots_)

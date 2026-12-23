@@ -138,7 +138,7 @@ class Hub {
         u32 index_for[kOwners] = {};
         std::vector<u8> bytes;
     };
-    static constexpr u32 kSaidKept = 256;  // (what a traveller can have missed is a loop's worth: a few)
+    static constexpr u32 kSaidKept = 1024;  // (what a traveller can have missed is a loop's worth: as Game::kSaidKept)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
@@ -188,6 +188,7 @@ class Hub {
     void on_bar(u32 from, std::span<const u8> record);
     void on_world(const WorldState& state);
     void write_world();
+    void write_scoreboard();
 
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);
@@ -239,7 +240,7 @@ class Hub {
     bool reloading_ = false, reload_again_ = false;
     std::vector<std::pair<Uuid, std::vector<u8>>> since_reload_;
     u64 names_written_ns_ = 0;  // usercache.json, last
-    WorldKept kept_;  // what world.json keeps: as the world was opened with it, then as each game last handed it over
+    WorldKept kept_;            // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
     bool conducting_ = false;

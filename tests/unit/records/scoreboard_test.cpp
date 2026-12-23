@@ -5,7 +5,12 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
@@ -133,10 +138,135 @@ struct Client {
         EXPECT_EQ(r.remaining(), 0u);
     }
     void hear(Scoreboard::Reading& reading) {
-        if (reading.lost) *this = {};  // (Game::Scores::forget)
+        if (reading.lost) *this = {};  // (what Game::Scores::forget comes to: Dimension::forget, below)
         reading.each([&](std::span<const u8> body) { hear(body); });
     }
 };
+
+// ---- a dimension: what Game::Scores does with the store (scoreboard_game.cpp: tell_scoreboard, send_scoreboard, catch_up,
+// forget), step for step, over clients instead of players.
+struct Dimension {
+    struct Traveller {
+        Client* client;
+        u64 told;
+        ScoreboardSeen seen;
+        u32 waits;
+    };
+    Scoreboard& board;
+    std::vector<Client*> here = {};
+    u64 told = 0;
+    ScoreboardSeen seen = {};
+    u32 anew = 0;  // how often somebody was told everything anew
+
+    template <class P>
+    static void send(Client& c, const P& packet) {
+        std::vector<u8> body(packet.bound() + 64);
+        const u8* const end = packet.encode(proto::put_varint(body.data(), P::kId));
+        c.hear(std::span<const u8>(body.data(), end));
+    }
+    static void forget(Client& c, const ScoreboardSeen& had) {
+        for (const std::string& name : had.objectives) send(c, cb::SetObjective{name, cb::SetObjective::kRemove, {}, false, {}});
+        for (const std::string& name : had.teams)
+            send(c, cb::SetPlayerTeam{name, cb::SetPlayerTeam::kRemove, {}, {}, {}, 0, 0, cb::SetPlayerTeam::kNoColor, 0, {}});
+    }
+    void tell(Scoreboard::Reading& reading, const Client* but) {
+        if (reading.lost) {
+            ++anew;
+            for (Client* c : here)
+                if (c != but) forget(*c, seen);
+            seen = {};
+        }
+        reading.each([&](std::span<const u8> body) {
+            seen.hear(body);
+            for (Client* c : here)
+                if (c != but) c->hear(body);
+        });
+    }
+    void tell_scoreboard() {
+        if (board.logged() == told || here.empty()) return;
+        Scoreboard::Reading reading;
+        Scoreboard::Held(board).read(told, reading);
+        told = reading.to;
+        tell(reading, nullptr);
+    }
+    void join(Client& c) {
+        here.push_back(&c);
+        Scoreboard::Reading others, all;
+        {
+            const Scoreboard::Held held(board);
+            if (here.size() > 1 && board.logged() != told) held.read(told, others);
+            held.all(all);
+        }
+        if (others.to != 0) tell(others, &c);
+        if (here.size() == 1) {
+            seen = {};
+            all.each([&](std::span<const u8> body) { seen.hear(body); });
+        }
+        told = all.to;
+        all.each([&](std::span<const u8> body) { c.hear(body); });
+    }
+    Traveller leave(usize which, u32 waits) {
+        tell_scoreboard();
+        const Traveller t{here[which], told, seen, waits};
+        here.erase(here.begin() + static_cast<std::ptrdiff_t>(which));
+        return t;
+    }
+    void arrive(const Traveller& t) {
+        here.push_back(t.client);
+        const bool alone = here.size() == 1;
+        if (board.logged() == t.told && (alone || told == t.told)) {
+            if (alone) told = t.told, seen = t.seen;
+            return;
+        }
+        Scoreboard::Reading others, its;
+        {
+            const Scoreboard::Held held(board);
+            if (!alone) held.read(told, others);
+            held.read(t.told, its);
+        }
+        if (!alone) tell(others, t.client);
+        if (its.lost) ++anew, forget(*t.client, t.seen);
+        if (alone) {
+            seen = its.lost ? ScoreboardSeen{} : t.seen;
+            its.each([&](std::span<const u8> body) { seen.hear(body); });
+        }
+        told = its.to;
+        its.each([&](std::span<const u8> body) { t.client->hear(body); });
+    }
+};
+
+// One thing done to it, whichever.
+void change(Scoreboard::Held& held, std::mt19937& random) {
+    const auto below = [&](u32 n) { return static_cast<u32>(random() % n); };
+    const std::string o = "o" + std::to_string(below(5)), who = "p" + std::to_string(below(9)),
+                      t = "t" + std::to_string(below(4));
+    switch (below(16)) {
+        case 0: held.add_objective(objective(o)); break;
+        case 1:
+            if (below(4) == 0) held.remove_objective(o);
+            break;
+        case 2: held.show(below(4), held.objective(o) ? o : std::string()); break;
+        case 3: held.reset(who); break;
+        case 4: held.reset(who, o); break;
+        case 5: {
+            Team made;
+            made.name = t;
+            held.add_team(std::move(made));
+            break;
+        }
+        case 6:
+            if (below(3) == 0) held.remove_team(t);
+            break;
+        case 7: held.join_team(who, t); break;
+        case 8: held.leave_team(who); break;
+        default:
+            if (const Objective* const of = held.objective(o)) {
+                Scoreboard::Held::Access score = held.access(who, *of);
+                score.add(static_cast<i32>(below(300)) - 100);  // (a number of one byte, of two, of five)
+                if (below(8) == 0) score.display(text(std::string(below(20), 'd')));
+            }
+    }
+}
 
 // What everybody who was told all of it has.
 Client all_of(Scoreboard& board) {
@@ -307,6 +437,88 @@ TEST(Scoreboard, OfManyWritesOfAScoreTheLastIsTold) {
     EXPECT_EQ(packets, 1u);
 }
 
+// ...and one record, if nobody has read the log since: a line of `operation` that writes one score for each of a thousand others
+// leaves everybody where they can be told the rest. What was read is never written again.
+TEST(Scoreboard, OfManyWritesInOneHoldThereIsOneRecord) {
+    Scoreboard board;
+    {
+        Scoreboard::Held held(board);
+        held.add_objective(objective("a"));
+        held.show(display_slot::kSidebar, "a");
+    }
+    const u64 before = board.logged();
+    {
+        Scoreboard::Held held(board);
+        for (i32 n = 1; n <= 1'000'000; ++n) held.access("Steve", *held.objective("a")).set(n % 100);
+        held.access("Steve", *held.objective("a")).set(7);
+        EXPECT_EQ(board.logged(), before + ScoreLog::room_for(16));  // (the packet: id, "Steve", "a", a number, two flags)
+        Scoreboard::Reading r, after;
+        held.read(before, r);
+        const u64 heard = board.logged();
+        held.access("Steve", *held.objective("a")).set(8);
+        EXPECT_GT(board.logged(), heard);
+        // Shown anew in the same hold, a score is said behind that.
+        held.show(display_slot::kSidebar, {});
+        held.show(display_slot::kSidebar, "a");
+        held.read(before, after);
+        Client c;
+        c.objectives["a"] = {text("T a"), 0};
+        c.slots[display_slot::kSidebar] = "a";
+        c.hear(after);
+        EXPECT_EQ(c.scores.size(), 1u);
+        EXPECT_EQ((c.scores[{"Steve", "a"}].value), 8);
+    }
+    EXPECT_EQ(all_of(board), expected(board));
+}
+
+// The same of anything that is done, many things in a hold, read in the middle of one or not at all.
+TEST(Scoreboard, WhatIsWrittenOverIsToldAsItIsInTheEnd) {
+    for (u32 seed = 1; seed <= 60; ++seed) {
+        std::mt19937 random(seed);
+        Scoreboard board;
+        Dimension one{board}, other{board};
+        Client a, b;
+        one.join(a), other.join(b);
+        for (u32 round = 0; round < 60; ++round) {
+            {
+                Scoreboard::Held held(board);
+                for (u32 n = random() % 40; n > 0; --n) change(held, random);
+                if (random() % 3 == 0) {
+                    Scoreboard::Reading r;
+                    held.read(one.told, r);
+                    one.told = r.to;
+                    one.tell(r, nullptr);
+                    for (u32 n = random() % 10; n > 0; --n) change(held, random);
+                }
+            }
+            one.tell_scoreboard();
+            if (random() % 4 == 0) other.tell_scoreboard();
+            ASSERT_EQ(a, expected(board)) << "seed " << seed << " round " << round;
+        }
+        other.tell_scoreboard();
+        ASSERT_EQ(b, a) << "seed " << seed;
+        ASSERT_EQ(all_of(board), a) << "seed " << seed;
+    }
+}
+
+// Whoever looks for all the scores of an objective stops at the last there is: so it has to be known how many there are, whatever
+// was done to them.
+TEST(Scoreboard, TheScoresOfAnObjectiveAreCounted) {
+    std::mt19937 random(3);
+    Scoreboard board;
+    for (u32 round = 0; round < 3000; ++round) {
+        Scoreboard::Held held(board);
+        change(held, random);
+        std::set<std::pair<std::string, std::string>> there, found;
+        held.each_objective([&](const Objective& o) {
+            held.scores_in(o.name, [&](const std::string& who, const Score&) { found.emplace(who, o.name); });
+        });
+        for (const std::string& who : held.tracked())
+            held.scores_of(who, [&](const Objective& o, const Score&) { there.emplace(who, o.name); });
+        ASSERT_EQ(found, there) << "round " << round;
+    }
+}
+
 // What is not shown nobody is told of, and what does not change is told nobody.
 TEST(Scoreboard, OnlyWhatIsShownAndChangesIsTold) {
     Scoreboard board;
@@ -337,16 +549,123 @@ TEST(Scoreboard, WhoComesBackForMoreThanIsKeptIsToldAnew) {
         late.hear(r);
         heard = r.to;
         held.remove_objective("gone");
+    }
+    {
         const std::string who(200, 'x');
-        for (i32 n = 0; board.logged() < heard + 2 * ScoreLog::kKept; ++n) held.access(who, *held.objective("a")).set(n);
+        for (i32 n = 0; board.logged() < heard + 2 * ScoreLog::kKept; ++n) {  // (a hold each: of one it would be one record)
+            Scoreboard::Held held(board);
+            held.access(who, *held.objective("a")).set(n);
+        }
         Scoreboard::Reading more;
-        held.read(heard, more);
+        Scoreboard::Held(board).read(heard, more);
         EXPECT_TRUE(more.lost);
         late.hear(more);
         EXPECT_EQ(more.to, board.logged());
     }
     EXPECT_EQ(late, expected(board));
     EXPECT_EQ(late.objectives.size(), 1u);
+}
+
+// What somebody is reading stays as it was, however much is written behind it: the pieces of the log go when nobody has them.
+TEST(Scoreboard, AReadingOutlastsTheLog) {
+    Scoreboard board;
+    {
+        Scoreboard::Held held(board);
+        held.add_objective(objective("a"));
+        held.show(display_slot::kSidebar, "a");
+        for (u32 n = 0; n < 5000; ++n) held.access("p" + std::to_string(n), *held.objective("a")).set(static_cast<i32>(n));
+    }
+    const Client then = expected(board);
+    Scoreboard::Reading r;
+    Scoreboard::Held(board).read(0, r);
+    ASSERT_FALSE(r.lost);
+    std::thread writes([&] {
+        const std::string much(200, 'x');
+        for (u32 n = 0; n * 200 < ScoreLog::kKept + ScoreLog::kKept / 2; ++n) {
+            Scoreboard::Held held(board);
+            held.access(much + std::to_string(n), *held.objective("a")).set(1);
+        }
+    });
+    writes.join();
+    {
+        Scoreboard::Reading late;
+        Scoreboard::Held(board).read(0, late);
+        EXPECT_TRUE(late.lost);
+    }
+    Client c;
+    c.hear(r);
+    EXPECT_EQ(c, then);
+}
+
+// Three dimensions that write and tell, each on a thread of its own, with clients that travel between them, come while the others
+// write, and now and then are left behind by more than the log keeps. Whatever is told a client it can take (Client's own checks:
+// nothing is there twice, nothing is taken away that is not), and in the end all have what is there.
+TEST(Scoreboard, DimensionsThatWriteAtOnceTellEachClientTheSame) {
+    constexpr u32 kLoops = 400, kEach = 3;
+    Scoreboard board;
+    std::mutex mail;
+    std::vector<Dimension::Traveller> box[3];
+    std::atomic<u32> over{0}, anew{0};
+    Client clients[3 * kEach];
+    {
+        Scoreboard::Held held(board);
+        held.add_objective(objective("much"));
+        held.show(display_slot::kTeam, "much");
+    }
+    const auto runs = [&](u32 me) {
+        std::mt19937 random(me + 7);
+        const auto below = [&](u32 n) { return static_cast<u32>(random() % n); };
+        Dimension d{board};
+        TeamsSeen teams;
+        u32 to_come = kEach;
+        const auto takes_in = [&](bool all) {
+            std::vector<Dimension::Traveller> in;
+            {
+                const std::lock_guard<std::mutex> lock(mail);
+                std::erase_if(box[me], [&](Dimension::Traveller& t) {
+                    if (!all && t.waits-- > 0) return false;
+                    in.push_back(std::move(t));
+                    return true;
+                });
+            }
+            for (const Dimension::Traveller& t : in) d.arrive(t);
+        };
+        for (u32 loop = 0; loop < kLoops; ++loop) {
+            takes_in(false);
+            if (to_come > 0 && (below(20) == 0 || loop + 1 == kLoops)) d.join(clients[me * kEach + --to_come]);
+            for (u32 n = below(5); n > 0; --n) {
+                Scoreboard::Held held(board);
+                change(held, random);
+            }
+            if (loop % 200 == 100 + me * 10) {  // (more than is kept)
+                Scoreboard::Held held(board);
+                const std::string much(200, 'x');
+                for (u32 k = 0; k * 200 < ScoreLog::kKept + ScoreLog::kPiece; ++k) {
+                    held.access(much + std::to_string(k), *held.objective("much")).set(static_cast<i32>(loop));
+                    held.reset(much + std::to_string(k));
+                }
+            }
+            board.teams(teams);
+            d.tell_scoreboard();
+            if (!d.here.empty() && below(6) == 0) {
+                const Dimension::Traveller t = d.leave(below(static_cast<u32>(d.here.size())), below(12));
+                const std::lock_guard<std::mutex> lock(mail);
+                box[(me + 1 + below(2)) % 3].push_back(t);
+            }
+        }
+        while (to_come > 0) d.join(clients[me * kEach + --to_come]);
+        ++over;
+        while (over.load() < 3) std::this_thread::yield();
+        takes_in(true);
+        d.tell_scoreboard();
+        anew += d.anew;
+    };
+    std::thread one(runs, 0), two(runs, 1), three(runs, 2);
+    one.join(), two.join(), three.join();
+    EXPECT_GT(anew.load(), 0u);
+    const Client is = expected(board);
+    EXPECT_EQ(all_of(board), is);
+    for (const Client& c : clients) EXPECT_EQ(c, is);
 }
 
 // Two dimensions that add at once, while a third thread listens and a fourth asks what may be asked without the mutex.
@@ -636,6 +955,56 @@ TEST(ScoreboardFile, IsWrittenWhereSomethingChanged) {
         held.access("Steve", *held.objective("a")).set(1);
     }
     EXPECT_TRUE(board.save(out));
+    EXPECT_FALSE(board.save(out));
+    board.unsaved();  // (that write did not come to the disk)
+    EXPECT_TRUE(board.save(out));
+}
+
+// A component may be larger than what a client may send: a title of many scores, each of which is a text of its own by then.
+TEST(ScoreboardFile, WhatIsLargeIsReadAgain) {
+    Scoreboard board, again;
+    {
+        Scoreboard::Held held(board);
+        Objective large = objective("large");
+        const nb::Bytes child = nb::compound({nb::s("text", "twenty-odd letters of it")});
+        nb::Bytes extra{10, 0, 0, 0x4E, 0x20};  // a list of compounds, 20000 of them
+        for (u32 n = 0; n < 20000; ++n) extra.insert(extra.end(), child.begin(), child.end());
+        large.title = nb::root(10, nb::compound({nb::s("text", ""), nb::entry(9, "extra", extra)}));
+        held.add_objective(std::move(large));
+        held.add_objective(objective("small"));
+    }
+    ASSERT_TRUE(Scoreboard::Held(again).read(file_of(board)));
+    EXPECT_EQ(Scoreboard::Held(again).objectives(), 2u);
+}
+
+// One that is no file of ours is somebody's: it stands beside its place, a second one beside that, and nothing is written over
+// it.
+TEST(ScoreboardFile, OneThatIsRefusedIsMovedAside) {
+    std::string dir = ::testing::TempDir() + "scoreboard-" + std::to_string(std::random_device{}());
+    std::filesystem::create_directories(dir);
+    const std::string path = scoreboard_file(dir);
+    const auto write = [&](std::string_view what) { std::ofstream(path, std::ios::binary) << what; };
+    const auto holds = [](const std::string& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    for (const char* what : {"first", "second"}) {
+        write(what);
+        Scoreboard board;
+        load_scoreboard(dir, board);
+        EXPECT_EQ(Scoreboard::Held(board).objectives(), 0u);
+        EXPECT_FALSE(std::filesystem::exists(path));
+    }
+    EXPECT_EQ(holds(path + ".unreadable"), "first");
+    EXPECT_EQ(holds(path + ".unreadable-2"), "second");
+    Scoreboard board, again;
+    fill(board);
+    const std::vector<u8> bytes = file_of(board);
+    write({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    load_scoreboard(dir, again);
+    EXPECT_EQ(file_of(again), bytes);
+    EXPECT_TRUE(std::filesystem::exists(path));
+    std::filesystem::remove_all(dir);
 }
 
 // ScoreboardSaveData.Packed, by hand: what is left out is its default, what cannot be read is left out, and the rest is there.

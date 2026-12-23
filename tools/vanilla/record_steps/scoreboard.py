@@ -21,6 +21,17 @@ def told(c, mark: int) -> list:
     return out
 
 
+def own_words(said):
+    """Without what a codec says of what it could not read ("Failed to parse either ...", "Invalid color name: mauve"): this server
+    says that it is none, in words of its own."""
+    if isinstance(said, list):
+        return [own_words(s) for s in said]
+    if not isinstance(said, dict):
+        return said
+    invalid = said.get("translate") in ("argument.component.invalid", "argument.style.invalid")
+    return {key: own_words(value) for key, value in said.items() if not (invalid and key == "with")}
+
+
 def record(p) -> dict:
     parts = {part: p.steps(part) for part in PARTS}
     a, b = p.a, p.b
@@ -35,7 +46,7 @@ def record(p) -> dict:
         """Each of these typed by Alice, or by `by`: what was said of it, and what both were told of the scoreboard."""
         for line in typed:
             marks = (len(a.score_packets), len(b.score_packets))
-            said = p.said(by or a, real(line))
+            said = own_words(p.said(by or a, real(line)))
             if line.startswith("scoreboard players list "):         # (the scores of one, in the order of vanilla's identity hashes)
                 said = said[:1] + sorted(said[1:], key=repr)
             p.sync()
@@ -84,8 +95,8 @@ def record(p) -> dict:
               "scoreboard players display numberformat @a x fixed F", 'scoreboard players display numberformat {B} x styled {bold:true}', "scoreboard players display numberformat @a x",
               "scoreboard players enable {A} x", "scoreboard objectives setdisplay list y", "scoreboard players reset {A} x", "scoreboard players reset {A} x", "scoreboard players reset @a", "scoreboard players reset * x",
               "scoreboard players reset *", "scoreboard players set * x 1")
-        lines("scores", f"summon pig {p.w(3, 0, 3)} {{NoAI:1b,Tags:[\"p\"]}}", "scoreboard players set @e[tag=p] x 4", "scoreboard players set @e[tag=p] y 5", "scoreboard players list @e[tag=p,limit=1]",
-              "scoreboard objectives modify y displayautoupdate true", 'data merge entity @e[tag=p,limit=1] {CustomName:"Pinky"}', "scoreboard players add @e[tag=p] y 1", "scoreboard players add {A} y 1", "kill @e[tag=p]",
+        lines("scores", f"summon pig {p.w(3, 0, 3)} {{NoAI:1b,CustomName:\"Pinky\",Tags:[\"p\"]}}", "scoreboard players set @e[tag=p] x 4", "scoreboard players set @e[tag=p] y 5", "scoreboard players list @e[tag=p,limit=1]",
+              "scoreboard objectives modify y displayautoupdate true", "scoreboard players add @e[tag=p] y 1", "scoreboard players add {A} y 1", "kill @e[tag=p]",
               before="a pig: ")
         p.run(25)
         has("scores", "a pig that is dead has none")
@@ -121,7 +132,8 @@ def record(p) -> dict:
         for kind, slot in kinds.items():
             p.console(f"scoreboard objectives add {kind} {kind}")
             p.console(f"scoreboard objectives setdisplay {slot} {kind}")
-        for line in ("team add reds", "team modify reds color red", "team add blues", "team modify blues color blue", "team join reds {A}", "team join blues {B}", "gamemode survival {B}", "gamerule minecraft:natural_health_regeneration false"):
+        for line in ("team add reds", "team modify reds color red", "team add blues", "team modify blues color blue", "team join reds {A}", "team join blues {B}", "gamemode survival {B}", "gamerule minecraft:natural_health_regeneration false",
+                     "gamerule minecraft:mob_drops false"):                  # (a pig's experience is one to three points)
             p.console(real(line))
         p.sync()
         has("counted", "nothing changed yet")
@@ -149,7 +161,7 @@ def record(p) -> dict:
         for _ in range(6):
             p.sync()
         b.send("player_loaded")
-        for line in ("gamemode creative {B}", "gamerule minecraft:natural_health_regeneration true", f"tp {{B}} {p.w(-2, 0, 0)}"):
+        for line in ("gamemode creative {B}", "gamerule minecraft:natural_health_regeneration true", "gamerule minecraft:mob_drops true", f"tp {{B}} {p.w(-2, 0, 0)}"):
             p.console(real(line))
         p.sync()
         fresh()
@@ -177,7 +189,7 @@ def record(p) -> dict:
 
         def text(component: str, to: str = "@a") -> None:
             mark = len(b.chat)
-            said = p.said(a, real(f"tellraw {to} {component}"))
+            said = own_words(p.said(a, real(f"tellraw {to} {component}")))
             p.sync()
             parts["score_texts"].append((f"to {to}: {component}", {"A": said, "B": b.said(mark)}))
         for of, objective in (("{A}", "x"), ("@s", "x"), ("@a[name={B}]", "x"), ("*", "x"), ("{A}", "f"), ("#blank", "x"), ("#fixed", "x"), ("nobody", "x"), ("{A}", "nothing"), ("@e[type=cow]", "x"), ("@a", "x"),

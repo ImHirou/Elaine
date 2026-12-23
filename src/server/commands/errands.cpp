@@ -89,14 +89,30 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
     }
 }
 
+// Whether all the selector asks of a player is what the list of who is online says of one: then this game knows by itself whom
+// it names of those that are elsewhere (name_listed).
+static bool roster_says(const cmd::Selector& sel) {
+    using Test = cmd::Selector::Test;
+    if (sel.by_name || sel.by_uuid) return true;  // (these name one, and test nothing)
+    const bool nearest = sel.order == cmd::Selector::kNearest || sel.order == cmd::Selector::kFurthest;
+    if (sel.world_limited || sel.has_level || sel.has_rot_x || sel.has_rot_y || (nearest && sel.max_results != INT32_MAX) ||
+        (sel.type != cmd::kNone && sel.type != proto::entity_type::kPlayer))
+        return false;
+    return std::none_of(sel.tests.begin(), sel.tests.end(), [](const Test& t) {
+        return t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements;
+    });
+}
+
 // The dimensions - a bit each, never this one's - in which the selector may name somebody: those are asked.
-// None: whom it names is here, or nowhere.
-u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only) {
+// None: whom it names is here, or nowhere - or, of a `listed` one, on the list of who is online. So a line about the scores of
+// players waits for nobody, and is done before the one that was typed behind it, as in vanilla.
+u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed) {
     u32 others = 0;  // (a game that stands is not asked: it would not answer)
     for (u32 d = 0; d < kDimensionCount; ++d)
         if (d != dimension_ && !game_stands(d)) others |= bit(d);
     if (others == 0) return 0;
     // "@s": the source's own entity, where that is.
+    if (sel.current_entity && listed && now.player != cmd::kNone && roster_says(sel)) return 0;
     if (sel.current_entity) return remote(now) && (now.player != cmd::kNone || now.cart) ? bit(now.home) & others : 0;
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": the source's level alone - which is
     // another game's only for the command that is run here for another dimension (`execute in ... run tp`).
@@ -111,9 +127,11 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
             if (row.dimension != dimension_ && (sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid))
                 where |= bit(row.dimension);
         });
+        if (where != 0 && listed) return 0;
         if (where != 0 || players || sel.by_name) return where & others;
         // (A UUID that is no player's: an entity of any game that has one.)
     } else if (players) {
+        if (listed && roster_says(sel)) return 0;
         others_.each([&](const Roster::Row& row) {
             if (row.dimension != dimension_) where |= bit(row.dimension);
         });
@@ -143,10 +161,11 @@ cmd::Named Game::named(u32 row) const {
 }
 
 // Whom the selector names in this game, in this game's order - sorted and cut as if there were no other
-// (which loses nobody the whole list would keep), but for a random order, of which every one is needed.
+// (which loses nobody the whole list would keep), but for a random order, of which every one is needed, and where scores are
+// asked for, which may be others by the time the lists are one (run_found).
 void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out) {
     std::vector<u32> slots;
-    select(sel, now, players_only, slots, sel.order == cmd::Selector::kRandom);
+    select(sel, now, players_only, slots, sel.order == cmd::Selector::kRandom || !sel.scores.empty());
     out.all.clear();
     out.all.reserve(slots.size());
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
@@ -188,17 +207,9 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
     std::erase_if(list.all, [&](const cmd::Named& n) { return !there.insert(n.uuid).second; });
     if (others_.count() == 0) return;
     if (sel.current_entity && !(remote(now) && now.player != cmd::kNone)) return;
-    const bool whole = sel.current_entity || sel.by_name || sel.by_uuid;  // (these name one, and test nothing)
-    if (!whole) {
-        const bool nearest = sel.order == cmd::Selector::kNearest || sel.order == cmd::Selector::kFurthest;
-        if (sel.world_limited || sel.has_level || sel.has_rot_x || sel.has_rot_y || (nearest && sel.max_results != INT32_MAX) ||
-            (sel.type != cmd::kNone && sel.type != kPlayer))
-            return;
-        for (const Test& t : sel.tests)
-            if (t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements) return;
-    }
+    if (!roster_says(sel)) return;
     const auto names = [&](const Roster::Row& row) {
-        if (sel.current_entity) return row.uuid == now.uuid;
+        if (sel.current_entity && row.uuid != now.uuid) return false;
         if (sel.by_name) return same_name(row.name, sel.name);
         if (sel.by_uuid) return row.uuid == sel.uuid;
         for (const Test& t : sel.tests) {
@@ -355,7 +366,7 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
         }
     }
     u32 ask = 0;
-    for (const LineSelector& s : selectors) ask |= asks(*s.sel, now, s.players_only);
+    for (const LineSelector& s : selectors) ask |= asks(*s.sel, now, s.players_only, s.listed);
     if (ask == 0) return run_parsed(source, now, line, parsed, first, selectors, nullptr);
     // (A line that is run in its turn is the first of those, and stays ahead of them.)
     Held& held = in_turn ? *held_.emplace(held_.begin()) : held_.emplace_back();
@@ -367,6 +378,12 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
     held.sent = true;
     held.waits = ask;
     held.since_ms = tick_ms_;
+    // Who has the scores it asks for is who has them now: `/give @a[scores={coins=10..}] ...`, and the line behind it that takes
+    // the coins, which waits for nobody. (A line about scores is asked again as it is run, behind those that wait ahead of it.)
+    held.scored.resize(selectors.size());
+    for (usize i = 0; i < selectors.size(); ++i)
+        if (UNLIKELY(!selectors[i].sel->scores.empty()) && !selectors[i].listed)
+            held.scored[i] = Scores::who_has(*this, *selectors[i].sel);
     for (u32 d = 0; d < kDimensionCount; ++d) {
         if (!(ask & bit(d))) continue;
         auto e = std::make_unique<Errand>();
@@ -374,6 +391,7 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
         e->to = static_cast<u8>(d);
         e->id = held.id;
         e->line = line;
+        e->scored = held.scored;
         send_errand(std::move(e), source);
     }
     return false;
@@ -450,6 +468,7 @@ void Game::run_found(Held& held) {
     bool here = false;
     for (usize i = 0; i < selectors.size(); ++i) {
         const LineSelector& s = selectors[i];
+        if (i < held.scored.size()) s.sel->scored = held.scored[i];
         cmd::NamedList mine;
         name_here(*s.sel, now, s.players_only, mine);
         for (u32 d = 0; d < kDimensionCount; ++d) {
@@ -460,6 +479,15 @@ void Game::run_found(Held& held) {
             for (cmd::Named& n : *from) named[i].all.push_back(std::move(n));
         }
         if (s.listed) name_listed(*s.sel, now, named[i]);
+        // What a game said of their scores was so when it was asked: a line ahead of this one may have written them since.
+        if (UNLIKELY(!s.sel->scores.empty()) && !s.sel->scored && !named[i].all.empty()) {
+            std::vector<std::string> who;
+            for (const cmd::Named& n : named[i].all) who.push_back(n.player ? n.name : text::uuid_string(n.uuid));
+            std::vector<bool> fits;
+            Scores::scored(*this, *s.sel, who, fits);
+            usize at = 0;
+            std::erase_if(named[i].all, [&](const cmd::Named&) { return !fits[at++]; });
+        }
         choose(*s.sel, now, s.players_only, named[i]);
         // (EntityArgument.getEntity: more than one is an error, which is said once - here.)
         if (s.single && named[i].all.size() > 1) here = true;
@@ -577,7 +605,11 @@ void Game::on_errand(Errand& e) {
                 std::vector<LineSelector> selectors;
                 selectors_of(parsed, first, selectors);
                 found->named.resize(selectors.size());
-                for (usize i = 0; i < selectors.size(); ++i) name_here(selectors[i], now, found->named[i]);
+                for (usize i = 0; i < selectors.size(); ++i) {
+                    if (i < e.scored.size()) selectors[i].sel->scored = e.scored[i];
+                    name_here(selectors[i], now, found->named[i]);
+                    if (selectors[i].listed) named_for_another(found->named[i]);
+                }
             }
             send_errand(std::move(found), {});
             break;
@@ -650,6 +682,30 @@ void Game::on_errand(Errand& e) {
     }
 }
 
+// Another game was told of these for a line that writes what is kept of somebody by their UUID - a score, a team - and writes it
+// a loop or two later: one that dies meanwhile, and has been struck off (Scores::gone), would have it for ever. So who is no
+// player is remembered for as long as such a line may wait, and whoever went is struck off again behind it. (Nobody is in here on
+// a server that has no such line: a test a loop, and one for each that goes.)
+void Game::named_for_another(const cmd::NamedList& list) {
+    for (const cmd::Named& n : list.all)
+        if (!n.player) named_away_[n.uuid].until_ms = tick_ms_ + 2 * kErrandWaitsMs;
+}
+void Game::named_is_gone(const Uuid& who) {
+    if (const auto at = named_away_.find(who); at != named_away_.end()) at->second.gone = true;
+}
+void Game::strike_named() {
+    if (tick_ms_ < strikes_at_ms_) return;
+    strikes_at_ms_ = tick_ms_ + 250;
+    std::vector<std::string> names;
+    std::erase_if(named_away_, [&](const auto& one) {
+        if (one.second.gone && ents_.find(one.first) == kNone) names.push_back(text::uuid_string(one.first));
+        return tick_ms_ > one.second.until_ms;
+    });
+    if (names.empty() || !shared_.scoreboard().knows_uuids()) return;
+    Scoreboard::Held held(scoreboard());
+    for (const std::string& name : names) held.entity_gone(name);
+}
+
 // The loop's errands, where the console's lines are run - and what has waited too long for a game that does not
 // answer goes on without it.
 void Game::run_errands() {
@@ -658,6 +714,7 @@ void Game::run_errands() {
         errands.swap(errands_in_);
         for (const std::unique_ptr<Errand>& e : errands) on_errand(*e);
     }
+    if (UNLIKELY(!named_away_.empty())) strike_named();
     if (LIKELY(held_.empty() && reports_.empty())) return;
     bool turn = true;  // no line about who may come in waits ahead of this one
     for (usize i = 0; i < held_.size();) {

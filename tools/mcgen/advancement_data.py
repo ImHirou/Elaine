@@ -48,8 +48,7 @@ class Advancement:
 class Advancements:
     all: list[Advancement]
     criteria: list[Criterion]
-    shown: int              # the advancements below this number have a display...
-    shown_criteria: int     # ...and the criteria below this one are theirs
+    shown: int              # the advancements below this number have a display
 
 
 _loaded: dict[str, Advancements] = {}
@@ -87,7 +86,7 @@ def load(version: str) -> Advancements:
         a.requirements = [[own[k] for k in any_of] for any_of in d.get("requirements", [[k] for k in own])]
         out.append(a)
     shown = sum(a.display is not None for a in out)
-    got = _loaded[version] = Advancements(out, criteria, shown, out[shown].first if shown < len(out) else len(criteria))
+    got = _loaded[version] = Advancements(out, criteria, shown)
     return got
 
 

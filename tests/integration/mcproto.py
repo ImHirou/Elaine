@@ -2816,9 +2816,9 @@ def parse_commands(r: Reader) -> dict:
             assert parser is not None, "a command argument type this client cannot read"
             node["parser"] = parser
             props = {}
-            if parser in ("kInteger", "kFloat", "kDouble"):   # ArgumentUtils.createNumberFlags: 1 min, 2 max
+            if parser in ("kInteger", "kLong", "kFloat", "kDouble"):   # ArgumentUtils.createNumberFlags: 1 min, 2 max
                 bounds = r.u8()
-                read = {"kInteger": r.i32, "kFloat": r.f32, "kDouble": r.f64}[parser]
+                read = {"kInteger": r.i32, "kLong": r.i64, "kFloat": r.f32, "kDouble": r.f64}[parser]
                 if bounds & 1:
                     props["min"] = read()
                 if bounds & 2:
@@ -2830,6 +2830,8 @@ def parse_commands(r: Reader) -> dict:
                 props = {"amount": "single" if mask & 1 else "multiple", "type": "players" if mask & 2 else "entities"}
             elif parser in ("kResource", "kResourceKey", "kResourceSelector", "kResourceOrTag", "kResourceOrTagKey"):   # each names its registry
                 props["registry"] = r.str()
+            elif parser == "kScoreHolder":   # ScoreHolderArgument.Info: bit 0, more than one
+                props["amount"] = "multiple" if r.u8() & 1 else "single"
             elif parser == "kTime":     # TimeArgument.Info: the least number of ticks
                 props["min"] = r.i32()
             node["properties"] = props

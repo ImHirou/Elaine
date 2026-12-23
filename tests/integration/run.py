@@ -10849,7 +10849,7 @@ def command_tree_and_operators(srv: Server):
     settle(a, b)
 
     # Nobody is an operator: level 0, and a tree of the commands anyone may use.
-    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"], \
+    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"], \
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
@@ -10959,7 +10959,7 @@ def command_tree_and_operators(srv: Server):
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
 
     # Alice ops Bob: both read it - Alice as the answer, Bob as what an operator did.
     got = run_command(a, "op Bob")
@@ -10979,7 +10979,7 @@ def command_tree_and_operators(srv: Server):
     # /deop: back to level 0 and the small tree; a third time there is nobody to deop.
     assert run_command(a, "deop Bob")["said"] == [tr("commands.deop.success", "Bob")]
     settle(b)
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
     list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).
@@ -12823,7 +12823,7 @@ def time_of_day(srv: Server):
     assert suggestions(a, "/time of the_end query ") == (23, 0, ["time"])
     assert suggestions(a, "/time set x", request=77) == (0, 0, [])
     assert suggestions(b, "/time set ") == (0, 0, [])           # not Bob's command: nothing
-    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm"])
+    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm", "trigger"])
     # One answer a tick, to the latest question.
     a.send_together(("command_suggestion", varint(1) + mc.mc_str("/time set d")), ("command_suggestion", varint(2) + mc.mc_str("/time set m")))
     r = a.expect("command_suggestions")
@@ -25728,6 +25728,8 @@ def _in_chunk(world: str, cx: int, cz: int, what: bytes) -> bool:
             file = f.read()
     except FileNotFoundError:
         return False
+    if len(file) < 16 + 16 * 32 * 32:       # (it is just made, and its table is on its way)
+        return False
     sector, length, _, crc = struct.unpack_from("<4I", file, 16 + 16 * ((cx & 31) + (cz & 31) * 32))
     stored = file[sector * 512:sector * 512 + length]
     return sector != 0 and zlib.crc32(stored) == crc and what in zlib.decompress(stored, -15)
@@ -26074,7 +26076,43 @@ def who_has_the_mount_with_them_leaves_on_the_way():
         return c
 
     def goes(at: float, **riders: Client) -> str:
-        """They get on one pig, on which a hen sits, and that is in a portal: they are nobody's until the other side is made. The pig's UUID."""
+        """They get on one pig, on which a hen sits, and that is in a portal: they are nobody's until the other side is made. The pig's UUID.
+        (A machine that has nothing else to do may have made it before Alice has seen them go: they come back then, and go somewhere else.)"""
+        for off in range(0, 3000, 1000):
+            uuid, there = sets_out(at + off, **riders)
+            if not there:
+                return uuid
+            come_back(at + off, uuid, *riders.values())
+            for c in riders.values():
+                c.order = []
+        raise AssertionError("the other side was there at once, three times: this says nothing")
+
+    def come_back(at: float, uuid: str, *riders: Client) -> None:
+        """Those on the pig have come to the nether: a command takes it back, and it is killed there with its hen."""
+        for cl in riders:
+            crossed(cl, said=False, rides=True)
+            cl.send("player_loaded")
+        for cl in riders:
+            pig, hen = on_it(cl, *riders)
+            assert pig.uuid == uuid and pig.passengers == seated(hen, *riders), (pig.passengers, hen, [c.entity_id for c in riders])
+        for cl in riders:
+            cl.order = []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:overworld run tp {PIG} {at + 4} {y} 4.5"))
+        for cl in riders:
+            crossed(cl, said=False, rides=True)
+            cl.send("player_loaded")
+        pig, hen = on_it(a, *riders)
+        assert pig.uuid == uuid and pig.passengers == seated(hen, *riders), pig.passengers
+        there_are(2, *riders)
+        for cl in riders:
+            until(cl, lambda _: cl.rides() is None) if cl.rides() is None else pass_ticks((cl,), lambda _: cl.rides() is None)
+
+    def seated(hen: int, first: Client, *others: Client) -> list:
+        """Who is a player sits in front of the hen, and the second of them behind it (Entity.addPassenger)."""
+        return [first.entity_id, hen, *(c.entity_id for c in others)]
+
+    def sets_out(at: float, **riders: Client) -> tuple:
+        """The pig's UUID, and whether they have arrived already."""
         chunk = (int(at) >> 4, 0)
         run_command(a, f"tp @s {at} {y} 14.5")
         a.sync_chunks(2, chunk)
@@ -26095,8 +26133,7 @@ def who_has_the_mount_with_them_leaves_on_the_way():
         mark = len(srv.read_log())
         a.send("chat_command", mc.mc_str(f"setblock {int(at)} {int(y)} 8 nether_portal"))
         pass_ticks((a,), lambda _: not any(of_type(a, kind) for kind in ("kPig", "kChicken", "kPlayer")))
-        assert " arrives in " not in srv.read_log()[mark:], "the other side was there at once: this says nothing"
-        return pig.uuid
+        return pig.uuid, " arrives in " in srv.read_log()[mark:]
 
     def on_it(c: Client, *names: Client) -> tuple:
         """The one pig a client sees and the one hen, once so many players sit there."""
@@ -26126,26 +26163,8 @@ def who_has_the_mount_with_them_leaves_on_the_way():
         b, c = comes("Bob"), comes("Carl")
         collect(b), collect(a)
 
-        # ---- nobody leaves. (Who is a player sits in front of the hen, and the second of them behind it: Entity.addPassenger.)
-        uuid = goes(20.5, Bob=b, Carl=c)
-        for cl in (b, c):
-            crossed(cl, said=False, rides=True)
-            cl.send("player_loaded")
-        for cl in (b, c):
-            pig, hen = on_it(cl, b, c)
-            assert pig.uuid == uuid and pig.passengers == [b.entity_id, hen, c.entity_id], (pig.passengers, b.entity_id, hen, c.entity_id)
-        # (Back in the same way, by a command.)
-        for cl in (b, c):
-            cl.order = []
-        a.send("chat_command", mc.mc_str(f"execute in minecraft:overworld run tp {PIG} 24.5 {y} 4.5"))
-        for cl in (b, c):
-            crossed(cl, said=False, rides=True)
-            cl.send("player_loaded")
-        pig, hen = on_it(a, b, c)
-        assert pig.uuid == uuid and pig.passengers == [b.entity_id, hen, c.entity_id], pig.passengers
-        there_are(2, b, c)
-        for cl in (b, c):
-            until(cl, lambda _: cl.rides() is None) if cl.rides() is None else pass_ticks((cl,), lambda _: cl.rides() is None)
+        # ---- nobody leaves (and it is no matter how long they are on their way)
+        come_back(20.5, sets_out(20.5, Bob=b, Carl=c)[0], b, c)
 
         # ---- the one who has it does, and somebody else is on it
         uuid, mark = goes(4020.5, Bob=b, Carl=c), len(srv.read_log())

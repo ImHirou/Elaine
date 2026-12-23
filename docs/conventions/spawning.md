@@ -67,7 +67,7 @@ its piece found), they are in its file, and most chunks have none: that is one t
 three more, which say nothing of what spawns: a bastion's, an end city's, a stronghold's - an advancement asks whether a player is in one (`records.md`, "Triggers";
 which boxes of which structure are kept, and for whom: `kSpawnBoxes`, gen_structures.py). A chunk of a file that was written before
 they were kept, or before there were as many, is told what it lacks as it is read, on the worker (`ChunkGenerator::find_structure_boxes`: its generator makes the starts about it
-again, of these alone, and looks for a hut's floor), and has them in its file from then on; one that came from a vanilla world
+again, of these alone, and looks for a hut's floor), and has what was found in its file from then on; one that came from a vanilla world
 has what that world says of its structures (`server/save/import_structures.cpp`), and keeps it. The herds of a new chunk ask the biome
 alone, as vanilla's do (`spawnMobsForChunkGeneration`).
 

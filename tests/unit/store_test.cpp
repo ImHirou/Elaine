@@ -1112,7 +1112,8 @@ TEST(ChunkBytes, AnOldChunksEntitiesAreTheGeneratorsToFinalize) {
 
 // The boxes of the structures that say themselves what spawns in them are the chunk's for good: they are in its bytes, with a
 // flag that says they are known - which a chunk that has none may be as well. One whose bytes do not say so is its generator's
-// to answer for, once: what that finds is written. And bytes that are no boxes make no chunk.
+// to answer for: what that finds is written, and it is not asked again; where it finds nothing, that is no reason to write the
+// chunk. And bytes that are no boxes make no chunk.
 TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     struct Remembers final : ChunkGenerator {
         void generate(Chunk& c, SectionAllocator& a) override { hills.generate(c, a); }
@@ -1166,13 +1167,17 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     EXPECT_EQ(gen.asked, 2u);
     EXPECT_FALSE(kept.chunk.dirty);
     EXPECT_EQ(held(kept.chunk), gen.found);
-    // That there are none is known too.
-    LoadedChunk none, none_kept;
+    // That there are none is known too. Its file goes on saying nothing of it, and it is asked about with the next reading - but
+    // where the chunk is written for another reason, that is in it.
+    LoadedChunk none, none_again, none_kept;
     gen.found = {};
     ASSERT_TRUE(load_chunk(plain, 4, 4, kOverworld, gen, none, err)) << err;
-    EXPECT_TRUE(none.chunk.boxes_known && none.chunk.dirty && none.chunk.structure_boxes.len == 0);
+    EXPECT_TRUE(none.chunk.boxes_known && none.chunk.structure_boxes.len == 0);
+    EXPECT_FALSE(none.chunk.dirty);
+    ASSERT_TRUE(load_chunk(plain, 4, 4, kOverworld, gen, none_again, err)) << err;
+    EXPECT_EQ(gen.asked, 4u);
     ASSERT_TRUE(load_chunk(bytes_of_chunk(none.chunk), 4, 4, kOverworld, gen, none_kept, err)) << err;
-    EXPECT_EQ(gen.asked, 3u);
+    EXPECT_EQ(gen.asked, 4u);
     EXPECT_TRUE(none_kept.chunk.boxes_known);
     // Half a box, a structure there is not, a box that ends before it begins, a kind that is none.
     const auto refused = [&](usize from_the_end, u8 value) {
@@ -1211,6 +1216,13 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     EXPECT_EQ(gen.asked, 2u);
     EXPECT_FALSE(more_kept.chunk.dirty);
     EXPECT_EQ(held(more_kept.chunk), gen.found);
+    // ...and one that finds no more than the chunk has leaves it as it is, on the disk as well.
+    LoadedChunk no_more;
+    gen.found = first;
+    ASSERT_TRUE(load_chunk(older, 4, 4, kOverworld, gen, no_more, err)) << err;
+    EXPECT_EQ(gen.asked, 3u);
+    EXPECT_FALSE(no_more.chunk.dirty);
+    EXPECT_EQ(held(no_more.chunk), first);
 }
 
 // The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it

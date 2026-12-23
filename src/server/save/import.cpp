@@ -990,6 +990,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             err = "cannot write " + scoreboard_file(info.dir);
             return false;
         }
+    } else if (std::filesystem::exists(dir + "/data/minecraft/scoreboard.dat", ec)) {
+        LOG_WARN("%s/data/minecraft/scoreboard.dat cannot be read: the world begins with an empty scoreboard", dir.c_str());
     }
     const ImportStats& st = shared.stats;
     LOG_INFO(

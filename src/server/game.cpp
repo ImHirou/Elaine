@@ -327,6 +327,7 @@ void Game::run() {
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
+        awards_ = 0;
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
@@ -413,8 +414,8 @@ void Game::run() {
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
-        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): whatever triggers
-        // and tracks something there - TICK, LEVITATION, from where it fell - stands ahead of this.
+        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
+        // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
@@ -680,7 +681,7 @@ void Game::stop_with_the_hub() {
         finish_departures();
         if (!departed_.empty()) std::this_thread::yield();
     }
-    mail_crossers();  // (what left in a loop that did not end)
+    mail_crossers();   // (what left in a loop that did not end)
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);

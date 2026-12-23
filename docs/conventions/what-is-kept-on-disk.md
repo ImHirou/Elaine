@@ -22,9 +22,12 @@ generator would finalize them now (`ChunkGenerator::finalize_entities`: the last
 boxes of the chunk's structures), for such a chunk was made before anything did. **What a chunk came
 to know after it was first saved** is a flag and a part behind the last (`Chunk::structure_boxes`, flag 16; `Chunk::inhabited`, flag 32: `spawning.md` - of a chunk that was imported before it was read, the number is
 in `Chunk::keep`, and it begins at nought), not a version: bytes
-without the flag are a chunk of which it is not known, and whoever made the chunk is asked once, as it is read
+without the flag are a chunk of which it is not known, and whoever made the chunk is asked as it is read
 (`ChunkGenerator::find_structure_boxes`). A part that comes to hold more than it did has a flag for that (64: the boxes are those of the structures
-an advancement asks for as well): without it the same question is asked, what the chunk has stays, and what it lacked is added. What a player keeps is `server/save/player_data.*`'s, under the
+an advancement asks for as well): without it the same question is asked, what the chunk has stays, and what it lacked is added. **A chunk is written for an answer that
+gives it something, never for having been asked**: in an old world that would be every chunk that anybody comes near, deflated and written for one bit. One that
+gets nothing is asked again when it is read again - so the question has to be cheap for a worker, and is measured (`chunk_io.cpp`) -; written for another reason,
+it says that it was asked. What a player keeps is `server/save/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
 
@@ -32,8 +35,8 @@ same rules (a version byte, a reader that refuses, a file that is whole or new),
 (`chunks/minecraft/<dimension>/`, `WorldInfo::chunk_dir`); a map's file is the game's whose dimension it shows (the
 file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json`, `ops.json`
 and the other lists of who may come in (`access.md`: vanilla's files, and `access.json`)
-are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written when that is, out of the one store every game
-writes (`records.md`: one that is refused is an empty scoreboard); `portals.bin`, beside a dimension's chunks, is its game's (where its nether
+are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written with the overworld's
+state, out of the one store every game writes (`records.md`: one that is refused is moved aside, and the scoreboard begins empty); `portals.bin`, beside a dimension's chunks, is its game's (where its nether
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing
 but a search - `Game::load_portals`, `save_portals`, `index_portals`). So is `poi.bin`: every point of
 interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`, with nobody holding any (`import.hpp`). So is `raids.bin`: the raids that go on there, and the last number one was given
