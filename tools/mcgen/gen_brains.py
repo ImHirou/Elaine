@@ -936,6 +936,12 @@ def _needs(row: dict) -> list:
     return [(row["memory"] if m == OWN else row["memory2"] if m == OWN2 else m, s) for m, s in need]
 
 
+def brains_here() -> dict:
+    """BRAINS, without those that are named and not written yet ({"left_out": who has it}: a family that enters a class whose brain
+    is another family's). A type of such a class has no mind until its brain is there (gen_mobs.emit)."""
+    return {name: brain for name, brain in BRAINS.items() if "left_out" not in brain}
+
+
 def _activity_line(act: dict) -> str:
     """What the method that makes an activity returns, as `pseudo` prints it, of the rows entered here."""
     name = act["activity"].upper()
@@ -997,7 +1003,7 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
             die(f"MemoryModuleType.{name.upper()} is a MemoryModuleType<{field}>, gen_brains.MEMORIES has it as '{kind}'")
         if codec and codec not in CODECS.get(kind, ()):
             die(f"MemoryModuleType.{name.upper()} is saved by {codec}: a codec Game::write_brain_tag does not write for '{kind}'")
-    for name, brain in BRAINS.items():
+    for name, brain in brains_here().items():
         where = f"gen_brains.BRAINS[{name}]"
         if "ai_digest" in brain:
             held(brain["ai"], brain["ai_digest"], f"the brain of {name}")
@@ -1098,7 +1104,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
     def camel(name: str) -> str:
         return "".join(part.capitalize() for part in name.split("_"))
 
-    for name, brain in BRAINS.items():
+    here = brains_here()
+    for name, brain in here.items():
         where = f"gen_brains.BRAINS[{name}]"
         registered: list[str] = []
 
@@ -1231,9 +1238,9 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             die(f"{where}.update: more than five activities, or one the brain has not")
         update = [f"kActivity{camel(a)}" for a in listed] + ["0"] * (5 - len(listed))
         first_of_class = brain.get("variant_of", name)
-        of_class = [k for k, other in BRAINS.items() if other.get("variant_of", k) == first_of_class]
-        at = list(BRAINS).index(first_of_class)
-        if list(BRAINS)[at:at + len(of_class)] != of_class:
+        of_class = [k for k, other in here.items() if other.get("variant_of", k) == first_of_class]
+        at = list(here).index(first_of_class)
+        if list(here)[at:at + len(of_class)] != of_class:
             die(f"{where}: the brains of one class ({of_class}) stand behind one another, the one it is made with first")
         if "variant_of" not in brain:
             brain_of[name] = len(brains_out)
@@ -1398,6 +1405,6 @@ struct Brain {
 inline constexpr Brain kBrains[] = {
 """ + "".join(brains_out) + """};
 inline constexpr unsigned char kNoBrain = 0xFF;
-""" + "".join(f"inline constexpr unsigned char kBrain{name} = {i};\n" for i, name in enumerate(BRAINS)) + """
+""" + "".join(f"inline constexpr unsigned char kBrain{name} = {i};\n" for i, name in enumerate(here)) + """
 """)
     return "".join(o), brain_of

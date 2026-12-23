@@ -138,6 +138,9 @@ struct ClassHooks {
     // ---- how it is made, how large it is, its young
     // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
     void (*made)(Game& g, ai::Mind& m) = nullptr;
+    // Its mind is given back - it is gone, or the game is: what its own state holds of the heap goes here, and nothing else of the
+    // mob is asked any more.
+    void (*ended)(ai::Mind& m) = nullptr;
     // finalizeSpawn, in the place of all that is shared: Game::finalize_shared is "super." - of whichever class: AgeableMob's of
     // an animal, Mob's, Zombie's.
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;

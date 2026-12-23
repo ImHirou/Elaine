@@ -2843,6 +2843,8 @@ inline constexpr unsigned char kFloor[] = {
         own = chain[:chain.index("Mob")]
         if not own or any(c not in PORTED_MOBS for c in own):
             continue
+        if any("left_out" in gen_brains.BRAINS.get(c, {}) for c in own):
+            continue    # (its class is here and its brain is not yet: it does not think - gen_brains.brains_here)
         facts = dict(MOB_DEFAULTS)
         for cls in reversed(own):           # (the class nearest the type's own says last)
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
