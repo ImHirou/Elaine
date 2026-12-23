@@ -138,7 +138,7 @@ class Hub {
         u32 index_for[kOwners] = {};
         std::vector<u8> bytes;
     };
-    static constexpr u32 kSaidKept = 256;  // (what a traveller can have missed is a loop's worth: a few)
+    static constexpr u32 kSaidKept = 1024;  // (what a traveller can have missed is a loop's worth: as Game::kSaidKept)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
@@ -188,6 +188,7 @@ class Hub {
     void on_bar(u32 from, std::span<const u8> record);
     void on_world(const WorldState& state);
     void write_world();
+    void write_scoreboard();
 
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);

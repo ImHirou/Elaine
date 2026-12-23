@@ -1694,9 +1694,6 @@ void Game::tick_player_health(u32 pi) {
     if (v.cooldown > 0) --v.cooldown;
     // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
-    // ServerPlayer.tick, behind its menu and its camera: how far it has got in what it is in the middle of. (Not of one that is
-    // out of the level, which the level does not tick.)
-    if (LIKELY(!(ents_.flags[pi] & flag::kGone))) Tracks::tick(*this, pi);
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
     if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {

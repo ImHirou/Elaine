@@ -71,10 +71,9 @@ version's, as everywhere in that file.
 
 ## The numbers
 
-An advancement's number is its place among all: those with a `display` first, by id, then the rest (1740 recipes' advancements, which no
-client is ever told of). A criterion's: the criteria of all advancements in that order, each advancement's in the order of its file - so an
-advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
-recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
+An advancement's number is its place among all: those with a `display` first, by id, then the rest (the 1740 of the recipes: a client is told
+of one that is made, and draws nothing of it). A criterion's: the criteria of all advancements in that order, each advancement's in the order
+of its file - so an advancement's criteria are a range. A recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
 ## Statistics
 
@@ -132,32 +131,41 @@ are, the namespace `advancement` beside it says, by their numbers.
   or another award may move (see "Saying that something happened").
 - **What a client is told** (`flushDirty`) is told once a loop, by `Game::tell_advancements`, of those alone of whom something changed: each stands on
   `advancements_changed_` once (`Advancements::noted`), and a loop in which that is empty has cost a test. Its place is where `ServerPlayer.tick` has
-  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** - with one of them behind it, a newcomer's first packet
-  would come a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
+  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** (`Game::sync_menus` asks them, the last three by way of
+  `Tracks::tick`: each player's behind its menu, of whoever is in the level) - with one of them behind it, a newcomer's first packet would come
+  a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
   Only `/advancement grant ... everything` tells by itself, before and after, so that nothing of it slides in.
+- **The same is made once.** The clock is read once a loop (`Game::awards_ms_`), so whoever is awarded the same in it is told the same bytes, and
+  `AdvancementFrame` copies the last frame to who is told the very same next: `/recipe give @a *` is 395 KB for each, everything 463.
 - **Which it is shown** is `evaluate_visibility` (`AdvancementVisibilityEvaluator`): a done one and everything above it, whatever its display; and what is
   one or two below a done one, if all of them have a display and none that is not done is hidden. So **a recipe's advancement that is made is told of
   as any other, and the root of them with it** (a client draws nothing of either).
 - **The first packet begins anew** (`reset`), if there is anything in it, and that is whoever comes to the server. Neither a death nor another
   dimension tells anything again, and the open tab stays open: `Advancements` goes along. Who has been dead for twenty ticks is in no
   level and has no ticks: what it makes meanwhile it hears of when it is back.
-- **The order is a HashSet's** where a client sees it: it lays out its tabs in the order in which it was sent the roots
-  (`in_the_order_of_a_set`: by buckets, in a bucket as they came). `everything` goes by id, and so do the announcements of it.
+- **The order is a HashSet's** where a client sees it (`in_the_order_of_a_set`: by buckets, in a bucket as they came): it lays out its tabs in
+  the order in which it was sent the roots, and what is done slides in in the order of the progress it reads. That goes through two sets: what
+  changed (`progressChanged`, which keeps its buckets when it is emptied: `Now::buckets`), then the packet's own map. As they came is as they
+  were awarded: behind the milliseconds of a time stands which of its loop it was. `everything` goes by id, and so do the announcements of it.
 - **In the file** (version 1): each criterion that is met by a key made of both its names - its number moves when a version puts an advancement in
   between, the key does not; the generator sees that no two have one -, and when, in seconds, as vanilla's file has it. A key that is
-  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there.
+  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there. One that a version **renames** is
+  another to it: what has to be done then, and if two ever have one key, stands at `gen_advancements._key`.
 - **Announced** is what has a display that says so - all but the roots -, to every dimension (`broadcast_system`), unless the rule
   `show_advancement_messages` is off. A scenario or a probe that lists what was said meets those lines: `mcproto.is_announcement` passes over them.
+  **`/advancement grant @a everything` is 121 of them for each who is online, to each**: every one is made and framed once (some 35 us) and copied,
+  330 bytes to a reader. That is 16 MB in one loop with twenty online, 0.4 GB with a hundred, and with five hundred 10 GB and two seconds to make them.
+  Vanilla says each as well. (What each is told of its own is little beside it: some 5 ms for the first, under one for each of the others.)
 - **`/advancement`** is `Commands::advancements`; the selector's `advancements={...}` is read in `command_args.cpp` into numbers and asked in `Game::select`. A new
   command that names an advancement takes the argument type `advancement` and looks it up itself (`advancement::find`): that there is none is
   the command's error, not the parser's.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's.
+as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
 
-Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model),
-`scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
+Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
+of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
 field, `advancement_shown` which are shown with each of the 126 made by itself.
 
 ## Triggers
@@ -219,13 +227,16 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 - **What a game counts is noted down and written once a loop.** `score_add` and `score_set` ask one bit without the mutex, and where an
   objective has the criterion write a line into `Game::counted_` - criterion, number, and whose: by the name its scores are kept by, since a row
   may be another's, or its player in another dimension, before the loop ends. The loop's end writes them all, in their order, in one hold
-  (`write_counted`). Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
+  (`write_counted`). So what vanilla sends between two of them - the `set_health` between `play_time` and `health` - stands ahead of both here:
+  no client can tell. Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
   game reads or writes the store in between - a command, a selector, a text, somebody who joins - reaches it through **`Game::scoreboard()`**, which
-  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex.
+  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the
+  mutex, and what counts itself (a kill looks up two teams, which nothing that is counted changes).
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
   and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
   something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
-  (difference 4 of `dimensions.md`).
+  (difference 4 of `dimensions.md`) - of a frozen server, whose games begin a loop together, in the same loop or in the next, as the threads
+  fall: a scenario or a probe step across dimensions waits for it and counts no loops.
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
   game it arrives in says the rest (`Scores::catch_up`). Vanilla says nothing of the scoreboard to who changes its dimension or comes back from
   death, and neither does this.
@@ -237,8 +248,26 @@ sends no packet and looks up no row, so names and displays are made before it is
 **The log.** Pieces of 64 KiB, of which the last 4 MiB are kept, whoever has read them: it knows no readers and waits for none. So a game
 that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
 everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
-and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written at its end alone, and
-is held by whoever reads it.
+and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written behind what anybody has
+been handed (`State::unheard`), and is held by whoever reads it. A score that one hold writes a thousand times is one record, written over in its
+place, or a line of `operation` would go past the 4 MiB by itself.
+
+**How long it is held.** Every dimension that counts or tells something waits for whoever holds it. So a line looks each holder up once and not
+once for each pair (`operation`), who wants all the scores of an objective stops at the last (`Kept::scores`), the file is written with the
+overworld's state alone, and **what a loop walks is taken before the loop**: `for (x : Scoreboard::Held(b).tracked())` holds the mutex to the
+loop's end, since C++23. What is left are tens of milliseconds where a hundred thousand names have a score: a newcomer, `players set *`, the file.
+
+**The order of lines.** With somebody in another dimension a line may wait for that game's answer (`dimensions.md`, "Commands"), and one behind
+it may not. A line about the scores of players waits for nobody, if its selector asks only what the list of who is online says (`roster_says`:
+name, game mode, type, `scores`): it is done in its turn. One that waits, and is about something else - `/give @a[scores={coins=10..}]` - is
+about who had them when it was typed (`Selector::scored`): the line behind it that takes the coins has been done by the time it is. One about
+scores that has to wait - `@e`, a tag, a level - asks for them again as it is run, behind the lines that wait ahead of it. That is what
+`dimensions.md`'s difference 5 leaves: such a line writes later than one that was typed behind it.
+
+**Who dies while a line that names it is on its way** (`Game::named_for_another`, `named_is_gone`, `strike_named`): the line would write a score,
+or a team, by the UUID of nobody, for ever. So a game remembers whom it has named for such a line, for as long as that may wait, and strikes off
+again whoever went meanwhile. Whatever takes an entity out of the world for good says `named_is_gone`, first of all - before it asks
+`knows_uuids()`, which the line has yet to make true.
 
 **Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
 written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees
@@ -263,7 +292,8 @@ one: a page with one stays as it was written when who opens the book is no opera
 
 **On disk**: `<level-name>/scoreboard.bin`, a version of its own, everything by its name (`scoreboard_file.cpp` has the layout). The hub writes it
 where it writes `world.json`, if anything changed; a game writes what it has counted before it hands over its last state. One that cannot be
-read is an empty scoreboard, and the log says so. A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
+read is an empty scoreboard, and the log says so; it is moved aside (`scoreboard.bin.unreadable`), and nothing is written over it.
+A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
 cannot be read is left out, where vanilla would begin with none.
 
 ## Teams
@@ -348,7 +378,7 @@ Shared places first; a class says it itself where vanilla's class does.
 | `filled_bucket`, of somebody in it | `Game::take_into_bucket` |
 | `talked_to_villager` | the villager's and the wandering trader's `interact`, for the main hand, in the click itself - though its screen may have to wait for a map (`Game::offers_ready`: `talks`) |
 | `villager_trade` | `Game::merchant_traded` (`AbstractVillager.notifyTrade`): once an offer that was sold, so several times a shift-click |
-| `raid_trigger`, `voluntary_exile`; `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
+| `raid_trigger`, `voluntary_exile` (no advancement asks for that trigger: the one of its name is a captain's death, `player_killed_entity`); `raid_win`, `hero_of_the_village` | `Game::absorb_raid_omen`; `Game::win_raid` |
 | `cured_zombie_villager` | `ZombieVillagers::finish` |
 | `allay_drop_item_on_block` | the allay's `throw_one` |
 | `fishing_rod_hooked`, `fish_caught` | `Game::draw_in_hook` |

@@ -10849,7 +10849,7 @@ def command_tree_and_operators(srv: Server):
     settle(a, b)
 
     # Nobody is an operator: level 0, and a tree of the commands anyone may use.
-    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"], \
+    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"], \
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
@@ -10959,7 +10959,7 @@ def command_tree_and_operators(srv: Server):
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
 
     # Alice ops Bob: both read it - Alice as the answer, Bob as what an operator did.
     got = run_command(a, "op Bob")
@@ -10979,7 +10979,7 @@ def command_tree_and_operators(srv: Server):
     # /deop: back to level 0 and the small tree; a third time there is nobody to deop.
     assert run_command(a, "deop Bob")["said"] == [tr("commands.deop.success", "Bob")]
     settle(b)
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
     list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).
@@ -12823,7 +12823,7 @@ def time_of_day(srv: Server):
     assert suggestions(a, "/time of the_end query ") == (23, 0, ["time"])
     assert suggestions(a, "/time set x", request=77) == (0, 0, [])
     assert suggestions(b, "/time set ") == (0, 0, [])           # not Bob's command: nothing
-    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm"])
+    assert suggestions(b, "/t") == (1, 1, ["teammsg", "tell", "tm", "trigger"])
     # One answer a tick, to the latest question.
     a.send_together(("command_suggestion", varint(1) + mc.mc_str("/time set d")), ("command_suggestion", varint(2) + mc.mc_str("/time set m")))
     r = a.expect("command_suggestions")
@@ -25727,6 +25727,8 @@ def _in_chunk(world: str, cx: int, cz: int, what: bytes) -> bool:
         with open(os.path.join(world, "chunks", "minecraft", "overworld", f"r.{cx >> 5}.{cz >> 5}.rgn"), "rb") as f:
             file = f.read()
     except FileNotFoundError:
+        return False
+    if len(file) < 16 + 16 * 32 * 32:       # (it is just made, and its table is on its way)
         return False
     sector, length, _, crc = struct.unpack_from("<4I", file, 16 + 16 * ((cx & 31) + (cz & 31) * 32))
     stored = file[sector * 512:sector * 512 + length]

@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "base/types.hpp"
@@ -39,6 +40,9 @@ class Files {
     // Wait until everything written is where it belongs, and every read has been answered.
     void finish();
     u32 busy() const { return jobs_; }
+    // Whether the last write of it that came back did not reach the disk: said once. (For whoever writes a file only where
+    // something changed: what is written at every autosave is tried again by itself.)
+    bool failed(const std::string& path) { return !failed_.empty() && failed_.erase(path) != 0; }
 
     // A file larger than this is not one of ours: a player's holds 46 stacks, each of at most
     // item::kMaxPatchBytes.
@@ -62,6 +66,7 @@ class Files {
     u32 jobs_ = 0;
     // Files with a write out. Cold: a join, a leave, an autosave.
     std::unordered_map<std::string, Entry> writing_;
+    std::unordered_set<std::string> failed_;
 };
 
 }  // namespace server

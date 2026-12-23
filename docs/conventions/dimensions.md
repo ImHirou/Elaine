@@ -77,7 +77,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
-| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind the one mutex there is ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"; the scoreboard, below, has one of its own); the hub copies them out when it writes `world.json` | - |
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
@@ -574,7 +574,7 @@ back in the next; here it is always the next.
     the game the player left behind that count, and what that game said itself behind its own.
   - *The game it arrives in* is told with the traveller how many of its own records the hub had read
     (`Traveller::hub_read`): what it said behind those it said to its own players before this one was one, and
-    says it to this one as it arrives (`Game::said_log_`, its last 64). And what it reads of the hub's mail
+    says it to this one as it arrives (`Game::said_log_`, its last 1024). And what it reads of the hub's mail
     behind the arrival and before it has made the player - in the same reading of its mail - it owes it
     (`Game::owed_`).
   - *The tab list* is not said again word by word: the traveller carries what its client has
@@ -923,7 +923,7 @@ their order; every id a client is told.
   scenarios that go through it (`run.py build/tsan/<exe> -k join -k duplicate_login -k server_full -k tick_command
   -k kick_stop -k setworldspawn -k is_kept -k three_dimensions -k the_nether_and_the_end -k chat -j 2`; for who
   crosses, `-k cross -k on_the_way -k another_dimension`) and the
-  suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*'`).
+  suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*:Scoreboard*'`).
   A report makes the server leave with 66, which a scenario takes for a failure.
 
 ## How many dimensions
