@@ -835,17 +835,22 @@ The whole list. Each is the decision's price, not a gap to be closed later.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
 
 8. The dragon does not go on after a player who left the end alive (in vanilla: to where that player's coordinates are in the
-   other dimension); it is after them again as after anybody, when they come back. (Agreed to on 2026-12-23, as is the next.)
+   other dimension); it is after them again as after anybody, when they come back. (Agreed to on 2026-12-23, as is all below but 11 and 14.)
 9. A firework rocket that drives somebody's elytra lets go of them when they go to another dimension: it stays, and they are gone.
-
-**New, and waiting for the user's word** (not agreed to yet):
-
-10. A trident with loyalty whose owner is in another dimension stays where it is until they are back (in vanilla it flies to their
-   coordinates, in its own dimension, and hangs there).
+10. A trident with loyalty whose owner is in another dimension stays where it is until they are back. In vanilla it flies to their
+   coordinates, in its own dimension, and hangs there. Through a portal it goes in neither: no block does anything to what flies
+   through everything (`Entity.isAffectedByBlocks`: "!isRemoved() && !noPhysics"; on a vanilla server one flew right through one).
 11. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
-   dimension it left, sits on it, and is moved to its seat with the vehicle's next tick.
+   dimension it left, sits on it, and is moved to its seat with the vehicle's next tick. Nobody gets off, there or here. (The user was
+   told so on 2026-12-23, and asked for no change.)
 12. The bed or the workplace of a villager that dies in another dimension, or is turned into somebody else there, is free for the
    next one a loop after that; in vanilla in that tick (`Note::kPlaceFree`).
+13. What is tame and swims or flies when its owner goes to another dimension stays about where it is. In vanilla it makes for the
+   owner's coordinates, in its own dimension. One that stands on the ground sits down, there and here (`SitWhenOrderedToGoal`: "owner ==
+   null || owner.level() != mob.level()"; `taming.md`, "An owner who is elsewhere").
+14. An evoker's vexes and fangs that are left behind when it goes to another dimension are nobody's: the vexes copy no target of its
+   and no illager takes them for friends, the fangs bite with six points of magic that is nobody's, whatever the difficulty. (Told to the
+   user on 2026-12-23, not decided.)
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.

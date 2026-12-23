@@ -55,7 +55,7 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
   `malus_of`. A class that writes the malus of water at another time does it there too.
 - **An owner who is elsewhere** - in another dimension - is nobody to `owner_of`, where vanilla's `getOwner` finds them (`owner_elsewhere`
   says that they are). Its animal sits down in both; in water or in the air vanilla's makes for the place in its own dimension that
-  has the owner's coordinates, and here it stays about.
+  has the owner's coordinates, and here it stays about (agreed to: `dimensions.md`, 13).
 - **One that nobody told to sit and whose owner is away** starts its goal anew with every look in vanilla, and whoever sees it is
   told the same flags ten times a second; here it goes on (`sit_can_continue`).
 

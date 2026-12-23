@@ -86,7 +86,8 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
 - **A siege's young zombie and its chicken.** Vanilla finishes the zombie at (0, 0, 0), so both halves of it happen there: one in twenty of the young looks for
   a chicken within five blocks (three up and down) *of (0, 0, 0)*, and one in twenty of the rest has one made *there*, which stays behind, its rider being put
   into the village. Here both are of the place the zombie comes to: it may take a chicken of the village, and it comes riding on the one that is made for it.
-- A vanilla village that is imported is none until somebody here takes a bed in it ("The file").
+- A vanilla village that is imported is none until somebody here takes a bed in it ("The file"; how that is to be mended: "The mobs of an
+  import", below).
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
 
 ## A villager's places, and how often it asks
@@ -104,6 +105,41 @@ Its brain's (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`; `mob-brain
   them at a time.
 - **A bed for a child** (`VillagerMakeLove`): a way to every bed with room within 48 blocks, the nearest first, until one is reached - all in the
   tick the child is born in, as vanilla has it.
+
+## The mobs of an import (NOT BUILT: how it is to be done)
+
+The user, 2026-12-23: write it down, not now. An import leaves every mob of a vanilla world as the tag it was saved as (`Chunk::keep`) - its
+villagers, and its cows, dogs, horses and golems as well: when that was written there was no class for most of them. By now there is one
+for each of the ninety, so what is missing is little:
+
+1. **Which tags are made.** `made_of_import` (`world/chunk_io.cpp`) lets frames, paintings, stands and cushions through and nothing else. It is to
+   let through whatever `Game::make_generated_entity` (`server/mobs/structure_mobs.cpp`) makes: that one makes anything that lives, as it was
+   saved - its UUID, brain, trade, offers, gossip -, once, when its chunk first ticks, and leaves what it makes nothing of a tag. *To ask the
+   user first: every mob, or the villagers alone? It is this one line.* Frames with a map stay out.
+2. **Who rides.** A tag with `Passengers` is passed by today, since the rider would have been lost. `make_generated_entity` seats riders by now,
+   so it may go through if everybody in it, all the way up, can be made. A villager in a boat or a cart comes if both functions take those too
+   (`entity::is_hull`); if not, the whole tag stays kept, as now.
+3. **Worlds that were imported before.** The first byte of `Chunk::keep` is 1 as the import wrote it and 2 (`kKeptAndParted`) once it was looked
+   through, and what has a 2 is never looked at again: their mobs would stay tags for good. Make it the number of the rule it was looked
+   through by - 3 for the new one - and have `part_kept_entities` look through whatever has a lower number. Nobody comes twice: what is
+   made is taken out of there in the same breath, and a UUID that is in the world already is passed over.
+4. **Their beds and workplaces.** `poi.bin` says of an import that nobody holds anything, and that stays right for whoever never comes. So
+   whoever is made takes what is its own: behind `make_generated_entity`, for a villager whose tag had a `UUID` (a structure's has none), each of
+   the four memories it gives back when it dies (`Villager.POI_MEMORIES`; `Villagers::release_poi` has which place goes with which: HOME a bed,
+   JOB_SITE its profession's block, POTENTIAL_JOB_SITE any trade's, MEETING_POINT a bell). If the place is in this dimension, is of that kind and has
+   room: `poi_.take_at`. Else the memory is erased, and it looks for another as it does when one was broken; so with one that names
+   another dimension. (Two that load in the same second may take each other's bed. Vanilla's file knows better, but
+   to believe its `free_tickets` is to hold beds for those whose tags cannot be made.)
+5. **What comes by itself then**: with the first bed that is held there is a village (`poi::Index`), so its golems, cats, raids, sieges and zombies
+   need nothing more. A raid that goes on in the vanilla world is not taken (`raids.md`).
+6. **What says otherwise today**: "The file" and "Where this differs" above, `what-is-kept-on-disk.md`, `raids.md`, the head of
+   `server/save/import.hpp`, what the log calls "kept as tags" (`ImportStats::entities`), status.md, and `test_village_of_an_import_is_nobodys`,
+   which asserts today's behaviour.
+7. **How it is held.** A scenario with a world as vanilla saves one, its tags written by hand: a farmer with a bed, a composter, an offer and
+   gossip; one who rides a boat; a dog. After the import each is there once, with its UUID and all of that; its bed has no room left and
+   its neighbour does not get it; `/locate poi`, and a zombie that goes from bed to bed, say that there is a village; a restart makes nobody
+   twice. The same world once more by way of a chunk whose `keep` has a 2. And a true one: a village that a vanilla server made and lived a day
+   in, stopped, imported, and compared tag by tag with what its files say (`structure_probe.py` has such a server make a village).
 
 ## Tests
 

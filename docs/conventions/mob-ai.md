@@ -823,7 +823,7 @@ What the next mob does has often been done by one of those that are in:
 | hears | an allay, a warden: `game-events.md`, "A mob that listens" |
 | has a boss bar | a wither: `end.md` |
 | carries stacks that nothing shows | an allay, a piglin, a pillager: `item/container.hpp`, the hooks `pick_up`, `inventory`, `drops` |
-| has a chest open | a copper golem: `Game::chest_opened(chest, row)`, `Game::chest_users`; whether it can be opened is `Game::chest_blocked` for everybody |
+| has a chest open | a copper golem: `Game::chest_opened(chest, row)`, `Game::chest_users`; whether it can be opened is `Game::chest_blocked` for everybody. Half of a double chest that is broken while it stands there takes nothing from its hand (vanilla's swallows it): that stays so (the user, 2026-12-23) |
 | comes with another, or is steered by one | a spider's skeleton, a husk's camel, a young zombie's chicken: `riding.md`, `jockeys.cpp` |
 | has a pose that holds it, or makes it another size | a camel, a sniffer, a goat: "Mind and body" |
 | sets, breaks or carries blocks | a silverfish, an enderman, a zombie at a door and on a turtle's eggs |
