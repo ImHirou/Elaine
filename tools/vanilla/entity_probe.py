@@ -59,10 +59,14 @@ ENTITY = {"bundle_delimiter", "add_entity", "set_entity_data", "update_attribute
           "swing_animation", "set_passengers", "hurt_animation", "damage_event"}
 
 
+# How long a bot waits for a packet that has to come, in seconds. (A join takes a vanilla server more than ten on a machine that is busy.)
+PATIENCE = 60
+
+
 class Bot:
     def __init__(self, port: int, name: str):
         self.name = name
-        self.c = mc.Client("127.0.0.1", port, timeout=10)
+        self.c = mc.Client("127.0.0.1", port, timeout=PATIENCE)
         self.c.ends_ticks = False               # (tick_end: when, is a step's to say, or the lockstep's - pace.py)
         self.pos = None
         self.rot = (0.0, 0.0)
@@ -137,7 +141,7 @@ class Bot:
             elif got == "disconnect":
                 raise RuntimeError(f"{self.name} was disconnected: {data.hex()}")
             out.append((got, data.hex() if got in ENTITY else ""))
-        c.sock.settimeout(10)
+        c.sock.settimeout(PATIENCE)
         self.seen += out
         return out
 
