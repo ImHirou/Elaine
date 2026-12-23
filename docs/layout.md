@@ -28,7 +28,7 @@ src/nbt/      nbt.* (Doc: a tag read into a tape over its bytes; Tag: a view of 
 src/text/     component.* (text components: ComponentSerialization.CODEC both ways, tag in, vanilla's tag out),
               text.* (Text: a component the server builds; its English for the console), nbt_text.* (a tag as
               `/data get` shows it)
-src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store - one a thread, installed by ThreadPatches - and the decoder of
+src/item/     slot_range.* (the names of slots and their numbers: SlotRanges), stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store - one a thread, installed by ThreadPatches - and the decoder of
               every component a client may send), recipes.* (crafting, smelting, fuel: the jar's recipes as tables),
               bundle.* (what a bundle holds: BundleContents and its Mutable, the weight of a thing as an exact fraction),
               stations.hpp (what a stonecutter, a loom, a grindstone and a smithing table make of their stacks; the code is recipes.cpp's),
@@ -340,7 +340,9 @@ src/server/mobs/  **The families of mobs** (docs/conventions/mob-ai.md, "A class
               raids.* (what a raid is, who is of it, `raids.bin`: docs/conventions/raids.md), custom_spawners.* (the overworld's five spawners with
               a clock of their own, their order and numbers; SpawnUtil), spawner_phantoms.cpp, spawner_patrols.cpp, spawner_cats.cpp,
               village_siege.cpp, spawner_trader.cpp (one each)
-src/server/items/  trades.* (a trade set drawn from: VillagerTrade.getOffer), merchant_menu.cpp (the screen of a merchant, a part of Menu)
+src/server/items/  slots.* (whose slot a number is, what lies in it and what setting it sets off: Game::Slots), slot_source.* (which slots a line of `/item`
+              means and what is put into them: SlotSource, SlotCollection, pure), item_modifier.* (a loot modifier, a condition, a number and an item
+              filter as somebody types them, pure), trades.* (a trade set drawn from: VillagerTrade.getOffer), merchant_menu.cpp (the screen of a merchant, a part of Menu)
 src/world/    poi.* (points of interest: the index of a dimension, tickets, searches in vanilla's order, how far a village is, its file), section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine), light_alone.* (the light a
               new chunk has by itself, made by the worker that makes it),
               dimension.* (chunks + light + frame cache + where block entities are; the life of a chunk; which
@@ -430,9 +432,8 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               tools/mcgen/roadmap.py generates (every item that is no block and every vanilla command, done or not;
               the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
               jsDelivr (the npm package minecraft-textures: Mojang's art stays out of the repository); area.html is the
-              page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py
-              writes from tools/mcgen/site_areas.py: read off the jar where the generator says what is done (block
-              entities, mobs), written by hand from docs/status.md for the projectiles and the vehicles
+              page of an area in progress (area.html?a=<id>), drawn by area.js from areas.js, which roadmap.py
+              writes from tools/mcgen/site_areas.py, where it is written by hand from docs/status.md (none has one now)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
 cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
               what it made: docs/conventions/platforms.md
