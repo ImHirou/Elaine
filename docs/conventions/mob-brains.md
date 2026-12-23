@@ -270,6 +270,10 @@ which has no Brain, `bees`: the hook `debug`.
   its tag's `anger` names it looks for in its twentieth or its fortieth tick, which of the two is drawn.
 - **Whether piglins dance** is a function of the game's time (`wantsToDance`): a scenario runs to a tick in which they do, and says from
   which numbers.
+- **What walks and swims finds no path straight down to a cell that touches the ground** (a `WATER_BORDER`, `pathfinding.md`): from the
+  block over it a path to prey on the bottom ends above that, and the hunter swims rounds. A test keeps the hunter still (`NO_SPEED`) until
+  its walk is to the prey, and lets one that is to get back into water begin nearer than it goes in 150 ticks: two blocks, for an axolotl.
+- **In the tick between two `LookAtTargetSink`s** the look does not turn the pitch by its one degree: a pitch compared tick by tick differs in it.
 - **A villager with `NO_SPEED` keeps the walk it cannot make for 150 to 250 ticks** (MoveToTargetSink), and InteractWith wants none: two that are to
   find each other stand in a pen and walk. Without a village about it one that rests wanders off (GoToClosestVillage: fifteen blocks): a bed that
   its tag gave it is held by nobody, makes no village and is another's to take; one it found itself is its own. Whoever has no trade and no bell
