@@ -197,9 +197,10 @@ bool Game::same_owner(u32 row, u32 other) {
     return one.some == its.some && (!one.some || one.id == its.id);
 }
 
-// Entity.considersEntityAsAlly - by its team, and there are none -, and the two classes that have one of their own: what is tame
-// takes its owner's side and sides with whom that one sides (TamableAnimal), an illager with its friends (AbstractIllager:
-// "other. is(EntityTypeTags.ILLAGER_FRIENDS)", which are the types of its class: gen_mobs holds them to that).
+// Entity.considersEntityAsAlly - by its team, and there are none -, and the classes that have one of their own: what is tame
+// takes its owner's side and sides with whom that one sides (TamableAnimal), an allay is with whom it likes (the hook `ally`), an
+// illager with its friends (AbstractIllager: "other.is(EntityTypeTags.ILLAGER_FRIENDS)", which are the types of its class:
+// gen_mobs holds them to that).
 bool Game::considers_ally(u32 row, u32 other) {
     if (is_tame(row)) {
         const u32 owner = root_owner(row);
