@@ -37,12 +37,6 @@ struct PanicState {
     double pos[3];  // posX, posY, posZ
     bool running;   // isRunning
 };
-struct TemptState {
-    double p[3];    // px, py, pz: where the player stood as it began
-    u64 player;     // the player it follows (an entity handle)
-    i32 calm_down;  // calmDown: selector ticks until it may be tempted again
-    bool running;
-};
 struct LookAtState {
     u64 look_at;    // lookAt: an entity handle
     i32 look_time;  // lookTime
@@ -192,8 +186,8 @@ bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.way().nav.do
 
 // ---------------------------------------------------------------------------- TemptGoal
 
-// canUse - and canContinueToUse of a goal that cannot be scared, which is every one that is built
-// (canScare: only an ocelot's and a cat's).
+// canUse - and canContinueToUse of a goal that cannot be scared (canScare), which is every one but an ocelot's and a cat's:
+// theirs asks tempt_keeps_still before it.
 bool Goals::tempt_can_use(T& t, const Row& row, void* state) {
     TemptState& s = *static_cast<TemptState*>(state);
     if (s.calm_down > 0) {
@@ -218,6 +212,29 @@ bool Goals::tempt_can_use(T& t, const Row& row, void* state) {
     });
     s.player = found == kNone ? 0 : g.ents_.handle(found);
     return found != kNone;
+}
+
+// canContinueToUse, of what it asks ahead of "canUse()" where canScare says that it may be scared: whoever holds the food and is
+// less than six blocks away has neither moved - since it began, or since they were last further off than that - nor turned by
+// more than five degrees either way since it was last asked. (What the angles are as it begins, start does not say: nought, or
+// what they were the last time - so the first look of one who is near and looks elsewhere is one too many. Vanilla's.)
+bool Goals::tempt_keeps_still(T& t, TemptState& s) {
+    const entity::Store& e = t.g.ents_;
+    const u32 player = e.resolve(s.player);
+    if (player == kNone) return true;  // (gone: canUse finds another, or nobody)
+    const double x = e.x[player], y = e.y[player], z = e.z[player];
+    const float x_rot = e.pitch[player], y_rot = e.yaw[player];
+    if (distance_sqr(t.self, x, y, z) < 36.0) {
+        const double dx = x - s.p[0], dy = y - s.p[1], dz = z - s.p[2];
+        if (dx * dx + dy * dy + dz * dz > 0.010000000000000002) return false;
+        if (std::abs(static_cast<double>(x_rot) - static_cast<double>(s.rot[0])) > 5.0 ||
+            std::abs(static_cast<double>(y_rot) - static_cast<double>(s.rot[1])) > 5.0)
+            return false;
+    } else {
+        s.p[0] = x, s.p[1] = y, s.p[2] = z;
+    }
+    s.rot[0] = x_rot, s.rot[1] = y_rot;
+    return true;
 }
 
 void Goals::tempt_start(T& t, const Row&, void* state) {

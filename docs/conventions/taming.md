@@ -7,7 +7,7 @@ its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and it
 
 | Where | What |
 |---|---|
-| `entity::Cold::tame`, `owner`, `told_to_sit` | `DATA_FLAGS_ID` as it is (`tame::kSits`, `kTame`), `DATA_OWNERUUID_ID` (an `entity::Ref`), `orderedToSit`, which nobody is told. The entity's and not the mind's: a cat that does not think has them, shown and kept. Written by `Store::set_tame_flag` and `set_owner`, and by the game's functions below |
+| `entity::Cold::tame`, `owner`, `told_to_sit` | `DATA_FLAGS_ID` as it is (`tame::kSits`, `kTame`), `DATA_OWNERUUID_ID` (an `entity::Ref`), `orderedToSit`, which nobody is told. The entity's and not the mind's: one that does not think has them, shown and kept. Written by `Store::set_tame_flag` and `set_owner`, and by the game's functions below |
 | `src/server/mobs/tame.cpp` | everything the game does about them, a function a method of `TamableAnimal` |
 | `src/server/mobs/class_hooks.hpp`, "what may be tame" | what a class below `TamableAnimal` says of itself: `tamed`, `wants_to_attack`, `flies_to_owner`, and `may_mate`, `use_item`, `eats` |
 | `src/server/mobs/goals_tame.cpp` | the six goals: `SitWhenOrderedToGoal`, `FollowOwnerGoal`, `OwnerHurtByTargetGoal`, `OwnerHurtTargetGoal`, `NonTameRandomTargetGoal`, `TamableAnimal$TamableAnimalPanicGoal` |
@@ -19,8 +19,9 @@ its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and it
   that one is here and lives), `owner_ref(row)` (`getOwnerReference`: the UUID, for ever), `owned_by(row, who)` (`isOwnedBy`: no
   lookup). `isTame()` in the jar is the first, `getOwner() != null` the second: a dog whose player is not on the server is tame and
   has no owner.
-- **`told_to_sit` is what it was told, `sits` what is seen**: a hand calls `tell_to_sit`, and `SitWhenOrderedToGoal` alone calls
-  `set_sits`.
+- **`told_to_sit` is what it was told, `sits` what is seen**: a hand calls `tell_to_sit`, and goals call `set_sits`: `SitWhenOrderedToGoal`,
+  and a cat's own, which sits down on a chest that nobody told it to (`CatSitOnBlockGoal`). Who asks whether one sits there, as a chest
+  does (`Game::chest_blocked`), asks `sits`.
 - **One becomes somebody's by `tame_by(row, pi)`** (`tame(player)`), a young one by `Offspring::owner` (`tame_offspring`, which
   `offspring_of` runs for every tamable class; an egg used on a tame one goes the same way), one that is read by its tag.
   All of them end in `set_tame`, which runs the class's `tamed` hook: a class changes what goes with it - a wolf's health, a cat's goal
@@ -56,7 +57,8 @@ its zombie. (A horse is somebody's too, but no `TamableAnimal`: its flags and it
    "selector": "Turtle.BABY_ON_LAND_SELECTOR"})`; a selector that asks for nothing but types is `"only": ["sheep", ...]`.
 2. Its hooks (`mob-ai.md`, "A class's hooks"), with whatever of `flies_to_owner`, `tamed`, `wants_to_attack`, `may_mate`, `use_item`,
    `eats` it has of its own.
-3. Its hand (`interact`): what it does with the functions above, before `Animal`'s.
+3. Its hand (`interact`): what it does with the functions above, before `Animal`'s - or about it: `mob_interact_shared` is
+   `super.mobInteract(player, hand)` (a cat sits down where that made nothing of the hand).
 4. Nothing of its owner, its flags, its tag (`Owner`, `Sitting`): those are read, shown and kept for every tamable type - and are not
    among the keys kept unread (`kUnread`, entity_tags.cpp).
 5. Whether it goes when nobody is near is the class's (`removeWhenFarAway`, `requiresCustomPersistence`), not `TamableAnimal`'s.

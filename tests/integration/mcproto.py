@@ -164,6 +164,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS |= {SOUND[k] for k in ("kEntityCatPurreow", "kEntityCatRoyalPurreow", "kEntityBabyCatPurreow")}  # (...and one of two of a cat that is tame)
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
@@ -2001,6 +2002,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64()) if r.bool() else None
         elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
             value = r.varint() or None
+        elif ser == SERIALIZER["kOptionalLivingEntityReference"]:   # whether there is one, then a UUID (whose an animal is)
+            value = r.uuid() if r.bool() else None
         elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)
             told = r.varint()
             value = told - 1 if told else None

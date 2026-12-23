@@ -183,6 +183,25 @@ bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) con
     return true;
 }
 
+// ChestBlock.isChestBlockedAt: something solid on top keeps the lid shut (isBlockedChestByBlock), or a cat that sits there
+// (isCatSittingOnChest) - in the block above it, told to or not (isInSittingPose). (Of a chest alone: an ender chest asks for the
+// block only.)
+bool Game::chest_blocked(BlockPos pos) const {
+    if (world::flags_of(world_.block(pos.x, pos.y + 1, pos.z)) & world::state::kRedstoneConductor) return true;
+    if (LIKELY(type_count(entity_type::kCat) == 0)) return false;
+    const world::Aabb over{{static_cast<double>(pos.x), static_cast<double>(pos.y + 1), static_cast<double>(pos.z)},
+                           {static_cast<double>(pos.x + 1), static_cast<double>(pos.y + 2), static_cast<double>(pos.z + 1)}};
+    const double reach = static_cast<double>(push_half_width_);
+    bool sat_on = false;
+    push_grid_.for_each(push_cell_of(over.min[0] - reach), push_cell_of(over.min[2] - reach), push_cell_of(over.max[0] + reach),
+                        push_cell_of(over.max[2] + reach), [&](u32 slot) {
+                            const u32 row = ents_.by_slot(slot);
+                            if (row == kNone || ents_.type[row] != entity_type::kCat || !sits(row)) return;
+                            sat_on |= world::intersects(over, box_of(row));
+                        });
+    return sat_on;
+}
+
 // RandomizableContainer.getLootTable() != null: the chest is still to be filled.
 bool Game::has_loot_table(u32 chest) const {
     nbt::Doc doc;
@@ -723,11 +742,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kChest: {  // ChestBlock.useWithoutItem -> getMenuProvider -> DoubleBlockCombiner
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
-            // isChestBlockedAt: something solid on top keeps the lid shut. (Or a cat.)
-            const auto blocked = [&](BlockPos at) {
-                return (world::flags_of(world_.block(at.x, at.y + 1, at.z)) & world::state::kRedstoneConductor) != 0;
-            };
-            if (!be || blocked(pos)) return Used::kSuccess;
+            if (!be || chest_blocked(pos)) return Used::kSuccess;
             u32 first = be->data, second = kNone;
             const ChestState c = chest_state(state);
             if (c.type != kSingle) {
@@ -738,7 +753,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                     const world::BlockEntityRef* obe = world_.block_entity(other.x, other.y, other.z);
                     if (o.type != kSingle && o.type != c.type && o.facing == c.facing) {
                         // (A half that is kept as the tag it came with keeps the pair shut.)
-                        if (blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
+                        if (chest_blocked(other) || (obe && (obe->data & kOpaqueBlockEntity))) return Used::kSuccess;
                         // The right half is the first 27 slots (DoubleBlockCombiner.BlockType.FIRST).
                         if (obe) second = obe->data;
                         if (obe && c.type != kRight) std::swap(first, second);

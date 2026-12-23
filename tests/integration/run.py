@@ -37921,7 +37921,8 @@ def a_mob_comes_back_looking_ahead():
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
-    young, a chicken's egg and the tick it comes in, what a donkey carries."""
+    young, a chicken's egg and the tick it comes in, what a donkey carries, whose a cat is, which, and that it sits, that an
+    ocelot trusts."""
     world = tempfile.mkdtemp(prefix="world-animals-")
     srv = None
     try:
@@ -37940,6 +37941,9 @@ def animals_are_kept():
         run_command(a, f'summon mooshroom {x + 6} {y} {z} {{{NO_SPEED},Type:"brown",Tags:["m"]}}')
         run_command(a, f'summon donkey {x + 6} {y} {z + 3} {{{NO_SPEED},Tame:1b,ChestedHorse:1b,Items:[{{Slot:3b,id:"minecraft:stone",count:7}}],'
                        'Tags:["d"]}')
+        run_command(a, f'summon cat {x + 9} {y} {z} {{{NO_SPEED},Owner:[I;5,6,7,8],Sitting:1b,CollarColor:3b,variant:"minecraft:calico",'
+                       'sound_variant:"minecraft:royal",Tags:["k"]}')
+        run_command(a, f'summon ocelot {x + 9} {y} {z + 3} {{{NO_SPEED},Trusting:1b,Tags:["o"]}}')
         _use_on(a, cow, I["kWheat"])
         step_game(a, 10)
         assert _entity_tag(a, "@e[tag=c,limit=1]", "InLove") == "590"
@@ -37968,6 +37972,9 @@ def animals_are_kept():
         assert _entity_tag(c, "@e[tag=m,limit=1]", "Type") == '"brown"'
         assert [_entity_tag(c, "@e[tag=d,limit=1]", path) for path in ("Tame", "ChestedHorse", "Items[0].Slot", "Items[0].count")] == \
             ["1b", "1b", "3b", "7"]
+        assert [_entity_tag(c, "@e[tag=k,limit=1]", path) for path in ("Owner", "Sitting", "CollarColor", "variant", "sound_variant")] == \
+            ["[I; 5, 6, 7, 8]", "1b", "3b", '"minecraft:calico"', '"minecraft:royal"']
+        assert _entity_tag(c, "@e[tag=o,limit=1]", "Trusting") == "1b"
         (moo,) = of_type(c, "kMooshroom").values()
         assert moo.data[mc.MOOSHROOM_DATA["kType"]] == (mc.SERIALIZER["kInt"], 1), moo.data
         assert srv.stop() == 0, srv.read_log()
@@ -40435,6 +40442,7 @@ def _many(a: Client, kind: str, tag: str) -> int:
 # special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
 DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
+         "cat": {"variant", "sound_variant"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
@@ -47262,6 +47270,10 @@ OWN_KEYS = {
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
+    # TamableAnimal's and Cat's; Ocelot's
+    "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+            "CollarColor": "4b"},
+    "ocelot": {"Trusting": "1b"},
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
     "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
@@ -47295,7 +47307,7 @@ OWN_KEYS = {
                    "Johnny": "1b"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
+    # TamableAnimal's, AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
     # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
@@ -47307,8 +47319,6 @@ OWN_KEYS = {
                         "Gossips": "[]", "ConversionTime": "3000", "Xp": "9", "IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7",
                         "DrownedConversionTime": "6000"},
     "drowned": {"IsBaby": "1b", "CanBreakDoors": "1b", "InWaterTime": "7", "DrownedConversionTime": "6000"},
-    "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
-            "CollarColor": "4b"},
     "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",

@@ -8,8 +8,8 @@
 // alone, `wanted`, and of what is about it, `fits`: the two are isValidTarget -, how far it looks, how near is there, how
 // often it asks for its way anew (shouldRecalculatePath) and whether it goes into the block or on it (getMoveToTarget).
 // It keeps a MoveToBlockState first in its own, and its canUse, canContinueToUse, start and tick end in the four here
-// (RemoveBlockGoal's canUse is its own, of next_start_tick and find_nearest_block). What a class overrides besides is
-// nobody's yet, and becomes a field of BlockGoal with the first of them: nextStartTick (CatLieOnBlockGoal).
+// (RemoveBlockGoal's canUse is its own, of next_start_tick and find_nearest_block). A cat's two are its family's
+// (mob_felines.cpp).
 //
 // The search is a box of blocks - of a zombie's 47 x 47 x 7, fifteen thousand - and vanilla asks each of them, once in
 // a hundred to two hundred looks of the selector. It is the nearest by rings, and draws nothing: so the palettes of the
@@ -121,13 +121,14 @@ bool Goals::find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const Bloc
 }
 
 // MoveToBlockGoal.canUse: "if (nextStartTick > 0) { --nextStartTick; return false; } nextStartTick = nextStartTick(mob);
-// return findNearestBlock()" - whether it finds one or not, it looks again a hundred to two hundred looks later.
+// return findNearestBlock()" - whether it finds one or not, it looks again a hundred to two hundred looks later, or as many as
+// its class says (CatLieOnBlockGoal.nextStartTick).
 bool Goals::move_to_block_can_use(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal) {
     if (s.next_start > 0) {
         --s.next_start;
         return false;
     }
-    s.next_start = next_start_tick(t);
+    s.next_start = goal.wait != 0 ? goal.wait : next_start_tick(t);
     return find_nearest_block(t, levels, s, goal);
 }
 

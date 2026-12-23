@@ -2762,6 +2762,8 @@ inline constexpr unsigned char kFloor[] = {
                 die(f"{t['name']}: a HurtByTargetGoal that alerts nobody, and classes it does not alert")
         if cls == "AvoidEntityGoal":
             type_first, type_count = type_list(of_class(params["avoid"], t["name"]))
+            if params["avoid"] == "Player":     # (looked for among the players, who are few, and not in the grids)
+                opts.append("kOptPlayers")
             f[0], speed, speed2 = params["distance"], params["walk"], params["sprint"]
         if cls == "LeapAtTargetGoal":
             f[0] = params["yd"]
@@ -2963,7 +2965,7 @@ inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTi
 inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: the row is there, and never runs
 inline constexpr unsigned char kRowKept = 4;       // Goal.isInterruptable says no: nobody takes a flag from it
 // GoalRow::opts: what a goal's constructor was told, of the kinds that fight.
-inline constexpr unsigned short kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
+inline constexpr unsigned short kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer; an AvoidEntityGoal of it
 inline constexpr unsigned short kOptMustSee = 2;       // TargetGoal.mustSee
 inline constexpr unsigned short kOptMustReach = 4;     // ...mustReach (asked only by TargetGoal.canAttack: of the goals ported, HurtByTargetGoal's)
 inline constexpr unsigned short kOptAlert = 8;         // HurtByTargetGoal.setAlertOthers: `types` are whom it calls

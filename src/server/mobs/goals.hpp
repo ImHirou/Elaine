@@ -127,6 +127,19 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// The fields of TemptGoal (goals_idle.cpp): a goal that is one begins with them.
+struct TemptState {
+    double p[3];    // px, py, pz: where the player stood as it began - and, of one that can be scared, last was six blocks off
+    float rot[2];   // pRotX, pRotY: how they looked, of one that can be scared
+    u64 player;     // the player it follows (an entity handle)
+    i32 calm_down;  // calmDown: selector ticks until it may be tempted again
+    bool running;
+};
+// ...and of AvoidEntityGoal (goals_attack.cpp).
+struct AvoidState {
+    ai::Path* path;  // path: from canUse to start
+    u64 to_avoid;    // toAvoid
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -408,6 +421,7 @@ struct BlockGoal {
     double accepted = 1.0;  // acceptedDistance
     i32 recalculate = 40;   // shouldRecalculatePath: every so many ticks on its way it asks for its way anew
     bool itself = false;    // getMoveToTarget: the block, and not the cell above it
+    i32 wait = 0;           // nextStartTick: the looks until it searches again, where they are not drawn
 };
 
 // The goals, by family (a friend of the game: what a goal reads is the game's).
@@ -417,6 +431,8 @@ struct Goals {
     static float walk_value(void* ctx, proto::BlockPos pos);
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
+    static void look_at(double xd, double yd, double zd, float most, float& its_yaw,
+                        float& its_pitch);                         // Mob.lookAt (goals_attack.cpp)
     static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
@@ -428,6 +444,7 @@ struct Goals {
     static void panic_start(T& t, const Row& row, void* state);
     static void panic_stop(T& t, const Row& row, void* state);
     static bool tempt_can_use(T& t, const Row& row, void* state);
+    static bool tempt_keeps_still(T& t, TemptState& s);
     static void tempt_start(T& t, const Row& row, void* state);
     static void tempt_stop(T& t, const Row& row, void* state);
     static void tempt_tick(T& t, const Row& row, void* state);

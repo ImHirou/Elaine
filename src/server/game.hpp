@@ -1853,6 +1853,7 @@ class Game {
     void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
+    Used mob_interact_shared(u32 pi, u32 row, u32 hand);  // ...behind a class's own of it: "super."
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
@@ -1967,6 +1968,7 @@ class Game {
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
     bool monsters_burn() const;
+    float moon_brightness() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
     u32 count_of_types(std::span<const unsigned short> types) const;
@@ -2160,6 +2162,8 @@ class Game {
     bool looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const;
     bool enderman_teleport(u32 slot);
     bool enderman_teleport_towards(u32 slot, u32 target);
+    // LivingEntity.randomTeleport: onto the first block below there that can be stood on, and is none of `avoid`.
+    bool random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid);
     bool enderman_teleport_to(u32 slot, double x, double y, double z);
     void enderman_dodge(u32 slot);
     void enderman_step(MobTick& t);
@@ -4517,6 +4521,7 @@ class Game {
     bool send_vibration_particle(double x, double y, double z, proto::BlockPos to, i32 ticks);
     void ear_changed(proto::BlockPos pos);
     bool dampens_vibrations(u32 row) const;
+    bool steps_carefully(u32 row) const;
     static void write_ear(const Ear& ear, bool shrieker, nbt::Writer& w);
     void read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear);
     void ear_record(u32 gadget, bool shrieker, base::ByteBuf& out) const;
@@ -5107,6 +5112,7 @@ class Game {
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
+    bool chest_blocked(proto::BlockPos pos) const;  // ChestBlock.isChestBlockedAt: by a block, or a cat that sits on it
     void chest_opened(u32 chest, u32 by);
     void chest_closed(u32 chest, u32 by);
     void lid_moved(u32 chest, bool open, u32 by);

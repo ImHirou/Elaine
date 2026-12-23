@@ -54,10 +54,6 @@ struct MeleeState {
 struct SwellState {
     u64 target;  // target: whom it was after as it began (an entity handle)
 };
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
-};
 struct LeapState {
     u64 target;
 };
@@ -93,19 +89,19 @@ ALWAYS_INLINE BlockPos block_of(const entity::Store& e, u32 row) {
     return {floor_i(e.x[row]), floor_i(e.y[row]), floor_i(e.z[row])};
 }
 
-// Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by thirty degrees at
+}  // namespace
+
+// Mob.lookAt(entity, most, most), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by so many degrees at
 // the most each way.
-void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) {
+void Goals::look_at(double xd, double yd, double zd, float most, float& its_yaw, float& its_pitch) {
     const double sd = std::sqrt(xd * xd + zd * zd);
     const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
     const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
-    const float pitch = its_pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - its_pitch), -30.0f, 30.0f);
+    const float pitch = its_pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - its_pitch), -most, most);
     if (std::isfinite(pitch)) its_pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
-    const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -30.0f, 30.0f);
+    const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -most, most);
     if (std::isfinite(yaw)) its_yaw = yaw;  // Entity.setYRot
 }
-
-}  // namespace
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
 const u16 Goals::kSwellState = sizeof(SwellState);
@@ -266,7 +262,7 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     Game& g = t.g;
     // "getNearestEntity(getEntitiesOfClass(avoidClass, mob.getBoundingBox().inflate(maxDist, 3.0, maxDist), e -> true),
     // avoidEntityTargeting, mob, mob.getX(), mob.getY(), mob.getZ())": forCombat().range(maxDist), and of a player
-    // none who is a spectator or has everything (no class that is built is avoided as a player).
+    // none who is a spectator or has everything (NO_CREATIVE_OR_SPECTATOR).
     const double reach = static_cast<double>(row.f[0]);
     Game::Targeting how;
     how.combat = true;
@@ -277,9 +273,17 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     // kSelectNotScared - Spider's "!armadillo.isScared()": one that hides scares no spider.
     const bool not_scared = (row.opts & mobs::kSelectNotScared) != 0;
     const u32 found =
-        g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z, [&](u32 who) {
-            return (!not_scared || g.ents_.state(who) == 0) && (LIKELY(row.select == 0) || named_select(t, row.select, who));
-        });
+        row.opts & mobs::kOptPlayers
+            ? g.nearest_player(t, how, t.self.x, t.self.y, t.self.z,
+                               [&](u32 pi) {
+                                   const Game::Player& p = g.players_[pi];
+                                   return !p.spectator() && !p.instabuild() && world::intersects(area, g.box_of(pi)) &&
+                                          (LIKELY(row.select == 0) || named_select(t, row.select, pi));
+                               })
+            : g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z, [&](u32 who) {
+                  return (!not_scared || g.ents_.state(who) == 0) &&
+                         (LIKELY(row.select == 0) || named_select(t, row.select, who));
+              });
     if (found == kNone) return false;
     s.to_avoid = g.ents_.handle(found);
     // "DefaultRandomPos.getPosAway(mob, 16, 7, toAvoid.position())" - and not a place nearer to it than the mob is.
@@ -410,8 +414,8 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
         if (UNLIKELY(g.is_passenger(t.row)))
             if (const u32 on = g.controlled_vehicle(t.row); on != kNone && entity_type::kInfo[g.ents_.type[on]].mob)
                 look_at(tx - g.ents_.x[on], eyes - (g.ents_.y[on] + static_cast<double>(g.size_of(on).eyes)), tz - g.ents_.z[on],
-                        g.ents_.yaw[on], g.ents_.pitch[on]);
-        look_at(tx - t.self.x, eyes - t.self.eye_y(), tz - t.self.z, t.self.yaw, t.self.pitch);
+                        30.0f, g.ents_.yaw[on], g.ents_.pitch[on]);
+        look_at(tx - t.self.x, eyes - t.self.eye_y(), tz - t.self.z, 30.0f, t.self.yaw, t.self.pitch);
     } else {
         ai::set_look_at(t.mind, tx, eyes, tz, 30.0f, 30.0f);
     }

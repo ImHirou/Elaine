@@ -133,8 +133,7 @@ constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       
 constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
                                                     "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
-constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
-constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
+constexpr std::string_view kNautilusKeys[] = {"Brain"};  // (whose it is, and that it sits: read_tame_tag)
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
 constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
@@ -148,7 +147,6 @@ constexpr struct {
 } kUnread[] = {
     {entity_type::kAllay, kAllayKeys},
     {entity_type::kAxolotl, kBrainKeys},
-    {entity_type::kCat, kCatKeys},
     {entity_type::kDrowned, kDrownedKeys},
     {entity_type::kEvoker, kRaiderKeys},
     {entity_type::kPiglin, kPiglinKeys},

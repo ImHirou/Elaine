@@ -210,11 +210,22 @@ Left out, and why:
 - what does not live: most of it is `NONE`. A boat and a minecart are `EVENTS` (no sound: a boat's paddles are `boat_strokes`): their steps
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
-- two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot, a fox that stalks), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
-  and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.
+
+## What stalks and what sprints
+
+A cat and an ocelot do, by how fast their move control is told to go (`mob_felines.cpp`). A class that is ever one of the two has the
+hook `goes` (`class_hooks.hpp`), which sets in the `Kind` it is moved by - asked as its tick begins and again behind its thought -:
+
+- `crouches` (`isCrouching`, its pose): its steps are heard in the air too, while it does not go up or down;
+- `sprints` (`isSprinting`, the shared flag; `Game::set_sprinting`, which is what makes it faster, and only where it changes): it
+  jumps further, water slows it less and does not have it sink, and with its head under water it swims (`Entity.updateSwimming`:
+  `Body::swimming`, asked by the base tick, and so by what the thought before said);
+- `steps_lightly` (`isSteppingCarefully` where that is more than the sneak key): magma does not burn it, slime does not slow it.
+  Redstone ore, a turtle's eggs and whoever hears vibrations ask `Game::steps_carefully` for the same.
+
+`carefully` is a player's: of one that sneaks much more is so than of one that steps lightly.
 
 ## What swims
 

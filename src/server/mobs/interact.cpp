@@ -193,9 +193,9 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
-// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs.
+// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Cat its two and "cat/collar", Sheep "sheep/color"
+// ("setColor": its wool stays shorn or not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind,
+// Villager and ZombieVillager "villager/variant", and the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -222,6 +222,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kCat:
+            if (const i32 colour = value(co::kCatCollar, 16); colour >= 0) ents_.set_shown(row, ed::cat::kCollarColor, colour);
+            variant = co::kCatVariant, sound = co::kCatSoundVariant;
+            variants = reg::cat_variant::kCount, sounds = reg::cat_sound_variant::kCount;
+            break;
         // Horse.setVariant, Llama.setVariant: its coat - of a horse the low byte alone, its markings stay.
         case entity_type::kHorse:
             if (const i32 coat = value(co::kHorseVariant, 7); coat >= 0) {
