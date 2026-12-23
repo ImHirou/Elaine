@@ -48,10 +48,7 @@ def rules_mobs_go_by_are_kept_with_the_world():
         assert kept == {"minecraft:mob_griefing": False, "minecraft:max_entity_cramming": 7, "minecraft:spawn_monsters": False}, kept
 
         srv = Server(EXE, world=world, spawn_monsters="true")
-        a = srv.client()
-        join(a, "Alice")
-        a.send("player_loaded")
-        settle(a)
+        a = _rules_start(srv)       # (who is an operator is no part of the world: ops.json)
         for name, value in (("mob_griefing", "false"), ("max_entity_cramming", "7"), ("spawn_monsters", "false"), ("mob_drops", "true")):
             assert said_one(a, f"gamerule {name}") == tr("commands.gamerule.query", name, value)
         assert srv.stop() == 0, srv.read_log()
@@ -176,7 +173,7 @@ def rules_tnt_does_not_go_off(srv: Server):
     stays as well. On again, it is lit."""
     a, put, hit, hold = block_start(srv)
     at = (8, -60, 12)
-    hold(0, "kFlintAndSteel")
+    hold(0, "kFlintAndSteel", 1)
     _rule(a, "tnt_explodes", "false")
     put(at, "tnt")
     put((8, -59, 12), "glass")      # (or the click goes on to the flint and steel, which lights a fire on it)
