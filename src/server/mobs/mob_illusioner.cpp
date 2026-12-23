@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The illusioner (net.minecraft.world.entity.monster.illager.Illusioner, 26.3), which nothing but an egg, a command or a spawner
+// The illusioner (net.minecraft.world.entity.monster.illager.Illusioner, 26.3), which nothing but a command or a spawner
 // makes. What casting a spell is, is every such illager's (server/mobs/spells.hpp); each function is named for the method it
 // follows:
 //   Illusioner.IllusionerMirrorSpellGoal       it is invisible for a minute - and who looks at it sees four that are not there
