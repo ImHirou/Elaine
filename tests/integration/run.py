@@ -10866,9 +10866,9 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "pardon", "pardon-ip", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "op", "pardon", "pardon-ip", "playsound", "recipe", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
                             "weather", "whitelist", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with

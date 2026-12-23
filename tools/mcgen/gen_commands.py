@@ -36,7 +36,7 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
 # names of the things those messages mention.
 LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "chat", "multiplayer", "disconnect", "entity",
                  "item", "block", "permissions", "snbt", "gameMode", "spectator", "attribute", "death", "effect", "sleep", "clear",
-                 "recipe")
+                 "recipe", "advancement", "advancements")
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 

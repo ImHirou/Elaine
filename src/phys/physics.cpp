@@ -2543,6 +2543,24 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     return jumped;
 }
 
+bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw) {
+    w.near = world::kAskSections, w.open = false, w.wet = true;  // (it may be anywhere)
+    const double dy = m.pos[1] - from[1];
+    const bool jumped = own.on_ground && dy > 0;
+    if (UNLIKELY(jumped)) {
+        Motion at = m;
+        for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a];
+        jump_from_ground(w, k, at, b, yaw, 1.0f);
+        for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
+    }
+    if (dy != 0) b.vertical_collision_below = false;  // (Entity.move: player_moved)
+    b.on_ground = own.on_ground = own.stands = false;
+    check_supporting_block(w, k, m, b, false, nullptr);
+    check_fall_damage(w, k, m, b, dy);
+    if (dy > 0) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
+    return jumped;
+}
+
 namespace {
 
 // LivingEntity.travelFallFlying, of one that looks that way: what it falls by takes it ahead, the more so the flatter it lies,

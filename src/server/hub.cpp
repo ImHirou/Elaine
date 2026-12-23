@@ -671,7 +671,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
         case Setting::kWhitelisted:
         case Setting::kUseWhitelist: on_access(h, value); break;
         case Setting::kReloadWhitelist: break;  // (below: behind the word of it)
-        case Setting::kWhitelist: return;  // (the hub's own word, and no game's)
+        case Setting::kWhitelist: return;       // (the hub's own word, and no game's)
         case Setting::kPace: {
             Pace pace;
             if (value.size() != sizeof pace) break;

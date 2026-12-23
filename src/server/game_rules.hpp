@@ -62,6 +62,7 @@ inline constexpr GameRuleRow kGameRules[] = {
     {"spawn_phantoms", Setting::kSpawnPhantoms, true, 1},
     {"spawn_wandering_traders", Setting::kSpawnWanderingTraders, true, 1},
     {"limited_crafting", Setting::kLimitedCrafting, true, 0},
+    {"show_advancement_messages", Setting::kShowAdvancementMessages, true, 1},
 };
 inline constexpr u32 kGameRuleCount = static_cast<u32>(std::size(kGameRules));
 inline constexpr u32 kFirstGameRule = static_cast<u32>(Setting::kNaturalHealthRegeneration);

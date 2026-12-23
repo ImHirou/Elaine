@@ -293,6 +293,25 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
         return;
     }
+    if (asked.type == cmd::Type::kAdvancement) {  // suggestRegistryElements(ELEMENTS)
+        for (const u16 a : advancement::all())
+            if (cmd::suggests_resource(asked.typed, advancement::id(a))) out.emplace_back(advancement::id(a));
+        return;
+    }
+    if (asked.type == cmd::Type::kCriterion) {
+        // AdvancementCommands: "SharedSuggestionProvider.suggest(ResourceKeyArgument.getAdvancement(c, "advancement").value()
+        // .criteria().keySet(), p)" - which throws for one that there is not: nothing is suggested.
+        for (const cmd::Parsed::Step& s : asked.steps) {
+            const u32 a =
+                s.has_value && s.value.type == cmd::Type::kAdvancement ? advancement::find(s.value.text) : advancement::kNone;
+            if (a == advancement::kNone) continue;
+            const advancement::Range r = advancement::criteria(a);
+            for (u32 c = r.first; c < r.first + r.count; ++c)
+                if (cmd::suggests_word(asked.typed, advancement::criterion_name(c)))
+                    out.emplace_back(advancement::criterion_name(c));
+        }
+        return;
+    }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kRecipe) {  // RecipeCommand.LEARNABLE_RECIPE: "!r.isSpecial()"
         for (const RecipeNumber recipe : learnable_recipes())

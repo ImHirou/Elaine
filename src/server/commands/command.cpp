@@ -225,6 +225,8 @@ constexpr TypeName kTypes[] = {
     {"slot_source", Type::kSlotSource},
     {"loot_modifier", Type::kLootModifier},
     {"recipe", Type::kRecipe},
+    {"advancement", Type::kAdvancement},
+    {"criterion", Type::kCriterion},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -571,6 +573,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kWord: out.text = read_unquoted(r); break;
         case Type::kString: ok = read_string(r, out.text, err); break;
+        case Type::kCriterion:
         case Type::kGreedy:
             out.text = r.rest();
             r.at = static_cast<u32>(line.size());
@@ -619,7 +622,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             }
             [[fallthrough]];
         case Type::kIdentifier:
-        case Type::kDimension:  // DimensionArgument.parse: "Identifier.read(reader)"
+        case Type::kAdvancement:  // ResourceKeyArgument.parse: "ResourceKey.create(registryKey, Identifier.read(reader))"
+        case Type::kDimension:    // DimensionArgument.parse: "Identifier.read(reader)"
         case Type::kSound: ok = read_identifier(r, out.text, err); break;
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
@@ -971,11 +975,11 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                                              : !n.offers.empty()           ? "minecraft:ask_server"
                                              : n.type == Type::kSound      ? "minecraft:available_sounds"
                                              : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-                                             // (A structure and a recipe are asked for without the tree saying so:
-                                             // the argument's own suggestions are a registry's the client lacks.)
+                                             // (A structure, a recipe and an advancement are asked for without the tree
+                                             // saying so: the argument's own suggestions are a registry's the client lacks.)
                                              : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
                                                      n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
-                                                     n.type == Type::kBossBar
+                                                     n.type == Type::kBossBar || n.type == Type::kCriterion
                                                  ? "minecraft:ask_server"  // (Registry::suggest answers)
                                                  : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
@@ -1012,6 +1016,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 // StringArgumentType.StringType: SINGLE_WORD, QUOTABLE_PHRASE, GREEDY_PHRASE
                 case Type::kWord: p = put_varint(put_varint(p, argument::kString), 0); break;
                 case Type::kString: p = put_varint(put_varint(p, argument::kString), 1); break;
+                case Type::kCriterion:
                 case Type::kGreedy: p = put_varint(put_varint(p, argument::kString), 2); break;
                 // EntityArgument.Info: bit 0 a single one, bit 1 players only
                 case Type::kEntity: p = put_u8(put_varint(p, argument::kEntity), 1); break;
@@ -1056,6 +1061,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kStructure:
                     p = put_str(put_varint(p, argument::kResourceOrTagKey), "minecraft:worldgen/structure");
                     break;
+                case Type::kAdvancement: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:advancement"); break;
                 case Type::kBiomeOrTag: p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:worldgen/biome"); break;
                 case Type::kPoiOrTag:
                     p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:point_of_interest_type");
@@ -1075,6 +1081,7 @@ bool suggests_resource(std::string_view typed, std::string_view id) {
     const usize colon = id.find(':');
     return matches_sub_str(typed, id.substr(0, colon)) || matches_sub_str(typed, id.substr(colon + 1));
 }
+bool suggests_word(std::string_view typed, std::string_view word) { return matches_sub_str(typed, lower(word)); }
 
 // CommandDispatcher.getCompletionSuggestions for the end of the line: the node the line's last
 // word would be a child of (CommandContextBuilder.findSuggestionContext), what each of its
@@ -1142,8 +1149,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             for (const std::string_view u : {"d", "s", "t", ""})
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
-                   n.type == Type::kStructure || n.type == Type::kBossBar ||
-                   n.type == Type::kRecipe) {  // SharedSuggestionProvider.suggestResource
+                   n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
+                   n.type == Type::kAdvancement ||
+                   n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);

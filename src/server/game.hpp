@@ -3346,6 +3346,13 @@ class Game {
     bool award_criterion(u32 pi, u32 criterion);
     bool revoke_criterion(u32 pi, u32 criterion);
     void flush_advancements(u32 pi, bool show);
+    // ...and what is around them: whom there is something to tell of (advancements_changed_), told once a tick; what an
+    // advancement gives and who hears of it; its client's screen turns to another tree.
+    void note_advancements(u32 pi);
+    void tell_advancements();
+    void reward_advancement(u32 pi, u32 advancement);
+    void on_seen_advancements(u32 pi, const proto::sb::SeenAdvancements& seen);
+    std::vector<entity::Handle> advancements_changed_;  // whose Advancements::noted is set
     // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
@@ -3423,7 +3430,7 @@ class Game {
     bool mob_teleports_randomly(u32 slot, float diameter);
     bool lands_at(double x, double& y, double z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
-    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body);
+    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);
     void kill(u32 row);
@@ -5843,6 +5850,7 @@ class Game {
     bool tnt_explodes_ = true, projectiles_can_break_blocks_ = true;
     bool show_death_messages_ = true;
     bool spawn_patrols_ = true, spawn_phantoms_ = true, spawn_wandering_traders_ = true;
+    bool show_advancement_messages_ = true;
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;

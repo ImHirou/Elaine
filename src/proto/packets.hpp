@@ -1927,6 +1927,18 @@ struct TestInstanceBlockStatus {
     }
 };
 
+// ClientboundSelectAdvancementsTabPacket: the root whose tree the advancements screen shows, or none (writeNullable: a bool, then
+// the id). (update_advancements is UpdateAdvancements, server/records/advancements.hpp: what is in it is a table's.)
+struct SelectAdvancementsTab {
+    static constexpr u32 kId = ids::play::cb::kSelectAdvancementsTab;
+    std::string_view tab;  // empty: none
+    usize bound() const { return 1 + str_bound(tab); }
+    u8* encode(u8* p) const {
+        p = put_bool(p, !tab.empty());
+        return tab.empty() ? p : put_str(p, tab);
+    }
+};
+
 }  // namespace cb
 
 // ============================================================================ serverbound
@@ -2839,6 +2851,20 @@ struct SetBeacon {
 struct SelectTrade {
     i32 item = 0;
     static SelectTrade decode(Reader& r) { return {static_cast<i32>(r.varint())}; }
+};
+
+// ServerboundSeenAdvancementsPacket: what the advancements screen is at (readEnum) - OPENED_TAB, and the root whose tree it shows
+// (readIdentifier), or CLOSED_SCREEN, and nothing.
+struct SeenAdvancements {
+    static constexpr u32 kOpenedTab = 0, kActionCount = 2;
+    u32 action = 0;
+    Identifier tab;  // (views into the packet)
+    static SeenAdvancements decode(Reader& r) {
+        SeenAdvancements s;
+        s.action = detail::ordinal(r, kActionCount);
+        if (s.action == kOpenedTab && !parse_identifier(r.utf(32767), s.tab)) r.ok = false;
+        return s;
+    }
 };
 
 }  // namespace sb

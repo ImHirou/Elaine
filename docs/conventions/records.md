@@ -99,9 +99,9 @@ recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 | What | Where | As |
 |---|---|---|
 | `play_time`, `total_world_time`, `time_since_death`, `sneak_time`, `time_since_rest` | `Game::tick_stats`, behind `tick_food` and ahead of what its client is told of its health, in a game that stands too | `ServerPlayer.doTick`: the first two of everybody - who is dead or sees the credits as well -, but not of a spectator beside a chunk that is not there. A death within the tick has set the last to nought before it goes up: of what comes behind `tick_stats` here and ahead of it in vanilla - what a player touches, a crowd it stands in - the end of `tick_players` counts it |
-| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, of nought as a rule; who sleeps goes none. Water counts, and costs, from the move on that ends in it |
+| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself. The answer to a teleport is a way too, in the air - of nought, unless its client has gone on since (an offset, `tp @s ~ ~ ~5`: `phys::player_answered`); who sleeps goes none. Water counts, and costs, from the move on that ends in it |
 | `minecart_`, `boat_`, `pig_`, `horse_`, `strider_`, `happy_ghast_`, `nautilus_one_cm` | `Game::rode_so_far`, from `ride_tick` | `checkRidingStatistics`: how far the rider itself came, by what it sits on (`stat::ridden`), whatever carries that |
-| `jump` | `Game::on_move` | `jumpFromGround` |
+| `jump` | `Game::on_move`: of a move, and of the answer to a teleport that says a place higher than that was | `jumpFromGround` |
 | `fall_one_cm` | `Game::cause_fall_damage`, of a player | `Player.causeFallDamage`: from two blocks on, whatever it does to it; not of who may fly |
 | `leave_game` | `Game::remove_player`, ahead of the save | `PlayerList.remove` |
 
@@ -109,6 +109,53 @@ recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
 Rounding is `stat::centimetres` (`Math.round` of a float: ends where an int does) and `stat::hundredths` (`(int) Math.round` of a double: the low half
 of a long). Tests: `tests/unit/records/stats_test.cpp` (the store against a map), `scenarios/stats.py`; against vanilla `records_probe.py -k stats`.
+
+## Advancements
+
+`PlayerAdvancements` is `Advancements` (`server/records/advancements.*`), a player's `Records::advancements`; what an advancement and a criterion
+are, the namespace `advancement` beside it says, by their numbers.
+
+- **The tables are the pack, worked out while generating** (`tools/mcgen/gen_advancements.py`): who is above and below whom, what is asked for (a mask
+  over the advancement's own criteria for each of its lists: one of every list has to be met), what it gives, and each one's bytes as
+  `update_advancements` carries them - title, description, the icon with its components, the place in its tree -, which are the same for everybody.
+  The generator stops at what no advancement of the pack has: loot or a function for a reward, two recipes, more than 64 criteria, an icon's
+  component whose layout it does not know. A version that brings one is looked at, not guessed.
+- **Two ways in**: `Game::award_criterion` and `Game::revoke_criterion` (`PlayerAdvancements.award`, `revoke`). Nothing else but the file's reader writes any of it: they keep who
+  listens and `Player::listens` true, and put the player on the list below. A criterion **listens** while it is not met and its advancement is not
+  done; `listens` has the bit of a trigger as long as any criterion of that trigger does, counted. A trigger asks for the bit, then
+  `advancements.listening(criterion)` of each of its candidates: two loads and a shift.
+- **An award may award.** What an advancement gives comes at once, in the middle of whatever led to it, and a recipe that is learnt is a trigger too
+  (`recipe_unlocked`). All of the first one is written by then. So who calls a trigger holds nothing across it that experience, a recipe
+  or another award may move (see "Saying that something happened").
+- **What a client is told** (`flushDirty`) is told once a loop, by `Game::tell_advancements`, of those alone of whom something changed: each stands on
+  `advancements_changed_` once (`Advancements::noted`), and a loop in which that is empty has cost a test. Its place is where `ServerPlayer.tick` has
+  it: **behind TICK, LEVITATION and what follows a fall and a ride through lava** - with one of them behind it, a newcomer's first packet
+  would come a loop late and not begin anew - **and ahead of LOCATION**, which is the end of `doTick`: that is told with the next loop.
+  Only `/advancement grant ... everything` tells by itself, before and after, so that nothing of it slides in.
+- **Which it is shown** is `evaluate_visibility` (`AdvancementVisibilityEvaluator`): a done one and everything above it, whatever its display; and what is
+  one or two below a done one, if all of them have a display and none that is not done is hidden. So **a recipe's advancement that is made is told of
+  as any other, and the root of them with it** (a client draws nothing of either).
+- **The first packet begins anew** (`reset`), if there is anything in it, and that is whoever comes to the server. Neither a death nor another
+  dimension tells anything again, and the open tab stays open: `Advancements` goes along. Who has been dead for twenty ticks is in no
+  level and has no ticks: what it makes meanwhile it hears of when it is back.
+- **The order is a HashSet's** where a client sees it: it lays out its tabs in the order in which it was sent the roots
+  (`in_the_order_of_a_set`: by buckets, in a bucket as they came). `everything` goes by id, and so do the announcements of it.
+- **In the file** (version 1): each criterion that is met by a key made of both its names - its number moves when a version puts an advancement in
+  between, the key does not; the generator sees that no two have one -, and when, in seconds, as vanilla's file has it. A key that is
+  nobody's is passed over, and the log says how many there were. Who has met nothing has no bytes there.
+- **Announced** is what has a display that says so - all but the roots -, to every dimension (`broadcast_system`), unless the rule
+  `show_advancement_messages` is off. A scenario or a probe that lists what was said meets those lines: `mcproto.is_announcement` passes over them.
+- **`/advancement`** is `Commands::advancements`; the selector's `advancements={...}` is read in `command_args.cpp` into numbers and asked in `Game::select`. A new
+  command that names an advancement takes the argument type `advancement` and looks it up itself (`advancement::find`): that there is none is
+  the command's error, not the parser's.
+
+**Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
+`from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
+as rewards, for no advancement has them as long as there is no data pack but vanilla's.
+
+Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model),
+`scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
+field, `advancement_shown` which are shown with each of the 126 made by itself.
 
 ## The scoreboard: one for the server
 
