@@ -635,7 +635,8 @@ const GoalOps kGoalOpsEndermanLookForPlayer = {Goals::look_for_player_can_use,
                                                Goals::look_for_player_tick,
                                                Goals::kLookForPlayerState,
                                                nullptr};
-const GoalOps kGoalOpsResetUniversalAngerTarget = {Goals::reset_anger_can_use, nullptr, nullptr, nullptr, nullptr, 0, nullptr};
+const GoalOps kGoalOpsResetUniversalAngerTarget = {
+    Goals::reset_anger_can_use, nullptr, Goals::reset_anger_start, nullptr, nullptr, Goals::kResetAngerState, nullptr};
 // (mob_shulker.cpp)
 const GoalOps kGoalOpsShulkerAttack = {
     Goals::shulker_attack_can_use, nullptr, Goals::shulker_attack_start, Goals::shulker_attack_stop, Goals::shulker_attack_tick,

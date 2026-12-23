@@ -180,9 +180,9 @@ bool Goals::open_above(T& t, BlockPos pos) {
 }
 
 // RemoveBlockGoal.canUse: what it finds it is after at once, and looks again ten of its looks after it is done; what it
-// does not find it waits for as MoveToBlockGoal does. (The game rule mob_griefing, which it asks first, is not a rule
-// here and is as it is made: on.)
+// does not find it waits for as MoveToBlockGoal does. Nothing of it without the game rule mob_griefing.
 bool Goals::trample_can_use(T& t, const Row& row, void* state) {
+    if (!t.g.mob_griefing_) return false;
     MoveToBlockState& s = static_cast<RemoveBlockState*>(state)->move;
     if (s.next_start > 0) {
         --s.next_start;

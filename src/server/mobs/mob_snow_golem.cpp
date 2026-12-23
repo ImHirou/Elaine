@@ -7,7 +7,6 @@
 //   SnowGolem.shear                     shears take its pumpkin off, and it drops one carved
 //   SnowGolem.add/readAdditionalSaveData its "Pumpkin"
 // Water and rain hurt it as they hurt an enderman (Game::water_hurts, behind Game::mob_after).
-// What is NOT here: the game rule mob_griefing, which aiStep asks before it leaves snow - as it is made, on.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -78,13 +77,14 @@ bool Game::snow_golem_melts(u32 row) const {
 }
 
 // SnowGolem.aiStep, behind Mob's: where it melts, "hurtServer(level, damageSources().onFire(), 1.0f)"; then, with
-// mob_griefing (here: always), snow in each of the four cells a quarter of a block off its middle at its feet that
+// the rule mob_griefing, snow in each of the four cells a quarter of a block off its middle at its feet that
 // are air and where a layer of snow would stay ("setBlockAndUpdate": all of a change's updates).
 void Game::snow_golem_step(u32 slot, u32 row) {
     if (snow_golem_melts(row)) {
         hurt(row, entity::damage_of(dmg::kOnFire), 1.0f);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
+    if (!mob_griefing_) return;
     const BlockState snow = static_cast<BlockState>(gen::block::kSnow);
     for (i32 i = 0; i < 4; ++i) {
         // "Mth.floor(getX() + (double)((float)((i % 2) * 2 - 1) * 0.25f))"

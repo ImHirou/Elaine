@@ -75,7 +75,7 @@ class Hub {
   private:
     static constexpr u32 kNone = ~0u;
     // The game the console's lines run in, and the one that is there whatever a file or a spawn names.
-    static constexpr u32 kOverworldGame = owner_of(kOverworldDimension);
+    static constexpr u32 kOverworldGame = owner_of_dimension(kOverworldDimension);
     // A game that has not looped for this long stands: the log says so, once.
     static constexpr u64 kStandsNs = 10 * 1'000'000'000ull;
 
