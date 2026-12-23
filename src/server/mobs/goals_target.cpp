@@ -63,7 +63,7 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     if (row.opts & mobs::kOptMustSee) {
         // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
         const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
-                                   row.kind == mobs::kGoalLlamaHurtByTarget
+                                   row.kind == mobs::kGoalLlamaHurtByTarget || row.kind == mobs::kGoalBeeHurtByOther
                                ? 300
                                : 60;
         if (g.sees(t, target))

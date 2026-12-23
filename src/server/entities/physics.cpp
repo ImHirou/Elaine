@@ -100,6 +100,7 @@ phys::World Game::phys_world(u32 mover) {
             if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
+    w.climbs_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->climbable({x, y, z}); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
     if (UNLIKELY(raining()))
         w.rains_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->raining_at({x, y, z}); };
@@ -721,9 +722,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
                  mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         // (What keeps its air - an iron golem - and has all of it loses none: nothing to do.)
-        const bool holds_breath =
-            (mvp->body.hurts & phys::kEyesInWater) &&
-            !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
+        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
+                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kKeepsAir) && !breathes_water(row);
         // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
         const bool gasps = (mvp->body.hurts & phys::kDry) &&
                            (kind.gills == gen::damage::kGillsWater || !(cold && (cold->bits & entity::cold::kNoAi)));

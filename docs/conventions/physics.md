@@ -72,7 +72,8 @@ nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule
   `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`.
 
 `Game::before_flight` tells the body, ahead of every tick, what physics cannot know: whether it holds on to a ladder or a vine
-(`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`), and whether its wings are told of in this tick
+(`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`; the physics asks it again where its move ended -
+`World::climbs_at` -, as vanilla does before it lifts it by 0.2 and before anybody pushes it), and whether its wings are told of in this tick
 (`Body::flap_due`: `isFlapping` by `tickCount`; an allay's is told of whenever it is off the ground).
 
 Held by `tests/unit/fly_test.cpp`. **None of it is recorded**: a class's first walks (`mob-ai.md`, "Tests and probes") are what holds its

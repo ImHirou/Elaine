@@ -32,7 +32,8 @@ constexpr double kMotionTolerance = 1.0E-7;
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven. A camel, whose one LONG takes twelve, has no pose of a stand's.)
 // (...and a player's score; a monster's own four; and what is of gen::shown: nine values at most, a UUID the longest)
-constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11 + 9 * 20;
+// (...and the stings that stick in what lives)
+constexpr usize kDataEntriesMax = 18 * cb::kEntityDataEntryMax + 6 * 14 + 11 + 9 * 20;
 static_assert([] {
     for (const auto& of : proto::gen::shown::kOf)
         if (of.count > 9) return false;
@@ -433,6 +434,7 @@ u32 Tracker::non_default(u32 e) const {
         if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
         if (c->bits & cold::kSleeping) mask |= bit_of(ed::living_entity::kSleepingPos);
         if (c->arrows) mask |= bit_of(ed::living_entity::kArrowCount);
+        if (c->stingers) mask |= bit_of(ed::living_entity::kStingerCount);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (c->score != 0 && e < s_.players()) mask |= bit_of(ed::player::kScore);
         if (s_.type[e] == entity_type::kArmorStand) {
@@ -695,6 +697,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask, bool plain) const {
     }
     if (UNLIKELY(mask & bit_of(ed::living_entity::kArrowCount)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_varint(p, ed::living_entity::kArrowCount, ed::serializer::kInt, c ? c->arrows : 0u);
+    if (UNLIKELY(mask & bit_of(ed::living_entity::kStingerCount)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_varint(p, ed::living_entity::kStingerCount, ed::serializer::kInt, c ? c->stingers : 0u);
     if (UNLIKELY(mask & bit_of(ed::living_entity::kSleepingPos)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_optional_block_pos(p, ed::living_entity::kSleepingPos, s_.sleeping(e),
                                               s_.sleeping(e) ? c->sleeping_pos : 0);

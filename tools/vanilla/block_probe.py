@@ -3477,9 +3477,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
 
     section("hives")
     if console and wanted():
-        # A hive full of honey with a bee in it that stays in (a hundred thousand ticks: vanilla's would leave on its
-        # own, ours only once a bee has a mind). What comes out is compared as it appears - vanilla's flies off
-        # after that, and is put away before the next step.
+        # A hive full of honey with a bee in it that stays in (a hundred thousand ticks). What comes out is compared as it
+        # appears - it flies off after that, and is put away before the next step. (What a bee does: mob_steps/bee.py.)
         at = place(89)
         speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
         speed(0)

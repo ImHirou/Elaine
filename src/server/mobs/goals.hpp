@@ -480,6 +480,8 @@ struct Goals {
     static bool spider_target_can_use(T& t, const Row& row, void* state);
     // ---- goals_attack.cpp: how it fights, and what it keeps away from
     static bool melee_can_use(T& t, const Row& row, void* state);
+    static bool melee_not_used(T& t, void* state);
+    static constexpr u16 kMeleeBytes = 56;  // kMeleeState, to a class of it whose file is a family's (constinit needs the number)
     static bool spider_attack_can_use(T& t, const Row& row, void* state);
     static bool melee_can_continue(T& t, const Row& row, void* state);
     static void melee_start(T& t, const Row& row, void* state);

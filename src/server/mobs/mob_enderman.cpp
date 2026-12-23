@@ -105,8 +105,7 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // ---------------------------------------------------------------------------- NeutralMob
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
-// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp). (The jar's others - Bee, Wolf - are a line each
-// here when they think, and one in forgive_dead_player's list.)
+// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whose class says so by a hook: a bee.
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
@@ -196,8 +195,14 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
 // mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (as it is made): what was
 // angry at that player is angry no more.
 void Game::forgive_dead_player(u32 pi) {
-    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
-                                                  entity_type::kIronGolem};
+    // (Those of Game::neutral_of.)
+    static const std::vector<unsigned short> kNeutral = [] {
+        std::vector<unsigned short> types{entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
+                                          entity_type::kIronGolem};
+        for (u32 type = 0; type < entity_type::kCount; ++type)
+            if (hooks_of(type).neutral) types.push_back(static_cast<unsigned short>(type));
+        return types;
+    }();
     if (LIKELY(count_of_types(kNeutral) == 0)) return;
     const double bx = std::floor(ents_.x[pi]), by = std::floor(ents_.y[pi]), bz = std::floor(ents_.z[pi]);
     const world::Aabb area{{bx - 32.0, by - 10.0, bz - 32.0}, {bx + 1.0 + 32.0, by + 1.0 + 10.0, bz + 1.0 + 32.0}};

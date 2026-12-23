@@ -191,6 +191,12 @@ struct ClassHooks {
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+
+    // ---- what an operator is told of it
+    // registerDebugValues, of the one value its class registers beside Mob's: written into `out` as its codec has it - and which
+    // minecraft:debug_subscription it is of (one of Game::kOwnDebug). It has one always. Asked while somebody has asked for one
+    // of those (Game::tell_minds).
+    u32 (*debug)(const Game& g, u32 row, const ai::Mind& m, base::ByteBuf& out) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

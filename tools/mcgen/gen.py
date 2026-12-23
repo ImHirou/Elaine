@@ -2260,7 +2260,7 @@ namespace proto::gen {
             overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "DecoratedPotBlock")]
             # (BeehiveBlock.getDrops lets the bees out when what blew it up was TNT, a creeper, a wither or its skull, a
             # minecart of TNT - Game::explode - and drops what its table says; its onExplosionHit is Block's, then the
-            # bees about it angered: bees with a mind, of which there are none.)
+            # bees about it are angered - Game::anger_bees_near.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
                                                                                 ("onExplosionHit", "BeehiveBlock"))]
             # (CreakingHeartBlock.onExplosionHit is Block's too, behind its own: the creaking it made is gone, and a player who

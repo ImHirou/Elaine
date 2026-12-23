@@ -1081,7 +1081,8 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
 //
 // ...and Entity.processFlappingMovement of who flaps its wings, in the air: a chicken and a parrot by the way they fly
 // (isFlapping, onFlap), an allay whenever it is off the ground, a bee likewise, but in one tick of so many, a bat - but for one
-// that hangs - a phantom and a vex in one of so many wherever they are.
+// that hangs - and a phantom in one of so many wherever they are. (A vex's isFlapping says so of it too, and nobody is told:
+// Entity.move is over for what goes through everything before it comes to this.)
 NOINLINE void fly(const World& w, const Kind& k, const Motion& m, Body& b, double len2) {
     if (k.flaps == gp::kFlapsByWay) {
         b.fly_dist = b.fly_dist + static_cast<float>(std::sqrt(len2) * 0.6000000238418579);
@@ -1918,6 +1919,14 @@ bool near_berth(const Motion& m, const Body& b) {
     return dx * dx + dy * dy + dz * dz < 20.0 * 20.0;
 }
 
+// LivingEntity.onClimbable, asked again where its move has ended: travelInAir and travelInWater ask it behind their move, and
+// isPushable once the tick is over. (Of what grips alone: a spider's is a flag, and a player's feet are where its client has
+// them.)
+ALWAYS_INLINE void find_hold(const World& w, const Kind& k, const Motion& m, Body& b) {
+    if (LIKELY(!k.grips) || !w.climbs_at) return;
+    b.climbs = !w.open && w.climbs_at(w.level, floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]));
+}
+
 // LivingEntity.travelInFluid: travelInWater - or what its class has in its place - and travelInLava.
 void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     const bool falling = !(m.vel[1] > 0);
@@ -1950,6 +1959,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
         }
         move_relative(m, s, speed, yaw);
         move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+        find_hold(w, k, m, b);
         // "if (horizontalCollision && onClimbable()) movement = new Vec3(movement.x, 0.2, movement.z)"
         if (UNLIKELY(b.climbs) && (k.wall_climber || k.player || k.grips) && b.horizontal_collision) m.vel[1] = 0.2;
         const double slow = static_cast<double>(slow_down);
@@ -1959,6 +1969,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
     } else {
         move_relative(m, s, 0.02f, yaw);  // travelInLava
         move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+        find_hold(w, k, m, b);
         if (b.lava_height <= k.jump_threshold) {  // isInShallowFluid(FluidTags.LAVA)
             const double y = m.vel[1] * 0.800000011920929;
             m.vel[0] = m.vel[0] * 0.5, m.vel[2] = m.vel[2] * 0.5;
@@ -2035,6 +2046,7 @@ void travel_flying(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, 
                                                              : k.air_speed;
     move_relative(m, s, speed, yaw);
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    find_hold(w, k, m, b);
     const double left = water ? 0.800000011920929 : liquid ? 0.5 : 0.9100000262260437;
     m.vel[0] = m.vel[0] * left, m.vel[1] = m.vel[1] * left, m.vel[2] = m.vel[2] * left;
 }
@@ -2078,8 +2090,8 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     // handleOnClimbable, of what climbs (a spider at what it ran into, a player and what flies in what it can climb:
     // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of any other mob): its fall is none, it moves
     // no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in scaffolding.
-    const bool climbs = UNLIKELY(b.climbs) && (k.wall_climber || k.player || k.grips);
-    if (climbs) {
+    const bool climber = k.wall_climber || k.player || k.grips;
+    if (UNLIKELY(b.climbs) && climber) {
         b.fall_distance = 0;
         m.vel[0] = std::clamp(m.vel[0], -0.15000000596046448, 0.15000000596046448);
         m.vel[2] = std::clamp(m.vel[2], -0.15000000596046448, 0.15000000596046448);
@@ -2089,6 +2101,8 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
             m.vel[1] = 0.0;
     }
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    find_hold(w, k, m, b);
+    const bool climbs = UNLIKELY(b.climbs) && climber;
     // "if ((horizontalCollision || jumping) && (onClimbable() || wasInPowderSnow &&
     // PowderSnowBlock.canEntityWalkOnPowderSnow(this))) movement = new Vec3(movement.x, 0.2, movement.z)".
     if (UNLIKELY(climbs || b.was_in_powder_snow) && (b.horizontal_collision || jumping) &&

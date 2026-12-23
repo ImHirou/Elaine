@@ -108,6 +108,7 @@ void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) 
 }  // namespace
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
+static_assert(sizeof(MeleeState) == Goals::kMeleeBytes);
 const u16 Goals::kSwellState = sizeof(SwellState);
 const u16 Goals::kAvoidState = sizeof(AvoidState);
 const u16 Goals::kLeapState = sizeof(LeapState);
@@ -142,17 +143,22 @@ bool Goals::melee_can_continue(T& t, const Row& row, void*) {
     return t.self.within_home({floor_int(t.g.ents_.x[target]), floor_int(t.g.ents_.y[target]), floor_int(t.g.ents_.z[target])});
 }
 
-// Spider.SpiderAttackGoal.canUse: "super.canUse() && !mob.isVehicle()": one that carries somebody - whoever that is - goes
-// for nobody by itself. (super's looked for a way all the same, twenty ticks from the last time: which is nobody's now.)
-bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
-    if (!melee_can_use(t, row, state)) return false;
-    if (LIKELY(!t.g.is_vehicle(t.row))) return true;
+// Of a class whose canUse is "super.canUse() && ..." and that says no behind super's yes: super's looked for a way all the same,
+// twenty ticks from the last time, which is nobody's now. False: what canUse answers.
+bool Goals::melee_not_used(T& t, void* state) {
     MeleeState& s = *static_cast<MeleeState*>(state);
     ai::Nav& nav = t.way().nav;
     ai::nav_take(nav);
     if (s.path != nav.path) t.env.pool.drop(s.path);
     s.path = nullptr;
     return false;
+}
+
+// Spider.SpiderAttackGoal.canUse: "super.canUse() && !mob.isVehicle()": one that carries somebody - whoever that is - goes
+// for nobody by itself.
+bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
+    if (!melee_can_use(t, row, state)) return false;
+    return LIKELY(!t.g.is_vehicle(t.row)) || melee_not_used(t, state);
 }
 
 // Spider.SpiderAttackGoal.canContinueToUse: in the light, one time in a hundred it is asked, the target is let be.

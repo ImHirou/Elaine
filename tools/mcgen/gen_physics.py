@@ -57,7 +57,7 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "FrogspawnBlock"): None,          # a falling block breaks it: not done (a falling block is told of no block)
     ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
     ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
-    ("entityInside", "EyeblossomBlock"): None,         # a bee is poisoned in it - and no bee flies here: not done
+    ("entityInside", "EyeblossomBlock"): "kInsideTold",    # a bee is poisoned in one that is open (Game::entity_inside)
     ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
     ("entityInside", "LilyPadBlock"): "kInsideTold",   # a boat breaks it (Game::entity_inside)
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
@@ -341,7 +341,8 @@ FLIES = {
                "all_ways": True, "flaps": "by_way", "pushes": "no_player"},
     "Phantom": {"methods": {"travel": "92a980b80cec", "onClimbable": "6be2e46a3d07", "isFlapping": "ede9fe5f1d33", "getUniqueFlapTickOffset": "be5c56721bed"},
                 "travel": "flies", "speed": 0.2, "grips": False, "flaps": "by_time", "every": 25, "ahead": 3},
-    # (The first lines of its tick and the two behind super's: what follows them - its life runs out - is its mind's.)
+    # (Of its tick the first line, "noPhysics = true", and of the two behind super's "noPhysics = false" alone: the other,
+    # "setNoGravity(true)", is its mind's - docs/conventions/physics.md, "What flies" -, as what follows them is: its life runs out.)
     "Vex": {"methods": {"isFlapping": "728a7d3ba5a2", "isAffectedByBlocks": "51e057d39ba2", "tick": "c8645b7a1c42"},
             "flaps": "by_time", "every": 4, "passes_walls": True, "pushes": "nothing"},
     # (Who ports its mind: it answers a portal itself too - gen.CAN_USE_PORTAL.)

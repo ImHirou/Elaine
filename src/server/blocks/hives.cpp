@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The bee nest and the beehive: the honey they fill with, what shears and a bottle take of it, the bees in them and
-// how those come out.
+// The bee nest and the beehive: the honey they fill with, what shears and a bottle take of it, the bees in them, how those go in
+// and how they come out.
 //
 // Vanilla's (26.3), read in the jar:
-//   BeehiveBlock (useItemOn, releaseBeesAndResetHoneyLevel, resetHoneyLevel, playerWillDestroy, playerDestroy,
-//   getDrops, onExplosionHit, updateShape, getAnalogOutputSignal, getCloneItemStack, getStateForPlacement,
-//   dropHoneycomb), BeehiveBlockEntity (serverTick, tickOccupants, releaseOccupant, releaseAllOccupants,
+//   BeehiveBlock (useItemOn, releaseBeesAndResetHoneyLevel, resetHoneyLevel, angerNearbyBees, playerWillDestroy,
+//   playerDestroy, getDrops, onExplosionHit, updateShape, getAnalogOutputSignal, getCloneItemStack, getStateForPlacement,
+//   dropHoneycomb), BeehiveBlockEntity (serverTick, tickOccupants, addOccupant, releaseOccupant, releaseAllOccupants,
 //   emptyAllLivingFromHive, isFireNearby, setChanged, loadAdditional, saveAdditional, the implicit BEES component,
-//   IGNORED_BEE_TAGS), its Occupant (createEntity, setBeeReleaseData) and BeeData (tick), CampfireBlock.isSmokeyPos.
+//   IGNORED_BEE_TAGS), its Occupant (of, createEntity, setBeeReleaseData) and BeeData (tick), CampfireBlock.isSmokeyPos.
+// What a bee makes of its hive is server/mobs/mob_bee.cpp.
 //
 // A bee in a hive is the tag it was saved as: what the BEES component holds, kept as that component's value is on
 // the wire (Hive::Bee) and written as vanilla's codec writes it. A hive counts the ticks each of its bees has been
-// in, and one whose time is up leaves - as vanilla's would, unless it is night or rain (BEES_STAY_IN_HIVE) or its
-// front is blocked - only once its type has a mind (mobs::kMobOf): a bee without one cannot come back, and stays in
-// as at night (the user's call, 2026-12-13). What makes them leave at once - the hive broken, fire beside it, honey
-// taken without smoke under it, an explosion of TNT, a creeper or a wither - lets them out all the same, as bees that
-// hover where they came out (NoGravity, as vanilla makes them) and wait for the mob: none is lost.
+// in, and one whose time is up leaves - unless it is night or rain (BEES_STAY_IN_HIVE) or the hive's front is blocked. What
+// makes them leave at once - the hive broken, fire beside it, honey taken without smoke under it, an explosion of TNT, a
+// creeper or a wither - asks neither.
 //
-// Not here: bees that are angered (a bee with a mind has a target), a bee's own keys (hive_pos, HasNectar,
-// flower_pos... - kept in the hive, not on the entity until the bee mob is there), BEES_STAY_IN_HIVE,
-// statistics, the advancement, the honey that drips (the client's).
+// Not here: statistics, the advancements, the honey that drips (the client's), what an operator is told of a hive
+// (registerDebugValues: DebugSubscriptions.BEE_HIVES - a value of a block, and this server tells none of any).
 #include <algorithm>
 #include <bitset>
 #include <string>
@@ -31,6 +29,7 @@
 #include "nbt/nbt.hpp"
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
+#include "server/mobs/goals.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -46,18 +45,24 @@ using world::BlockInfo;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
 namespace comp = item::component;
+namespace ed = proto::gen::entity_data;
 namespace fire = proto::gen::props::campfire;
 
 namespace {
 
 constexpr u32 kFacingStride = 6;  // the state: facing (north, south, west, east), then honey_level 0..5
 constexpr i32 kMaxHoney = 5;      // BeehiveBlock.MAX_HONEY_LEVELS
+constexpr usize kMostBees = 3;    // BeehiveBlockEntity.MAX_OCCUPANTS
+// How long a bee is in a hive at the least: MIN_OCCUPATION_TICKS_NECTAR, MIN_OCCUPATION_TICKS_NECTARLESS - and how long one that
+// smoke has calmed stays out of any: MIN_TICKS_BEFORE_REENTERING_HIVE.
+constexpr i32 kInWithNectar = 2400, kInWithout = 600, kStayOut = 400;
 
 i32 honey_of(BlockState s) { return static_cast<i32>((s - world::block_info_of(s).first_state) % kFacingStride); }
 u32 facing_of(BlockState s) { return world::kNorth + (s - world::block_info_of(s).first_state) / kFacingStride; }
 BlockState with_honey(BlockState s, i32 honey) { return static_cast<BlockState>(s - honey_of(s) + honey); }
 
-// BeehiveBlockEntity.IGNORED_BEE_TAGS: what a bee that leaves does not take out of its tag.
+// BeehiveBlockEntity.IGNORED_BEE_TAGS: what of a bee is not kept in a hive, and what one that leaves does not take out of its
+// tag.
 constexpr std::string_view kIgnored[] = {"Air",
                                          "drop_chances",
                                          "equipment",
@@ -252,125 +257,212 @@ void Game::hive_from_stack(BlockPos pos, const ItemStack& stack) {
     hive_fire_near(pos);
 }
 
-namespace {
+// ---------------------------------------------------------------------------- a bee that goes in
 
-// A bee leaves by itself only if it could come back: its type has a mind (the user's call - see release_bee).
-bool comes_back(u32 type) { return type < entity_type::kCount && gen::mobs::kMobOf[type] != gen::mobs::kNoMob; }
+// EnvironmentAttributes.BEES_STAY_IN_HIVE, of any place of this dimension: while it rains at all (WeatherAttributes: "or true"
+// from the first of its rain level on), and by the day's timeline at night, where there is a day (gen::mobs::bee).
+bool Game::bees_stay_in() const {
+    if (rain_level_ > 0.0f) return true;
+    if (!type_of(kDimensions[dimension_]).has_day) return false;
+    const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
+    return day >= mobs::bee::kStayFrom && day < mobs::bee::kStayUntil;
+}
 
-}  // namespace
+Hive* Game::hive_at(BlockPos pos) {
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind != block_kind::kBeehive) return nullptr;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    return ref && !(ref->data & kOpaqueBlockEntity) ? hive_of(ref->data) : nullptr;
+}
+
+// BeehiveBlockEntity.addOccupant(bee): one that is full takes none. It gets off, whoever sits on it does, its lead drops; what it
+// is saved as is the hive's, with the flower it knows - where the hive knows another, one time in two -, and it is heard to go
+// in, at the corner of the block. (It is "discarded" then, in the middle of its own thought: it goes behind it,
+// ClassCode<Bee>::after.)
+void Game::enter_hive(u32 slot, BlockPos pos) {
+    if (const Hive* h = hive_at(pos); !h || h->bees.size() >= kMostBees) return;
+    stop_riding(ents_.by_slot(slot));
+    eject_passengers(ents_.by_slot(slot));
+    let_go(slot, true);
+    const u32 row = ents_.by_slot(slot);
+    ai::Mind* const m = row != kNone ? mind_of(slot) : nullptr;
+    Hive* const h = hive_at(pos);
+    if (!m || !h) return;
+    // Occupant.of: "entity.save(output)" without IGNORED_BEE_TAGS
+    base::ByteBuf saved, kept;
+    save_entity(row, saved);
+    nbt::Doc doc;
+    if (doc.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    nbt::Writer w(kept);
+    w.root(nbt::kCompound);
+    for (const nbt::Tag e : doc.root().entries())
+        if (const std::string name = nbt::to_utf8(e.name()); !ignored(name) && name != "id") w.put_raw(name, e.type, e.bytes());
+    w.end_compound();
+    BeeOwn& bee = own<BeeOwn>(*m, mobs::kClassBee);
+    const bool nectar = ents_.shown_flag(row, ed::bee::kFlags, kBeeHasNectar);
+    h->bees.push_back({ents_.type[row], {kept.data, kept.data + kept.len}, 0, nectar ? kInWithNectar : kInWithout});
+    if (bee.has_flower && (!h->has_flower || random_int(2) != 0)) {  // "level.getRandom().nextBoolean()"
+        h->has_flower = true;
+        h->flower[0] = bee.flower.x, h->flower[1] = bee.flower.y, h->flower[2] = bee.flower.z;
+    }
+    play_sound(gen::sound::kBlockBeehiveEnter, cb::Sound::kSourceBlocks, pos.x, pos.y, pos.z, 1.0f, 1.0f);
+    game_event(events::kBlockChange, pos, row, world_.block(pos.x, pos.y, pos.z));
+    bee.in_hive = true;
+    world_.mark_dirty(pos.x, pos.z);
+}
 
 // ---------------------------------------------------------------------------- bees that leave
 
-// BeehiveBlockEntity.releaseOccupant: one bee out of the hive - or not, and it stays in.
-bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeRelease why, const Hive& hive) {
-    (void)hive;  // (the flower it knows goes to a bee that knows none: a bee with a mind)
-    if (why != BeeRelease::kEmergency) {
-        // "environmentAttributes BEES_STAY_IN_HIVE" (night, rain): not here - and a bee whose type has no mind stays in
-        // too, for it could not come back (the user's call).
-        if (!comes_back(bee.type)) return false;
-    }
+// "level.getBlockState(facingPos).getCollisionShape(level, facingPos).isEmpty()", the other way round.
+bool Game::hive_blocked(BlockPos pos, BlockState state) const {
     const u32 facing = facing_of(state);
-    const BlockPos front{pos.x + world::kStepX[facing], pos.y, pos.z + world::kStepZ[facing]};
     bool dynamic = false;
-    const bool blocked = !world::collision_boxes(world_.block(front.x, front.y, front.z), dynamic).empty();
-    if (blocked && why != BeeRelease::kEmergency) return false;
+    return !world::collision_boxes(world_.block(pos.x + world::kStepX[facing], pos.y, pos.z + world::kStepZ[facing]), dynamic)
+                .empty();
+}
+
+// BeehiveBlockEntity.releaseOccupant: one bee out of the hive - its slot - or not, and it stays in (kNone). `hive`: what knows of
+// a flower, which goes to a bee that knows none, nine times in ten.
+u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeRelease why, const Hive& hive) {
+    if (why != BeeRelease::kEmergency && bees_stay_in()) return kNone;
+    const u32 facing = facing_of(state);
+    const bool blocked = hive_blocked(pos, state);
+    if (blocked && why != BeeRelease::kEmergency) return kNone;
+    const bool knows = hive.has_flower;
+    const BlockPos flower{hive.flower[0], hive.flower[1], hive.flower[2]};
     // Occupant.createEntity: the tag without the keys a bee leaves behind - "loadEntityRecursive(..., LOAD)" - of what
     // inhabits a hive alone; then setNoGravity(true), and a bee's age and love go on by the ticks it was in.
     nbt::Doc doc;
     const nbt::Tag tag = bee_tag(bee, doc);
-    if (tag.type != nbt::kCompound || !inhabits(bee.type) || UNLIKELY(ents_.full())) return false;
+    if (tag.type != nbt::kCompound || !inhabits(bee.type) || UNLIKELY(ents_.full())) return kNone;
     const bool is_bee = bee.type == entity_type::kBee;
-    const bool locked = bool_or(tag, "AgeLocked", false);
     i32 age = int_or(tag, "Age", 0);
     const i32 love = int_or(tag, "InLove", 0);
     // (Java's ints wrap, and a tag may hold any: java_add, java_sub.)
-    if (is_bee && !locked)
+    if (is_bee && !bool_or(tag, "AgeLocked", false))
         age = age < 0 ? std::min(0, java_add(age, bee.ticks)) : age > 0 ? std::max(0, java_sub(age, bee.ticks)) : 0;
-    const auto built = [&](bool as_grown) {
-        base::ByteBuf out;
-        nbt::Writer w(out);
-        w.root(nbt::kCompound);
-        for (const nbt::Tag e : tag.entries()) {
-            const std::string name = nbt::to_utf8(e.name());
-            if (ignored(name) || (is_bee && (name == "Age" || name == "InLove")) || name == "id") continue;
-            w.put_raw(name, e.type, e.bytes());
-        }
-        if (is_bee) {
-            w.put_int("Age", as_grown ? std::max(age, 0) : age);
-            w.put_int("InLove", std::max(0, java_sub(love, bee.ticks)));
-        }
-        w.put_byte("NoGravity", 1);
-        w.end_compound();
-        return out;
-    };
-    // HONEY_DELIVERED: "bee.dropOffNectar()", and a hive's honey one more - two, one time in a hundred.
-    if (why == BeeRelease::kHoneyDelivered && world::block_info_of(state).kind == block_kind::kBeehive) {
-        const i32 honey = honey_of(state);
-        if (honey < kMaxHoney) {
-            i32 more = random_int(100) == 0 ? 2 : 1;
-            if (honey + more > kMaxHoney) --more;
-            set_block(pos, with_honey(state, honey + more));
+    base::ByteBuf out;
+    nbt::Writer w(out);
+    w.root(nbt::kCompound);
+    for (const nbt::Tag e : tag.entries()) {
+        const std::string name = nbt::to_utf8(e.name());
+        if (ignored(name) || (is_bee && (name == "Age" || name == "InLove")) || name == "id") continue;
+        w.put_raw(name, e.type, e.bytes());
+    }
+    if (is_bee) {
+        w.put_int("Age", age);
+        w.put_int("InLove", std::max(0, java_sub(love, bee.ticks)));
+    }
+    w.put_byte("NoGravity", 1);
+    w.end_compound();
+    nbt::Doc made;
+    if (made.parse({out.data, out.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return kNone;
+    // (Made in the middle of the hive: where it comes out goes by how large it is, which is known once it is there.)
+    const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
+    std::string refused;
+    // (LivingEntity's constructor turns it at random - by a number of degrees that is no more than 2π.)
+    const u32 slot = summon(bee.type, x, y, z, made.root(), refused, random_float() * 6.2831855f);
+    if (slot == kNone) {
+        LOG_DEBUG("a bee did not leave its hive at %d, %d, %d: %s", pos.x, pos.y, pos.z, refused.c_str());
+        return kNone;
+    }
+    if (ai::Mind* const m = is_bee ? mind_of(slot) : nullptr) {
+        BeeOwn& its = own<BeeOwn>(*m, mobs::kClassBee);
+        its.has_hive = true, its.hive = pos;
+        if (knows && !its.has_flower && random_float() < 0.9f) its.has_flower = true, its.flower = flower;
+        // HONEY_DELIVERED: "bee.dropOffNectar()", and a hive's honey one more - two, one time in a hundred.
+        if (why == BeeRelease::kHoneyDelivered) {
+            ents_.set_shown_flag(ents_.by_slot(slot), ed::bee::kFlags, kBeeHasNectar, false);
+            its.crops_grown = 0;
+            const i32 honey = world::block_info_of(state).kind == block_kind::kBeehive ? honey_of(state) : kMaxHoney;
+            if (honey < kMaxHoney) {
+                i32 more = random_int(100) == 0 ? 2 : 1;
+                if (honey + more > kMaxHoney) --more;
+                set_block(pos, with_honey(state, honey + more));
+            }
         }
     }
     // Where it comes out: before the front, half a block and half its width out - or in the middle of a hive whose
     // front is blocked - its middle at the hive's.
-    const entity_type::Info& dims = entity_type::kInfo[bee.type];
-    const double delta = blocked ? 0.0 : 0.55 + static_cast<double>(dims.width / 2.0f);
-    const double x = pos.x + 0.5 + delta * world::kStepX[facing];
-    const double y = pos.y + 0.5 - static_cast<double>(dims.height / 2.0f);
-    const double z = pos.z + 0.5 + delta * world::kStepZ[facing];
-    play_sound(gen::sound::kBlockBeehiveExit, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
-    // (A young bee is no body this server knows: it comes out grown, rather than not at all.)
-    std::string refused;
-    for (const bool as_grown : {false, true}) {
-        const base::ByteBuf bytes = built(as_grown);
-        nbt::Doc made;
-        if (made.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
-        refused.clear();
-        // (LivingEntity's constructor turns it at random - by a number of degrees that is no more than 2π.)
-        if (const u32 out = summon(bee.type, x, y, z, made.root(), refused, random_float() * 6.2831855f); out != kNone) {
-            game_event(events::kBlockChange, pos, ents_.by_slot(out), world_.block(pos.x, pos.y, pos.z));
-            return true;
-        }
-        if (!is_bee || age >= 0) break;
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return kNone;
+    const PoseSize size = size_of(row);
+    const double delta = blocked ? 0.0 : 0.55 + static_cast<double>(size.width / 2.0f);
+    snap_mob(row, x + delta * world::kStepX[facing], y - static_cast<double>(size.height / 2.0f),
+             z + delta * world::kStepZ[facing]);
+    play_sound(gen::sound::kBlockBeehiveExit, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
+    game_event(events::kBlockChange, pos, row, world_.block(pos.x, pos.y, pos.z));
+    return slot;
+}
+
+// BeehiveBlockEntity.emptyAllLivingFromHive(player, state, why): each that leaves is out of the list; the hive is saved again if
+// any did. A bee that comes out within four blocks of the player who let it out is after that one - or, where smoke has calmed
+// the hive, stays out of hives for twenty seconds.
+u32 Game::release_bees(BlockPos pos, BlockState state, Hive& hive, BeeRelease why, u32 pi) {
+    const u32 gadget = hive.gadget;
+    Hive was = std::move(hive);  // (the entry may move: a summon is no hive, but a block that is set may be)
+    hive = {};
+    hive.gadget = gadget, hive.has_flower = was.has_flower;
+    std::copy_n(was.flower, 3, hive.flower);
+    std::vector<Hive::Bee> stay;
+    std::vector<u32> out;
+    for (Hive::Bee& bee : was.bees) {
+        if (const u32 slot = release_bee(pos, state, bee, why, was); slot != kNone)
+            out.push_back(slot);
+        else
+            stay.push_back(std::move(bee));
     }
-    LOG_DEBUG("a bee did not leave its hive at %d, %d, %d: %s", pos.x, pos.y, pos.z, refused.c_str());
+    if (Hive* h = gadget != kNone ? hive_of(gadget) : nullptr) h->bees = std::move(stay);
+    if (!out.empty()) world_.mark_dirty(pos.x, pos.z);
+    if (pi == kNone || out.empty()) return static_cast<u32>(out.size());
+    const bool sedated = smoky(pos);
+    for (const u32 slot : out) {
+        const u32 row = ents_.by_slot(slot);
+        ai::Mind* const m = row != kNone && ents_.type[row] == entity_type::kBee ? mind_of(slot) : nullptr;
+        if (!m) continue;
+        const double dx = ents_.x[pi] - ents_.x[row], dy = ents_.y[pi] - ents_.y[row], dz = ents_.z[pi] - ents_.z[row];
+        if (dx * dx + dy * dy + dz * dz > 16.0) continue;
+        if (sedated)
+            own<BeeOwn>(*m, mobs::kClassBee).stay_out = kStayOut;
+        else
+            set_target(row, *m, pi);
+    }
+    return static_cast<u32>(out.size());
+}
+
+// BeehiveBlock.angerNearbyBees: whatever bee is within eight blocks of the hive - six up and down - and is after nobody is after
+// one of the players there, each after one that is drawn.
+void Game::anger_bees_near(BlockPos pos) {
+    static constexpr unsigned short kBees[] = {entity_type::kBee};
+    if (LIKELY(count_of_types(kBees) == 0)) return;
+    const double x = pos.x, y = pos.y, z = pos.z;
+    const world::Aabb area{{x - 8.0, y - 6.0, z - 8.0}, {x + 1.0 + 8.0, y + 1.0 + 6.0, z + 1.0 + 8.0}};
+    std::vector<u32> rows, players;
+    entities_in(area, rows);
+    std::erase_if(rows, [&](u32 row) {
+        if (row < players_.size() && in_level(row) != kNone) players.push_back(row);
+        return ents_.type[row] != entity_type::kBee;
+    });
+    if (players.empty()) return;
+    for (const u32 row : rows) {
+        ai::Mind* const m = mind_of(ents_.slot[row]);
+        if (m && target_of(row, *m) == kNone) set_target(row, *m, players[random_int(static_cast<u32>(players.size()))]);
+    }
+}
+
+// BeehiveBlockEntity.isFireNearby: fire in the 3 x 3 x 3 about it. ("instanceof FireBlock": SoulFireBlock is a BaseFireBlock and
+// no FireBlock - soul fire lets no bee out, here or in updateShape.)
+bool Game::hive_near_fire(BlockPos pos) const {
+    for (i32 dy = -1; dy <= 1; ++dy)
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if (world::block_info_of(world_.block(pos.x + dx, pos.y + dy, pos.z + dz)).kind == block_kind::kFire) return true;
     return false;
 }
 
-// releaseAllOccupants, of emptyAllLivingFromHive: each that leaves is out of the list; the hive is saved again if any
-// did. (What a player who let them out is to them - a target, or a time to stay out - is a mind's.)
-u32 Game::release_bees(BlockPos pos, BlockState state, Hive& hive, BeeRelease why) {
-    const u32 gadget = hive.gadget;
-    std::vector<Hive::Bee> bees = std::move(hive.bees);
-    std::vector<Hive::Bee> stay;
-    u32 left = 0;
-    for (const Hive::Bee& bee : bees) {
-        if (release_bee(pos, state, bee, why, hive))
-            ++left;
-        else
-            stay.push_back(bee);
-    }
-    if (Hive* h = hive_of(gadget)) h->bees = std::move(stay);  // (the entry may have moved: a summon is no hive)
-    if (left) world_.mark_dirty(pos.x, pos.z);
-    return left;
-}
-
-// BeehiveBlockEntity.setChanged: "if (isFireNearby()) emptyAllLivingFromHive(null, state, EMERGENCY)" - fire in the
-// 3 x 3 x 3 about it. ("instanceof FireBlock": SoulFireBlock is a BaseFireBlock and no FireBlock - soul fire lets
-// no bee out, here or in updateShape.)
+// BeehiveBlockEntity.setChanged: "if (isFireNearby()) emptyAllLivingFromHive(null, state, EMERGENCY)".
 void Game::hive_fire_near(BlockPos pos) {
-    bool fire_near = false;
-    for (i32 dy = -1; dy <= 1 && !fire_near; ++dy)
-        for (i32 dz = -1; dz <= 1 && !fire_near; ++dz)
-            for (i32 dx = -1; dx <= 1 && !fire_near; ++dx) {
-                const u32 kind = world::block_info_of(world_.block(pos.x + dx, pos.y + dy, pos.z + dz)).kind;
-                fire_near = kind == block_kind::kFire;
-            }
-    if (!fire_near) return;
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
-    if (Hive* h = hive_of(ref->data)) release_bees(pos, world_.block(pos.x, pos.y, pos.z), *h, BeeRelease::kEmergency);
+    if (!hive_near_fire(pos)) return;
+    if (Hive* h = hive_at(pos)) release_bees(pos, world_.block(pos.x, pos.y, pos.z), *h, BeeRelease::kEmergency);
 }
 
 // BeehiveBlock.updateShape: a fire beside it lets the bees out.
@@ -396,23 +488,28 @@ void Game::tick_hives() {
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;  // Level.shouldTickBlocksAt
         if (hives_[i].bees.empty()) continue;               // (an empty hive draws nothing: "if (!stored.isEmpty() && ...)")
         bool changed = false;
+        // (What the block was as the tick began: of two bees that bring their nectar in one tick the second sets what the first
+        // did. And whether it lets anybody out, asked once, and only when the time of one is up.)
+        const BlockState state = world_.block(pos.x, pos.y, pos.z);
+        i32 lets_out = -1;
         for (usize k = 0; k < hives_[i].bees.size();) {
             Hive::Bee& bee = hives_[i].bees[k];
             const i32 been = bee.ticks;  // BeeData.tick: "return ticksInHive++ > occupant.minTicksInHive"
             bee.ticks = java_add(bee.ticks, 1);
             // (One that would not leave is not read: its time stays up for as long as it is in, and reading its tag
-            // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded.)
-            if (been > bee.least && comes_back(bee.type)) {
-                nbt::Doc doc;
-                const nbt::Tag tag = bee_tag(bee, doc);
-                const bool nectar = bool_or(tag, "HasNectar", false);
-                const Hive::Bee leaving = bee;
-                const BlockState state = world_.block(pos.x, pos.y, pos.z);
-                if (release_bee(pos, state, leaving, nectar ? BeeRelease::kHoneyDelivered : BeeRelease::kBeeReleased,
-                                hives_[i])) {
-                    hives_[i].bees.erase(hives_[i].bees.begin() + static_cast<std::ptrdiff_t>(k));
-                    changed = true;
-                    continue;
+            // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded, all night.)
+            if (been > bee.least && inhabits(bee.type)) {
+                if (lets_out < 0) lets_out = !bees_stay_in() && !hive_blocked(pos, state);
+                if (lets_out != 0) {
+                    nbt::Doc doc;
+                    const Hive::Bee leaving = bee;
+                    const bool nectar = bool_or(bee_tag(leaving, doc), "HasNectar", false);
+                    if (release_bee(pos, state, leaving, nectar ? BeeRelease::kHoneyDelivered : BeeRelease::kBeeReleased,
+                                    hives_[i]) != kNone) {
+                        hives_[i].bees.erase(hives_[i].bees.begin() + static_cast<std::ptrdiff_t>(k));
+                        changed = true;
+                        continue;
+                    }
                 }
             }
             ++k;
@@ -447,9 +544,7 @@ bool Game::hive_gives_honey(BlockPos pos) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::block_info_of(state).kind != block_kind::kBeehive || honey_of(state) < kMaxHoney) return false;
     set_block(pos, with_honey(state, 0));
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-    if (ref && !(ref->data & kOpaqueBlockEntity))
-        if (Hive* h = hive_of(ref->data)) release_bees(pos, state, *h, BeeRelease::kBeeReleased);
+    if (Hive* h = hive_at(pos)) release_bees(pos, state, *h, BeeRelease::kBeeReleased);
     return true;
 }
 
@@ -497,13 +592,12 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
     } else {
         return Used::kPass;
     }
-    // resetHoneyLevel, then - without smoke - emptyAllLivingFromHive (EMERGENCY) of the state it had.
+    // Without smoke: "if (hiveContainsBees(level, pos)) angerNearbyBees(level, pos)", then resetHoneyLevel and
+    // emptyAllLivingFromHive (EMERGENCY) of the state it had; with it the honey is gone, and that is all.
+    const bool calm = smoky(pos);
+    if (const Hive* h = calm ? nullptr : hive_at(pos); h && !h->bees.empty()) anger_bees_near(pos);
     set_block(pos, with_honey(state, 0));
-    if (!smoky(pos)) {
-        const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-        if (ref && !(ref->data & kOpaqueBlockEntity))
-            if (Hive* h = hive_of(ref->data)) release_bees(pos, state, *h, BeeRelease::kEmergency);
-    }
+    if (Hive* h = calm ? nullptr : hive_at(pos)) release_bees(pos, state, *h, BeeRelease::kEmergency, pi);
     return Used::kSuccess;
 }
 
@@ -530,17 +624,15 @@ void Game::hive_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
 }
 
 // BeehiveBlock.playerDestroy, behind Block's: the bees that were in it out - unless the tool keeps them in, and its
-// drop carries them - and its comparators told (Containers.updateNeighboursAfterDestroy).
+// drop carries them -, its comparators told (Containers.updateNeighboursAfterDestroy), and the bees about it angered.
 void Game::hive_destroyed(u32 pi, BlockPos pos, BlockState state, const ItemStack& tool) {
-    (void)pi;
-    std::vector<Hive::Bee> leaving = std::move(hive_leaving_);
-    hive_leaving_.clear();
+    Hive gone = std::move(hive_leaving_);  // (no entry of hives_ any more: whoever stays in is gone with it)
+    hive_leaving_ = {};
     if (item::prevents_bee_spawns(tool)) return;
-    hive_scratch_ = {};
-    hive_scratch_.bees = std::move(leaving);
-    for (const Hive::Bee& bee : hive_scratch_.bees) release_bee(pos, state, bee, BeeRelease::kEmergency, hive_scratch_);
-    hive_scratch_ = {};
+    gone.gadget = kNone;
+    release_bees(pos, state, gone, BeeRelease::kEmergency, pi);
     update_neighbour_for_output_signal(pos, world::block_of(state));
+    anger_bees_near(pos);
 }
 
 // BeehiveBlock.getDrops of an explosion: what TNT, a creeper, a wither or its skull or a minecart of TNT blew up lets

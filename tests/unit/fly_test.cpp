@@ -253,6 +253,27 @@ TEST(Fly, ANavigationThatFlies) {
     EXPECT_EQ(mind.nav.max_visited, 1024);
 }
 
+// Bee$1.tick: "if (!beePollinateGoal.isPollinating()) super.tick()" - the path it has is kept, and nobody is told of it.
+TEST(Fly, ANavigationThatIsHeld) {
+    Sky sky;
+    ai::NavEnv env{sky.dim, sky.scratch, sky.pool, 100};
+    const ai::Self self = parrot_at(0.5, kHigh, 0.5);
+    ai::Mind mind;
+    ai::nav_init(mind.nav, 16.0);
+    mind.nav.kind = mobs::kNavBee;
+    ASSERT_TRUE(ai::nav_move_to_entity(mind, self, env, {4, kHigh, 0}, 0, 1.0));
+    ai::set_wanted_position(mind, 7.0, 8.0, 9.0, 0.35);  // where its goal has it hover
+    mind.nav.held = true;
+    ai::nav_tick(mind, self, env);
+    EXPECT_EQ(mind.nav.path->next, 0u);
+    EXPECT_EQ(mind.wanted[0], 7.0);
+    mind.nav.held = false;
+    ai::nav_tick(mind, self, env);
+    EXPECT_EQ(mind.nav.path->next, 1u);
+    EXPECT_EQ(mind.wanted[0], 1.5);
+    ai::nav_stop(mind.nav, sky.pool);
+}
+
 // isStableDestination: the block itself has a whole top; a bee's: whatever is no air is under it.
 TEST(Fly, WhereItMayStop) {
     Sky sky;
@@ -445,6 +466,41 @@ TEST(Fly, WhoHoldsOnToALadder) {
     b.climbs = true;
     tick(sky, bee, m, b);
     EXPECT_DOUBLE_EQ(m.pos[1], kHigh - 0.15000000596046448);
+}
+
+// ...and asked again where the move has ended: "if ((horizontalCollision || jumping) && (onClimbable() || ...)) movement = new
+// Vec3(movement.x, 0.2, movement.z)". Against a wall a bee goes up as long as it ends beside a vine; one that has come out of the
+// topmost cell of it keeps what the move left it, and one that has come into the lowest is lifted at once.
+TEST(Fly, AHoldIsLookedForWhereAMoveEnds) {
+    Sky sky;
+    for (i32 y = kHigh - 2; y <= kHigh + 4; ++y) sky.put(1, y, 0, "minecraft:stone");
+    static constexpr i32 kTop = kHigh + 1;  // (the vine is in two cells)
+    const phys::Kind bee = phys::living_kind(entity_type::kBee);
+    struct Went {
+        double up;
+        bool holds;
+    };
+    const auto goes_up = [&](double y, bool held) {
+        phys::Motion m{{1.0 - static_cast<double>(bee.width) / 2 - 0.01, y, 0.5}, {0.1, 0.1, 0}};
+        phys::Body b;
+        b.climbs = held, b.no_gravity = true;
+        phys::World w{sky.dim, sky.bodies};
+        w.climbs_at = [](void*, i32, i32 at, i32) { return at >= kHigh && at <= kTop; };
+        phys::Steer still;
+        EXPECT_EQ(phys::living_begin(w, bee, m, b), phys::Fate::kStays);
+        phys::living_move(w, bee, m, b, still, 0.0f);
+        EXPECT_TRUE(b.horizontal_collision) << y;
+        return Went{m.vel[1], b.climbs};
+    };
+    // (0.91 of it is left up and down as sideways: omnidirectionalAirMover.)
+    const double kept = 0.1 * static_cast<double>(0.91f), lifted = 0.2 * static_cast<double>(0.91f);
+    const Went inside = goes_up(kTop - 0.5, true), out = goes_up(kTop + 0.95, true), in = goes_up(kHigh - 0.05, false);
+    EXPECT_DOUBLE_EQ(inside.up, lifted);
+    EXPECT_TRUE(inside.holds);
+    EXPECT_DOUBLE_EQ(out.up, kept);
+    EXPECT_FALSE(out.holds);
+    EXPECT_DOUBLE_EQ(in.up, lifted);
+    EXPECT_TRUE(in.holds);
 }
 
 // WitherBoss.aiStep before LivingEntity's.

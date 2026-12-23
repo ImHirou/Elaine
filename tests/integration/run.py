@@ -9589,14 +9589,13 @@ def a_spawner_spawns(srv: Server):
 def a_hive_gives_honey(srv: Server):
     """A beehive full of honey: a comparator reads five; shears take three combs, a glass bottle a bottle of honey,
     and either empties it - and lets its bees out, unless a lit campfire smokes under it. A bee comes out before its
-    front, hovering (it has no mind yet, and leaves on its own time only once it has one: it stays in, counting its
-    ticks). Broken by a survivor its bees come out; broken by a creative player it is left as an item that holds
-    them and its honey (BeehiveBlock, BeehiveBlockEntity)."""
+    front, hovering. Broken by a survivor its bees come out; broken by a creative player it is left as an item that holds
+    them and its honey (BeehiveBlock, BeehiveBlockEntity). (When they come out by themselves, whom they are after then, how
+    one goes in: scenarios/bee.py. These do not think - NoAI -, and stay where they came out.)"""
     a, put, hit, hold = block_start(srv)
-    bee = '{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:5}'
+    bee = '{entity_data:{id:"minecraft:bee",NoAI:1b},ticks_in_hive:0,min_ticks_in_hive:100000}'
     hive = (8, -60, 12)
-    # A bee whose time is up (five ticks) stays in: it has no mind to come back with. A comparator behind the hive
-    # reads its honey.
+    # A comparator behind the hive reads its honey; its bee counts its ticks.
     put((8, -60, 13), "comparator[facing=north]")
     put(hive, f"beehive[facing=north,honey_level=5]{{bees:[{bee}]}}")
     collect(a, ticks=12)
@@ -40445,6 +40444,9 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+# Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
+# others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
+NO_ANGER_AS_MADE = {"bee"}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
@@ -40507,7 +40509,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     for kind, egg, command in zip(kinds, told[::2], told[1::2]):
         one, other = _as_made(kind, egg), _as_made(kind, command)
         if "anger_end_time" in one:
-            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+            fresh = "-1L" if kind in NO_ANGER_AS_MADE else "0L"
+            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
@@ -47278,6 +47281,8 @@ OWN_KEYS = {
     "frog": {"variant": '"minecraft:cold"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "polar_bear": ANGER,
+    "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
+            "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
