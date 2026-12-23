@@ -556,8 +556,16 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (rides) own.steps = false;
         own.floats_ridden = floats;
     }
-    const phys::Kind& kind =
-        UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
+    // Whether it stalks or sprints, of a class that does (class_hooks.hpp): as its last thought left it, and again behind this
+    // one's.
+    const auto goes = hooks_of(ents_.type[row]).goes;
+    if (UNLIKELY(goes != nullptr)) {
+        if (!mvp->own_physics && !small && !shulker && !camel && !rides && !floats) own = phys::living_kind(ents_.type[row]);
+        goes(*this, row, own);
+    }
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats || goes != nullptr)
+                                 ? own
+                                 : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
@@ -647,8 +655,10 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
             mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims || goes != nullptr)) {
+            if (goes != nullptr && rides) mvp->body.swimming = false;  // updateSwimming: "&& !isPassenger()"
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
+        }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
             if (!thought) ambient_sound(row, *mind);
             steered();
@@ -681,6 +691,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 wants |= std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
                 if (camel) as_it_lies();
+                if (UNLIKELY(goes != nullptr)) goes(*this, row, own);
             }
             if (UNLIKELY(kind.water_travel != gp::kWaterDefault)) swims_on(row, *mind, kind, mvp->body);  // (mobs/swimming.cpp)
             if (UNLIKELY(put)) {
@@ -989,6 +1000,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
+        if (UNLIKELY(sized_by_class(ents_.type[other])) && !in_search(other, box)) continue;  // (as wide as a dragon, some)
         const auto its = hooks_of(ents_.type[other]).pushable;
         const Answer says = LIKELY(its == nullptr) ? Answer::kSuper : its(*this, other);
         if (UNLIKELY(says == Answer::kNo)) continue;
@@ -1060,22 +1072,22 @@ bool Game::push_entities(u32 row, float width, float height) {
         // sleeps: neither is pushed. A shulker pushes who is in it in its own tick, though, and has one every tick: one that
         // rests has it again, whoever came in by itself. (Not for another shulker: between two there is nothing to push, and
         // two that touch would keep each other from ever resting.)
-        if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) {
-            if (ents_.type[row] != entity_type::kShulker) wake(slot);
-            continue;
-        }
-        // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
-        if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (row < np && other < np) continue;                                      // (and no player by another: see above)
-        if (UNLIKELY(sleeping(other))) continue;                                   // LivingEntity.push: "if (!isSleeping())"
-        if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
+        const bool shulker = UNLIKELY(ents_.type[other] == entity_type::kShulker);
+        if (shulker && ents_.type[row] != entity_type::kShulker) wake(slot);
+        // Entity.push(Entity): "if (!isPassengerOfSameVehicle(entity) && !entity.noPhysics && !this.noPhysics)" - nobody pushes a
+        // dragon, nor it anybody. (And no player is pushed by another: see above.)
+        const bool apart = shulker || UNLIKELY(movers_[slot].kind == gp::kMoverDragon) || (row < np && other < np) ||
+                           UNLIKELY(sleeping(other)) || (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row));
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
-        if (!phys::push_impulse(from, at, xa, za)) continue;
-        // "if (!isVehicle() && isPushable()) push(...)", of either
-        if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
-        if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
-        pushed = true;
+        if (LIKELY(!apart) && phys::push_impulse(from, at, xa, za)) {
+            // "if (!isVehicle() && isPushable()) push(...)", of either
+            if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
+            if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
+            pushed = true;
+        }
+        // (Whatever came of that: a method that goes on behind "super.push(..)", "super.doPush(..)" does so of who sleeps, too,
+        // of who sits on what it sits on, and of who is too close for an impulse.)
         if (!was_pushed(slot)) return true;
     }
     return pushed;

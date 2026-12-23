@@ -2025,6 +2025,7 @@ class Game {
     bool bright_outside() const;
     bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
+    float moon_brightness() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
     u32 count_of_types(std::span<const unsigned short> types) const;
@@ -2036,7 +2037,7 @@ class Game {
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
     // have a skeleton reassess its weapon); false: the mob is gone.
-    // `classes`: those of its type (Mob::classes) - of a zombie without a mind kClassZombie.
+    // `classes`: those of its type (Mob::classes).
     bool populate_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool enchant_spawn_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool halloween_head(u32 slot);
@@ -2256,6 +2257,8 @@ class Game {
     bool looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlock shape, std::span<const double> heights) const;
     bool enderman_teleport(u32 slot);
     bool enderman_teleport_towards(u32 slot, u32 target);
+    // LivingEntity.randomTeleport: onto the first block below there that can be stood on, and is none of `avoid`.
+    bool random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid);
     bool enderman_teleport_to(u32 slot, double x, double y, double z);
     void enderman_dodge(u32 slot);
     void enderman_step(MobTick& t);
@@ -2543,6 +2546,7 @@ class Game {
     // that is at rest?
     void tick_boat(u32 slot, u32 row);
     bool boat_burnt(u32 slot, const Burnt& burnt);
+    bool frost_of(u32 row, phys::Body& body);  // ...and of the frost of a boat and a cart
     void boat_bubbles(u32 slot);
     void boat_strokes(u32 slot);
     bool boat_meets(u32 slot);
@@ -2757,6 +2761,7 @@ class Game {
     item::Offers* offers_of(u32 row);
     bool offers_due(u32 row) const;
     bool offers_ready(u32 pi, u32 row, u32 hand);
+    u32 merchant_asker(u32 row) const;  // whose click that is, if it is one still
     // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
     // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
     // new ones made.
@@ -2764,8 +2769,8 @@ class Game {
     void add_offers(u32 row, u32 set);
     void set_offers(u32 row, item::Offers offers);
     void drop_offers(u32 row);
-    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade, which its class hears of (trading_stopped);
-    // the screen of who traded is shut by the next look at it (AbstractVillager.stillValid).
+    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade: the screen of who traded is shut by the next
+    // look at it (AbstractVillager.stillValid).
     u32 trading_player(u32 row) const;
     bool is_trading(u32 row) const { return trading_player(row) != kNone; }
     void set_trading_player(u32 row, u32 pi);
@@ -2947,10 +2952,11 @@ class Game {
     std::vector<std::unique_ptr<Dragon>> dragons_;  // where one is among them: its row's `fuse`
     std::vector<u32> dragon_scratch_;
     std::vector<entity::Handle> dragon_struck_;
-    // Whether a search of `area` misses it though their boxes touch (in_search): a dragon's, which is that wide, where nothing
-    // else that is looked for is.
+    // Whether a search of `area` misses it though their boxes touch (in_search): a dragon's, which is that wide, and
+    // that of one whose class says how large it is, which may be. (Nothing else that is looked for reaches two blocks to a side.)
     bool out_of_sections(u32 row, const world::Aabb& area) const {
-        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kEnderDragon) && !in_search(row, area);
+        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kEnderDragon || sized_by_class(ents_.type[row])) &&
+               !in_search(row, area);
     }
     bool silent(u32 row) const {  // Entity.isSilent
         const entity::Cold* c = ents_.cold(row);
@@ -3180,6 +3186,10 @@ class Game {
     void spawn_near(SpawnArea::Cell& cell);
     double nearest_spawn_player(double x, double y, double z) const;
     SpawnArea spawn_area_;
+    // The categories that are tried: of which something may come in a chunk that has been here (natural_categories, as each
+    // enters the world). Any other would be tried in every chunk on every tick, for nothing ever fills its cap - a bat's in the
+    // nether.
+    u32 spawn_categories_ = 0;
     u64 spawn_pass_ = 0;  // the ticks that spawned: what the grid and the lists below are of
     struct SpawnGridCell {
         i32 gx = 0, gz = 0;
@@ -3406,6 +3416,21 @@ class Game {
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
+    // Level.getEntitiesOfClass, of what lives, moves or stands in a grid: `fn(row)` for whoever touches `area` - players that
+    // watch or are dead among them -, in the order of the grids' cells, where vanilla has that of its entity sections. `fn` makes
+    // and removes nobody.
+    template <class Fn>
+    void each_near(const world::Aabb& area, Fn&& fn) const {
+        const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+        const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+        const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+        const auto look = [&](u32 slot) {
+            const u32 row = ents_.by_slot(slot);
+            if (row != kNone && world::intersects(area, box_of(row)) && in_search(row, area)) fn(row);
+        };
+        push_grid_.for_each(x0, z0, x1, z1, look);
+        still_grid_.for_each(x0, z0, x1, z1, look);
+    }
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
@@ -3433,9 +3458,9 @@ class Game {
     void piercing_attack(u32 pi);
     void kinetic_tick(u32 row, const ItemStack& stack, u32 hand, i32 used);
     void post_piercing_attack(u32 pi);
-    bool can_smash(u32 pi) const;
-    float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
-    void mace_hurt_enemy(u32 pi, entity::Handle target);
+    bool can_smash(u32 row) const;
+    float mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who) const;
+    void mace_hurt_enemy(u32 holder, entity::Handle target);
     // LivingEntity.setIgnoreFallDamageFromCurrentImpulse(true, position), which is applyPostImpulseGraceTime(40) as well.
     void begin_impulse(u32 pi, double x, double y, double z) {
         Player& p = players_[pi];
@@ -4166,7 +4191,9 @@ class Game {
     // ---- cauldrons (server/blocks/cauldrons.cpp)
     Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lower_cauldron(world::BlockState state, proto::BlockPos pos);
-    void melt(proto::BlockPos pos, u32 by);  // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void melt(proto::BlockPos pos, u32 by);   // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void melt_all(phys::Body& body, u32 by);  // ...all that it was in, taken (`body` may be another's then: the Movers move)
+    std::vector<std::array<i32, 3>> melts_;   // (its cells, while it is at it)
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
@@ -4724,6 +4751,7 @@ class Game {
     bool show_vibration(const Vibrations& v, const double to[3], const proto::cb::LevelParticles::Vibration& way);
     void ear_changed(proto::BlockPos pos);
     bool dampens_vibrations(u32 row) const;
+    bool steps_carefully(u32 row) const;
     // ...a mob that listens: what is told to it, its turn at what is on its way to it (VibrationSystem.Ticker.tick, which its
     // class calls in its tick: false - it is gone), and what its tag says of it (VibrationSystem.Data.CODEC, `listener`).
     void mob_hears(u32 slot, const MobListener& how, const Told& told, const EventSource& source, i8& wool);
@@ -5133,7 +5161,6 @@ class Game {
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
-    bool chest_blocked(proto::BlockPos at) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;
@@ -5340,7 +5367,8 @@ class Game {
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
-    void chest_opened(u32 chest, u32 by);  // (`by`: a row - a player's, or a copper golem's)
+    bool chest_blocked(proto::BlockPos pos) const;  // ChestBlock.isChestBlockedAt: by a block, or a cat that sits on it
+    void chest_opened(u32 chest, u32 by);           // (`by`: a row - a player's, or a copper golem's)
     void chest_closed(u32 chest, u32 by);
     u32 chest_users(proto::BlockPos pos, u32 chest);
     // ...of whom the copper golems: those that say they stand at one with its lid up (server/mobs/mob_copper_golem.cpp).
@@ -6010,6 +6038,7 @@ class Game {
     std::vector<u32> push_scratch_;
     std::vector<u32> effect_given_;                               // effect_on_players_around's answer
     std::vector<entity::Handle> sleep_scratch_;                   // start_sleep_in_bed: what lives near a bed
+    std::vector<entity::Handle> stung_scratch_;                   // whom a pufferfish touches (mob_fish.cpp)
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much

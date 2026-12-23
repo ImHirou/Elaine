@@ -213,12 +213,11 @@ i32 Game::stack_id(const ItemStack& stack, u32 component, u32 bound) {
 
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
-// and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf and Cat
+// their two and "<kind>/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
 // "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and
-// the seven that go into a bucket theirs. (A class may have its own among its hooks: ClassHooks::components, which asks
-// Game::stack_id.)
+// "shulker/color" ("setVariant(Optional.of(color))"), Villager and ZombieVillager "villager/variant", and the seven that go into
+// a bucket theirs. (A class may have its own among its hooks: ClassHooks::components, which asks Game::stack_id.)
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) { return stack_id(stack, component, bound); };
@@ -245,6 +244,11 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kCat:
+            if (const i32 colour = value(co::kCatCollar, 16); colour >= 0) ents_.set_shown(row, ed::cat::kCollarColor, colour);
+            variant = co::kCatVariant, sound = co::kCatSoundVariant;
+            variants = reg::cat_variant::kCount, sounds = reg::cat_sound_variant::kCount;
+            break;
         case entity_type::kZombieNautilus:
             variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::kCount;
             break;

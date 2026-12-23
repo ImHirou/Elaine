@@ -50,14 +50,14 @@ struct ClassCode<TraderVisitor> {
         return false;
     }
 
-    // hasEnoughSpace: nothing with a shape to run into in the two by three by two blocks from `at` on.
+    // hasEnoughSpace: "getCollisionShape(level, pos).isEmpty()" of the two by three by two blocks from `at` on. (To nobody in
+    // particular: powder snow is nothing.)
     static bool has_room(const Game& g, BlockPos at) {
         for (i32 y = at.y; y <= at.y + 2; ++y)
             for (i32 z = at.z; z <= at.z + 1; ++z)
                 for (i32 x = at.x; x <= at.x + 1; ++x) {
-                    bool dynamic = false;
-                    const world::BlockState s = g.world_.block(x, y, z);
-                    if (!world::collision_boxes(s, dynamic).empty() || dynamic) return false;
+                    const world::Reach shape = world::collision_reach(g.world_, x, y, z);
+                    if (shape.low <= shape.high) return false;
                 }
         return true;
     }

@@ -709,6 +709,49 @@ void region_done(base::Task& t) {
     delete job;
 }
 
+// The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp). One
+// that the world has set to something else is lost with the import, which is done once: said in one line.
+constexpr struct {
+    std::string_view name;
+    i32 standard;
+} kRulesNotHere[] = {{"advance_time", 1},
+                     {"allow_entering_nether_using_portals", 1},
+                     {"drowning_damage", 1},
+                     {"ender_pearls_vanish_on_death", 1},
+                     {"fall_damage", 1},
+                     {"fire_damage", 1},
+                     {"freeze_damage", 1},
+                     {"global_sound_events", 1},
+                     {"immediate_respawn", 0},
+                     {"keep_inventory", 0},
+                     {"lava_source_conversion", 0},
+                     {"limited_crafting", 0},
+                     {"locator_bar", 1},
+                     {"max_block_modifications", 32768},
+                     {"max_command_forks", 65536},
+                     {"max_minecart_speed", 8},
+                     {"players_nether_portal_creative_delay", 0},
+                     {"players_nether_portal_default_delay", 80},
+                     {"reduced_debug_info", 0},
+                     {"respawn_radius", 10},
+                     {"show_advancement_messages", 1},
+                     {"spectators_generate_chunks", 1},
+                     {"spread_vines", 1},
+                     {"water_source_conversion", 1}};
+void warn_of_rules(nbt::Tag rules) {
+    std::string lost;
+    for (const auto& rule : kRulesNotHere) {
+        if (game_rule_named(rule.name) != kGameRuleCount) continue;  // (it is here by now)
+        const nbt::Tag v = rules.get("minecraft:" + std::string(rule.name));
+        if (!v.numeric() || v.as_int() == rule.standard) continue;
+        if (!lost.empty()) lost += ", ";
+        lost += rule.name;
+        lost += " = " + std::to_string(v.as_int());
+    }
+    if (!lost.empty())
+        LOG_WARN("game rules of the world that this server does not have, and that hold no more: %s", lost.c_str());
+}
+
 bool read_nbt_gz(const std::string& path, std::vector<u8>& bytes, nbt::Doc& doc) {
     std::vector<u8> file;
     return read_file(path, file) && world::inflate_gzip(file, bytes) &&
@@ -792,7 +835,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     std::vector<u8> rule_bytes;
     nbt::Doc rule_doc;
     if (read_nbt_gz(dir + "/data/minecraft/game_rules.dat", rule_bytes, rule_doc))
-        if (const nbt::Tag rules = rule_doc.root().get("data"); rules.type == nbt::kCompound)
+        if (const nbt::Tag rules = rule_doc.root().get("data"); rules.type == nbt::kCompound) {
             for (u32 rule = 0; rule < kGameRuleCount; ++rule) {
                 const nbt::Tag v = rules.get("minecraft:" + std::string(kGameRules[rule].name));
                 if (!v.numeric()) continue;
@@ -800,6 +843,8 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 const i32 value = kGameRules[rule].flag ? v.as_double() != 0 : v.as_int();
                 if (value != kGameRules[rule].standard && game_rule_takes(rule, value)) info.kept.rules.set(rule, value);
             }
+            warn_of_rules(rules);
+        }
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
     // it was made there; for vanilla's terrain there is no generator here.
     info.flat = false;

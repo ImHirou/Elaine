@@ -41,7 +41,7 @@ struct ClassHooks {
     // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
     // What its tick() does ahead of "super.": where it is, how it moves (`ents_.vx`) and how large it is afterwards is what the
     // rest of its tick goes by. `row` is where the mob is then; false: it is gone. (Of one that rests, too, which wakes if it
-    // moves.)
+    // moves: so what an aiStep counts ahead of "super." while it rests - a fox, since when it has not eaten - is done here.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
     // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
     // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
@@ -82,6 +82,12 @@ struct ClassHooks {
     void (*swims)(const Game& g, u32 row, const ai::Mind& m, phys::Body& b) = nullptr;
     // wantsToSwim (a drowned's), of one that has its AI: asked as its tick begins (updateSwimming) and as it moves.
     bool (*wants_to_swim)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
+
+    // ---- how it goes
+    // isCrouching, isSprinting, isSteppingCarefully, of a class that is ever one of them: `kind` is how this one moves, and each
+    // of the three is set in it, as it is now (Kind::crouches, sprints, steps_lightly). Asked as its tick begins and again behind
+    // its thought.
+    void (*goes)(const Game& g, u32 row, phys::Kind& kind) = nullptr;
 
     // ---- what is heard of it
     // getAmbientSound, isolated from playAmbientSound: `sound` is what its row or its sound variant says. kNoSound: nothing.
@@ -195,7 +201,8 @@ struct ClassHooks {
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
-    // isSleeping, of what sleeps in no bed: it goes through no portal, nobody pushes it, and no wall smothers it.
+    // isSleeping, of what sleeps in no bed: it goes through no portal, no wall smothers it, and who pushes it moves neither
+    // (LivingEntity.push(entity)) - in its own turn it pushes who is awake, as anybody does.
     bool (*sleeps)(const Game& g, u32 row) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;
@@ -223,6 +230,8 @@ struct ClassHooks {
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and of what a tag describes and is no entity yet: a spawner looks whether there is room for it.
+    PoseSize (*size_to_be)(u32 type, const nbt::Tag& tag) = nullptr;
     // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
     // (EntityDimensions.scale: "attachments.scale(..)").
     float (*scale)(const Game& g, u32 row) = nullptr;

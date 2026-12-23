@@ -20,6 +20,8 @@
 //   * that same tag says that it picks nothing up (`CanPickUpLoot`, false where it is missing);
 //   * whoever hurt whom it trusts is gone for only if that one has hurt somebody ("getLastHurtMob() != null"; the second half of
 //     that question - within six hundred of its own ticks from now - is always so);
+//   * a bush it stands by is picked in every tick of the goal, and whether there is one to pick is asked in every other one
+//     (canContinueToUse): one time in two it is picked twice, bare as it is by then;
 //   * a pounce asks whether its target goes the way it faces, which of whatever lives is one and the same ("getMotionDirection()
 //     == getDirection()": Entity's answers by its yaw).
 //
@@ -291,16 +293,22 @@ struct ClassCode<Fox> {
     // isSleeping
     static bool sleeps(const Game& g, u32 row) { return is(g, row, fox::kSleeps); }
 
-    // getAmbientSound - and playAmbientSound: "if (ambient == FOX_SCREECH) playSound(ambient, 2.0f, getVoicePitch())".
-    static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
-        if (is(g, row, fox::kSleeps)) return gen::sound::kEntityFoxSleep;
-        if (g.bright_outside() || !(g.random_float() < 0.1f)) return sound;
-        // "getEntitiesOfClass(Player.class, getBoundingBox().inflate(16.0), EntitySelector.NO_SPECTATORS)": with nobody about.
+    // getAmbientSound says FOX_SCREECH: by night, one time in ten, with nobody within sixteen blocks
+    // ("getEntitiesOfClass(Player.class, getBoundingBox().inflate(16.0, 16.0, 16.0), EntitySelector.NO_SPECTATORS)").
+    static bool screeches(Game& g, u32 row) {
+        if (g.bright_outside() || !(g.random_float() < 0.1f)) return false;
         const world::Aabb about = world::inflated(g.box_of(row), 16.0, 16.0, 16.0);
         for (const u32 pi : g.players_near(chunk_of(g.ents_.x[row]), chunk_of(g.ents_.z[row])).players)
             if (!g.players_[pi].spectator() && !(g.ents_.flags[pi] & entity::flag::kGone) &&
                 world::intersects(about, g.box_of(pi)))
-                return sound;
+                return false;
+        return true;
+    }
+    // playAmbientSound: "if (ambient == FOX_SCREECH) playSound(ambient, 2.0f, getVoicePitch())", else super's - which asks
+    // getAmbientSound anew, and may be told of a screech as loud as any sound.
+    static u32 ambient(Game& g, u32 row, const ai::Mind&, u32 sound) {
+        if (is(g, row, fox::kSleeps)) return gen::sound::kEntityFoxSleep;
+        if (!screeches(g, row)) return screeches(g, row) ? static_cast<u32>(gen::sound::kEntityFoxScreech) : sound;
         const float pitch = (g.random_float() - g.random_float()) * 0.2f + (g.age_of(row) < 0 ? 1.5f : 1.0f);
         g.mob_play_sound(row, gen::sound::kEntityFoxScreech, 2.0f, pitch);
         return mobs::kNoSound;

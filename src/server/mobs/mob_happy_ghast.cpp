@@ -54,9 +54,9 @@ constexpr mobs::FlyControl kYoungFlies{180, true};    // babyGhastSetup: "new Fl
 constexpr float kYoungPathLength = 48.0f;             // BabyFlyingPathNavigation: "setRequiredPathLength(48.0f)"
 constexpr i32 kAmbientWhileRidden = 6;                // getAmbientSoundInterval
 
-struct TemptState {  // TemptGoal, of one that nothing scares: where the player stood is nobody's to ask
-    u64 player;      // the player it follows (an entity handle)
-    i32 calm_down;   // calmDown: selector ticks until it may be tempted again
+struct TemptedState {  // TemptGoal, of one that nothing scares: where the player stood is nobody's to ask
+    u64 player;        // the player it follows (an entity handle)
+    i32 calm_down;     // calmDown: selector ticks until it may be tempted again
 };
 
 bool one_of(std::span<const unsigned short> all, u32 id) {
@@ -390,7 +390,7 @@ constinit const GoalOps kGoalOpsHappyGhastFloat = {
 // scares it, so canContinueToUse is canUse. What it likes is its row's (#happy_ghast_tempt_items) - and of one that has its
 // harness on, what it eats.
 bool Code::tempt_can_use(T& t, const Row& row, void* state) {
-    TemptState& s = *static_cast<TemptState*>(state);
+    TemptedState& s = *static_cast<TemptedState*>(state);
     if (s.calm_down > 0) {
         --s.calm_down;
         return false;
@@ -412,7 +412,7 @@ bool Code::tempt_can_use(T& t, const Row& row, void* state) {
 }
 
 void Code::tempt_stop(T& t, const Row&, void* state) {
-    TemptState& s = *static_cast<TemptState*>(state);
+    TemptedState& s = *static_cast<TemptedState*>(state);
     s.player = 0;
     t.way().move_op = ai::kMoveWait;  // stopNavigation: "mob.getMoveControl().setWait()"
     s.calm_down = ai::reduced_tick_delay(100);
@@ -420,7 +420,7 @@ void Code::tempt_stop(T& t, const Row&, void* state) {
 
 void Code::tempt_tick(T& t, const Row& row, void* state) {
     Game& g = t.g;
-    const u32 player = g.ents_.resolve(static_cast<TemptState*>(state)->player);
+    const u32 player = g.ents_.resolve(static_cast<TemptedState*>(state)->player);
     if (player == kNone) return;  // (gone since the selector last asked: it asks again before the next tick)
     const double px = g.ents_.x[player], py = g.ents_.y[player], pz = g.ents_.z[player], eyes = g.eye_y(player);
     ai::set_look_at(t.mind, px, eyes, pz, static_cast<float>(t.self.max_head_y + 20), static_cast<float>(t.self.max_head_x));
@@ -435,7 +435,7 @@ void Code::tempt_tick(T& t, const Row& row, void* state) {
                             (pz - t.self.z) * part + t.self.z, row.speed);
 }
 constinit const GoalOps kGoalOpsTemptStraight = {
-    .can_use = Code::tempt_can_use, .stop = Code::tempt_stop, .tick = Code::tempt_tick, .state_size = sizeof(TemptState)};
+    .can_use = Code::tempt_can_use, .stop = Code::tempt_stop, .tick = Code::tempt_tick, .state_size = sizeof(TemptedState)};
 
 // ---------------------------------------------------------------------------- a ghastling's Brain
 

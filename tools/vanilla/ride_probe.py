@@ -83,10 +83,9 @@ LEFT_OUT = re.compile(r".*_(boat|raft|minecart|item_frame|potion|charge|fireball
                       r"|player|fishing_bobber|ender_dragon|marker|painting|ominous_item_spawner|eye_of_ender|cushion|item_frame|fireball"
                       r"|egg|trident|spectral_arrow")
 LIVING = tuple(sorted(k for k in KINDS.values() if k not in THINGS and not LEFT_OUT.fullmatch(k)))
-# Those that have young, or are small by their tag. (Not a cat or an ocelot: this server makes none of them young until they have a
-# mind.)
-YOUNG = ("armadillo", "axolotl", "bee", "camel", "chicken", "cow", "donkey", "drowned", "fox", "goat", "happy_ghast", "hoglin", "horse", "husk", "llama",
-         "mooshroom", "mule", "panda", "pig", "piglin", "polar_bear", "rabbit", "sheep", "sniffer", "strider", "turtle", "villager", "wolf", "zoglin", "zombie",
+# Those that have young, or are small by their tag.
+YOUNG = ("armadillo", "axolotl", "bee", "camel", "cat", "chicken", "cow", "donkey", "drowned", "fox", "goat", "happy_ghast", "hoglin", "horse", "husk", "llama",
+         "mooshroom", "mule", "ocelot", "panda", "pig", "piglin", "polar_bear", "rabbit", "sheep", "sniffer", "strider", "turtle", "villager", "wolf", "zoglin", "zombie",
          "zombie_villager", "zombified_piglin")
 # What one of these has to have in its tag to stay as it is for a while.
 OF_ITS_OWN = {"item": 'Item:{id:"minecraft:stone",count:1},PickupDelay:32767s', "tnt": "fuse:1000s", "area_effect_cloud": "Duration:1000",

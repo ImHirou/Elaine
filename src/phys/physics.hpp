@@ -116,10 +116,14 @@ struct Kind {
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
     // Entity.isSteppingCarefully / isSuppressingBounce / isDiscrete / isDescending: it sneaks (a player's alone)
     bool carefully = false;
+    // isSteppingCarefully alone, of a mob that stalks (Cat's: "isCrouching() || super.isSteppingCarefully()"): what a block does
+    // to who stands on it, it does not do to it - and all else of one that sneaks is not so of it.
+    bool steps_lightly = false;
     // A ServerPlayer: a fire has to count its twenty ticks of immunity up before it lights it
     // (Player.getFireImmuneTicks), and adds to one that burns already (BaseFireBlock.fireIgnite).
     bool player = false;
-    // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does. (Game::player_kind)
+    // ...and how that player goes: what is heard of it, and what its own travel (OwnWay) does (Game::player_kind) - the first two
+    // of a mob, too, that is ever one of them (ClassHooks::goes).
     bool sprints = false;    // Entity.isSprinting()
     bool crouches = false;   // Entity.isCrouching(): its pose, which follows the key by a tick
     bool swims = false;      // Player.isSwimming(): it has strokes, and no steps
@@ -432,7 +436,7 @@ struct Body {
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
     bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
-    bool swimming = false;  // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
+    bool swimming = false;  // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
     bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
@@ -452,10 +456,12 @@ struct Body {
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
     bool ignited = false;  // Entity.igniteForTicks ran, or it was in a cauldron of lava: clearFreeze()
-    // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go; LayeredCauldronBlock's:
-    // on fire in a cauldron of water or snow - the one at melt_at loses a level (Game::melt)
-    bool melted = false;
-    i32 melt_at[3] = {0, 0, 0};
+    // PowderSnowBlock.entityInside: it was on fire in so many - the blocks at melt_at are to go; LayeredCauldronBlock's: on fire
+    // in a cauldron of water or snow - the one at melt_at loses a level. The first four: Scratch::melt_past has the rest.
+    // (Game::melt_all takes them.)
+    static constexpr u32 kMaxMelts = 4;
+    u8 melted = 0;
+    i32 melt_at[kMaxMelts][3] = {};
     bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
     i32 stepped_at[3] = {0, 0, 0};
     // Of what is `heard`: Entity.getOnPosLegacy, the block a fifth of one below its feet, and what is there.
@@ -500,6 +506,10 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    // ...and what one that burns melts beyond the four Body::melt_at has room for: a horse stands in more. Whose they are is
+    // said, for they are read a little later.
+    std::vector<std::array<i32, 3>> melt_past;
+    const Body* melts_of = nullptr;
     std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {
@@ -572,9 +582,9 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
 // LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
 // panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
-// Body::needs_sync, by which whoever sees it is told. `multiplier`: getJumpPower(multiplier)'s, of who jumps as high as it wants
-// to (a rabbit).
-void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float multiplier = 1.0f);
+// Body::needs_sync, by which whoever sees it is told. (Of one that sprints, Kind::sprints, a push the way it looks as well:
+// `yaw`.) `multiplier`: getJumpPower(multiplier)'s, of who jumps as high as it wants to (a rabbit).
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw = 0.0f, float multiplier = 1.0f);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 

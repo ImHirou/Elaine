@@ -109,7 +109,8 @@ a move pays a test. Rules that go with it:
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
   does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
   `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`. (The rest of that rule, `out_of_sections`,
-  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon.)
+  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon, and - of whoever's
+  class says how large it is - a phantom of size 23 and more.)
 
 What it does is compared by `mob_probe.py -k placing`.
 
@@ -119,8 +120,9 @@ What it does is compared by `mob_probe.py -k placing`.
 nothing here moves is in `still_grid_`). **A search looks as far beyond its box as the widest type that is in the grid now
 reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block and a half): who enters widens that, and
 `left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
-long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
-`side_of`.
+long as the server runs. An entity whose class says how large it is (`ClassHooks::size`) and that comes to be wider
+than its type - a phantom's size - says so there and then, `Game::grew_wider(row)`, or no search by a box finds the rest of it;
+`left_grid` lets go of that once the last of such a class is gone.
 
 **Boats and carts** are in `push_grid_` with the living, and what they do to each other and to who touches them is their classes'
 (`docs/conventions/riding.md`, "Whom it touches"). A boat at rest is neither passed by nor ticked: the pass asks who is about it, a search
@@ -133,8 +135,8 @@ of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
-nautilus, a phantom: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
+it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns
+(`gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
 by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. Those of a structure stay for good,
 and there are more of them the further somebody has walked. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
@@ -217,11 +219,23 @@ Left out, and why:
 - what does not live: most of it is `NONE`. A boat and a minecart are `EVENTS` (no sound: a boat's paddles are `boat_strokes`): their steps
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;
-- two questions of `vibrationAndSoundEffectsFromBlock` that no mob moved here answers yes to yet: `isCrouching` (a cat, an
-  ocelot; a fox's is asked: `Body::crouches`), `isSwimming` (a cat that sprints under water; a drowned's is asked: `Body::swimming`). A player's `isCrouching`
-  and `isSwimming` are asked (`Kind::crouches`, `Kind::swims`): whoever gives one of those a mind sets them;
 - of a player: riding, and the slide on honey (`HoneyBlock`: one tick in five, and as one comes down on it), which vanilla
   sends the others of a player too.
+
+## What stalks and what sprints
+
+A cat and an ocelot do, by how fast their move control is told to go (`mob_felines.cpp`). A class that is ever one of the two has the
+hook `goes` (`class_hooks.hpp`), which sets in the `Kind` it is moved by - asked as its tick begins and again behind its thought -:
+
+- `crouches` (`isCrouching`, its pose): its steps are heard in the air too, while it does not go up or down;
+- `sprints` (`isSprinting`, the shared flag; `Game::set_sprinting`, which is what makes it faster, and only where it changes): it
+  jumps further, water slows it less and does not have it sink, and with its head under water it swims (`Entity.updateSwimming`:
+  `Body::swimming`, asked by the base tick, and so by what the thought before said);
+- `steps_lightly` (`isSteppingCarefully` where that is more than the sneak key): magma does not burn it, slime does not slow it.
+  Redstone ore, a turtle's eggs and whoever hears vibrations ask `Game::steps_carefully` for the same.
+
+`carefully` is a player's: of one that sneaks much more is so than of one that steps lightly. A fox that stalks says so by a flag of its
+own and steps no more lightly for it: `Body::crouches`, which its steps ask beside `Kind::crouches`.
 
 ## What swims
 
