@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../nbt_bytes.hpp"
+#include "../states.hpp"
 #include "item/container.hpp"
 #include "item/food.hpp"
 #include "item/trading.hpp"
@@ -16,6 +17,10 @@
 #include "proto/packets.hpp"
 #include "server/items/inventory.hpp"
 #include "server/items/trades.hpp"
+#include "server/mobs/merchants.hpp"
+#include "world/block.hpp"
+#include "world/collide.hpp"
+#include "world/dimension.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -451,4 +456,33 @@ TEST(Trading, WhatOneCarries) {
     EXPECT_FALSE(item::can_add_to(carried, ItemStack(it::kDirt, 1)));
     EXPECT_TRUE(item::can_add_to(carried, ItemStack(it::kBread, 64)));
     EXPECT_EQ(item::add_to(carried, ItemStack(it::kBread, 64)).count(), 16u);
+}
+
+// Whoever clicked while a map was looked for has clicked for two hundred ticks: what is found later opens nothing.
+TEST(Trading, AClickWaitsForItsMapsSoLongAndNoLonger) {
+    server::Merchant::Asker asker;
+    EXPECT_FALSE(asker.stands(0)) << "nobody clicked";
+    asker.who = 7, asker.tick = 1000;
+    EXPECT_TRUE(asker.stands(1000));
+    EXPECT_TRUE(asker.stands(1200));
+    EXPECT_FALSE(asker.stands(1201));
+}
+
+// What a trader's place and a golem's are asked (WanderingTraderSpawner.hasEnoughSpace, SpawnUtil.Strategy):
+// "getCollisionShape(level, pos).isEmpty()", to nobody in particular - PowderSnowBlock's is empty, ScaffoldingBlock's is its
+// whole shape.
+TEST(Trading, PowderSnowIsRoomForWhoeverComes) {
+    world::FlatGenerator gen(-64, 24, world::FlatGenerator::default_layers(), 39);
+    world::Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    const auto empty = [&](const char* block) {
+        EXPECT_TRUE(dim.set_block(8, -60, 8, state_of(block))) << block;
+        const world::Reach r = world::collision_reach(dim, 8, -60, 8);
+        return r.low > r.high;
+    };
+    EXPECT_TRUE(empty("minecraft:powder_snow"));
+    EXPECT_TRUE(empty("minecraft:short_grass"));
+    EXPECT_FALSE(empty("minecraft:scaffolding"));
+    EXPECT_FALSE(empty("minecraft:oak_fence"));
+    EXPECT_FALSE(empty("minecraft:stone"));
 }
