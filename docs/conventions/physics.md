@@ -70,7 +70,10 @@ nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule
 - **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` (`server/mobs/mob_wither.cpp`) hands it whom its
   middle head was shown to be after as its last tick ended (`WitherOwn::goes_for`): this tick's is found behind it. The call stands between `living_base` and `living_settle`, where a lead's pull does.
 - **a velocity that a move control writes** - a ghast's drift, a vex's charge, a phantom's circles - is that mob's: it writes
-  `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`.
+  `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`. Whether a
+  ghast's way there is free is `phys::way_is_free` (`GhastMoveControl.canReach`: every block its box comes through, a happy
+  ghast's more carefully). That reads some six hundred blocks for a way as one is drawn, two thousand for the furthest it goes: once a
+  push - every two to six ticks -, and never by one that wants to go nowhere.
 
 `Game::before_flight` tells the body, ahead of every tick, what physics cannot know: whether it holds on to a ladder or a vine
 (`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`; the physics asks it again where its move ended -
@@ -82,10 +85,11 @@ row to a vanilla server.
 
 ## Who is a wall
 
-`Entity.canBeCollidedWith`: a shulker while it lives, a boat - and a happy ghast that holds still for who stands on it, which
-nothing here makes one do. Whoever moves is stopped by such a box, stands on it, steps up onto it, and an item inside one looks
-for a way out, as of a block; what flies hits it as before. Which type is one is `SOLID` in gen.py (held to the classes that
-declare the method). They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
+`Entity.canBeCollidedWith`: a shulker while it lives, a boat - and a happy ghast that holds still for who stands on it, or that
+carries somebody and meets another happy ghast. Whoever moves is stopped by such a box, stands on it, steps up onto it, and an item
+inside one looks for a way out, as of a block; what flies hits it as before. Which type is one is `SOLID` in gen.py (held to the
+classes that declare the method); **one that is a wall now and not then** calls `Game::be_wall(row, on)` wherever that changes, and
+says to whom with its class's `ClassHooks::solid`. They are in a grid of their own beside the one they are in for everything else (`Game::wall_grid_`), and
 `Game::phys_world` hands a tick the question (`phys::World::walls_in`) only where there is anybody in it: in a world without one
 a move pays a test. Rules that go with it:
 

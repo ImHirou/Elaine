@@ -12,7 +12,7 @@
 // through wax, an axe and the weather (Game::set_block: shouldChangedStateKeepBlockEntity), which are the
 // honeycomb's, the axe's transformer's and the random tick's, as for any copper.
 //
-// What is NOT here: what a small happy ghast does: it stays where it comes out (its kind moves by itself: gen_physics).
+// (What a small happy ghast does from there on: server/mobs/mob_happy_ghast.cpp.)
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"

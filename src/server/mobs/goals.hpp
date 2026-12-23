@@ -242,8 +242,8 @@ struct VindicatorOwn {  // Vindicator
     bool johnny;        // isJohnny
 };
 // The fields of the goals that a class has one of its own of, which is that and a question more - it begins with them:
-// FollowParentGoal (goals_animals.cpp; BreedGoal's are above), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), AvoidEntityGoal and
-// FleeSunGoal (goals_attack.cpp; MeleeAttackGoal's are below).
+// FollowParentGoal (goals_animals.cpp; BreedGoal's are above), PanicGoal and LookAtPlayerGoal (goals_idle.cpp), AvoidEntityGoal
+// and FleeSunGoal (goals_attack.cpp; MeleeAttackGoal's are below).
 struct FollowParentState {
     u64 parent;          // parent: an entity handle
     i32 time_to_recalc;  // timeToRecalcPath
@@ -254,7 +254,7 @@ struct PanicState {
 };
 struct AvoidState {
     ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
+    u64 to_avoid;    // toAvoid: an entity handle
 };
 struct LookAtState {
     u64 look_at;    // lookAt: an entity handle

@@ -10623,15 +10623,15 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a happy ghast.
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a sulfur cube.
     Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle and
-    the ghast grown with their twenty-fifth, the calf with its thirtieth."""
+    the cube grown with their twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
     BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
     # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
     counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
               "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28),
-              "ghast": ("happy_ghast", "Age", -25)}
+              "cube": ("sulfur_cube", "Age", -25)}
     for i, (tag, (kind, key, value)) in enumerate(counts.items()):
         run_command(a, f'summon {kind} {81.5 + 2.5 * (i % 6)} -60 {8.5 + 5 * (i // 6)} {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
 
@@ -10645,21 +10645,21 @@ def an_age_waits_for_its_chunk(srv: Server):
 
     run_command(a, "tp @s 72.5 -60 8.5")
     a.sync_chunks(2, (4, 0))    # (as above: who is seen before that is taken away again, and what she knew of them is out of date)
-    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kHappyGhast"),
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kSulfurCube"),
           ticks=1000)
-    (turtle,), (ghast,) = of_type(a, "kTurtle").values(), of_type(a, "kHappyGhast").values()
+    (turtle,), (cube,) = of_type(a, "kTurtle").values(), of_type(a, "kSulfurCube").values()
     (calf,) = [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
-    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES, (turtle.data, ghast.data)
+    assert turtle.data[BABY] == YES and cube.data[BABY] == YES, (turtle.data, cube.data)
     step_game(a, 19)
-    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "ghast": -6}, told()
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "cube": -6}, told()
     assert not of_type(a, "kItem")
     step_game(a, 1)
     (egg,) = of_type(a, "kItem").values()
     assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
     step_game(a, 4)
-    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES and told()["turtle"] == told()["ghast"] == -1, told()
+    assert turtle.data[BABY] == YES and cube.data[BABY] == YES and told()["turtle"] == told()["cube"] == -1, told()
     step_game(a, 1)
-    assert turtle.data[BABY] == NO and ghast.data[BABY] == NO and told()["turtle"] == told()["ghast"] == 0, told()
+    assert turtle.data[BABY] == NO and cube.data[BABY] == NO and told()["turtle"] == told()["cube"] == 0, told()
     step_game(a, 4)
     assert calf.data[BABY] == YES and told()["calf"] == -1, told()
     step_game(a, 1)
@@ -34833,7 +34833,7 @@ def a_copper_golem_statue_weathers(srv: Server):
 def a_dried_ghast_soaks(srv: Server):
     """The dried ghast is heard to be placed - in water otherwise than out of it - and turned to its placer; in
     water it is a level wetter every five thousand ticks or so, and at the fourth a small happy ghast, which is
-    heard; out of water it dries again."""
+    heard, and flies from where it lay, not far; out of water it dries again."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     look(a, 0.0, 0.0)       # south
@@ -34858,7 +34858,9 @@ def a_dried_ghast_soaks(srv: Server):
     assert changes.get((10, -60, 11)) == B["kWater"] and changes.get((12, -60, 11)) == ghast, changes
     assert [s[0] for s in a.sounds].count(S["kBlockDriedGhastTransition"]) == 3, a.sounds
     (ghastling,) = of_type(a, "kHappyGhast").items()
-    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].pos == (10.5, -60.0, 11.5), ghastling[1].pos
+    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].spawned[0] == (10.5, -60.0, 11.5), ghastling[1].spawned
+    # (It keeps within 32 blocks of where it is at home - which is there, as long as it is no 48 from it: HappyGhast.checkRestriction.)
+    assert 0.0 < math.dist(ghastling[1].pos, (10.5, -60.0, 11.5)) < 48.0, ghastling[1].pos
     assert [(s[0], s[2]) for s in a.entity_sounds] == [(S["kEntityGhastlingSpawn"], ghastling[0])], a.entity_sounds
 
 
@@ -38489,7 +38491,7 @@ def mobs_spawn_in_the_nether(srv: Server):
     assert not a.entities, {e.type for e in a.entities.values()}
     # A floor a chunk wide, all of it within twelve blocks of 8 2 8: a third of the heights drawn in its columns is on it.
     run_command(a, "fill 0 1 0 15 1 15 netherrack")
-    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman")        # (of nether_wastes.json's, those that have a mind)
+    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman", "kGhast")      # (of nether_wastes.json's, those that have a mind)
     came = lambda: [e for kind in KINDS for e in of_type(a, kind).values()]     # noqa: E731
     pass_ticks((a,), lambda _: came(), ticks=400)
     for e in came():

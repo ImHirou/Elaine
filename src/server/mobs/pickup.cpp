@@ -17,7 +17,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a happy ghast...).
+//     some of them say otherwise than Mob does of what they take (a sulfur cube, a villager).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
