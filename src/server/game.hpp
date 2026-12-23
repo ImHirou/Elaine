@@ -1095,7 +1095,7 @@ class Game {
     i32 experience_of_type(u32 row);
     void drop_experience(u32 row);
     void furnace_used_recipe(Furnace& f, u32 recipe);
-    void pop_furnace_experience(Furnace& f, double x, double y, double z);
+    void pop_furnace_experience(Furnace& f, double x, double y, double z, std::vector<RecipeNumber>* recipes = nullptr);
 
     // ---- what flies (server/entities/projectiles.cpp): an arrow, and what is thrown
     // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
@@ -3330,6 +3330,17 @@ class Game {
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
+    // Whatever makes something by a recipe asks the first before and says the second behind (RecipeCraftingHolder); a menu does
+    // by way of its MenuWorld.
+    bool may_make(u32 pi, RecipeNumber recipe) const;
+    static bool menu_may_make(void* game, u32 pi, RecipeNumber recipe);
+    static void menu_recipe_used(void* game, u32 pi, RecipeNumber recipe, std::span<const ItemStack> items);
+    void furnace_taken(u32 pi);
+    void on_place_recipe(u32 pi, const proto::sb::PlaceRecipe& c);
+    void on_recipe_seen(u32 pi, const proto::sb::RecipeBookSeenRecipe& c);
+    void on_recipe_book_settings(u32 pi, const proto::sb::RecipeBookChangeSettings& c);
+    Used use_knowledge_book(u32 pi, const ItemStack& held, u32 hand);
+    bool limited_crafting_ = false;  // the game rule: only what a player knows can it craft (GameRules.LIMITED_CRAFTING)
     // The scoreboard (server/records/scoreboard.cpp): all of it to who has just joined (PlayerList.updateEntireScoreboard); what
     // of it changed since, in any dimension, to every player of this game - once a loop, and behind whatever here changed it.
     void send_scoreboard(u32 pi);
@@ -5559,7 +5570,7 @@ class Game {
     void map_crafted(ItemStack& stack, bool refused = false);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
-    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
+    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted, 0, &Game::menu_may_make, &Game::menu_recipe_used};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();

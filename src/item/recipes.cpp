@@ -21,8 +21,6 @@ namespace item {
 
 namespace rc = proto::gen::recipe;
 
-namespace {
-
 // Ingredient.test: is `item` one of the ingredient's items? The lists are sorted and short
 // (one item for most, a few dozen for #planks or #logs).
 bool accepts(u32 ingredient, u32 item) {
@@ -31,6 +29,8 @@ bool accepts(u32 ingredient, u32 item) {
     if (hi - lo == 1) return *lo == item;
     return std::binary_search(lo, hi, static_cast<u16>(item));
 }
+
+namespace {
 
 // Everything derived from the generated tables, once for the process: data that is never
 // changed, read by every thread. (The results' patches are each store's: result_patch.)
@@ -425,13 +425,19 @@ u32 stonecut_count(const ItemStack& stack) {
     return n;
 }
 
-ItemStack stonecut(const ItemStack& stack, u32 index) {
-    if (stack.empty()) return {};
+u32 stonecut_recipe(const ItemStack& stack, u32 index) {
+    if (stack.empty()) return kNoRecipe;
     for (const rc::Stonecutting& r : rc::kStonecutting) {
         if (!accepts(r.ingredient, stack.item())) continue;
-        if (index-- == 0) return ItemStack(r.result, r.count);
+        if (index-- == 0) return static_cast<u32>(&r - rc::kStonecutting);
     }
-    return {};
+    return kNoRecipe;
+}
+
+ItemStack stonecut(const ItemStack& stack, u32 index) {
+    const u32 recipe = stonecut_recipe(stack, index);
+    if (recipe == kNoRecipe) return {};
+    return ItemStack(rc::kStonecutting[recipe].result, rc::kStonecutting[recipe].count);
 }
 
 bool is_banner(const ItemStack& stack) {
@@ -530,13 +536,15 @@ bool smithing_slot_takes(u32 slot, const ItemStack& stack) {
     return !stack.empty() && accepts(rc::kSmithingSlots[slot], stack.item());
 }
 
-ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition) {
+ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition, u32* recipe) {
+    if (recipe) *recipe = kNoRecipe;
     // Ingredient.testOptionalIngredient: an ingredient the recipe has none of wants its slot empty.
     const auto takes = [](u16 ingredient, const ItemStack& s) {
         return ingredient == rc::kNoIngredient ? s.empty() : !s.empty() && accepts(ingredient, s.item());
     };
     for (const rc::Smithing& r : rc::kSmithing) {
         if (!takes(r.tmpl, tmpl) || !takes(r.base, base) || !takes(r.addition, addition)) continue;
+        if (recipe) *recipe = static_cast<u32>(&r - rc::kSmithing);
         if (r.kind == rc::kSmithTransform) {  // TransmuteRecipe.createWithOriginalComponents: the base's patch on the result
             if (!base.has_patch()) return ItemStack(r.result, r.count);
             patches().retain(base.patch());
@@ -1045,15 +1053,8 @@ bool special(const rc::Crafting& c, const Input& in, const CraftWorld* world, It
     }
 }
 
-}  // namespace
-
-ItemStack with_dyes(const ItemStack& stack, std::span<const u8> dyes) {
-    return stack.empty() || dyes.empty() ? stack : dyed(stack.with_count(1), stack, dyes);
-}
-
-ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world, u32* recipe) {
-    if (recipe) *recipe = kNoRecipe;
-    // CraftingInput.ofPositioned
+// CraftingInput.ofPositioned. False: there is nothing in the grid.
+bool input_of(const ItemStack* grid, u32 width, u32 height, Input& in) {
     u32 left = width, right = 0, top = height, bottom = 0, count = 0;
     for (u32 y = 0; y < height; ++y) {
         for (u32 x = 0; x < width; ++x) {
@@ -1063,51 +1064,123 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* 
             ++count;
         }
     }
-    if (!count) return {};  // RecipeMap.getRecipesFor: an empty input matches nothing
-    Input in;
+    if (!count) return false;
     in.width = right - left + 1;
     in.height = bottom - top + 1;
     in.count = count;
+    for (u32 y = 0; y < in.height; ++y)
+        for (u32 x = 0; x < in.width; ++x) in.cell[x + y * in.width] = &grid[x + left + (y + top) * width];
+    return true;
+}
+
+// Recipe.matches and assemble of one recipe: false, or what it makes of the grid.
+bool make(u32 r, const Input& in, const CraftWorld* world, ItemStack& out) {
+    const rc::Crafting& c = rc::kCrafting[r];
+    switch (c.kind) {
+        case rc::kShaped:
+            if (!matches_shaped(c, in)) return false;
+            break;
+        case rc::kShapeless:
+            if (!matches_shapeless(c, in)) return false;
+            break;
+        case rc::kTransmute: return transmute(c, in, &out);
+        default: return special(c, in, world, out);
+    }
+    if (!c.patch) {
+        out = ItemStack(c.result, c.count);
+        return true;
+    }
+    const PatchId patch = result_patch(c.patch - 1);
+    patches().retain(patch);
+    out = ItemStack(c.result, c.count, patch);
+    return true;
+}
+
+}  // namespace
+
+ItemStack with_dyes(const ItemStack& stack, std::span<const u8> dyes) {
+    return stack.empty() || dyes.empty() ? stack : dyed(stack.with_count(1), stack, dyes);
+}
+
+ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world, u32* recipe, u32 hint) {
+    if (recipe) *recipe = kNoRecipe;
+    Input in;
+    if (!input_of(grid, width, height, in)) return {};  // RecipeMap.getRecipesFor: an empty input matches nothing
+    ItemStack out;
+    if (UNLIKELY(hint < rc::kCraftingCount) && make(hint, in, world, out)) {
+        if (recipe) *recipe = hint;
+        return out;
+    }
+    // Any recipe that matches names every item of the grid (or, as repair_item, all items): walk the shortest list.
     const ItemStack* fewest = nullptr;
     const Index& idx = index();
     u32 fewest_n = ~0u;
-    for (u32 y = 0; y < in.height; ++y) {
-        for (u32 x = 0; x < in.width; ++x) {
-            const ItemStack& s = grid[x + left + (y + top) * width];
-            in.cell[x + y * in.width] = &s;
-            if (s.empty()) continue;
-            // Any recipe that matches names every item of the grid (or, as repair_item, all items): walk the shortest list.
-            const u32 n = idx.first[s.item() + 1] - idx.first[s.item()];
-            if (n < fewest_n) fewest_n = n, fewest = &s;
-        }
+    for (u32 k = 0; k < in.size(); ++k) {
+        const ItemStack& s = *in.cell[k];
+        if (s.empty()) continue;
+        const u32 n = idx.first[s.item() + 1] - idx.first[s.item()];
+        if (n < fewest_n) fewest_n = n, fewest = &s;
     }
     for (u32 k = idx.first[fewest->item()]; k < idx.first[fewest->item() + 1]; ++k) {
-        const u32 r = idx.recipes[k];
-        const rc::Crafting& c = rc::kCrafting[r];
-        ItemStack out;
-        switch (c.kind) {
-            case rc::kShaped:
-                if (!matches_shaped(c, in)) continue;
-                break;
-            case rc::kShapeless:
-                if (!matches_shapeless(c, in)) continue;
-                break;
-            case rc::kTransmute:
-                if (!transmute(c, in, &out)) continue;
-                if (recipe) *recipe = r;
-                return out;
-            default:
-                if (!special(c, in, world, out)) continue;
-                if (recipe) *recipe = r;
-                return out;
-        }
-        if (recipe) *recipe = r;
-        if (!c.patch) return ItemStack(c.result, c.count);
-        const PatchId patch = result_patch(c.patch - 1);
-        patches().retain(patch);
-        return ItemStack(c.result, c.count, patch);
+        if (!make(idx.recipes[k], in, world, out)) continue;
+        if (recipe) *recipe = idx.recipes[k];
+        return out;
     }
     return {};
+}
+
+bool crafts(u32 recipe, const ItemStack* grid, u32 width, u32 height, const CraftWorld* world) {
+    Input in;
+    ItemStack out;
+    return recipe < rc::kCraftingCount && input_of(grid, width, height, in) && make(recipe, in, world, out);
+}
+
+// PlacementInfo.create (of a list: an ingredient a slot) and createFromOptionals (a slot may be without one), of what each
+// class's createPlacementInfo hands them.
+Placement placement_of(RecipeTable table, u32 row) {
+    Placement p;
+    const auto slot = [&](u16 ingredient) {
+        if (ingredient == rc::kNoIngredient) {
+            p.slots[p.slot_count++] = Placement::kEmptySlot;
+            return;
+        }
+        p.slots[p.slot_count++] = static_cast<i8>(p.count);
+        p.ingredients[p.count++] = ingredient;
+    };
+    switch (table) {
+        case RecipeTable::kCrafting: {
+            const rc::Crafting& c = rc::kCrafting[row];
+            switch (c.kind) {
+                case rc::kShaped:
+                    p.width = c.a, p.height = c.b;
+                    for (u32 k = 0; k < static_cast<u32>(c.a) * c.b; ++k) slot(c.ing[k]);
+                    break;
+                case rc::kShapeless:
+                    for (u32 k = 0; k < c.a; ++k) slot(c.ing[k]);
+                    break;
+                case rc::kTransmute:  // "ingredients.addAll(Collections.nCopies(maxMaterialCount, this.material))"
+                    slot(c.ing[0]);
+                    for (u32 k = 0; k < c.b; ++k) slot(c.ing[1]);
+                    break;
+                case rc::kDye:  // "List.of(this.target, this.dye)"
+                    slot(c.ing[0]);
+                    slot(c.ing[1]);
+                    break;
+                case rc::kImbue:  // (no ShapedRecipe: nine ingredients, the source the fifth)
+                    for (u32 k = 0; k < 9; ++k) slot(c.ing[k == 4 ? 0 : 1]);
+                    break;
+                default: break;  // CustomRecipe: PlacementInfo.NOT_PLACEABLE
+            }
+            break;
+        }
+        case RecipeTable::kCooking: slot(rc::kCooking[row].ingredient); break;
+        case RecipeTable::kStonecutting: slot(rc::kStonecutting[row].ingredient); break;
+        case RecipeTable::kSmithing:
+            for (const u16 ingredient : {rc::kSmithing[row].tmpl, rc::kSmithing[row].base, rc::kSmithing[row].addition})
+                slot(ingredient);
+            break;
+    }
+    return p;
 }
 
 void remaining(const ItemStack* grid, u32 width, u32 height, u32 recipe, ItemStack* out) {

@@ -123,6 +123,9 @@ enum class Type : u8 {
     // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
     // `modifier`.
     kLootModifier,
+    // recipe: the id of a recipe (ResourceKeyArgument over minecraft:recipe): an identifier as it is read - whether there is one
+    // of that name that can be learnt is asked when the line runs. The server suggests them (a client has no list of recipes).
+    kRecipe,
 };
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the

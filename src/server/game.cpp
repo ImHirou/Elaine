@@ -1214,6 +1214,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
     login.show_death_screen = true;
+    login.limited_crafting = limited_crafting_;
     login.dimension_type = dim_.type;
     login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
@@ -2265,9 +2266,20 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (rd.done()) on_rename_item(pi, typed.name);
             break;
         }
-        case sbid::kPlaceRecipe: {  // handlePlaceRecipe: the recipe book is not here, but it is a thing the player did
-            sb::PlaceRecipe::decode(rd);
-            if (rd.done()) acted(pi);
+        // The recipe book: server/records/recipe_book.cpp.
+        case sbid::kPlaceRecipe: {
+            const auto c = sb::PlaceRecipe::decode(rd);
+            if (rd.done()) on_place_recipe(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookSeenRecipe: {
+            const auto c = sb::RecipeBookSeenRecipe::decode(rd);
+            if (rd.done()) on_recipe_seen(pi, c);
+            break;
+        }
+        case sbid::kRecipeBookChangeSettings: {
+            const auto c = sb::RecipeBookChangeSettings::decode(rd);
+            if (rd.done()) on_recipe_book_settings(pi, c);
             break;
         }
         case sbid::kContainerButtonClick: {

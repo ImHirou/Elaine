@@ -11,8 +11,8 @@
 // The menus themselves are server/items/inventory.cpp (Menu, "stations"); what they make of their stacks is
 // item/stations.hpp; the maps of the cartography table are server/items/maps.cpp.
 //
-// Not here: statistics (INTERACT_WITH_...), the recipes a smithing table and a stonecutter unlock
-// (awardUsedRecipes: there is no recipe book).
+// Not here: statistics (INTERACT_WITH_...). The recipes a smithing table and a stonecutter unlock are the menu's to say
+// (Menu::award_used).
 #include <cmath>
 
 #include "server/game.hpp"

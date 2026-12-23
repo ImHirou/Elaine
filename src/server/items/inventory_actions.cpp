@@ -365,9 +365,16 @@ void Game::show_equipment(u32 pi, bool ticks) {
 
 void Game::apply_effects(u32 pi) {
     if (const u64 bytes = players_[pi].menu.worked(); UNLIKELY(bytes)) pay_copy(players_[pi], bytes / kMadeShare);
-    // By index: nothing below adds to the list, but drop() is far from here.
-    for (usize i = 0; i < effects_.size(); ++i) {
-        Effect& fx = effects_[i];
+    // The list is taken out while it is done: what is taken from a furnace may be an advancement, whose reward goes into the
+    // inventory and has effects of its own - which are done in there, or behind these, and are not to find these.
+    Effects doing;
+    for (usize i = 0;; ++i) {
+        if (i == doing.size()) {
+            doing.clear(), i = 0;
+            if (effects_.empty()) break;
+            doing.swap(effects_);
+        }
+        Effect& fx = doing[i];
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
@@ -385,10 +392,8 @@ void Game::apply_effects(u32 pi) {
                 players_[pi].menu.tell(fx.stack);
                 send(pi, cb::ContainerSetSlot{fx.slot, fx.value, 0, item::view(fx.stack)});
                 break;
-            case Effect::kFurnaceTaken:  // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience(player): where it stands
-                if (const Player& p = players_[pi]; p.menu.kind() == Menu::Kind::kFurnace && p.open_data[0] != kNone)
-                    pop_furnace_experience(furnaces_[p.open_data[0]], ents_.x[pi], ents_.y[pi], ents_.z[pi]);
-                break;
+            // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience (server/records/recipe_book.cpp)
+            case Effect::kFurnaceTaken: furnace_taken(pi); break;
             case Effect::kAnvilTaken:  // AnvilMenu.onTake: the levels, and the anvil (server/blocks/anvil.cpp)
                 if (players_[pi].menu.kind() == Menu::Kind::kAnvil) anvil_taken(pi, fx.value);
                 break;
@@ -401,7 +406,7 @@ void Game::apply_effects(u32 pi) {
             case Effect::kTraded: merchant_traded(pi, fx.value); break;
         }
     }
-    effects_.clear();
+    effects_.swap(doing);  // (both are empty: the list keeps its room)
 }
 
 // LivingEntity.drop(stack, thrownFromHand, prediction): the arm swings (SwingAnimation.DEFAULT,

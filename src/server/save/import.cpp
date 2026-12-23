@@ -725,7 +725,6 @@ constexpr struct {
                      {"immediate_respawn", 0},
                      {"keep_inventory", 0},
                      {"lava_source_conversion", 0},
-                     {"limited_crafting", 0},
                      {"locator_bar", 1},
                      {"max_block_modifications", 32768},
                      {"max_command_forks", 65536},

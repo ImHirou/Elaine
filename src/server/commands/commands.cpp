@@ -3146,6 +3146,39 @@ struct Game::Commands {
         return now;
     }
 
+    // ---- /recipe (give|take) <targets> (<recipe>|*)
+    // RecipeCommand: what a player is given or loses of the recipes it can learn - one of them, or all. What is counted is the
+    // displays that came into a book or went out of it (addRecipes, removeRecipes: "return recipesToAdd.size()"), and who had any
+    // (CommandResponseTracker: NON_ZERO); nothing for anybody is the command's failure.
+    static i32 recipe(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "targets", slots)) return 0;
+        RecipeNumber one = kNoRecipe;
+        std::span<const RecipeNumber> recipes = learnable_recipes();
+        if (const cmd::Value* named = in.value("recipe")) {  // (the argument: the command is called so as well)
+            // ResourceKeyArgument.getRecipe: "byKey(key).filter(r -> !r.value().isSpecial()).orElseThrow(...)"
+            one = find_recipe(named->text);
+            if (one == kNoRecipe || recipe_special(one)) return in.fail(tr("recipe.notFound").arg(named->text));
+            recipes = {&one, 1};
+        }
+        const bool give = in.has("give");
+        Tracked t;
+        i32 total = 0;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            const i32 n = give ? g.award_recipes(pi, recipes) : g.reset_recipes(pi, recipes);
+            total += n;
+            track(g, t, pi, n != 0);
+        }
+        const std::string k = give ? "commands.recipe.give" : "commands.recipe.take";
+        const Text failed = tr(k + ".failed");
+        feedback(
+            in, t.changed, tr(k + ".success.single").arg(total).arg(std::move(t.only)),
+            [&](u32 all, i32 sum) { return tr(k + ".success.multiple").arg(sum).arg(all); }, &failed, total);
+        return in.failed ? 0 : total;
+    }
+
     // ---- /weather (clear|rain|thunder) [<duration>]
     // WeatherCommand: for so many ticks - or, unsaid, for as long as the cycle would draw for it
     // (a clear spell: the wait for rain). The sky follows a hundredth a tick. What comes of the
@@ -3422,6 +3455,9 @@ void Game::init_commands() {
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    for (const std::string_view how : {"give", "take"})
+        for (const std::string_view what : {"<recipe:recipe>", "*"})
+            r.add("recipe " + std::string(how) + " <targets:players> " + std::string(what), cmd::kGamemasters, &C::recipe);
     r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
     r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);

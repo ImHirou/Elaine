@@ -44,6 +44,7 @@ constinit const Game::RuleField Game::kRuleFields[kGameRuleCount] = {
     {&Game::spawn_patrols_},
     {&Game::spawn_phantoms_},
     {&Game::spawn_wandering_traders_},
+    {&Game::limited_crafting_},
 };
 
 i32 Game::game_rule(u32 rule) const {
@@ -52,7 +53,8 @@ i32 Game::game_rule(u32 rule) const {
     return f.flag ? this->*f.flag : this->*f.number;
 }
 
-// This game's copy of a rule, and what comes of it here. (Nothing is told to anybody: tell_hub is the caller's.)
+// This game's copy of a rule, and what comes of it here. (That it was set is the caller's to say, and to hand to the other
+// games.)
 void Game::put_game_rule(u32 rule, i32 value) {
     const RuleField& f = kRuleFields[rule];
     DCHECK((f.flag != nullptr) == kGameRules[rule].flag);
@@ -61,6 +63,9 @@ void Game::put_game_rule(u32 rule, i32 value) {
     else
         this->*f.number = value;
     if (kGameRules[rule].setting == Setting::kSpawnMonsters) update_mob_spawning_flags();
+    // (Its clients are told of it with a game event: what a recipe book shows as makeable goes by it.)
+    if (kGameRules[rule].setting == Setting::kLimitedCrafting)
+        broadcast(proto::cb::GameEvent{proto::cb::GameEvent::kLimitedCrafting, value ? 1.0f : 0.0f});
     // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)
     if (kGameRules[rule].setting == Setting::kMaxEntityCramming)
         for (u32 slot = 0; slot < movers_.size(); ++slot) wake(slot);

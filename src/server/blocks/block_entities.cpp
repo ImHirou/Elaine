@@ -18,8 +18,6 @@
 // a menu does is server/items/inventory.cpp.
 //
 // What is NOT here:
-//   * the recipes a furnace has used are remembered for the experience they are worth, and given to nobody
-//     (the recipe book: there is none);
 //   * comparators (affectNeighborsAfterRemoval, getAnalogOutputSignal): there are none;
 //   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
 //   * what a leaving player has on a menu's cursor or in a crafting grid is not dropped: a
