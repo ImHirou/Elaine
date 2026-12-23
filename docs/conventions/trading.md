@@ -21,15 +21,14 @@ Its row in `kMerchants` (`merchants.cpp`, `MerchantClass`), each hook a method o
 | `update_trades(row)` | `updateTrades`, down to its last `addOffersFromTradeSet` | call `add_offers(row, set)` for each set: `trades::set_of(profession, level)` (`kNoSet`: it sells nothing), `trades::wandering_set(i)` |
 | `trades_updated(row)` | what `updateTrades` does behind that | - ; called once, when all those sets are in |
 | `reward_trade_xp(row, offer)` | `rewardTradeXp` | levels and orbs. `offer` is a copy: `update_trades` may be called from here |
-| `trading_stopped(row)` | what its `stopTrading` does beside `AbstractVillager`'s | - ; called when a trade ends, and only if there was one |
 | `level(row)`, `xp(row)` | what `openTradingScreen` is given, `getVillagerXp` | null: 1, and 0 |
 
 ## What it calls
 
 - **A click** (`mobInteract`): `offers_ready(pi, row, hand)` first. False: a map has to be looked for and there is nothing to show
-  yet - answer as if the screen had opened; the click is done again by itself (`interact_on`) when the offers are there, if the
-  same is in the hand still. True: go
-  on with `offers_of(row)->empty()`, then `set_trading_player(row, pi)` and `open_trading_screen(pi, row)`, in that order.
+  yet - answer as if the screen had opened; the click is done again by itself (`interact_on`) when the offers are there, if it is one
+  still (`merchant_asker`: in reach, no screen open, the same in the hand, not two hundred ticks ago). Of several who click the first
+  has it. True: go on with `offers_of(row)->empty()`, then `set_trading_player(row, pi)` and `open_trading_screen(pi, row)`, in that order.
 - **Its offers**: `offers_of(row)` is `getOffers` - it makes them if there are none, never null, good until anything is made. `set_offers`
   overrides them, `drop_offers` is "offers = null"; of whoever has its screen open neither leaves a result to take that was an
   offer's before (vanilla goes on selling it) - `show_offers` shows them the others. To restock is to walk them: `Offer::update_demand`, `uses = 0`,
@@ -82,7 +81,7 @@ levels nor restocks. What it does beside selling:
   `AbstractVillager` without a Brain, as `InteractGoal` is of any mob: a class that registers one enters its row. (`UseItemGoal`'s two
   rows say which of the trader's drinks they are.)
 - **It drinks** (`UseItemGoal`: `item_use.cpp` has what using is): a potion not to be seen when it is dark, milk when it is light and it is
-  not seen - as a rule twice, as in vanilla: that an effect hides it shows at the end of the tick, and its goals look before that.
+  not seen - twice, as in vanilla: that an effect hides it shows in the next tick, and its goals look in the one the drink is done in.
 - **It goes to where it was sent** (`trader_sent`: `wander_target`), ten blocks at a time, and then stays about its home.
 - **It leaves** when its `DespawnDelay` is over, of which no tick counts while it trades. Nought is for good. Its llamas ask it
   (`trader_stays`), and are after whoever hurts it (`TraderLlamaDefendWanderingTraderGoal`, `mob_llama.cpp`).
@@ -99,17 +98,11 @@ How many maps are made is held as those of chests are (`MapThrottle`): by who tr
 ## Tests
 
 `Trading.*`, `MerchantMenu.*` (`tests/unit/mobs/trader_test.cpp`): prices, the offer two stacks pay for, the tag and the bytes field by
-field, a set that is drawn, the screen. `Gossips.*`, `Villager.*` (`mobs/villager_test.cpp`), `tests/integration/scenarios/villager.py`
-(`-k villager_`), `compare.py mob_probe -k villager_own` (`mob_steps/villager.py`): the villager. `tests/integration/scenarios/trader.py` (`-k trader_`): a trade as a client is told of it, who may
+field, a set that is drawn, the screen. `tests/integration/scenarios/trader.py` (`-k trader_`): a trade as a client is told of it, who may
 trade and what ends it, the trader's own offers, a map that is waited for, its drinks, its way, its leaving, its llamas, the numbers in
 `world.json` - and, `--slow`, one that comes by itself. On both servers: `compare.py mob_probe -k trader` (`tools/vanilla/mob_steps/trader.py`).
 What a trader sells of its own is drawn by a sequence of the world's seed, and the probe's two worlds have not the same.
 
-## Where this differs from vanilla
-
-- A map among the offers comes some ticks late (above), and a click that waited for it is done only if the same is in the hand still.
-- Offers that are replaced while their screen is open leave no result to take; vanilla goes on selling the one that showed.
-- How often a client may choose among very many offers at once is held (`Game::may_work`): what is refused is made up for with the
-  whole menu.
-- What a villager has heard is told on and saved in the order it was heard in; vanilla's is a hash map's.
-- Statistics and advancements of a trade are nobody's here.
+Of a villager: `Gossips.*`, `Villager.*` (`tests/unit/mobs/villager_test.cpp`); `tests/integration/scenarios/villager.py` (`-k villager_`): what it
+sells and for how much, its levels, restocking, what it hears and forgets, what it takes up, its young, its bed;
+`compare.py mob_probe -k villager_own` (`tools/vanilla/mob_steps/villager.py`).
