@@ -133,7 +133,9 @@ struct ClassCode<Vex> {
             at.x = java_add(from.x, static_cast<i32>(t.next_int(15)) - 7);
             at.y = java_add(from.y, static_cast<i32>(t.next_int(11)) - 5);
             at.z = java_add(from.z, static_cast<i32>(t.next_int(15)) - 7);
-            if (!world::is_air(t.g.world_.block(at.x, at.y, at.z))) continue;  // isEmptyBlock
+            // isEmptyBlock (over and under the world there is nothing; `bound_pos` may be any three numbers)
+            const world::Dimension& w = t.g.world_;
+            if (at.y >= w.min_y() && at.y <= w.max_y() && !world::is_air(w.block(at.x, at.y, at.z))) continue;
             const double x = static_cast<double>(at.x) + 0.5, y = static_cast<double>(at.y) + 0.5,
                          z = static_cast<double>(at.z) + 0.5;
             ai::set_wanted_position(t.mind, x, y, z, 0.25);
