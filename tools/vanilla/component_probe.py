@@ -260,9 +260,11 @@ def cases() -> list[tuple[str, str, bytes]]:
     hover("show_entity, a name that is a number", {"action": "show_entity", "id": "minecraft:pig", "uuid": IntArray((1, 2, 3, 4)), "name": 5})
     hover("show_entity, a short uuid string", {"action": "show_entity", "id": "minecraft:pig", "uuid": "1-2-3-4-5"})
 
+    # ---- a score is kept as it is written: nobody resolves the name of a stack
+    name("score", {"score": {"name": "x", "objective": "y"}})
+
     # ---- contents this server does not read
     name("selector", {"selector": "@a"})
-    name("score", {"score": {"name": "x", "objective": "y"}})
     name("nbt", {"nbt": "a.b", "entity": "@s"})
     name("object: an atlas sprite", {"object": "atlas", "sprite": "minecraft:block/stone"})
     name("sprite alone", {"sprite": "minecraft:block/stone"})
