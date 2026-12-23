@@ -19,13 +19,13 @@ namespace {
 
 constexpr u32 kNone = entity::kNone;
 
-// The one it is after (ATTACK_TARGET), where that is still somebody. kNone: gone.
-u32 attack_target(Game::MobTick& t, const entity::Store& ents) {
-    const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
-    return m ? ents.resolve(m->v.entity) : kNone;
-}
-
 }  // namespace
+
+// The one it is after (ATTACK_TARGET), where that is still somebody. kNone: gone.
+u32 Behaviors::attack_target(T& t) {
+    const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
+    return m ? t.g.ents_.resolve(m->v.entity) : kNone;
+}
 
 // Its trigger: "targetFinderFunction.get(level, body)" - none: no; "body.canAttack(target)" - no: no; else it is
 // after them, and since when it could not reach where it walks is forgotten.
@@ -72,15 +72,15 @@ bool Behaviors::start_attacking_trigger(T& t, const Row& row, void*) {
     return true;
 }
 
-// Its trigger: one it sees and that is within its reach (BehaviorUtils.isWithinAttackRange: of a mob that holds
-// nothing that shoots, Mob.isWithinMeleeAttackRange) is not walked to any more; another is looked at, and walked to.
+// Its trigger: one it sees and that is within its reach (BehaviorUtils.isWithinAttackRange, a block short of what it shoots
+// with: PROJECTILE_ATTACK_RANGE_BUFFER) is not walked to any more; another is looked at, and walked to.
 bool Behaviors::walk_to_attack_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     // (Gone, and not yet let be - that is asked behind this: it walks on to where it last knew them, as vanilla's
     // does to where what it still holds last was.)
     if (target == kNone) return true;
-    if (visible_contains(t, target) && g.within_melee_range(t, target)) {
+    if (visible_contains(t, target) && g.within_attack_range(t, target, 1)) {
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryWalkTarget);
     } else {
         set_look_target(t, entity_tracker(g, target, true));
@@ -93,9 +93,12 @@ bool Behaviors::walk_to_attack_trigger(T& t, const Row& row, void*) {
 // body.doHurtTarget(level, target)"), and does not hit again for its cooldown.
 bool Behaviors::melee_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     if (target == kNone) return false;
-    // (isHoldingUsableNonMeleeWeapon: "body.isHolding(body::canUseNonMeleeWeapon)" - Mob's says no of everything.)
+    // isHoldingUsableNonMeleeWeapon: "body.isHolding(body::canUseNonMeleeWeapon)"
+    if (g.can_use_non_melee(t.row, g.equipment(t.row, item::equip::kMainhand)) ||
+        g.can_use_non_melee(t.row, g.equipment(t.row, item::equip::kOffhand)))
+        return false;
     if (!g.within_melee_range(t, target) || !visible_contains(t, target)) return false;
     set_look_target(t, entity_tracker(g, target, true));
     g.mob_swing(t.row);
@@ -112,7 +115,7 @@ bool Behaviors::stop_attacking_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    const u32 target = attack_target(t, g.ents_);
+    const u32 target = attack_target(t);
     const ai::Memory* since = ai::memory_of(b, d, mobs::kMemoryCantReachWalkTargetSince);
     const bool tired = since && t.env.game_time - since->v.time > 200;
     // CreakingAi.isAttackTargetStillReachable: a player who is one of those it sees and may attack, as its sensor last found

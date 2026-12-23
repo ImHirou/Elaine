@@ -19,11 +19,12 @@ def _turtle_shows(e, key: int) -> bool:
     return e.data.get(key) == (BOOL, True)
 
 
-def _runs_within(a: Client, mobs: list, ticks: int, done=None) -> list:
-    """What of its goals each of these is told to run in some of so many ticks - fewer, if `done` says so before."""
+def _runs_within(a: Client, mobs: list, ticks: int, done=None, by: int = 1) -> list:
+    """What of its goals each of these is told to run in some of so many ticks - fewer, if `done` says so before. `by`: asked with
+    every so many of them (what runs for longer than that is not missed)."""
     ran = [set() for _ in mobs]
-    for _ in range(ticks):
-        step_game(a, 1)
+    for _ in range(0, ticks, by):
+        step_game(a, by)
         for i, e in enumerate(mobs):
             ran[i].update(_running(a, e))
         if done and done():
@@ -154,7 +155,7 @@ def test_turtle_goes_home_to_lay(srv: Server):
     run_command(a, f"fill {home[0] - 1} {y - 1} {z - 8} {home[0] + 2} {y - 1} {z + 8} sand")
     idle = _turtle(a, (x + 2.5, y, z + 0.5), QUICK_TURTLE, _home(*home))
     young = _turtle(a, (x + 2.5, y, z + 3.5), QUICK_TURTLE, YOUNG_TURTLE, "has_egg:1b", _home(*home))
-    for ran in _runs_within(a, [idle, young], 60):
+    for ran in _runs_within(a, [idle, young], 60, by=2):
         assert "TurtleGoHomeGoal" not in ran and "TurtleLayEggGoal" not in ran, ran
     run_command(a, "kill @e[type=turtle]")
     step_game(a, 22)
@@ -219,7 +220,7 @@ def test_turtle_travels_the_sea(srv: Server):
     was, far = middle, 0.0
     ran = [set(), set()]
     for _ in range(80):
-        for i, new in enumerate(_runs_within(a, [swims, laden], 5)):
+        for i, new in enumerate(_runs_within(a, [swims, laden], 5, by=5)):
             ran[i] |= new
         far = max(far, math.dist(swims.pos, was))
         assert x + 1.5 < swims.pos[0] < x + 35.5 and z - 16.5 < swims.pos[2] < z + 17.5 and y - 3.01 < swims.pos[1] < y, swims.pos
@@ -251,8 +252,8 @@ def test_turtle_panics_to_water(srv: Server):
 
 @test()
 def test_turtle_grows_up_and_leaves_a_scute(srv: Server):
-    """A young turtle that grows up leaves a scute where it stands (Turtle.ageBoundaryReached), and one whose five minutes after
-    breeding are over does not. A young one is hurt and dies with a voice of its own; on land a grown one is heard now and then,
+    """A young turtle that grows up leaves a scute where it stands (Turtle.ageBoundaryReached), unless the game rule mob_drops says
+    no; and one whose five minutes after breeding are over does not. A young one is hurt and dies with a voice of its own; on land a grown one is heard now and then,
     a young one is not, and neither is one that swims."""
     a = monster_start(srv)
     BABY, S = mc.AGEABLE_DATA["kBaby"], mc.SOUND
@@ -268,6 +269,14 @@ def test_turtle_grows_up_and_leaves_a_scute(srv: Server):
     assert scute.data[D_ITEM][1][:2] == (I["kTurtleScute"], 1), scute.data
     assert _flat_distance(scute, x + 3.5, z + 0.5) < 1.5, scute.pos
     run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "kill @e[type=item]")        # (what the two left)
+    run_command(a, "gamerule minecraft:mob_drops false")
+    young = _turtle(a, (x + 3.5, y, z + 0.5), NO_SPEED, "Age:-2")
+    step_game(a, 6)
+    assert young.data[BABY] == (BOOL, False) and not of_type(a, "kItem"), (young.data, of_type(a, "kItem"))
+    run_command(a, "gamerule minecraft:mob_drops true")
+    run_command(a, "kill @e[type=turtle]")
     step_game(a, 22)
 
     voices = {S["kEntityTurtleHurt"], S["kEntityTurtleDeath"], S["kEntityTurtleHurtBaby"], S["kEntityTurtleDeathBaby"]}
@@ -339,7 +348,7 @@ def test_turtle_young_one_is_hunted_on_land(srv: Server):
         """Whether the zombie is after somebody within so many ticks. (The young one is kept in the middle, where it is seen over the
         rim.)"""
         for _ in range(0, ticks, 10):
-            if "ZombieAttackGoal" in _runs_within(a, [zombie], 10)[0]:
+            if "ZombieAttackGoal" in _runs_within(a, [zombie], 10, by=5)[0]:
                 return True
             run_command(a, "tp @e[tag=y] {} {} {}".format(*middle))
         return False

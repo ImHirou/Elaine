@@ -14,9 +14,7 @@
 //
 // What it is at - that it goes home, travels, digs - no tag says, as in vanilla: one that comes back with its chunk begins anew.
 //
-// What is NOT here:
-//   * the statistics and the advancements of whoever bred two (TurtleBreedGoal.breed);
-//   * the game rule mob_drops, which breed and ageBoundaryReached ask: as it is made, on.
+// What is NOT here: the statistics and the advancements of whoever bred two (TurtleBreedGoal.breed).
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -150,7 +148,9 @@ struct ClassCode<Turtle> {
         Game& g = t.g;
         g.ents_.set_shown(t.row, ed::turtle::kHasEgg, 1);
         g.both_bred(t, partner);
-        // "new ExperienceOrb(level, animal.getX(), animal.getY(), animal.getZ(), random.nextInt(7) + 1)"
+        // "if (getGameRules().get(GameRules.MOB_DROPS)) addFreshEntity(new ExperienceOrb(level, animal.getX(), animal.getY(),
+        // animal.getZ(), random.nextInt(7) + 1))"
+        if (!g.mob_drops_) return;
         g.spawn_orb(t.self.x, t.self.y, t.self.z, static_cast<i32>(t.next_int(7)) + 1);
         t.row = g.ents_.by_slot(t.slot);
     }
@@ -349,10 +349,10 @@ struct ClassCode<Turtle> {
         return false;  // (what goes on with it is its goal, which runs at rest too)
     }
 
-    // ageBoundaryReached: one that has grown up leaves a scute ("dropFromGiftLootTable(level, BuiltInLootTables.TURTLE_GROW,
-    // this::spawnAtLocation)").
+    // ageBoundaryReached: one that has grown up leaves a scute, by the game rule mob_drops ("dropFromGiftLootTable(level,
+    // BuiltInLootTables.TURTLE_GROW, this::spawnAtLocation)").
     static void aged(Game& g, u32 row, bool was_baby) {
-        if (!was_baby) return;
+        if (!was_baby || !g.mob_drops_) return;
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
         loot::Drop drops[loot::kMaxDrops];
         const u32 n = g.mob_loot(row, gen::loot::kTurtleGrow, nullptr, drops);

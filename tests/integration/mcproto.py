@@ -1956,7 +1956,7 @@ def lp_vec3(v: tuple) -> bytes:
 
 VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
                                                "kChickenSoundVariant", "kFrogVariant", "kCatVariant", "kCatSoundVariant",
-                                               "kZombieNautilusVariant")}
+                                               "kZombieNautilusVariant", "kWolfVariant", "kWolfSoundVariant")}
 
 
 def read_entity_data(r: Reader) -> dict[int, tuple]:
@@ -1978,7 +1978,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser == SERIALIZER["kLong"]:                # (EntityDataSerializers.LONG: ByteBufCodecs.VAR_LONG)
             value = r.varlong()
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
-                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"]):
+                     SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"], SERIALIZER["kCopperGolemState"],
+                     SERIALIZER["kWeatheringCopperState"]):
             value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
@@ -2001,6 +2002,16 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = unpack_block_pos(r.u64())
         elif ser == SERIALIZER["kOptionalBlockPos"]:    # whether there is one, then the position (a sleeper's bed)
             value = unpack_block_pos(r.u64()) if r.bool() else None
+        elif ser == SERIALIZER["kOptionalLivingEntityReference"]:   # whether there is one, then its UUID (whose a tame animal is)
+            value = r.uuid() if r.bool() else None
+        elif ser == SERIALIZER["kOptionalGlobalPos"]:   # whether there is one, then the dimension's name and the position
+            value = (r.str(), unpack_block_pos(r.u64())) if r.bool() else None
+        elif ser == SERIALIZER["kBlockState"]:          # a block state's id
+            value = r.varint()
+        elif ser == SERIALIZER["kVector3"]:
+            value = (r.f32(), r.f32(), r.f32())
+        elif ser == SERIALIZER["kQuaternion"]:
+            value = (r.f32(), r.f32(), r.f32(), r.f32())
         elif ser == SERIALIZER["kOptionalBlockState"]:  # a block state's id - nought for none (an enderman's block)
             value = r.varint() or None
         elif ser == SERIALIZER["kOptionalUnsignedInt"]:  # one more than the number - nought for none (whom a frog's tongue is out for)

@@ -19,7 +19,6 @@
 // What is NOT here:
 //   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
 //     one that can hold four) is pulled as it is there;
-//   * mob_griefing, whose rule is as it is made;
 //   * the statistic and the advancement of who used the item.
 #include "server/entities/leashes.hpp"
 
@@ -266,7 +265,7 @@ u32 Game::lead_holder(u32 slot) {
                        (dirty_[holder] & kLeaving) && !players_[holder].dead && !players_[holder].respawn_whole);
     if (away && !gone) return kNone;
     if (gone || holder == kNone || !holds_leads(holder)) {
-        let_go(slot, true);  // (GameRules.ENTITY_DROPS is as it is made)
+        let_go(slot, entity_drops_);  // "if (getGameRules().get(ENTITY_DROPS)) dropLeash(); else removeLeash()"
         return kNone;
     }
     return holder;
@@ -548,7 +547,7 @@ void Game::tick_knot(u32 slot) {
 
 // BlockAttachedEntity.hurtServer, whatever the damage - and skipAttackInteraction, a player's hand. False: it takes nothing.
 bool Game::hurt_knot(u32 row, const DamageSource& source) {
-    if (invulnerable_to_base(row, source)) return false;
+    if (invulnerable_to_base(row, source) || spared_by_rule(source)) return false;
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     take_knot(row, true, by);
     return true;
