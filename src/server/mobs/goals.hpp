@@ -512,6 +512,7 @@ struct Goals {
     static bool spider_target_can_use(T& t, const Row& row, void* state);
     // ---- goals_attack.cpp: how it fights, and what it keeps away from
     static bool melee_can_use(T& t, const Row& row, void* state);
+    static void melee_let_go(T& t, void* state);  // ...it could, and does not: the way it found is nobody's
     static bool spider_attack_can_use(T& t, const Row& row, void* state);
     static bool melee_can_continue(T& t, const Row& row, void* state);
     static void melee_start(T& t, const Row& row, void* state);

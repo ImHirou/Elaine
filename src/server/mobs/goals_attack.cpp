@@ -120,6 +120,14 @@ bool Goals::melee_can_use(T& t, const Row&, void* state) {
     return s.path || g.within_melee_range(t, target);
 }
 
+void Goals::melee_let_go(T& t, void* state) {
+    MeleeState& s = *static_cast<MeleeState*>(state);
+    ai::Nav& nav = t.way().nav;
+    ai::nav_take(nav);
+    if (s.path != nav.path) t.env.pool.drop(s.path);
+    s.path = nullptr;
+}
+
 bool Goals::melee_can_continue(T& t, const Row& row, void*) {
     const u32 target = t.g.target_of(t.row, t.mind);
     if (target == kNone) return false;
@@ -134,11 +142,7 @@ bool Goals::melee_can_continue(T& t, const Row& row, void*) {
 bool Goals::spider_attack_can_use(T& t, const Row& row, void* state) {
     if (!melee_can_use(t, row, state)) return false;
     if (LIKELY(!t.g.is_vehicle(t.row))) return true;
-    MeleeState& s = *static_cast<MeleeState*>(state);
-    ai::Nav& nav = t.way().nav;
-    ai::nav_take(nav);
-    if (s.path != nav.path) t.env.pool.drop(s.path);
-    s.path = nullptr;
+    melee_let_go(t, state);
     return false;
 }
 
