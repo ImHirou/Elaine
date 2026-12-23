@@ -1069,22 +1069,22 @@ bool Game::push_entities(u32 row, float width, float height) {
         // sleeps: neither is pushed. A shulker pushes who is in it in its own tick, though, and has one every tick: one that
         // rests has it again, whoever came in by itself. (Not for another shulker: between two there is nothing to push, and
         // two that touch would keep each other from ever resting.)
-        if (UNLIKELY(ents_.type[other] == entity_type::kShulker)) {
-            if (ents_.type[row] != entity_type::kShulker) wake(slot);
-            continue;
-        }
-        // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
-        if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (row < np && other < np) continue;                                      // (and no player by another: see above)
-        if (UNLIKELY(sleeping(other))) continue;                                   // LivingEntity.push: "if (!isSleeping())"
-        if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
+        const bool shulker = UNLIKELY(ents_.type[other] == entity_type::kShulker);
+        if (shulker && ents_.type[row] != entity_type::kShulker) wake(slot);
+        // Entity.push(Entity): "if (!isPassengerOfSameVehicle(entity) && !entity.noPhysics && !this.noPhysics)" - nobody pushes a
+        // dragon, nor it anybody. (And no player is pushed by another: see above.)
+        const bool apart = shulker || UNLIKELY(movers_[slot].kind == gp::kMoverDragon) || (row < np && other < np) ||
+                           UNLIKELY(sleeping(other)) || (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row));
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;
-        if (!phys::push_impulse(from, at, xa, za)) continue;
-        // "if (!isVehicle() && isPushable()) push(...)", of either
-        if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
-        if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
-        pushed = true;
+        if (LIKELY(!apart) && phys::push_impulse(from, at, xa, za)) {
+            // "if (!isVehicle() && isPushable()) push(...)", of either
+            if (LIKELY(!is_vehicle(other))) push(other, -xa, 0.0, -za);
+            if (pushable && LIKELY(!is_vehicle(row))) push(row, xa, 0.0, za);
+            pushed = true;
+        }
+        // (Whatever came of that: a method that goes on behind "super.push(..)", "super.doPush(..)" does so of who sleeps, too,
+        // of who sits on what it sits on, and of who is too close for an impulse.)
         if (!was_pushed(slot)) return true;
     }
     return pushed;

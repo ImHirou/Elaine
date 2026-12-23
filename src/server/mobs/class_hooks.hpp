@@ -41,7 +41,7 @@ struct ClassHooks {
     // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
     // What its tick() does ahead of "super.": where it is, how it moves (`ents_.vx`) and how large it is afterwards is what the
     // rest of its tick goes by. `row` is where the mob is then; false: it is gone. (Of one that rests, too, which wakes if it
-    // moves.)
+    // moves: so what an aiStep counts ahead of "super." while it rests - a fox, since when it has not eaten - is done here.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
     // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
     // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
@@ -194,7 +194,8 @@ struct ClassHooks {
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
-    // isSleeping, of what sleeps in no bed: it goes through no portal, nobody pushes it, and no wall smothers it.
+    // isSleeping, of what sleeps in no bed: it goes through no portal, no wall smothers it, and who pushes it moves neither
+    // (LivingEntity.push(entity)) - in its own turn it pushes who is awake, as anybody does.
     bool (*sleeps)(const Game& g, u32 row) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;

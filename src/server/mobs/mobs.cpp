@@ -1337,14 +1337,18 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     const entity::Handle victim = ents_.handle(target);
     float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));
     const ItemStack weapon = equipment(t.row, item::equip::kMainhand);  // getWeaponItem (a copy: a hit may move what holds it)
-    // ItemStack.getDamageSource(mob): its DAMAGE_TYPE, else "damageSources().mobAttack(mob)".
+    // ItemStack.getDamageSource(mob): its DAMAGE_TYPE, else its class's - a mace's, of who comes down on what it hits, as a fox
+    // does that pounces -, else "damageSources().mobAttack(mob)".
+    const bool mace = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace;
     DamageSource source;
     const u32 of_item = item::damage_type_of(weapon);
-    source.type = of_item != gen::combat::kNone ? of_item : dmg::kMobAttack;
+    source.type = of_item != gen::combat::kNone        ? of_item
+                  : UNLIKELY(mace) && can_smash(t.row) ? static_cast<u32>(dmg::kMaceSmash)
+                                                       : static_cast<u32>(dmg::kMobAttack);
     source.cause = source.direct = slot;
     const item::Hit who{ents_.type[target], t.mind.type, t.mind.type};
-    damage = item::enchanted_damage(weapon, who, damage);  // EnchantmentHelper.modifyDamage
-    // (Item.getAttackDamageBonus: a mace's, for the fall behind it - no mob comes down on what it hits.)
+    damage = item::enchanted_damage(weapon, who, damage);                  // EnchantmentHelper.modifyDamage
+    if (UNLIKELY(mace)) damage = damage + mace_bonus(t.row, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
     const bool was_hurt = hurt(target, source, damage);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return was_hurt;
     target = ents_.resolve(victim);
@@ -1358,6 +1362,8 @@ bool Game::hurt_target(MobTick& t, u32 target) {
                   static_cast<double>(-phys::mth_cos(yaw)), {&source, damage, true});
         ents_.vx[t.row] = ents_.vx[t.row] * 0.6, ents_.vz[t.row] = ents_.vz[t.row] * 0.6;
     }
+    if (UNLIKELY(mace) && target != kNone && living(target))
+        mace_hurt_enemy(t.row, victim);  // "weaponItem.hurtEnemy(livingTarget, this)"
     // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.
     post_attack_effects(victim, source, &weapon);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
