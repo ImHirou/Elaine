@@ -320,6 +320,7 @@ phys::Kind Game::kind_of(u32 slot, u32 row) const {
     if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && has_own_size(row, *cold)) {
         const PoseSize size = size_of(row);
         phys::resize(kind, size.width, size.height, size.eyes);
+        if (const auto fn = hooks_of(ents_.type[row]).body; UNLIKELY(fn != nullptr)) fn(*this, row, kind);
     }
     return kind;
 }
@@ -524,6 +525,7 @@ bool Game::think_at_rest(u32 slot) {
             if (kind != &own) own = *kind, kind = &own;
             const PoseSize size = size_of(row);
             phys::resize(own, size.width, size.height, size.eyes);
+            if (const auto fn = hooks_of(ents_.type[row]).body; UNLIKELY(fn != nullptr)) fn(*this, row, own);
         }
     }
     // What a monster's class does before and behind its tick is done of one that stands too: the light it

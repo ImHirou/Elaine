@@ -15,6 +15,7 @@
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/cubes.hpp"
 #include "server/mobs/pickup.hpp"
 #include "world/fluid.hpp"
 
@@ -293,8 +294,9 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             for (u32 a = 0; a < 3; ++a) seat[a] = seat[a] + more[a];
             break;
         }
-        case gr::kSeatCube:  // AbstractCubeMob: "dimensions.height() - 0.015625 * getSize() * scale" (all of size one here)
-            seat[1] = static_cast<double>(size_of(vehicle).height) - 0.015625;
+        case gr::kSeatCube:  // AbstractCubeMob: "(double) dimensions.height() - 0.015625 * (double) getSize() * (double) scale"
+            seat[1] =
+                static_cast<double>(size_of(vehicle).height) - 0.015625 * static_cast<double>(CubeCode::size(*this, vehicle));
             break;
         case gr::kSeatBoat: {  // AbstractBoat
             const bool chest = v.room == 1;

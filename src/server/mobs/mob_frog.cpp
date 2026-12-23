@@ -20,6 +20,7 @@
 #include "server/mobs/behaviors_jump.hpp"
 
 #include "ai/path_type.hpp"
+#include "server/mobs/cubes.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -66,8 +67,9 @@ void Game::frog_memories(u32 row) {
 }
 
 // Frog.canEat: "if (entity instanceof AbstractCubeMob cubeMob && cubeMob.getSize() != 1) return false; return
-// entity.is(EntityTypeTags.FROG_FOOD)" - and of size one every cube here is (gen_attributes.SMALLEST_CUBE).
+// entity.is(EntityTypeTags.FROG_FOOD)".
 bool Game::frog_eats(u32 row) const {
+    if (CubeCode::is_cube(ents_.type[row]) && CubeCode::size(*this, row) != 1) return false;
     for (const unsigned short type : mobs::kFrogEats)
         if (type == ents_.type[row]) return true;
     return false;
@@ -166,8 +168,7 @@ void Behaviors::tongue_eat(T& t, u32 target) {
     if (!(g.health(target) > 0.0f)) return;  // "target.isAlive()"
     g.mob_attack(t, target);
     if ((target = g.ents_.resolve(who)) == kNone || g.health(target) > 0.0f) return;
-    g.effects_of_the_dead(target, true);
-    if ((target = g.ents_.resolve(who)) != kNone) g.remove_entity(g.ents_.slot[target]);
+    g.remove_entity(g.ents_.slot[target], false, true);  // "if (!entity.isAlive()) entity.remove(KILLED)"
     t.row = g.ents_.by_slot(t.slot);
 }
 

@@ -158,6 +158,10 @@ struct Kind {
     bool passes_walls = false;  // a Vex: without physics for the length of its tick - but blocks act on it (isAffectedByBlocks)
     double liquid_jump = 0.0;   // jumpInLiquid: what it adds in a fluid (a bee's 0.01), where that is not a Mob's
     double tick_keeps = 1.0;    // what the tail of its tick leaves of how fast it goes up or down (a bat's 0.6: Body::hangs)
+    // ---- of what hops (the game's to set, by its size: ClassHooks::body)
+    bool hops = false;  // AbstractCubeMob.jumpFromGround: a jump is as fast as its power, however weak that is or fast it rose
+    float hop_more = 0.0f;   // ...and MagmaCube's, which has so much on top of its power: "(float) getSize() * 0.1f"
+    double lava_leap = 0.0;  // MagmaCube.jumpInLiquid, in lava: as fast as this, whatever it was - 0: as a Mob's
 };
 // AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
 inline constexpr double kWindChargeDown = 0.15000000596046448;

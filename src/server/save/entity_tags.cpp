@@ -731,7 +731,15 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // health that is held to what it may be now, and is all of that where the tag names none.
     bool healthy = false;
     float health = 0.0f;
+    // What was kept of the tag for the hooks of its classes (keep_saved) - of which some is read ahead of all that: a cube's
+    // size.
+    const std::vector<u8> own_keys = std::move(t.own_keys);
+    nbt::Doc own_doc;
+    const bool has_own = !own_keys.empty() && own_doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
+    const nbt::Tag own_tag = has_own ? own_doc.root() : nbt::Tag{};
+    if (const auto fn = hooks_of(ents_.type[row]).loading; UNLIKELY(fn != nullptr)) fn(*this, row, own_tag);
     if (entity_type::kInfo[ents_.type[row]].living) {
+        take_kept_attributes(slot, t.kept_attributes);
         if (!t.attributes.empty()) {
             for (const TagAttribute& a : t.attributes)
                 if (ents_.attrs.has(slot, a.attribute)) ents_.attrs.apply(slot, a.attribute, a.base, a.modifiers);
@@ -753,7 +761,6 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const i32 scute_time = t.scute_time;
     const i32 time_in_overworld = t.time_in_overworld;
     const bool cannot_be_hunted = t.cannot_be_hunted;
-    const std::vector<u8> own_keys = std::move(t.own_keys);
     // Who hurt it (LivingEntity.lastHurtByMob, lastHurtByPlayer): looked for by the UUID when it is asked for, not now - its
     // chunk may be the next to come. And since when, in its own ticks: of which it has had none (Entity.tickCount is nought
     // as it is read).
@@ -792,11 +799,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
-        if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) {
-            nbt::Doc doc;  // (what was kept of the tag for it: keep_saved)
-            const bool some = !own_keys.empty() && doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
-            fn(*this, ents_.by_slot(slot), *mind_of(slot), some ? doc.root() : nbt::Tag{});
-        }
+        if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(slot), *mind_of(slot), own_tag);
     };
     // "activeEffects.clear()", then each of them put.
     const bool affected = !effects.empty() || ents_.effects.any(slot);
@@ -821,6 +825,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
+    t.cold.shown = std::move(c.shown);  // (no tag of its own has these: they are its classes' - ClassHooks::loading, loaded)
     c = std::move(t.cold);
     // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
     if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);

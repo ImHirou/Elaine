@@ -769,10 +769,8 @@ measurement can show, and none that it can rule out.
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
 - What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
-  are read: "Combat"), what the
-  size of a slime, a magma cube or a sulfur cube sets (`AbstractCubeMob.setSize`: its `Size` is not
-  kept, every one is of size one, and the table says what that is made with - one health, a sulfur
-  cube four: `gen_attributes.SMALLEST_CUBE`). (The frost of powder snow on the speed is written:
+  are read: "Combat"), what the size of a sulfur cube sets (it is of size one, with four health:
+  `gen_attributes.SMALLEST_CUBE`; a slime's and a magma cube's do). (The frost of powder snow on the speed is written:
   `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and it
   cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as there:
   "Health and damage".)
@@ -2915,8 +2913,8 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a slime's size, a rider, a
-pillager that is a raid's captain - which is as the mob is made; who lit a TNT; the world
+`DeathLootTable`, and what nothing keeps of a mob that a table asks for - a pillager that is a
+raid's captain - which is as the mob is made; who lit a TNT; the world
 border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
@@ -3202,9 +3200,8 @@ An effect whose consequence needs what this server has not is kept, ticked, show
 saved all the same - the precedent is an attribute nothing reads: raid omen (no raid; a bad omen
 becomes one in a village, of which there is
 none - and a trial omen where a trial spawner sees its holder: docs/conventions/spawning.md), hero of the village, luck
-(no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
-slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
-makes something of. Splash and lingering potions and tipped arrows want things that fly; the
+(no loot table here has bonus rolls: the generator stops at one), and night vision, nausea,
+darkness, which only a client makes something of. Splash and lingering potions and tipped arrows want things that fly; the
 beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
 a brain.
 
@@ -3362,7 +3359,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
 entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
-`keep_inventory`; a slime's by its size (it is the smallest); trading; statistics and advancements.
+`keep_inventory`; trading; statistics and advancements.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -5307,7 +5304,7 @@ None of it is touched unless a command runs.
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: what the
-  classes below those add where a type has no mind here (a slime's `Size`; a villager's `Offers` are, if a tag said them); of a player
+  classes below those add where a type has no mind here (a sulfur cube's `Size`; a villager's `Offers` are, if a tag said them); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's

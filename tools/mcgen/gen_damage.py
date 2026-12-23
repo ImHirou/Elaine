@@ -65,7 +65,7 @@ SOUND_BY_HAND = {
     ("getDeathSound", "Nautilus"): ("eyes", "NAUTILUS_DEATH", "NAUTILUS_DEATH_ON_LAND"),
     ("getHurtSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_HURT", "ZOMBIE_NAUTILUS_HURT_ON_LAND"),
     ("getDeathSound", "ZombieNautilus"): ("eyes", "ZOMBIE_NAUTILUS_DEATH", "ZOMBIE_NAUTILUS_DEATH_ON_LAND"),
-    # A cube of size 1, which is what one is made as here (its size is entity data nothing sets): isTiny().
+    # A cube of size 1: isTiny(). What a larger one is heard with its own code says (ClassHooks::hurt_sound).
     ("getHurtSound", "MagmaCube"): "MAGMA_CUBE_HURT_SMALL",
     ("getDeathSound", "MagmaCube"): "MAGMA_CUBE_DEATH_SMALL",
     ("getHurtSound", "Slime"): "SLIME_HURT_SMALL",
@@ -77,7 +77,7 @@ SOUND_BY_HAND = {
     ("getHurtSound", "AbstractCubeMob"): None,                      # abstract
     ("getDeathSound", "AbstractCubeMob"): None,
 }
-# getSoundVolume where it is no constant: 0.4 times the size of a cube (1), a grown happy ghast's.
+# getSoundVolume where it is no constant: 0.4 times the size of a cube (of size 1: ClassHooks::volume has the rest), a grown happy ghast's.
 VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
 # getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5: none here). The classes
 # with another: a player's and a happy ghast's is 1, a bat's 0.95 of LivingEntity's, a parrot's the same draw by

@@ -39,7 +39,7 @@ lives in the water the rules, the places and the obstruction are entered already
 for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
 `TropicalFish.isMaxGroupSizeReached`.)
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a witch): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
 before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
@@ -209,8 +209,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
-  one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
-  beaten.
+  one imported from vanilla as well. Of what the chambers make, a breeze has no mind here: it stands there, and can be beaten.
 
 ## The custom spawners (`server/mobs/custom_spawners.*`)
 
@@ -270,7 +269,7 @@ what a client is not told.
   biome of another kind does.
 - **Of the custom spawners** those whose file is empty ("The custom spawners").
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
-  name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
+  name is).
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and

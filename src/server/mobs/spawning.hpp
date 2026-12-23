@@ -60,6 +60,7 @@ struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
     u8 size = 0;                // AgeableMobGroupData.groupSize
     float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
+    bool young = true;          // ...shouldSpawnBaby: of a slime's not, and nothing is drawn for it
     bool baby = false;          // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)

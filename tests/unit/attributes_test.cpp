@@ -137,20 +137,19 @@ TEST(Attributes, TheTablesAreTheGames) {
     EXPECT_FALSE(a.has(pig, attr::kAttackDamage));
     EXPECT_FALSE(a.living(item));
     EXPECT_FALSE(a.has(item, attr::kGravity));
-    // The three cubes at size one, which every one here is, and not what their suppliers say - twenty health, two of damage
-    // (AbstractCubeMob.setSize and setCubeMobHealth: "0.2f + 0.1f * (float) actualSize", "actualSize * actualSize", a sulfur
-    // cube's "4 * actualSize"; Slime.setSize and MagmaCube.setSize: "ATTACK_DAMAGE ... (double) actualSize", a magma cube's
-    // "ARMOR ... (double) (size * 3)"): a frog's blow of ten kills what it eats.
+    // A cube has what its supplier says until somebody says how large it is, which is as it is made (AbstractCubeMob.setSize:
+    // server/mobs/mob_cubes.cpp) - but a sulfur cube, which has no mind here yet and is of size one: "0.2f + 0.1f * (float)
+    // actualSize", "4 * actualSize".
     const u32 slime = w.make(et::kSlime), magma = w.make(et::kMagmaCube), sulfur = w.make(et::kSulfurCube),
               frog = w.make(et::kFrog);
-    for (const u32 cube : {slime, magma, sulfur})
-        EXPECT_EQ(a.value(cube, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
     for (const u32 cube : {slime, magma}) {
-        EXPECT_EQ(a.value(cube, attr::kMaxHealth), 1.0);
-        EXPECT_EQ(a.value(cube, attr::kAttackDamage), 1.0);
+        EXPECT_EQ(a.value(cube, attr::kMaxHealth), 20.0);
+        EXPECT_EQ(a.value(cube, attr::kAttackDamage), 2.0);
+        EXPECT_EQ(a.value(cube, attr::kArmor), 0.0);
     }
-    EXPECT_EQ(a.value(slime, attr::kArmor), 0.0);
-    EXPECT_EQ(a.value(magma, attr::kArmor), 3.0);
+    EXPECT_EQ(a.value(slime, attr::kMovementSpeed), 0.7);
+    EXPECT_EQ(a.value(magma, attr::kMovementSpeed), 0.20000000298023224);
+    EXPECT_EQ(a.value(sulfur, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
     EXPECT_EQ(a.value(sulfur, attr::kMaxHealth), 4.0);
     EXPECT_FALSE(a.has(sulfur, attr::kAttackDamage));
     // Frog.createAttributes

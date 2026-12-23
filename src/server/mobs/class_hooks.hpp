@@ -76,6 +76,8 @@ struct ClassHooks {
     u32 (*hurt_sound)(const Game& g, u32 row, const entity::DamageSource& source, bool death, u32 sound) = nullptr;
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
+    // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
+    float (*volume)(const Game& g, u32 row, float volume) = nullptr;
 
     // ---- a fight
     // canAttack. "super." is asked behind kSuper.
@@ -134,6 +136,9 @@ struct ClassHooks {
     // isPushable; doPush(entity) - true: and as Entity's pushes.
     Answer (*pushable)(const Game& g, u32 row) = nullptr;
     bool (*push)(Game& g, u32 row, u32 other) = nullptr;
+    // push(entity), behind LivingEntity's: `by` walked into it, and has pushed it - or would have, were they not too close, or on
+    // one vehicle. It may hurt either.
+    void (*pushed)(Game& g, u32 row, u32 by) = nullptr;
 
     // ---- how it is made, how large it is, its young
     // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
@@ -146,6 +151,11 @@ struct ClassHooks {
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and of what a tag describes and is no entity yet: a spawner looks whether there is room for it.
+    PoseSize (*size_to_be)(u32 type, const nbt::Tag& tag) = nullptr;
+    // What the physics go by of one that has a size of its own (`size`), behind phys::resize: how it jumps, what is shallow to
+    // it.
+    void (*body)(const Game& g, u32 row, phys::Kind& kind) = nullptr;
     // ageBoundaryReached: it is grown now, or young again.
     void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
     // canFallInLove; canMate(partner), of two of a type that are both in love
@@ -157,6 +167,9 @@ struct ClassHooks {
     // before anybody is shown it.
     bool (*offspring)(Game& g, u32 row, u32 partner, Game::Offspring& young) = nullptr;
     void (*born)(Game& g, u32 row, const Game::Offspring& young) = nullptr;
+    // What readAdditionalSaveData reads **ahead of** "super.readAdditionalSaveData(..)", of the same keys: before the attributes
+    // and the health of the tag, which are laid over what this sets.
+    void (*loading)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
     // readAdditionalSaveData, of the keys its class entered (`"saves"`): once the entity is all else its tag says. The tag is
     // there whatever it says: a key that is missing is what getIntOr's default is.
     void (*loaded)(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) = nullptr;

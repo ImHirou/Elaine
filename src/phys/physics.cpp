@@ -2004,10 +2004,22 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     if (water && (!b.on_ground || height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
+        if (UNLIKELY(k.lava_leap != 0.0)) {
+            // MagmaCube.jumpInLiquid(LAVA): "setDeltaMovement(movement.x, (double) (0.22f + (float) getSize() * 0.05f),
+            // movement.z); needsSync = true"
+            m.vel[1] = k.lava_leap;
+            b.needs_sync = true;
+            return;
+        }
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
         const float power = jump_power(w, k, m, b);  // jumpFromGround
-        if (power > 1.0e-5f) {
+        if (UNLIKELY(k.hops)) {
+            // AbstractCubeMob.jumpFromGround: "setDeltaMovement(movement.x, (double) getJumpPower(), movement.z); needsSync =
+            // true"
+            m.vel[1] = static_cast<double>(power + k.hop_more);
+            b.needs_sync = true;
+        } else if (power > 1.0e-5f) {
             m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);  // (nothing here sprints)
             b.needs_sync = true;
         }

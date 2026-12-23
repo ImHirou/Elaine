@@ -921,8 +921,8 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 //
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
-// What nothing here keeps is as an entity is made: a slime is the smallest; no pillager
-// leads a raid (a vindicator may be a captain; its table does not ask).
+// What nothing here keeps is as an entity is made: no pillager leads a raid (a vindicator may be a captain; its table does not
+// ask).
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)

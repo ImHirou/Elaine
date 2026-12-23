@@ -254,7 +254,7 @@ LIVING_DECLARES = {
 #   getWaterSlowDown: what a tick in water leaves of its horizontal speed (0.8 in LivingEntity)
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
-# LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
+# LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid: phys::Kind::liquid_jump, lava_leap.
 # Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
 # LAVA_WALKERS.
 # Sniffer.jumpFromGround: a jump like any other, and a push ahead of one that hardly moves and is on its way somewhere -

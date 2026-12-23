@@ -309,9 +309,18 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     struck.tags = proto::gen::damage::kTagIsLightning;
     EXPECT_EQ(dies(et::kTurtle, drawn({1})), (Drops{{it::kSeagrass, 1}}));
     EXPECT_EQ(dies(et::kTurtle, drawn({1}), struck), (Drops{{it::kSeagrass, 1}, {it::kBowl, 1}}));
-    // A slime is the size a slime is made as, the smallest: slime balls. A magma cube of that size gives nothing.
+    // The smallest slime gives slime balls, a larger one nothing and no draw. A magma cube of size one gives nothing, a larger
+    // one a cream one time in four (UniformGenerator: -2 to 1).
     EXPECT_EQ(dies(et::kSlime, drawn({2})), (Drops{{it::kSlimeBall, 2}}));
     EXPECT_EQ(dies(et::kMagmaCube), Drops{});
+    Death larger;
+    for (const i32 size : {2, 3, 127}) {
+        larger.dead.slime_size = size;
+        EXPECT_EQ(dies(et::kSlime, {}, larger), Drops{}) << size;
+        EXPECT_EQ(dies(et::kMagmaCube, drawn({3}), larger), (Drops{{it::kMagmaCream, 1}})) << size;
+        for (const u32 draw : {0u, 1u, 2u})
+            EXPECT_EQ(dies(et::kMagmaCube, drawn({draw}), larger), Drops{}) << size << ' ' << draw;
+    }
     // What has no pools gives nothing, and what is not alive has no table.
     EXPECT_EQ(dies(et::kBat), Drops{});
     EXPECT_EQ(dies(et::kArmorStand), Drops{});

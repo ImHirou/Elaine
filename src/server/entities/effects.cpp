@@ -20,8 +20,7 @@
 // An effect that has no consequence on this server is kept, ticked, shown and saved all the same:
 // the raid omen (no raid; a bad omen would become one in a village, and becomes a trial omen where a
 // trial spawner sees its holder: server/blocks/trial_spawners.cpp), hero of the village, luck (no loot table here has bonus
-// rolls), oozing (a slime has no size here: none is made), and what only a client makes something of (night vision, nausea,
-// darkness).
+// rolls), and what only a client makes something of (night vision, nausea, darkness).
 //
 // The order of an entity's effects is the order they came in (entity/effects.hpp says why).
 #include <algorithm>
@@ -31,6 +30,7 @@
 #include "item/food.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/mobs/cubes.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -534,8 +534,7 @@ void Game::tell_effects(u32 pi, u32 of) {
 }
 
 // MobEffect.onMobRemoved(level, mob, amplifier, KILLED): what an effect does when its holder's death
-// is over. Weaving leaves cobwebs about, wind charged a burst of wind; oozing would leave slimes -
-// of a size, which a slime has none of here: none is made.
+// is over. Weaving leaves cobwebs about, wind charged a burst of wind, oozing slimes.
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
@@ -575,6 +574,22 @@ void Game::on_mob_removed(u32 row, const entity::Effect& e) {
             wind.by_source = true;
             explode(ents_.x[row], ents_.y[row] + static_cast<double>(size_of(row).height / 2.0f), ents_.z[row], strength,
                     ents_.slot[row], &wind);
+            break;
+        }
+        case fx::kKindOozing: {
+            // OozingMobEffect: two slimes of size two - "spawnedCount.applyAsInt(random)" is a two that nothing is drawn for -,
+            // but no more than there is room for: "Mth.clamp(0, maxEntityCramming - nearbySlimes.count(maxEntityCramming),
+            // requested)", of the slimes within two blocks of it, itself not among them. (The rule max_entity_cramming as it is
+            // made.)
+            constexpr i32 kRequested = 2, kMaxCramming = 24;
+            std::vector<u32> near;
+            entities_in(world::inflated(box_of(row), 2.0, 2.0, 2.0), near);
+            const auto slimes = static_cast<i32>(std::count_if(near.begin(), near.end(), [&](u32 other) {
+                return other != row && ents_.type[other] == gen::entity_type::kSlime;
+            }));
+            const double x = ents_.x[row], y = ents_.y[row] + 0.5, z = ents_.z[row];
+            for (i32 i = 0; i < std::min(std::max(0, kMaxCramming - slimes), kRequested); ++i)
+                CubeCode::make(*this, gen::entity_type::kSlime, x, y, z, 2);  // OozingMobEffect.SLIME_SIZE
             break;
         }
         default: break;

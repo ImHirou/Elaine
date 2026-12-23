@@ -170,7 +170,9 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
-    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume * louder, pitch,
+    float volume = e.volume;
+    if (const auto fn = hooks_of(type).volume; UNLIKELY(fn != nullptr)) volume = fn(*this, row, volume);
+    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch,
                player ? row : kNone);
 }
 
@@ -847,14 +849,14 @@ void Game::die(u32 row, const DamageSource& source) {
 // where it is afterwards: what its effects made are entities.
 bool Game::end_death(u32& row) {
     entity_event(row, cb::EntityEvent::kPoof);
+    if (row >= players_.size()) {
+        remove_entity(ents_.slot[row], false, true);
+        return false;
+    }
     // Its effects hear of the removal first (triggerOnDeathMobEffects) - and what they do may make entities.
     const entity::Handle self = ents_.handle(row);
     effects_of_the_dead(row, true);
     if ((row = ents_.resolve(self)) == kNone) return false;
-    if (row >= players_.size()) {
-        remove_entity(ents_.slot[row]);
-        return false;
-    }
     player_gone(row);
     return true;
 }

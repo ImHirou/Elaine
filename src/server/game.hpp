@@ -1658,6 +1658,8 @@ class Game {
     void leave_push_grid(u32 slot);
     static float side_of(u32 type, float width);
     void left_grid(u32 type, float& widest, bool still);
+    void look_as_far(float& widest, bool still) const;
+    void grew_wider(u32 row);  // ...and of one whose class says how large it is, when it is said to be another size
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
 
@@ -1850,6 +1852,7 @@ class Game {
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
     u32 convert_mob(u32 row, u32 type, bool keep = false, bool keep_pick_up = true);
+    void convert_common(u32 old_slot, u32 slot, bool keep_pick_up);  // ...and what any mob that another became has of it
     void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
@@ -3278,6 +3281,7 @@ class Game {
     void attribute_changed(u32 row, u32 a);
     void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set = true);
     void attributes_loaded(u32 row);
+    void take_kept_attributes(u32 slot, std::span<const u8> kept);  // (server/save/persist.cpp)
     // ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp)
     void boots_changed(u32 row, const ItemStack& now, bool changed);
     void stop_boots(u32 row);
@@ -3598,6 +3602,7 @@ class Game {
         bool no_trade = false;                      // a zombie villager, and not said what one: its trade stays too
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
+        std::span<const u8> kept_attributes;   // ...as a chunk keeps them beside the tag (take_kept_attributes)
         std::vector<entity::Active> effects;   // `active_effects`
         bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
         float health = 0;
@@ -3676,8 +3681,8 @@ class Game {
     Saved save_entity(u32 row, base::ByteBuf& out);
     void write_saved(u32 row, nbt::Writer& w, u32 depth);
     // `leaves`: with its chunk, or for another dimension (RemovalReason.shouldDestroy is false): nobody is put off it, and
-    // nothing falls out.
-    void remove_entity(u32 slot, bool leaves = false);
+    // nothing falls out. `killed`: by its death (KILLED), of which its effects hear.
+    void remove_entity(u32 slot, bool leaves = false, bool killed = false);
     bool destroy_block_with_drops(proto::BlockPos pos);
     bool place_block_input(proto::BlockPos pos, const cmd::BlockArg& block, u32 flags);
     u32 find_op(Uuid uuid) const;
@@ -5720,6 +5725,7 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
+    std::vector<u32> wide_;  // (the slots of those that are wider than their type ever is by itself: Game::grew_wider)
     // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;

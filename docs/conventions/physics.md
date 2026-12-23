@@ -112,8 +112,9 @@ What it does is compared by `mob_probe.py -k placing`.
 nothing here moves is in `still_grid_`). **A search looks as far beyond its box as the widest type that is in the grid now
 reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block and a half): who enters widens that, and
 `left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
-long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
-`side_of`.
+long as the server runs. One that may be wider than its type (`ClassHooks::size`) says so whenever its size is another
+(`Game::grew_wider`): what no type says of itself - a slime of a command's, a hundred times as wide - is kept by who it is, and is
+taken back as that one goes or shrinks. A slime that comes by itself is in `side_of`.
 
 **Boats and carts** are in `push_grid_` with the living, and what they do to each other and to who touches them is their classes'
 (`docs/conventions/riding.md`, "Whom it touches"). A boat at rest is neither passed by nor ticked: the pass asks who is about it, a search
