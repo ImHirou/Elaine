@@ -966,9 +966,9 @@ bool Game::push_entities(u32 row, float width, float height) {
         push_scratch_[touching++] = slot;
     }
     if (touching == 0) return false;
-    // Cramming: with twenty-four of them or more (the rule max_entity_cramming as it is made), one
-    // time in four, it is hurt.
-    constexpr usize kMaxCramming = 24;
+    // Cramming: with as many of them as the rule max_entity_cramming says or more - 0: never -, one time in four, it is hurt.
+    const bool crams = max_entity_cramming_ > 0;
+    const usize most = static_cast<usize>(max_entity_cramming_) - 1;
     // ("int count = 0; for (Entity entity : pushableEntities) if (!entity.isPassenger()) ++count": who rides crams nobody.)
     const auto on_foot = [&] {
         if (LIKELY(ents_.riding.none())) return touching;
@@ -976,7 +976,7 @@ bool Game::push_entities(u32 row, float width, float height) {
                                                 push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching),
                                                 [&](u32 slot) { return !is_passenger(ents_.by_slot(slot)); }));
     };
-    if (UNLIKELY(touching > kMaxCramming - 1) && random_int(4) == 0 && on_foot() > kMaxCramming - 1) {
+    if (UNLIKELY(crams && touching > most) && random_int(4) == 0 && on_foot() > most) {
         cram_scratch_.assign(push_scratch_.begin(), push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching));
         hurt(row, entity::damage_of(gen::damage::kCramming), 6.0f);  // (which may drop things, and tick nothing)
         if ((row = ents_.by_slot(self)) == kNone) return true;

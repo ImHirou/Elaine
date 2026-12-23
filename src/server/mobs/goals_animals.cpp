@@ -213,7 +213,7 @@ void Goals::eat_block_stop(T&, const Row&, void* state) { static_cast<EatBlockSt
 
 // tick: four ticks (two looks) before its head is up again the block is eaten - what it stands in is broken with
 // nothing dropped, or the grass it stands on is dirt - and the mob has eaten (Mob.ate: a sheep's wool grows).
-// (The game rule mob_griefing is as it is made: on.)
+// Without the rule mob_griefing it has eaten, and the block is as it was.
 void Goals::eat_block_tick(T& t, const Row& row, void* state) {
     EatBlockState& s = *static_cast<EatBlockState*>(state);
     s.eat_tick = std::max(0, s.eat_tick - 1);
@@ -221,13 +221,15 @@ void Goals::eat_block_tick(T& t, const Row& row, void* state) {
     Game& g = t.g;
     const BlockPos pos{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
     if (edible(g.world_.block(pos.x, pos.y, pos.z))) {
-        g.break_block(pos, false);  // "level.destroyBlock(pos, false)"
+        if (g.mob_griefing_) g.break_block(pos, false);  // "level.destroyBlock(pos, false)"
     } else {
         const BlockPos below{pos.x, pos.y - 1, pos.z};
         if (!grass_block(g.world_.block(below.x, below.y, below.z))) return;
         // "levelEvent(2001, below, Block.getId(GRASS_BLOCK.defaultBlockState())); setBlock(below, DIRT.defaultBlockState(), 2)"
-        g.level_event(2001, below, static_cast<i32>(gen::block::kGrassBlock));
-        g.set_block(below, static_cast<world::BlockState>(gen::block::kDirt), Game::kUpdateClients);
+        if (g.mob_griefing_) {
+            g.level_event(2001, below, static_cast<i32>(gen::block::kGrassBlock));
+            g.set_block(below, static_cast<world::BlockState>(gen::block::kDirt), Game::kUpdateClients);
+        }
     }
     // (What a block that changes sets off is no entity's: the row is the mob's still - asked again all the same.)
     if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;

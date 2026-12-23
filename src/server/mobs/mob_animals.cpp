@@ -26,8 +26,7 @@
 //   * a brown mooshroom that is fed a flower (its stew is a plain one). (What lightning makes of one, and of a
 //     pig: server/lightning.cpp);
 //   * the statistics and the advancements of whoever bred two (Animal.finalizeSpawnChildFromBreeding);
-//   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not);
-//   * the game rules mob_drops and mob_griefing: as they are made, on.
+//   * the effects of what is converted (Mob.convertTo: its absorption and its tags go over, its effects do not).
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -331,7 +330,7 @@ void Game::breed(MobTick& t, u32 partner) {
     reset_love(t.row);
     reset_love(partner);
     entity_event(t.row, 18);
-    spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
+    if (mob_drops_) spawn_orb(x, y, z, static_cast<i32>(random_int(7)) + 1);
     if (lays)
         sniffer_lays(t.row);
     else if (!frog)
