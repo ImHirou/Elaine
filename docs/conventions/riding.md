@@ -89,7 +89,9 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
   - *What the vehicle still does.* Its goals that move, jump or look are off (`Game::update_control_flags`, on every fifth of its ticks:
     so for up to five they are not off yet, nor on again), its targets are not: a spider with a skeleton on it is after whoever it would be,
     and does nothing about it. A stroll and a leap ask besides (`Goals::steered`), a spider's attack whether anybody sits there at all.
-    Its body does not follow its head (`carries_mob`).
+    Its body does not follow its head (`carries_mob`). A Brain is not among what is off: a camel husk that a husk steers thinks of a stroll all
+    the same, and goes where the husk's next look sends it; what its classes ask is that it lies down of itself for nobody who steers it
+    (`random_sitting_can_start`) and panics under no mob (`isMobControlled`: `camel_panic_can_start`, a zombie horse's `run_crazy_can_use`).
   - *When.* The vehicle has its tick first: what a rider wants is walked in the next one.
   - *Who hits.* A rider reaches as far as its vehicle is wide (`getAttackBoundingBox`); who is hit on a mount is hit over the seat
     (`LivingEntity.getHitbox`): both `within_melee_range`. A shot goes through everybody of its owner's vehicle until it has left them all.
@@ -97,8 +99,8 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
 
 ## Who comes on whom
 
-A mob's `finalizeSpawn` may make another and sit on it, or have it sit there: `server/mobs/jockeys.cpp`, called from `finalize_monster` (one with
-a mind), `finalize_zombie_body` (a drowned, a zombie villager) and `finalize_spawn` at the place its class has among the draws. All of it goes by
+A mob's `finalizeSpawn` may make another and sit on it, or have it sit there: `server/mobs/jockeys.cpp`, called from `finalize_monster`,
+`finalize_spawn` and a class's own `finalize` (a drowned's: `mob_drowned.cpp`) at the place its class has among the draws. All of it goes by
 slot: whoever calls one of these asks for the row again.
 
 | Who | Draws | Made |
@@ -106,10 +108,13 @@ slot: whoever calls one of these asks for the row again.
 | A young zombie of any kind (`come_on_chicken`; not where `SpawnGroup::can_spawn_jockey` says no) | 0.05: a chicken within five blocks sideways and three up or down that nobody rides (`chicken_near`: the first by section, `jockeys::before`), if there is one; else 0.05 | a chicken, `JOCKEY` |
 | A spider, not a cave spider (`carry_skeleton`) | `nextInt(100) == 0` | a skeleton, for the reason the spider came |
 | A husk that comes by itself, where a camel husk has room (`come_on_camel_husk`; each of a group) | 0.1 | a spear in its hand; a camel husk (`force`), a parched behind it |
-| A drowned that comes by itself (`come_on_nautilus`; none does yet) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
+| A drowned that comes by itself (`come_on_nautilus`) or with a structure (`worldgen/mobs.cpp`) | with a trident 0.5, grown, not where drowned are many | a zombie nautilus |
 | A zombie horse that comes by itself (`carry_zombie`) | - | a zombie, whatever it held a spear in its hand |
 | A strider | `mob_strider.cpp` | a zombified piglin with a saddle and a stick, or a young strider |
 
+- **Who came with a spear runs at whom it is after by its mount's `chargeSpeedModifier`** (`Goals::charge_speed`: four times a camel husk's pace, 1.4
+  times a zombie horse's), two blocks further off and back; how fast it comes on, which is what its spear hurts by, is what is under them all goes
+  (`known_speed`).
 - **A chicken that somebody came on** (`ChickenOwn::jockey`, `IsChickenJockey`; `set_chicken_jockey`) lays nothing, is gone where nobody is near, is worth
   ten points, and stays one when its rider is gone.
 - **One that becomes another** (`convert_mob`) hands over its seat and who sits in front on it: `hand_over_seats`.
@@ -339,7 +344,7 @@ it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told
 **On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
 only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
 
-Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a squid, a guardian: `kMoverNone`) neither pushes a boat
+Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a sulfur cube: `kMoverNone`) neither pushes a boat
 nor is pushed by one, as with everybody else.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,

@@ -130,6 +130,13 @@ constexpr usize kMindBlock = 64 * 1024;
 
 }  // namespace
 
+void* goal_state(ai::Mind& m, u32 kind) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    for (u32 i = type.goals; i < type.goals + u32{type.goal_count}; ++i)
+        if (mobs::kRows[i].kind == kind) return m.state() + layout().offset[i];
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------- a mind is made, and ended
 
 // Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
@@ -544,13 +551,10 @@ bool Game::think_at_rest(u32 slot) {
         const PoseSize size = size_of(at);
         phys::resize(own, size.width, size.height, size.eyes);
     }
-    // Entity.baseTick goes by whether it wants to swim before it thinks (Drowned.updateSwimming): asked here, and by tick_living
-    // no more. One that wants another thing than when it was last asked has a tick in full, which shows it.
-    if (UNLIKELY(kind->water_travel == gp::kWaterSwims)) {
-        phys::Body& body = movers_[slot].body;
-        const bool wants = !no_ai(at) && wants_to_swim(at, m);
-        if (wants != body.wants_to_swim) body.wants_to_swim = wants, wake(slot);
-    }
+    // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
+    if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
+        if (const bool swims = !no_ai(at) && wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
+            movers_[slot].body.wants_to_swim = swims, wake(slot);
     ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
     MobTick t = tick_of(slot, at, m, *kind);
@@ -799,6 +803,8 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
     if (kind == mobs::kWalkValueNone) return 0.0f;
     // Monster.getWalkTargetValue: "-level.getPathfindingCostFromLightLevels(pos)" - the darker, the better.
     if (kind == mobs::kWalkValueMonster) return -(light_magic(pos) - 0.5f);
+    // Giant.getWalkTargetValue: "level.getPathfindingCostFromLightLevels(pos)" - the lighter, the better.
+    if (kind == mobs::kWalkValueGiant) return light_magic(pos) - 0.5f;
     // Silverfish.getWalkTargetValue: "InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below())) ? 10" - else
     // Monster's.
     if (kind == mobs::kWalkValueSilverfish)
