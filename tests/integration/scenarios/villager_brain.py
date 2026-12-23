@@ -186,7 +186,8 @@ def villager_brain_gives_way_to_who_is_further_in_the_trade(srv: Server):
     # One that the other has seen stand there for long has it in mind, two blocks from it, and is given it a step nearer
     # (AssignProfessionFromJobSite): it has it for the rest of that tick, though the other's list is the one it was.
     given = _vbrain(a, 7.5, 0.5, f",{NO_SPEED}" + _vbrain_trade("farmer", 9), tag="given")
-    assert _vbrain_waits(a, lambda: _memories(a, given)["potential_job_site"] == _vbrain_told_place(job), 60) is not None, _brain(a, given)
+    # (villager_brain_takes_up_a_trade: a first look that falls into the tick before it stands finds no way, and the next is up to 120 later.)
+    assert _vbrain_waits(a, lambda: _memories(a, given)["potential_job_site"] == _vbrain_told_place(job), 200) is not None, _brain(a, given)
     step_game(a, SETTLED)
     run_command(a, f"tp {_vbrain_one('given')} {x + 6.9} {y} {z + 0.5}")
     step_game(a, 1)
