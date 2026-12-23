@@ -226,7 +226,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "TripWireHookBlock.emitState": ("BLOCK_ACTIVATE BLOCK_DEACTIVATE BLOCK_ATTACH BLOCK_DETACH", "server/redstone/detectors.cpp"),
     "TurtleEggBlock.decreaseEggs": ("BLOCK_DESTROY", "server/blocks/eggs.cpp"),
     "TurtleEggBlock.randomTick": ("BLOCK_CHANGE BLOCK_DESTROY", "server/blocks/eggs.cpp"),
-    "BeehiveBlockEntity.addOccupant": ("BLOCK_CHANGE", "left out: it has no mind here"),
+    "BeehiveBlockEntity.addOccupant": ("BLOCK_CHANGE", "server/blocks/hives.cpp"),
     "BeehiveBlockEntity.releaseOccupant": ("BLOCK_CHANGE", "server/blocks/hives.cpp"),
     "CampfireBlockEntity.cookTick": ("BLOCK_CHANGE", "server/blocks/campfires.cpp"),
     "CampfireBlockEntity.placeFood": ("BLOCK_CHANGE", "server/blocks/campfires.cpp"),

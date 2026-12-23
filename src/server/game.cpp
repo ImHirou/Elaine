@@ -1447,6 +1447,7 @@ void Game::respawn(u32 pi) {
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
     ents_.make_cold(pi).arrows = 0;         // (...which is what whoever sees it is shown of its vitals)
+    ents_.make_cold(pi).stingers = 0;
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
     set_health(pi, whole ? health_was : max_health(pi));

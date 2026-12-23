@@ -262,10 +262,13 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     mined_.clear();
     if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
     // (BeehiveBlock.playerDestroy lets the bees of the block entity it was handed out: taken here, before it is gone.)
-    hive_leaving_.clear();
+    hive_leaving_ = {};
     if (can_destroy && world::block_info_of(adjusted).kind == block_kind::kBeehive)
         if (const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z); ref && !(ref->data & kOpaqueBlockEntity))
-            if (Hive* h = hive_of(ref->data)) hive_leaving_ = std::move(h->bees);
+            if (Hive* h = hive_of(ref->data)) {
+                hive_leaving_ = *h;
+                h->bees.clear();
+            }
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
     const bool changed = remove_block(pos);
     // Block.destroy - MovingPistonBlock's alone: the base behind a block that was on its way goes with it.

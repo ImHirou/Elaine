@@ -927,6 +927,11 @@ bool Game::tick_vitals(u32 row) {
         if (now.arrow_time <= 0) now.arrow_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.arrows)));
         if (--now.arrow_time <= 0) ents_.set_arrow_count(row, --now.arrows);
     }
+    // ...and the stings of bees, by the same rule (removeStingerTime).
+    if (UNLIKELY(now.stingers > 0)) {
+        if (now.stinger_time <= 0) now.stinger_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.stingers)));
+        if (--now.stinger_time <= 0) ents_.set_stinger_count(row, --now.stingers);
+    }
     return true;
 }
 
@@ -1047,6 +1052,13 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
     }
 }
 
+// LivingEntity.canBreatheUnderwater: "is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)" - and of a happy ghast "if (isBaby()) return
+// true" before it.
+bool Game::breathes_water(u32 row) const {
+    const dmg::Entity& says = dmg::kEntity[ents_.type[row]];
+    return (says.flags & dmg::kBreathesWater) != 0 || (UNLIKELY(says.young_breathe) && age_of(row) < 0);
+}
+
 // LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
 // there) what cannot breathe it loses a point of air a tick - by its oxygen_bonus, not every
 // tick - and twenty ticks after the last is gone it is hurt, and has none again; out of it, and
@@ -1066,7 +1078,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     const u64 effects = ents_.effects.mask(slot);
     const bool breath = (effects >> fx::kBreathOfTheNautilus) & 1;
     const bool gills = ((effects >> fx::kWaterBreathing) | (effects >> fx::kConduitPower)) & 1;
-    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
+    if (!eyes_in_water || breathes_water(row) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
         if (UNLIKELY(eyes_in_water && breath && !gills)) return;
         // increaseAirSupply - a dolphin's: "return getMaxAirSupply()".
