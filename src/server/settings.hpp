@@ -15,6 +15,10 @@ struct Settings {
     u16 port = 25565;                 // server-port
     std::string motd = "A Minecraft Server";
     u32 max_players = 500;             // max-players
+    // No setting: how many operators there are who may come into a full server (bypassesPlayerLimit, which only ops.json says),
+    // and so how many seats there are beside those. Set once, before anybody reads the settings (src/main.cpp).
+    u32 spare_seats = 0;
+    u32 seats() const { return max_players + spare_seats; }
     bool online_mode = true;           // online-mode
     i32 compression_threshold = 256;   // network-compression-threshold (-1 = off)
     u32 view_distance = 10;            // view-distance
@@ -35,7 +39,16 @@ struct Settings {
     // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
     // one cannot yet - the log says so at startup.
     bool enforce_secure_profile = true;
-    std::string ops_file = "ops.json";  // ops-file: the operators (vanilla's ops.json)
+    // ops-file: the operators (vanilla's ops.json). Where it lies the other lists of who may come in do (server/access.hpp).
+    std::string ops_file = "ops.json";
+    // white-list: only who is on the whitelist, or an operator, may come in. `/whitelist on` and `off` stand over it until it is
+    // changed here (access.json). Vanilla 26.3's default is true: this server lets in whom it always did until it
+    // is told otherwise, and says at its start which it is.
+    bool white_list = false;
+    bool enforce_whitelist = false;  // enforce-whitelist: ...and who is not on it is put out as it is switched on or changed
+    // profile-server: who is asked whose a name is that a command names and this server has not seen (server/names.hpp), in
+    // online mode. (Where Mojang's directory of services has it: discovery.minecraftservices.com, profiles/getByName.)
+    std::string profile_server = "https://api.mojang.com";
     // level-name: the world's directory (server/save/world_info.hpp). Empty: the world is not kept -
     // nothing is written and no chunk leaves memory.
     std::string level_name = "world";

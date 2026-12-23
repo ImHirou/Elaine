@@ -531,6 +531,12 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         for entry in json.loads(ops.read_text()) if ops.exists() else []:
             if PROBE_NAME.fullmatch(entry.get("name", "")):
                 vanilla.type(f"deop {entry['name']}")
+        # ...or, of record_steps/access.py, its whitelist on (server.properties says so then) and somebody banned.
+        vanilla.type("whitelist off")
+        bans = SERVER_DIR / "banned-players.json"
+        for entry in json.loads(bans.read_text()) if bans.exists() else []:
+            if PROBE_NAME.fullmatch(entry.get("name", "")):
+                vanilla.type(f"pardon {entry['name']}")
         # Whoever joins stands where our server puts everyone: on the block of the world's spawn.
         vanilla.type("setworldspawn 8 -60 8")
         vanilla.type("gamerule minecraft:respawn_radius 0")

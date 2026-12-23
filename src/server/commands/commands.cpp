@@ -6,11 +6,11 @@
 //   Commands (performCommand, finishParsing, sendCommands), CommandSourceStack (sendSuccess,
 //   sendFailure, broadcastToAdmins), ServerGamePacketListenerImpl (handleChatCommand,
 //   tryHandleChat, detectRateSpam), PlayerList (op, deop, sendPlayerPermissionLevel),
-//   ServerOpListEntry (ops.json), EntitySelector (findEntities, findPlayers),
+//   ServerOpListEntry (server/access.*), EntitySelector (findEntities, findPlayers),
 //   Entity / Player / ItemStack.getDisplayName, CommandResponseTracker,
 //   and net.minecraft.server.commands: StopCommand, SetBlockCommand, FillCommand,
 //   TeleportCommand, GiveCommand, PlaySoundCommand, StopSoundCommand, SummonCommand, KillCommand,
-//   ListPlayersCommand, KickCommand, OpCommand, DeOpCommands, HelpCommand, ClearInventoryCommands,
+//   ListPlayersCommand, KickCommand, HelpCommand, ClearInventoryCommands,
 //   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
 //   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand; VersionCommand, SwingCommand, RotateCommand,
 //   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand.
@@ -22,7 +22,6 @@
 //     water and lava); no particles or sound of a destroyed block;
 //   * /tp: "^" coordinates use the processor's sine, not Mth's table;
 //   * /teammsg: there are no teams, so it answers what vanilla answers someone who is in none;
-//   * /op, /deop: a player who is not online is found by name only in offline mode.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -38,6 +37,7 @@
 #include "crypto/auth.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
+#include "server/commands/access.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -64,13 +64,6 @@ constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMST
 constexpr std::string_view kSoundSources = "master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui";
 
 Text tr(std::string_view key) { return Text::translatable(key); }
-
-// String.equalsIgnoreCase, for names (which are ASCII).
-bool same_name(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
-           });
-}
 
 // Date.toString of an instant, as the JVM writes it: "EEE MMM dd HH:mm:ss zzz yyyy", in English, at the time of day
 // where the server is (its default zone), with that zone's short name.
@@ -3223,60 +3216,21 @@ struct Game::Commands {
     }
 
     // ---- /op <targets>, /deop <targets>
-    struct Profile {
-        Uuid uuid;
-        std::string name;
-    };
-    // GameProfileArgument.getGameProfiles: players by a selector, or one profile by its name.
-    static bool profiles(Invocation& in, std::string_view name, std::vector<Profile>& out) {
-        Game& g = in.game;
-        const cmd::Selector& sel = in.value(name)->selector;
-        if (sel.uses_selector) {
-            std::vector<u32> slots;
-            if (!players(in, name, slots)) return false;
-            for (const u32 slot : slots)
-                out.push_back({g.players_[g.ents_.by_slot(slot)].uuid, g.players_[g.ents_.by_slot(slot)].name});
-            return true;
-        }
-        // The profile cache knows names without their case.
-        for (const Player& p : g.players_) {
-            if (!same_name(p.name, sel.name)) continue;
-            out.push_back({p.uuid, p.name});
-            return true;
-        }
-        bool elsewhere = false;  // (online, in another dimension: the roster has its profile)
-        g.others_.each([&](const Roster::Row& row) {
-            if (elsewhere || !same_name(row.name, sel.name)) return;
-            out.push_back({row.uuid, row.name});
-            elsewhere = true;
-        });
-        if (elsewhere) return true;
-        for (const Op& op : g.ops_) {
-            if (!same_name(op.name, sel.name)) continue;
-            out.push_back({op.uuid, op.name});
-            return true;
-        }
-        // Someone who is not here: in offline mode a name is its own profile; in online mode
-        // Mojang would have to be asked, which this server does not do yet.
-        if (g.s_.online_mode || sel.name.empty()) return in.fail(tr("argument.player.unknown"));
-        out.push_back({crypto::offline_uuid(sel.name), sel.name});
-        return true;
+    static i32 op(Invocation& in) { return Gate::op(in); }
+    static i32 deop(Invocation& in) { return Gate::deop(in); }
+
+    // ---- /ban <targets> [<reason>], /ban-ip <target> [<reason>] (server/commands/access.cpp, as the rest of who may come in)
+    // "MessageArgument.getMessage(c, "reason")", of which "reason.getString()" is kept
+    static i32 ban(Invocation& in) {
+        if (!in.has("reason")) return Gate::ban(in, nullptr);
+        const std::string reason = message_component(in, "reason").plain();
+        return Gate::ban(in, &reason);
     }
-    static i32 set_op(Invocation& in, bool op) {
-        Game& g = in.game;
-        std::vector<Profile> who;
-        if (!profiles(in, "targets", who)) return 0;
-        i32 count = 0;
-        for (const Profile& profile : who) {
-            if (!g.set_op(profile.uuid, profile.name, op)) continue;
-            ++count;
-            in.success(tr(op ? "commands.op.success" : "commands.deop.success").arg(profile.name));
-        }
-        if (count == 0) return in.fail(tr(op ? "commands.op.failed" : "commands.deop.failed"));
-        return count;
+    static i32 ban_ip(Invocation& in) {
+        if (!in.has("reason")) return Gate::ban_ip(in, nullptr);
+        const std::string reason = message_component(in, "reason").plain();
+        return Gate::ban_ip(in, &reason);
     }
-    static i32 op(Invocation& in) { return set_op(in, true); }
-    static i32 deop(Invocation& in) { return set_op(in, false); }
 
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
@@ -3474,11 +3428,24 @@ void Game::init_commands() {
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);
-    r.add("deop <targets:profile>", cmd::kAdmins, &C::deop);
-    r.add("op <targets:profile>", cmd::kAdmins, &C::op);
+    r.add("ban-ip <target:word> [<reason:message>]", cmd::kAdmins, &C::ban_ip);
+    r.add("banlist", cmd::kAdmins, &Gate::banlist);
+    r.add("banlist ips", cmd::kAdmins, &Gate::banlist);
+    r.add("banlist players", cmd::kAdmins, &Gate::banlist);
+    r.add("ban <targets:profile> [<reason:message>]", cmd::kAdmins, &C::ban);
+    r.add("deop <targets:profile=@operators>", cmd::kAdmins, &C::deop);
+    r.add("op <targets:profile=@no_operators>", cmd::kAdmins, &C::op);
+    r.add("pardon <targets:profile=@banned>", cmd::kAdmins, &Gate::pardon);
+    r.add("pardon-ip <target:word=@banned_addresses>", cmd::kAdmins, &Gate::pardon_ip);
     r.add("setidletimeout <minutes:int(0)>", cmd::kAdmins, &C::setidletimeout);
     r.add("stop", cmd::kOwners, &C::stop);
     r.add("transfer <hostname:string> [<port:int(1,65535)> [<players:players>]]", cmd::kAdmins, &C::transfer);
+    r.add("whitelist on", cmd::kAdmins, &Gate::whitelist_on);
+    r.add("whitelist off", cmd::kAdmins, &Gate::whitelist_off);
+    r.add("whitelist list", cmd::kAdmins, &Gate::whitelist_list);
+    r.add("whitelist add <targets:profile=@not_whitelisted>", cmd::kAdmins, &Gate::whitelist_add);
+    r.add("whitelist remove <targets:profile=@whitelisted>", cmd::kAdmins, &Gate::whitelist_remove);
+    r.add("whitelist reload", cmd::kAdmins, &Gate::whitelist_reload);
     commands_sent_ = commands_.version();
 }
 

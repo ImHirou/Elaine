@@ -16,6 +16,7 @@
 #include <unordered_set>
 
 #include "base/log.hpp"
+#include "server/commands/access.hpp"
 #include "server/commands/errand.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
@@ -30,13 +31,6 @@ namespace {
 constexpr u64 kErrandWaitsMs = 5000;  // an answer that has not come by then is none (a game that stopped)
 
 constexpr u32 bit(u32 dimension) { return 1u << dimension; }
-
-// String.equalsIgnoreCase (names are ASCII).
-bool same_name(std::string_view a, std::string_view b) {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
-               return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
-           });
-}
 
 }  // namespace
 
@@ -70,6 +64,11 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                         if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
                 break;
             }
+            // GameProfileArgument.SelectorResult: who they are is all that is read of them, wherever each is. (One that is a name
+            // is no selector: whose it is, Game::Gate says.)
+            case cmd::Type::kProfile:
+                if (s.value.selector.uses_selector) out.push_back({&s.value.selector, true, false, false, true});
+                break;
             case cmd::Type::kMessage:
                 for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, false});
                 break;
@@ -271,7 +270,7 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
 // Commands.performCommand. A line is this game's to run unless its level is another's (`execute in`: the line
 // goes there, kRun) - and it is held when whom it names may be elsewhere (kFind), until the others have said.
 // `share`: it was neither typed nor sent here to be run whole - whom its selectors name is known (run_found, kAct).
-bool Game::run_line(const cmd::Source& source, std::string_view line, const Share* share) {
+bool Game::run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked) {
     cmd::Parsed parsed;
     cmd::Source now;
     usize first = 0;
@@ -291,6 +290,16 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
         e->line = line;
         send_errand(std::move(e), source);
         return false;  // (what it does is another game's to know: a command block counts no success)
+    }
+    if (!asked) {
+        if (const u64 question = Gate::ask_who(*this, parsed, first); question != 0) {
+            Held& held = held_.emplace_back();
+            held.id = ++errand_ids_;
+            held.source = source;
+            held.line = line;
+            held.question = question;
+            return false;
+        }
     }
     u32 ask = 0;
     for (const LineSelector& s : selectors) ask |= asks(*s.sel, now, s.players_only);
@@ -538,6 +547,17 @@ void Game::run_errands() {
     if (LIKELY(held_.empty() && reports_.empty())) return;
     for (usize i = 0; i < held_.size();) {
         Held& h = held_[i];
+        if (h.question != 0) {
+            // (Mojang's answer: seconds at the most, each question having its time - and it is not a game that stopped.)
+            if (!shared_.names().answered(h.question)) {
+                ++i;
+                continue;
+            }
+            const Held known = std::move(h);
+            held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
+            run_line(known.source, known.line, nullptr, true);
+            continue;
+        }
         for (u32 d = 0; d < kDimensionCount; ++d)
             if ((h.waits & bit(d)) && (game_stands(d) || tick_ms_ - h.since_ms > kErrandWaitsMs)) h.waits &= ~bit(d);
         if (h.waits != 0) {

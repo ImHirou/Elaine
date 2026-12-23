@@ -88,8 +88,10 @@ class Server:
         """`world`: the directory of a world to run (and to leave behind); without one the server
         gets a new world of its own, which goes when it stops."""
         self.port = free_port()
-        # The operators' file: none to begin with, and nothing of a test left in the working directory.
-        self.ops_file = os.path.join(tempfile.gettempdir(), f"ops-{os.getpid()}-{self.port}.json")
+        # The operators' file and, beside it, the other lists of who may come in, the names it knows: none to begin with, and nothing
+        # of a test left in the working directory. (`ops_file`: a scenario's own, whose directory it takes away itself.)
+        self.own_lists = None if args.get("ops_file") else tempfile.mkdtemp(prefix="lists-")
+        self.ops_file = args.get("ops_file") or os.path.join(self.own_lists, "ops.json")
         self.own_world = None if world else tempfile.mkdtemp(prefix="world-")
         self.world = world or self.own_world
         # No random ticks unless a scenario asks for them: grass under a stone that was placed dies
@@ -105,7 +107,8 @@ class Server:
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
-                "natural-health-regeneration": "false", "spawn-mobs": "false"}
+                "natural-health-regeneration": "false", "spawn-mobs": "false",
+                "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
@@ -199,8 +202,8 @@ class Server:
                 self.proc.wait()
         if self.proc.stdin:
             self.proc.stdin.close()
-        if os.path.exists(self.ops_file):
-            os.unlink(self.ops_file)
+        if self.own_lists:
+            shutil.rmtree(self.own_lists, ignore_errors=True)
         if self.own_world:
             shutil.rmtree(self.own_world, ignore_errors=True)
         self.log.close()  # (the file stays, for whoever reads the log of a server that stopped)
@@ -10809,6 +10812,21 @@ def admin(who, message) -> dict:
     return {"translate": "chat.type.admin", "with": [who, message], "color": "gray", "italic": mc.Byte(1)}
 
 
+def list_says(path: str, ready, timeout: float = 10.0):
+    """What a file of who may come in holds once ready(it) says so: a worker writes it, behind the answer of the command."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                now = json.load(f)
+        except FileNotFoundError:
+            now = None
+        if ready(now):
+            return now
+        assert time.time() < deadline, f"{path} never said so: {now}"
+        time.sleep(0.01)
+
+
 def make_op(srv: Server, c: Client, name: str) -> None:
     """`op` on the console; the client is told its new level and sent the tree that goes with it."""
     srv.console(f"op {name}")
@@ -10848,11 +10866,11 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "op", "pardon", "pardon-ip", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
-                            "weather", "xp"], sorted(tree)
+                            "weather", "whitelist", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -10936,7 +10954,7 @@ def command_tree_and_operators(srv: Server):
     assert tree["tp"]["redirect"] == "teleport" and not tree["tp"]["children"] and tree["tp"]["restricted"]
     assert list(tree["teleport"]["children"]) == ["location", "destination", "targets"]
     assert tree["teleport"]["children"]["destination"]["properties"] == {"amount": "single", "type": "entities"}
-    ops = json.load(open(srv.ops_file))
+    ops = list_says(srv.ops_file, bool)
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
@@ -10962,7 +10980,7 @@ def command_tree_and_operators(srv: Server):
     settle(b)
     assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
-    assert [o["name"] for o in json.load(open(srv.ops_file))] == ["Alice"]
+    list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).
     assert run_command(a, "op Carol")["said"] == [tr("commands.op.success", "Carol")]
     c = srv.client()

@@ -12,7 +12,8 @@
 //     word about a player and the player itself reach a game in one order;
 //   * what everyone hears (server/everyone.hpp): what a game tells the whole server is passed on to
 //     every other game, in the order the hub heard it;
-//   * the players' files, world.json and ops.json - one owner of a file, so that a leave and a join
+//   * who may come in: ops.json, the whitelist, the bans (server/access.hpp), and the names it knows (server/names.hpp);
+//   * the players' files, world.json and those - one owner of a file, so that a leave and a join
 //     that pass each other cannot read what is not written yet;
 //   * what the server is set to (server/setting.hpp): it passes every change on to every game, in
 //     one order;
@@ -36,6 +37,7 @@
 #include "base/workers.hpp"
 #include "entity/store.hpp"
 #include "net/reactor.hpp"
+#include "server/access.hpp"
 #include "server/console.hpp"
 #include "server/dimensions.hpp"
 #include "server/everyone.hpp"
@@ -92,6 +94,8 @@ class Hub {
         net::JoinTransport t;
         Uuid uuid;
         std::string name;
+        Address address{};     // whence it is connected
+        std::string known_as;  // the name it was last seen under (Names::joined)
         std::vector<u8> blob;  // what its login said, as it came
         State state;
         u32 seat = kNone;
@@ -99,7 +103,9 @@ class Hub {
         std::vector<u8> file;
         Strays strays;        // what its connection has sent: nobody holds its player yet
         bool closed = false;  // ...and whether it closed while it was on its way
-        bool kick = false;    // somebody else logged in under its profile meanwhile: its game puts it out when it has it
+        // It is to go - somebody else logged in under its profile meanwhile, it was banned: its game puts it out when it
+        // has it, and tells it this key. Empty: it stays. (Of a text that is there for good.)
+        std::string_view kick{};
     };
     // A row of the roster, by seat.
     struct Online {
@@ -108,6 +114,7 @@ class Hub {
         std::string name;
         ConnId conn{};
         u32 game = 0;  // the owner that holds it
+        Address address{};
         // What its game has reported of it (RosterWord): it is a player there (`arrived` - from
         // then on the other games know its row), and what the tab list says of it.
         bool arrived = false;
@@ -155,7 +162,8 @@ class Hub {
     void on_leave(ConnId conn);
     void on_routed(ConnId conn);
     void refuse(ConnId conn, const net::JoinTransport& t, std::string_view key);
-    void kick(ConnId conn, u32 game);
+    void refuse(ConnId conn, const net::JoinTransport& t, const text::Text& why);
+    void kick(ConnId conn, u32 game, std::string_view why);
     Joining* joining(ConnId conn);
     void begin_read(Joining& j);
     static void file_read(void* hub, u64 id, std::span<const u8> bytes, bool found);
@@ -180,6 +188,14 @@ class Hub {
     void on_bar(u32 from, std::span<const u8> record);
     void on_world(const WorldState& state);
     void write_world();
+
+    // ---- who may come in (server/access.hpp)
+    void on_access(const SetHeader& h, std::span<const u8> value);
+    void reload_whitelist();
+    static void whitelist_read(void* hub, u64 tag, std::span<const u8> bytes, bool found);
+    void keep_access(u64 now);
+    void write_lists();
+    void write_list(const std::string& path, const std::string& json);
 
     // ---- conducting, the console, stopping
     void conduct(u64 now);
@@ -213,6 +229,16 @@ class Hub {
 
     WorldSpawn spawn_;
     std::vector<Op> ops_;
+    Access access_;
+    const AccessFiles access_files_;
+    // What this pass has changed: the files to write, that the door is to be told, that who is not on the list is to go.
+    enum : u32 { kOpsFile = 1, kBansFile = 2, kIpBansFile = 4, kWhitelistFile = 8, kDoorFile = 16 };
+    u32 write_ = 0;
+    bool publish_ = false, put_out_unlisted_ = false;
+    // `/whitelist reload`: the file is being read; it was asked for again; what was changed since it was asked for.
+    bool reloading_ = false, reload_again_ = false;
+    std::vector<std::pair<Uuid, std::vector<u8>>> since_reload_;
+    u64 names_written_ns_ = 0;  // usercache.json, last
     WorldKept kept_;  // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.

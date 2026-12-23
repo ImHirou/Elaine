@@ -40,10 +40,11 @@ bool parse_profile_json(const std::string& body, AuthResult& out) {
 struct SessionAuth::Pool {
     struct Job {
         u64 number;
-        std::string username, hash;
+        std::string username, hash;  // (no hash: who has that name)
         std::function<void(AuthResult&&)> done;
     };
     void worker();
+    u64 push(Job job);
 
     std::string base_url;
     std::mutex mu;
@@ -71,15 +72,23 @@ SessionAuth::~SessionAuth() {
     http::finish();
 }
 
-u64 SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
+u64 SessionAuth::Pool::push(Job job) {
     u64 number;
     {
-        std::lock_guard<std::mutex> lk(pool_->mu);
-        number = ++pool_->last;
-        pool_->jobs.push_back({number, std::move(username), std::move(server_hash), std::move(done)});
+        std::lock_guard<std::mutex> lk(mu);
+        number = job.number = ++last;
+        jobs.push_back(std::move(job));
     }
-    pool_->cv.notify_one();
+    cv.notify_one();
     return number;
+}
+
+u64 SessionAuth::verify(std::string username, std::string server_hash, std::function<void(AuthResult&&)> done) {
+    return pool_->push({0, std::move(username), std::move(server_hash), std::move(done)});
+}
+
+u64 SessionAuth::find_profile(std::string username, std::function<void(AuthResult&&)> done) {
+    return pool_->push({0, std::move(username), {}, std::move(done)});
 }
 
 void SessionAuth::cancel(u64 request) {
@@ -100,18 +109,22 @@ void SessionAuth::Pool::worker() {
         }
         AuthResult res;
         std::string body;
-        const std::string url =
-            base_url + "/session/minecraft/hasJoined?username=" + http::escape(client, job.username) + "&serverId=" + job.hash;
+        const bool lookup = job.hash.empty();
+        const std::string name = http::escape(client, job.username);
+        const std::string url = lookup ? base_url + "/users/profiles/minecraft/" + name
+                                       : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
         int status = 0;
         std::string why;
         if (!http::get(client, url, body, status, why)) {
-            res.error = "session server unreachable: " + why;
+            res.error = (lookup ? "profile server unreachable: " : "session server unreachable: ") + why;
             res.unavailable = true;
         } else if (status != 200) {
-            res.error = "session server rejected the login (HTTP " + std::to_string(status) + ")";
-            res.unavailable = status >= 500;  // (authlib, MinecraftClientHttpException.toAuthenticationException)
+            res.error = (lookup ? "the profile server answers (HTTP " : "session server rejected the login (HTTP ") +
+                        std::to_string(status) + ")";
+            // (authlib, MinecraftClientHttpException.toAuthenticationException. Of a name: nobody has it is an answer.)
+            res.unavailable = lookup ? status != 404 && status != 204 : status >= 500;
         } else if (!parse_profile_json(body, res)) {
-            res.error = "malformed session server response";
+            res.error = lookup ? "malformed profile server response" : "malformed session server response";
         } else {
             res.ok = true;
         }

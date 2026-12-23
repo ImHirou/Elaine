@@ -17,6 +17,8 @@
 //     <name:type>         an argument; types below (Type), numbers take bounds: int(1), float(0,2)
 //     <name:type=a|b>     ...that the server suggests these words for, whatever its type would
 //                         (vanilla's `.suggests(...)` over a fixed list: "tick rate" offers 20)
+//     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
+//                         is banned): it is asked for them by that name (Registry::Asked::list)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
 //     [ ... ]             optional from here on: the command also runs without what follows.
 //                         Brackets nest and close at the end of the line.
@@ -447,6 +449,7 @@ class Registry {
         Type type;
         const std::vector<Parsed::Step>& steps;
         std::string_view typed;
+        std::string_view list{};  // "=@banned": which list of the game's; what is typed is held against each of its texts here
     };
     // Appends the identifiers the argument offers ("minecraft:day").
     using Ask = void (*)(void* ctx, const Asked& asked, std::vector<std::string>& out);

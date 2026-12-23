@@ -167,6 +167,7 @@ TEST(Hub, AnOperatorIsTheHubsToWrite) {
     rig.one.send(kHub, MailKind::kSet, setting(Setting::kOperator, 1, op, alice, "alice"));
     rig.pass();
     std::vector<Op> ops;
+    rig.io.drain();  // (a worker writes it)
     load_ops(rig.s.ops_file, ops);
     ASSERT_EQ(ops.size(), 1u);
     EXPECT_EQ(ops[0].uuid, alice);
@@ -177,6 +178,7 @@ TEST(Hub, AnOperatorIsTheHubsToWrite) {
     op = {};
     rig.two.send(kHub, MailKind::kSet, setting(Setting::kOperator, 2, op, alice, "alice"));
     rig.pass();
+    rig.io.drain();
     load_ops(rig.s.ops_file, ops);
     EXPECT_TRUE(ops.empty());
 }
@@ -1421,14 +1423,17 @@ struct Server {
     std::thread thread;
     Mail::Box& game = mail.box(kGame);
 
-    // `games`: how many there are - the test plays each. (The second is the nether's.)
-    explicit Server(u32 max_players = 4, u32 games_ = 1) : games(games_), mail(games_ + 1), net(games_ + 1, &mail.bell(kHub)) {
+    // `games`: how many there are - the test plays each. (The second is the nether's.) `access`, `ops`: who may come in.
+    explicit Server(u32 max_players = 4, u32 games_ = 1, Access access = {}, std::vector<Op> ops = {})
+        : games(games_), mail(games_ + 1), net(games_ + 1, &mail.bell(kHub)) {
+        for (const Op& op : ops) s.spare_seats += op.bypasses_player_limit;
+        shared.door().set(std::make_shared<const Door::Snapshot>(Door::Snapshot{std::move(access), ops}));
         s.max_players = max_players;
         s.ops_file = tmp.path + "/ops.json";
         info.dir = tmp.path;
         info.player_dir = tmp.path + "/playerstate";
         std::filesystem::create_directories(info.player_dir);
-        hub = std::make_unique<Hub>(s, net.reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});
+        hub = std::make_unique<Hub>(s, net.reactors, mail, online, nullptr, info, io, shared, std::move(ops));
         thread = std::thread([this] { hub->run(stop); });
     }
     ~Server() {
@@ -1479,10 +1484,11 @@ struct Server {
     std::vector<Got> pending, pending_other, pending_third;
 };
 
-std::vector<u8> login(Uuid uuid, std::string_view name) {
+std::vector<u8> login(Uuid uuid, std::string_view name, std::string_view remote = {}) {
     JoinInfo info;
     info.uuid = uuid;
     info.name = name;
+    info.remote = remote;
     base::ByteBuf blob;
     encode_join(blob, info);
     return frame({blob.data, blob.len});
@@ -1989,6 +1995,199 @@ TEST(HubJoins, ATravellerTheRosterDoesNotKnowIsDropped) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     EXPECT_EQ(server.online.load(), 0u);
     for (const u32 game : {1u, 2u, 3u}) EXPECT_TRUE(read_mail(server.mail.box(game)).empty()) << game;
+}
+
+// ---------------------------------------------------------------------------- who may come in
+
+namespace {
+
+std::vector<u8> gate_word(Setting which, Uuid key, std::span<const u8> value) {
+    SetHeader h{};
+    h.setting = which;
+    h.key_hi = key.hi, h.key_lo = key.lo;
+    return word_with(h, value);
+}
+Ban ban_of(Uuid key, std::string_view who) {
+    Ban ban;
+    ban.key = key, ban.who = who, ban.source = "Server";
+    return ban;
+}
+// The next kick that game is mailed, and what it is to say; empty: none came.
+std::string next_kick(Server& server, ConnId& conn, u32 owner = kGame) {
+    Got got;
+    while (server.next(got, owner)) {
+        if (got.kind != MailKind::kKick) continue;
+        Kick kick;
+        std::memcpy(&kick, got.bytes.data(), sizeof kick);
+        conn = kick.conn;
+        return std::string(got.bytes.begin() + sizeof kick, got.bytes.end());
+    }
+    return {};
+}
+
+}  // namespace
+
+// Banned in the nether, by profile and by address: who is in the overworld is put out by the overworld's game, whoever comes back
+// is turned away though its login was through, and the files say so.
+TEST(HubAccess, ABanIsOfWhoeverItIsWhereverThatIs) {
+    Server server(4, 2);
+    Address home{};
+    ASSERT_TRUE(parse_address("10.0.0.7", home));
+    Client alice(server.net.r().port()), bob(server.net.r().port());
+    alice.send(login(kAlice, "alice", "10.0.0.8:1000"));
+    const std::unique_ptr<Traveller> a = server.arrival();
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->known_as, "alice");
+    bob.send(login(kBob, "bob", "10.0.0.7:1001"));
+    const std::unique_ptr<Traveller> b = server.arrival();
+    ASSERT_TRUE(b);
+    Mail::Box& nether = server.mail.box(2);
+    nether.send(kHub, MailKind::kSet, gate_word(Setting::kBanned, kAlice, ban_word(ban_of(kAlice, "alice"))));
+    nether.flush();
+    ConnId put_out{};
+    EXPECT_EQ(next_kick(server, put_out), "multiplayer.disconnect.banned");
+    EXPECT_EQ(put_out, a->conn);
+    nether.send(kHub, MailKind::kSet, gate_word(Setting::kBannedIp, home, ban_word(ban_of(home, "10.0.0.7"))));
+    nether.flush();
+    EXPECT_EQ(next_kick(server, put_out), "multiplayer.disconnect.ip_banned");
+    EXPECT_EQ(put_out, b->conn);
+    // The door knows of both by the time the games have been told.
+    const std::shared_ptr<const Door::Snapshot> door = server.shared.door().look();
+    EXPECT_TRUE(door->access.bans.find(kAlice));
+    EXPECT_TRUE(door->access.ip_bans.find(home));
+    std::string said;
+    Client again(server.net.r().port());
+    again.send(login(kAlice, "alice", "10.0.0.9:1002"));
+    ASSERT_TRUE(again.read_to_the_end(said));
+    EXPECT_NE(said.find("multiplayer.disconnect.banned.reason"), std::string::npos);
+    said.clear();
+    Client other(server.net.r().port());
+    other.send(login({3, 3}, "carol", "::ffff:10.0.0.7:1003"));
+    ASSERT_TRUE(other.read_to_the_end(said));
+    EXPECT_NE(said.find("multiplayer.disconnect.banned_ip.reason"), std::string::npos);
+    EXPECT_EQ(server.online.load(), 2u);
+    // Pardoned, the address lets her in.
+    nether.send(kHub, MailKind::kSet, gate_word(Setting::kBannedIp, home, ban_word()));
+    nether.flush();
+    Client third(server.net.r().port());
+    for (u32 i = 0; i < 5000 && server.shared.door().look()->access.ip_bans.size(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    third.send(login({3, 3}, "carol", "10.0.0.7:1004"));
+    Got got;
+    while (server.next(got) && got.kind != MailKind::kArrival) {}
+    EXPECT_EQ(got.kind, MailKind::kArrival);
+    server.end();
+    EXPECT_NE(slurp(server.tmp.path + "/banned-players.json").find("\"name\": \"alice\""), std::string::npos);
+    EXPECT_EQ(slurp(server.tmp.path + "/banned-ips.json"), "[]");
+    EXPECT_NE(slurp(server.tmp.path + "/usercache.json").find("\"name\":\"carol\""), std::string::npos);
+}
+
+// The whitelist is switched on, and somebody is taken off it: who is not on it goes, an operator too - who may come back, which
+// others may not.
+TEST(HubAccess, TheWhitelistPutsOutWhoIsNotOnIt) {
+    Access access;
+    access.enforce_whitelist = true;
+    access.whitelist.put({kAlice, "alice"});
+    Server server(4, 1, std::move(access), {{kBob, "bob", 4, false}});
+    Client alice(server.net.r().port()), bob(server.net.r().port());
+    alice.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> a = server.arrival();
+    ASSERT_TRUE(a);
+    bob.send(login(kBob, "bob"));
+    const std::unique_ptr<Traveller> b = server.arrival();
+    ASSERT_TRUE(b);
+    server.game.send(kHub, MailKind::kSet, setting(Setting::kUseWhitelist, 1, i64{1}));
+    server.game.flush();
+    ConnId put_out{};
+    EXPECT_EQ(next_kick(server, put_out), "multiplayer.disconnect.not_whitelisted");
+    EXPECT_EQ(put_out, b->conn);
+    server.game.send_as(kHub, MailKind::kLeft, Left{b->seat, b->conn});
+    server.game.send(kHub, MailKind::kSet, gate_word(Setting::kWhitelisted, kAlice, allowed_word(false, {})));
+    server.game.flush();
+    EXPECT_EQ(next_kick(server, put_out), "multiplayer.disconnect.not_whitelisted");
+    EXPECT_EQ(put_out, a->conn);
+    std::string said;
+    Client carol(server.net.r().port());
+    carol.send(login({3, 3}, "carol"));
+    ASSERT_TRUE(carol.read_to_the_end(said));
+    EXPECT_NE(said.find("multiplayer.disconnect.not_whitelisted"), std::string::npos);
+    Client back(server.net.r().port());
+    back.send(login(kBob, "bob"));
+    Got got;
+    while (server.next(got) && got.kind != MailKind::kArrival) {}
+    EXPECT_EQ(got.kind, MailKind::kArrival);
+    server.end();
+    EXPECT_EQ(slurp(server.tmp.path + "/whitelist.json"), "[]");
+    bool use = false;  // ...and with the next start it is on
+    ASSERT_TRUE(parse_door(slurp(server.tmp.path + "/access.json"), false, use));
+    EXPECT_TRUE(use);
+}
+
+// `/whitelist reload`: what is in the file by then, for every game - and what was changed while it was read is not lost; a file
+// with a mistake in it is an empty list, and is put aside when the list is written.
+TEST(HubAccess, TheWhitelistIsReadAgain) {
+    Server server(4, 2);
+    const std::string path = server.tmp.path + "/whitelist.json";
+    const auto put_file = [&](std::string_view text) { std::ofstream(path, std::ios::binary) << text; };
+    const auto next_list = [&](u32 owner) {
+        std::vector<std::string> names{"(none came)"};
+        Got got;
+        while (server.next(got, owner)) {
+            SetHeader h;
+            if (got.kind != MailKind::kSet || got.bytes.size() < sizeof h) continue;
+            std::memcpy(&h, got.bytes.data(), sizeof h);
+            std::vector<Allowed> all;
+            if (h.setting != Setting::kWhitelist) continue;
+            EXPECT_EQ(h.from, 0u);
+            EXPECT_TRUE(read_whitelist_word(std::span<const u8>(got.bytes).subspan(sizeof h), all));
+            names.clear();
+            for (const Allowed& a : all) names.push_back(a.who);
+            std::sort(names.begin(), names.end());
+            break;
+        }
+        return names;
+    };
+    put_file(R"([{"uuid":"00000000-0000-0001-0000-000000000001","name":"alice"}])");
+    server.game.send(kHub, MailKind::kSet, setting(Setting::kReloadWhitelist, 1, i64{1}));
+    server.game.send(kHub, MailKind::kSet, gate_word(Setting::kWhitelisted, kBob, allowed_word(true, "bob")));
+    server.game.flush();
+    const std::vector<std::string> both{"alice", "bob"};
+    EXPECT_EQ(next_list(1), both);
+    EXPECT_EQ(next_list(2), both);
+    put_file("[{\"uuid\"");
+    server.game.send(kHub, MailKind::kSet, setting(Setting::kReloadWhitelist, 1, i64{1}));
+    server.game.flush();
+    // (The file with both may still be on its way to the disk: then it is what is read, from memory.)
+    std::vector<std::string> now = next_list(1);
+    if (now == both) {
+        put_file("[{\"uuid\"");
+        server.game.send(kHub, MailKind::kSet, setting(Setting::kReloadWhitelist, 1, i64{1}));
+        server.game.flush();
+        now = next_list(1);
+    }
+    EXPECT_TRUE(now.empty());
+    server.game.send(kHub, MailKind::kSet, gate_word(Setting::kWhitelisted, kBob, allowed_word(true, "bob")));
+    server.game.flush();
+    server.end();
+    EXPECT_EQ(slurp(path + ".unreadable"), "[{\"uuid\"");
+    EXPECT_NE(slurp(path).find("bob"), std::string::npos);
+}
+
+// ServerOpList.canBypassPlayerLimit: a full server has a seat for the operator whose entry says so, and for nobody else.
+TEST(HubAccess, AnOperatorMayComeIntoAFullServer) {
+    Server server(1, 1, {}, {{kBob, "bob", 4, true}, {{3, 3}, "carol", 4, false}});
+    Client alice(server.net.r().port()), carol(server.net.r().port()), bob(server.net.r().port());
+    alice.send(login(kAlice, "alice"));
+    ASSERT_TRUE(server.arrival());
+    carol.send(login({3, 3}, "carol"));
+    std::string said;
+    ASSERT_TRUE(carol.read_to_the_end(said));
+    EXPECT_NE(said.find("multiplayer.disconnect.server_full"), std::string::npos);
+    bob.send(login(kBob, "bob"));
+    const std::unique_ptr<Traveller> b = server.arrival();
+    ASSERT_TRUE(b);
+    EXPECT_EQ(b->seat, 1u);
+    EXPECT_EQ(server.online.load(), 2u);
 }
 
 #endif  // !_WIN32

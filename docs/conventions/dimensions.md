@@ -70,6 +70,8 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | A player: its body, its inventory, its connection's output, its cipher | the game it is in | know it by the roster |
 | The roster - who is online, each one's seat, name, profile, game mode, latency, permission level, dimension | the hub | a copy each of the rows of who is elsewhere (built: `server::Roster` in `everyone.hpp`, `Game::others_` - the name, the profile as the tab list sends it, the mode, the latency, the dimension; the permission level is `ops_`, a setting) |
 | Players' files, `world.json`, `ops.json` | the hub (`server::Files` is its) | hand it bytes |
+| The whitelist, the bans, whether the whitelist is asked (`access.md`) | the hub, which writes the files and puts out who is elsewhere | a copy each (`Game::access_`); the reactors read the `Door`, the lists whole as the hub had them last |
+| Whose a name is (`usercache.json`, `server::Names`) | everybody's, behind a mutex of its own: asked by a command and a join | the hub writes the file |
 | Game rules, difficulty, the default game mode, the idle timeout, the world's spawn (a dimension and a place: `RespawnData`) | the hub | a copy each - the plain fields a game reads today |
 | The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub's word is what holds (`Setting::kTickRate`, `kPace`) | a copy each, whole: a game counts its own steps - and its sprint, if it is the one that was asked - and is told when to loop while conducted |
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/hub.hpp"
 
-#include <yyjson.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "base/platform.hpp"
 #include "proto/packets.hpp"
 #include "server/commands/errand.hpp"
 #include "server/note.hpp"
@@ -30,51 +30,11 @@ namespace {
 constexpr std::string_view kElsewhere = "multiplayer.disconnect.duplicate_login";
 constexpr std::string_view kStopped = "multiplayer.disconnect.server_shutdown";
 constexpr std::string_view kFull = "multiplayer.disconnect.server_full";
+// ...and by BanPlayerCommands, BanIpCommands, MinecraftServer.kickUnlistedPlayers.
+constexpr std::string_view kBannedNow = "multiplayer.disconnect.banned";
+constexpr std::string_view kAddressBannedNow = "multiplayer.disconnect.ip_banned";
+constexpr std::string_view kNotListed = "multiplayer.disconnect.not_whitelisted";
 }  // namespace
-
-// ---------------------------------------------------------------------------- ops.json
-
-void load_ops(const std::string& path, std::vector<Op>& out) {
-    out.clear();
-    yyjson_doc* doc = yyjson_read_file(path.c_str(), 0, nullptr, nullptr);
-    if (!doc) return;  // no file: no operators
-    yyjson_val* entry;
-    yyjson_arr_iter it;
-    if (yyjson_arr_iter_init(yyjson_doc_get_root(doc), &it)) {
-        while ((entry = yyjson_arr_iter_next(&it))) {
-            const char* uuid = yyjson_get_str(yyjson_obj_get(entry, "uuid"));
-            const char* name = yyjson_get_str(yyjson_obj_get(entry, "name"));
-            yyjson_val* level = yyjson_obj_get(entry, "level");
-            Op op{};
-            unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
-            if (!uuid || !name || std::sscanf(uuid, "%8llx-%4llx-%4llx-%4llx-%12llx", &a, &b, &c, &d, &e) != 5) continue;
-            op.uuid = {a << 32 | b << 16 | c, d << 48 | e};
-            op.name = name;
-            op.level = static_cast<u8>(std::clamp<i64>(yyjson_is_int(level) ? yyjson_get_sint(level) : 0, 0, 4));  // (4: owners)
-            op.bypasses_player_limit = yyjson_get_bool(yyjson_obj_get(entry, "bypassesPlayerLimit"));
-            out.push_back(std::move(op));
-        }
-    }
-    yyjson_doc_free(doc);
-    LOG_INFO("%zu operator(s) in %s", out.size(), path.c_str());
-}
-
-void save_ops(const std::string& path, const std::vector<Op>& ops) {
-    yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
-    yyjson_mut_val* root = yyjson_mut_arr(doc);
-    yyjson_mut_doc_set_root(doc, root);
-    for (const Op& op : ops) {
-        yyjson_mut_val* entry = yyjson_mut_arr_add_obj(doc, root);
-        yyjson_mut_obj_add_strcpy(doc, entry, "uuid", text::uuid_string(op.uuid).c_str());
-        yyjson_mut_obj_add_strcpy(doc, entry, "name", op.name.c_str());
-        yyjson_mut_obj_add_int(doc, entry, "level", op.level);
-        yyjson_mut_obj_add_bool(doc, entry, "bypassesPlayerLimit", op.bypasses_player_limit);
-    }
-    yyjson_write_err err;
-    if (!yyjson_mut_write_file(path.c_str(), doc, YYJSON_WRITE_PRETTY, nullptr, &err))
-        LOG_ERROR("cannot write %s: %s", path.c_str(), err.msg);
-    yyjson_mut_doc_free(doc);
-}
 
 // ---------------------------------------------------------------------------- the hub
 
@@ -90,10 +50,12 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       shared_(shared),
       files_(io_, s.sync_chunk_writes),
       touched_(reactors.size(), 0),
-      roster_(s.max_players),
-      seats_(s.max_players),
+      roster_(s.seats()),
+      seats_(s.seats()),
       spawn_(world.spawn),
       ops_(std::move(ops)),
+      access_(shared.door().look()->access),
+      access_files_(s),
       kept_(world.kept),
       loops_(mail.owners()) {
     DCHECK(mail.owners() >= 2);
@@ -132,7 +94,11 @@ void Hub::run(const std::atomic<bool>& stop) {
         else if (next_begin_ > now)
             bell.sleep(seen, next_begin_ - now);
     }
-    // What the games handed over as they stopped is on the disk before the reactors stop.
+    // What the games handed over as they stopped is on the disk before the reactors stop - and what was still being read of
+    // the whitelist, and the names of the last second.
+    files_.finish();
+    names_written_ns_ = 0;
+    keep_access(base::now_ns());
     files_.finish();
 }
 
@@ -166,6 +132,7 @@ void Hub::pass(u64 now) {
     if (UNLIKELY(!started_)) start_games();
     watch_loops(now);
     conduct(now);
+    keep_access(now);
     box_.flush();
     io_.kick();
     for (u32 ri = 0; ri < reactors_.size(); ++ri) {
@@ -317,8 +284,12 @@ Hub::Joining* Hub::joining(ConnId conn) {
 std::string Hub::player_path(Uuid uuid) const { return info_.player_dir + "/" + text::uuid_string(uuid) + ".bin"; }
 
 void Hub::refuse(ConnId conn, const net::JoinTransport& t, std::string_view key) {
+    refuse(conn, t, text::Text::translatable(key));
+}
+
+void Hub::refuse(ConnId conn, const net::JoinTransport& t, const text::Text& why) {
     base::ByteBuf reason(256);
-    text::Text::translatable(key).encode(reason);
+    why.encode(reason);
     base::ByteBuf* b = pool_.get(256);
     proto::write_packet(*b, t.threshold, proto::cb::DisconnectComponent{{reason.data, reason.len}});
     if (t.encrypted) {
@@ -329,7 +300,8 @@ void Hub::refuse(ConnId conn, const net::JoinTransport& t, std::string_view key)
     post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, b});
 }
 
-// PlayerList.canPlayerLogin and the head of placeNewPlayer: who may come in, and what is kept of it.
+// ServerConfigurationPacketListenerImpl.handleConfigurationFinished: canPlayerLogin once more - its login has asked it already
+// (Prelogin::finish_login), of the lists as they were then - and the head of placeNewPlayer: what is kept of it.
 void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
     const ConnId conn{ri, h.slot, h.gen};
     net::JoinTransport t;
@@ -338,6 +310,11 @@ void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
     std::memcpy(&t, payload, sizeof t);
     if (!decode_join(payload + sizeof t, n - sizeof t, info)) return refuse(conn, t, "multiplayer.disconnect.generic");
     if (stopping_) return refuse(conn, t, kStopped);
+    const Address from = address_of_remote(info.remote);
+    if (const Refusal no = refusal(access_, ops_, info.uuid, from, wall_ms())) {
+        LOG_INFO("%s (%s) is turned away: %s", info.name.c_str(), info.remote.c_str(), no.text().plain().c_str());
+        return refuse(conn, t, no.text());
+    }
     // A UUID is in the world once. Whoever is still on its way in under this profile is turned
     // away; whoever is here makes way - its game puts it out, which saves it, and what it had is
     // what the newcomer is given (Files answers from memory while a write is out).
@@ -356,32 +333,34 @@ void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
     bool waits = false;
     for (const Online& o : roster_) {
         if (!o.here || !(o.uuid == info.uuid)) continue;
-        kick(o.conn, o.game);
+        kick(o.conn, o.game, kElsewhere);
         waits = true;
         break;
     }
     // (Who makes way is not counted: its seat is the newcomer's, as it was when one thread did both.)
-    if (online_count_ - (waits ? 1 : 0) + coming >= s_.max_players) return refuse(conn, t, kFull);
+    if (online_count_ - (waits ? 1 : 0) + coming >= s_.max_players && !bypasses_limit(ops_, info.uuid))
+        return refuse(conn, t, kFull);
     Joining& j = joining_.emplace_back();
     j.id = ++join_seq_;
     j.conn = conn;
     j.t = t;
     j.uuid = info.uuid;
+    j.address = from;
     j.name = std::move(info.name);
     j.blob.assign(payload + sizeof t, payload + n);
     j.state = Joining::kWaits;
     if (!waits) begin_read(j);
 }
 
-// Somebody logs in under the profile of one that is here: its game puts it out. One whose
-// connection is still on its way to its game is put out when the game has it - a word that ran
+// Somebody logs in under the profile of one that is here, or it may not be here any more: its game puts it out, and tells it
+// `why`. One whose connection is still on its way to its game is put out when the game has it - a word that ran
 // ahead of the player would find nobody.
-void Hub::kick(ConnId conn, u32 game) {
+void Hub::kick(ConnId conn, u32 game, std::string_view why) {
     if (Joining* j = joining(conn); j && j->state == Joining::kRouting) {
-        j->kick = true;
+        j->kick = why;
         return;
     }
-    box_.send_as(game, MailKind::kKick, Kick{conn}, {reinterpret_cast<const u8*>(kElsewhere.data()), kElsewhere.size()});
+    box_.send_as(game, MailKind::kKick, Kick{conn}, {reinterpret_cast<const u8*>(why.data()), why.size()});
 }
 
 // PlayerList.loadPlayerData: its file - a worker reads it, or it is still in memory.
@@ -423,15 +402,23 @@ void Hub::advance_joins() {
 // The player is the server's from here: a seat, a row of the roster - and its connection is given
 // to its game, which is handed the rest when the reactor says the connection is the game's.
 bool Hub::route(Joining& j) {
+    // (Its file has been read meanwhile, and who left under its profile waited for: a ban may have come between.)
+    if (const Refusal no = refusal(access_, ops_, j.uuid, j.address, wall_ms())) {
+        LOG_INFO("%s is turned away: %s", j.name.c_str(), no.text().plain().c_str());
+        refuse(j.conn, j.t, no.text());
+        return false;
+    }
     // A seat is free: on_join turned away whoever would have made the players and those on their
-    // way in more than max-players. Should that ever be untrue, it is a full server, not a crash.
+    // way in more than max-players, but for the operators there are seats beside those for. Should that ever be untrue, it is a
+    // full server, not a crash.
     j.seat = seats_.take();
     if (UNLIKELY(j.seat == kNone)) {
         refuse(j.conn, j.t, kFull);
         return false;
     }
     const u32 game = game_of(j);
-    roster_[j.seat] = {true, j.uuid, j.name, j.conn, game};
+    roster_[j.seat] = {true, j.uuid, j.name, j.conn, game, j.address};
+    j.known_as = shared_.names().joined(j.uuid, j.name);
     online_.store(++online_count_, std::memory_order_relaxed);
     j.state = Joining::kRouting;
     post(j.conn.reactor, {j.conn.slot, j.conn.gen, OutKind::Route, game, nullptr});
@@ -455,15 +442,16 @@ void Hub::on_routed(ConnId conn) {
         t->seat = j.seat;
         t->transport = j.t;
         t->join = std::move(j.blob);
+        t->known_as = std::move(j.known_as);
         t->has_file = j.has_file;
         t->file = std::move(j.file);
         t->strays = std::move(j.strays);
         t->closed = j.closed;
         const u32 game = roster_[j.seat].game;
-        const bool kicked = j.kick;
+        const std::string_view kicked = j.kick;
         box_.send(game, MailKind::kArrival, {}, std::move(t));
         joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
-        if (kicked) kick(conn, game);
+        if (!kicked.empty()) kick(conn, game, kicked);
         return;
     }
 }
@@ -670,9 +658,17 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
                 ops_.push_back({uuid,
                                 std::string(reinterpret_cast<const char*>(value.data()) + sizeof v, value.size() - sizeof v),
                                 v.level, v.bypasses_player_limit != 0});
-            save_ops(s_.ops_file, ops_);
+            else
+                put_out_unlisted_ = true;  // (DeOpCommands: "source.getServer().kickUnlistedPlayers()")
+            write_ |= kOpsFile;
             break;
         }
+        case Setting::kBanned:
+        case Setting::kBannedIp:
+        case Setting::kWhitelisted:
+        case Setting::kUseWhitelist: on_access(h, value); break;
+        case Setting::kReloadWhitelist: reload_whitelist(); break;
+        case Setting::kWhitelist: return;  // (the hub's own word, and no game's)
         case Setting::kPace: {
             Pace pace;
             if (value.size() != sizeof pace) break;
@@ -693,6 +689,129 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     std::vector<u8> word(record.begin(), record.end());
     std::memcpy(word.data(), &h, sizeof h);
     say(from, MailKind::kSet, word, true);
+}
+
+// ---------------------------------------------------------------------------- who may come in
+
+// A game changed one of the lists of who may come in, or whether the whitelist is asked. It has put out who is in it and is not
+// to be here any more; whoever else that is of, wherever it is by now, is put out by the roster. (Of its own players it is told
+// again: one may have been in the mail to it. Who is gone is nobody's.)
+void Hub::on_access(const SetHeader& h, std::span<const u8> value) {
+    const Uuid key{h.key_hi, h.key_lo};
+    access_.apply(h.setting, key, value);
+    if (h.setting == Setting::kWhitelisted && reloading_) since_reload_.push_back({key, {value.begin(), value.end()}});
+    switch (h.setting) {
+        case Setting::kBanned:
+        case Setting::kBannedIp: {
+            const bool address = h.setting == Setting::kBannedIp;
+            write_ |= address ? kIpBansFile : kBansFile;
+            const UserList<Ban>& list = address ? access_.ip_bans : access_.bans;
+            if (!list.find(key)) break;  // (a pardon)
+            for (const Online& o : roster_)
+                if (o.here && (address ? o.address : o.uuid) == key)
+                    kick(o.conn, o.game, address ? kAddressBannedNow : kBannedNow);
+            break;
+        }
+        case Setting::kWhitelisted:
+            write_ |= kWhitelistFile;
+            put_out_unlisted_ |= !access_.whitelist.find(key);  // (removePlayers; addPlayers asks nobody to go)
+            break;
+        default:  // kUseWhitelist
+            write_ |= kDoorFile;
+            put_out_unlisted_ |= access_.use_whitelist;  // enableWhitelist
+            break;
+    }
+}
+
+// PlayerList.reloadWhiteList, by a worker. What is changed until the file is here is changed in the list there is, and in what
+// was read: vanilla reads it before the next line runs.
+void Hub::reload_whitelist() {
+    if (reloading_) {
+        reload_again_ = true;
+        return;
+    }
+    if (write_ & kWhitelistFile) write_lists();  // (what is not written yet is answered from memory: Files::read)
+    reloading_ = true;
+    since_reload_.clear();
+    files_.read(access_files_.whitelist, this, 0, &whitelist_read);  // (may answer at once)
+}
+
+void Hub::whitelist_read(void* hub, u64, std::span<const u8> bytes, bool found) {
+    Hub& self = *static_cast<Hub*>(hub);
+    if (self.reload_again_) {  // (it was asked for once more meanwhile, and the file may be another since)
+        self.reload_again_ = false;
+        self.files_.read(self.access_files_.whitelist, hub, 0, &whitelist_read);
+        return;
+    }
+    self.reloading_ = false;
+    if (found) {  // "if (!this.file.exists()) return": the list stays what it is
+        self.access_.whitelist.clear();
+        std::string err;
+        // A file that is none leaves a list of what stood before the mistake, as in vanilla: nobody is let in by a mistake.
+        std::erase(self.access_.unreadable, self.access_files_.whitelist);
+        if (!parse_whitelist({reinterpret_cast<const char*>(bytes.data()), bytes.size()}, self.access_.whitelist, err)) {
+            LOG_ERROR("%s cannot be read: %s", self.access_files_.whitelist.c_str(), err.c_str());
+            self.access_.unreadable.push_back(self.access_files_.whitelist);
+        }
+        for (const auto& [key, value] : self.since_reload_) self.access_.apply(Setting::kWhitelisted, key, value);
+        if (!self.since_reload_.empty()) self.write_ |= kWhitelistFile;
+        self.publish_ = true;
+        SetHeader h{};
+        h.setting = Setting::kWhitelist;
+        self.say(kHub, MailKind::kSet, word_with(h, whitelist_word(self.access_.whitelist)), true);
+    }
+    self.since_reload_.clear();
+    self.put_out_unlisted_ = true;
+}
+
+// Once a pass, whatever was changed in it: who is not to be here is put out, the files are written - by a worker - and the door
+// has the lists as they are now.
+void Hub::keep_access(u64 now) {
+    if (UNLIKELY(put_out_unlisted_)) {
+        put_out_unlisted_ = false;
+        // kickUnlistedPlayers: who is on the list stays. (Not who is an operator: that lets in, and does not keep.)
+        if (access_.enforce_whitelist && access_.use_whitelist)
+            for (const Online& o : roster_)
+                if (o.here && !access_.whitelist.find(o.uuid)) kick(o.conn, o.game, kNotListed);
+    }
+    if (UNLIKELY(write_ != 0)) {
+        write_lists();
+        publish_ = true;
+    }
+    if (UNLIKELY(publish_)) {
+        publish_ = false;
+        shared_.door().set(std::make_shared<const Door::Snapshot>(Door::Snapshot{access_, ops_}));
+    }
+    // usercache.json, once a second at the most: five hundred who join at once are one file.
+    if (names_written_ns_ == 0 || now - names_written_ns_ > 1'000'000'000ull) {
+        std::string json;
+        if (shared_.names().take_unsaved(json)) {
+            names_written_ns_ = now;
+            write_list(access_files_.names, json);
+        }
+    }
+}
+
+void Hub::write_lists() {
+    // (While the whitelist is being read what is on the disk is somebody's who has just written it: whitelist_read writes it.)
+    const u32 which = write_ & ~(reloading_ ? u32{kWhitelistFile} : 0);
+    write_ &= ~which;
+    if (which & kOpsFile) write_list(s_.ops_file, ops_json(ops_));
+    if (which & kBansFile) write_list(access_files_.bans, bans_json(access_.bans, false, wall_ms()));
+    if (which & kIpBansFile) write_list(access_files_.ip_bans, bans_json(access_.ip_bans, true, wall_ms()));
+    if (which & kWhitelistFile) write_list(access_files_.whitelist, whitelist_json(access_.whitelist));
+    if (which & kDoorFile) write_list(access_files_.door, door_json(access_.use_whitelist, s_.white_list));
+}
+
+void Hub::write_list(const std::string& path, const std::string& json) {
+    if (json.empty()) return;  // (the log says why: what is there is better than nothing)
+    // One that could not be read is somebody's, with a mistake in it: it is put aside, not written over.
+    if (const auto at = std::find(access_.unreadable.begin(), access_.unreadable.end(), path); at != access_.unreadable.end()) {
+        access_.unreadable.erase(at);
+        if (base::replace_file(path.c_str(), (path + ".unreadable").c_str()))
+            LOG_WARN("%s could not be read, and is now %s.unreadable", path.c_str(), path.c_str());
+    }
+    files_.write(path, {reinterpret_cast<const u8*>(json.data()), json.size()});
 }
 
 // A game changed one of the bars of /bossbar: the hub's copy is what world.json is written from (on_world), and every game is
