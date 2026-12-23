@@ -496,7 +496,10 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
             if (held.item() != gen::item::kFlintAndSteel && held.item() != gen::item::kFireCharge) return Used::kPass;
-            prime_tnt(pos, 80, true, pi);
+            if (!prime_tnt(pos, 80, true, pi)) {
+                system_message(pi, text::Text::translatable("block.minecraft.tnt.disabled"), true);  // sendOverlayMessage
+                return Used::kPass;
+            }
             set_block(pos, world::kAir);
             // The flint and steel wears by one, the charge is used up.
             if (held.item() == gen::item::kFlintAndSteel)

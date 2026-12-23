@@ -268,7 +268,7 @@ void Hub::read_mail(u32 game) {
             // A command line between two games, or an answer to one: handed to the game it names.
             case MailKind::kErrand: {
                 if (!parcel) break;
-                const u32 to = owner_of(static_cast<const Errand&>(*parcel).to);
+                const u32 to = owner_of_dimension(static_cast<const Errand&>(*parcel).to);
                 if (to == kHub || to > games() || to == game) {
                     LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
                     break;
@@ -290,7 +290,8 @@ void Hub::read_mail(u32 game) {
                     // often it was handed back - Note::hops - and is dropped by the game that has had enough.)
                     for (const Online& o : roster_)
                         if (o.here && o.uuid == who && !loops_[o.game].stopped) box_.send(o.game, kind, bytes);
-                } else if (const u32 to = owner_of(note.to); to != kHub && to <= games() && to != game && !loops_[to].stopped) {
+                } else if (const u32 to = owner_of_dimension(note.to);
+                           to != kHub && to <= games() && to != game && !loops_[to].stopped) {
                     box_.send(to, kind, bytes);
                 }
                 break;
@@ -441,7 +442,7 @@ bool Hub::route(Joining& j) {
 // behind its version - the rest is handed on unread), and of a newcomer the one the world's spawn
 // is in (PlayerList.placeNewPlayer: "the saved dimension, or the respawn data's").
 u32 Hub::game_of(const Joining& j) const {
-    const u32 game = owner_of(j.has_file ? player_dimension(j.file) : spawn_.dimension);
+    const u32 game = owner_of_dimension(j.has_file ? player_dimension(j.file) : spawn_.dimension);
     return game <= games() ? game : kOverworldGame;
 }
 
