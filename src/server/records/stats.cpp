@@ -219,8 +219,10 @@ void Game::send_stats(u32 pi) {
 }
 
 // ServerPlayer.doTick, of what it counts: in every loop, whether or not the game stands, of whoever is on the server - one that
-// is dead or watches the credits too, but not the time since its death. (Vanilla's is in the middle of doTick, behind all that
-// Player.tick does and what it ate: a death in this very tick has set the two times to nought, and one of them is one already.)
+// is dead or watches the credits too, but not the time since its death. In the middle of doTick: behind all that Player.tick does
+// and "foodData.tick(this)" - a death in this very tick has set the two times to nought, and one of them is one already (of what
+// it dies of behind this, see the end of tick_players) -, ahead of its health and its experience as its client is told them, and
+// as the scoreboard has them (updateScoreForCriteria).
 void Game::tick_stats(u32 pi) {
     const Player& p = players_[pi];
     if (UNLIKELY(p.spectator())) {

@@ -1646,6 +1646,7 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
+    tick_stats(pi);
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
     const bool empty = p.food.saturation == 0.0f;

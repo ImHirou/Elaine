@@ -9,7 +9,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"stat_ways", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_asked", "stat_kept", "stat_crossing"}
+PARTS = {"stat_ways", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
 
 TIMES = {"custom/minecraft:" + name for name in ("play_time", "total_world_time", "time_since_death", "time_since_rest", "sneak_time")}
 SHIFT = 0x20        # player_input: the sneak key
@@ -53,6 +53,40 @@ def record(p) -> dict:
     def command(action: int) -> None:
         a.send("player_command", me + mc.varint(action) + mc.varint(0))
         p.sync()
+
+    def tired() -> float:
+        """How tired A is of what it did (FoodData.exhaustionLevel): below four, or a little more."""
+        return float(p.said(a, "data get entity @s foodExhaustionLevel")[0]["with"][1]["extra"][0]["text"])
+
+    def cost(before: float) -> float:
+        return round((tired() - before) % 4.0, 3) % 4.0     # (four of them are taken off it as one point of food)
+
+    def answers(dx: float, dy: float, dz: float) -> list:
+        """The next time A is put somewhere, its client answers from so far beside that. The list: where it was put from now on, as far as
+        that is from the first. (Until `del a._put`.)"""
+        put: list = []
+
+        def answer(r) -> None:
+            number = r.varint()
+            r.i -= len(mc.varint(number))
+            if put:
+                type(a)._put(a, r)
+            else:
+                a.send = lambda *_: None        # (what it is told is taken in as always, and the answer is this one)
+                try:
+                    type(a)._put(a, r)
+                finally:
+                    del a.send
+            put.append(list(a.pos))
+            if len(put) == 1:
+                a.pos = [v + d for v, d in zip(a.pos, (dx, dy, dz))]
+                a.send("accept_teleportation", mc.varint(number) + struct.pack(">dddff", *a.pos, *a.rot))
+
+        a._put = answer
+        return put
+
+    def beside(put: list) -> list:
+        return [[round(v - w, 4) for v, w in zip(at, put[0])] for at in put]
 
     def whole() -> None:
         p.console(f"effect give {a.name} minecraft:instant_health 1 5 true")
@@ -158,8 +192,9 @@ def record(p) -> dict:
             mode(name)
             put(x, y, z - 3)
             told(a)
+            before = tired()
             go(x + 3, y, z - 3)
-            steps.append((f"{name}: into shallow water", told(a)))
+            steps.append((f"{name}: into shallow water", told(a) | {"what that cost": cost(before)}))
             go(x + 4, y + 0.25, z - 3)
             steps.append((f"{name}: on through it, and a little up", told(a)))
             go(x + 4, y + 0.5, z - 3)
@@ -178,6 +213,13 @@ def record(p) -> dict:
             go(x + 6, y + 4, z - 8, False)
             steps.append((f"{name}: out of it, into the air", told(a)))
         mode("survival")
+        put(x + 1, y, z + 1)
+        told(a)
+        before, where = tired(), answers(0.5, 0.0, 0.0)
+        p.console(f"execute as {a.name} at @s run tp @s ~ ~ ~-4")
+        rest(3)
+        del a._put
+        steps.append(("half a block into shallow water as it answers", told(a) | {"what that cost": cost(before), "put": beside(where)}))
         put(x + 4, y + 10, z - 8)
         told(a)
         go(x + 4, y + 1, z - 8, False)
@@ -217,6 +259,11 @@ def record(p) -> dict:
                 a.send("move_vehicle", struct.pack(">dddffB", x + dx, y, z + dz, -90.0, 0.0, 1))
                 rest(3)
                 steps.append((f"{what}: {how}", told(a)))
+            for how, up in (("five up", 5.0), ("and down again", 0.0)):
+                a.send("move_vehicle", struct.pack(">dddffB", x + 5, y + up, z + 1.5, -90.0, 0.0, up == 0.0))
+                rest(3)
+                steps.append((f"{what}: {how}", told(a)))
+            whole()
             go(x, y, z)
             steps.append((f"{what}: what it says of itself meanwhile", told(a)))
             p.console(f"ride {a.name} dismount")
@@ -235,9 +282,11 @@ def record(p) -> dict:
         p.console(f"setblock {bx} {by} {bz} minecraft:red_bed[facing=south]")
         p.console(f"setblock {bx} {by} {bz + 1} minecraft:red_bed[facing=south,part=head]")
         p.sync()
+        where = answers(9.0, 0.0, 0.0)
         a.send("use_item_on", mc.varint(0) + mc.pack_block_pos(bx, by, bz) + mc.varint(1) + struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(1))
-        rest(3)
-        steps.append(("lies down", told(a)))
+        rest(4)
+        del a._put
+        steps.append(("lies down, and says that it is nine blocks off", told(a) | {"put": beside(where)}))
         rest(2)
         steps.append(("sleeps on", told(a)))
         command(0)
@@ -260,6 +309,29 @@ def record(p) -> dict:
         p.console("kill @e[type=experience_orb]")
         p.console("time set noon")
         p.run(2)
+
+    # ---------------------------------------------------------------- what a tick counts, and what it says of its health
+    if wanted("stat_order"):
+        steps = part("stat_order")
+        for line in ("objectives add played minecraft.custom:minecraft.play_time", "objectives add hearts health",
+                     "objectives setdisplay sidebar played", "objectives setdisplay list hearts"):
+            p.console("scoreboard " + line)
+        came: list = []
+
+        def take(name: str, r) -> bool:
+            if name in ("set_score", "set_health"):
+                came.append(name if name == "set_health" else next((o for o in ("played", "hearts") if o.encode() in r.d[r.i:]), "?"))
+            return type(a).take(a, name, r)
+
+        a.take = take
+        p.console(f"damage {a.name} 1 minecraft:generic")
+        rest(2)
+        del a.take
+        at = came.index("set_health") if "set_health" in came else None
+        steps.append(("a hit, with both on display", {"around its health": came[max(at - 1, 0):at + 2] if at is not None else None}))
+        for name in ("played", "hearts"):
+            p.console(f"scoreboard objectives remove {name}")
+        whole()
 
     # ---------------------------------------------------------------- two questions at once
     if wanted("stat_asked"):

@@ -16,6 +16,30 @@ def _stats_ways(c: Client) -> dict:
     return {name: n for name, n in _stats_asked(c).items() if name.endswith("_one_cm") or name == "jump"}
 
 
+def _stats_placed(c: Client) -> dict:
+    """The next player_position, and it is not answered yet: _stats_answers."""
+    while True:
+        name, r = c.recv()
+        if name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()), "rot": (r.f32(), r.f32()),
+                  "relative": r.i32()}
+            r.done()
+            return tp
+        if name == "keep_alive":
+            c.send("keep_alive", r.take(8))
+            continue
+        assert name in ("block_update", "section_blocks_update", "block_changed_ack", "light_update"), f"unexpected {name}"
+
+
+def _stats_answers(c: Client, tp: dict, x: float, y: float, z: float) -> None:
+    """...answered as a client would that is there by now."""
+    c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+
+
+def _stats_tired(c: Client) -> float:
+    return float(said_one(c, "data get entity @s foodExhaustionLevel")["with"][1]["extra"][0]["text"])
+
+
 def _stats_put(c: Client, x: float, y: float, z: float) -> None:
     """Sent there by a command, which is no way: and what its body had left of a jump is over."""
     assert len(run_command(c, f"tp @s {x} {y} {z}", ticks=12)["teleports"]) == 1
@@ -27,7 +51,8 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     is walked, sprinted or crouched, by hundredths of a block, each move rounded by itself; one in the air is flown if it is more than a
     quarter of a block; a jump is one off the ground; a fall counts from two blocks on, and not of a creative player. In water, over
     the eyes or not, and swimming a way counts as that whatever is under the feet - the move that ends in it too. On a ladder only the
-    height counts that is won, and a way on the ground that ends there not at all. On wings every way counts, one of nothing too."""
+    height counts that is won, and a way on the ground that ends there not at all. On wings every way counts, one of nothing too.
+    What a way through water costs - a hundredth of a point a block - it costs from the move on that ends in it."""
     a = wet_start(srv)
     me, y = varint(a.entity_id), SPAWN[1]
     sprint = lambda on: a.send("player_command", me + varint(1 if on else 2) + varint(0))       # noqa: E731
@@ -92,11 +117,23 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     run_command(a, "fill 2 -60 5 6 -58 7 water")
     _stats_put(a, 7.5, y, 2.5)
     assert _stats_ways(a) == {}, "a command takes nobody anywhere on foot"
+    before = _stats_tired(a)
     a.go(5.5, y, 2.5)
     assert _stats_ways(a) == {"walk_on_water_one_cm": 200}, "the way into it is one through it"
+    after = _stats_tired(a)
+    assert abs(after - before - 0.02) < 1e-5, (before, after)
     collect(a)
     a.go(4.5, y + 0.25, 2.5)
     assert _stats_ways(a) == {"walk_on_water_one_cm": 300}, "its height is not asked"
+    # (Who is put four blocks on by a command and has gone half a block meanwhile, into the water that is there.)
+    _stats_put(a, 7.5, y, -1.5)
+    before = _stats_tired(a)
+    a.send("chat_command", mc.mc_str("tp @s ~ ~ ~4"))
+    _stats_answers(a, _stats_placed(a), 7.0, y, 2.5)
+    collect(a)
+    assert _stats_ways(a) == {"walk_on_water_one_cm": 350}, "the way that is in an answer goes through what is there"
+    after = _stats_tired(a)
+    assert abs(after - before - 0.005) < 1e-5, (before, after)
     _stats_put(a, 7.5, y, 6.5)
     a.go(5.5, y, 6.5)
     assert _stats_ways(a) == {"walk_under_water_one_cm": 200}
@@ -129,6 +166,16 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     a.go(8.5, y + 5, 12.5, False)
     a.go(8.5, y, 12.5)
     assert _stats_ways(a) == {"jump": 4}, "who may fly has not fallen"
+
+    # ---- who only watches is in the water it goes through all the same
+    change_mode(a, "gamemode spectator")
+    _stats_put(a, 7.5, y, 2.5)
+    _stats_ways(a)
+    a.go(5.5, y, 2.5, False)
+    assert _stats_ways(a) == {"walk_on_water_one_cm": 550}
+    _stats_put(a, 7.5, y, 6.5)
+    a.go(5.5, y, 6.5, False)
+    assert _stats_ways(a) == {"walk_under_water_one_cm": 525}
 
 
 @test()
@@ -212,10 +259,52 @@ def stats_of_a_sleep_and_a_death(srv: Server):
     assert _stats_ways(a) == {"walk_one_cm": 700}, "what was walked before is no life's"
 
 
+@test(gamemode="survival")
+def stats_who_sleeps_goes_nowhere(srv: Server):
+    """ServerGamePacketListenerImpl.handleAcceptTeleportPacket, handlePlayerPositionChange: "if (player.isSleeping()) { if (movedDist > 1.0)
+    teleport(player's place, ...); return; }", for the answer to being put on the bed as for every move. A client that answers from nine
+    blocks off is put on the bed once more; one from half a block off is told nothing. It stays on the bed, for everybody, asleep, and
+    has gone no way."""
+    a = wet_start(srv)
+    b = srv.client()                            # (awake: no night is slept through)
+    join(b, "Bob")
+    collect(a)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, "time set midnight")
+    run_command(a, f"setblock {x} {y} {z + 2} red_bed[facing=south]")
+    run_command(a, f"setblock {x} {y} {z + 3} red_bed[facing=south,part=head]")
+    collect(b)
+    _stats_ways(a)
+    bed = (x + 0.5, y + 0.5625 + 0.125, z + 3.5)
+
+    def lies() -> None:
+        collect(b)
+        seen = b.entities[a.entity_id]
+        assert seen.data[D_POSE] == (POSE_T, mc.POSE["kSleeping"]) and math.dist(seen.pos, bed) < 1e-3, (seen.data, seen.pos)
+        assert tuple(float(_entity_tag(a, "@s", f"Pos[{i}]").rstrip("d")) for i in range(3)) == bed
+
+    click(a, (x, y, z + 2), 1, seq=1, cursor=(0.5, 0.5, 0.5))
+    laid = _stats_placed(a)
+    assert laid["pos"] == bed, laid
+    collect(a, ticks=2)                         # (her tick begins on the bed)
+    _stats_answers(a, laid, bed[0] + 9.0, bed[1], bed[2])
+    again = _stats_placed(a)
+    assert again["pos"] == bed and again["relative"] == 0 and again["id"] != laid["id"], (laid, again)
+    lies()
+    _stats_answers(a, again, bed[0] + 0.5, bed[1], bed[2])
+    collect(a)                                  # (which takes no teleport)
+    lies()
+    a.go(bed[0] + 0.5, bed[1], bed[2])          # (a move, as it was)
+    collect(a)
+    lies()
+    assert _stats_ways(a) == {}
+
+
 @test()
 def stats_of_a_ride_are_of_what_is_ridden(srv: Server):
     """ServerPlayer.checkRidingStatistics: who is carried has walked nowhere - the way is one in a boat, or on a pig, by where the
-    rider itself was and is as what it sits on has had its tick -, and one that stands still counts for nothing."""
+    rider itself was and is as what it sits on has had its tick -, and one that stands still counts for nothing. What falls falls with
+    its rider (Entity.propagateFallToPassengers): that is a fall of the rider's too, if it is one that may not fly."""
     a = wet_start(srv)
     x, y, z = SPAWN
     a.go(9.5, y, 8.5)
@@ -241,6 +330,19 @@ def stats_of_a_ride_are_of_what_is_ridden(srv: Server):
     collect(a)
     rides("pig", z - 4)
     assert a.rides() == pig.id and _stats_ways(a) == {"pig_one_cm": 200 + 150}
+
+    def leaps() -> None:
+        """Five blocks up and down again, each in a tick of its own."""
+        for py, ground in ((y + 5.0, False), (y, True)):
+            a.send("move_vehicle", mc.move_vehicle(x + 4, py, z - 4 + 1.5, -90.0, 0.0, ground))
+            collect(a)
+        assert a.vehicle_moves == [] and a.rides() == pig.id, a.vehicle_moves
+
+    leaps()
+    assert _stats_ways(a) == {"pig_one_cm": 350 + 1000}
+    change_mode(a, "gamemode survival")
+    leaps()
+    assert _stats_ways(a) == {"pig_one_cm": 350 + 2000, "fall_one_cm": 500} and a.health == 18.0, a.health
 
 
 @test()

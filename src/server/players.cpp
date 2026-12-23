@@ -183,8 +183,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
                           has_pos ? std::clamp(m.y, -kMaxVertical, kMaxVertical) : ents_.y[pi],
                           has_pos ? std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal) : ents_.z[pi]};
     // "if (player.isSleeping()) { if (movedDist > 1.0) teleport(player's place, the packet's rotation); return; }":
-    // who sleeps lies where its bed is, turned as it was.
-    if (UNLIKELY(sleeping(pi)) && body) {
+    // who sleeps lies where its bed is, turned as it was - whatever it answers to being put there, too.
+    if (UNLIKELY(sleeping(pi))) {
         const double dx = to[0] - p.first_good[0], dy = to[1] - p.first_good[1], dz = to[2] - p.first_good[2];
         if (dx * dx + dy * dy + dz * dz > 1.0)
             resend_position(pi);
@@ -217,8 +217,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
         p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
         p.moved_this_tick = true;
-        if (LIKELY(!sleeping(pi)))  // (who sleeps goes nowhere: handlePlayerPositionChange is over ahead of that)
-            moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1);
+        moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1,
+                     false);
         return;
     }
 
@@ -280,7 +280,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
-    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting, true);
 }
 
 // handlePlayerPositionChange, from "if (level.tickRateManager().runsNormally())" to "moved too quickly!": does a packet say that
@@ -349,12 +349,13 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
 // ServerPlayer.checkMovementStatistics: a way it went on its own - who rides says nothing of one (on_move) - is counted by what
 // it went through, the first of these that is so, and costs what that costs: swimming and wading a hundredth of a point a block,
 // sprinting on the ground a tenth, by the hundredths of a block that are counted. The water is what its last look at it found
-// (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage); where it climbs
-// is where it is now.
-void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
+// (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
+// (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now. `body`: it was its body that went, and that has
+// looked (phys::player_moved) - not so the answer to a teleport.
+void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body) {
     if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
     const Player& p = players_[pi];
-    const phys::Body& body = movers_[ents_.slot[pi]].body;
+    const phys::Body& found = movers_[ents_.slot[pi]].body;
     const u32 flags = ents_.shared_flags[pi];
     const auto whole = [&] { return stat::centimetres(dx * dx + dy * dy + dz * dz); };
     const auto across = [&] { return stat::centimetres(dx * dx + dz * dz); };
@@ -363,8 +364,8 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         award_stat(pi, which, distance);
         if (costs != 0.0f) cause_exhaustion(pi, costs * static_cast<float>(distance) * 0.01f);
     };
-    bool in_water = body.in_water, eyes_in_water = body.eyes_in_water;
-    if (UNLIKELY(p.spectator()) && !in_water) {  // (whose moves look at nothing here: phys::player_moved)
+    bool in_water = found.in_water, eyes_in_water = found.eyes_in_water;
+    if (UNLIKELY(p.spectator() || !body) && !in_water) {  // (a spectator's moves look at nothing here: phys::player_moved)
         const PoseSize size = pose_size(ents_.pose[pi]);
         const world::InWater now =
             world::water_around(world_, box_of(pi), ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);
@@ -576,7 +577,11 @@ void Game::tick_players() {
         update_pose(pi);
         // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
-        tick_stats(pi);  // (ServerPlayer.doTick: behind the whole of Player.tick)
+        // tick_stats stands where doTick has it, but ahead of what the player touched and stood in above, which is Player.tick's
+        // in vanilla and comes before it: whoever that killed has its time since it slept at one with this tick, not at nought.
+        if (UNLIKELY(players_[pi].dead) && !players_[pi].spectator() &&
+            players_[pi].records.stats.get(stat::gen::kTimeSinceRest) == 0)
+            award_stat(pi, stat::gen::kTimeSinceRest);
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
         Player& p = players_[pi];
