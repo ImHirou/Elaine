@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The phantom (net.minecraft.world.entity.monster.Phantom, 26.3): server/mobs/mob_phantom.cpp, server/mobs/phantoms.hpp; and
 PhantomSpawner, which brings it: server/mobs/spawner_phantoms.cpp."""
-import json
-
-from mcgen import die
 
 PHANTOM = "net.minecraft.world.entity.monster.Phantom"
 
@@ -52,16 +49,3 @@ HELD = {
     PHANTOM + "$PhantomBodyRotationControl": "8f4e516afe7d",
     "net.minecraft.world.level.levelgen.PhantomSpawner": "0f9759688a4e",
 }
-
-
-def emit(j) -> str:
-    """What a cat says to a phantom (Cat.hiss: "makeSound(getSoundSet().hissSound().value())"): by its sound variant, one that is
-    grown and a young one."""
-    if j.methods_of("net.minecraft.world.entity.animal.feline.Cat").get("hiss") != ["this.makeSound(this.getSoundSet().hissSound().value());"]:
-        die("tools/mcgen/mobs/phantom.py: Cat.hiss is another - read it again (ClassCode<Phantom>::cats_hiss)")
-    rows = []
-    for name in j.data.entries("cat_sound_variant"):
-        v = json.loads(j.data.zip.read(f"data/minecraft/cat_sound_variant/{name.split(':', 1)[1]}.json"))
-        rows.append(f"{{{j.sound_ids[v['adult_sounds']['hiss_sound']]}, {j.sound_ids[v['baby_sounds']['hiss_sound']]}}}")
-    return ("// What a cat hisses with, by its sound variant: grown, and young.\n"
-            f"inline constexpr unsigned short kCatHiss[][2] = {{{', '.join(rows)}}};")

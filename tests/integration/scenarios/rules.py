@@ -381,3 +381,65 @@ def rules_what_mobs_and_shots_leave_alone(srv: Server):
     step_game(a, 1)
     settle(a)
     assert boat.id not in a.entities, "the crystal blew up, not the skeleton"
+
+
+@test()
+def rules_feedback_is_asked_before_a_player_is_told_of_its_mode(srv: Server):
+    """GameModeCommand.logGamemodeChange: whom somebody else puts into another game mode is told so while send_command_feedback holds; without it
+    neither the player nor who asked hears of it, and the mode changes all the same."""
+    a, b = _rules_start(srv), srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    collect(a)
+    collect(b)
+
+    def put(mode: str) -> tuple:
+        """What she is answered, and what he is told."""
+        mark = len(b.chat)
+        said = run_command(a, f"gamemode {mode} Bob")["said"]
+        camera_packets(b, 4)
+        return said, b.said(mark)
+
+    bob = player_name("Bob")
+    assert put("survival") == ([tr("commands.gamemode.success.other", bob, tr("gameMode.survival"))], [tr("gameMode.changed", tr("gameMode.survival"))])
+    run_command(a, "gamerule minecraft:send_command_feedback false")
+    assert put("adventure") == ([], [])
+    run_command(a, "gamerule minecraft:send_command_feedback true")
+    # (He was put into it: the same once more says nothing to anybody - "if (player.setGameMode(type))".)
+    assert put("adventure") == ([], [])
+    assert put("creative")[1] == [tr("gameMode.changed", tr("gameMode.creative"))]
+
+
+@test()
+def rules_a_named_mobs_death_is_in_the_log(srv: Server):
+    """LivingEntity.die: of a mob that has a name of its own the log says what it died of - "Named entity {} died: {}" -, by whoever dealt it
+    the last of its hits; of one that has none it says nothing."""
+    a = _rules_start(srv)
+    for tag, x, name in (("plain", 6.5, ""), ("bob", 8.5, ',CustomName:"Bob"'), ("tom", 10.5, ',CustomName:"Tom"')):
+        run_command(a, f'summon pig {x} -60 12.5 {{NoAI:1b,Tags:["{tag}"]{name}}}')
+    run_command(a, "damage @e[tag=plain,limit=1] 100 minecraft:player_attack by Alice")
+    run_command(a, "damage @e[tag=bob,limit=1] 100 minecraft:player_attack by Alice")
+    run_command(a, "kill @e[tag=tom]")
+    log = srv.wait_log("Tom was killed")
+    lines = [line[line.index("Named entity"):].rstrip() for line in log.splitlines() if "Named entity" in line]
+    assert [re.sub(r"'/\d+,", "'/N,", line) for line in lines] == [
+        f"Named entity minecraft:pig['{name}'/N, l='minecraft:overworld', x={x}, y=-60.00, z=12.50] died: {what}"
+        for name, x, what in (("Bob", "8.50", "Bob was slain by Alice"), ("Tom", "10.50", "Tom was killed"))], lines
+
+
+@test()
+def rules_a_villagers_death_is_in_the_log(srv: Server):
+    """Villager.die: of every villager the log says what killed it (DamageSource.getLocalizedDeathMessage), and of one that has a name
+    LivingEntity.die says it behind that once more."""
+    a = _rules_start(srv)
+    for tag, x, name in (("plain", 6.5, ""), ("bob", 8.5, ',CustomName:"Bob"')):
+        run_command(a, f'summon villager {x} -60 12.5 {{NoAI:1b,Tags:["{tag}"]{name}}}')
+    run_command(a, "kill @e[tag=plain]")
+    run_command(a, "damage @e[tag=bob,limit=1] 100 minecraft:player_attack by Alice")
+    log = srv.wait_log("died: Bob was slain by Alice")
+    lines = [re.sub(r"'/\d+,", "'/N,", line[line.index("minecraft:villager['"):].rstrip()) for line in log.splitlines() if "minecraft:villager['" in line]
+    at = "l='minecraft:overworld', x={}, y=-60.00, z=12.50]"
+    assert [line.split("minecraft:", 1)[1] for line in lines] == [
+        f"villager['Villager'/N, {at.format('6.50')} died, message: 'Villager was killed'",
+        f"villager['Bob'/N, {at.format('8.50')} died, message: 'Bob was slain by Alice'",
+        f"villager['Bob'/N, {at.format('8.50')} died: Bob was slain by Alice"], lines

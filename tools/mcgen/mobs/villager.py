@@ -17,7 +17,7 @@ CLASSES = {
     "Villager": {
         "class": NPC + "villager.Villager",
         "hooks": True,
-        # What its `loaded` reads. (VillagerData, VillagerDataFinalized: what it is, which one without a mind has too -
+        # What its `loaded` reads. (VillagerData, VillagerDataFinalized: what it is -
         # server/save/entity_tags.cpp. Offers and Inventory are AbstractVillager's, Brain its brain's.)
         "saves": ["FoodLevel", "Gossips", "Xp", "LastRestock", "LastGossipDecay", "RestocksToday"],
         "times": ["LastRestock", "LastGossipDecay"],

@@ -17,6 +17,7 @@
 
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/villager.hpp"
 
 #include "ai/control.hpp"
 #include "world/block.hpp"
@@ -37,12 +38,6 @@ struct LookAroundState {
     double rel_x, rel_z;
     i32 look_time;
 };
-
-// Entity.distanceToSqr(entity)
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
 
 constexpr u32 kNone = entity::kNone;
 
@@ -367,7 +362,7 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
             if (g.count_of_types(kVillagers) == 0) return false;
             g.entities_in(world::inflated(g.box_of(t.row), 32.0, 32.0, 32.0), g.village_rows_);
             std::erase_if(g.village_rows_, [&](u32 row) {
-                return g.ents_.type[row] != gen::entity_type::kVillager || !g.villager_wants_golem(row);
+                return g.ents_.type[row] != gen::entity_type::kVillager || !Villagers::wants_to_spawn_golem(g, row);
             });
             if (g.village_rows_.empty()) return false;
             const u32 one = g.village_rows_[t.next_int(static_cast<u32>(g.village_rows_.size()))];

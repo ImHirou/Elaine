@@ -4057,8 +4057,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     if holder - 1 in SIGN_SOUNDS:
                         sound, pitch_free = SIGN_SOUNDS[holder - 1], False
                     elif st.get("section") == "eggs":
-                        # Mob.playAmbientSound as an egg's mob appears: a draw of pitch, and of a mob that
-                        # may have no mind here (compared in mob_probe.py, part eggs).
+                        # Mob.playAmbientSound as an egg's mob appears: a draw of pitch
+                        # (compared in mob_probe.py, part eggs).
                         rows.append(("  (not compared)", f"sound {holder - 1}: what a mob says as it appears"))
                         continue
                     elif holder - 1 != mc.SOUND["kEntityItemPickup"]:

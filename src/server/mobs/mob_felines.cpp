@@ -68,10 +68,6 @@ struct OcelotAttackState {
 bool one_of(std::span<const unsigned short> sorted, u32 id) {
     return std::binary_search(sorted.begin(), sorted.end(), static_cast<unsigned short>(id));
 }
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
 
 // Whether a goal of a kind runs now, of the goal selector.
 bool runs(const ai::Mind& m, u8 kind) {

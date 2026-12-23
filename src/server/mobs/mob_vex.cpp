@@ -90,7 +90,7 @@ struct ClassCode<Vex> {
         const u32 target = g.target_of(t.row, t.mind);
         if (target == kNone || t.way().move_op == ai::kMoveTo) return false;  // hasWanted
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(7))) != 0) return false;
-        return distance_sqr(t, target) > 4.0;
+        return t.distance_sqr(target) > 4.0;
     }
     static bool charge_can_continue(T& t, const Row&, void*) {
         return t.way().move_op == ai::kMoveTo && charging(t.g, t.row) && t.g.target_of(t.row, t.mind) != kNone;
@@ -112,14 +112,9 @@ struct ClassCode<Vex> {
         if (world::intersects(box, g.box_of(target))) {
             g.mob_attack(t, target);
             if (t.row != kNone) set_charging(g, t.row, false);
-        } else if (distance_sqr(t, target) < 9.0) {
+        } else if (t.distance_sqr(target) < 9.0) {
             go_for(t, target);
         }
-    }
-    static double distance_sqr(const T& t, u32 to) {
-        const entity::Store& e = t.g.ents_;
-        const double dx = t.self.x - e.x[to], dy = t.self.y - e.y[to], dz = t.self.z - e.z[to];
-        return dx * dx + dy * dy + dz * dz;
     }
 
     // ---- VexRandomMoveGoal

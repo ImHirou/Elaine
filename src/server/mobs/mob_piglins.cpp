@@ -84,17 +84,8 @@ ALWAYS_INLINE const AbstractPiglinOwn& any_state(const ai::Mind& m) {
 
 bool loved(const ItemStack& s) { return !s.empty() && base::among(of::kLoved, s.item()); }
 
-// Entity.distanceToSqr(entity)
-double distance_sqr(const entity::Store& e, u32 from, u32 to) {
-    const double dx = e.x[from] - e.x[to], dy = e.y[from] - e.y[to], dz = e.z[from] - e.z[to];
-    return dx * dx + dy * dy + dz * dz;
-}
 bool closer_than(const entity::Store& e, u32 from, u32 to, double distance) {
     return distance_sqr(e, from, to) < distance * distance;
-}
-
-BlockPos block_position(const entity::Store& e, u32 row) {
-    return {floor_int(e.x[row]), floor_int(e.y[row]), floor_int(e.z[row])};
 }
 
 }  // namespace
@@ -776,20 +767,13 @@ bool ClassCode<Piglin>::equip(Game& g, u32 slot, float) {
     return true;
 }
 
-// readAdditionalSaveData. ("input.list("Inventory", ItemStack.CODEC).ifPresent(this::fromItemList)": each that is a stack is put
-// in as it would be were it picked up; of a tag with no such list nothing changes.)
+// readAdditionalSaveData
 void ClassCode<Piglin>::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
     any_loaded(g, row, m, tag);
     PiglinOwn& s = state(m);
     set_baby(g, row, bool_or(tag, "IsBaby", false));
     s.cannot_hunt = bool_or(tag, "CannotHunt", false);
-    const nbt::Tag list = tag.get("Inventory");
-    if (list.type != nbt::kList) return;
-    for (ItemStack& slot : s.inventory) slot = {};
-    for (const nbt::Tag e : list.elements()) {
-        ItemStack stack;
-        if (item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to(s.inventory, std::move(stack));
-    }
+    pickup::read_inventory(tag, s.inventory);
 }
 
 void ClassCode<Piglin>::write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) {
@@ -798,16 +782,7 @@ void ClassCode<Piglin>::write(const Game& g, u32 row, const ai::Mind& m, nbt::Wr
     const bool baby = !adult(g, row);
     if (all || baby) w.put_byte("IsBaby", baby);
     if (all || s.cannot_hunt) w.put_byte("CannotHunt", s.cannot_hunt);
-    u32 carried = 0;
-    for (const ItemStack& stack : s.inventory) carried += !stack.empty();
-    if (!all && carried == 0) return;
-    w.begin_list("Inventory", carried ? nbt::kCompound : nbt::kEnd, carried);  // writeInventoryToTag: storeAsItemList
-    for (const ItemStack& stack : s.inventory) {
-        if (stack.empty()) continue;
-        w.begin_compound();
-        item::stack_to_nbt(stack, w);
-        w.end_compound();
-    }
+    pickup::write_inventory(s.inventory, w, all);
 }
 
 // mobInteract, PiglinAi.mobInteract: it takes a gold ingot out of the hand, admires it - and gives something for it when it has.

@@ -44,6 +44,9 @@ struct LootNumber {
     i32 whole = 0;                  // of an int provider
     float part = 0.0f;              // of a float provider
     std::vector<LootNumber> terms;  // min and max; n and p
+    // Of an int provider, worked out as it is read: what it may come to at the least and at the most, and how many rounds a
+    // binomial in it may draw.
+    i64 least = 0, most = 0, rounds = 0;
 };
 
 struct LootCondition {
@@ -100,8 +103,13 @@ struct ItemModifier {
     std::vector<std::vector<u8>> lines;  // kSetLore: texts in the wire form
     ListMode mode = kReplaceAll;
     i32 offset = 0, size = -1;
+    i64 rounds = 0;  // how many draws one stack may cost that no word of the line stands for: a binomial's rounds, dyes
 };
 bool read_item_modifier(nbt::Tag tag, ItemModifier& out, std::string& why);
+
+// So many of those (ItemModifier::rounds) one line makes in a game, over all its stacks - some ten milliseconds; what may come to
+// more is refused before anything is done. Vanilla draws for as long as it takes.
+inline constexpr i64 kMostRoundsOfALine = 1 << 22;
 
 // LootContext, of a command.
 struct ModifierContext {
@@ -118,7 +126,7 @@ bool holds_stacks(u32 component);  // container, bundle_contents, charged_projec
 bool stacks_within(const item::ItemStack& stack, u32 component, std::vector<item::ItemStack>& out);
 // The stack with these in it, as the component says a list of stacks (ItemContainerContents.fromItems: without the empty places
 // at the end; of the others the empty ones are left out). `pick`: the one a bundle has selected. False - and the stack as it
-// was - for what no patch holds.
+// was - for what no patch holds (item::kMaxPatchBytes); no more than that is put together to find out.
 bool put_within(item::ItemStack& stack, u32 component, const std::vector<item::ItemStack>& items, i32 pick = -1);
 
 }  // namespace server

@@ -58,12 +58,6 @@ constexpr i64 kAttackDuration = 200;  // HoglinAi.ATTACK_DURATION, and the zogli
 constexpr double kBabyDamage = 0.5;   // BABY_ATTACK_DAMAGE, of both
 constexpr double kGrownDamage = 6.0;  // Hoglin.ATTACK_DAMAGE
 
-// Entity.distanceToSqr(entity)
-double distance_sqr(const entity::Store& ents, u32 from, u32 to) {
-    const double dx = ents.x[from] - ents.x[to], dy = ents.y[from] - ents.y[to], dz = ents.z[from] - ents.z[to];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 // BlockTags.HOGLIN_REPELLENTS, of a state: the states of four blocks, each a run of them.
 struct Run {
     u32 first, count;

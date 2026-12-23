@@ -47,11 +47,6 @@ struct FollowMobState {
     i32 time_to_recalc;  // timeToRecalcPath
 };
 
-double distance_sqr(const ai::Self& self, const double at[3]) {
-    const double dx = self.x - at[0], dy = self.y - at[1], dz = self.z - at[2];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 }  // namespace
 
 // getAmbient(level, random): "if (level.getDifficulty() != Difficulty.PEACEFUL && random.nextInt(1000) == 0)", any of those it

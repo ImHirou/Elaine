@@ -17,8 +17,8 @@ def _size_shown(e) -> int:
 
 
 def _cubes_gone(a: Client) -> None:
-    """None is there any more, nor anything else that is no player. (One that is killed leaves others behind, unless it is the
-    smallest: peace just takes it - Mob.checkDespawn discards.)"""
+    """None is there any more, nor anything else that is no player - where none comes by itself meanwhile. (One that is killed leaves
+    others behind, unless it is the smallest: peace just takes it - Mob.checkDespawn discards.)"""
     run_command(a, "difficulty peaceful")
     step_game(a, 1)
     run_command(a, "difficulty normal")
@@ -261,6 +261,7 @@ def cubes_hurt_whom_they_touch(srv: Server):
         # Close enough that the box of the one meets the box of the other, a block wider: not so near that it hops onto them.
         e = _cube(a, name, (x + 0.3 + 0.26 * size + 0.4, y, z), f"{more}Size:{size - 1},{NO_SPEED}")
         step_game(a, 31)
+        _cubes_gone(a)      # (what the last hit took is told a tick behind it)
         hits = a.damage_events[mark:]
         if hurts is None:
             assert not hits and a.health == 1000.0, (name, size, more, hits, a.health)
@@ -271,7 +272,6 @@ def cubes_hurt_whom_they_touch(srv: Server):
             assert len(hits) >= 3 and a.health == 1000.0 - len(hits) * hurts, (name, size, hits, a.health)
             attack = [s for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntitySlimeAttack"]]
             assert len(attack) == len(hits) and all(s[3] == 1.0 and 0.8 <= s[4] <= 1.2 for s in attack), attack
-        _cubes_gone(a)
 
 
 @test()
@@ -497,6 +497,8 @@ def slimes_come_in_a_swamp_by_the_moon():
         run_command(a, "tick rate 1000")
         for night, moon in ((0, "full"), (4, "new")):
             run_command(a, f"time set {night * 24000 + 18000}")
+            run_command(a, "gamerule spawn_mobs true")
+            run_command(a, "difficulty hard")       # (whether monsters come is asked of the rule as this is set)
             slimes, others = {}, set()
             for _ in range(4):      # (seventy is the most there may be: whoever is no slime makes room)
                 step_game(a, 50)
@@ -511,6 +513,7 @@ def slimes_come_in_a_swamp_by_the_moon():
                 step_game(a, 20)
             assert others == {50, 51, 69, 70}, (moon, others)
             assert set(slimes.values()) == ({51, 69} if moon == "full" else set()), (moon, slimes)
+            run_command(a, "gamerule spawn_mobs false")
             _cubes_gone(a)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)

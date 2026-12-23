@@ -31,6 +31,7 @@
 #include "server/items/loot.hpp"
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/mobs/pickup.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -59,8 +60,6 @@ ALWAYS_INLINE ai::Memory* remembered(ai::Mind& m, u32 memory) {
 }
 ALWAYS_INLINE const ai::Memory* remembered(const ai::Mind& m, u32 memory) { return remembered(const_cast<ai::Mind&>(m), memory); }
 
-ALWAYS_INLINE BlockPos block_of(const ai::Place& p) { return {p.pos[0], p.pos[1], p.pos[2]}; }
-
 // GlobalPos.isCloseEnough(dimension, pos, maxDistance): "this.pos.distChessboard(pos) <= maxDistance" - in longs, for a tag may
 // say a place that is further off than an int counts.
 bool close_enough(const ai::Place& place, u32 dimension, BlockPos pos, i64 most) {
@@ -78,9 +77,6 @@ struct ClassCode<Allay> {
     using T = Game::MobTick;
 
     static const ItemStack& in_hand(const Game& g, u32 row) { return g.equipment(row, eq::kMainhand); }
-    static BlockPos block_position(const Game& g, u32 row) {
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
-    }
     static bool dancing(const Game& g, u32 row) { return g.ents_.shown(row, ed::allay::kDancing) != 0; }
 
     // ---------------------------------------------------------------------------- AllayAi
@@ -103,7 +99,7 @@ struct ClassCode<Allay> {
     // later.)
     static bool deposits_at(T& t, const ai::Place& place) {
         const Game& g = t.g;
-        if (!close_enough(place, g.dimension_, block_position(g, t.row), allay::kNoteBlockDistance)) return false;
+        if (!close_enough(place, g.dimension_, block_position(g.ents_, t.row), allay::kNoteBlockDistance)) return false;
         const BlockPos at = block_of(place);
         if (g.world_.find(at.x >> 4, at.z >> 4) &&
             world::block_of(g.world_.block(at.x, at.y, at.z)) != world::block_of(gen::block::kNoteBlock))
@@ -328,7 +324,8 @@ struct ClassCode<Allay> {
         const ai::Memory* liked = remembered(m, mobs::kMemoryLikedNoteblockPosition);
         if (!liked) return true;
         const ai::Place& place = liked->v.global;
-        return close_enough(place, g.dimension_, block_position(g, row), allay::kNoteBlockDistance) && block_of(place) == what.at;
+        return close_enough(place, g.dimension_, block_position(g.ents_, row), allay::kNoteBlockDistance) &&
+               block_of(place) == what.at;
     }
     // ...onReceiveVibration
     static void heard(Game& g, u32, ai::Mind& m, const Heard& what) {
@@ -394,29 +391,16 @@ struct ClassCode<Allay> {
 
     // ---------------------------------------------------------------------------- its tag
 
-    // readAdditionalSaveData. ("readInventoryFromTag": a tag without the list leaves what it carries as it is.)
+    // readAdditionalSaveData
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
         AllayOwn& s = state(m);
-        if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList) {
-            s.carried = {};
-            for (const nbt::Tag e : list.elements()) {
-                ItemStack stack;
-                if (item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to({&s.carried, 1}, std::move(stack));
-            }
-        }
+        pickup::read_inventory(tag, {&s.carried, 1});
         s.ear.heard = Game::read_listener(tag);
         set_cooldown(g, row, int_or(tag, "DuplicationCooldown", 0));
     }
     static void write(const Game&, u32, const ai::Mind& m, nbt::Writer& w, bool all) {
         const AllayOwn& s = state(m);
-        if (all || !s.carried.empty()) {
-            w.begin_list("Inventory", s.carried.empty() ? nbt::kEnd : nbt::kCompound, s.carried.empty() ? 0 : 1);
-            if (!s.carried.empty()) {
-                w.begin_compound();
-                item::stack_to_nbt(s.carried, w);
-                w.end_compound();
-            }
-        }
+        pickup::write_inventory({&s.carried, 1}, w, all);
         if (all || s.ear.heard.now.any() || s.ear.heard.next.any()) Game::write_listener(s.ear.heard, w);
         if (all || s.duplication_cooldown != 0) w.put_long("DuplicationCooldown", s.duplication_cooldown);
     }

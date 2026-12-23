@@ -113,8 +113,9 @@ TEST(Phantom, HasItsFourGoals) {
 
 // What a cat hisses at one with: a row for each of its sound variants, and a young one's is no grown one's.
 TEST(Phantom, IsHissedAtByEveryCatAsItsKindDoes) {
-    EXPECT_EQ(std::size(mobs::phantom::kCatHiss), 2u);
-    for (const auto& of : mobs::phantom::kCatHiss) EXPECT_NE(of[0], of[1]);
-    EXPECT_NE(mobs::phantom::kCatHiss[0][0], mobs::phantom::kCatHiss[1][0]);
-    EXPECT_EQ(mobs::phantom::kCatHiss[0][1], mobs::phantom::kCatHiss[1][1]) << "kittens are all one";
+    const auto& of = mobs::cats::kSounds;
+    EXPECT_EQ(std::size(of), 2u);
+    for (const auto& kind : of) EXPECT_NE(kind[0].hiss, kind[1].hiss);
+    EXPECT_NE(of[0][0].hiss, of[1][0].hiss);
+    EXPECT_EQ(of[0][1].hiss, of[1][1].hiss) << "kittens are all one";
 }

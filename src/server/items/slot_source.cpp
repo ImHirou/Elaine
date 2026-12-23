@@ -42,13 +42,22 @@ bool SlotSource::asks_who_runs_it() const {
            std::any_of(terms.begin(), terms.end(), [](const SlotSource& t) { return t.asks_who_runs_it(); });
 }
 
+namespace {
+bool typed_source(nbt::Tag tag, SlotSource& out, std::string& why);
+}
+
 bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
-    if (tag.type == nbt::kList) {  // GroupSlotSource.INLINE_CODEC
-        out.kind = SlotSource::kGroup;
-        for (const nbt::Tag t : tag.elements())
-            if (!read_slot_source(t, out.terms.emplace_back(), why)) return false;
-        return true;
-    }
+    if (tag.type != nbt::kList) return typed_source(tag, out, why);
+    out.kind = SlotSource::kGroup;  // GroupSlotSource.INLINE_CODEC
+    for (const nbt::Tag t : tag.elements())
+        if (!typed_source(t, out.terms.emplace_back(), why)) return false;
+    return true;
+}
+
+namespace {
+
+// SlotSources.TYPED_CODEC: what a list of them holds - itself no list.
+bool typed_source(nbt::Tag tag, SlotSource& out, std::string& why) {
     if (tag.type == nbt::kString)
         return no(why, "Unknown slot source '" + string_of(tag) + "'");  // (a data pack's: there is none)
     if (tag.type != nbt::kCompound) return no(why, "Not a slot source");
@@ -64,7 +73,7 @@ bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
         if (!terms) return no(why, "No key terms");
         if (terms.type == nbt::kList) return read_slot_source(terms, out, why);
         out.kind = SlotSource::kGroup;
-        return read_slot_source(terms, out.terms.emplace_back(), why);
+        return typed_source(terms, out.terms.emplace_back(), why);
     }
     if (type == "slot_range") {
         out.kind = SlotSource::kRange;
@@ -111,6 +120,8 @@ bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
     return no(why, "Unknown type of slot source '" + type + "'");
 }
 
+}  // namespace
+
 // ---------------------------------------------------------------------------- what is put in
 
 const ItemStack& ItemProvider::peek() const {
@@ -142,7 +153,7 @@ struct SlotCollection::Slot {
     virtual ~Slot() = default;
     virtual ItemStack get() = 0;
     virtual bool set(ItemStack stack) = 0;
-    virtual void changed_within(ItemStack stack) = 0;
+    virtual bool changed_within(ItemStack stack) = 0;  // (as SlotHolder's)
 };
 
 // SlotSelector: FilteringSelector, and TrackingSelector around it.
@@ -235,9 +246,9 @@ struct SlotCollection::Within {
         return true;
     }
 
-    // toImmutable, into the stack.
-    void write(ItemStack& stack) {
-        if (stack.empty() || shut) return;
+    // toImmutable, into the stack. False: it is more than a stack holds here, and the stack is as it was.
+    bool write(ItemStack& stack) {
+        if (stack.empty() || shut) return true;
         if (flatten) {  // mergeIdenticalStacks
             for (usize i = 0; i < items.size();) {
                 usize same = items.size();
@@ -253,7 +264,7 @@ struct SlotCollection::Within {
                 items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
-        put_within(stack, type, items, pick);
+        return put_within(stack, type, items, pick);
     }
 };
 
@@ -328,16 +339,16 @@ i32 SlotCollection::replace_with(ItemProvider& items, const Selector& sel) const
             break;
         }
         case SlotSource::kContents:  // FlatMapped: every slot of the source, and what is selected are those in its stack
-            terms_[0].modify_with(
+            done = terms_[0].modify_with(
                 [&](Slot& slot) {
                     ItemStack stack = slot.get();
                     Within in(stack, source_->component);
-                    if (in.shut) return;
+                    if (in.shut) return 0;
+                    i32 set = 0;
                     for (usize i = 0; i < in.items.size() && items.has_next(); ++i)
-                        if (sel.select(in.items[i]) && in.set(i, items.next())) ++done;
-                    while (items.has_next() && in.can_grow() && sel.select({}) && in.add(items)) ++done;
-                    in.write(stack);
-                    slot.changed_within(std::move(stack));
+                        if (sel.select(in.items[i]) && in.set(i, items.next())) ++set;
+                    while (items.has_next() && in.can_grow() && sel.select({}) && in.add(items)) ++set;
+                    return in.write(stack) && slot.changed_within(std::move(stack)) ? set : 0;
                 },
                 {});
             break;
@@ -350,18 +361,17 @@ i32 SlotCollection::modify(const std::function<ItemStack(const ItemStack&)>& cha
     Selector sel;
     sel.non_empty = true;
     sel.selected = &selected;
-    i32 done = 0;
-    modify_with([&](Slot& slot) { done += slot.set(change(slot.get())); }, sel);
-    return done;
+    return modify_with([&](Slot& slot) { return slot.set(change(slot.get())) ? 1 : 0; }, sel);
 }
 
-void SlotCollection::modify_with(const Each& each, const Selector& sel) const {
+i32 SlotCollection::modify_with(const Each& each, const Selector& sel) const {
+    i32 done = 0;
     struct Numbered final : Slot {
         SlotHolder* holder;
         i32 number;
         ItemStack get() override { return holder->get(number); }
         bool set(ItemStack stack) override { return holder->set(number, std::move(stack)); }
-        void changed_within(ItemStack stack) override { holder->changed_within(number, std::move(stack)); }
+        bool changed_within(ItemStack stack) override { return holder->changed_within(number, std::move(stack)); }
     };
     // (SimpleMutableContainer.modifySlots: SlotAccess.of(get, set) of its own - whose set is always done, whatever setItem says.)
     struct Lying final : Slot {
@@ -372,44 +382,48 @@ void SlotCollection::modify_with(const Each& each, const Selector& sel) const {
             in->set(index, std::move(stack));
             return true;
         }
-        void changed_within(ItemStack stack) override { in->items[index] = std::move(stack); }
+        bool changed_within(ItemStack stack) override {
+            in->items[index] = std::move(stack);
+            return true;
+        }
     };
     switch (source_->kind) {
         case SlotSource::kRange:
             for (const i32 number : slots_) {
                 Numbered slot;
                 slot.holder = holder_, slot.number = number;
-                if (sel.select(slot.get())) each(slot);
+                if (sel.select(slot.get())) done += each(slot);
             }
             break;
         case SlotSource::kGroup:
-            for (const SlotCollection& t : terms_) t.modify_with(each, sel);
+            for (const SlotCollection& t : terms_) done += t.modify_with(each, sel);
             break;
-        case SlotSource::kFiltered: terms_[0].modify_with(each, sel.filtered(source_->filter)); break;
+        case SlotSource::kFiltered: done = terms_[0].modify_with(each, sel.filtered(source_->filter)); break;
         case SlotSource::kLimited: {
             i32 counter = 0;
-            terms_[0].modify_with(each, sel.limited(source_->limit, counter));
+            done = terms_[0].modify_with(each, sel.limited(source_->limit, counter));
             break;
         }
         case SlotSource::kContents:
-            terms_[0].modify_with(
+            done = terms_[0].modify_with(
                 [&](Slot& outer) {
                     ItemStack stack = outer.get();
                     Within in(stack, source_->component);
-                    if (in.shut) return;
+                    if (in.shut) return 0;
+                    i32 set = 0;
                     for (usize i = 0; i < in.items.size(); ++i) {
                         if (!sel.select(in.items[i])) continue;
                         Lying slot;
                         slot.in = &in, slot.index = i;
-                        each(slot);
+                        set += each(slot);
                     }
-                    in.write(stack);
-                    outer.changed_within(std::move(stack));
+                    return in.write(stack) && outer.changed_within(std::move(stack)) ? set : 0;
                 },
                 {});
             break;
         default: break;
     }
+    return done;
 }
 
 }  // namespace server

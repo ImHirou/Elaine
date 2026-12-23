@@ -13,19 +13,13 @@ namespace server {
 
 using namespace proto;
 
-namespace {
-
-ALWAYS_INLINE BlockPos block_at(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
-
-}  // namespace
-
 // ---------------------------------------------------------------------------- TryFindLiquidGoal
 
 // "mob.onGround() && !level.getFluidState(mob.blockPosition()).is(fluidTag)": the tag it is given, #dolphin_tries_to_find, is
 // water that stands. (It is asked the same for as long as it goes on, and does nothing more.)
 bool Goals::find_liquid_can_use(T& t, const Row&, void*) {
     if (!t.self.on_ground) return false;
-    const BlockPos at = block_at(t.self);
+    const BlockPos at = block_position(t.self);
     return !world::holds_water_source(t.env.blocks.block(at.x, at.y, at.z));
 }
 
@@ -57,7 +51,7 @@ bool gives_air(const world::Dimension& w, i32 x, i32 y, i32 z) {
 // findAirPosition: of its own column and the four beside it - north, east, south, west -, each from where it is to eight blocks
 // up, the first cell that gives air; with none, eight blocks up. It goes to the cell over that.
 void find_air(Game::MobTick& t) {
-    const BlockPos at = block_at(t.self);
+    const BlockPos at = block_position(t.self);
     constexpr i32 kColumns[5][2] = {{0, 0}, {0, -1}, {1, 0}, {0, 1}, {-1, 0}};  // BlockPos.neighborColumn
     BlockPos to{floor_int(t.self.x), floor_int(t.self.y + 8.0), floor_int(t.self.z)};
     bool found = false;

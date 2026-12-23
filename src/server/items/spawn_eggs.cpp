@@ -9,12 +9,10 @@
 // every key this server reads (docs/architecture.md, "Spawn eggs", names those it does not). What is no mob is what /summon
 // makes of the same tag (server/save/entity_tags.cpp).
 //
-// What hatches is heard (EntityType.spawn: "mob.playAmbientSound()") - of a type that has a mind here.
+// What hatches is heard (EntityType.spawn: "mob.playAmbientSound()").
 //
-// Not here: the sound of a mob
-// of a type that has no mind (nothing here knows its getAmbientSound: but of who goes into a bucket). A dispenser's egg is
-// server/redstone/dispense_items.cpp's, and hatches here (Game::hatch). An egg on a
-// spawner is server/blocks/spawners.cpp's, on a trial spawner trial_spawners.cpp's, an egg on a mob of its own kind
+// A dispenser's egg is server/redstone/dispense_items.cpp's, and hatches here (Game::hatch). An egg on a spawner is
+// server/blocks/spawners.cpp's, on a trial spawner trial_spawners.cpp's, an egg on a mob of its own kind
 // server/mobs/interact.cpp's (SpawnEggItem.spawnOffspringFromSpawnEgg: EntityType.create, so no sound).
 #include <cmath>
 
@@ -195,11 +193,10 @@ u32 Game::hatch(u32 pi, const ItemStack& held, const EggType& egg, BlockPos at, 
         return kNone;
     }
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
-    // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
-    // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or
+    // mob.playAmbientSound()" - what its class says. A sound at a place, which a client hears whether or
     // not it has been shown the mob yet: vanilla's comes behind the add_entity, this one ahead of it.
     if (const ai::Mind* m = mind_of(made); m && ents_.by_slot(made) != kNone) play_ambient_sound(ents_.by_slot(made), *m);
-    if (type == entity_type::kEnderDragon && ents_.by_slot(made) != kNone)  // (...and of a dragon, which has none)
+    if (type == entity_type::kEnderDragon && ents_.by_slot(made) != kNone)  // (...and of a dragon, which has no mind)
         make_sound(ents_.by_slot(made), gen::sound::kEntityEnderDragonAmbient);
     return made;
 }

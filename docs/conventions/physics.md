@@ -107,7 +107,11 @@ a move pays a test. Rules that go with it:
 - **nothing is at rest that a wall has to do with** (`World::walled`: a query of this tick found one): it goes on being ticked, and
   so falls when the shulker shuts, teleports or dies, and nobody has to wake it. What *comes* wakes: whoever puts such an entity
   anywhere calls `Game::wake_at_wall` (what is made, `snap_mob` and `teleport` do, and a boat behind a tick that moved it), for an item
-  it now stands in.
+  it now stands in. (Scenario `walls_that_go_let_fall_what_stood_on_them`: each kind that can rest, on each wall that can go.)
+- **a boat and a cart need no wall to stand on somebody**: they are stopped by whoever can be pushed (`AbstractBoat.canVehicleCollide`,
+  riding.md). On a happy ghast that holds still no more they stay where they are, glide off as it flies out from under them, sink as it
+  sinks, and fall when it dies - while a pig, an armor stand and an item fall through it at once. One that is still up there is
+  no sleeper that somebody forgot to wake (`walls_at_times_let_go_of_all_but_a_boat_and_a_cart`).
 - the block under who stands on one is the air that the shulker sits in: the friction of a plain block, a fall that hurts as on
   one and thuds on none, no step to be heard, and no supporting block (`Body::on_ground_no_blocks`).
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
@@ -117,7 +121,7 @@ a move pays a test. Rules that go with it:
   class says how large it is - a phantom of size 23 and more, a slime of eight. What a command's selector, a shot, a boat or a player's
   touch looks for in a box asks it too: nobody finds the edge of a slime of size a hundred.)
 
-What it does is compared by `mob_probe.py -k placing`.
+What it does is compared by `mob_probe.py -k placing`, and what becomes of who stands on one, tick by tick, by `-k walls`.
 
 ## Who touches whom
 
@@ -141,10 +145,7 @@ of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns
-(`gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
-by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. (Every type of that tag thinks now, so
-there is none.) Where a chunk stops ticking whoever rests in it is woken too
+it touches - but not for another shulker, or two that touch would never rest. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
 behind the boxes, once a chunk) but a horse and its kin, whose own `isPushable` asks nothing of the kind
 (`EntityPhysics::pushed_anyhow`).

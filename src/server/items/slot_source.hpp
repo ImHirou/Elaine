@@ -27,8 +27,9 @@ struct SlotHolder {
     virtual item::ItemStack get(i32 number) = 0;
     virtual bool set(i32 number, item::ItemStack stack) = 0;  // false: it takes no such stack
     // What lies in the slot was changed where it lies: vanilla's slots hand out the stack itself, and what is done to one that
-    // lies in it (a `contents` source) is done without the slot being set.
-    virtual void changed_within(i32 number, item::ItemStack stack) = 0;
+    // lies in it (a `contents` source) is done without the slot being set. False: it is more than may lie there, and what lay
+    // there does.
+    virtual bool changed_within(i32 number, item::ItemStack stack) = 0;
 };
 
 struct SlotSource {
@@ -84,12 +85,12 @@ class SlotCollection {
     i32 modify(const std::function<item::ItemStack(const item::ItemStack&)>& change, i32& selected) const;
 
   private:
-    struct Slot;      // SlotAccess
-    struct Selector;  // SlotSelector
-    struct Within;    // ContainerComponent.Mutable
-    using Each = std::function<void(Slot& slot)>;
+    struct Slot;                                  // SlotAccess
+    struct Selector;                              // SlotSelector
+    struct Within;                                // ContainerComponent.Mutable
+    using Each = std::function<i32(Slot& slot)>;  // how many slots it has changed
     i32 replace_with(ItemProvider& items, const Selector& sel) const;
-    void modify_with(const Each& each, const Selector& sel) const;
+    i32 modify_with(const Each& each, const Selector& sel) const;  // ...and all of them together
 
     const SlotSource* source_;
     SlotHolder* holder_ = nullptr;

@@ -35,8 +35,6 @@ struct CrossbowAttackState {
     u8 step;                                                             // crossbowState
 };
 
-BlockPos block_of(const entity::Store& e, u32 row) { return {floor_int(e.x[row]), floor_int(e.y[row]), floor_int(e.z[row])}; }
-
 i32 number_or(const Game::MobTick& t, u32 memory, i32 otherwise) {
     const ai::Memory* m = ai::memory_of(*t.brain, *t.def, memory);
     return m ? m->v.number : otherwise;
@@ -139,7 +137,7 @@ void Behaviors::spear_approach_tick(T& t, const Row& row, void*) {
     const u32 target = attack_target(t);
     if (target == kNone) return;
     set_look_target(t, entity_tracker(t.g, target, true));
-    ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(t.g.ents_, target),
+    ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(t.g.ents_, target),
                            static_cast<double>(Goals::charge_speed(t)) * static_cast<double>(row.f[0]));
 }
 
@@ -181,7 +179,7 @@ void Behaviors::spear_attack_tick(T& t, const Row& row, void*) {
         if (t.way().nav.done()) ai::erase_memory(*t.brain, *t.def, mobs::kMemorySpearChargePosition);
         return;
     }
-    ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), charge * static_cast<double>(row.f[0]));
+    ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), charge * static_cast<double>(row.f[0]));
     if (far < static_cast<double>(row.f[2] * row.f[2]) || t.way().nav.done()) {
         const double distance = std::sqrt(far);
         double away[3];

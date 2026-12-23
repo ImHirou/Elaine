@@ -44,8 +44,7 @@ struct Game::MobTick {
     const ai::BrainDef* def = nullptr;
     // Mob.getNavigation, Mob.getMoveControl: whose navigation and move control a goal asks to go somewhere - those of what it
     // sits on, where it steers that ("if (getControlledVehicle() instanceof Mob riding) return riding.getNavigation()"), else
-    // its own - and who it is that walks then. (Its own, too, on a mob that has no mind here. Asked each time: who steers
-    // may change in the middle of a thought.)
+    // its own - and who it is that walks then. (Asked each time: who steers may change in the middle of a thought.)
     ALWAYS_INLINE ai::Mind& way() const { return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.way_of(*this) : mind; }
     ALWAYS_INLINE const ai::Self& goer() const {
         return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.goer_of(*this) : self;
@@ -53,6 +52,11 @@ struct Game::MobTick {
     // Entity.getFluidJumpThreshold, by where its eyes are now: no deeper than this a fluid is shallow to it.
     ALWAYS_INLINE double jump_threshold() const {
         return phys::fluid_jump_threshold(self.eye_height, proto::gen::physics::kEntity[mind.type].shallow_to_eyes);
+    }
+    // Entity.distanceToSqr(entity), from where it is in its tick
+    ALWAYS_INLINE double distance_sqr(u32 other) const {
+        const double dx = self.x - g.ents_.x[other], dy = self.y - g.ents_.y[other], dz = self.z - g.ents_.z[other];
+        return dx * dx + dy * dy + dz * dz;
     }
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }
@@ -407,6 +411,31 @@ void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
+}
+
+// Entity.distanceToSqr: (x, y, z), of the mob whose tick it is; (entity), of any two.
+ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
+    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
+    return dx * dx + dy * dy + dz * dz;
+}
+ALWAYS_INLINE double distance_sqr(const ai::Self& self, const double at[3]) { return distance_sqr(self, at[0], at[1], at[2]); }
+ALWAYS_INLINE double distance_sqr(const entity::Store& ents, u32 from, u32 to) {
+    const double dx = ents.x[from] - ents.x[to], dy = ents.y[from] - ents.y[to], dz = ents.z[from] - ents.z[to];
+    return dx * dx + dy * dy + dz * dz;
+}
+// Entity.blockPosition, of the mob whose tick it is and of anybody; and GlobalPos.pos.
+ALWAYS_INLINE proto::BlockPos block_position(const ai::Self& self) {
+    return {proto::floor_int(self.x), proto::floor_int(self.y), proto::floor_int(self.z)};
+}
+ALWAYS_INLINE proto::BlockPos block_position(const entity::Store& ents, u32 row) {
+    return {proto::floor_int(ents.x[row]), proto::floor_int(ents.y[row]), proto::floor_int(ents.z[row])};
+}
+ALWAYS_INLINE proto::BlockPos block_of(const ai::Place& place) { return {place.pos[0], place.pos[1], place.pos[2]}; }
+// Vec3i.closerToCenterThan(position, distance)
+ALWAYS_INLINE bool closer_to_center(proto::BlockPos p, const ai::Self& self, double distance) {
+    const double dx = static_cast<double>(p.x) + 0.5 - self.x, dy = static_cast<double>(p.y) + 0.5 - self.y,
+                 dz = static_cast<double>(p.z) + 0.5 - self.z;
+    return dx * dx + dy * dy + dz * dz < distance * distance;
 }
 
 // Animal.isFood: the item is of its class's tag (gen::mobs::Mob::food).

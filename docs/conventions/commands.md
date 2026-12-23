@@ -25,19 +25,22 @@ answer (`Named::stacks`), the game that has the line puts it together - a block'
 line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
 once. Where "nobody was counted" is two failures (nobody has the slot, nobody took it), the second sum of `feedback` tells them apart
 (`amount`, `none`).
-
-**A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
-is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
-(`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
-names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
-or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
-new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part.
 Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
 last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). One thing a selector does not name:
 the parts of a dragon, each of which is a target beside it to vanilla where the selector has a box (`end.md`, "Left out"). Extend
 `tools/vanilla/command_probe.py`
 with the new command's cases and compare with the vanilla server before it is called done.
+
+**A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
+is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
+(`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
+names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
+or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
+new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part. What such a
+value nests is looked at once for each level (a line is read again for every letter of it: `command_suggestion`), no deeper than
+`resource_or_id` lets it; and what it may cost to carry out is known, and refused, before anything is done (`ItemModifier::rounds`,
+`item::kMaxPatchBytes` while a stack is put together, `Slots::kMostPacked`).
 
 **A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
 (`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
