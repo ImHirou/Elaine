@@ -58,6 +58,8 @@ bool VillagerMind::work_can_start(T& t, const Row&, void* state) {
 // start: it is heard to work, does what its workplace is for (useWorkstation) - and has what it sells again, if it is time to.
 void VillagerMind::work_start(T& t, const Row& row, void*) {
     Game& g = t.g;
+    // (Of which nothing comes: no sensor and no behaviour of its brain asks for that memory, and what nobody asks for a brain does
+    // not keep - Brain.registerMemory.)
     ai::set_time(*t.brain, *t.def, mobs::kMemoryLastWorkedAtPoi, t.env.game_time);
     if (const ai::Memory* const job = memory(t, mobs::kMemoryJobSite))
         Behaviors::set_look_target(t, Behaviors::block_tracker(block_of(job->v.global)));
