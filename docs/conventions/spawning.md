@@ -45,9 +45,8 @@ class in `gen_spawning.SCHOOLS`: a salmon's five, else a fish's eight). A tropic
 
 **What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
-with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category of which nothing can come where the
-dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
+with the types there are. (A warden, which no biome lists, is a sculk shrieker's to call: `game-events.md`.) A category of which
+nothing can come where the dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
 `Game::spawn_categories_` has those that a biome or a structure of some chunk lists that has been in this world
 (`natural_categories`, as each enters it), with a type that is made - so no bat is looked for in the nether, whatever its chunks were
 made or imported with.
@@ -320,6 +319,10 @@ what a client is not told.
   whom it is after and what both pay. A step about one kind of place builds the only ground there is, forty-five blocks
   over the rest, and says how often a hit draws it; all its hits are in one standing tick, each harder than the last. On
   both servers: `tools/vanilla/mob_probe.py`, part `fight`.
+- `test_drowned_comes_by_itself_in_a_river`, `test_drowned_comes_riding`: a river in a floor of glass, and nobody but drowned in it; and
+  the zombie nautilus under one with a trident, in a nether of nothing whose chunks are given the biome of dripstone caves while the
+  server is away (`_in_biome`): there they come ten times as often as in an ocean, and need not be deep under the sea of a flat world.
+  Who comes by itself is shown only to who sees that far: a scenario that waits for one *seen* has a view of four chunks or more.
 - `nothing_spawns_in_a_trial_chamber`: an imported desert by night, a quarter of it in a room of one: nobody comes there, and in
   the other three they do. `a_fortress_has_its_own_monsters`: four floors in the nether - bricks and netherrack, in a piece, in the box
   around it, beside it. What a file says of a structure, and what a chunk answers: `Spawning.AStructureSpawnsWhatItsFileSays`,

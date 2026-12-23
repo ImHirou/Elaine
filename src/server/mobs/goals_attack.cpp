@@ -291,6 +291,16 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     return s.path != nullptr;
 }
 
+// Of a class whose canUse says no behind super's yes: the way that super's found is nobody's now (as melee_not_used). False: what
+// canUse answers.
+bool Goals::avoid_not_used(T& t, void* state) {
+    AvoidState& s = *static_cast<AvoidState*>(state);
+    ai::nav_take(t.mind.nav);
+    if (s.path != t.mind.nav.path) t.env.pool.drop(s.path);
+    s.path = nullptr;
+    return false;
+}
+
 bool Goals::avoid_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
 
 void Goals::avoid_start(T& t, const Row& row, void* state) {

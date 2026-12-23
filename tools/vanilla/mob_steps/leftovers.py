@@ -48,7 +48,9 @@ def stew(p) -> list:
     for name, more in (("a red one", ',Type:"red"'), ("a young one", ',Type:"brown",Age:-24000'),
                        ("one that was fed two things", ',Type:"brown",stew_effects:[{id:"blindness"},{id:"wither",duration:140}]'),
                        ("one that was fed nothing", ',Type:"brown",stew_effects:[]'),
-                       ("one that was fed what is no effect", ',Type:"brown",stew_effects:[{id:"nope"}]')):
+                       ("one that was fed what is no effect", ',Type:"brown",stew_effects:[{id:"nope"}]'),
+                       ("one that was fed that and another", ',Type:"brown",stew_effects:[{id:"nope"},{id:"wither"}]'),
+                       ("one that was fed what is no list", ',Type:"brown",stew_effects:"wither"')):
         eid, tag = p.summon_even("mooshroom", x + 0.5, float(y), z + 0.5, STILL + more)
         out.append((name, {"made": of_tag(tag, "stew_effects"), **{f"{i}: {item}": on(eid, tag, item) for i, item in enumerate(("kAllium", "kBowl"))}}))
         p.away()
@@ -85,6 +87,18 @@ def charge(p) -> list:
                 p.summon_even("blaze", x + 0.5, y + up, z + 0.5, STILL + more)
                 out.append((f"a blaze {name} in {block}, mob_griefing {rule}", {"tick by tick": states(4)}))
     lock.console("gamerule mob_griefing true")
+    p.away()
+    p.clear_plot()
+    lock.console(f"gamemode survival {p.name_b}")
+    lock.console(f"fill {x} {y} {z} {x} {y + 1} {z} minecraft:powder_snow")
+    lock.sync()
+    p.summon_even("blaze", x + 0.5, float(y), z + 0.5, STILL + hunts)
+    rows = []
+    for _ in range(3):
+        lock.run(1)
+        a.absorb()
+        rows.append([a.block(x, y, z), a.block(x, y + 1, z)])
+    out.append(("a blaze after somebody in snow two deep", {"tick by tick": rows}))
     lock.console(f"gamemode creative {p.name_b}")
     for frost in (0, 40):
         p.away()

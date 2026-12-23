@@ -270,7 +270,7 @@ command's tag is read by.
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
-a young one of a type whose young have no size here (a parrot: `Game::can_be_baby`), a small armor
+a young one of a type whose young have no size here (an ocelot: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`, a villager's gossip), and not of others
@@ -394,7 +394,7 @@ the mob, and the tracker is told to take it as it is then (`Tracker::created_as_
 `ServerEntity` when the entity is added to its level).
 
 What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
-makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a young parrot, a
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a young ocelot, a
 small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
 it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as

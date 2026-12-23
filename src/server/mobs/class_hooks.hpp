@@ -41,7 +41,7 @@ struct ClassHooks {
     // ---- its tick, in the order vanilla has it (mob-ai.md, "The order of a mob's tick")
     // What its tick() does ahead of "super.": where it is, how it moves (`ents_.vx`) and how large it is afterwards is what the
     // rest of its tick goes by. `row` is where the mob is then; false: it is gone. (Of one that rests, too, which wakes if it
-    // moves.)
+    // moves: so what an aiStep counts ahead of "super." while it rests - a fox, since when it has not eaten - is done here.)
     bool (*before)(Game& g, u32 slot, u32& row, ai::Mind& m) = nullptr;
     // What its aiStep() does ahead of "super." - behind its base tick, ahead of its thought and its move: what it does to its
     // body it does to these two, which are what the rest of its tick goes by. (A row that rests has no such tick.)
@@ -144,6 +144,10 @@ struct ClassHooks {
     // ...and ahead of it: true, what LivingEntity's says of this source is not asked - that no fire hurts its type, that nothing
     // hurts it.
     bool (*vulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ignoreExplosion: true, a blast neither hurts it nor throws it.
+    bool (*ignores_explosion)(const Game& g, u32 row) = nullptr;
+    // getSecondsToDisableBlocking, in the place of LivingEntity's (what its weapon says): Game::disables_blocking asks.
+    float (*disables_blocking)(const Game& g, u32 row) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -194,7 +198,8 @@ struct ClassHooks {
     bool (*persists)(const Game& g, u32 row) = nullptr;
     // checkDespawn, in the place of Mob's. False: it is gone.
     bool (*despawn)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
-    // isSleeping, of what sleeps in no bed: it goes through no portal, nobody pushes it, and no wall smothers it.
+    // isSleeping, of what sleeps in no bed: it goes through no portal, no wall smothers it, and who pushes it moves neither
+    // (LivingEntity.push(entity)) - in its own turn it pushes who is awake, as anybody does.
     bool (*sleeps)(const Game& g, u32 row) = nullptr;
     // playerTouch: a player whose box, a block wider and half a block higher, touches its. (Player.aiStep.)
     void (*touched)(Game& g, u32 row, u32 pi) = nullptr;

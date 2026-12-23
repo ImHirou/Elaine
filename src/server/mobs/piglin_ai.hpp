@@ -98,6 +98,7 @@ struct ClassCode<Piglin> {
     static Answer replaces(const Game& g, u32 row, const ItemStack& found, const ItemStack& current, u32 slot);
     static std::span<const unsigned short> preferred_weapon(const Game& g, u32 row);
     static bool pick_up(Game& g, u32 slot, u32 lies);
+    static std::span<const ItemStack> inventory(const Game& g, u32 row);
     static void ranged(T& t, u32 target, float power);
     static bool non_melee(const Game& g, u32 row, const ItemStack& stack);
     static void charging(Game& g, u32 row, bool charging);

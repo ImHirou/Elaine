@@ -344,8 +344,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (mooshroom)
             if (const nbt::Tag stew = tag.get("stew_effects")) {
                 base::ByteBuf value;
-                if (item::value_from_nbt(item::component::kSuspiciousStewEffects, stew, value) == item::Verdict::kOk)
-                    c.stew.assign(value.data, value.data + value.len);
+                if (item::stew_effects_from_nbt(stew, value)) c.stew.assign(value.data, value.data + value.len);
             }
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;

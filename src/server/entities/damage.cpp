@@ -161,9 +161,11 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
     const entity::Cold* cold = ents_.cold(row);
-    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch: a baby's is half as high again; a bat's is 0.95 of it
+    // LivingEntity.getVoicePitch: a baby's is half as high again - a zombie villager's twice as high -; a bat's is 0.95 of it
+    if (e.pitch != dmg::kPitchOne) {
         const bool baby = UNLIKELY(cold != nullptr) && is_small(row, *cold);  // LivingEntity.isBaby, and a zombie's
-        pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
+        const float young = UNLIKELY(e.pitch == dmg::kPitchYoungTwo) ? 2.0f : 1.5f;
+        pitch = (random_float() - random_float()) * 0.2f + (baby ? young : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
     if (const auto fn = hooks_of(type).pitch; UNLIKELY(fn != nullptr)) pitch = fn(*this, row, pitch);
@@ -488,7 +490,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
     // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
     if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
-        hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet
+        if (player) hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet: Player's alone
         damage *= 0.75f;
     }
     damage = entity::finite_damage(damage);
@@ -688,6 +690,7 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
 // : 0.0f" - the WEAPON of what it hits with, if that is what it is using, or, using nothing, what is in its main hand. (So a
 // trident that takes somebody along puts no shield down, whatever that one has in its hand by now.)
 float Game::disables_blocking(u32 row) const {
+    if (const auto fn = hooks_of(ents_.type[row]).disables_blocking; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (row < players_.size()) {
         const Player& p = players_[row];
         const u32 held = p.menu.inv.selected, with = UNLIKELY(spinning(row)) ? p.spin.at : held;
@@ -712,7 +715,8 @@ bool Game::immune_to(u32 row, const DamageSource& source) const {
 
 // LivingEntity.doHurtEquipment(source, damage, slots): what a hit wears off what is worn - a
 // quarter of it, a point at least, off every piece in `first .. last` that is worn to be worn
-// down (Equippable.damageOnHurt) and that this kind of damage can touch. (Whose armor wears at all: after_armor.)
+// down (Equippable.damageOnHurt) and that this kind of damage can touch. Whose armor wears at all is the caller's to ask:
+// nobody's but a player's, and what is on the body of a wolf and of a horse.
 void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last) {
     if (!(damage > 0.0f)) return;
     const i32 by = hit::armor_wear(damage);
@@ -803,7 +807,7 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (player)
         record_damage(row, source, damage);
     else if (UNLIKELY(entity::is_tamable(ents_.type[row])))
-        record_fight(row, source, damage);  // (any other mob's CombatTracker is read by nobody)
+        record_fight(row, source, damage);  // (any other mob's CombatTracker is read for the log alone, if it has a name)
     set_health(row, health(row) - damage);
     // LivingEntity's own - not Player's, which is written without it - takes what got through off
     // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none
@@ -1184,14 +1188,20 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const double landed_distance = body.landed_distance;
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
-    const bool stepped = body.stepped, melted = body.melted;
+    const bool stepped = body.stepped;
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
-    const BlockPos melt_at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
     body.stepped = false;
     body.hurts = 0, body.landed = false;
-    body.freezes = 0, body.ignited = body.melted = false;
-    // (`body` is not touched again: what melts may drop what lay on it, and a hit may make entities - which moves the Movers.)
-    if (UNLIKELY(melted)) melt(melt_at, row);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
+    body.freezes = 0, body.ignited = false;
+    // (Once its blocks have had their turn `body` is not touched again: what melts may drop what lay on it, and a hit may make
+    // entities - which moves the Movers.) Powder snow, a cauldron: what burns in it melts it, takes a level of it - while it
+    // lives (Entity.checkInsideBlocks: "if (!this.isAlive()) return false").
+    if (UNLIKELY(body.melted)) {
+        if (alive(row))
+            melt_all(body, row);
+        else
+            body.melted = 0;
+    }
     const entity::Handle self = ents_.handle(row);
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);

@@ -456,10 +456,12 @@ struct Body {
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
     bool ignited = false;  // Entity.igniteForTicks ran, or it was in a cauldron of lava: clearFreeze()
-    // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go; LayeredCauldronBlock's:
-    // on fire in a cauldron of water or snow - the one at melt_at loses a level (Game::melt)
-    bool melted = false;
-    i32 melt_at[3] = {0, 0, 0};
+    // PowderSnowBlock.entityInside: it was on fire in so many - the blocks at melt_at are to go; LayeredCauldronBlock's: on fire
+    // in a cauldron of water or snow - the one at melt_at loses a level. The first four: Scratch::melt_past has the rest.
+    // (Game::melt_all takes them.)
+    static constexpr u32 kMaxMelts = 4;
+    u8 melted = 0;
+    i32 melt_at[kMaxMelts][3] = {};
     bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
     i32 stepped_at[3] = {0, 0, 0};
     // Of what is `heard`: Entity.getOnPosLegacy, the block a fifth of one below its feet, and what is there.
@@ -504,6 +506,10 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    // ...and what one that burns melts beyond the four Body::melt_at has room for: a horse stands in more. Whose they are is
+    // said, for they are read a little later.
+    std::vector<std::array<i32, 3>> melt_past;
+    const Body* melts_of = nullptr;
     std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {

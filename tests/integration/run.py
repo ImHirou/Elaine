@@ -10617,24 +10617,30 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
     assert grown == {"once": 180, "never": 190, "twice": 200}, grown
 
 
+# A kind that has an age and no mind yet, and so no size for a young one (Game::can_be_baby): one that is young is refused, and one that
+# rests is come by by no pass over the entities. None: every kind has its mind, and neither can be seen any more.
+MINDLESS = next((kind for kind in ("Ocelot", "Cat", "Rabbit") if "k" + kind not in mc.MINDS), None)
+
+
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What rests - a panda that goes nowhere - is come by by no pass over the entities that move; one that rested in a chunk that ticks
-    no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
-    very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    """What has no mind and rests - MINDLESS, or a panda with no AI once there is no such kind - is come by by no pass over the entities;
+    one that rested in a chunk that ticks no more, for a chunk beside it has left the world, waits there like anybody. And like anybody
+    once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
-    panda = "@e[type=panda,limit=1]"
+    kind = MINDLESS or "Panda"
+    it = f"@e[type={kind.lower()},limit=1]"
 
     def age() -> int:
-        return int(_entity_tag(a, panda, "Age"))
+        return int(_entity_tag(a, it, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000," + NO_SPEED + "}")
-    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
+    run_command(a, f"summon {kind.lower()} 88.5 -60 8.5 {{Age:1000{'' if MINDLESS else ',NoAI:1b'}}}")
+    until(a, lambda _: of_type(a, "k" + kind), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
-    # She goes back, and a second later what is farther has left: the panda's chunk ticks no more.
+    # She goes back, and a second later what is farther has left: its chunk ticks no more.
     run_command(a, "tp @s 8.5 -60 8.5")
     for _ in range(200):
         was = age()
@@ -10648,7 +10654,7 @@ def an_age_waits_once_a_pass(srv: Server):
     assert age() == was, "...and what no pass comes by goes on ageing"
     # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
     a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
-    said = run_command(a, f"data get entity {panda} Age", ticks=6)["said"]
+    said = run_command(a, f"data get entity {it} Age", ticks=6)["said"]
     assert shown(said[-1]["with"][-1]) == str(was), (was, said)
 
 
@@ -20581,8 +20587,9 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon parrot 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
-        assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
+        if MINDLESS:
+            got = run_command(a, f"summon {MINDLESS.lower()} 8.5 -60 14.5 {{Age:-100,{NO_SPEED}}}")
+            assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
         got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
@@ -21160,7 +21167,7 @@ def spawn_eggs(srv: Server):
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
     # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]'):
+    for line in ("pig_spawn_egg[!entity_data]",) + ((f'pig_spawn_egg[entity_data={{id:"minecraft:{MINDLESS.lower()}",Age:-100}}]',) if MINDLESS else ()):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -30965,9 +30972,9 @@ def what_is_thrown_bursts_and_strikes_is_told_of(srv: Server):
 @test(gamemode="survival")
 def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     """SculkShriekerBlockEntity and WardenSpawnTracker: one that a hand sets shrieks at who steps on it and nothing comes of it; one
-    that may summon warns who is about, once in ten seconds. The dark comes with each. The fourth warning is answered as where no
-    warden came of it: it is heard, and there is none (Game::summon_warden makes none before it has a mind). Nobody is warned in
-    peace, nor where the rule says that no warden comes, nor with one about; and what no player is behind it does not hear."""
+    that may summon warns who is about, once in ten seconds. The dark comes with each. The fourth warning is answered by a warden
+    (which is scenarios/warden.py's), and by nothing else. Nobody is warned in peace, nor where the rule says that no warden comes,
+    nor with one about; and what no player is behind it does not hear."""
     a, b, ida, idb = hurt_start(srv)
     B, S, dark = mc.BLOCK, mc.SOUND, mc.EFFECT["kDarkness"]
     calls = B["kSculkShrieker"] - 4         # can_summon: true, false; shrieking: true, false; waterlogged
@@ -31038,13 +31045,12 @@ def a_sculk_shrieker_warns_of_a_warden(srv: Server):
     a.sounds.clear()
     a.effects.get(ida, {}).pop(dark, None)
     setblock(a, at, "air destroy")
-    assert S["kEntityWardenListeningAngry"] in [s[0] for s in a.sounds], a.sounds
     settle(a)
-    assert a.effects[ida][dark][1] == 260 and not of_type(a, "kWarden"), (a.effects, of_type(a, "kWarden"))
+    assert S["kEntityWardenListeningAngry"] not in [s[0] for s in a.sounds], a.sounds
+    assert a.effects[ida][dark][1] == 260 and len(of_type(a, "kWarden")) == 1, (a.effects, of_type(a, "kWarden"))
     # With one about, nobody is warned.
     while warned("Alice")[1]:
         collect(a, ticks=20)
-    run_command(a, "summon warden 14 -60 14")
     step_on("sculk_shrieker[can_summon=true]")
     assert not shrieks() and warned("Alice")[1] == 0, a.level_events
 
@@ -31054,8 +31060,8 @@ def a_warden_that_finds_no_room_is_heard_at_every_try(srv: Server):
     """SpawnUtil.trySpawnMob: twenty tries for the fourth warning, five blocks about and six up and down, each at a block with a whole top.
     A warden is made at each, and heard (Warden.finalizeSpawn: WARDEN_AGITATED), before it is asked whether it has room
     (checkSpawnObstruction). So where a roof is two blocks over the floor it is heard at every one of them, and then what answers
-    where none came; where nothing has a whole top nobody tries. In the open vanilla has a warden: here is none before it has a
-    mind, and none is heard to come up either."""
+    where none came; where nothing has a whole top nobody tries. In the open there is one with the first, and no other answer. It
+    lies in the ground as it is asked, a block high (Warden.getDefaultDimensions): water two blocks up is not in its way."""
     a, b, ida, idb = hurt_start(srv)
     S, HOSTILE = mc.SOUND, 5
     agitated, answer = S["kEntityWardenAgitated"], S["kEntityWardenListeningAngry"]
@@ -31063,15 +31069,25 @@ def a_warden_that_finds_no_room_is_heard_at_every_try(srv: Server):
     for line in ("tick freeze", "difficulty easy", "gamerule spawn_mobs false"):
         assert run_command(a, line)["said"], line
 
-    def broken() -> list:
+    def broken(comes: int = 0) -> list:
         """What is heard of a warden as one that shrieks, and has warned four times, is broken: it answers at once."""
         setblock(a, at, "sculk_shrieker[can_summon=true,shrieking=true]{warning_level:4}")
         a.sounds.clear()
         setblock(a, at, "air destroy")
-        assert not of_type(a, "kWarden")
+        assert len(of_type(a, "kWarden")) == comes, of_type(a, "kWarden")
         return [s for s in a.sounds if s[0] in (agitated, answer)]
-    heard = broken()
-    assert [s[0] for s in heard] == [answer], heard
+    heard = broken(1)
+    assert [s[0] for s in heard] == [agitated], heard
+    run_command(a, "kill @e[type=warden]")
+    step_game(a, 21)
+    # Water in the third block over the floor: a warden that stands would have its head in it. (LevelReader.containsAnyLiquid counts the
+    # block its box ends at: in the second there may be none.)
+    run_command(a, "fill 3 -58 15 13 -57 25 water")
+    heard = broken(1)
+    assert [s[0] for s in heard] == [agitated], heard
+    run_command(a, "kill @e[type=warden]")
+    run_command(a, "fill 3 -58 15 13 -57 25 air")
+    step_game(a, 21)
     # Slabs: no block about has a whole top with nothing on it.
     run_command(a, "fill 3 -60 15 13 -60 25 smooth_stone_slab keep")
     heard = broken()
@@ -31097,10 +31113,14 @@ def what_lies_there_without_a_stack_is_told_of(srv: Server):
     told()
     put((8, -60, 11), 'spawner{Delay:1s,MinSpawnDelay:200s,MaxSpawnDelay:200s,SpawnCount:1s,RequiredPlayerRange:16s,'
                       'MaxNearbyEntities:6s,SpawnRange:1s,SpawnData:{entity:{id:"minecraft:item"}}}')
-    got = {}
-    for _ in range(8):
+    # (More than half of its tries are in the ground or in itself, and it has one a tick; what comes is heard within three.)
+    got, events = {}, []
+    for _ in range(60):
         got |= step_game(a, 1)
-    events = [name for name, _ in told()]
+        events += [name for name, _ in told()]
+        if "SculkSensorTendrilsClicking" in events:
+            break
+    got |= step_game(a, 3)
     assert events[:1] == ["EntityPlace"] and "SculkSensorTendrilsClicking" in events, events
     assert (8, -60, 15) not in got, "nobody is behind it: the shrieker is still"
 
@@ -36763,7 +36783,7 @@ def a_mob_is_heard_to_swim(srv: Server):
 def who_breathes_water_gasps_out_of_it(srv: Server):
     """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
     gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
-    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    NoAI ("if (!isNoAi())", in their baseTick): four points a tick come back to them, as to anybody (increaseAirSupply). A fish all the same. In water all of the air is back at once - and in the rain an
     axolotl's (isInWaterOrRain), nobody else's."""
     a = wet_start(srv)
     x, y, z = SPAWN
@@ -36774,18 +36794,18 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
                         f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
     air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
     health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
-    still = {"nautilus_still": -18, "axolotl_still": -18}
+    still = lambda ticks: {tag: -18 + 4 * ticks for tag in ("nautilus_still", "axolotl_still")}      # noqa: E731
     had, hits = health(), len(a.damage_events)
     step_game(a, 1)
-    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    assert air() == {tag: -19 for tag in who} | still(1) and health() == had, (air(), health())
     step_game(a, 1)
-    assert air() == {tag: 0 for tag in who} | still, air()
-    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    assert air() == {tag: 0 for tag in who} | still(2), air()
+    assert health() == {tag: h - (0.0 if tag in still(2) else 2.0) for tag, h in had.items()}, (had, health())
     DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
     assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
         (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
     step_game(a, 1)
-    assert air() == {tag: -1 for tag in who} | still, air()
+    assert air() == {tag: -1 for tag in who} | still(3), air()
     # ---- into the water: about each of the two that dry out
     for tag in ("nautilus", "axolotl"):
         px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
@@ -36798,7 +36818,7 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
     run_command(a, "weather rain 1d")
     step_game(a, 40)
     for i, kind in enumerate(("nautilus", "axolotl")):
-        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+        run_command(a, f'summon {kind} {x - 14} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')     # (where that water has not run)
     step_game(a, 3)
     got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
     assert got == ["97s", "6000s"], got
@@ -36858,7 +36878,9 @@ def a_step_is_heard_by_who_is_near_it_then(srv: Server):
     (heard,) = _heard_going(a, [("creeper", "", 0)])
     assert len(heard) == THROWN_STEPS, heard
     mark = len(a.step_sounds)
-    run_command(a, f"summon warden {far + 40} {y} {z} {{{NO_SPEED},{THROWN}}}", ticks=1)
+    # (It is not to dig itself in meanwhile, which one does that no memory keeps from it.)
+    waits = 'Brain:{memories:{"minecraft:dig_cooldown":{value:{},ttl:1200L}}}'
+    run_command(a, f"summon warden {far + 40} {y} {z} {{{NO_SPEED},{THROWN},{waits}}}", ticks=1)
     step_game(a, 12)
     settle(a, b)
     heard = a.step_sounds[mark:]
@@ -40619,7 +40641,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
     sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
-    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young parrot, makes
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for one that is young where none of its kind is, makes
     nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
@@ -40690,7 +40712,8 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kParrot", {"Age": -100}))):
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE))) + (
+            (("k" + MINDLESS, {"Age": -100}),) if MINDLESS else ())):
         assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
@@ -41622,6 +41645,19 @@ def a_hurt_zombie_calls_another(srv: Server):
     step_game(a, 1)
     husk = call("kHusk", "h")
     assert placed(husk) and not of_type(a, "kZombie"), husk.spawned
+    # ...a zombie villager a zombie villager; and a drowned nobody on land, but a drowned where there is water with water under it (of
+    # the tries that find it there - a ninth of them - a fourth are dark enough).
+    caller("kZombieVillager", "zombie_villager", "v")
+    assert placed(call("kZombieVillager", "v"))
+    caller("kDrowned", "drowned", "d")
+    assert not hurt("kDrowned", "d"), "came up on land"
+    fx, fy, fz = (math.floor(v) for v in (x + 3, y, z))
+    pool = f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy} {fz + 40}"
+    run_command(a, f"{pool} water")         # (which does not flow: the game stands still)
+    drowned = call("kDrowned", "d")
+    assert placed(drowned) and drowned.spawned[0][0] >= fx + 7, drowned.spawned
+    run_command(a, f"{pool} air")
+    run_command(a, f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy - 1} {fz + 40} grass_block")
     clear()
 
     # ---- the room it takes. Forty-five blocks over the ground there is nothing to stand on but what is built here - forty is
@@ -47331,7 +47367,9 @@ OWN_KEYS = {
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
     "axolotl": {"Variant": "3", "FromBucket": "1b",
                 "Brain": '{memories: {"minecraft:has_hunting_cooldown": {value: 1b, ttl: 900L}}}'},
-    "tadpole": {"Age": "1234", "AgeLocked": "1b"},
+    "tadpole": {"Age": "1234", "AgeLocked": "1b", "FromBucket": "1b"},      # (the last of every one: "fromBucket() { return true; }")
+    "cod": {"FromBucket": "1b"}, "salmon": {"type": '"large"', "FromBucket": "1b"}, "pufferfish": {"PuffState": "2", "FromBucket": "1b"},
+    "tropical_fish": {"Variant": "918529", "FromBucket": "1b"},      # (a betty, red and white)
     "fox": {"Trusted": "[[I; 1, 2, 3, 4], [I; 5, 6, 7, 8]]", "Sleeping": "1b", "Type": '"snow"', "Sitting": "1b", "Crouching": "1b"},
     "panda": {"MainGene": '"playful"', "HiddenGene": '"weak"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
@@ -47339,6 +47377,10 @@ OWN_KEYS = {
     "glow_squid": {"DarkTicksRemaining": "77"},
     "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
+    "warden": {"anger": "{suspects: [{uuid: [I; 1, 2, 3, 4], anger: 77}]}",
+               "listener": '{event: {game_event: "minecraft:step", distance: 5.5f, pos: [1.5d, -60.0d, 3.5d]}, '
+                           'selector: {tick: -1L}, event_delay: 4}',
+               "Brain": '{memories: {"minecraft:dig_cooldown": {value: {}, ttl: 900L}}}'},
     "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},

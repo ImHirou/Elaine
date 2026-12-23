@@ -26,6 +26,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -212,8 +213,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool blocklike = !breezes && !players_charge && (mob_griefing_ || (kind.breaks && !kind.keeps_blocks));
     // ServerExplosion.canTriggerBlocks: of a breeze's charge, the rule's to say.
     const bool triggers = mob_griefing_ || !breezes;
-    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
-    const bool spares_hulls = spared_by_rule(blast);
+    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)" -
+    // which is of what blew up, and not of its damage (Explosion.getIndirectSourceEntity): itself, if it lives; a shot's owner;
+    // of an end crystal and a cart of TNT nobody, whoever set it off. (Of a TNT who lit it, which is not kept here.)
+    const bool spares_hulls = blew_up != kNone && spared_by_rule(living(blew_up)   ? blew_up
+                                                                 : is_shot(source) ? shot_owner(source)
+                                                                                   : kNone);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -400,6 +405,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
                 continue;
+            if (const auto fn = hooks_of(ents_.type[row]).ignores_explosion; UNLIKELY(fn != nullptr) && fn(*this, row)) continue;
             const PoseSize size = size_of(row);  // (as large as it is now: less of a calf is seen, and its eyes are lower)
             const Hit h =
                 hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size.eyes),
@@ -442,7 +448,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
-            if (LIKELY(triggers)) explosion_hit(state, pos);
+            if (LIKELY(triggers))
+                explosion_hit(state, pos);
+            else if (world::block_info_of(state).kind == block_kind::kBeehive)
+                anger_bees_near(pos);  // (BeehiveBlock.onExplosionHit does not ask canTriggerBlocks)
             continue;
         }
         if (state == world::kAir || world::is_air(state)) continue;

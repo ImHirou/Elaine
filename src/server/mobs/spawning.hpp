@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "entity/bucketed.hpp"
 #include "proto/wire.hpp"
 
 namespace proto::gen::spawning {
@@ -35,6 +36,7 @@ enum class SpawnReason : u8 {
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
     kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
     kEvent,         // ...and of a raid's wave (EVENT: Raid.joinRaid), of which a raider's class asks
+    kTriggered,     // a warden that a shrieker calls up (TRIGGERED), of which its class asks
 };
 
 // SpawnUtil.Strategy: on what Game::try_spawn_mob puts somebody.
@@ -110,6 +112,28 @@ struct SpawnGroup {
     i32 fish = 0;
     bool full = false;  // the mob it was last given says that no other comes to it (Mob.isMaxGroupSizeReached)
 };
+
+// AbstractSchoolingFish.finalizeSpawn: whom one that is made with a group follows, by its handle - nobody (0), the first of it,
+// whom the others will ("new SchoolSpawnGroupData(this)"). `self`: its own.
+inline u64 school_joins(SpawnGroup& group, u64 self) {
+    if (group.kind != SpawnGroup::kNone) return group.leader;
+    group.kind = SpawnGroup::kSchool;
+    group.leader = self;
+    return 0;
+}
+// TropicalFish.finalizeSpawn, behind the school's: which of them it is, and what its group is from then on. A school is of one
+// kind, which the first of a common one draws - and leads from there (TropicalFishGroupData). One that is of no common kind gives
+// the others nothing, and ends its group ("isSchool = false").
+template <class NextFloat, class NextInt>
+i32 tropical_fish_joins(SpawnGroup& group, u64 self, NextFloat&& next_float, NextInt&& next_int) {
+    group.full = false;
+    if (group.kind == SpawnGroup::kTropicalFish) return group.fish;
+    bool common = false;
+    const i32 fish = entity::tropical_fish_drawn(next_float, next_int, common);
+    if (common) group.kind = SpawnGroup::kTropicalFish, group.leader = self, group.fish = fish;
+    group.full = !common;
+    return fish;
+}
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how
 // many players have it so - loaded or not: their number is what the caps are measured by. An open-addressing

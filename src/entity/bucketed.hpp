@@ -84,12 +84,13 @@ inline constexpr TropicalFish kCommonTropicalFish[22] = {
     /* FLOPPER yellow yellow */ {6, 4, 4},
 };
 
-// TropicalFish.finalizeSpawn, of one that no school brings along: nine times in ten one of the common ones, else any there may
+// TropicalFish.finalizeSpawn, of one that no school brings along: nine times in ten one of the `common` ones, else any there may
 // be.
 template <class NextFloat, class NextInt>
-i32 tropical_fish_drawn(NextFloat&& next_float, NextInt&& next_int) {
+i32 tropical_fish_drawn(NextFloat&& next_float, NextInt&& next_int, bool& common) {
     TropicalFish fish;
-    if (static_cast<double>(next_float()) < 0.9) {
+    common = static_cast<double>(next_float()) < 0.9;
+    if (common) {
         fish = kCommonTropicalFish[next_int(static_cast<u32>(std::size(kCommonTropicalFish)))];
     } else {
         fish.pattern = static_cast<u8>(next_int(static_cast<u32>(std::size(proto::gen::variant::kTropicalFishPattern))));
