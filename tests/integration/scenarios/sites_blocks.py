@@ -13,10 +13,11 @@ def _sb_done(c: Client, name: str) -> bool:
 
 
 def _sb_counted(c: Client) -> dict:
-    """What her statistics have more of than when she last asked - but for what a player's own ticks and ways count."""
+    """What her statistics have more of than when she last asked - but for what a player's own ticks and ways count, and for what she
+    picks up: a candle off a cake, a book out of a lectern roll as they like."""
     was = dict(c.stats)
     c.ask_stats()
-    own = lambda k: k.startswith("custom/") and (k.endswith("_one_cm") or k.split(":", 1)[1] in SB_BY_ITSELF)      # noqa: E731
+    own = lambda k: k.startswith("picked_up/") or k.startswith("custom/") and (k.endswith("_one_cm") or k.split(":", 1)[1] in SB_BY_ITSELF)      # noqa: E731
     return {k: v - was.get(k, 0) for k, v in c.stats.items() if v != was.get(k, 0) and not own(k)}
 
 
@@ -24,6 +25,12 @@ def _sb_quiet(c: Client) -> None:
     """Nobody is told in the chat who has made what advancement; and what was counted so far is known."""
     run_command(c, "gamerule show_advancement_messages false")
     _sb_counted(c)
+
+
+def _sb_seen(*clients: Client) -> None:
+    """settle(), of a place where blocks may change meanwhile: what the server has said of them is taken."""
+    for c in clients:
+        collect(c, ticks=4)
 
 
 def _sb_start(srv: Server) -> tuple:
@@ -47,7 +54,7 @@ def _sb_used(item: str, *custom: str) -> dict:
 def sites_blocks_a_menu_is_counted_as_it_is_opened(srv: Server):
     """Every block whose menu is counted (`player.openMenu(...); player.awardStat(...)`), by its own name: a trapped chest by another
     than a chest; a crafter and an enchanting table by none. One that is locked shows nothing and is counted all the same; a chest with
-    a stone on it is not, nor is anything a spectator looks into."""
+    a stone on it is not."""
     a, put, hit, hold = _sb_start(srv)
     hold(8)
     book = 'lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}'
@@ -88,16 +95,35 @@ def sites_blocks_a_menu_is_counted_as_it_is_opened(srv: Server):
     hit(SB_AT)
     assert a.window is None and _sb_counted(a) == {}
 
-    # Who watches: the menu is there, and nothing is counted (ServerPlayerGameMode.useItemOn opens it, not the block).
+
+@test()
+def sites_blocks_who_watches_opens_a_menu_and_counts_nothing(srv: Server):
+    """ServerPlayerGameMode.useItemOn, of a spectator: whatever block has a menu (getMenuProvider) shows it, whichever hand clicked and
+    whether they sneak or not, and nothing is counted. A block that has none - an ender chest, a lectern without a book - is asked
+    nothing more: the book in a spectator's hand is not put on it."""
+    a, put, hit, hold = _sb_start(srv)
+    hold(0, "kWritableBook", 1)
     change_mode(a, "gamemode spectator")
-    for block in ("chest", "barrel", "furnace", "hopper", "crafting_table", "anvil", "loom", "beacon", "brewing_stand", book):
-        run_command(a, f"setblock {SB_AT[0]} {SB_AT[1]} {SB_AT[2]} air")
+    for block in ("chest", "trapped_chest", "barrel", "red_shulker_box", "furnace", "smoker", "blast_furnace", "brewing_stand", "hopper",
+                  "dropper", "dispenser", "crafter", "crafting_table", "anvil", "stonecutter", "loom", "grindstone", "smithing_table",
+                  "cartography_table", "enchanting_table", "beacon", 'lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}'):
+        put(SB_AT, "air")
         put(SB_AT, block)
         hit(SB_AT)
         assert a.window, f"{block} opened nothing to who watches"
-        got = _sb_counted(a)
-        assert got == {}, (block, got)
         close_window(a)
+    for block in ("ender_chest", "lectern"):
+        was = put(SB_AT, block)[SB_AT]
+        assert hit(SB_AT).get(SB_AT) == was and a.window is None, block        # (a click is answered with what is there)
+    assert server_menu(a)[36] == plain("kWritableBook", 1), "the book is a spectator's still"
+    put(SB_AT, "barrel")
+    a.send("player_input", bytes([0x20]))
+    for hand in (0, 1):
+        hit(SB_AT, hand=hand)
+        assert a.window, f"sneaking, with a book in the hand: hand {hand}"
+        close_window(a)
+    got = _sb_counted(a)
+    assert got == {}, got
 
 
 @test()
@@ -291,7 +317,7 @@ def sites_blocks_a_nest_taken_with_its_bees(srv: Server):
         hold(slot)
         dig(a, SB_AT, 100 + slot + bees)
         assert collect(a).get(SB_AT) == AIR
-        settle(a)
+        _sb_seen(a)
         assert _sb_done(a, TOTAL) == done, (slot, bees)
         got = _sb_counted(a)
         assert got == {"mined/minecraft:bee_nest": 1} | _sb_used("iron_axe"), got
@@ -305,7 +331,7 @@ def sites_blocks_a_shot_counts_for_who_shot_it(srv: Server):
     a = srv.client()
     join(a, "Alice", view=4)
     a.send("player_loaded")
-    settle(a)
+    _sb_seen(a)
     make_op(srv, a, "Alice")
     _sb_quiet(a)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
@@ -323,7 +349,7 @@ def sites_blocks_a_shot_counts_for_who_shot_it(srv: Server):
     step_game(a, 25)
     assert shot(near, owner) == _sb_custom("target_hit")
     assert shot(near, owner) == _sb_custom("target_hit"), "one that is lit already"
-    settle(a)
+    _sb_seen(a)
     assert not _sb_done(a, "adventure/bullseye")
     setblock(a, bell, "bell[attachment=floor,facing=north]")
     assert shot(bell, "", "z") == {}
@@ -332,7 +358,7 @@ def sites_blocks_a_shot_counts_for_who_shot_it(srv: Server):
     # Thirty-three blocks away from her.
     setblock(a, far, "target")
     assert shot(far, owner) == _sb_custom("target_hit")
-    settle(a)
+    _sb_seen(a)
     assert _sb_done(a, "adventure/bullseye")
 
 
@@ -346,20 +372,20 @@ def sites_blocks_who_is_near_has_summoned_it(srv: Server):
     GOLEM, WITHER = "adventure/summon_iron_golem", "nether/summon_wither"
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     b.go(8.5, -60.0, 1.5)
-    settle(a, b)
+    _sb_seen(a, b)
 
     def put(pos: tuple, what: str) -> dict:
         return setblock(a, pos, what)
 
     run_command(a, "summon iron_golem 8.5 -60 11.5")
-    settle(a, b)
+    _sb_seen(a, b)
     assert not _sb_done(a, GOLEM)
     run_command(a, "kill @e[type=iron_golem]")
     step_game(a, 22)
     for x, y in ((8, -60), (7, -59), (8, -59), (9, -59)):
         put((x, y, 13), "iron_block")
     put((8, -58, 13), "carved_pumpkin")
-    settle(a, b)
+    _sb_seen(a, b)
     assert _sb_done(a, GOLEM) and not _sb_done(b, GOLEM), "Alice is four blocks off, Bob eleven"
     run_command(a, "kill @e[type=iron_golem]")
     step_game(a, 22)
@@ -372,10 +398,10 @@ def sites_blocks_who_is_near_has_summoned_it(srv: Server):
     give(a, 36, I["kWitherSkeletonSkull"], 1)
     hold(a, 0)
     a.go(9.5, -60.0, 10.5)
-    settle(a, b)
+    _sb_seen(a, b)
     click(a, (9, -59, 13), 1, 1)
     collect(a)
-    settle(a, b)
+    _sb_seen(a, b)
     assert of_type(a, "kWither") and _sb_done(a, WITHER) and _sb_done(b, WITHER)
 
 
@@ -390,17 +416,17 @@ def sites_blocks_a_beacon_that_begins_to_shine(srv: Server):
     b.go(8.5, -60.0, 1.5)
     run_command(a, "fill 7 -60 11 9 -60 13 iron_block")
     setblock(a, (8, -59, 12), "beacon")
-    settle(a, b)
+    _sb_seen(a, b)
     assert not _sb_done(a, ONE)
     step_game(a, 81)
-    settle(a, b)
+    _sb_seen(a, b)
     assert _sb_done(a, ONE) and not _sb_done(a, FOUR) and not _sb_done(b, ONE), "Alice is four blocks off, Bob ten and a half"
     run_command(a, "tp @s 3.5 -60 13.5")
     for level, y in ((4, -60), (3, -59), (2, -58), (1, -57)):
         run_command(a, f"fill {8 - level} {y} {20 - level} {8 + level} {y} {20 + level} iron_block")
     setblock(a, (8, -56, 20), "beacon")
     step_game(a, 81)
-    settle(a, b)
+    _sb_seen(a, b)
     assert _sb_done(a, FOUR) and not _sb_done(b, FOUR)
 
 
@@ -451,7 +477,7 @@ def sites_blocks_who_sneaks_by_a_sensor(srv: Server):
             a.send("move_player_pos", struct.pack(">dddB", x, y + dy, z, dy == 0.0))
         collect(a)
         assert [e[0] for e in told("HitGround")] == ["HitGround"]
-        settle(a)
+        _sb_seen(a)
         return _sb_done(a, SNEAK)
 
     told()
@@ -484,7 +510,7 @@ def sites_blocks_a_kill_beside_a_catalyst(srv: Server):
             collect(a)
         else:
             run_command(a, "kill @e[type=pig]")
-        settle(a)
+        _sb_seen(a)
         step_game(a, 22)
         assert not of_type(a, "kPig")
         return _sb_done(a, SPREADS)
@@ -583,7 +609,7 @@ def sites_blocks_who_brushes_a_table_out(srv: Server):
     run_command(a, "advancement grant @s only minecraft:adventure/root")
     give(a, 36, I["kBrush"], 1)
     hold(0)
-    settle(a)
+    _sb_seen(a)
 
     def brushed(block: str) -> None:
         dusted = mc.BLOCK["kSuspiciousGravel" if block.startswith("suspicious_gravel") else "kSuspiciousSand"] + 1
@@ -594,7 +620,7 @@ def sites_blocks_who_brushes_a_table_out(srv: Server):
         brushed.seq += 1
         until(a, lambda blocks: blocks.get(SB_AT) == dusted, ticks=100)
         a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))      # RELEASE_USE_ITEM
-        settle(a)
+        _sb_seen(a)
     brushed.seq = 1
 
     brushed('suspicious_sand{item:{id:"minecraft:diamond",count:1}}')
@@ -611,7 +637,7 @@ def sites_blocks_a_crafter_that_makes_a_crafter(srv: Server):
     a, b, _, _ = hurt_start(srv)
     _sb_quiet(a)
     b.go(8.5, -60.0, 21.5)
-    settle(a, b)
+    _sb_seen(a, b)
 
     def put(pos: tuple, what: str) -> dict:
         return setblock(a, pos, what)
@@ -629,7 +655,7 @@ def sites_blocks_a_crafter_that_makes_a_crafter(srv: Server):
         run_command(a, "kill @e[type=item]")
         put(signal, "redstone_block")
         step_game(a, 5)
-        settle(a, b)
+        _sb_seen(a, b)
         assert bool(of_type(a, "kItem")) == thrown, grid
         return _sb_done(a, CRAFTERS)
 
@@ -647,14 +673,14 @@ def sites_blocks_who_calls_the_dragon_back(srv: Server):
     a = srv.client()
     join(a, "Alice", view=4)
     a.send("player_loaded")
-    settle(a)
+    _sb_seen(a)
     make_op(srv, a, "Alice")
     _sb_quiet(a)
     AGAIN = "end/respawn_dragon"
     foot = a_dead_end(srv, a)
     calls(a, foot)
     run_command(a, "tp @s 8.5 90 8.5")
-    settle(a)
+    _sb_seen(a)
     assert not _sb_done(a, AGAIN)
     let(a, lambda: _sb_done(a, AGAIN))
     let(a, lambda: bool(of_type(a, "kEnderDragon")), ticks=20)      # (what is new in the world is shown a loop later)

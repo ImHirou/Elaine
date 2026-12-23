@@ -305,7 +305,8 @@ def recipes_that_are_not_known_make_nothing_where_crafting_is_limited(srv: Serve
     for slot in (1, 3):
         give(a, slot, I["kOakPlanks"], 1)
     settle(a)
-    assert a.slots[0] is None and a.slots[1] == a.slots[3] == plain("kOakPlanks"), a.slots[:5]
+    assert a.slots[0] is None                   # (a creative client is told nothing of what it lays down: it is asked what lies there)
+    assert server_menu(a)[:5] == [None, plain("kOakPlanks"), None, plain("kOakPlanks"), None], a.slots[:5]
     _recipes_give(srv, a, "Alice", "stick")
     give(a, 3, I["kOakPlanks"], 2)
     settle(a)
@@ -331,6 +332,7 @@ def recipes_are_in_a_knowledge_book(srv: Server):
     """KnowledgeBookItem.use: the book is used up - but not of who has infinite materials - and its recipes are known, all of them in one
     packet; of one that names a recipe there is not, and of one that names none, nothing is learnt, and it is used up as well."""
     c = _recipes_join(srv, "Alice")
+    c.ignore = {"block_changed_ack"}            # (what answers a use_item)
     names = lambda *ids: {"kRecipes": mc.nbt(["minecraft:" + i for i in ids])}      # noqa: E731
     for slot, ids in ((36, ("torch", "ladder")), (37, ("bucket", "no_such_thing")), (38, ())):
         give_stack(c, slot, "kKnowledgeBook", names(*ids))
@@ -338,7 +340,9 @@ def recipes_are_in_a_knowledge_book(srv: Server):
     hold(c, 3)
     use(c, 1, 0.0, 0.0)
     settle(c)
-    assert _recipes_know(c, "kCake") and c.slots[39] is not None and c.slots[39][0] == I["kKnowledgeBook"]
+    assert _recipes_know(c, "kCake"), c.book_packets
+    kept = server_menu(c)[39]                   # (she is told nothing of a stack that is as she laid it down)
+    assert kept is not None and kept[:2] == (I["kKnowledgeBook"], 1), kept
     _recipes_survive(srv, c, "Alice")
     assert not _recipes_know(c, "kTorch", count=4)
     hold(c, 0)

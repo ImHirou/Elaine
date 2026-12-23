@@ -640,7 +640,7 @@ TEST(RecipeUsed, OfAStonecutterAndASmithingTable) {
     Fixture f;
     f.m.inv.items[0] = ItemStack(it::kStone, 2);
     f.m.open(Menu::Kind::kStonecutter, 4);
-    f.m.at(0) = ItemStack(it::kStone, 2);
+    EXPECT_TRUE(f.m.click(29, 0, C::kQuickMove, f.cx()));  // (the hotbar's first: with an input that is new nothing is chosen)
     EXPECT_TRUE(f.m.button(0, f.cx()));
     EXPECT_TRUE(f.m.click(1, 0, C::kPickup, f.cx()));
     ASSERT_EQ(f.used().size(), 1u);
