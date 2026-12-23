@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "proto/gen/current.hpp"
+
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_MOBS_HPP
 
