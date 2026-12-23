@@ -812,13 +812,23 @@ def test_raids_a_witch_heals_her_own():
         # (One look in two, every other tick: none of twenty finds it once in a million. A client is told of no goal that looks for a
         # target; it sees what she does with one.)
         assert _until(a, lambda: "RangedAttackGoal" in _running(a, witch), 40), _running(a, witch)
-        assert throws(66) == "minecraft:healing"
-        # Four points where it breaks, and two at the least two blocks from there.
-        assert _until(a, lambda: _entity_tag(a, HURT, "Health") != "3.0f", 30)
-        has = float(_entity_tag(a, HURT, "Health").rstrip("f"))
-        assert 4.0 < has <= 7.0, has
-        assert throws(200) == "minecraft:regeneration"
-        assert _until(a, lambda: not _no_tag(a, HURT, "active_effects"), 30)
+        # Four points where it breaks, and the fewer the farther from there: one three blocks off, and past four none. So as often as
+        # it takes until it has more than four.
+        has, within = 3.0, 66
+        for _ in range(6):
+            assert throws(within) == "minecraft:healing"
+            step_game(a, 30)
+            had, has = has, float(_entity_tag(a, HURT, "Health").rstrip("f"))
+            assert had <= has <= had + 4.0, (had, has)
+            if has > 4.0:
+                break
+            within = 200
+        assert has > 4.0, has
+        # (And of what lasts there is as much the less: none, where less than a second of it were left.)
+        for _ in range(6):
+            assert throws(200) == "minecraft:regeneration"
+            if _until(a, lambda: not _no_tag(a, HURT, "active_effects"), 30):
+                break
         assert _entity_tag(a, HURT, "active_effects[0].id") == '"minecraft:regeneration"'
 
 
