@@ -116,5 +116,7 @@ without a villager**. Against vanilla: `compare.py mob_probe -k village`.
 What a villager does with them: `VillagerBrain.*`, the scenarios `villager_brain_*`, and against vanilla `mob_probe -k villager_brain` - a quarter of
 an hour, so what changed is asked for by its part: `villager_days` (its day, its trade), `villager_beds`, `villager_fears` (monsters, the bell),
 `villager_works` (composter, field), `villager_meets` (what it throws whom, a child), `villager_shows` (goods, a hero's gift). A test that wants
-one to stay where it is gives it no speed, or a fence of two: off a bed it gets over a single one, as vanilla's does. And a first look for a
-place that falls into the tick before it stands finds no way: the next is up to 120 ticks later.
+one to stay where it is gives it no speed, or a fence of two: off a bed it gets over a single one, as vanilla's does. And it
+may find a place later than its looks come: a first look that falls into the tick before it stands finds no way, and the next is up to 120
+ticks later; and one that was on a walk as it found its bed, and lost it, finds it again only when that walk is over, up to 250 ticks -
+`createPath` hands the walk's own path to whoever asks for the place that was asked for last, in vanilla too.
