@@ -25,7 +25,11 @@ def test_camel_husk_thinks_as_a_camel(srv: Server):
     assert _until(a, lambda: _does(a, camel, "FollowTemptation"), 60) is not None, _brain(a, camel)
     step_game(a, 25)        # (its sensor has its turn every twenty ticks)
     assert _memories(a, husk)["tempting_player"] == "-" and not _does(a, husk, "FollowTemptation"), _brain(a, husk)
+    # (Another, for that one has strolled where it liked: ten blocks are as far as it is tempted from.)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
     hold(a, 1)
+    husk = _mob(a, "kCamelHusk", f"summon camel_husk {x + 7} {y} {z} {{{stands}}}")
     assert _until(a, lambda: _does(a, husk, "FollowTemptation"), 60) is not None, _brain(a, husk)
     assert _until(a, lambda: _flat_distance(husk, x, z) < 4.0, 200) is not None, husk.pos
 
@@ -93,6 +97,8 @@ def test_camel_husk_carries_a_husk_and_its_spear(srv: Server):
     does, the next one has."""
     a = camel_start(srv)
     x, y, z = SPAWN
+    # (Stone as far as it may get: on grass it grazes, one tick in three hundred, and neither thinks nor panics for fifty.)
+    run_command(a, f"fill {math.floor(x) - 24} {math.floor(y) - 1} {math.floor(z) - 24} {math.floor(x) + 28} {math.floor(y) - 1} {math.floor(z) + 24} stone")
     change_mode(a, "gamemode survival")
     who = f'{{id:"minecraft:husk",Tags:["rider"],{SPEAR},{_hurt_by("Alice")}}}'
     back = '{id:"minecraft:parched",Tags:["rider"],NoAI:1b}'

@@ -187,6 +187,7 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
         case gp::kMoverItem: return tick_item(slot, row);
         case gp::kMoverOrb: return tick_orb(slot, row);
         case gp::kMoverShot:
+            speed_asked(slot, row);
             ticking_shot_ = slot;
             tick_shot(slot, row);
             ticking_shot_ = kNone;
@@ -194,9 +195,9 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
             return;
         case gp::kMoverTnt: return tick_tnt(slot, row);
         case gp::kMoverFallingBlock: return tick_falling(slot, row);
-        case gp::kMoverDragon: return tick_dragon(slot, row);
-        case gp::kMoverBoat: return tick_boat(slot, row);  // server/entities/boats.cpp
-        case gp::kMoverMinecart:                           // server/entities/minecarts.cpp
+        case gp::kMoverDragon: speed_asked(slot, row); return tick_dragon(slot, row);
+        case gp::kMoverBoat: speed_asked(slot, row); return tick_boat(slot, row);  // server/entities/boats.cpp
+        case gp::kMoverMinecart:                                                   // server/entities/minecarts.cpp
             tick_minecart(slot, row);
             return stands_push(slot);
         case gp::kMoverCloud: return tick_cloud(slot, row);               // server/entities/clouds.cpp
@@ -496,12 +497,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         tick_boots(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
-    if (UNLIKELY(speeds_until_ != 0)) {  // Entity.computeSpeed: a spear is held out somewhere, or was of late
-        if (speeds_until_ >= entity_tick_)
-            note_known_speed(slot, row);
-        else
-            speeds_until_ = 0;
-    }
+    speed_asked(slot, row);
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);

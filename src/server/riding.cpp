@@ -949,10 +949,9 @@ std::array<double, 3> Game::known_movement(u32 row) const {
 }
 
 // KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
-// them all. Of what lives and no player moves that is how far it came in the tick before its last (Entity.computeSpeed, the head
-// of its baseTick: note_known_speed) - nothing, where it rests. What else there is has its velocity here, which on the ground is
-// not falling - but a cart, whose velocity may be many times what its rail lets it go -, and so has whoever nobody noted yet: in
-// the first tick in which a spear is held out.
+// them all. Of what no player moves that is how far it came in the tick before its last (Entity.computeSpeed, the head of its
+// baseTick: note_known_speed; a cart keeps its own) - nothing, where it rests. Whoever nobody noted yet - in the first tick in which
+// a spear is held out - has its velocity, which on the ground is not falling; so has primed TNT, which no speed hurts.
 std::array<double, 3> Game::known_speed(u32 row) const {
     if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
     const u32 by = moves_as(row);
@@ -981,7 +980,7 @@ void Game::ask_known_speeds() {
     speeds_until_ = entity_tick_ + 2;
 }
 
-// Entity.computeSpeed, as the tick of something that lives begins: "lastKnownSpeed = position().subtract(lastKnownPosition);
+// Entity.computeSpeed, as its tick begins: "lastKnownSpeed = position().subtract(lastKnownPosition);
 // lastKnownPosition = position()". Of one that was not noted before - nobody asked then - it is what it moves by.
 void Game::note_known_speed(u32 slot, u32 row) {
     if (slot >= known_speeds_.size()) known_speeds_.resize(std::max<usize>(ents_.slot_count(), slot + 1), KnownSpeed{});
