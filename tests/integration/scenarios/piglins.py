@@ -175,6 +175,8 @@ def test_piglins_take_up_what_they_like(srv: Server):
     leather = _mob(a, "kItem", f'summon item {young.pos[0] + 0.8} {y} {z} {{Item:{{id:"minecraft:leather"}}}}')
     step_game(a, 10)
     assert set(of_type(a, "kItem")) == {*left, leather.id}, of_type(a, "kItem")
+    # (What each carries, as whoever is told of brains reads it: SimpleContainer.toString.)
+    assert _brain(a, two)["inventory"] == "[5 minecraft:gold_nugget]" and _brain(a, one)["inventory"] == "", (_brain(a, two), _brain(a, one))
 
 
 @test()
@@ -233,7 +235,9 @@ def test_piglins_guard_their_gold(srv: Server):
     give(a, 8, I["kGoldenBoots"])
     give(a, 37, I["kDiamondSword"])
     change_mode(a, "gamemode survival")
-    run_command(a, "attribute @s minecraft:block_break_speed base set 1000")        # (she breaks anything at once)
+    # She breaks anything at once - on the ground, where her client says she is: off it a fifth as fast, and gold is 1000/5/3/100.
+    a.send("move_player_status_only", b"\x01")
+    run_command(a, "attribute @s minecraft:block_break_speed base set 1000")
     run_command(a, "fill 14 -60 1 14 -56 6 stone")                                  # between her and the second
     at, seq = (9, -60, 11), iter(range(100, 200))
     # (A player's box is six tenths wide: sixteen from it is 24.8, and the third is behind that.)
@@ -254,7 +258,7 @@ def test_piglins_guard_their_gold(srv: Server):
     def opened(what: str) -> None:
         assert a.window is not None, f"{what} did not open"
         close_window(a)
-        settle(a)
+        collect(a)      # (a barrel is seen to shut)
 
     for block in ("chest", "trapped_chest", "barrel", "ender_chest", "shulker_box", "copper_chest"):
         setblock(a, at, "air")
