@@ -571,6 +571,7 @@ void Game::rebase(Player& p, const Crossing& c) const {
     move(p.take_sound_tick);
     move(p.saved_tick);
     for (Player::Stabbed& s : p.stabbed) s.at = s.at - c.time + time_;
+    p.shouldered_at += static_cast<i64>(time_) - static_cast<i64>(c.time);
 }
 
 // The player of a traveller, a row of this game's: its Player as it was, its body out of its file - where
@@ -647,6 +648,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     ents_.skin_parts[pi] = c.skin_parts;
     ents_.main_hand[pi] = c.main_hand;
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
+    if (UNLIKELY(p.shouldered))  // (who sits on it came along with its Player; what is shown of them is this table's)
+        for (u32 side = 0; side < 2; ++side) put_on_shoulder(pi, side, std::move(p.shoulders[side].tag));
     // The modifiers ServerPlayer.updatePlayerAttributes keeps are the constants themselves again - it asks whether
     // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
     update_player_attributes(pi);

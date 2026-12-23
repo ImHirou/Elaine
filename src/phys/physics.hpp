@@ -691,6 +691,11 @@ struct Steer {
     // is pushed a tenth of a block ahead by its jump.
     bool pushes_off = false;
     u8 no_jump_delay = 0;
+    // Rabbit.getJumpPower: how fast this jump goes up, in tenths of a block a tick, where any other's is its JUMP_STRENGTH, 0.42
+    // ("super.getJumpPower(baseJumpPower / 0.42f)") - 0: as any other's. And what of its push is up, in halves
+    // (Rabbit.jumpFromGround: "new Vec3(0.0, isBaby() ? 0.5 : 1.5, 1.0)").
+    u8 jump_tenths = 0;
+    u8 pushes_up = 0;
     // getInputVector: an input this short moves nothing ("lengthSqr() < 1.0E-7").
     bool moves() const {
         const double x = static_cast<double>(xxa), y = static_cast<double>(yya), z = static_cast<double>(zza);

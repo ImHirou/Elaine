@@ -108,6 +108,7 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     push(pi, thrust[0], thrust[1], thrust[2]);
     // Player.startAutoSpinAttack.
     p.spin = {kSpinTicks, kDamage, static_cast<u8>(at)};
+    if (UNLIKELY(p.shouldered)) empty_shoulders(pi);
     ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] | entity::living_flag::kSpinAttack));
     if (p.own.on_ground) {
         phys::Movement leg{{ents_.x[pi], ents_.y[pi], ents_.z[pi]}, {}, true, false};

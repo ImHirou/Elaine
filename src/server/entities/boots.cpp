@@ -220,7 +220,7 @@ void Game::walk_effects(u32 row) {
     for (const combat::WalkSound& s : combat::kWalkSounds) {
         // (Its "random_chance" comes first in vanilla: a draw a tick, which nobody can tell from none.)
         if (!walks(s.enchantment, s.every, s.speed_min) || !(random_float() < s.chance) || silent(row)) continue;
-        play_sound(s.sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], s.volume,
+        play_sound(s.sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], s.volume,
                    s.pitch_min + random_float() * (s.pitch_max - s.pitch_min));
     }
 }

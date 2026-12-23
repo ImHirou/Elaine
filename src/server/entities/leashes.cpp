@@ -128,8 +128,7 @@ void Game::tell_lead(u32 row, i32 holder_id) {
 
 // Entity.playSound(sound): at a volume and a pitch of one.
 void Game::lead_sound(u32 row, u32 sound) {
-    if (!silent(row))
-        play_sound(sound, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+    if (!silent(row)) play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
 }
 
 // holder.notifyLeasheeRemoved(entity): a knot that holds nobody any more (within the area it is asked in) is gone.

@@ -203,8 +203,7 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
-        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f);
+        play_sound(equip_sound(type, slot, stack), sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);

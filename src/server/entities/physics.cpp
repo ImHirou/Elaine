@@ -661,6 +661,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 if (UNLIKELY(kind.never_moves)) m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
             } else {
                 phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
+                // (jumpFromGround ran in this tick: what is left of the ten it waits is all of them.)
+                if (UNLIKELY(mind->steer.no_jump_delay == 10))
+                    if (const auto fn = hooks_of(mind->type).jumped; UNLIKELY(fn != nullptr)) fn(*this, row);
                 wants |=
                     mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
                     (!ai::move_control_idle(*mind, mobs::kMobs[mobs::kMobOf[mind->type]].move_control) && !creaking_frozen(row));

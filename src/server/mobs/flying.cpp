@@ -46,31 +46,33 @@ void Game::acts_first(u32 row, phys::Motion& m) {
     phys::wither_heads(m, ents_.yaw[row], nullptr, health(row) <= max_health(row) / 2.0f);  // isPowered
 }
 
-namespace {
-
-struct WanderState {  // RandomStrollGoal: wantedX, wantedY, wantedZ, forceTrigger - as StrollState has them (goals_idle.cpp)
-    double wanted[3];
-    bool force_trigger;
-};
-
-// WaterAvoidingRandomFlyingGoal.canUse: RandomStrollGoal's, of the 120 ticks it is made with - and getPosition: ahead of where it
-// looks ("mob.getViewVector(0.0f)"), a quarter turn to either side, over something to stand on by one to three blocks; else
-// anywhere there, two blocks lower than drawn.
-bool wander_can_use(Game::MobTick& t, const GoalOps::Row&, void* state) {
-    WanderState& s = *static_cast<WanderState*>(state);
-    if (UNLIKELY(Goals::steered(t))) return false;
+// WaterAvoidingRandomFlyingGoal.canUse: RandomStrollGoal's, of the 120 ticks it is made with - and `position`, its class's
+// getPosition.
+bool Goals::fly_about(T& t, StrollState& s, bool (*position)(T& t, double out[3])) {
+    if (UNLIKELY(steered(t))) return false;
     if (!s.force_trigger) {
         if (t.mind.no_action_time >= 100) return false;
         if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
     }
-    double ahead[3];
-    Goals::looks_along(t.self, ahead);
-    const ai::PosAsk ask = Goals::pos_ask(t);
-    if (!ai::hover_random_pos(ask, 8, 7, ahead[0], ahead[2], 1.5707964f, 3, 1, s.wanted) &&
-        !ai::air_and_water_random_pos(ask, 8, 4, -2, ahead[0], ahead[2], 1.5707963705062866, s.wanted))
-        return false;
+    if (!position(t, s.wanted)) return false;
     s.force_trigger = false;
     return true;
+}
+
+// WaterAvoidingRandomFlyingGoal.getPosition: ahead of where it looks ("mob.getViewVector(0.0f)"), a quarter turn to either side,
+// over something to stand on by one to three blocks; else anywhere there, two blocks lower than drawn.
+bool Goals::flown_position(T& t, double out[3]) {
+    double ahead[3];
+    looks_along(t.self, ahead);
+    const ai::PosAsk ask = pos_ask(t);
+    return ai::hover_random_pos(ask, 8, 7, ahead[0], ahead[2], 1.5707964f, 3, 1, out) ||
+           ai::air_and_water_random_pos(ask, 8, 4, -2, ahead[0], ahead[2], 1.5707963705062866, out);
+}
+
+namespace {
+
+bool wander_can_use(Game::MobTick& t, const GoalOps::Row&, void* state) {
+    return Goals::fly_about(t, *static_cast<StrollState*>(state), Goals::flown_position);
 }
 
 }  // namespace
@@ -86,6 +88,6 @@ void Goals::looks_along(const ai::Self& self, double out[3]) {
 }
 
 constinit const GoalOps kGoalOpsWaterAvoidingRandomFlying = {
-    wander_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(WanderState), nullptr};
+    wander_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(StrollState), nullptr};
 
 }  // namespace server

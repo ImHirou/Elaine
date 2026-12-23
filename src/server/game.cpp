@@ -1122,6 +1122,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
+        for (u32 side = 0; side < 2; ++side)   // ...ShoulderEntityLeft, ShoulderEntityRight
+            if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
     }
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
@@ -1412,7 +1414,8 @@ void Game::respawn(u32 pi) {
         ents_.set_score(pi, 0);
     }
     p.take_xp_delay = 0;
-    p.sent_food = -1;  // lastSentFood
+    p.shouldered_at = 0;  // (who sits on it, it keeps: setShoulderEntityLeft(oldPlayer.getShoulderEntityLeft()), and the right)
+    p.sent_food = -1;     // lastSentFood
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
@@ -1445,6 +1448,11 @@ void Game::respawn(u32 pi) {
     // making, over the 1.0 the data begins with. Compared with a vanilla server: command_probe, section dimension.)
     if (whole) ents_.dirty[pi] |= 1u << proto::gen::entity_data::living_entity::kHealth;
     if (whole) effects_come_along(pi);
+    // (...and who sits on it, who are told of as the new player is given them: restoreFrom.)
+    if (UNLIKELY(p.shouldered))
+        for (u32 side = 0; side < 2; ++side)
+            if (ents_.make_cold(pi).shoulder_parrot[side])
+                ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!whole && !p.spectator()) p.menu.inv.selected = 0;
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
@@ -1660,6 +1668,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

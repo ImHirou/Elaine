@@ -1981,12 +1981,12 @@ void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer*
 }
 
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the
-// block it is in, or else of the one it stands on (honey).
-ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, const Body& b) {
+// block it is in, or else of the one it stands on (honey). `multiplier`: getJumpPower(multiplier)'s.
+ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, const Body& b, float multiplier = 1.0f) {
     const float here = material(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])})).jump_factor;
     const float factor =
         static_cast<double>(here) == 1.0 ? material(block_at(w, on_pos(w, m, b, k.below_offset))).jump_factor : here;
-    return k.jump_strength * 1.0f * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
+    return k.jump_strength * multiplier * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
 }
 
 // LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
@@ -2006,17 +2006,18 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
-        const float power = jump_power(w, k, m, b);  // jumpFromGround
+        const float higher = UNLIKELY(s.jump_tenths != 0) ? static_cast<float>(s.jump_tenths) / 10.0f / 0.42f : 1.0f;
+        const float power = jump_power(w, k, m, b, higher);  // jumpFromGround
         if (power > 1.0e-5f) {
             m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);  // (nothing here sprints)
             b.needs_sync = true;
         }
         // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
         // (moveControl.getSpeedModifier() > 0.0 && getDeltaMovement().horizontalDistanceSqr() < 0.01) moveRelative(0.1f, new
-        // Vec3(0.0, 0.0, 1.0))".
+        // Vec3(0.0, 0.0, 1.0))" - and Rabbit's, up as well (Steer::pushes_up).
         if (UNLIKELY(s.pushes_off) && m.vel[0] * m.vel[0] + m.vel[2] * m.vel[2] < 0.01) {
             Steer ahead;
-            ahead.zza = 1.0f;
+            ahead.zza = 1.0f, ahead.yya = static_cast<float>(s.pushes_up) * 0.5f;
             move_relative(m, &ahead, 0.1f, yaw);
         }
         s.no_jump_delay = 10;

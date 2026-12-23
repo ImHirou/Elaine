@@ -54,10 +54,6 @@ struct MeleeState {
 struct SwellState {
     u64 target;  // target: whom it was after as it began (an entity handle)
 };
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
-};
 struct LeapState {
     u64 target;
 };
@@ -266,7 +262,7 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     Game& g = t.g;
     // "getNearestEntity(getEntitiesOfClass(avoidClass, mob.getBoundingBox().inflate(maxDist, 3.0, maxDist), e -> true),
     // avoidEntityTargeting, mob, mob.getX(), mob.getY(), mob.getZ())": forCombat().range(maxDist), and of a player
-    // none who is a spectator or has everything (no class that is built is avoided as a player).
+    // none who is a spectator or has everything.
     const double reach = static_cast<double>(row.f[0]);
     Game::Targeting how;
     how.combat = true;

@@ -33,10 +33,6 @@ namespace {
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
 // The goal objects' fields.
-struct PanicState {
-    double pos[3];  // posX, posY, posZ
-    bool running;   // isRunning
-};
 struct TemptState {
     double p[3];    // px, py, pz: where the player stood as it began
     u64 player;     // the player it follows (an entity handle)

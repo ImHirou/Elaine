@@ -127,6 +127,15 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
+// PanicGoal's (goals_idle.cpp) and AvoidEntityGoal's (goals_attack.cpp), and of every class of them.
+struct PanicState {
+    double pos[3];  // posX, posY, posZ
+    bool running;   // isRunning
+};
+struct AvoidState {
+    ai::Path* path;  // path: from canUse to start
+    u64 to_avoid;    // toAvoid
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -418,6 +427,8 @@ struct Goals {
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
     static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
+    static bool fly_about(T& t, StrollState& s, bool (*position)(T& t, double out[3]));  // WaterAvoidingRandomFlyingGoal...
+    static bool flown_position(T& t, double out[3]);                                     // ...and its getPosition
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);

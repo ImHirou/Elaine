@@ -148,6 +148,7 @@ struct Mind {
     // The goals of the goal selector that are not there now: a bit a row, of the rows a class adds and takes
     // away while it lives (a skeleton's bow goal and its melee goal: gen::mobs::Mob::late).
     u32 absent = 0;
+    u32 absent_targets = 0;  // ...and of the target selector's (what only a killer rabbit is after: Mob::late_targets)
     // ---- its navigation (what a tick with no path touches of it is its first sixteen bytes), its target
     Nav nav;
     u64 target = 0;  // Mob.target: an entity::Handle, 0 for none

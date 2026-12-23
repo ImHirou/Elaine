@@ -59,13 +59,14 @@ const proto::gen::spawning::List* structure_spawns(std::span<const world::Struct
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
     u8 size = 0;                // AgeableMobGroupData.groupSize
-    float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
+    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's and a rabbit's group, 1; 0: AgeableMobGroupData(false)
+    float baby_chance = 0.05f;
     bool baby = false;          // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
-    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
+    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData's, RabbitGroupData's: every one of a herd has the first one's
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how
