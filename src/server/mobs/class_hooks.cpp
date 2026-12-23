@@ -43,6 +43,10 @@ TypeHooks::TypeHooks() {
 const TypeHooks kTypeHooks;
 
 bool Game::sized_by_class(u32 type) { return hooks_of(type).size != nullptr; }
+float Game::scale_by_class(u32 row) const {
+    const auto fn = hooks_of(ents_.type[row]).scale;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row) : 1.0f;
+}
 
 std::span<const unsigned short> Game::touching_types() {
     static const std::vector<unsigned short> made = [] {

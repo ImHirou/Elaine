@@ -397,6 +397,9 @@ class Game {
         // new, another of its random source's after every enchantment (server/blocks/enchanting.cpp).
         i32 enchant_seed = 0;
         Warnings warnings;  // ServerPlayer.wardenSpawnTracker
+        // Stats.TIME_SINCE_REST, the one statistic that is kept, for the phantoms come by it (tick_phantom_spawner): the ticks
+        // since it last lay down to sleep or died (tick_player_health). It is the player's, not a life's.
+        i32 since_rest = 0;
         // ---- its arm (server/entities/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
@@ -1665,6 +1668,7 @@ class Game {
     void enter_push_grid(u32 slot, double x, double z, float width);
     void leave_push_grid(u32 slot);
     static float side_of(u32 type, float width);
+    void grew_wider(u32 row);  // ...and of one whose class says how large it is, when it is said to be larger
     void left_grid(u32 type, float& widest, bool still);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
@@ -2015,6 +2019,7 @@ class Game {
                sized_by_class(ents_.type[row]);
     }
     static bool sized_by_class(u32 type);                     // ClassHooks::size
+    float scale_by_class(u32 row) const;                      // ClassHooks::scale; 1 of one that has none
     static std::span<const unsigned short> touching_types();  // ...and those that have ClassHooks::touched
     void touch_mobs(u32 pi);
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
@@ -5738,6 +5743,9 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
+    // ...the widest that anybody whose size is its class's (ClassHooks::size) has been, half of it, since the last of them all
+    // was gone: no type says that of itself. (Nought: as wide as its type at the most, or there is none.)
+    float grown_half_width_ = 0.0f;
     // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
@@ -5753,7 +5761,7 @@ class Game {
     // ...and who of either is a wall to whatever moves (gen::entity_type::Info::solid), by the same cells: few, or nobody -
     // and then no move asks.
     PushGrid wall_grid_;
-    // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
+    // What lives and nothing ticks (a mannequin: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;
     // ...and what lives, nothing ticks, and was hit: its counters, and its death (tick_untickable_vitals).

@@ -862,8 +862,11 @@ void Game::wake_near(BlockPos pos) {
         push_grid_.for_each(push_cell_of(pos.x - reach), push_cell_of(pos.z - reach), push_cell_of(pos.x + 1.0 + reach),
                             push_cell_of(pos.z + 1.0 + reach), [&](u32 slot) {
                                 if (slot >= movers_.size() || !movers_[slot].asleep) return;
-                                const entity_type::Info& info = entity_type::kInfo[ents_.type[ents_.by_slot(slot)]];
-                                if (in_reach(slot, info.width, info.height)) wake(slot);
+                                const u32 row = ents_.by_slot(slot);
+                                const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+                                PoseSize size{info.width, info.height, info.eye_height};
+                                if (UNLIKELY(sized_by_class(ents_.type[row]))) size = size_of(row);  // (it may be larger)
+                                if (in_reach(slot, size.width, size.height)) wake(slot);
                             });
     }
 }
@@ -1048,15 +1051,34 @@ float Game::side_of(u32 type, float width) {
 // search look further for as long as the server runs. (All the types there are, looked through once.) `still`: which grid.
 void Game::left_grid(u32 type, float& widest, bool still) {
     count_type(type, -1);
-    if (LIKELY(type_count(type) != 0 || side_of(type, entity_type::kInfo[type].width) < widest)) return;
+    if (LIKELY(type_count(type) != 0)) return;
+    const bool grown = !still && UNLIKELY(grown_half_width_ != 0.0f);
+    const float side = side_of(type, entity_type::kInfo[type].width);
+    if (LIKELY((grown && sized_by_class(type) ? std::max(side, grown_half_width_) : side) < widest)) return;
     widest = still ? 0.0f : 0.3f;  // (a player's side)
+    bool any_grown = false;
     for (u32 left = 0; left < type_counts_.size(); ++left) {
         if (type_counts_[left] == 0) continue;
         const u8 mover = gp::kEntity[left].mover;
         const bool pushed = left == entity_type::kPlayer || mover == gp::kMoverLiving || mover == gp::kMoverArmorStand ||
                             mover == gp::kMoverDragon || mover == gp::kMoverBoat || mover == gp::kMoverMinecart;
-        if (pushed != still) widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        if (pushed == still) continue;
+        widest = std::max(widest, side_of(left, entity_type::kInfo[left].width));
+        any_grown |= grown && sized_by_class(left);
     }
+    if (any_grown)
+        widest = std::max(widest, grown_half_width_);
+    else if (grown)
+        grown_half_width_ = 0.0f;
+}
+
+// One that something moves, and whose class says how large it is (ClassHooks::size), is said to be another size: whoever looks
+// for it by its box looks as far as it reaches by now.
+void Game::grew_wider(u32 row) {
+    const float half = size_of(row).width / 2.0f;
+    if (half <= side_of(ents_.type[row], entity_type::kInfo[ents_.type[row]].width)) return;
+    grown_half_width_ = std::max(grown_half_width_, half);
+    push_half_width_ = std::max(push_half_width_, half);
 }
 
 // Mobs and players, and boats and carts, by 4-block cell: who could be touching whom.

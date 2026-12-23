@@ -42,6 +42,8 @@ enum class SpawnStrategy : u8 {
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
+// NaturalSpawner.isValidEmptySpawnBlock: a mob of the type may have its feet in it.
+bool valid_empty_spawn_block(u16 state, u32 type);
 
 // NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
 // no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.

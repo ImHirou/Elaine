@@ -1378,7 +1378,7 @@ void Game::shot_knocks(u32 slot, u32 victim, u32 owner) {
 
 // ---------------------------------------------------------------------------- what nothing moves
 
-// Where what nothing moves is (still_grid_): an allay, a bat, a painting - what Game::summon and a chunk that comes
+// Where what nothing moves is (still_grid_): an allay, a mannequin, a painting - what Game::summon and a chunk that comes
 // back leave standing where they are. Kept so that what flies finds them (pickable_in).
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));

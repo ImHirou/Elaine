@@ -76,7 +76,7 @@ entity::Vitals& Game::vitals_of(u32 row) {
     return movers_[slot].vitals;
 }
 
-// What lives and nothing here ticks (a bat, a fish) has a Mover all the same, for what a hit
+// What lives and nothing here ticks (a mannequin) has a Mover all the same, for what a hit
 // leaves behind. Not grown where it is asked for: a hit comes while others' Movers are held.
 void Game::keep_untickable(u32 slot) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -1414,6 +1414,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     }
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
+    p.since_rest = 0;  // resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
     // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
     phys::Body& body = movers_[ents_.slot[pi]].body;
@@ -1483,6 +1484,9 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
+    // doTick, right behind it: "if (!isSleeping()) awardStat(Stats.TIME_SINCE_REST)" (StatsCounter.increment: to the most an int
+    // is).
+    if (LIKELY(!sleeping(pi)) && LIKELY(p.since_rest != std::numeric_limits<i32>::max())) ++p.since_rest;
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
     const bool empty = p.food.saturation == 0.0f;
