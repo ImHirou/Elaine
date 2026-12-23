@@ -88,6 +88,7 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kPlayerLoaded, 0);
     read(id::kPunch, 0);
     read(id::kRenameItem, kUtf);
+    read(id::kSeenAdvancements, kVar + kUtf);
     read(id::kSelectTrade, kVar);
     read(id::kSetBeacon, 2 * (kBool + kVar));
     read(id::kSetCarriedItem, 2);
@@ -116,7 +117,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     unread(id::kRecipeBookChangeSettings, kVar + 2 * kBool);
     unread(id::kRecipeBookSeenRecipe, kVar);
     unread(id::kResourcePack, kUuid + kVar);
-    unread(id::kSeenAdvancements, kVar + kUtf);
     unread(id::kSetGameRule, kAnyFrame);
     unread(id::kCustomClickAction, kUtf + kVar + 65536);
 

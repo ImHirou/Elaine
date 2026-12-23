@@ -2134,6 +2134,8 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     check(id::kPlayerInput, Widest().raw(1), sb::PlayerInput::decode);
     check(id::kPunch, Widest(), sb::Punch::decode);
     check(id::kRenameItem, Widest().text(32767), sb::RenameItem::decode);
+    // (Its tab is an identifier, and so a third of what a text of as many characters may be.)
+    check(id::kSeenAdvancements, Widest().var(0).name(32767), sb::SeenAdvancements::decode, false);
     check(id::kSetBeacon, Widest().raw(1).var(1).raw(1).var(1), sb::SetBeacon::decode);
     check(id::kSetCarriedItem, Widest().raw(2), sb::SetCarriedItem::decode);
     check(id::kSetCommandBlock, Widest().raw(8).text(32767).var(2).raw(1), sb::SetCommandBlock::decode);
