@@ -28977,8 +28977,8 @@ def two_fight_the_dragon_and_a_third_comes_late(srv: Server):
 def an_end_gateway_takes_what_is_in_it_to_its_exit(srv: Server):
     """EndGatewayBlock.getPortalDestination: a gateway that keeps an exit takes what stands in it there -
     to the block itself where it says so (ExactTeleport), else onto the highest ground within five blocks
-    of it (TheEndGatewayBlockEntity.findExitPosition) - within its own dimension; and it cools down
-    (triggerCooldown: block event 1), taking nothing meanwhile."""
+    of it (TheEndGatewayBlockEntity.findExitPosition) - within its own dimension. (What it does with who
+    comes behind that: a_gateway_takes_one_and_then_the_next.)"""
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
@@ -28998,11 +28998,42 @@ def an_end_gateway_takes_what_is_in_it_to_its_exit(srv: Server):
     (e,) = of_type(a, "kCow").values()
     assert e.pos == (30.5, -50.0, 20.5) and e.yaw == 30.0, (e.pos, e.yaw)
     # A player: its client is told the place, the rest against what it has.
-    events = len(a.block_events)
     got = run_command(a, "tp 20.5 -60 16.5", ticks=6)["teleports"]
     # (the command's own, then the gateway's: onto the stone at (33, -56, 31), the highest block about the exit)
     assert len(got) == 2 and got[1]["pos"] == (33.5, -55.0, 31.5) and got[1]["relative"] == 8 + 16 + 32 + 64 + 128 + 256, got
-    assert ((20, -60, 16), 1, 0) in [(ev[0], ev[1], ev[2]) for ev in a.block_events[events:]], a.block_events[events:]
+
+
+@test()
+def a_gateway_takes_one_and_then_the_next(srv: Server):
+    """TheEndGatewayBlockEntity.isCoolingDown: whoever a gateway takes shuts it for forty ticks, and who stands in it meanwhile is taken
+    when they are over, however still that was: of three armor stands that came together one is gone with the second tick, one with
+    the forty-second, the last with the eighty-second. Of items it is forty-one, and clients see the beam: triggerCooldown's event
+    (block event 1), which sets the forty once more, is for the last block of all that the entity is in - the walk over them has
+    one BlockPos, and the event keeps it. That is the gateway's own of what is no higher than that, and the block over it of an
+    armor stand, where there is no gateway: nobody is told."""
+    a = wet_start(srv)
+    run_command(a, "tp 20.5 -60 24.5")
+    for kind, more, of_each, beams in (("armor_stand", "", 40, 0), ("item", 'Item:{id:"minecraft:stone"},PickupDelay:32767s,', 41, 3)):
+        setblock(a, (20, -60, 20), "end_gateway{Age:300L,exit_portal:[I;30,-60,20],ExactTeleport:1b}")
+        for i in range(3):
+            run_command(a, f'summon {kind} 20.5 -60 20.5 {{{more}Tags:["{kind}{i}"]}}')
+        a.block_events.clear()
+
+        def left() -> int:
+            """How many of them stand in it still. (What it has taken is at its exit a loop later.)"""
+            settle(a, ticks=2)
+            return [_entity_tag(a, f"@e[tag={kind}{i},limit=1]", "Pos[0]") for i in range(3)].count("20.5d")
+        ran = 0
+        for gone in range(3):
+            for tick, still in ((1 + gone * of_each, 3 - gone), (2 + gone * of_each, 2 - gone)):
+                step_game(a, tick - ran)
+                ran = tick
+                assert left() == still, (kind, tick, left())
+        step_game(a, 1)
+        assert [(e[0], e[1], e[2]) for e in a.block_events] == [((20, -60, 20), 1, 0)] * beams, (kind, a.block_events)
+        run_command(a, "kill @e[type=!player]")
+        setblock(a, (20, -60, 20), "air")
+        step_game(a, 25)
 
 
 @test()
@@ -29069,6 +29100,7 @@ def who_waits_for_a_gateway_and_is_sent_elsewhere_stays_there(srv: Server):
 
     def goes_in(far: int) -> str:
         """She steps into a gateway that leads there, and a cow is in the other one."""
+        collect(a, ticks=45)        # (whom it took last has shut each of them for forty)
         for dz, to in ((0, far), (3, far + 1)):
             run_command(a, f"setblock {x + 3.5:.0f} 200 {z + dz - 0.5:.0f} "
                            f"minecraft:end_gateway{{Age:300L,exit_portal:[I;{to},200,{far}],ExactTeleport:1b}}")
@@ -29083,9 +29115,13 @@ def who_waits_for_a_gateway_and_is_sent_elsewhere_stays_there(srv: Server):
             collect(a, ticks=10)
         raise AssertionError("the exit was never made")
 
-    cow = goes_in(3000)
-    run_command(a, f"tp {x} 200 {z}")
-    assert where(cow) == f"{x + 4!r}d", "the exit was there at once: this says nothing"
+    for far in (3000, 9000, 12000, 15000):
+        cow = goes_in(far)
+        run_command(a, f"tp {x} 200 {z}")
+        if where(cow) == f"{x + 4!r}d":
+            break                   # (else the exit was there at once, which says nothing: once more, somewhere else)
+    else:
+        raise AssertionError("every exit was there at once")
     exit_is_there(cow)
     collect(a, ticks=10)
     assert where("@s") == f"{x!r}d", "the portal has pulled her to its exit"

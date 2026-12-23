@@ -1425,8 +1425,8 @@ void Game::recheck_chest(BlockPos pos) {
 // Level.blockEvent: queued for this tick's runBlockEvents - once. Vanilla keeps its events in
 // a set (an ObjectLinkedOpenHashSet of records), so one that is asked for twice before it is
 // run is run once: a lid that falls in the tick of its chest's recount is told once.
-void Game::block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1) {
-    const u32 block = world::block_of(world_.block(x, y, z));
+void Game::block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1, u32 of) {
+    const u32 block = of != kNone ? of : world::block_of(world_.block(x, y, z));
     for (usize i = block_events_run_; i < block_events_.size(); ++i) {
         const BlockEventData& e = block_events_[i];
         if (e.x == x && e.y == y && e.z == z && e.b0 == b0 && e.b1 == b1 && e.block == block) return;

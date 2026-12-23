@@ -469,6 +469,14 @@ ALWAYS_INLINE bool each_block_along(i32 ax, i32 ay, i32 az, i32 bx, i32 by, i32 
     return true;
 }
 
+// ...and the last of them, whichever corner they were given by: where that walk ends. (`way` null: each_block's.)
+std::array<i32, 3> end_of_blocks(const std::array<i32, 3>& a, const std::array<i32, 3>& b, const double* way) {
+    std::array<i32, 3> end{};
+    for (u32 i = 0; i < 3; ++i) end[i] = way != nullptr && way[i] < 0 ? std::min(a[i], b[i]) : std::max(a[i], b[i]);
+    return end;
+}
+std::array<i32, 3> cell_of(const double at[3]) { return {floor_i(at[0]), floor_i(at[1]), floor_i(at[2])}; }
+
 // AABB.clip(minX .. maxZ, from, to): where the line first enters the box, if it does.
 bool clip_box(const double lo[3], const double hi[3], const double from[3], const double to[3], double hit[3]) {
     const double d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
@@ -497,21 +505,26 @@ bool clip_box(const double lo[3], const double hi[3], const double from[3], cons
 
 // BlockGetter.forEachBlockIntersectedBetween: the blocks a box passes through on its way from
 // `from` to `to` (`at_target`: the box where it ends) - those it starts in, those its leading
-// corner crosses into on the way, those it ends in. visit(x, y, z, iteration) -> false stops. `seen`: a set of blocks with
-// nothing in it.
+// corner crosses into on the way, those it ends in. visit(x, y, z, iteration, end) -> false stops. `seen`: a set of blocks with
+// nothing in it. `end()`: the last block of those that this one is among - the walk over them has one BlockPos in vanilla, which
+// is that one when it is done: who has kept it as it was asked of this block is left with the other (Scratch::walk_ends).
 template <class S, class V>
 bool blocks_between(const double from[3], const double to[3], const Aabb& at_target, S& seen, V&& visit) {
     const double travel[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
     if (travel[0] * travel[0] + travel[1] * travel[1] + travel[2] * travel[2] <
         9.999999439624929e-11) {  // (double) Mth.square(1.0E-5f)
-        return each_block(floor_i(at_target.min[0]), floor_i(at_target.min[1]), floor_i(at_target.min[2]),
-                          floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]),
-                          [&](i32 x, i32 y, i32 z) { return visit(x, y, z, 0); });
+        return each_block(
+            floor_i(at_target.min[0]), floor_i(at_target.min[1]), floor_i(at_target.min[2]), floor_i(at_target.max[0]),
+            floor_i(at_target.max[1]), floor_i(at_target.max[2]), [&](i32 x, i32 y, i32 z) {
+                return visit(x, y, z, 0, [&] { return end_of_blocks(cell_of(at_target.min), cell_of(at_target.max), nullptr); });
+            });
     }
     const Aabb at_start = world::moved(at_target, travel[0] * -1.0, travel[1] * -1.0, travel[2] * -1.0);
     if (!each_block_along(floor_i(at_start.min[0]), floor_i(at_start.min[1]), floor_i(at_start.min[2]), floor_i(at_start.max[0]),
                           floor_i(at_start.max[1]), floor_i(at_start.max[2]), travel, [&](i32 x, i32 y, i32 z) {
-                              if (!visit(x, y, z, 0)) return false;
+                              if (!visit(x, y, z, 0,
+                                         [&] { return end_of_blocks(cell_of(at_start.min), cell_of(at_start.max), travel); }))
+                                  return false;
                               seen.add(x, y, z);
                               return true;
                           }))
@@ -568,13 +581,20 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
             opposite[k] = floor_i(clamped - size[k] * static_cast<double>(corner[k]));
         }
         const i32 now = iterations;
-        if (!each_block_along(cell[0], cell[1], cell[2], opposite[0], opposite[1], opposite[2], travel,
-                              [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, now); }))
+        if (!each_block_along(cell[0], cell[1], cell[2], opposite[0], opposite[1], opposite[2], travel, [&](i32 x, i32 y, i32 z) {
+                return !seen.add(x, y, z) || visit(x, y, z, now, [&] {
+                    return end_of_blocks({cell[0], cell[1], cell[2]}, {opposite[0], opposite[1], opposite[2]}, travel);
+                });
+            }))
             return false;
     }
     return each_block_along(floor_i(at_target.min[0]), floor_i(at_target.min[1]), floor_i(at_target.min[2]),
                             floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]), travel,
-                            [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
+                            [&](i32 x, i32 y, i32 z) {
+                                return !seen.add(x, y, z) || visit(x, y, z, iterations + 1, [&] {
+                                    return end_of_blocks(cell_of(at_target.min), cell_of(at_target.max), travel);
+                                });
+                            });
 }
 // ...with the bits, out of the way of everybody who is narrow.
 template <class V>
@@ -791,7 +811,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
     const double leg[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
     const bool moved_far = leg[0] * leg[0] + leg[1] * leg[1] + leg[2] * leg[2] > 0.9999900000002526 * 0.9999900000002526;
     i32 last = 0;
-    blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration) {
+    blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration, auto&& end) {
         if (iteration >= max_iterations) return false;
         last = iteration;
         const BlockState s = w.blocks.block(x, y, z);  // (not block_at: a movement of last tick may lie outside this tick's air)
@@ -878,6 +898,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
             if (k.living) b.hurts |= kInWitherRose;
         } else if (inside == gp::kInsideTold) {  // a plate, a tripwire: the block does something about it (Game::entity_inside)
+            w.scratch.walk_ends = end();
             if (b.told < Body::kMaxTold) {
                 b.told_at[b.told][0] = x, b.told_at[b.told][1] = y, b.told_at[b.told][2] = z;
                 ++b.told;
@@ -1237,7 +1258,7 @@ bool way_is_free(const World& w, const Kind& k, const double from[3], const doub
                     [&](i32 x, i32 y, i32 z) { return lets_by(x, y, z, false); }))
         return false;
     SeenCells seen{w.scratch.along, box, at_end};
-    return blocks_between(from, to, at_end, seen, [&](i32 x, i32 y, i32 z, i32) {
+    return blocks_between(from, to, at_end, seen, [&](i32 x, i32 y, i32 z, i32, auto&&) {
         // "if (aabb.intersects(blockPos)) return true"
         if (box.min[0] < x + 1.0 && box.max[0] > x && box.min[1] < y + 1.0 && box.max[1] > y && box.min[2] < z + 1.0 &&
             box.max[2] > z)
@@ -1384,7 +1405,7 @@ std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const 
         const Aabb at_target =
             world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
         i32 last = 0;
-        blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration) {
+        blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration, auto&&) {
             if (iteration >= most) return false;
             last = iteration;
             if (w.blocks.block(x, y, z) != world::kAir && told.add(x, y, z)) out.push_back({x, y, z});

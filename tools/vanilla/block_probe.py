@@ -3792,6 +3792,36 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console sets a gateway near its 2400th tick, and it cools down", ticks=16, shown=True,
              action=lambda: setblock(at(2, 3, 4), "minecraft:end_gateway{Age:2390L,exit_portal:[I;1,2,3],ExactTeleport:1b}"))
         step("the console clears the place", ticks=6, loose=True, action=lambda: setblock(at(2, 3, 4), "minecraft:air"))
+        # Whoever stands in a gateway while it cools down is taken when that is over: one with the second tick, and forty after that
+        # the next. (Five ticks for each to be seen where it is then: here it is there a loop later than it is taken.)
+        out = ",".join(map(str, at(5, 1, 6)))
+        stands = " ".join(str(v + 0.5 if i != 1 else v) for i, v in enumerate(at(2, 1, 4)))
+        step("the console sets a gateway, and three armor stands stand in it: it takes one", ticks=20, follow=True,
+             action=lambda: (setblock(at(2, 1, 4), f"minecraft:end_gateway{{Age:300L,exit_portal:[I;{out}],ExactTeleport:1b}}"), lock.sync(),
+                             console(f"summon armor_stand {stands}"), lock.sync(), console(f"summon armor_stand {stands}"), lock.sync(),
+                             console(f"summon armor_stand {stands}")))
+        step("...and nobody else, while it cools down", ticks=21, follow=True)
+        step("...with the next, the second", ticks=5, follow=True)
+        step("...and nobody else, once more", ticks=35, follow=True)
+        step("...and the third", ticks=5, follow=True)
+        # The event of its cooldown - a beam, and for the server the forty ticks once more - goes to the last block of all that who is
+        # taken is in, on the way it came: to the gateway of what is no larger than that, and past it of most else.
+        x, y, z = at(2, 1, 4)
+        for what, off, motion, more in (
+                ("item", (0.5, 0.0, 0.5), (0, 0, 0), 'Item:{id:"minecraft:stone"},PickupDelay:32767s,'),
+                ("item", (0.95, 0.0, 0.5), (0, 0, 0), 'Item:{id:"minecraft:stone"},PickupDelay:32767s,'),
+                ("item", (0.05, 0.0, 0.5), (0, 0, 0), 'Item:{id:"minecraft:stone"},PickupDelay:32767s,'),
+                ("snowball", (-1.0, 0.4, 0.5), (0.8, 0.0, 0.0), ""), ("snowball", (2.0, 0.4, 0.5), (-0.8, 0.0, 0.0), ""),
+                ("snowball", (0.95, 0.4, -1.0), (0.0, 0.0, 0.8), ""), ("snowball", (0.05, 0.4, 2.0), (0.0, 0.0, -0.8), ""),
+                ("snowball", (0.5, 2.2, 0.5), (0.0, -0.8, 0.0), ""), ("snowball", (0.95, 2.2, 0.05), (0.02, -0.8, 0.02), ""),
+                ("chicken", (0.5, 0.0, 0.5), (0, 0, 0), "NoAI:1b,"), ("chicken", (0.9, 0.0, 0.9), (0, 0, 0), "NoAI:1b,"),
+                ("chicken", (0.1, 0.0, 0.1), (0, 0, 0), "NoAI:1b,"), ("cow", (0.5, 0.0, 0.5), (0, 0, 0), "NoAI:1b,"),
+                ("minecart", (0.5, 0.0, 0.5), (0, 0, 0), ""), ("minecart", (0.3, 0.0, 0.5), (0, 0, 0), "")):
+            place_of = " ".join(f"{v + o:g}" for v, o in zip((x, y, z), off))
+            step(f"...{what} at {off}, going {motion}", ticks=44, shown=True, loose=True,
+                 action=lambda: console(f"summon {what} {place_of} {{{more}Motion:[{motion[0]}d,{motion[1]}d,{motion[2]}d]}}"))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (setblock(at(2, 1, 4), "minecraft:air"), console("kill @e[type=!player]")))
 
     # ---- the creaking heart as a block (server/blocks/creaking_hearts.cpp), on a peaceful server, where it makes no creaking: its
     # logs, the hour, what a hand places and what it leaves. When it looks about by itself is drawn (`about`: that it does is

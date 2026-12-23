@@ -496,10 +496,13 @@ void Game::tick_gateways() {
         Gateway& g = gateways_[i];
         const bool spawning = g.age < kGatewaySpawnTime, cooling = g.cooldown > 0;
         g.age = java_add(g.age, i64{1});  // (a tag may have said 2^63 - 1)
-        if (cooling)
-            --g.cooldown;
-        else if (g.age % kGatewayAttentionInterval == 0)
-            trigger_cooldown(pos);  // (which is a setChanged of its own)
+        if (cooling) {
+            // (Whoever has come to stand in it meanwhile was taken nowhere, and may be at rest by now: with its next tick it is
+            // asked again, which in vanilla it was in every one of these.)
+            if (--g.cooldown == 0) wake_near(pos);
+        } else if (g.age % kGatewayAttentionInterval == 0) {
+            trigger_cooldown(pos, pos);  // (which is a setChanged of its own)
+        }
         if (spawning != (g.age < kGatewaySpawnTime) || cooling != (g.cooldown > 0))
             gateway_changed(pos, true);
         else if (UNLIKELY(spawning))
@@ -508,12 +511,17 @@ void Game::tick_gateways() {
 }
 
 // TheEndGatewayBlockEntity.triggerCooldown: "entity.teleportCooldown = 40; level.blockEvent(pos, blockState.getBlock(),
-// 1, 0); setChanged(level, pos, blockState)".
-void Game::trigger_cooldown(BlockPos pos) {
+// 1, 0); setChanged(level, pos, blockState)". The `pos` that entityInside is given is the one BlockPos of the walk over the
+// blocks an entity is in, which goes on from there while the event waits with it: by the time that is run it is the last block of
+// them
+// (`told_at`: phys::Scratch::walk_ends). So of an item, which is in the gateway alone, clients see the beam, and the event sets
+// the forty ticks once more, a tick later: the next is let in after forty-one. Of whoever is in the block above it too - an armor
+// stand, a cow, a player on their feet - there is no gateway at that place, nobody is told, and it is forty.
+void Game::trigger_cooldown(BlockPos pos, BlockPos told_at) {
     Gateway* g = gateway_at(pos);
     if (!g) return;
     g->cooldown = kGatewayCooldownTime;
-    block_event(pos.x, pos.y, pos.z, kEventCooldown, 0);
+    block_event(told_at.x, told_at.y, told_at.z, kEventCooldown, 0, world::block_of(world_.block(pos.x, pos.y, pos.z)));
     gateway_changed(pos, true);
 }
 

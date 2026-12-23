@@ -612,7 +612,8 @@ void Game::set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos) {
     }
     // EndGatewayBlock.entityInside, behind setAsInsidePortal - whatever that did: "TheEndGatewayBlockEntity.
     // triggerCooldown(level, pos, state, endGatewayBlockEntity)" (server/blocks/portal_blocks.cpp).
-    if (kind == PortalKind::kGateway) trigger_cooldown(pos);
+    if (kind == PortalKind::kGateway)
+        trigger_cooldown(pos, {phys_scratch_.walk_ends[0], phys_scratch_.walk_ends[1], phys_scratch_.walk_ends[2]});
 }
 
 // Entity.canUsePortal(false): "(ignorePassenger || !isPassenger()) && isAlive()" - who rides goes where that goes - and

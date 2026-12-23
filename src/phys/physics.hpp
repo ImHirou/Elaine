@@ -515,6 +515,9 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    // ...and where the walk that came upon the last of those ended. (A gateway's event goes there in vanilla, and not to the
+    // gateway: Game::trigger_cooldown. Read at once as well.)
+    std::array<i32, 3> walk_ends{};
     // ...and what one that burns melts beyond the four Body::melt_at has room for: a horse stands in more. Whose they are is
     // said, for they are read a little later.
     std::vector<std::array<i32, 3>> melt_past;

@@ -5054,12 +5054,13 @@ class Game {
     void show_gateway(proto::BlockPos pos);
     // What server/portals.cpp asks of a gateway at `pos` (false where there is none): TheEndGatewayBlockEntity.exitPortal
     // (null: false), exactTeleport, isCoolingDown - and triggerCooldown, which sets its cooldown of 40 ticks
-    // (COOLDOWN_TIME) and tells its clients so (block event 1, which its triggerEvent answers the same way).
+    // (COOLDOWN_TIME) and tells its clients so (block event 1, which its triggerEvent answers the same way: `told_at`, where
+    // that event goes).
     bool gateway_exit_portal(proto::BlockPos pos, proto::BlockPos& out);
     bool gateway_exact_teleport(proto::BlockPos pos);
     bool gateway_cooling_down(proto::BlockPos pos);
     bool gateway_trigger_event(proto::BlockPos pos, u8 b0);
-    void trigger_cooldown(proto::BlockPos pos);
+    void trigger_cooldown(proto::BlockPos pos, proto::BlockPos told_at);
     std::vector<Gateway> gateways_;  // every end gateway in the world, walked every tick (gadget ~0: a free entry)
     std::vector<u32> gateway_free_;
     // ---- the creaking heart (server/blocks/creaking_hearts.cpp): a Gadget, and an entry of hearts_ - whose creaking it is
@@ -5459,7 +5460,7 @@ class Game {
     std::vector<entity::Handle> chest_golems_;
     void lid_moved(u32 chest, bool open, u32 by);
     void trapped_chest_count_changed(proto::BlockPos pos);
-    void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);
+    void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1, u32 of = kNone);  // `of`: the block it is for, if not the one there
     void run_block_events();
     void tick_furnaces();
     // ---- conduits (server/blocks/conduits.cpp)

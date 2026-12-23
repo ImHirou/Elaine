@@ -434,6 +434,12 @@ is put.
   fly on and land here. The tick it was taken in it has to the end, but for what it hit: that is left out, where vanilla
   tells it at the exit - a snowball that comes to a gateway and to the wall behind it in one tick breaks there, and here
   flies on from there.
+- **A gateway that cools down takes nobody**, and who stands in it meanwhile may be at rest by the end of that: it wakes what
+  is in it then (`tick_gateways`: `wake_near`), as anything must that says no to an entity now and yes later without a
+  block that changes. The event of its cooldown goes to where the walk over the blocks one is in ends
+  (`phys::Scratch::walk_ends`), not to the gateway: `BlockPos` of that walk is one object, and vanilla's event keeps it. So
+  an item is seen to go and shuts it for forty-one ticks, and an armor stand, a cow or a player on their feet - who are in
+  the block above it too - is not, and it is forty (compared: `block_probe -k portal`).
 - `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
   stands: `Tell::kLevelEvent`.
 - **A gateway in the end that has no exit yet** finds one (`find_gateway_exit`, `server/end/gateways.cpp`; `end.md`): who
