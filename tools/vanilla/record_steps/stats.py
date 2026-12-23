@@ -400,19 +400,14 @@ def record(p) -> dict:
         for line in ("objectives add played minecraft.custom:minecraft.play_time", "objectives add hearts health",
                      "objectives setdisplay sidebar played", "objectives setdisplay list hearts"):
             p.console("scoreboard " + line)
-        came: list = []
-
-        def take(name: str, r) -> bool:
-            if name in ("set_score", "set_health"):
-                came.append(name if name == "set_health" else next((o for o in ("played", "hearts") if o.encode() in r.d[r.i:]), "?"))
-            return type(a).take(a, name, r)
-
-        a.take = take
+        # Its play time is counted ahead of its health. (Both ahead of or behind set_health is not asked: this server tells the scores of a
+        # tick together, as its loop ends - Game::tell_scoreboard -, and vanilla each as it is counted.)
+        mark = len(a.score_packets)
         p.console(f"damage {a.name} 1 minecraft:generic")
         rest(2)
-        del a.take
-        at = came.index("set_health") if "set_health" in came else None
-        steps.append(("a hit, with both on display", {"around its health": came[max(at - 1, 0):at + 2] if at is not None else None}))
+        came = [(packet["owner"], packet["objective"]) for name, packet in a.score_packets[mark:] if name == "set_score"]
+        at = came.index((a.name, "hearts")) if (a.name, "hearts") in came else 0
+        steps.append(("a hit, with both on display", {"around the score of its health": came[max(at - 1, 0):at + 2]}))
         for name in ("played", "hearts"):
             p.console(f"scoreboard objectives remove {name}")
         whole()
