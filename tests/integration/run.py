@@ -13654,10 +13654,10 @@ def a_newcomer_has_the_servers_game_mode(srv: Server):
     assert ja["login"]["game_mode"] == 0 and ja["abilities"][0] == 0, (ja["login"], ja["abilities"])
 
 
-def mode_packets(c: Client, ticks: int = 3) -> list:
+def mode_packets(c: Client, ticks: int = 3, besides: tuple = ()) -> list:
     """Let `ticks` server ticks pass; what they brought of a game mode, in order: ("abilities",
     flags), ("tab", uuid, mode) - a player_info_update with UPDATE_GAME_MODE alone - and
-    ("event", type, param). Chat goes into the client's model."""
+    ("event", type, param). Chat goes into the client's model. Nothing else may come but `besides`, which is passed over."""
     out = []
     for i in range(ticks):
         c.send("ping_request", struct.pack(">q", 0x90DE + i))
@@ -13677,6 +13677,8 @@ def mode_packets(c: Client, ticks: int = 3) -> list:
                 out.append(("event", r.u8(), r.f32()))
             elif name == "keep_alive":      # (a scenario may outlast the fifteen seconds)
                 c.send("keep_alive", r.take(8))
+            elif name in besides:
+                continue
             else:
                 raise AssertionError(f"unexpected {name}")
             r.done()
@@ -13768,9 +13770,10 @@ def game_modes_change(srv: Server):
 
 
 def change_mode(c: Client, line: str) -> None:
-    """A /gamemode line of an operator's, and the ticks that tell of it."""
+    """A /gamemode line of an operator's, and the ticks that tell of it. (A block may change in those as in any others: a trial
+    spawner that has found her, what a random tick comes to.)"""
     c.send("chat_command", mc.mc_str(line))
-    assert mode_packets(c), line
+    assert mode_packets(c, besides=("block_update", "section_blocks_update", "light_update", "block_changed_ack")), line
 
 
 @test()
