@@ -43979,8 +43979,9 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
     heard, told = len(a.sounds), len(a.entity_log)
     shots = lambda: [snd[0] for snd in a.sounds[heard:]].count(mc.SOUND["kEntitySkeletonShoot"])
-    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were.)
-    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id]
+    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were; and what it
+    # begins to draw is shown by itself, each time: LivingEntity.startUsingItem.)
+    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id and HEAD in what]
     # The first arrow with its twenty-first tick, another every sixty: three at the least, and on to the first after the sun
     # wore the helmet - what a wear does to the drawing, the next arrow tells. The sun asks one tick in twenty-five
     # (30 * nextFloat() under twice what the light, one, has over 0.4) and wears it one time in two: not once in the 681
