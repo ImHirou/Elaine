@@ -56,6 +56,8 @@
 #define PROTO_GEN_STATS_HPP "proto/gen/v777/stats.hpp"  // the statistics there are (through server/records/stats.hpp)
 #define PROTO_GEN_TRIGGERS_HPP \
     "proto/gen/v777/triggers.hpp"  // the triggers of advancements (through server/records/advancements.hpp)
+#define PROTO_GEN_CRITERIA_HPP \
+    "proto/gen/v777/criteria.hpp"  // what each criterion of an advancement asks (through server/records/conditions.hpp)
 #define PROTO_GEN_RIDING_HPP \
     "proto/gen/v777/riding.hpp"  // who can sit on whom, and where (through entity/riding.hpp, phys/riding.hpp)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/items/loot.cpp only)

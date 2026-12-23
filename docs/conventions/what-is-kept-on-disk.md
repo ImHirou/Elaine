@@ -23,7 +23,8 @@ boxes of the chunk's structures), for such a chunk was made before anything did.
 to know after it was first saved** is a flag and a part behind the last (`Chunk::structure_boxes`, flag 16; `Chunk::inhabited`, flag 32: `spawning.md` - of a chunk that was imported before it was read, the number is
 in `Chunk::keep`, and it begins at nought), not a version: bytes
 without the flag are a chunk of which it is not known, and whoever made the chunk is asked once, as it is read
-(`ChunkGenerator::find_structure_boxes`). What a player keeps is `server/save/player_data.*`'s, under the
+(`ChunkGenerator::find_structure_boxes`). A part that comes to hold more than it did has a flag for that (64: the boxes are those of the structures
+an advancement asks for as well): without it the same question is asked, what the chunk has stays, and what it lacked is added. What a player keeps is `server/save/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
 

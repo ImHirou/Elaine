@@ -134,6 +134,93 @@ INSTANTIATE_TEST_SUITE_P(
                     Kind{"swamp_hut", settings::preset::kOverworld}, Kind{"trial_chambers", settings::preset::kOverworld}),
     [](const auto& kind) { return std::string(kind.param.name); });
 
+// Whoever asks whether a player is in one of those that an advancement is for finding (LocationPredicate.structures:
+// StructureManager.getStructureWithPieceAt) asks the same boxes: a block is in a piece's where it is in a piece of the start's,
+// and not where it is in the box around them all and in none of them.
+class PieceBoxes : public testing::TestWithParam<Kind> {};
+TEST_P(PieceBoxes, AChunkKnowsWhoIsInAPiece) {
+    const u32 structure = find_structure(GetParam().name);
+    ASSERT_LT(structure, sp::kStructures);
+    ASSERT_TRUE(keeps_spawn_boxes(structure));
+    NoiseGenerator gen(20261123, u64{1} << structure, GetParam().preset);
+    const Search::Claim at = nearest(gen, GetParam().name);
+    const Squares squares(gen, at.cx - 1, at.cz - 1);
+    References references;
+    std::vector<world::StructureBox> boxes, again;
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 24;
+    u32 in = 0, out = 0;
+    for (i32 cx = at.cx - 1; cx <= at.cx + 2; ++cx)
+        for (i32 cz = at.cz - 1; cz <= at.cz + 2; ++cz) {
+            references.collect(squares.around, cx, cz);
+            spawn_boxes(references, {}, cx, cz, boxes);
+            chunk->x = cx, chunk->z = cz;
+            ASSERT_TRUE(gen.find_structure_boxes(*chunk, again));
+            EXPECT_EQ(again, boxes) << cx << ", " << cz;
+            const auto in_a_piece = [&](i32 x, i32 y, i32 z) {
+                return std::any_of(references.list.begin(), references.list.end(), [&](const References::Of& of) {
+                    const Piece* const pieces = pieces_of(*of.start, of.base);
+                    return std::any_of(pieces, pieces + of.start->pieces,
+                                       [&](const Piece& p) { return p.box.contains(x, y, z); });
+                });
+            };
+            for (const References::Of& of : references.list)
+                for (u32 i = 0; i < of.start->pieces; ++i) {
+                    const Box& box = pieces_of(*of.start, of.base)[i].box;
+                    for (const i32 x : {box.x0 - 1, box.x0, box.x1, box.x1 + 1})
+                        for (const i32 z : {box.z0 - 1, box.z0, box.z1, box.z1 + 1}) {
+                            if (x >> 4 != cx || z >> 4 != cz) continue;
+                            for (const i32 y : {box.y0 - 1, box.y0, box.y1, box.y1 + 1}) {
+                                const bool want = in_a_piece(x, y, z);
+                                ASSERT_EQ(std::any_of(boxes.begin(), boxes.end(),
+                                                      [&](const world::StructureBox& b) {
+                                                          return b.whole == 0 && b.structure == structure &&
+                                                                 b.contains(static_cast<u32>(x) & 15, y,
+                                                                            static_cast<u32>(z) & 15);
+                                                      }),
+                                          want)
+                                    << x << ", " << y << ", " << z;
+                                want ? ++in : ++out;
+                            }
+                        }
+                }
+        }
+    EXPECT_GT(in, 0u);
+    EXPECT_GT(out, 0u);
+}
+INSTANTIATE_TEST_SUITE_P(OfEveryStructureAnAdvancementIsFor, PieceBoxes,
+                         testing::Values(Kind{"bastion_remnant", settings::preset::kNether},
+                                         Kind{"end_city", settings::preset::kEnd}, Kind{"fortress", settings::preset::kNether},
+                                         Kind{"stronghold", settings::preset::kOverworld},
+                                         Kind{"trial_chambers", settings::preset::kOverworld}),
+                         [](const auto& kind) { return std::string(kind.param.name); });
+
+// A chunk of a file from before those were kept knows the boxes of whoever says what spawns in it: these stay as they are - an
+// import's structures stand where its own files had them -, and the pieces it could not know of are added to them.
+TEST(SpawnBoxesOf, WhatAChunkKnowsStays) {
+    const u32 hut = find_structure("swamp_hut"), hold = find_structure("stronghold");
+    NoiseGenerator gen(20261123, u64{1} << hut | u64{1} << hold);
+    const Search::Claim at = nearest(gen, "stronghold");
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 24;
+    chunk->x = at.cx, chunk->z = at.cz;
+    std::vector<world::StructureBox> all, more;
+    ASSERT_TRUE(gen.find_structure_boxes(*chunk, all));
+    ASSERT_FALSE(all.empty());
+    EXPECT_TRUE(std::all_of(all.begin(), all.end(), [&](const auto& b) { return b.structure == hold; }));
+    world::StructureBox known[] = {{static_cast<u8>(hut), 0, 1 | 7 << 4, 2 | 10 << 4, 64, 70}};
+    chunk->structure_boxes = {sizeof known, reinterpret_cast<u8*>(known)};
+    chunk->boxes_known = true;
+    ASSERT_TRUE(gen.find_structure_boxes(*chunk, more));
+    all.push_back(known[0]);  // (a hut's place among the structures is behind a stronghold's)
+    EXPECT_EQ(more, all);
+    // Where a world makes no structures what is known is all there is.
+    NoiseGenerator bare(20261123, 0);
+    ASSERT_TRUE(bare.find_structure_boxes(*chunk, more));
+    EXPECT_EQ(more, std::vector<world::StructureBox>{known[0]});
+    chunk->structure_boxes = {};
+}
+
 // A thread keeps the squares of starts that it worked out for one chunk for the next (worldgen/generator.cpp: BoxedSquares) - by
 // the world they are of: whoever reads the chunks of several in turn, of another seed, another dimension, with other structures,
 // is told of each what is there. And what it keeps no more it works out again, the same.

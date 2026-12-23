@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/generator.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <limits>
 #include <memory>
@@ -522,8 +523,11 @@ const world::GenStarts* boxed_starts(BoxedSquares& squares, const NoiseWorld& wo
 
 }  // namespace
 
+// What a chunk knows already stays: it is of a file from before the pieces of more structures were kept (world/chunk_io.hpp: the
+// flag `pieces`), and may be an import's, whose structures stand where its own files had them. The others are added to that.
 bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<world::StructureBox>& out) {
-    out.clear();
+    const std::span<const world::StructureBox> known = world::boxes_of(c);
+    out.assign(known.begin(), known.end());
     if (!placements_.any()) return true;
     thread_local BoxedSquares squares;
     ++squares.asked;
@@ -537,12 +541,17 @@ bool NoiseGenerator::find_structure_boxes(const world::Chunk& c, std::vector<wor
     references.collect(around, c.x, c.z);
     std::vector<world::GenNote> notes;
     for (const References::Of& of : references.list) {
-        if (of.start->structure != st::id::kSwampHut) continue;
+        if (of.start->structure != st::id::kSwampHut || c.boxes_known) continue;
         world::GenNote note = note_key(*of.start, 0);  // (it is of one piece)
         note.words[0] = hut_height(c, world_.level_min_y(), pieces_of(*of.start, of.base)->box);
         if (note.words[0] != kNoFloor) notes.push_back(note);
     }
     spawn_boxes(references, notes, c.x, c.z, out);
+    if (c.boxes_known) {
+        std::erase_if(out, [](const world::StructureBox& b) { return says_what_spawns(b.structure); });
+        out.insert(out.end(), known.begin(), known.end());
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.structure < b.structure; });
+    }
     return true;
 }
 

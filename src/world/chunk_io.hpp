@@ -11,6 +11,8 @@
 //                 8 spawn: the herds it is generated with are still to be made (Chunk::spawn_pending)
 //                 16 boxes: which structures' boxes it has is known (Chunk::boxes_known), and that part follows
 //                 32 inhabited: players have been near it, and for how long follows behind all the parts (Chunk::inhabited)
+//                 64 pieces: the boxes are those of the structures an advancement asks for as well. With 16 and without this:
+//                   of the structures that say what spawns in them alone, for no others were kept then
 //   i32 x, z
 //   u8  sections, light sections
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
@@ -30,8 +32,9 @@
 //   u32 n + bytes     the entities generation put there that are still to be made (Chunk::made_entities):
 //                     u32 length + one nameless NBT compound each. The chunk's too. A chunk of a version
 //                     without this part had them among what an import kept: load_chunk parts them
-//   u32 n + bytes     where the flag says so: its structures' boxes (StructureBox, 8 bytes each). Of a chunk without the
-//                     flag the generator that made it is asked (ChunkGenerator::find_structure_boxes)
+//   u32 n + bytes     where the flag says so: its structures' boxes (StructureBox, 8 bytes each). Of a chunk without that
+//                     flag, or without the one that says they are all there, the generator that made it is asked
+//                     (ChunkGenerator::find_structure_boxes)
 //   i64               where the flag says so: Chunk::inhabited
 // Little-endian. State and biome ids are this version's: a world names the data version it was
 // saved by, and another version has to convert it.

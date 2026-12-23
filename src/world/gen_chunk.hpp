@@ -92,7 +92,7 @@ struct GenChunk {
     // chunk as tags (Chunk::made_entities), and the game makes them when it first ticks.
     std::vector<u8> entities;
     u32 entity_count = 0;
-    // The boxes in the chunk of the structures that say themselves what spawns in them (Chunk::structure_boxes): known once
+    // The boxes in the chunk of the structures that are asked about later (Chunk::structure_boxes): known once
     // the chunk is decorated.
     std::vector<StructureBox> structure_boxes;
 };

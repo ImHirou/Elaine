@@ -56,8 +56,9 @@ class ChunkGenerator {
     virtual void finalize_entities(const Chunk& /*c*/, std::span<const u8> records, base::ByteBuf& out) {
         out.append(records.data(), records.size());
     }
-    // The boxes a chunk keeps of the structures that say themselves what spawns in them (Chunk::structure_boxes), of a chunk
-    // this generator made before chunks kept them, which is read. False: it does not know.
+    // The boxes a chunk keeps of the structures that somebody asks about later (Chunk::structure_boxes), of a chunk this
+    // generator made before chunks kept them, or as many, which is read. (Those it has are in it - Chunk::boxes_known -, and
+    // are of what is answered.) False: it does not know.
     virtual bool find_structure_boxes(const Chunk& /*c*/, std::vector<StructureBox>& /*out*/) { return false; }
     // Where a world of this generator begins: the block its players are to appear around, if the
     // generator has a say in that (a world of terrain: where the climate is right). False: it has none.

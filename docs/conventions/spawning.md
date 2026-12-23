@@ -63,10 +63,12 @@ block's light over eight).
 A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
 structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates
 a chunk leaves them there (`worldgen/spawn_boxes.cpp`: rule 12, a function of the seed and the place - a hut's with the height
-its piece found), they are in its file, and most chunks have none: that is one test an attempt. A chunk of a file that was written before
-they were kept is told them as it is read, on the worker (`ChunkGenerator::find_structure_boxes`: its generator makes the starts about it
-again, of these six alone, and looks for a hut's floor), and has them in its file from then on; one that came from a vanilla world
-has what that world says of its structures (`server/save/import_structures.cpp`). The herds of a new chunk ask the biome
+its piece found), they are in its file, and most chunks have none: that is one test an attempt. Beside the six stand the pieces of
+three more, which say nothing of what spawns: a bastion's, an end city's, a stronghold's - an advancement asks whether a player is in one (`records.md`, "Triggers";
+which boxes of which structure are kept, and for whom: `kSpawnBoxes`, gen_structures.py). A chunk of a file that was written before
+they were kept, or before there were as many, is told what it lacks as it is read, on the worker (`ChunkGenerator::find_structure_boxes`: its generator makes the starts about it
+again, of these alone, and looks for a hut's floor), and has them in its file from then on; one that came from a vanilla world
+has what that world says of its structures (`server/save/import_structures.cpp`), and keeps it. The herds of a new chunk ask the biome
 alone, as vanilla's do (`spawnMobsForChunkGeneration`).
 
 ## A tick (`tick_spawning`, before the chunks' own ticks)
