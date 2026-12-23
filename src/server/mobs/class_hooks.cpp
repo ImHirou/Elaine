@@ -43,6 +43,28 @@ TypeHooks::TypeHooks() {
 const TypeHooks kTypeHooks;
 
 bool Game::sized_by_class(u32 type) { return hooks_of(type).size != nullptr; }
+float Game::scale_by_class(u32 row) const {
+    const auto fn = hooks_of(ents_.type[row]).scale;
+    return UNLIKELY(fn != nullptr) ? fn(*this, row) : 1.0f;
+}
+
+// ServerEntity.addPairing, removePairing: "entity.startSeenByPlayer(player)", "entity.stopSeenByPlayer(player)", of the types
+// whose class has a word of its own on it - which the tracker keeps a list of (entity::Tracker::sightings).
+void Game::ask_who_sees() {
+    for (u32 type = 0; type < proto::gen::entity_type::kCount; ++type)
+        if (hooks_of(type).seen) tracker_.tell_seen_of(type);
+}
+
+void Game::tell_seen() {
+    auto& seen = tracker_.sightings();
+    for (usize i = 0; i < seen.size(); ++i) {
+        const entity::Tracker::Sighting s = seen[i];
+        const u32 pi = ents_.by_slot(s.viewer), row = ents_.by_slot(s.slot);
+        if (pi >= players_.size() || row == kNone) continue;
+        if (const auto fn = hooks_of(ents_.type[row]).seen) fn(*this, row, pi, s.sees);
+    }
+    seen.clear();
+}
 
 std::span<const unsigned short> Game::touching_types() {
     static const std::vector<unsigned short> made = [] {

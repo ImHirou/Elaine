@@ -77,7 +77,7 @@ entity::Vitals& Game::vitals_of(u32 row) {
     return movers_[slot].vitals;
 }
 
-// What lives and nothing here ticks (a bat, a fish) has a Mover all the same, for what a hit
+// What lives and nothing here ticks (a mannequin) has a Mover all the same, for what a hit
 // leaves behind. Not grown where it is asked for: a hit comes while others' Movers are held.
 void Game::keep_untickable(u32 slot) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
@@ -867,6 +867,8 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
+    create_wither_rose(row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
 }
@@ -928,6 +930,11 @@ bool Game::tick_vitals(u32 row) {
     if (UNLIKELY(now.arrows > 0)) {
         if (now.arrow_time <= 0) now.arrow_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.arrows)));
         if (--now.arrow_time <= 0) ents_.set_arrow_count(row, --now.arrows);
+    }
+    // ...and the stings of bees, by the same rule (removeStingerTime).
+    if (UNLIKELY(now.stingers > 0)) {
+        if (now.stinger_time <= 0) now.stinger_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.stingers)));
+        if (--now.stinger_time <= 0) ents_.set_stinger_count(row, --now.stingers);
     }
     return true;
 }
@@ -1049,6 +1056,13 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
     }
 }
 
+// LivingEntity.canBreatheUnderwater: "is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)" - and of a happy ghast "if (isBaby()) return
+// true" before it.
+bool Game::breathes_water(u32 row) const {
+    const dmg::Entity& says = dmg::kEntity[ents_.type[row]];
+    return (says.flags & dmg::kBreathesWater) != 0 || (UNLIKELY(says.young_breathe) && age_of(row) < 0);
+}
+
 // LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
 // there) what cannot breathe it loses a point of air a tick - by its oxygen_bonus, not every
 // tick - and twenty ticks after the last is gone it is hurt, and has none again; out of it, and
@@ -1068,7 +1082,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     const u64 effects = ents_.effects.mask(slot);
     const bool breath = (effects >> fx::kBreathOfTheNautilus) & 1;
     const bool gills = ((effects >> fx::kWaterBreathing) | (effects >> fx::kConduitPower)) & 1;
-    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
+    if (!eyes_in_water || breathes_water(row) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
         if (UNLIKELY(eyes_in_water && breath && !gills)) return;
         // increaseAirSupply - a dolphin's: "return getMaxAirSupply()".
@@ -1446,8 +1460,10 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
+    create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
+    p.since_rest = 0;  // resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST))
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
     // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
     phys::Body& body = movers_[ents_.slot[pi]].body;
@@ -1517,6 +1533,9 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.taking_damage) && p.ticks % 20 == 0) recheck_combat(pi);  // LivingEntity.tick: "if (tickCount % 20 == 0)"
     if (UNLIKELY(!p.cooldowns.empty())) tick_cooldowns(pi);
     tick_food(pi);
+    // doTick, right behind it: "if (!isSleeping()) awardStat(Stats.TIME_SINCE_REST)" (StatsCounter.increment: to the most an int
+    // is).
+    if (LIKELY(!sleeping(pi)) && LIKELY(p.since_rest != std::numeric_limits<i32>::max())) ++p.since_rest;
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
     const bool empty = p.food.saturation == 0.0f;

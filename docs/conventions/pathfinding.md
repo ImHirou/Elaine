@@ -143,6 +143,8 @@ a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `
   for scaffolding.
 - **`ai::nav_on_ground(nav)`** is `canNavigateGround()`, and `GoalUtils.hasGroundPathNavigation`: a goal that opens doors asks it. A
   goal that asks `instanceof FlyingPathNavigation` (`FollowMobGoal`, `FollowOwnerGoal`) asks `ai::flying`.
+- **`Nav::held`**: it does not tick at all - a bee's, for as long as it pollinates (`Bee$1.tick`); its path is kept, and it goes where
+  its goal tells its move control.
 - **`FlyingMoveControl`** (`ai::fly_control`, by `Game::fly`) steers up and down (`Steer::yya`) at the speed it goes ahead with, by
   `FLYING_SPEED` off the ground, and **takes the mob's gravity off it**: `NoGravity` is on from its first tick on the way, everybody is
   shown it, and it is saved. One that does not hover has it back where it wants nothing. `Game::set_no_gravity(row, on)` is the

@@ -416,7 +416,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
                     ++spawn_local_[spawn_near_[cell->near_first + k] * sp::kCategories + t.category];
             }
             if (cluster >= t.cluster) return;  // getMaxSpawnClusterSize
-            // (isMaxGroupSizeReached: of what is entered, nobody's.)
+            if (data.full) break;              // isMaxGroupSizeReached: the next group, elsewhere
         }
     }
 }

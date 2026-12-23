@@ -600,7 +600,7 @@ bool Game::think_at_rest(u32 slot) {
     }
     // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
     if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
-        if (const bool swims = wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
+        if (const bool swims = !no_ai(at) && wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
             movers_[slot].body.wants_to_swim = swims, wake(slot);
     ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
@@ -821,17 +821,21 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
 }
 
+// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's: "!isInvisible() && !isMarker()".
+bool Game::can_be_seen(u32 row) const {
+    if (row < players_.size() && (players_[row].spectator() || (ents_.flags[row] & entity::flag::kGone))) return false;
+    if (!alive(row)) return false;
+    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return true;
+    const entity::Cold* c = ents_.cold(row);
+    return !(c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker)));
+}
+
 // TargetingConditions.test(level, targeter, target), behind its selector: not itself, somebody that can be
 // seen at all (no spectator, alive), within the range times how visible it is - never under two blocks - and
 // in sight. (Of what is no fight: forNonCombat - the goals that fight come with their mobs.)
 bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
-    if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
-    if (!alive(target)) return false;                                // canBeSeenByAnyone
-    if (UNLIKELY(ents_.type[target] == entity_type::kArmorStand)) {  // ...and ArmorStand's: "!isInvisible() && !isMarker()"
-        const entity::Cold* c = ents_.cold(target);
-        if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
-    }
+    if (!can_be_seen(target)) return false;
     // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)".
     if (how.combat && (!can_attack(t.row, target) || UNLIKELY(allied(t.row, target)))) return false;
     if (how.range > 0.0) {

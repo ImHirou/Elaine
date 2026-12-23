@@ -4,18 +4,19 @@
 //   onProjectileHit, setTiltAndScheduleTick, resetTilt, setTilt, canEntityTilt, placeWithRandomHeight,
 //   isValidBonemealTarget, performBonemeal), BigDripleafStemBlock (canSurvive, updateShape, tick,
 //   isValidBonemealTarget, performBonemeal), SmallDripleafBlock.performBonemeal
-//   EyeblossomBlock (randomTick, tick, tryChangingState)
+//   EyeblossomBlock (randomTick, tick, tryChangingState, entityInside)
 //
 // A leaf is its tilt: what stands on it makes it unstable, ten ticks on it leans, ten more and it holds nothing
 // (its collision shape, by its tilt: gen_physics), a hundred more and it is up again. Who stands on it is heard
 // from physics (Body::told -> Game::entity_inside), a player as anything else.
 //
-// What is NOT here: a bee poisoned by an eyeblossom (no bee flies here), the trail of sparks an eyeblossom sends
-// up as it turns (a particle with options, which no packet of ours writes yet).
+// What is NOT here: the trail of sparks an eyeblossom sends up as it turns (a particle with options, which no packet of
+// ours writes yet).
 #include <cmath>
 
 #include "server/game.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -200,6 +201,15 @@ bool Game::eyeblossom_opens(bool open) const {
     if (!type_of(kDimensions[dimension_]).has_day) return open;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= 12600 && day < 23401;
+}
+
+// EyeblossomBlock.entityInside: "if (level.getDifficulty() != PEACEFUL && entity instanceof Bee bee && Bee.attractsBees(state) &&
+// !bee.hasEffect(MobEffects.POISON)) bee.addEffect(getBeeInteractionEffect())" - an open one draws bees and poisons them (of the
+// two only that is #bee_attractive), for twenty-five ticks.
+void Game::eyeblossom_entity_inside(u32 row, const BlockInfo& info) {
+    if (ents_.type[row] != entity_type::kBee || info.alt[2] == 0 || difficulty_ == Difficulty::kPeaceful) return;
+    if (ents_.effects.has(ents_.slot[row], gen::effect::kPoison)) return;
+    add_effect(row, entity::Effect{25, static_cast<u8>(gen::effect::kPoison), 0});
 }
 
 // EyeblossomBlock.randomTick / tick -> tryChangingState: one that is not what the hour says turns - heard at

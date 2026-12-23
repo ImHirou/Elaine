@@ -26,7 +26,9 @@ setChanged), and read into its entry where it came from outside (`Vault::parsed`
 (`show_beacon`, `show_vault`: shown gadgets). One whose state changes with every tick it ticks - a hive's bees count the
 ticks they have been in - keeps that state in its entry alone (`Hive`, whose entry is its Gadget's value) and is written
 as it is when its chunk is (`hive_record`, the kGadget record's tag; `write_hive` for `/data`), its kept tag holding its
-components only - a spawner, a gateway and a creaking heart (`CreakingHeart`, `heart_record`) likewise; a bee leaves its hive on its own only once its type has a mind (server/blocks/hives.cpp).
+components only - a spawner, a gateway and a creaking heart (`CreakingHeart`, `heart_record`) likewise. Who goes into a hive goes by
+`Game::enter_hive` and comes out by `release_bee` / `release_bees`, which take who let them out; what angers those about one is
+`anger_bees_near` (server/blocks/hives.cpp; a tick asks `bees_stay_in` and what is before the hive before it reads anybody's tag).
 What a stack has besides (a name) is kept by the block that is placed from it: of a class with no `applyImplicitComponents` by
 the end of `Game::apply_item_to_block`, for every gadget there is; one that has it takes its own first (`beacon_from_stack`). A potent sulfur's countdown is its Gadget's value, its ticks are
 `Game::tick_geysers`'s by its state, as `getTicker` hands vanilla's out. The blocks of a game master

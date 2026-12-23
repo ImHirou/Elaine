@@ -8130,24 +8130,24 @@ def effects_are_given_and_taken(srv: Server):
 
 @test()
 def what_nothing_moves_has_its_effects_a_tick_at_a_time(srv: Server):
-    """LivingEntity.tickEffects, of a bat, which nothing here moves: of three effects - one of its tag's, two of a command's -
+    """LivingEntity.tickEffects, of a mannequin, which nothing here moves: of three effects - one of its tag's, two of a command's -
     each has lost ten ticks when ten have gone by, and so has one that is given it when it has none any more."""
     a = wet_start(srv)
     x, y, z = SPAWN
     THREE = ("speed", "jump_boost", "slow_falling")
-    run_command(a, f'summon bat {x + 3} {y} {z} {{Tags:["bat"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
+    run_command(a, f'summon mannequin {x + 3} {y} {z} {{Tags:["still"],active_effects:[{{id:"minecraft:{THREE[0]}",duration:400}}]}}')
     for effect in THREE[1:]:
-        assert said_one(a, f"effect give @e[tag=bat] {effect} 20")["translate"] == "commands.effect.give.success.single"
+        assert said_one(a, f"effect give @e[tag=still] {effect} 20")["translate"] == "commands.effect.give.success.single"
 
     def left(*effects: str) -> list:
-        return [_entity_tag(a, "@e[tag=bat,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
+        return [_entity_tag(a, "@e[tag=still,limit=1]", f'active_effects[{{id:"minecraft:{effect}"}}].duration') for effect in effects]
 
     assert left(*THREE) == ["400"] * 3, left(*THREE)
     step_game(a, 10)
     assert left(*THREE) == ["390"] * 3, left(*THREE)
     # (Taken off and given another before the next tick: it is waited for already.)
-    run_command(a, "effect clear @e[tag=bat]")
-    run_command(a, "effect give @e[tag=bat] speed 20")
+    run_command(a, "effect clear @e[tag=still]")
+    run_command(a, "effect give @e[tag=still] speed 20")
     step_game(a, 10)
     assert left("speed") == ["390"], left("speed")
 
@@ -9592,14 +9592,13 @@ def a_spawner_spawns(srv: Server):
 def a_hive_gives_honey(srv: Server):
     """A beehive full of honey: a comparator reads five; shears take three combs, a glass bottle a bottle of honey,
     and either empties it - and lets its bees out, unless a lit campfire smokes under it. A bee comes out before its
-    front, hovering (it has no mind yet, and leaves on its own time only once it has one: it stays in, counting its
-    ticks). Broken by a survivor its bees come out; broken by a creative player it is left as an item that holds
-    them and its honey (BeehiveBlock, BeehiveBlockEntity)."""
+    front, hovering. Broken by a survivor its bees come out; broken by a creative player it is left as an item that holds
+    them and its honey (BeehiveBlock, BeehiveBlockEntity). (When they come out by themselves, whom they are after then, how
+    one goes in: scenarios/bee.py. These do not think - NoAI -, and stay where they came out.)"""
     a, put, hit, hold = block_start(srv)
-    bee = '{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:5}'
+    bee = '{entity_data:{id:"minecraft:bee",NoAI:1b},ticks_in_hive:0,min_ticks_in_hive:100000}'
     hive = (8, -60, 12)
-    # A bee whose time is up (five ticks) stays in: it has no mind to come back with. A comparator behind the hive
-    # reads its honey.
+    # A comparator behind the hive reads its honey; its bee counts its ticks.
     put((8, -60, 13), "comparator[facing=north]")
     put(hive, f"beehive[facing=north,honey_level=5]{{bees:[{bee}]}}")
     collect(a, ticks=12)
@@ -21009,6 +21008,8 @@ def an_entitys_counters_are_any_int(srv: Server):
         ("hen", f"chicken {x - 9} {y} {z - 3} {{NoAI:1b,Tags:[hen],EggLayTime:-2147483648}}", {"EggLayTime": "2147483647"}),
         # Armadillo.customServerAiStep: "--scuteTime <= 0";
         ("scutes", f"armadillo {x - 6} {y} {z + 6} {{{NO_SPEED},Tags:[scutes],scute_time:-2147483648}}", {"scute_time": "2147483647"}),
+        # WitherBoss.customServerAiStep: "getInvulnerableTicks() - 1", for as long as it is above nought;
+        ("gathers", f"wither {x - 12} {y} {z + 6} {{{NO_SPEED},Tags:[gathers],Invul:2147483647}}", {"Invul": "2147483646"}),
         # FallingBlockEntity.tick: "++time", and it is gone past six hundred. Where its `BlockState` is none - StateHolder.codec asks for
         # a block's `id`, not its `Name` - it is sand, and all else it says is read just the same;
         ("sand", f'falling_block {x} {y + 30} {z} {{BlockState:{{Name:"minecraft:sand"}},NoGravity:1b,Tags:[sand],Time:2147483647,'
@@ -22144,7 +22145,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([16, 1]), kept[:2]
+        assert kept[:2] == bytes([17, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -25283,14 +25284,15 @@ def a_mob_gets_on_a_mob(srv: Server):
 def who_sits_on_what_changes_its_size_sits_as_high_as_that_is(srv: Server):
     """An entity's points go with its size (EntityDimensions.scale: "attachments.scale(...)"): who sits on a salmon or on a pufferfish sits as high
     as that one is - on a new one half as high as its type (Pufferfish.getScale: 0.5, 0.7, 1) -, and a shulker's lid lifts who sits on it
-    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)")."""
+    (Shulker.getDefaultDimensions: "scale(1.0f, 1.0f + currentPeekAmount)"). (A pufferfish that is blown up stings who sits on it, too: these
+    hens are not hurt.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     wants = {"pufferfish": 0.35, "pufferfish,PuffState:0": 0.35, "pufferfish,PuffState:1": 0.49, "pufferfish,PuffState:2": 0.7,
              "salmon": 0.4, 'salmon,type:"small"': 0.2, 'salmon,type:"large"': 0.6, "shulker": 1.0, "shulker,Peek:100b": 2.0}
     for n, what in enumerate(wants):
         kind, _, tag = what.partition(",")
-        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Tags:[on{n}]')}]"
+        more = f"Invulnerable:1b,{tag}{',' if tag else ''}Passengers:[{_one('chicken', f'Invulnerable:1b,Tags:[on{n}]')}]"
         run_command(a, f"summon {kind} {x + 2 * n - 8} {y} {z + 4} {{{STILL},{more}}}")
     step_game(a, 24)
     sits = {what: round(_lies(a, f"@e[tag=on{n},limit=1]")[1] - y, 5) for n, what in enumerate(wants)}
@@ -29155,7 +29157,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 16 and kept[1] == 0, kept[:2]
+        assert kept[0] == 17 and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -29292,7 +29294,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([16, 1])
+            assert f.read(2) == bytes([17, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
@@ -31930,7 +31932,7 @@ def heads_and_banners(srv: Server):
     assert all(changes.get(p) == AIR for p in ((4, -60, 4), (3, -59, 4), (4, -59, 4), (5, -59, 4), (3, -58, 4), (4, -58, 4),
                                                (5, -58, 4))), changes
     (wither,) = of_type(a, "kWither").values()
-    assert wither.pos == (4.5, -59.45, 4.5), wither.pos
+    assert wither.spawned[0] == (4.5, -59.45, 4.5), wither.spawned        # (it sinks to the ground from there)
 
 
 @test()
@@ -35169,7 +35171,7 @@ def lightning_strikes_each_in_its_own_way(srv: Server):
     step_game(a, 1)
     assert not of_type(a, "kItem"), of_type(a, "kItem")
 
-    # ...and so is what a cod leaves, though nothing here ticks a cod: it is alight while the bolt has it.
+    # ...and so is what a cod leaves.
     cod, _, hurt = struck("kCod", -20, 0, ticks=1)
     assert hurt == [cod.id] and cod.data[D_HEALTH][1] == 0.0, (hurt, cod.data)
     assert items_of(a, "kCookedCod") and not items_of(a, "kCod"), of_type(a, "kItem")
@@ -36820,6 +36822,51 @@ def a_mob_is_heard_to_swim(srv: Server):
             assert all(s[3:] == (f32(0.15), 1.0) for s in heard), heard
         run_command(a, "kill @e[type=!player]")
         step_game(a, 24)
+
+
+@test()
+def who_breathes_water_gasps_out_of_it(srv: Server):
+    """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
+    gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
+    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    axolotl's (isInWaterOrRain), nobody else's."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    who = {}
+    for i, (kind, ai) in enumerate((("nautilus", ""), ("nautilus", "NoAI:1b,"), ("axolotl", ""), ("axolotl", "NoAI:1b,"), ("cod", ""), ("cod", "NoAI:1b,"))):
+        tag = f"{kind}{'_still' if ai else ''}"
+        who[tag] = _mob(a, "k" + kind.capitalize(), f'summon {kind} {x + 4 + 4 * (i // 2)} {y} {z + 4 * (i % 2)} '
+                        f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
+    air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
+    health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
+    still = {"nautilus_still": -18, "axolotl_still": -18}
+    had, hits = health(), len(a.damage_events)
+    step_game(a, 1)
+    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    step_game(a, 1)
+    assert air() == {tag: 0 for tag in who} | still, air()
+    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
+    assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
+        (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
+    step_game(a, 1)
+    assert air() == {tag: -1 for tag in who} | still, air()
+    # ---- into the water: about each of the two that dry out
+    for tag in ("nautilus", "axolotl"):
+        px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
+        run_command(a, f"fill {px - 1} -60 {pz - 1} {px + 1} -60 {pz + 1} water")
+    step_game(a, 1)
+    got = air()
+    assert (got["nautilus"], got["axolotl"]) == (300, 6000), got
+    # ---- the rain, once it has come (Level.isRaining: more than a fifth of it, at a hundredth a tick)
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "weather rain 1d")
+    step_game(a, 40)
+    for i, kind in enumerate(("nautilus", "axolotl")):
+        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+    step_game(a, 3)
+    got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
+    assert got == ["97s", "6000s"], got
 
 
 @test()
@@ -40467,7 +40514,10 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
-         "turtle": {"home_pos"}}      # (where each was made: Turtle.finalizeSpawn)
+         "turtle": {"home_pos"}, "phantom": {"anchor_pos"}}      # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+# Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
+# others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
+NO_ANGER_AS_MADE = {"bee"}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
@@ -40500,9 +40550,9 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     """Each spawn egg there is, used on the grass, makes one mob of its type - one that does not think, too -, and it is what
     /summon makes of that type without a tag: every entry that `/data get` shows of the one it shows of the other, with the same
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
-    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Two values are others, as in
+    loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian), and whether a dolphin, which is made to, picks things up."""
+    constructor has stay does (an elder guardian), whether a dolphin, which is made to, picks things up, and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40530,11 +40580,14 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     for kind, egg, command in zip(kinds, told[::2], told[1::2]):
         one, other = _as_made(kind, egg), _as_made(kind, command)
         if "anger_end_time" in one:
-            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == ("0L", "-1L"), (kind, egg, command)
+            fresh = "-1L" if kind in NO_ANGER_AS_MADE else "0L"
+            assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         if kind == "elder_guardian":
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
         if kind == "dolphin":
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
+        if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
+            assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
         differs = {key: (one.get(key), other.get(key)) for key in one.keys() | other.keys() if one.get(key) != other.get(key)}
         if differs:
             lost[kind] = differs
@@ -46854,7 +46907,7 @@ def what_a_dispenser_uses_is_heard_of(srv: Server):
 @test()
 def who_is_dead_in_a_bucket_does_not_stay(srv: Server):
     """Bucketable.loadDefaultDataFromBucketTag, "Health": a bucket may hold a fish that has none, as /summon may make one - it dies like
-    any other, twenty ticks long, though nothing here moves it. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
+    any other, twenty ticks long. And ENTITY_DATA of a bucket: kept of the fish that is in it, nothing
     of any other's."""
     a = wet_start(srv)
     hold(a, 0)
@@ -47110,7 +47163,8 @@ def monsters_are_kept():
     bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar bear - is angry at and
     until when - and a snow golem without its pumpkin, an iron golem a player built and whom it is angry at, what a
     parched picked up; of a vindicator that it is Johnny, that it leads, patrols and where to, its raid's wave and that it
-    may join one - and that one is Johnny, or leads, of which a tag said nothing else."""
+    may join one - and that one is Johnny, or leads, of which a tag said nothing else -; of a wither how long it still gathers its
+    strength, and its name on its bar."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -47154,6 +47208,8 @@ def monsters_are_kept():
         # ...and a vindicator, which does not think either: it would be after the golem.
         run_command(a, f'summon vindicator {x} {y} {z + 6} {{NoAI:1b,PersistenceRequired:1b,Johnny:1b,PatrolLeader:1b,Patrolling:1b,'
                        'CanJoinRaid:1b,Wave:3,patrol_target:[I;1,-2,3],Tags:["v"]}')
+        # ...a wither that gathers its strength, and has a bar.
+        run_command(a, f'summon wither {x + 6} {y} {z + 9} {{NoAI:1b,Invul:57,CustomName:"Wilma",Tags:["wi"]}}')
         # ...a parched that picks a sword up: it keeps it, leaves it for certain, and is itself kept.
         run_command(a, f'summon parched {x + 6} {y} {z + 3} {{{NO_SPEED},CanPickUpLoot:1b,Tags:["u"]}}')
         run_command(a, f'summon item {x + 7} {y} {z + 3} {{Item:{{id:"minecraft:iron_sword",count:1}},PickupDelay:0s}}')
@@ -47217,6 +47273,7 @@ def monsters_are_kept():
         assert _entity_tag(c, "@e[tag=i,limit=1]", "anger_end_time") == golem_until
         assert [_entity_tag(c, "@e[tag=v,limit=1]", key) for key in (
             "Johnny", "PatrolLeader", "Patrolling", "CanJoinRaid", "Wave", "patrol_target")] == ["1b", "1b", "1b", "1b", "3", "[I; 1, -2, 3]"]
+        assert _entity_tag(c, "@e[tag=wi,limit=1]", "Invul") == "57" and [plain_text(b["name"]) for b in c.bars.values()] == ["Wilma"], c.bars
         assert [_entity_tag(c, "@e[tag=u,limit=1]", key) for key in
                 ("equipment.mainhand.id", "drop_chances.mainhand", "PersistenceRequired", "CanPickUpLoot")] == \
             ['"minecraft:iron_sword"', "2.0f", "1b", "1b"]
@@ -47310,11 +47367,15 @@ OWN_KEYS = {
     "glow_squid": {"DarkTicksRemaining": "77"},
     "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
+    "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
+            "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
+    "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
+    "bat": {"BatFlags": "1b"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
     "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
@@ -47357,6 +47418,7 @@ OWN_KEYS = {
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
     "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
+    "wither": {"Invul": "200"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
 # powder snow, is -1 of one that is not.

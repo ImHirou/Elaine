@@ -18,7 +18,6 @@
 // Game::cause_fall_damage asks.
 //
 // What is NOT here:
-//   * the bees that a burst at their hive angers (BeehiveBlock.onExplosionHit): a bee has no mind yet;
 //   * whom its thrower hit last (onHitEntity: "owner.setLastHurtMob(entity)", which OwnerHurtTargetGoal and a fox ask of an
 //     owner): nothing here keeps it, of any hit;
 //   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the

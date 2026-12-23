@@ -265,6 +265,7 @@ struct GameEvent {
     static constexpr u8 kWinGame = 4;          // param 0: the client shows the credits, and asks to come back behind them
     static constexpr u8 kRainLevelChange = 7;  // param: Level.rainLevel, 0 to 1
     static constexpr u8 kThunderLevelChange = 8;
+    static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -905,6 +906,24 @@ struct DebugPath {
     u8* encode(u8* p) const {
         p = put_be64(put_be32(put_bool(p, reached), static_cast<u32>(next)), pack_block_pos(tx, ty, tz));
         return put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
+    }
+};
+// ...and the value of bees, DebugBeeInfo: its hive and its flower (optional block positions), for how many ticks it has been on
+// its way to either (a VarInt), and the hives it has given up on (a list of block positions).
+struct DebugBee {
+    const BlockPos *hive, *flower;  // null: it has none
+    i32 travel_ticks;
+    std::span<const BlockPos> blacklist;
+    usize bound() const { return 2 * (1 + 8) + 2 * kVarIntMaxBytes + 8 * blacklist.size(); }
+    u8* encode(u8* p) const {
+        for (const BlockPos* at : {hive, flower}) {
+            p = put_bool(p, at != nullptr);
+            if (at) p = put_be64(p, pack_block_pos(at->x, at->y, at->z));
+        }
+        p = put_varint(p, static_cast<u32>(travel_ticks));
+        p = put_varint(p, static_cast<u32>(blacklist.size()));
+        for (const BlockPos at : blacklist) p = put_be64(p, pack_block_pos(at.x, at.y, at.z));
+        return p;
     }
 };
 // ...and the value of brains, DebugBrainDump (STREAM_CODEC): the entity's name to a debug screen; a villager's

@@ -164,9 +164,13 @@ bool Code::float_around_can_use(T& t, const Row&, void*) {
 }
 
 void Code::float_around_start(T& t, const Row& row, void*) {
+    ai::Mind& way = t.way();
+    // (A happy ghast that stays where it is asks for another place in every one of its selector's ticks, and its move control
+    // has it want none in the same one: high in the air that would be six thousand blocks looked at each time, for nothing.)
+    if (UNLIKELY(t.g.ents_.type[t.row] == gen::entity_type::kHappyGhast) && &way == &t.mind && stays_still(t.g, t.row)) return;
     double to[3];
     ghasts::float_target(t.g.world_, t.self, row.n, t.random(), to);
-    ai::set_wanted_position(t.way(), to[0], to[1], to[2], 1.0);
+    ai::set_wanted_position(way, to[0], to[1], to[2], 1.0);
 }
 
 constinit const GoalOps kGoalOpsRandomFloatAround = {

@@ -147,6 +147,9 @@ struct ClassHooks {
     void (*drops)(Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // getBaseExperienceReward: `points` is what the tables say.
     i32 (*experience)(Game& g, u32 row, i32 points) = nullptr;
+    // startSeenByPlayer (`sees`) and stopSeenByPlayer, once that player's client has been told of it. Not of a player that leaves
+    // the server, and not as the mob itself goes: `removed` is asked then.
+    void (*seen)(Game& g, u32 row, u32 pi, bool sees) = nullptr;
     // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
     // unloaded).
     void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;
@@ -188,7 +191,11 @@ struct ClassHooks {
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
+    // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
+    // (EntityDimensions.scale: "attachments.scale(..)").
+    float (*scale)(const Game& g, u32 row) = nullptr;
     // ageBoundaryReached: it is grown now, or young again.
     void (*aged)(Game& g, u32 row, bool was_baby) = nullptr;
     // canFallInLove; canMate(partner), of two of a type that are both in love

@@ -168,8 +168,10 @@ inline constexpr u8 kWaiting = 16;
 inline constexpr u8 kAtAngle = 32;
 // A fishing hook: FishingHook.DATA_BITING.
 inline constexpr u8 kBiting = 64;
-static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting) ==
-              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting);
+// A wither's skull: WitherSkull.DATA_DANGEROUS, a blue one.
+inline constexpr u8 kDangerous = 128;
+static_assert((kCritical | kNoPhysics | kInGround | kItemSet | kWaiting | kAtAngle | kBiting | kDangerous) ==
+              kCritical + kNoPhysics + kInGround + kItemSet + kWaiting + kAtAngle + kBiting + kDangerous);
 inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
 }  // namespace shot
 
@@ -302,6 +304,7 @@ struct Cold {
     // low four bits, 16 for one that is shorn.
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
+    u8 stingers = 0;  // ...DATA_STINGER_COUNT_ID: the stings that bees left in it (set_stinger_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id; Shulker.DATA_PEEK_ID: how far it is open, 0..100;
     // Sniffer.DATA_STATE: a Sniffer.State's id, of entity::sniffer (set_state); a goat's: goat::kScreaming ...; a
@@ -626,6 +629,13 @@ class Store {
         make_cold(ei).arrows = static_cast<u8>(count > 255 ? 255 : count);
         dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kArrowCount;
     }
+    // ...and getStingerCount / setStingerCount.
+    void set_stinger_count(u32 ei, u32 count) {
+        const Cold* c = cold(ei);
+        if (count == (c ? c->stingers : 0u)) return;
+        make_cold(ei).stingers = static_cast<u8>(count > 255 ? 255 : count);
+        dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kStingerCount;
+    }
     // What a monster shows - cold::kAggressive ... - and the synchronized value the bit is told with (`data`: an
     // accessor of its class), where it is another than it was.
     bool monster(u32 ei, u16 bit) const {
@@ -914,6 +924,13 @@ class Store {
         if (on == biting(ei)) return;
         shot_flags[ei] ^= shot::kBiting;
         dirty[ei] |= 1u << proto::gen::entity_data::fishing_hook::kBiting;
+    }
+    // WitherSkull's: DATA_DANGEROUS.
+    bool dangerous(u32 ei) const { return (shot_flags[ei] & shot::kDangerous) != 0; }
+    void set_dangerous(u32 ei, bool on) {
+        if (on == dangerous(ei)) return;
+        shot_flags[ei] ^= shot::kDangerous;
+        dirty[ei] |= 1u << proto::gen::entity_data::wither_skull::kDangerous;
     }
     // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
     void set_arrow_color(u32 ei, i32 v) {
