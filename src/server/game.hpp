@@ -3324,6 +3324,7 @@ class Game {
     u32 send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed,
                        u32 item = 0, u32 block = proto::cb::LevelParticles::kNoBlock,
                        const proto::cb::LevelParticles::Vibration* vibration = nullptr);
+    u32 send_particles(const proto::cb::LevelParticles& particles);  // ...of any option and any RandomizationType
     // One TRAIL particle that begins at a place, to whoever is within 512 blocks of it.
     void send_trail(double x, double y, double z, const proto::cb::LevelParticles::Trail& trail);
     void animate(u32 pi, i32 target_id, u8 action);

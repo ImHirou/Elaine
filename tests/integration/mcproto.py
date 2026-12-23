@@ -610,6 +610,7 @@ class Client:
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
+        self.particle_spells: list[tuple] = []
         self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
@@ -1859,6 +1860,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         if particle == PARTICLE["kTrail"]:
             trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
         way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
+        if particle in (PARTICLE["kEffect"], PARTICLE["kInstantEffect"]):    # SpellParticleOption: a colour, a power
+            self.particle_spells.append((r.i32(), r.f32()))
         shown = (r.bool(), r.bool())
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))

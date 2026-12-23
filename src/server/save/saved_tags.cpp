@@ -1607,6 +1607,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         if (variant < v.names.size()) w.put_string(mooshroom ? "Type" : "variant", v.names[variant]);
         const u32 sound = c.sound ? c.sound - 1u : v.sound_standard;
         if (v.sound_data != entity::kNoData && sound < v.sound_names.size()) w.put_string("sound_variant", v.sound_names[sound]);
+        if (!c.stew.empty()) item::value_to_nbt(item::component::kSuspiciousStewEffects, c.stew, w, "stew_effects");
     }
     if (type == gen::entity_type::kSheep) {
         w.put_byte("Sheared", (c.wool & 16) != 0);

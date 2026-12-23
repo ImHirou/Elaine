@@ -650,7 +650,7 @@ ALWAYS_INLINE void flush(const World& w, const Kind& k, FluidEffects& fx, Body& 
         b.ignited = true;                                        // ...which ends with clearFreeze()
         b.lava_hurts = static_cast<u16>(std::min<u32>(b.lava_hurts + fx.lava, 0xFFFF));
     }
-    if ((fx.snow || fx.cauldron) && !b.fire_immune && b.fire_ticks > 0 && !b.melted) {
+    if ((fx.snow || fx.cauldron) && ((!b.fire_immune && b.fire_ticks > 0) || UNLIKELY(b.charged)) && !b.melted) {
         // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)"; a cauldron's "handleEntityOnFireInside"
         const i32* at = fx.snow ? fx.snow_at : fx.cauldron_at;
         b.melted = true;

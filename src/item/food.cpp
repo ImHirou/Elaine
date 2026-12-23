@@ -252,6 +252,14 @@ void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
     }
 }
 
+ItemStack suspicious_stew(std::span<const u8> value) {
+    PatchBuilder patch;
+    patch.set(component::kSuspiciousStewEffects, value);
+    PatchId id = 0;
+    if (patch.build(id) != Verdict::kOk) return ItemStack(proto::gen::item::kSuspiciousStew, 1);
+    return ItemStack(proto::gen::item::kSuspiciousStew, 1, sanitized(proto::gen::item::kSuspiciousStew, id));
+}
+
 u32 ominous_amplifier(const ItemStack& stack) {
     const std::span<const u8> value = set_value(stack, component::kOminousBottleAmplifier);
     if (value.empty()) return 0;
