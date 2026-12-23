@@ -167,7 +167,7 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             hit before its first tick (it lets that be), after it, and whom it could go for only 100 and only 101 ticks behind
             the hit; seven cows turned to a place, turned by angles alone, and sent somewhere while they run (what most of
             them do: each may look about or set out in that tick); an open shulker sent to another block, before its first
-            tick and after it; and, of monsters with a mind here and without one, of animals and of golems, who is left with
+            tick and after it; and, of monsters, of animals and of golems, who is left with
             the first tick of a peaceful world. (Not here: a chunk that is loaded and does not tick - which that is, is the
             simulation distance's to say there -, and the light of the end.)
 

@@ -7,8 +7,7 @@
 //   LivingEntity (setLastHurtMob, getLastHurtMob, getLastDamageSource)
 // Its goals are goals_tame.cpp's. What a class below TamableAnimal says otherwise is a hook of its own (class_hooks.hpp).
 //
-// Whose it is, that it is tame and that it sits are the entity's (entity::Cold): shown to whoever sees it, and had by one that
-// does not think.
+// Whose it is, that it is tame and that it sits are the entity's (entity::Cold): shown to whoever sees it.
 //
 // What is NOT here:
 //   * teams (TamableAnimal.getTeam: its owner's); the advancement of whoever tames one (CriteriaTriggers.TAME_ANIMAL);

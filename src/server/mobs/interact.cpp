@@ -6,7 +6,6 @@
 //
 // What is NOT here:
 //   * what is no mob, but a boat, a cart, a stand, a knot and what hangs;
-//   * a spawn egg on a mob whose class is not ported (an AgeableMob's young one is made by its getBreedOffspring);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"

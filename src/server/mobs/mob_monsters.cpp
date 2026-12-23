@@ -289,7 +289,7 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
 
 // Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
 // light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
-// is on its head, which wears for it one time in two. (Of a body without a mind too: tick_living, burn_at_rest.)
+// is on its head, which wears for it one time in two.
 void Game::burn_undead(u32 row) {
     if (dead_or_dying(row) || !monsters_burn()) return;
     const float br = brightness_of(row);
@@ -577,7 +577,6 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (killer == kNone) return true;
     if (std::binary_search(std::begin(mobs::kZombies), std::end(mobs::kZombies), ents_.type[killer]))
         return zombie_killed(killer, row);
-    if (const auto fn = hooks_of(ents_.type[killer]).killed; UNLIKELY(fn != nullptr)) return fn(*this, killer, row, source);
     const ai::Mind* m = mind_of(source.cause);
     if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
     if (!mob_drops_ || !ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)

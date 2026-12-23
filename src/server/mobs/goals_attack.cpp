@@ -61,18 +61,6 @@ struct MoveTowardsState {
     double wanted[3];  // wantedX, wantedY, wantedZ
 };
 
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
-// Entity.distanceToSqr(entity), and Entity.blockPosition() of another.
-ALWAYS_INLINE double distance_sqr(const Game::MobTick& t, const entity::Store& e, u32 other) {
-    return distance_sqr(t.self, e.x[other], e.y[other], e.z[other]);
-}
-ALWAYS_INLINE BlockPos block_of(const entity::Store& e, u32 row) {
-    return {floor_i(e.x[row]), floor_i(e.y[row]), floor_i(e.z[row])};
-}
-
 }  // namespace
 
 void Goals::look_at(double xd, double yd, double zd, float max, float& its_yaw, float& its_pitch) {
@@ -107,7 +95,7 @@ bool Goals::melee_can_use(T& t, const Row&, void* state) {
     const u32 target = g.target_of(t.row, t.mind);
     if (target == kNone) return false;  // (and "target.isAlive()": no other is a target)
     // "path = mob.getNavigation().createPath(target, 0)" - with none, it is used all the same from within reach.
-    s.path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
+    s.path = ai::nav_create_path(t.way(), t.goer(), t.env, block_position(g.ents_, target), 0);
     ai::nav_lend(t.way().nav, s.path);
     return s.path || g.within_melee_range(t, target);
 }
@@ -191,7 +179,8 @@ bool Goals::melee_chase(T& t, const Row& row, void* state, u32& target) {
         else if (far > 256.0)
             s.until_recalc += 5;
         // "if (!mob.getNavigation().moveTo(target, 0, speedModifier)) ticksUntilNextPathRecalculation += 15"
-        if (!ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0, row.speed)) s.until_recalc += 15;
+        if (!ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), 0, row.speed))
+            s.until_recalc += 15;
         // (adjustedTickDelay: of a goal that asks for every tick, the count itself.)
     }
     s.until_attack = std::max(s.until_attack - 1, 0);
@@ -230,7 +219,7 @@ bool Goals::swell_can_use(T& t, const Row&, void*) {
     Game& g = t.g;
     if (g.ents_.monster(t.row, cold::kSwelling)) return true;  // "creeper.getSwellDir() > 0"
     const u32 target = g.target_of(t.row, t.mind);
-    return target != kNone && distance_sqr(t, g.ents_, target) < 9.0;
+    return target != kNone && t.distance_sqr(target) < 9.0;
 }
 
 void Goals::swell_start(T& t, const Row&, void* state) {
@@ -246,8 +235,7 @@ void Goals::swell_tick(T& t, const Row&, void* state) {
     const SwellState& s = *static_cast<const SwellState*>(state);
     Game& g = t.g;
     const u32 target = s.target ? g.ents_.resolve(s.target) : kNone;
-    const bool swells =
-        target != kNone && !g.dead_or_dying(target) && !(distance_sqr(t, g.ents_, target) > 49.0) && g.sees(t, target);
+    const bool swells = target != kNone && !g.dead_or_dying(target) && !(t.distance_sqr(target) > 49.0) && g.sees(t, target);
     g.set_swell_dir(t.row, swells);
 }
 
@@ -317,7 +305,7 @@ void Goals::avoid_tick(T& t, const Row& row, void* state) {
     const AvoidState& s = *static_cast<const AvoidState*>(state);
     const u32 from = s.to_avoid ? t.g.ents_.resolve(s.to_avoid) : kNone;
     if (from == kNone) return;
-    ai::nav_set_speed(t.way().nav, distance_sqr(t, t.g.ents_, from) < 49.0 ? row.speed2 : row.speed);
+    ai::nav_set_speed(t.way().nav, t.distance_sqr(from) < 49.0 ? row.speed2 : row.speed);
 }
 
 // ---------------------------------------------------------------------------- LeapAtTargetGoal
@@ -329,7 +317,7 @@ bool Goals::leap_can_use(T& t, const Row&, void* state) {
     const u32 target = g.target_of(t.row, t.mind);
     s.target = target == kNone ? 0 : g.ents_.handle(target);
     if (target == kNone) return false;
-    const double d = distance_sqr(t, g.ents_, target);
+    const double d = t.distance_sqr(target);
     if (d < 4.0 || d > 16.0) return false;
     if (!t.self.on_ground) return false;
     return t.next_int(static_cast<u32>(ai::reduced_tick_delay(5))) == 0;
@@ -390,7 +378,7 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
     i32 strafing = s.strafing_time1 - 1;
     if (far > static_cast<double>(radius_sqr) || s.see_time < 20) {
         // "mob.getNavigation().moveTo(target, speedModifier)"
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), row.speed);
         strafing = -1;
     } else {
         ai::nav_stop(t.way().nav, t.env.pool);
@@ -492,7 +480,7 @@ void Goals::ranged_tick(T& t, const Row& row, void* state) {
     const float radius = row.f[0];
     if (far > static_cast<double>(radius * radius) || s.see_time < 5)  // attackRadiusSqr
         // "mob.getNavigation().moveTo(target, speedModifier)"
-        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_of(g.ents_, target), row.speed);
+        ai::nav_move_to_entity(t.way(), t.goer(), t.env, block_position(g.ents_, target), row.speed);
     else
         ai::nav_stop(t.way().nav, t.env.pool);
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);

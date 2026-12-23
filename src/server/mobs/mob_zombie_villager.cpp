@@ -47,10 +47,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr u32 kZombieInfected = 1026, kZombieConverted = 1027;  // LevelEvent.SOUND_ZOMBIE_INFECTED, SOUND_ZOMBIE_CONVERTED
 constexpr u8 kConverting = 16;                                  // EntityEvent.ZOMBIE_CONVERTING: a client hears it be cured
 
-BlockPos block_position(const entity::Store& ents, u32 row) {
-    return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
-}
-
 // A tag as a mob keeps it (entity::Cold::unread), read. Good for as long as `doc` is.
 nbt::Tag read(std::span<const u8> bytes, nbt::Doc& doc) {
     return !bytes.empty() && doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ? doc.root() : nbt::Tag{};
@@ -116,7 +112,6 @@ constinit const ClassHooks kHooksZombieVillager = {
 // ---------------------------------------------------------------------------- what the one hands the other
 
 void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
-    const u32 slot = g.ents_.slot[row];
     const bool villager = g.ents_.type[row] == entity_type::kVillager;
     nbt::Doc doc;
     std::vector<u8> said;
@@ -139,8 +134,7 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
     w.root(nbt::kCompound);
     for (const std::string_view key : {"Offers", "DueTrades", "Gossips"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    const ai::Mind* const m = g.mind_of(slot);
-    w.put_int("Xp", villager ? int_or(own, "Xp", 0) : m ? own_of(*m).xp : 0);
+    w.put_int("Xp", villager ? int_or(own, "Xp", 0) : own_of(*g.mind_of(g.ents_.slot[row])).xp);
     w.end_compound();
     out.assign(kept.data, kept.data + kept.len);
 }
@@ -155,7 +149,7 @@ void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kep
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
     w.end_compound();
     nbt::Doc whole;
-    if (ai::Mind* const m = g.mind_of(g.ents_.slot[row])) Villagers::loaded(g, row, *m, read({its.data, its.len}, whole));
+    Villagers::loaded(g, row, *g.mind_of(g.ents_.slot[row]), read({its.data, its.len}, whole));
     // "villager.getSlot(undroppedSlot.getIndex() + 300).set(getItemBySlot(undroppedSlot))": AbstractVillager.getSlot, its
     // inventory's
     for (usize i = 0; i < undropped.size(); ++i)
@@ -194,7 +188,7 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     // getVillagerXp())"
     nbt::Doc doc;
     const nbt::Tag own = read(kept, doc);
-    if (ai::Mind* m = mind_of(slot)) ZombieVillagers::own_of(*m).xp = int_or(own, "Xp", 0);
+    ZombieVillagers::own_of(*mind_of(slot)).xp = int_or(own, "Xp", 0);
     base::ByteBuf its;
     nbt::Writer w(its);
     w.root(nbt::kCompound);

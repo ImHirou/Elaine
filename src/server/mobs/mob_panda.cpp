@@ -51,8 +51,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr unsigned short kPandas[] = {proto::gen::entity_type::kPanda};
 constexpr double kGoesForFood = 1.2000000476837158;
 
-ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
-
 // PandaSitGoal.cooldown, PandaLieOnBackGoal.cooldown: the tick of its own until which it does not do it again
 struct RestState {
     i32 cooldown;
@@ -99,7 +97,6 @@ struct ClassCode<Panda> {
     static bool may_act(const Game& g, u32 row) {
         return !is(g, row, panda::kLies | panda::kRolls | panda::kSits) && !eating(g, row) && !scared(g, row);
     }
-    static bool in_water(const Game& g, u32 row) { return g.movers_[g.ents_.slot[row]].body.in_water; }
     static bool is_baby(const Game& g, u32 row) { return g.age_of(row) < 0; }
 
     // ------------------------------------------------------------------------ how it is made, and its tag
@@ -162,7 +159,7 @@ struct ClassCode<Panda> {
         PandaOwn& o = own_of(m);
         bool moves = false;
         if (UNLIKELY(like(g, row, panda::kWorried))) {
-            if (g.thundering() && !in_water(g, row)) {
+            if (g.thundering() && !g.in_water(row)) {
                 set(g, row, panda::kSits, true);
                 eat(g, row, false);
             } else if (!eating(g, row)) {
@@ -306,7 +303,7 @@ struct ClassCode<Panda> {
 
     // tryToSit
     static void try_to_sit(Game& g, u32 row, ai::Mind& m, ai::Mind& way) {
-        if (in_water(g, row)) return;
+        if (g.in_water(row)) return;
         m.steer.zza = 0.0f;
         ai::nav_stop(way.nav, g.path_pool_);
         set(g, row, panda::kSits, true);
@@ -341,7 +338,7 @@ struct ClassCode<Panda> {
         } else if (age == 0 && g.love_time(row) <= 0) {  // canFallInLove
             g.use_up_food(row, pi, hand);
             g.set_in_love(row, pi);
-        } else if (!is(g, row, panda::kSits) && !in_water(g, row)) {
+        } else if (!is(g, row, panda::kSits) && !g.in_water(row)) {
             try_to_sit(g, row, m, m);
             eat(g, row, true);
             const ItemStack had = g.equipment(row, eq::kMainhand);
@@ -388,7 +385,7 @@ struct ClassCode<Panda> {
 
     // canFindBamboo: any of it within seven blocks, at its feet or up to two blocks over them.
     static bool bamboo_about(const T& t) {
-        const BlockPos at = block_of(t.self);
+        const BlockPos at = block_position(t.self);
         for (i32 y = 0; y < 3; ++y)
             for (i32 z = -7; z <= 7; ++z)
                 for (i32 x = -7; x <= 7; ++x)
@@ -529,7 +526,7 @@ struct ClassCode<Panda> {
         const double angle = static_cast<double>(t.self.yaw * 0.017453292f);
         const auto step = [](float along) { return static_cast<double>(std::fabs(along)) > 0.5 ? (along > 0.0f ? 1 : -1) : 0; };
         const i32 dx = step(-phys::mth_sin(angle)), dz = step(phys::mth_cos(angle));
-        const BlockPos at = block_of(t.self);
+        const BlockPos at = block_position(t.self);
         if (world::is_air(t.g.world_.block(at.x + dx, at.y - 1, at.z + dz))) return true;
         if (playful && t.next_int(static_cast<u32>(ai::reduced_tick_delay(60))) == 1) return true;
         return t.next_int(static_cast<u32>(ai::reduced_tick_delay(500))) == 1;

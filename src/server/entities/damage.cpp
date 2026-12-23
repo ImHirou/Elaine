@@ -31,12 +31,12 @@
 //
 // What is NOT here, each left out where vanilla has it:
 //   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
-//     they are in a new vanilla world - teams, statistics, advancements;
-//   * of a mob that has a name what LivingEntity.die writes into the log ("Named entity {} died: {}").
+//     they are in a new vanilla world - teams, statistics, advancements.
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
+#include "base/log.hpp"
 #include "item/combat.hpp"
 #include "phys/mth.hpp"
 #include "server/entities/combat.hpp"
@@ -140,16 +140,15 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     if (UNLIKELY(type == entity_type::kShulker) && !death)
         return ents_.state(row) == 0 ? gen::sound::kEntityShulkerHurtClosed : gen::sound::kEntityShulkerHurt;
     bool wet = false;
-    if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
-        const u32 slot = ents_.slot[row];
-        if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
-            wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
-        } else {
-            wet = world::water_around(world_, box_of(row), ents_.x[row], ents_.y[row], ents_.z[row]).in;
-        }
-    }
+    if (e.hurt_wet != e.hurt || e.death_wet != e.death) wet = in_any_water(row);
     const u32 sound = death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
     return UNLIKELY(of_class != nullptr) ? of_class(*this, row, source, death, sound) : sound;
+}
+
+bool Game::in_any_water(u32 row) const {
+    const u32 slot = ents_.slot[row];
+    if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) return movers_[slot].body.in_water;
+    return world::water_around(world_, box_of(row), ents_.x[row], ents_.y[row], ents_.z[row]).in;
 }
 
 // Entity.getSoundSource: among which sounds a client counts it - its type's, or its class's say (a killer rabbit's).
@@ -175,7 +174,6 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
         pitch = (random_float() - random_float()) * 0.2f + (baby ? young : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
-    if (const auto fn = hooks_of(type).pitch; UNLIKELY(fn != nullptr)) pitch = fn(*this, row, pitch);
     pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
@@ -814,7 +812,6 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     animal_hurt(row);  // Animal.actuallyHurt: "resetLove()", before LivingEntity's
     damage = after_armor(row, source, damage);
     damage = after_magic(row, source, damage);
-    if (const auto fn = hooks_of(ents_.type[row]).after_magic; UNLIKELY(fn != nullptr)) damage = fn(*this, row, source, damage);
     const bool player = row < players_.size();
     if (const float absorption = ents_.absorption(row); UNLIKELY(absorption != 0.0f)) {
         // "damage = Math.max(damage - getAbsorptionAmount(), 0); setAbsorptionAmount(getAbsorptionAmount() - (original -
@@ -826,8 +823,8 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (damage == 0.0f) return;
     if (player)
         record_damage(row, source, damage);
-    else if (UNLIKELY(entity::is_tamable(ents_.type[row])))
-        record_fight(row, source, damage);  // (any other mob's CombatTracker is read for the log alone, if it has a name)
+    else if (UNLIKELY(entity::is_tamable(ents_.type[row])) || UNLIKELY(has_custom_name(row)))
+        record_fight(row, source, damage);  // (nobody reads any other mob's CombatTracker)
     set_health(row, health(row) - damage);
     // LivingEntity's own - not Player's, which is written without it - takes what got through off
     // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none
@@ -882,6 +879,13 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
         if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
+    // "if (!level().isClientSide() && hasCustomName()) LOGGER.info("Named entity {} died: {}", this, getCombatTracker()
+    // .getDeathMessage().getString())" - and Entity.toString, but that it names its class where this names its type.
+    if (UNLIKELY(has_custom_name(row)))
+        LOG_INFO("Named entity %s['%s'/%u, l='%s', x=%.2f, y=%.2f, z=%.2f] died: %s",
+                 std::string(gen::entity_type::kNames[ents_.type[row]]).c_str(), display_name(row).plain().c_str(),
+                 ents_.net_id(row), std::string(kDimensions[dimension_].name).c_str(), ents_.x[row], ents_.y[row], ents_.z[row],
+                 death_message(row).plain().c_str());
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon))
         dragon_dying(row);
@@ -1388,8 +1392,8 @@ void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
     }
 }
 
-// ...of what may be somebody's. (recheckStatus, which LivingEntity.tick asks with every twentieth tick, is asked here alone: what
-// was over by then is over now, and nobody reads the hits but its death, which comes of one.)
+// ...of what may be somebody's, or has a name. (recheckStatus, which LivingEntity.tick asks with every twentieth tick, is asked
+// here alone: what was over by then is over now, and nobody reads the hits but its death, which comes of one.)
 void Game::record_fight(u32 row, const DamageSource& source, float damage) {
     Fight& f = fights_.make(ents_.slot[row]);
     const i32 now = tick_count(row);
@@ -1414,7 +1418,7 @@ void Game::recheck_combat(u32 pi) {
     p.combat.clear();
 }
 
-// CombatTracker.getDeathMessage, of a player or of what may be somebody's.
+// CombatTracker.getDeathMessage, of a player or of whoever has a Fight.
 Text Game::death_message(u32 row) {
     static const std::vector<Player::CombatEntry> kUnhurt;
     const Fight* const fight = row < players_.size() ? nullptr : fights_.find(ents_.slot[row]);
@@ -1632,11 +1636,9 @@ void Game::tick_player_health(u32 pi) {
 }
 
 // MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
-// the hub (Game::hear_number). (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it - but
-// for a monster that has no mind to ask by: turned_peaceful_.)
+// the hub (Game::hear_number). (Nothing locks it. Whatever goes by it asks `difficulty_` when it comes to it.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
-    turned_peaceful_ = difficulty == Difficulty::kPeaceful;
     update_mob_spawning_flags();
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
     tell_hub(Setting::kDifficulty, static_cast<i64>(difficulty));

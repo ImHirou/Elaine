@@ -39,12 +39,6 @@ constexpr u32 kNone = entity::kNone;
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// Entity.distanceToSqr(entity)
-ALWAYS_INLINE double distance_sqr(const Game::MobTick& t, const entity::Store& ents, u32 row) {
-    const double dx = t.self.x - ents.x[row], dy = t.self.y - ents.y[row], dz = t.self.z - ents.z[row];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 // A path MoveToTargetSink.path is, of which nothing is known but that it is another than the navigation's.
 ai::Path* const kOtherPath = reinterpret_cast<ai::Path*>(static_cast<uintptr_t>(1));
 
@@ -237,9 +231,8 @@ bool Behaviors::look_sometimes_trigger(T& t, const Row& row, void* state) {
     LookSometimesState& s = *static_cast<LookSometimesState*>(state);
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
-    const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far;
-    });
+    const u32 target = visible_closest(
+        t, [&](u32 who) { return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && t.distance_sqr(who) <= far; });
     if (target == kNone) return false;
     if (s.until == 0) {
         s.until = row.n[0] + static_cast<i32>(t.next_int(static_cast<u32>(row.n[1] - row.n[0] + 1))) - 1;  // UniformInt.sample
@@ -394,7 +387,7 @@ void Behaviors::make_love_tick(T& t, const Row& row, void* state) {
     u32 partner = g.ents_.resolve(handle);
     if (partner == kNone) return;
     lock_gaze_and_walk(t, partner, row.f[0], row.n[0]);
-    if (!(distance_sqr(t, g.ents_, partner) < 9.0)) return;  // "body.closerThan(partner, 3.0)"
+    if (!(t.distance_sqr(partner) < 9.0)) return;  // "body.closerThan(partner, 3.0)"
     if (t.env.game_time < static_cast<const MakeLoveState*>(state)->spawn_at) return;
     g.breed(t, partner);
     if (t.row == kNone) return;
@@ -429,7 +422,7 @@ void Behaviors::tempt_tick(T& t, const Row& row, void*) {
     if (player == kNone) return;  // (gone since its sensor looked: that forgets them with its next turn)
     set_look_target(t, entity_tracker(g, player, true));
     const double close_enough = static_cast<double>(is_baby(g, t.row) ? row.f[1] : row.f[2]);
-    if (distance_sqr(t, g.ents_, player) < close_enough * close_enough)
+    if (t.distance_sqr(player) < close_enough * close_enough)
         ai::erase_memory(*t.brain, *t.def, mobs::kMemoryWalkTarget);
     else  // "new WalkTarget(new EntityTracker(player, lookInTheEyes, lookInTheEyes), getSpeedModifier(body), 2)"
         set_walk_target(t, entity_tracker(g, player, false, false), row.f[0], 2);
@@ -452,7 +445,7 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
     const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleAdult);
     const u32 adult = m ? g.ents_.resolve(m->v.entity) : kNone;
     if (adult == kNone) return false;
-    const double distance = distance_sqr(t, g.ents_, adult);
+    const double distance = t.distance_sqr(adult);
     const double far = static_cast<double>(row.n[1] + 1), near = static_cast<double>(row.n[0]);
     if (!(distance < far * far) || distance < near * near) return false;
     set_walk_target(t, entity_tracker(g, adult, false, false), row.f[0], row.n[0] - 1);
@@ -483,7 +476,7 @@ bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
         return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && looked_at(g, row, who) &&
-               distance_sqr(t, g.ents_, who) <= far && !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
+               t.distance_sqr(who) <= far && !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));

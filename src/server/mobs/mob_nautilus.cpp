@@ -321,10 +321,6 @@ struct ClassCode<AbstractNautilus> {
         return true;
     }
 
-    // Entity.isInWater, of anybody that lives: as the tick of its body found it last - so a player who sits in a boat is in none
-    // that stands lower than its rim (getFluidInteractionBox), whatever Player::in_water says, which goes by their box alone.
-    static bool in_water(const Game& g, u32 row) { return g.movers_[g.ents_.slot[row]].body.in_water; }
-
     // NautilusAi.findNearestValidAttackTarget: whoever it is angry with, once they are in water - and else, when the time between
     // two such attacks is over, on every other try the nearest pufferfish that it sees. (The time begins anew with each try.)
     static u32 find_target(T& t) {
@@ -333,13 +329,13 @@ struct ClassCode<AbstractNautilus> {
             Behaviors::is_baby(g, t.row))
             return kNone;
         if (const u32 who = Behaviors::living_named(t, mobs::kMemoryAngryAt);
-            who != kNone && in_water(g, who) && Behaviors::attackable(t, who, false))
+            who != kNone && g.in_water(who) && Behaviors::attackable(t, who, false))
             return who;
         if (LIKELY(ai::has_memory(*t.brain, *t.def, mobs::kMemoryAttackTargetCooldown))) return kNone;
         ai::set_number(*t.brain, *t.def, mobs::kMemoryAttackTargetCooldown, g.random_between(kPeaceLeast, kPeaceMost));
         if (t.next_float() < 0.5f) return kNone;
         return Behaviors::visible_closest(
-            t, [&](u32 who) { return listed(mobs::nautiluses::kHostiles, g.ents_.type[who]) && in_water(g, who); });
+            t, [&](u32 who) { return listed(mobs::nautiluses::kHostiles, g.ents_.type[who]) && g.in_water(who); });
     }
 
     // ---- ChargeAttack: straight to where its target is as it starts, and whoever is in the way is hit and thrown.

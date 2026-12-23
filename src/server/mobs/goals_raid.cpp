@@ -27,7 +27,6 @@ namespace {
 constexpr u32 kNone = entity::kNone;
 constexpr double kQuarterTurn = 1.5707963705062866;  // (double) (float) (Math.PI / 2)
 
-ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
 ALWAYS_INLINE RaiderOwn& raider(Game::MobTick& t) { return own<RaiderOwn>(t.mind, mobs::kClassRaider); }
 
 // Vec3i.closerToCenterThan(position, distance)
@@ -127,7 +126,7 @@ void Goals::patrol_tick(T& t, const Row& row, void* state) {
         o.patrolling = false;
         return;
     }
-    if (o.leader && closer_to_center(o.patrol_target, t.self, 10.0)) return g.find_patrol_target(t.row, block_of(t.self));
+    if (o.leader && closer_to_center(o.patrol_target, t.self, 10.0)) return g.find_patrol_target(t.row, block_position(t.self));
     // "distance.yRot(90.0f).scale(0.4).add(longDistanceTarget)" - radians, whatever was meant: a place beside where it goes, the
     // nearer the nearer it is itself - and ten blocks of the way there.
     const double tx = static_cast<double>(o.patrol_target.x) + 0.5, ty = static_cast<double>(o.patrol_target.y),
@@ -143,7 +142,7 @@ void Goals::patrol_tick(T& t, const Row& row, void* state) {
         g.on_the_ground({floor_int(along(wx, t.self.x)), floor_int(along(wy, t.self.y)), floor_int(along(wz, t.self.z))});
     if (!move_to(to, o.leader ? row.speed2 : row.speed)) {
         // moveRandomly, and ten seconds of nothing
-        const BlockPos here = block_of(t.self);
+        const BlockPos here = block_position(t.self);
         const i32 rx = -8 + static_cast<i32>(t.next_int(16)), rz = -8 + static_cast<i32>(t.next_int(16));
         move_to(g.on_the_ground({here.x + rx, here.y, here.z + rz}), row.speed);
         static_cast<PatrolState*>(state)->cooldown_until = t.env.game_time + 200;
@@ -251,7 +250,7 @@ bool Goals::to_raid_can_continue(T& t, const Row&, void*) {
     const RaiderOwn& o = raider(t);
     if (LIKELY(o.raid == 0)) return false;
     const Raid* r = t.g.raid_by_id(o.raid);
-    return r && r->active && !r->over() && !t.g.is_village(block_of(t.self));
+    return r && r->active && !r->over() && !t.g.is_village(block_position(t.self));
 }
 
 bool Goals::to_raid_can_use(T& t, const Row& row, void* state) {
@@ -299,7 +298,7 @@ bool Goals::through_village_can_use(T& t, const Row&, void* state) {
         return true;
     };
     namespace poi = world::poi;
-    const auto bed = t.g.poi_.random(poi::only(poi::kHome), block_of(t.self), 48, poi::Occupancy::kAny, not_visited,
+    const auto bed = t.g.poi_.random(poi::only(poi::kHome), block_position(t.self), 48, poi::Occupancy::kAny, not_visited,
                                      [&](u32 bound) { return t.next_int(bound); });
     if (!bed) return false;
     s.poi = *bed;
