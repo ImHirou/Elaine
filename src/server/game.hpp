@@ -3383,8 +3383,8 @@ class Game {
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
     u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
-    // CombatTracker. A player's is its own (Player::combat); that of what may be somebody's (entity::is_tamable) is a Fight, for
-    // its owner is told what it died of; nobody reads any other's.
+    // CombatTracker. A player's is its own (Player::combat); that of what may be somebody's (entity::is_tamable) and of what has
+    // a name of its own is a Fight, for its owner, and the log, are told what it died of; nobody reads any other's.
     struct Fight {
         std::vector<Player::CombatEntry> hits;
         i32 last_damage_tick = 0;  // in its own ticks
@@ -3755,6 +3755,10 @@ class Game {
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);
     // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
     // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
+    bool has_custom_name(u32 row) const {  // Entity.hasCustomName
+        const entity::Cold* c = ents_.cold(row);
+        return c && !c->name.empty();
+    }
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
                 bool unsorted = false);
@@ -5681,7 +5685,7 @@ class Game {
     // The game rule max_snow_accumulation_height: how many layers of snow a snowfall lays, 0: none (/gamerule).
     i32 max_snow_height_ = 1;
     bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
-    // The game rules of commands and of the blocks that run them or spawn (/gamerule; vanilla's defaults at every start):
+    // The game rules of commands and of the blocks that run them or spawn (/gamerule, kept by the world):
     // command_blocks_work, command_block_output, send_command_feedback, log_admin_commands, spawner_blocks_work,
     // max_command_sequence_length.
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
