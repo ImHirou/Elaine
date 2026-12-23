@@ -745,7 +745,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
         remove_entity(slot);
         return false;
     }
-    // "isPersistenceRequired() || requiresCustomPersistence()": one that rides, an enderman that carries a block.
+    // "isPersistenceRequired() || requiresCustomPersistence()": one that rides, an enderman that carries a block, a raider of a
+    // raid.
     const bool persistent = this->persistent(row);
     // "getNearestPlayer(this, -1.0)": the nearest that is no spectator. Whoever is within 32 blocks is among the
     // players near its chunk; with none of those within 32, the nearest is further than that - and further than
