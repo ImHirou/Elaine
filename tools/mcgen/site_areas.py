@@ -11,10 +11,10 @@ What can be read off the jar and the generator is read, not kept by hand:
                   one that cannot stops the script; docs/blocks-roadmap.md lists them all
   items           every item that is not a block, by the creative inventory's tabs; done by what its class, its
                   components, its block and the block it is made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR)
-  block entities  every block entity type; done when every block that has it can be placed (roadmap.py's rule)
   enchantments    every enchantment of the jar has a row below (Enchantments is done, so it has no page): a new one, or
                   one that is not done, stops the script
   mobs            every entity type that is a Mob; done when entered in MOBS_DONE
+(A block entity is done with its block: Blocks is, and stops the script for one that cannot be placed.)
 What is not in the jar - which parts of an area in progress are done, what is missing - is AREAS below, written
 from docs/status.md and docs/conventions/: when a row there changes, the area here changes with it. So are the lists
 of the roadmap (DONE_AREAS, IN_PROGRESS, NEXT, LATER, RECENT); its counts are the pages' own.
@@ -102,76 +102,37 @@ def unfinished_enchantments(vanilla) -> None:
         die(f"enchantments that are not done (Enchantments is, in site_areas.DONE_AREAS): {lacking}")
 
 
-# ---------------------------------------------------------------------------------------------------- block entities
-
-# What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
-BLOCK_ENTITY_NOTES = {
-    "dispenser": ("part", "Uses everything as vanilla's does, but for one thing: a sulfur cube that holds TNT is not lit by flint and steel."),
-}
-
-
-def block_entities(blocks: list, game: dict, placeable: dict[str, bool]) -> list:
-    of: dict[str, list[bool]] = {}
-    for b in blocks:
-        t = game["blocks"][b["name"]].get("block_entity_type")
-        if t:
-            of.setdefault(t, []).append(placeable[b["name"]])
-    rows = []
-    for t, done in sorted(of.items()):
-        n, m = sum(done), len(done)
-        state = DONE if n == m else PART if n else TODO
-        note = "" if state == DONE else f"{n} of {m} blocks can be placed." if state == PART else ""
-        if t.split(":", 1)[1] in BLOCK_ENTITY_NOTES:
-            forced, note = BLOCK_ENTITY_NOTES[t.split(":", 1)[1]]
-            state = STATES[forced] if forced else state
-        rows.append([title(t), state, note])
-    unknown = sorted(set(BLOCK_ENTITY_NOTES) - {t.split(":", 1)[1] for t in of})
-    if unknown:
-        die(f"site_areas.BLOCK_ENTITY_NOTES names what is no block entity type of the jar: {unknown}")
-    return [["", rows]]
-
-
 # ---------------------------------------------------------------------------------------------------- mobs
 
 # Every entity type that is a Mob, by its category. A mob is done when it does everything vanilla's does - walks,
 # fights, spawns, breeds, answers a click - and then it is entered in MOBS_DONE: no method of its classes has the word
-# "left out" (gen_mobs.PORTED_MOBS and mobs/; the comment under gen::mobs::kMobOf names those "in part"), or none that
-# anybody could notice (a stack made of a mob: no path asks for one). One that thinks and is not done is in MOBS_PART,
-# with what it does and what it does not (docs/conventions/mob-ai.md). One that is in neither does not think yet.
+# "left out" (gen_mobs.PORTED_MOBS and mobs/; the comment under gen::mobs::kMobOf names those "in part"), or none but what
+# nobody could notice (a stack made of a mob: no path asks for one) and what belongs to an area that is not here at all -
+# teams, statistics, advancements: that is the area's to lack, and DONE_BUT may say so of the mob. One that thinks and is
+# not done is in MOBS_PART, with what it does and what it does not (docs/conventions/mob-ai.md). One that is in neither
+# does not think yet.
 MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Water", {"water_creature", "water_ambient", "underground_water_creature"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
 MOBS_DONE: set[str] = {
     "allay", "armadillo", "axolotl", "bat", "bee", "blaze", "bogged", "breeze", "cat", "cave_spider", "chicken", "cod",
     "copper_golem", "cow", "creaking", "creeper", "dolphin", "drowned", "elder_guardian", "enderman", "endermite",
-    "fox", "frog", "ghast", "giant", "glow_squid", "goat", "guardian", "happy_ghast", "hoglin", "husk", "mooshroom",
-    "nautilus", "ocelot", "panda", "parched", "phantom", "pig", "piglin_brute", "polar_bear", "pufferfish", "salmon",
-    "sheep", "silverfish", "skeleton", "sniffer", "snow_golem", "spider", "squid", "stray", "strider", "tadpole",
-    "tropical_fish", "turtle", "vex", "warden", "wither", "wither_skeleton", "wolf", "zoglin", "zombie",
-    "zombie_nautilus", "zombie_villager", "zombified_piglin",
+    "evoker", "fox", "frog", "ghast", "giant", "glow_squid", "goat", "guardian", "happy_ghast", "hoglin", "husk",
+    "illusioner", "iron_golem", "magma_cube", "mooshroom", "nautilus", "ocelot", "panda", "parched", "parrot",
+    "phantom", "pig", "piglin_brute", "polar_bear", "pufferfish", "rabbit", "ravager", "salmon", "sheep", "shulker",
+    "silverfish", "skeleton", "slime", "sniffer", "snow_golem", "spider", "squid", "stray", "strider", "sulfur_cube",
+    "tadpole", "tropical_fish", "turtle", "vex", "vindicator", "warden", "witch", "wither", "wither_skeleton", "wolf",
+    "zoglin", "zombie", "zombie_nautilus", "zombie_villager", "zombified_piglin",
 }
+DONE_BUT = {"shulker": "Its defence of its own team waits for teams."}
 MOBS_PART = {
-    "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever "
-                  "hurts it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; goes "
-                  "back to its village and strolls about in it, and gives a copper golem a poppy. Heeds no villager who"
-                  " wants a golem until they think.",
-    "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target "
-               "floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet "
-               "hits it open; solid to whatever moves, and its lid lifts whoever stands on it. End cities have them. It"
-               " defends no team: there are none yet.",
-    "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is "
-                  "called Johnny. Woodland mansions have them. There are no raids or patrols yet.",
-    "evoker": "Casts spells: fangs out of the ground, in a line to whom it is after or in two rings about itself; three"
-              " vexes, the likelier the fewer there are; and, with nobody to fight, a blue sheep is made a red one. "
-              "Keeps away from players, lives in mansions, leaves a totem of undying. There are no raids yet.",
-    "illusioner": "By a command alone (it has no egg): vanishes for a minute, blinds whom it is after where the game is"
-                  " hard, and shoots a bow. There are no raids yet.",
-    "witch": "Throws slowness, poison, weakness and harming at players; drinks what she needs - on fire, under water, "
-             "hurt, after somebody far off. Magic hardly hurts her. There are no raids yet, whose raiders she heals.",
-    "ravager": "Charges at players, grown villagers and iron golems, breaks leaves and crops on its way; a shield may "
-               "stun it, and then it roars. There are no raids yet, in which it carries raiders.",
-    "pillager": "Keeps its distance and shoots a crossbow at players, villagers and iron golems; lives about outposts. "
-                "There are no raids or patrols yet.",
+    "pillager": "Keeps its distance and shoots a crossbow at players, villagers and iron golems; lives about outposts, "
+                "crosses the land in patrols and comes with raids. There is no /item yet to reach what it carries.",
+    "villager": "Lives by its day: finds a workplace and has its trade by it, works, meets the others at the bell, "
+                "sleeps in its bed. Sells an offer or two of its trade a level, five levels, and asks less or more by "
+                "what it has heard of you. Farmers bring in the harvest and share it; two that have eaten have a child "
+                "where there is a bed for it. It runs from zombies, hides when a bell rings and calls iron golems. A "
+                "bolt makes a witch of it, a zombie one of its own. There is no /item yet to reach what it carries.",
     "piglin": "Attacks who wears no gold, takes a gold ingot out of your hand or off the ground, admires it and gives "
               "something for it; is angry when you open a chest near it or break its gold. Hunts hoglins and sometimes "
               "dances when one is dead, flees when hoglins are more, from zombified piglins and from soul fire; picks "
@@ -220,7 +181,7 @@ def mobs(game: dict) -> list:
     groups = []
     for gtitle, cats in MOB_GROUPS:
         short = lambda n: n.split(":", 1)[1]    # noqa: E731
-        rows = [[title(n), DONE if short(n) in MOBS_DONE else PART if short(n) in MOBS_PART else TODO, MOBS_PART.get(short(n), "")]
+        rows = [[title(n), DONE if short(n) in MOBS_DONE else PART if short(n) in MOBS_PART else TODO, MOBS_PART.get(short(n), DONE_BUT.get(short(n), ""))]
                 for n, t in mob if t["category"] in cats]
         if rows:
             groups.append([gtitle, rows])
@@ -243,10 +204,7 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # Item classes the server does not run whole: (state, what is missing). One that is ported (gen_game.PORTED_ITEMS) is
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
-    # spawnOffspringFromSpawnEgg makes the
-    # young of a mob whose class is not ported (a rabbit's, a villager's); EntityType.spawn: "mob.playAmbientSound()",
-    # of a mob that has no mind (its sound is not known).
-    "SpawnEggItem": ("part", "Makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
+    "SpawnEggItem": ("done", ""),
     "MinecartItem": ("done", ""),
     "LeadItem": ("done", ""),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
@@ -458,41 +416,15 @@ def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
 # The areas in progress whose parts no table says: (id, title, summary, groups); groups: [(title or "",
 # [(name, "done" | "part" | "todo", note)])]. Written from docs/status.md and docs/conventions/ - keep them in step.
 # (A Done area has no page: the roadmap says it is done.)
-AREAS: list = [
-    ("vehicles", "Vehicles",
-     "What can be sat on: who gets on, who steers, and where one gets off are vanilla's. What a player rides comes back with the player, and goes along to another dimension.",
-     [("", [
-         ("Boats and rafts", "done", ""),
-         ("Boats with a chest", "done", ""),
-         ("Pigs and striders, steered by a stick", "done", ""),
-         ("Camels, for two, that dash", "done", ""),
-         ("Horses, donkeys and mules", "done", ""),
-         ("Llamas, in a caravan too", "done", ""),
-         ("Cushions", "done", ""),
-         ("Minecarts", "done", ""),
-         ("Minecarts with a chest, a hopper, a furnace, TNT, a command block, a spawner", "done", ""),
-         ("Leads, for boats too", "done", ""),
-         ("Mobs that ride mobs", "part", "Skeletons on spiders, young zombies on chickens, husks on camel husks, young piglins on young hoglins, drowned on zombie nautiluses, horsemen; no raider rides a ravager yet."),
-         ("/ride, and stacks of anything on anything", "done", ""),
-         ("Happy ghasts, for four", "done", ""),
-         ("Nautiluses, under water", "done", ""),
-     ])]),
-]
+AREAS: list = []
 
 
-def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, bool]) -> dict:
+def areas(version: str, vanilla, game: dict) -> dict:
     out = []
     for aid, atitle, summary, groups in AREAS:
         out.append({"id": aid, "title": atitle, "summary": summary,
                     "groups": [[g, [[n, STATES[s], note] for n, s, note in rows]] for g, rows in groups]})
     unfinished_enchantments(vanilla)
-    generated = {
-        "blockentities": ("Block entities", "Blocks that keep data of their own - a chest's items, a sign's text. A "
-                          "type is done when every block that has it can be placed, and a block can be placed only "
-                          "when it does everything vanilla does.", block_entities(blocks, game, placeable)),
-    }
-    for aid, (atitle, summary, groups) in generated.items():
-        out.append({"id": aid, "title": atitle, "summary": summary, "groups": groups})
     done = "none is yet" if not MOBS_DONE else "1 is" if len(MOBS_DONE) == 1 else f"{len(MOBS_DONE)} are"
     out.append({"id": "mobs", "title": "Mobs",
                 "summary": f"Every mob of the game. A mob is done when it does everything vanilla's does: {done}. The "
@@ -514,15 +446,14 @@ DONE_AREAS = [
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
     "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
     "Blocks", "Item frames, paintings & armor stands", "Enchantments", "Weather", "Fishing",
-    "Projectiles",
+    "Projectiles", "Vehicles", "Block entities", "Villagers & trading",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
 IN_PROGRESS = [
-    ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
-    ("Vehicles", "vehicles"), ("Mobs", "mobs"),
+    ("Items", "items"), ("Commands", "commands"), ("Mobs", "mobs"),
 ]
-NEXT = ["Villagers & trading", "World border"]
+NEXT = ["World border"]
 LATER = [
     "Advancements & statistics", "Scoreboards & teams", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
     "Secure chat", "500 players in online mode", "Lua plugins",
@@ -530,12 +461,27 @@ LATER = [
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
     "Movement checks": "Who moves too quickly is put back; who goes through a wall, or flies, is not yet.",
-    "Villagers & trading": "Points of interest, the trading screen and the wandering trader are there; that villagers think, work and trade is what is left.",
     "500 players in online mode": "Encryption moves off the tick threads.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-23", "Villagers & trading", "Villagers live: they take up a trade where a workplace is free, work, meet "
+     "at the bell, sleep in their beds - a click throws one out -, farm, have children and play. They fear zombies, "
+     "call iron golems, and hide when a bell rings.", ""),
+    ("2026-12-23", "Villagers & trading", "And they trade: an offer or two of their trade a level, more of them as you "
+     "buy, sold out until they have been at work again. What they ask goes by what they think of you - a hit, a "
+     "killing they saw, a cure - and what they tell each other.", ""),
+    ("2026-12-23", "Villagers & trading", "Raids: drink an ominous bottle, walk into a village, and they come for it - "
+     "waves with a captain, a horn and a bar at the top. Beat them and you are a hero of the village: it pays less and"
+     " gives presents. Ring a bell, and the raiders about it glow. Patrols cross the land by day, and their captain "
+     "leaves the bottle.", ""),
+    ("2026-12-23", "Mobs", "Slimes hop in the swamps and deep underground, magma cubes in the nether: strike a large "
+     "one and it falls apart into small ones. Give a sulfur cube a block and it is a ball: planks bounce, packed ice "
+     "slides, wool floats, magma burns, and TNT goes off when you light it.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Parrots are tamed with seeds, ride on your shoulder and tell you what is creeping up in the"
+     " dark. Rabbits hop about and eat your carrots - and there is a killer rabbit, for who asks for it by /summon. "
+     "With them every mob of the game thinks.", "area.html?a=mobs"),
     ("2026-12-23", "Mobs", "Wolves are tamed with bones, wear armour and a dyed collar, and fight for you; cats are won"
      " with fish, sit on the chest you want to open and bring you something in the morning. Ocelots stalk chickens, "
      "foxes creep up and pounce and carry off what you drop, and every panda is one of a kind.", "area.html?a=mobs"),
@@ -547,7 +493,7 @@ RECENT = [
      "their beam - and drowned that come ashore by night, some with a trident.", "area.html?a=mobs"),
     ("2026-12-23", "Vehicles", "Happy ghasts fly you about, four at a time: raise one from a dried ghast in water and "
      "put a harness on it. And nautiluses are tamed with a pufferfish and ridden under water, where they dash and let "
-     "you breathe.", "area.html?a=vehicles"),
+     "you breathe.", ""),
     ("2026-12-23", "Mobs", "Withers are built and fight: they gather their strength, blow up, and shoot black and blue "
      "skulls with three heads. And a shrieker that has warned you three times calls a warden: it is blind, listens, "
      "sniffs, and shrieks through walls.", "area.html?a=mobs"),
@@ -575,9 +521,9 @@ RECENT = [
      "and dies in ten seconds of light, for 12000 experience. Then the way home opens, with the egg on it, and a gateway to the "
      "outer islands - and four crystals call the dragon back. An eye of ender that is thrown shows the way to a stronghold.", ""),
     ("2026-12-22", "Vehicles", "Boats and rafts: row them on water or slide them over ice, two to a boat. Animals and villagers that "
-     "touch one get in, and one with a chest keeps what it holds.", "area.html?a=vehicles"),
+     "touch one get in, and one with a chest keeps what it holds.", ""),
     ("2026-12-22", "Vehicles", "Minecarts run on rails, start and stop on powered ones, and take you and the animals in their way along - "
-     "and those with chests, hoppers, furnaces and TNT work; detector rails feel them and hoppers fill them.", "area.html?a=vehicles"),
+     "and those with chests, hoppers, furnaces and TNT work; detector rails feel them and hoppers fill them.", ""),
     ("2026-12-22", "Mobs", "Horses are tamed, saddled, armoured, bred and ridden, donkeys and mules carry chests, and llamas as much as "
      "they are strong enough for, in a row behind the one you lead - and spit at who hits them. In a thunderstorm a lone skeleton horse may be a trap.",
      "area.html?a=mobs"),
