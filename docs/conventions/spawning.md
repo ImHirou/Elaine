@@ -209,6 +209,18 @@ marks it updated (`world_.block_changed`) or changes its block.
   one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
   beaten.
 
+## The custom spawners (`server/mobs/custom_spawners.*`)
+
+`ServerLevel.tickCustomSpawners`: the overworld's five, in vanilla's order - phantoms, patrols, cats, the siege of a village, the
+wandering trader -, each tick as `tickChunks` ends (behind the random ticks), where the rule `spawn_mobs` is on; what they are handed
+is `spawn_enemies_`. Each is a struct of `CustomSpawners` (its numbers, `Game::custom_spawners_`) and one function in a file of its own
+(`spawner_phantoms.cpp`, `spawner_patrols.cpp`, `spawner_cats.cpp`, `village_siege.cpp`, `spawner_trader.cpp`): whoever writes one fills
+these two. What a spawner saves goes where the world's other files are written (`Game::save_time`).
+
+`Game::try_spawn_mob` is `SpawnUtil.trySpawnMob`, for a village's golem: a column drawn about a place, the first ground in it by one of
+the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,
+`sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
+
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
 `Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard, where it is after somebody or somebody hurt it and its
@@ -253,7 +265,7 @@ what a client is not told.
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
 - **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
   biome of another kind does.
-- **The custom spawners** (`ServerLevel.tickCustomSpawners`: phantoms, patrols, cats, sieges, the trader).
+- **Of the custom spawners** those whose file is empty ("The custom spawners").
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
 - **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).

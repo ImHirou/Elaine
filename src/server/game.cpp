@@ -190,6 +190,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes),
+      poi_(type_of(dim_).min_y / 16, static_cast<u32>(type_of(dim_).height) / 16),
       ents_(s.max_players, dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes),
@@ -234,6 +235,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     load_portals();
+    load_poi();
     // ServerLevel's constructor: "if (dimensionType().hasEnderDragonFight()) dragonFight = ..." - of an end whose generator made
     // it: over the void there is no arena, and nothing to win (docs/conventions/end.md).
     if (dimension == kEndDimension && world.nether_and_end) begin_fight();
@@ -364,6 +366,7 @@ void Game::run() {
             tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
+            if (spawn_mobs_) tick_custom_spawners(spawn_enemies_);  // (tickChunks ends with it)
         }
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();

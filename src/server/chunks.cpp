@@ -457,6 +457,7 @@ void Game::pump_chunks(u64 tick_start_ns) {
         a.chunk->dirty = dirty;       // what it came with is what is on disk
         look_at_new_chunk(*a.chunk);  // (server/precipitation.cpp)
         index_portals(*a.chunk);
+        poi_.adopt(*a.chunk);  // (PoiManager.checkConsistencyWithBlocks)
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();
