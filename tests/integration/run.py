@@ -42045,10 +42045,14 @@ def a_polar_bear_minds_its_cubs(srv: Server):
     _mob(a, "kPolarBear", f'summon polar_bear {fx + 2.5} {fy + 12} {fz + 0.5} {{{NO_SPEED},Tags:["f"]}}')
     step_game(a, 3)
     a.send_together(("attack", varint(cub.id)), ("punch",))
+    # (It looks for somewhere to run to on every second tick and finds nothing one time in three, for as long as it knows what hit it:
+    # forty ticks. A panic that reached where it ran to stops, and begins again on its next look.)
     ran = set()
-    for _ in range(6):     # (a panic that reached where it ran to stops, and begins again on its next look)
+    for tick in range(40):
         step_game(a, 1)
         ran.update(_running(a, cub))
+        if tick >= 5 and "PanicGoal" in ran:
+            break
     assert "PanicGoal" in ran, ran
     assert angry_at("hc") is None and angry_at("n") == alice and angry_at("s") is None and angry_at("f") is None
     kill_all()
