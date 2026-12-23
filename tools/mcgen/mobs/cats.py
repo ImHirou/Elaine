@@ -69,7 +69,7 @@ CLASSES = {
         "declares": {
             "registerGoals": "ported", "getVariant": "ported", "setVariant": "ported", "getSoundVariant": "ported",
             "setSoundVariant": "ported", "getSoundSet": "ported",
-            "get": "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)",
+            "get": "elsewhere",       # (what a stack takes of the mob: as the farm animals', gen_mobs.TO_STACK)
             "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "setLying": "ported", "isLying": "ported",
             "setRelaxStateOne": "ported", "isRelaxStateOne": "ported", "getCollarColor": "ported", "setCollarColor": "ported",
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",

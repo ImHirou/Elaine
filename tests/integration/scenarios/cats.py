@@ -146,7 +146,8 @@ def cat_keeps_away_until_it_is_somebodys(srv: Server):
 
 @test()
 def cat_on_a_chest_keeps_it_shut(srv: Server):
-    """A chest a cat sits on does not open, nor does a comparator see into it (ChestBlock.isCatSittingOnChest); one that only stands there
+    """A chest a cat sits on does not open, nor does a comparator see into it (ChestBlock.isCatSittingOnChest), and neither does the other
+    half of a double one; a cat that only stands there
     is in nobody's way, nor is one that sits on an ender chest. Hers sits down on a chest by itself (CatSitOnBlockGoal) - which is
     shown, and is nothing it was told -, and gets up when the chest is gone."""
     a = monster_start(srv)
@@ -157,11 +158,11 @@ def cat_on_a_chest_keeps_it_shut(srv: Server):
 
     def opens(pos: tuple, seq: int) -> bool:
         click(a, pos, 1, seq=seq)
-        settle(a)
+        collect(a)
         if not a.window:
             return False
         close_window(a)
-        settle(a)
+        collect(a, 12)      # (...and its lid is down again)
         return True
 
     def reads() -> str:
@@ -180,8 +181,19 @@ def cat_on_a_chest_keeps_it_shut(srv: Server):
     assert _cat_flags(cat) == CAT_TAME | CAT_SITS, cat.data
     setblock(a, chest, "ender_chest[facing=west]")
     assert opens(chest, 102)
+    # ---- a double one, whose left half the comparator is behind: she sits on the right one.
+    setblock(a, chest, "air")
     _cats_gone(a)
-    setblock(a, comparator, "air")
+    full = 'chest[facing=north,type=left]{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}'
+    setblock(a, (x + 3, y, z), "chest[facing=north,type=right]")
+    assert reads() == "1" and opens(chest, 104)
+    setblock(a, chest, "air")
+    setblock(a, (x + 3, y, z), "chest[facing=north,type=right]")
+    _cat(a, on[0] + 1, on[1], f"{CAT_HERS},{NO_SPEED},Sitting:1b", 0.875)
+    assert reads() == "0" and not opens(chest, 105)
+    for pos in (chest, (x + 3, y, z), comparator):
+        setblock(a, pos, "air")
+    _cats_gone(a)
 
     # ---- by itself: the first look of the goal finds the chest, and it goes there and sits.
     setblock(a, chest, "chest[facing=west]")
@@ -195,17 +207,34 @@ def cat_on_a_chest_keeps_it_shut(srv: Server):
 
 @test()
 def cat_lies_down_on_a_bed(srv: Server):
-    """Hers looks for a bed within eight blocks of it and lies there (CatLieOnBlockGoal), which is shown, and purrs every five ticks -
-    until it is told to sit. A stray does not."""
+    """Hers finds a bed that is two blocks over the floor it is on and lies there (CatLieOnBlockGoal), which is shown, and purrs every
+    five ticks - until it is told to sit. A stray does not. On a bed that stands on its own floor it only sits: the goal looks two to
+    five blocks over it and three to seven under it (verticalSearchStart: -2, from which the search never comes to nought)."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
-    setblock(a, (x + 2, y, z + 1), "red_bed[facing=south]")
-    setblock(a, (x + 2, y, z + 2), "red_bed[facing=south,part=head]")
-    stray = _cat(a, 5, 1, CAT_STANDS)
+    row = z + 1
+    setblock(a, (x + 3, y, row), "red_bed[facing=west]")
+    setblock(a, (x + 2, y, row), "red_bed[facing=west,part=head]")
+    cat = _cat(a, 7, 1, CAT_HERS)
+    sat = False
+    for _ in range(300):
+        step_game(a, 1)
+        assert not _cat_shows(cat, "kIsLying") and "CatLieOnBlockGoal" not in _running(a, cat), (cat.pos, _running(a, cat))
+        sat = sat or bool(_cat_flags(cat) & CAT_SITS)
+    assert sat, (cat.pos, _running(a, cat))
+    _cats_gone(a)
+    for px in (x + 3, x + 2):
+        setblock(a, (px, y, row), "air")
+    # A step, one of two blocks, and the bed behind it.
+    run_command(a, f"fill {x + 5} {y} {row} {x + 5} {y} {row} stone")
+    run_command(a, f"fill {x + 4} {y} {row} {x + 4} {y + 1} {row} stone")
+    setblock(a, (x + 3, y + 2, row), "red_bed[facing=west]")
+    setblock(a, (x + 2, y + 2, row), "red_bed[facing=west,part=head]")
+    stray = _cat(a, 7, 1, CAT_STANDS)
     step_game(a, 100)
     assert not _cat_shows(stray, "kIsLying") and "CatLieOnBlockGoal" not in _running(a, stray), _running(a, stray)
     _cats_gone(a)
-    cat = _cat(a, 5, 1, CAT_HERS)
+    cat = _cat(a, 7, 1, CAT_HERS)
     assert _until(a, lambda: _cat_shows(cat, "kIsLying"), 400) is not None, (cat.pos, _running(a, cat))
     assert "CatLieOnBlockGoal" in _running(a, cat), _running(a, cat)
     mark = len(a.sounds)
@@ -262,7 +291,7 @@ def cat_brings_something_in_the_morning(srv: Server):
         collect(a, 30, teleports=[])
         assert not _cat_shows(cat, "kRelaxStateOne") and not brought(), (cat.data, brought())
         sleeps()
-    # ---- in the morning. (Nothing in twelve: one time in two million.)
+    # ---- in the morning. (Nothing in twelve: one time in two million - and some more, for what falls at her feet she has before it is seen.)
     for _ in range(12):
         beside_her()
         run_command(a, "tick step 20", ticks=1)
@@ -366,9 +395,10 @@ def cat_is_what_its_egg_says_wherever_it_goes(srv: Server):
     run_command(a, "tick unfreeze")
     cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
     run_command(a, "fill 4 69 4 12 69 12 stone")
-    srv.console("execute as @e[tag=k,limit=1] in minecraft:the_end run tp @s 10.5 70 8.5")
+    reaches(a, "execute in minecraft:the_end run tp @e[tag=k] 10.5 70 8.5")
     pass_ticks((a,), lambda _: of_type(a, "kCat"))
-    assert [_cat_tag(a, "k", path) for path in paths] == was, was
+    # (A selector goes over all three dimensions: what it finds is said some loops later.)
+    assert [shown(reaches(a, f"data get entity @e[tag=k,limit=1] {path}")[0]["with"][-1]) for path in paths] == was, was
 
 
 @test()
@@ -473,7 +503,8 @@ def ocelot_trusts_who_feeds_it(srv: Server):
 @test()
 def ocelot_stalks_a_chicken(srv: Server):
     """An ocelot goes for a chicken on its belly - its pose, by which its client draws it - and runs the last four blocks (OcelotAttackGoal,
-    Ocelot.customServerAiStep). Redstone ore does not light under it while it stalks (isSteppingCarefully), and does where it runs."""
+    Ocelot.customServerAiStep). While it stalks redstone ore does not light under it and a sculk sensor it goes by does not hear it
+    (isSteppingCarefully), and where it runs both do."""
     a = monster_start(srv)
     x, y, z = SPAWN
     chicken = _mob(a, "kChicken", f"summon chicken {x + 13} {y} {z} {{{CAT_STANDS}}}")
@@ -484,14 +515,42 @@ def ocelot_stalks_a_chicken(srv: Server):
     assert _until(a, lambda: ocelot.data.get(D_POSE, (POSE_T, 0))[1] == mc.POSE["kCrouching"], 4) is not None, ocelot.data
     bx, by, bz = math.floor(x), math.floor(y), math.floor(z)
     run_command(a, f"fill {bx + 1} {by - 1} {bz - 6} {bx + 12} {by - 1} {bz + 6} redstone_ore")
+    ear = (bx + 7, by, bz + 3)
+    setblock(a, ear, "sculk_sensor")
     unlit = mc.BLOCK["kRedstoneOre"]
-    lit, ran = set(), False
+    lit, ran, heard = set(), False, False
     for _ in range(400):
-        lit |= {pos for pos, state in step_game(a, 1).items() if pos[1] == by - 1 and state == unlit - 1}
+        told = step_game(a, 1)
         ran = ran or bool(ocelot.data.get(D_FLAGS, (BYTE, 0))[1] & 0x08)
+        lit |= {pos for pos, state in told.items() if pos[1] == by - 1 and state == unlit - 1}
+        if ear in told and not heard:       # (its phase: active)
+            assert ran, "heard while it stalked"
+            heard = True
         if chicken.id not in a.entities:
             break
-    assert chicken.id not in a.entities and ran, (ocelot.pos, ocelot.data)
+    assert chicken.id not in a.entities and ran and heard, (ocelot.pos, ocelot.data, heard)
     # (It begins to run four blocks off its middle, and lights what is under its own.)
     far = {pos for pos in lit if math.hypot(pos[0] + 0.5 - (x + 13), pos[2] + 0.5 - z) > 5}
     assert lit and not far, lit
+
+
+@test()
+def cats_go_where_nobody_is(srv: Server):
+    """A stray and an ocelot are gone when everybody is far off (Mob.checkDespawn) - once they are two minutes old, and not before; one that
+    is somebody's stays, and so does an ocelot that trusts (removeWhenFarAway)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    who = {tag: _mob(a, kind, f'summon {kind[1:].lower()} {x + 3} {y} {z + 2 * i} {{{more},Tags:["{tag}"]}}') for i, (tag, kind, more) in
+           enumerate((("stray", "kCat", CAT_STANDS), ("hers", "kCat", f"{CAT_HERS},{NO_SPEED}"),
+                      ("shy", "kOcelot", CAT_STANDS), ("trusts", "kOcelot", f"{CAT_STANDS},Trusting:1b")))}
+    here = lambda: {tag for tag, e in who.items() if e.id in a.entities}      # noqa: E731
+    run_command(a, f"tp @s {x} {y + 150} {z}")      # (a hundred and twenty-eight are too many; the chunks are the same)
+    step_game(a, 20)
+    assert here() == set(who), here()
+    run_command(a, f"tp @s {x} {y} {z}")
+    sprint(srv, a, 2400)
+    step_game(a, 4)
+    assert here() == set(who), here()
+    run_command(a, f"tp @s {x} {y + 150} {z}")
+    step_game(a, 4)
+    assert here() == {"hers", "trusts"}, here()

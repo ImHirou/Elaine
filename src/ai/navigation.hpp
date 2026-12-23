@@ -123,6 +123,8 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
 // moveTo(entity, speed): the same with a reach of one - but for WallClimberNavigation, whose own has none, and which goes for the
 // entity though it finds no path, as fast.
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
+// ...of one that asks so in every tick (OcelotAttackGoal), as nav_move_to_again is of a place.
+bool nav_move_to_entity_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
 // recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.
 void nav_recompute(Mind& m, const Self& self, NavEnv& env);
 // shouldRecomputePath(pos): a block changed there - is that near the way it has left?
