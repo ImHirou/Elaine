@@ -10,6 +10,10 @@ The whole of them; AGENTS.md has the gate.
   `c.cursor`), written from the vanilla client's handlers; scenarios assert on that model, and `settle()`
   waits whole server ticks. `server_menu()` in run.py makes the server send its whole menu (a click with
   a stale state id): the way to see what the server holds rather than what the client believes.
+  It models what it is told of statistics, advancements, the recipe book and the scoreboard as well; `recv()` hands none of those packets
+  out, `Client.wait(name)` does: the next one of a name that the model takes. Nearly any stack that a scenario gives a player is an advancement
+  by now, and teaches recipes - packets, a toast, a line to everybody, sometimes experience: a scenario that lists what was said passes
+  over the lines with `mcproto.is_announcement`, or turns the rule `show_advancement_messages` off.
   It has no ticks, and a client that says twice in one of its ticks where it is is put out: every place it sends is the last
   word of a tick (`Client.ends_ticks`: `client_tick_end` goes out behind it), and a scenario sends one by itself where a tick
   without a move matters (what a player is known to move by is nothing then). A probe's bot says itself when its tick ends (`Bot.tick_end`).
@@ -22,9 +26,12 @@ The whole of them; AGENTS.md has the gate.
   `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
 - **Where a scenario goes**: a mob family's in a file of its own, `tests/integration/scenarios/<family>.py` - run in the names of
   `run.py`, whose helpers, `mc` and `@test` it uses without an import; the first line is the SPDX one, and the names of its
-  tests begin with the family's (`def test_wolf_sits(srv)`) -, everything else in `run.py`. A family's steps of the mob probe
+  tests begin with the family's (`def test_wolf_sits(srv)`) -, so is what is kept of
+  what players did and who may come in, a file a part (`stats.py`, `teams.py`, `access.py`...: `docs/conventions/records.md`), with
+  the steps of its probe in `tools/vanilla/record_steps/<part>.py`; everything else is in `run.py`. A family's steps of the mob probe
   are `tools/vanilla/mob_steps/<family>.py` (its `__init__.py` says what one has), its unit tests
   `tests/unit/mobs/<family>_test.cpp`: what lies there is built.
+- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` that refuses, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

@@ -94,7 +94,7 @@ split is no call on the path of a packet. `docs/conventions/platforms.md`.
 - **An owner that has no player of a connection yet** - the hub, a game until it has said its first word - only
   keeps what it reads: 64 KiB and 256 packets of it, and no more until that word (`Conn::awaited`). What is read
   behind the packet that sends a player across is kept too, by the game it leaves (`server::Strays`).
-- **Slots**: `max-players` + 256 for each reactor. With fewer than sixteen free a newcomer takes the place of one
+- **Slots**: `Settings::seats()` (`max-players`, and those whom `ops.json` lets in past it) + 256 for each reactor. With fewer than sixteen free a newcomer takes the place of one
   that was told to go, or else of the one, not yet in play, that has let us wait longest for what an honest
   client does soon (`Reactor::make_room`).
 - **The last resort** (`ReactorConfig`): closed is who lets 16 MiB wait to be sent to it while it takes nothing
@@ -200,7 +200,8 @@ entity is id N" is an array lookup. A despawn tells its viewers at once, in orde
 be handed out again; but a client goes on hitting what is gone for as long as its line takes to say so,
 and by then the number must not be an arrow's (vanilla never gives one twice, and puts out who hits an
 arrow). So a freed slot rests: half a minute, the first freed the first given again, while the table
-grows - and no more than 65,536 at a time (`Store::kRestMs`). The slots below max-players are seats: a player's
+grows - and no more than 65,536 at a time (`Store::kRestMs`). The slots below `Settings::seats()` (max-players, and those
+whom `ops.json` lets in past it) are seats: a player's
 slot is the seat it was given (`entity::Seats`, the lowest free), what is not a player takes a slot
 above them, and two bits of a handle's generation name the store's dimension
 (`docs/conventions/dimensions.md`, "Ids and handles").
@@ -588,8 +589,6 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
   *and* the server), and its `onGround` is what that found unless a packet of the same tick said
   otherwise: a client that says "in the air" and sends nothing more is on the ground a tick
   later there, and stays in the air here. A real client says where it is whenever it moves.
-- The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`): there are none. (The experience of
-  ores, sculk and spawners - `DropExperienceBlock.spawnAfterBreak` and its like - is in "Experience".)
 - **A block whose class is not ported** - a beehive,
   a decorated pot; they are in imported and generated worlds - is mined by `Block`'s own rules: its
   class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, and it drops what its
@@ -1407,8 +1406,8 @@ are the sign's too: four lines, each a text component as a tag, a dye, whether i
   read when its chunk is, like a chest with a name.
 
 Not vanilla's: `Mth.atan2` is a table there and the library's function here, so that a player
-standing exactly beside a sign may be on its other side; a text with a selector or a score is
-not read at all, so `allow_op_features` never resolves one.
+standing exactly beside a sign may be on its other side; a text with a selector is not read at
+all, so of what `allow_op_features` resolves there is a score alone.
 
 ### The rest of two families
 
@@ -1581,10 +1580,8 @@ differs:
 - `update_recipes` at join carries the same nine property sets (which items a furnace takes...)
   and the stonecutter's recipes, byte for byte (a client lists them itself: the server is sent
   the place of one among those of the input);
-- ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
-  What a furnace has cooked it pays ("Experience");
-- an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
-  it is never a `player_explosion`.
+- ores blown up by a player's TNT give no experience, though who lit it is known (`Game::tnt_owner`).
+  What a furnace has cooked it pays ("Experience").
 
 ## Block updates (src/server/blocks/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
 
@@ -2012,8 +2009,7 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: sleep's statistics (but the one the phantoms
-come by, `Player::since_rest`), the advancement, pistons. (A villager in one: `docs/conventions/beds-and-sleep.md`.)
+(section sleep) show. Not there: pistons. (A villager in one: `docs/conventions/beds-and-sleep.md`.)
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
@@ -2901,7 +2897,8 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`; who lit a TNT; the world border; statistics and advancements.
+`DeathLootTable`; the world border. What a hit and a death say of who did it is counted and told: `docs/conventions/records.md`,
+"What a body, a fight and a death say".
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -3006,12 +3003,11 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   add to one value (sharpness and smite on one sword, by a command) the sum may differ in its last bit.
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
-- Not there: teams; the dust a
+- Not there: the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
   landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
   what an entity does when it is clicked (`interact` is
-  read for the crouch it carries, no more); the impulse context is not kept in a player's file;
-  statistics and advancements.
+  read for the crouch it carries, no more).
 
 ## Hunger and eating (src/server/items/food.hpp, eating.cpp, src/item/food.*, tools/mcgen/gen_food.py)
 
@@ -3037,8 +3033,8 @@ left only at the moment it has none.
 What tires a player comes through `Game::cause_exhaustion`, which is `Player.causeFoodExhaustion`
 - nothing, for one nothing hurts:
 
-- a way (`Game::moved_so_far`: `ServerPlayer.checkMovementStatistics`), by the centimetre and
-  rounded as Java rounds: swimming, or with its eyes or body in water, a hundredth of a point a
+- a way (`Game::moved_so_far`: `ServerPlayer.checkMovementStatistics`, which counts it too: `docs/conventions/records.md`,
+  "Statistics"), by the centimetre and rounded as Java rounds: swimming, or with its eyes or body in water, a hundredth of a point a
   block; sprinting on the ground a tenth; walking nothing;
 - a jump: a packet that says "in the air" and is higher than the one before, from a player that
   was on the ground (`handlePlayerPositionChange`) - a twentieth, a fifth when sprinting;
@@ -3317,8 +3313,8 @@ hop decides: which orb is taken when, and whether the dead bot is still there to
   middle of the block. Which blocks, and their ranges, are `gen::experience::kBlocks`
   (`gen_experience.py`): the range is a field of the block where its class keeps one and the
   constant of the method where it does not, and there the generator holds the method's text to
-  what it was read as. Not for a block an explosion took: vanilla gives it only when a player set
-  the explosion off, and who lit a TNT is not kept.
+  what it was read as. Not for a block an explosion took: vanilla gives it when a player set
+  the explosion off, and that is not asked here (`Game::tnt_owner` knows it).
 - **A mob.** `LivingEntity.dropExperience`, behind its loot: if a player's hit is remembered, what
   its kind's `getBaseExperienceReward` answers. That is `Mob.xpReward` - a field every class sets
   in its constructor, or does not - with one to three points more for each thing the mob still
@@ -3343,7 +3339,7 @@ it lives five minutes at most. Whom it follows is asked of every player while th
 
 Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
-entity that is gone, and flies on to where it was; the rule `keep_inventory`; trading; statistics and advancements.
+entity that is gone, and flies on to where it was; the rule `keep_inventory`.
 
 ## Projectiles (src/server/entities/projectiles.cpp, ageable.cpp, src/phys/physics.*)
 
@@ -3720,7 +3716,7 @@ block state is saved as its block's name alone when it is the default one and as
 - **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks...; `InhabitedTime` is read: `Chunk::inhabited`):
   kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
   generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made. Of the structures one thing is
-  read besides: the boxes of those that say themselves what spawns in them (`server/save/import_structures.cpp`).
+  read besides: the boxes of those that say themselves what spawns in them, and of those an advancement asks for (`server/save/import_structures.cpp`).
 - **The generator**: a flat world goes on as it was made (its layers and biome are read from
   `world_gen_settings.dat`). For vanilla's terrain there is no generator here: beyond what was
   explored there, the world ends (`world::EmptyGenerator`). What a stand-in generates is marked as
@@ -4909,7 +4905,8 @@ the chunk begins to tick, so the day it can be made it is. Who came riding is se
 **What comes by itself in a structure** (`worldgen/spawn_boxes.*`, `Chunk::structure_boxes`; `Game::spawns_at`). Vanilla keeps every
 start in the chunk it begins in and a reference to it in each chunk it reaches, for as long as the world is there, and its
 `NaturalSpawner` goes through their pieces at every attempt. Here a start is gone when the chunks about it are made. Six structures
-have lists of mobs of their own, and what is asked of them is only where they are: so a chunk keeps the boxes of those six, cut to
+have lists of mobs of their own, and what is asked of them is only where they are: so a chunk keeps the boxes of those six - and the pieces' of three
+more, a bastion's, an end city's and a stronghold's, for an advancement asks whether a player is in one (`kAskedPieces`) -, cut to
 itself, eight bytes each - nothing is looked up in another chunk, and a chunk that has none, as most, costs an attempt one test. They
 are a function of the seed like the blocks, so a world that was made before chunks kept them is told them by its generator, chunk by
 chunk as they are read; what a vanilla world says of its own is read when it is imported.
@@ -5081,7 +5078,7 @@ Nothing is taken that vanilla throws out, and nothing thrown out that vanilla ta
 found one such case: an entity type that does not exist is a pig to vanilla, not an error - its
 registry has a default.)
 
-Not read, and answered "unsupported" (the stack is refused): the contents score, selector, nbt
+Not read, and answered "unsupported" (the stack is refused): the contents selector, nbt
 and object (a selector is a parser of its own); the hover events `show_item` and `show_entity`;
 the click events `show_dialog` and `custom`; a shadow colour given as four floats; a URL that is
 not plainly one (`java.net.URI` decides those; `http(s)://host[:port]/path?query#fragment` in
@@ -5163,7 +5160,7 @@ SPSC ring (`Console`), which mails them to the overworld's game - the lines of o
 together, so that one loop runs them all. There they run after the players' packets, as in
 vanilla, with level 4, from the world's spawn. It is how the first operator is made. The
 operators are the hub's to keep: a game that runs `/op` changes its own list and tells the hub,
-which writes `ops.json` (and will tell the other games).
+which writes `ops.json` and tells the other games.
 
 `CommandSourceStack.sendSuccess` is `Game::command_success`: the source reads the message; if
 the command says so, every other operator reads `[Steve: message]` in grey italics and the log
@@ -5194,9 +5191,9 @@ transcode did not read; they are read now for clients' components too.
 `Game::select` is `EntitySelector.findEntities` / `findPlayers` over the entity table: by name,
 by UUID, or `@p @a @r @s @e @n` with the options `type` (and `#tags`, negated or not), `name`,
 `distance`, `x y z`, `dx dy dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`,
-`level`, `tag`, `team` - `gamemode` against the player's own, the last three against what every
-entity here has (level 0, no tags, no team). Entities are found by a scan of the table's columns, players by a scan of
-the player rows: no index is kept for a question a person types.
+`level`, `tag`, `team` (of what is tame its owner's, where it has none of its own), `scores` and
+`advancements`. Entities are found by a scan of the table's columns, players by a scan of the player
+rows: no index is kept for a question a person types.
 
 A block argument is a block's name and properties (`chest[facing=east,type=left]`), resolved
 against the block's property table (generated: every block's properties, values and strides),
@@ -5240,13 +5237,11 @@ player on `/give` with its sound, a sound played from two blocks away at its lea
 player reads. The command trees agree node for node as far as ours goes - names, order,
 parsers and their properties, what runs, what redirects - with what differs listed here:
 
-- `/op` and `/deop` name `minecraft:ask_server` for their argument's suggestions in vanilla
-  (who is not an operator yet; who is one); here the client completes player names itself;
 - vanilla shows a summoned entity the moment it is made, before the command's answer; here it
   appears with the tick's other entities, after it (the tracker's one deliberate difference);
-- left out of the comparison because the things do not exist here: "has made the advancement"
-  after a `/give`, "left the game" after a `/kick`, grass turning to dirt under a block a
-  command put on it;
+- left out of the comparison: "has made the advancement" after a `/give`, for when it comes is each
+  server's own (`records_probe.py` compares those), "left the game" after a `/kick`, grass turning to dirt
+  under a block a command put on it;
 - a vanilla server asked to op a name it has not seen asks Mojang whose it is - even in
   offline mode - and ops that account. Here an unseen name in offline mode is its own profile.
 
@@ -5284,8 +5279,7 @@ None of it is touched unless a command runs.
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: of a player
-  everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
-  is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
+  its recipe book and its ender chest. `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
   follow range is made of its UUID here. A player's `Motion` is zero where vanilla's stands under one
   tick of gravity.
@@ -5301,13 +5295,8 @@ None of it is touched unless a command runs.
   as in vanilla.
 - `/kill`: what lives dies of it as of any hit ("Health and damage") - with nothing dropped by a
   mob, yet.
-- `/teammsg` answers what vanilla answers a player who is in no team: there are no teams.
-- `/op` of someone who is not online works by name only in offline mode (the name is its own
-  profile); in online mode Mojang would have to be asked.
-- Suggestions the server computes (`ask_server`) are answered for `/time` (see "Time"); `/op`
-  and `/deop` still leave their argument to the client's own completion of player names.
-- Every command about something that does not exist: weather, scoreboards and teams, `execute`,
-  `clear` (the inventory can do it; its item predicates are the work), bans and the whitelist.
+- Of `/execute` all but `in` and `run`, and every command about something that does not exist here.
+  (`/op`, `/ban` and `/whitelist` of somebody who is not here: `docs/conventions/access.md`, "Names".)
 
 ## Chat (src/server/chat.cpp)
 
@@ -5383,7 +5372,7 @@ the pseudo-code of the jar shows as a pre-increment); with that, nothing differs
   messages, telling everyone of a session (`player_info_update`: `INITIALIZE_CHAT`), and per
   recipient a `MessageSignatureCache` and the window of what it has been sent
   (`LastSeenMessagesValidator`, `chat_ack`). Until then `enforcesSecureChat` is false, honestly.
-- Text filtering (`FilterMask`: everything passes), `/tellraw`, teams.
+- Text filtering (`FilterMask`: everything passes).
 - A packet that is no chat packet - a message of more than 256 characters - is skipped; vanilla
   disconnects its sender.
 

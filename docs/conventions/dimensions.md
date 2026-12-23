@@ -77,7 +77,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
-| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind the one mutex there is ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
@@ -644,8 +644,9 @@ back in the next; here it is always the next.
   before it.
 - **At once, and one for the server** - `server::Shared` (built: `shared.hpp`, `tests/unit/dimensions_test.cpp`): a
   loot table that names no seed draws from the world's sequence in the tick its container is opened, a map takes the
-  next number when it is made. Neither can wait for mail and both are cold, so they are behind a mutex, the one
-  rule 1 allows ("mutexes exist only on cold paths"). What is there is reached through `Shared::Held`, which holds
+  next number when it is made. Neither can wait for mail and both are cold, so they are behind a mutex, as
+  rule 1 allows ("mutexes exist only on cold paths"; the scoreboard, the door and the names, which `Shared` has too, have
+  one each: `records.md`, `access.md`). What is there is reached through `Shared::Held`, which holds
   the mutex while it lives (a sequence is drawn from by reference: the draw is inside). Nothing is added there that
   a tick could want twice. (How many maps there are is asked without it, by anybody at any time: `Shared::last_map()`
   is a count that is only read, as `Mail::Box::holds` is.)
@@ -826,8 +827,7 @@ is a game's, and a command a plugin adds is added in each.
 
 The whole list. Each is the decision's price, not a gap to be closed later.
 
-1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick. (A player has no
-   tick of its own in between, and none of its statistics of time, `play_time` and the like, counts one.)
+1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick.
 2. A portal's other side is found or built after the entity has left; where vanilla would not have let it leave,
    it comes back a loop or two later.
 3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs
