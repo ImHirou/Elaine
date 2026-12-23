@@ -260,6 +260,31 @@ def record(p) -> dict:
     read()
     out.append(("a wither kills whom B had hit", {"a rose stands": a.block(x, y, z) == mc.BLOCK["kWitherRose"], "about": p.items_of(known)}))
 
+    # ---- without the rules mob_griefing and mob_drops
+    begin()
+    for rule in ("mob_griefing", "mob_drops"):
+        lock.console(f"gamerule minecraft:{rule} false")
+    eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)
+    lock.console(f"setblock {x + 1} {y} {z} minecraft:glass")
+    _, bat = p.summon_even("bat", *map(float, w((3, 0, 3))), ",NoAI:1b")
+    lock.console(f"damage @e[tag={tag},limit=1] 1")
+    lock.sync()
+    read()
+    known, heard = len(a.added), len(a.level_events)
+    lock.run(22)
+    read()
+    facts = {"the glass is there": a.block(x + 1, y, z) != 0, "heard": events(heard)}
+    lock.console(f"damage @e[tag={bat},limit=1] 1000 minecraft:wither_skull by @e[tag={tag},limit=1]")
+    lock.console(f"kill @e[tag={tag}]")
+    lock.sync()
+    lock.run(1)
+    read()
+    facts["a rose stands"], facts["about"] = a.block(*w((3, 0, 3))) == mc.BLOCK["kWitherRose"], p.items_of(known)
+    out.append(("a wither without mob_griefing and mob_drops", facts))
+    for rule in ("mob_griefing", "mob_drops"):
+        lock.console(f"gamerule minecraft:{rule} true")
+    lock.sync()
+
     # ---- it dies, and it is peaceful
     begin()
     eid, tag = p.summon_even("wither", x + 0.5, float(y), z + 0.5, STILL)

@@ -16,7 +16,7 @@
 // (getRawBrightness(pos, 0)): it grows by night under an open sky.
 //
 // What is NOT here:
-//   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
+//   * spawn protection: any player that is large enough tramples;
 //   * a ravager in a crop (CropBlock.entityInside, PitcherCropBlock's): no mob walks;
 #include "server/game.hpp"
 
@@ -108,9 +108,11 @@ void Game::push_entities_up(const world::Aabb& gained) {
 }
 
 // FarmlandBlock.fallOn, before Block's: the further the fall the likelier, what lives and is
-// large enough - a player, a cow; not a chicken, not a calf - tramples the farmland it comes down on.
+// large enough - a player, a cow; not a chicken, not a calf - tramples the farmland it comes down on: whoever is no
+// player, while the rule mob_griefing holds.
 void Game::trample(u32 row, BlockPos pos, double distance) {
     if (!(static_cast<double>(random_float()) < distance - 0.5) || !living(row)) return;
+    if (!mob_griefing_ && row >= players_.size()) return;
     const BlockState state = state_for_client(pos);
     if (world::block_info_of(state).kind != block_kind::kFarmland) return;
     const PoseSize size = size_of(row);

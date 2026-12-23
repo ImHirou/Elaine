@@ -11,9 +11,8 @@
 //   LivingEntity.createWitherRose     what it killed leaves a rose
 // It is built in server/blocks/golems.cpp (WitherSkullBlock.checkSpawn).
 //
-// What is NOT here: two game rules are as they are made - mob_griefing, on: it breaks blocks and plants its roses, its blasts
-// take theirs -, mob_drops likewise; its scale (getScale: where its heads are, how wide it breaks), which nothing here has; the
-// advancement of having built one; what its client draws of it (which way its two heads look, its smoke).
+// What is NOT here: its scale (getScale: where its heads are, how wide it breaks), which nothing here has; the advancement of
+// having built one; what its client draws of it (which way its two heads look, its smoke).
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -203,6 +202,7 @@ struct ClassCode<Wither> {
         Game& g = t.g;
         Game::Blast blast = Game::tnt_blast();
         blast.by_source = true;
+        blast.interaction = Game::Blast::kMob;
         g.explode(t.self.x, t.self.eye_y(), t.self.z, 7.0f, t.slot, &blast);
         if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;
         if (!g.silent(t.row)) g.global_level_event(kLevelEventWitherSpawns, block_of_it(t), 0);
@@ -259,7 +259,8 @@ struct ClassCode<Wither> {
         }
         const u32 target = g.target_of(t.row, t.mind);
         set_head_target(g, t.row, 0, target != kNone ? g.ents_.net_id(target) : 0);
-        if (o.destroy_blocks_tick > 0 && --o.destroy_blocks_tick == 0) {
+        // "if (this.destroyBlocksTick == 0 && level.getGameRules().get(GameRules.MOB_GRIEFING))"
+        if (o.destroy_blocks_tick > 0 && --o.destroy_blocks_tick == 0 && g.mob_griefing_) {
             break_about(t);
             if (t.row == kNone) return;
         }
@@ -304,6 +305,7 @@ struct ClassCode<Wither> {
 
     // dropCustomDeathLoot, behind Mob's: "spawnAtLocation(level, Items.NETHER_STAR)", and "setExtendedLifetime()".
     static void drops(Game& g, u32 row, const DamageSource&) {
+        if (!g.mob_drops_) return;  // shouldDropLoot
         g.spawn_item(ItemStack(gen::item::kNetherStar, 1), g.ents_.x[row], g.ents_.y[row], g.ents_.z[row], 10,
                      static_cast<u64>(i64{kStarAge}));
     }
@@ -366,7 +368,8 @@ void Game::make_invulnerable(u32 row) {
 
 // LivingEntity.createWitherRose(killer), of whoever has just left what it leaves - a player too (ServerPlayer.die): who died by a
 // wither leaves a rose where its feet were, where one can stand in air, and else one to pick up. The killer is getKillCredit():
-// the player whose hit it remembers, and nobody else then; else who of the living hurt it last.
+// the player whose hit it remembers, and nobody else then; else who of the living hurt it last. Without the rule mob_griefing
+// none is planted.
 void Game::create_wither_rose(u32 row) {
     if (LIKELY(vitals_of(row).by_player.some)) return;
     const u32 killer = last_hurt_by_mob(row);
@@ -374,7 +377,7 @@ void Game::create_wither_rose(u32 row) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const BlockPos pos{floor_int(x), floor_int(y), floor_int(z)};
     const auto rose = static_cast<world::BlockState>(gen::block::kWitherRose);
-    if (world::is_air(world_.block(pos.x, pos.y, pos.z)) && can_survive(rose, pos)) {
+    if (mob_griefing_ && world::is_air(world_.block(pos.x, pos.y, pos.z)) && can_survive(rose, pos)) {
         set_block(pos, rose);
         return;
     }

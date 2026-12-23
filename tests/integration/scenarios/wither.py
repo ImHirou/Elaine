@@ -395,3 +395,36 @@ def wither_goes_through_no_portal(srv: Server):
     step_game(a, 5)
     settle(a)
     assert w.id in a.entities and len(a.bars) == 1, (a.entities, a.bars)
+
+
+@test()
+def wither_goes_by_the_rules(srv: Server):
+    """Without the game rule mob_griefing it breaks nothing about it, neither its own blast nor a blue skull's takes a block, and whom
+    it kills leaves a rose to be picked up and none that stands; without mob_drops it leaves no star."""
+    a = monster_start(srv)
+    y = -60
+    for rule in ("mob_griefing", "mob_drops"):
+        assert said_one(a, f"gamerule minecraft:{rule} false") == tr("commands.gamerule.set", rule, "false")
+    glass = (17, y, 8)
+    setblock(a, glass, "glass")
+    w = _mob(a, "kWither", f"summon wither 16.5 {y} 8.5 {{{WITHER_STILL}}}")
+    assert _wither_hurts(a, w, "1")
+    a.level_events.clear()
+    assert not step_game(a, 21) and not [e for e in a.level_events if e[0] == 1022], a.level_events
+    # (Its own blast: the last tick of its strength.)
+    other = _mob(a, "kWither", f"summon wither 24.5 {y} 8.5 {{{WITHER_STILL},Invul:1}}")
+    a.explosions.clear()
+    assert not step_game(a, 1)
+    settle(a)
+    assert [blast["radius"] for blast in a.explosions] == [7.0], a.explosions
+    _mob(a, "kWitherSkull", f"summon wither_skull 15.5 {y + 0.5} 12.5 {{Motion:[0d,0d,-0.5d],dangerous:1b}}")
+    setblock(a, (15, y, 10), "glass")
+    a.explosions.clear()
+    assert not step_game(a, 8) and [blast["radius"] for blast in a.explosions] == [1.0], a.explosions
+    cow = _mob(a, "kCow", f"summon cow 12.5 {y} 12.5 {{NoAI:1b}}")
+    got = run_command(a, f"damage {_dashed(cow)} 1000 {WITHER_KILLS} {_dashed(w)}")
+    settle(a)
+    assert (12, y, 12) not in got["blocks"] and len(items_of(a, "kWitherRose")) == 1, (got["blocks"], of_type(a, "kItem"))
+    run_command(a, f"kill {_dashed(other)}")
+    settle(a)
+    assert not items_of(a, "kNetherStar"), of_type(a, "kItem")

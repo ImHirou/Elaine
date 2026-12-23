@@ -10,8 +10,7 @@
 //   SmallFireball.onHitEntity           five seconds alight and five points; a hit that does nothing takes the fire back
 //   SmallFireball.onHitBlock            a fire where it came from
 // Its fall is cut at the head of its aiStep (gen_physics.FALL_KEPT_FIRST), and its light is its own (Game::brightness_of).
-// What is NOT here: the smoke and the sound of a blaze that its client makes (Blaze.aiStep, on the client); the
-// game rule mob_griefing, which is as it is made - on: a blaze's fireball sets fire to what it hits; Blaze.isOnFire,
+// What is NOT here: the smoke and the sound of a blaze that its client makes (Blaze.aiStep, on the client); Blaze.isOnFire,
 // which is its charge - powder snow and a cauldron of water ask a blaze in them for its fire here, which it never has,
 // where a charged one would melt the snow and lower the water.
 #include <cmath>
@@ -292,13 +291,13 @@ void Game::fireball_hit_entity(u32 slot, u32 victim, const double at[3]) {
 }
 
 // SmallFireball.onHitBlock, then onHit: the block is told (BlockState.onProjectileHit), and where it came from, if that
-// is air, a fire is lit ("setBlockAndUpdate(pos, BaseFireBlock.getState(level, pos))": of a mob's, while mobs may
-// grief - they may). Then it is gone.
+// is air, a fire is lit ("setBlockAndUpdate(pos, BaseFireBlock.getState(level, pos))") - "if (!(owner instanceof Mob) ||
+// getGameRules().get(MOB_GRIEFING))". Then it is gone.
 void Game::fireball_hit_block(u32 slot, const world::ClipHit& hit, BlockState state) {
     shot_hits_block(slot, hit, state);
     if (!is_shot(slot)) return;
     const BlockPos pos{hit.x + world::kStepX[hit.face], hit.y + world::kStepY[hit.face], hit.z + world::kStepZ[hit.face]};
-    if (world::is_air(world_.block(pos.x, pos.y, pos.z))) set_block(pos, fire_state(pos));
+    if (!spared_by_rule(shot_owner(slot)) && world::is_air(world_.block(pos.x, pos.y, pos.z))) set_block(pos, fire_state(pos));
     if (!is_shot(slot)) return;
     shot_landed_in(slot, {hit.x, hit.y, hit.z});
     remove_shot(slot);

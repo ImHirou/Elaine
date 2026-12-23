@@ -2,7 +2,6 @@
 // What a wither shoots (net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull, 26.3): a Shot that flies by
 // Game::tick_fireball (server/mobs/mob_blaze.cpp) - a blue one, which is `dangerous`, slower (phys::kBlueSkull) -, hurts whom it
 // hits, and blows up: a blue one's blast hardly a block resists (world::BlastRule::kBlueSkull).
-// What is NOT here: mob_griefing, by which its blast leaves the blocks, is as it is made, on.
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -81,6 +80,7 @@ void Game::wither_skull_hit(u32 slot, entity::Handle victim, const double at[3],
     if (!is_shot(slot)) return;
     const u32 row = ents_.by_slot(slot);
     Blast blast = tnt_blast();
+    blast.interaction = Blast::kMob;
     blast.blue_skull = ents_.dangerous(row);
     // Explosion.getIndirectSourceEntity: "projectile.getOwner() instanceof LivingEntity"
     if (const u32 owner = shot_owner(slot); owner != kNone && living(owner)) blast.cause = ents_.slot[owner];

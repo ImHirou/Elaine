@@ -82,21 +82,24 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
 namespace {
 
 // One place about a direction (dir_x, dir_z), as it is drawn: RandomPos.generateRandomDirectionWithinRadians(random,
-// 0.0, horizontalDist, verticalDist, 0, dir.x, dir.z, radians) - an angle about the direction, a distance drawn so that
-// places are spread evenly, and none that falls outside the square (no draw of a height for it: false) - and
+// minHorizontalDist, maxHorizontalDist, verticalDist, 0, dir.x, dir.z, radians) - an angle about the direction, a distance drawn
+// so that places are spread evenly, and none that falls outside the square (no draw of a height for it: false) - and
 // "BlockPos.containing(xt, yt, zt)", then RandomPos.generateRandomPosTowardDirection.
 // `flying_height` is how much higher than drawn.
-ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
-                                      proto::BlockPos& p, i32 flying_height = 0) {
-    const double most = static_cast<double>(horizontal);
+ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, double least, double most, i32 vertical, double dir_x, double dir_z,
+                                      double radians, proto::BlockPos& p, i32 flying_height = 0) {
     const double center = phys::mth_atan2(dir_z, dir_x) - 1.5707963705062866;
     const double angle = center + static_cast<double>(2.0f * ask.random.next_float(ask.random.rng) - 1.0f) * radians;
-    const double dist = (0.0 + std::sqrt(ask.random.next_double(ask.random.rng)) * (most - 0.0)) * 1.4142135381698608;
+    const double dist = (least + std::sqrt(ask.random.next_double(ask.random.rng)) * (most - least)) * 1.4142135381698608;
     const double xt = -dist * std::sin(angle), zt = dist * std::cos(angle);  // Math.sin, Math.cos: HotSpot's own
     if (std::fabs(xt) > most || std::fabs(zt) > most) return false;
     const i32 yt = static_cast<i32>(ask.random.int_below(static_cast<u32>(2 * vertical + 1))) - vertical + flying_height;
     p = toward_direction(ask, most, floor_i(xt), yt, floor_i(zt));
     return true;
+}
+ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
+                                      proto::BlockPos& p, i32 flying_height = 0) {
+    return place_in_direction(ask, 0.0, static_cast<double>(horizontal), vertical, dir_x, dir_z, radians, p, flying_height);
 }
 // A place within a quarter turn - or `radians` - of a direction: DefaultRandomPos.getPosAway's and getPosTowards'
 // lambda, ten times.
@@ -189,6 +192,10 @@ bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out
 }
 
 bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
+    return land_random_pos_away(ask, 0.0, static_cast<double>(horizontal), vertical, from, out);
+}
+
+bool land_random_pos_away(const PosAsk& ask, double least, double most, i32 vertical, const double from[3], double out[3]) {
     // "dirAway = mob.position().subtract(avoidPos); if (dirAway.length() == 0.0) dirAway = new Vec3(nextDouble() - 0.5,
     // 0.0, nextDouble() - 0.5)"
     double dir_x = ask.self.x - from[0], dir_z = ask.self.z - from[2];
@@ -197,9 +204,9 @@ bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const
         dir_x = ask.random.next_double(ask.random.rng) - 0.5;
         dir_z = ask.random.next_double(ask.random.rng) - 0.5;
     }
-    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
+    const bool restrict = ask.self.restricted(most);
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
-        return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
+        return place_in_direction(ask, least, most, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
     });
 }
 

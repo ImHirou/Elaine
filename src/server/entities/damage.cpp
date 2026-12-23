@@ -118,7 +118,12 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     const dmg::Entity& e = dmg::kEntity[type];
     if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
     // A cow's, a pig's, a chicken's: its sound variant's (AbstractCow.getHurtSound: "getSoundSet().hurtSound()").
-    if (const proto::gen::mobs::SoundSet* set = sound_set(row); UNLIKELY(set != nullptr)) return death ? set->death : set->hurt;
+    // (...or what its class has for it: a wolf's armor.)
+    const auto of_class = hooks_of(type).hurt_sound;
+    if (const proto::gen::mobs::SoundSet* set = sound_set(row); UNLIKELY(set != nullptr)) {
+        const u32 sound = death ? set->death : set->hurt;
+        return UNLIKELY(of_class != nullptr) ? of_class(*this, row, source, death, sound) : sound;
+    }
     // Armadillo.getHurtSound: "isScared() ? SoundEvents.ARMADILLO_HURT_REDUCED : SoundEvents.ARMADILLO_HURT"
     if (UNLIKELY(type == entity_type::kArmadillo) && !death && ents_.state(row) != 0)
         return gen::sound::kEntityArmadilloHurtReduced;
@@ -148,8 +153,7 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
         }
     }
     const u32 sound = death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
-    const auto fn = hooks_of(type).hurt_sound;
-    return UNLIKELY(fn != nullptr) ? fn(*this, row, source, death, sound) : sound;
+    return UNLIKELY(of_class != nullptr) ? of_class(*this, row, source, death, sound) : sound;
 }
 
 // LivingEntity.makeSound: Entity.playSound(sound, getSoundVolume(), getVoicePitch()) - not of
@@ -185,8 +189,9 @@ void Game::mark_hurt(u32 row) {
 
 // LivingEntity.knockback(power, xd, zd): thrown away from (xd, zd), half of what it moved by
 // kept, and up if it stands - a player by what its own travel, or its client since, last said of the ground.
-void Game::knockback(u32 row, double power, double xd, double zd) {
-    if (const auto fn = hooks_of(ents_.type[row]).knockback; UNLIKELY(fn != nullptr) && !fn(*this, row, power, xd, zd)) return;
+void Game::knockback(u32 row, double power, double xd, double zd, const Thrown& by) {
+    if (const auto fn = hooks_of(ents_.type[row]).knockback; UNLIKELY(fn != nullptr) && !fn(*this, row, power, xd, zd, by))
+        return;
     // EnderDragon.knockback: "if (phaseManager.getCurrentPhase().isSitting()) return"
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon) && dragon_of(row).sits()) return;
     if (UNLIKELY(creaking_frozen(row))) return;  // Creaking.knockback: "if (!canMove()) return"
@@ -216,7 +221,7 @@ void Game::knockback(u32 row, double power, double xd, double zd) {
 bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
     const u32 slot = ents_.slot[row];
     const ItemStack& stack = ents_.item[row];
-    if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone) return false;
+    if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone || spared_by_rule(source)) return false;
     if (source.is(dmg::kTagIsFire) && stack.resists(world::item_flag::kFireProof)) return false;
     if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
     ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
@@ -237,6 +242,7 @@ bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
 
 // ArmorStand.hurtServer: nothing takes health off one - it is broken, set alight, or wobbles.
 bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
+    if (spared_by_rule(source)) return false;
     const u32 slot = ents_.slot[row];
     const entity::Cold* cold = ents_.cold(row);
     const u32 np = static_cast<u32>(players_.size());
@@ -353,6 +359,13 @@ i32 Game::safe_for(u32 row) const {
 }
 
 // Entity.isInvulnerableToBase.
+// LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)", and its class's.
+bool Game::invulnerable_to(u32 row, const DamageSource& source) const {
+    if (invulnerable_to_base(row, source) || immune_to(row, source)) return true;
+    const auto fn = hooks_of(ents_.type[row]).invulnerable;
+    return UNLIKELY(fn != nullptr) && fn(*this, row, source);
+}
+
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
     const u32 type = ents_.type[row];
     const u32 np = static_cast<u32>(players_.size());
@@ -383,6 +396,15 @@ bool Game::scales_with_difficulty(const DamageSource& source) const {
         case dmg::kScalingAlways: return true;
         default: return false;  // dmg::kScalingNever
     }
+}
+
+// An item, an armor stand, what hangs: "if (!getGameRules().get(MOB_GRIEFING) && source.getEntity() instanceof Mob) return
+// false".
+bool Game::spared_by_rule(u32 row) const {
+    return UNLIKELY(!mob_griefing_) && row != kNone && row >= players_.size() && entity_type::kInfo[ents_.type[row]].mob;
+}
+bool Game::spared_by_rule(const DamageSource& source) const {
+    return UNLIKELY(!mob_griefing_) && source.cause != entity::kNoEntity && spared_by_rule(ents_.by_slot(source.cause));
 }
 
 // Entity.hurtServer, of whatever the entity is. True: it was hurt.
@@ -425,9 +447,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(type == entity_type::kArmadillo)) damage = armadillo_damage(row, damage);
     const u32 np = static_cast<u32>(players_.size());
     const bool player = row < np;
-    // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)"
-    if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;
-    if (const auto fn = hooks_of(type).invulnerable; UNLIKELY(fn != nullptr) && fn(*this, row, source)) return false;
+    if (invulnerable_to(row, source)) return false;
     if (player) {
         const Player& p = players_[row];
         // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
@@ -528,7 +548,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
             else if (direct != kNone)
                 xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
-            knockback(row, kDefaultKnockback, xd, zd);
+            knockback(row, kDefaultKnockback, xd, zd, {&source, damage});
             if (player && !blocked) {  // ServerPlayer.indicateDamage
                 const float dir =
                     static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875 - static_cast<double>(ents_.yaw[row]));
@@ -627,7 +647,7 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
             if (age_of(direct) >= 0) hoglin_throw(direct, pi);
         } else if (!(kept_off >= damage)) {
-            knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
+            knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
         const float seconds = disables_blocking(direct);
@@ -799,20 +819,21 @@ void Game::kill_entity(u32 row, u32 by) {
 // LivingEntity.die, of a mob: it drops what it leaves, is seen to fall over, and lies dying for
 // twenty ticks (tick_vitals).
 void Game::die(u32 row, const DamageSource& source) {
-    entity::Vitals& v = vitals_of(row);
-    if (v.dead) return;
-    if (const auto fn = hooks_of(ents_.type[row]).die; UNLIKELY(fn != nullptr)) {
+    if (vitals_of(row).dead) return;
+    if (const auto fn = hooks_of(ents_.type[row]).die; UNLIKELY(fn != nullptr)) {  // (which may make somebody: the Movers move)
         const entity::Handle dies = ents_.handle(row);
         fn(*this, row, source);
         if ((row = ents_.resolve(dies)) == kNone) return;
     }
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
+        if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon))
         dragon_dying(row);
     else
-        v.dead = true;
+        vitals_of(row).dead = true;
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)
     const entity::Handle self = ents_.handle(row);
@@ -1131,7 +1152,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     body.hurts = 0, body.landed = false;
     body.freezes = 0, body.ignited = body.melted = false;
     // (`body` is not touched again: what melts may drop what lay on it, and a hit may make entities - which moves the Movers.)
-    if (UNLIKELY(melted)) melt(melt_at);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
+    if (UNLIKELY(melted)) melt(melt_at, row);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
     const entity::Handle self = ents_.handle(row);
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);
@@ -1159,7 +1180,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     // WitherRoseBlock.entityInside: where the game is not peaceful, what the wither can hurt withers - two
     // seconds of it ("new MobEffectInstance(MobEffects.WITHER, 40)").
     if (UNLIKELY(hurts & phys::kInWitherRose) && difficulty_ != Difficulty::kPeaceful &&
-        !invulnerable_to_base(row, entity::damage_of(dmg::kWither))) {
+        !invulnerable_to(row, entity::damage_of(dmg::kWither))) {
         add_effect(row, entity::Effect{40, static_cast<u8>(fx::kWither), 0});
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
@@ -1399,14 +1420,14 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     // experience the player would have left (server/blocks/sculk.cpp).
     game_event_of(gen::game_event::kEntityDie, pi);
     const bool consumed = vitals_of(pi).experience_taken;
-    const Text message = death_message(pi);
+    // (Without the rule show_death_messages its client is shown nothing of it - "CommonComponents.EMPTY" - and nobody else.)
+    const Text message = show_death_messages_ ? death_message(pi) : Text::literal("");
     text_scratch_.clear();
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
-    broadcast_system(message);
-    stop_using(pi);  // LivingEntity.die
-    // "if (getGameRules().get(GameRules.FORGIVE_DEAD_PLAYERS)) tellNeutralMobsThatIDied()" - the rule is as it is made.
-    forgive_dead_player(pi);
+    if (show_death_messages_) broadcast_system(message);
+    stop_using(pi);                                      // LivingEntity.die
+    if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied
     if (!players_[pi].spectator()) {
         drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a
