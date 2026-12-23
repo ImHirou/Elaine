@@ -52,8 +52,9 @@ def members(p) -> list:
     p.console("team add reds")
     p.console("team modify reds color red")
     p.console("team add blues")
-    p.console(f"summon cow {p.w(5, 0, 3)} {{{STAYS},Tags:[teams]}}")
-    p.console(f"summon cow {p.w(8, 0, 3)} {{{STAYS},Tags:[teams]}}")
+    # (Whose names begin with an f on either server: a list of a team goes by the letters.)
+    p.console(f"summon cow {p.w(5, 0, 3)} {{{STAYS},Tags:[teams],UUID:[I;-1,-2,-3,0]}}")
+    p.console(f"summon cow {p.w(8, 0, 3)} {{{STAYS},Tags:[teams],UUID:[I;-1,-2,-3,1]}}")
     p.run(2)
     played(p, out, ("join reds", "join nobody", f"join reds {b}", f"join reds {b}", f"join blues {b}", "join blues #fake", "join blues Somebody", "join reds *",
                     "join blues @e[tag=teams,limit=1,sort=nearest]", "join blues @e[tag=none_has_it]", "list blues", "list reds", "leave #fake", "leave #fake",
