@@ -144,6 +144,10 @@ struct ClassHooks {
     // ...and ahead of it: true, what LivingEntity's says of this source is not asked - that no fire hurts its type, that nothing
     // hurts it.
     bool (*vulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ignoreExplosion: true, a blast neither hurts it nor throws it.
+    bool (*ignores_explosion)(const Game& g, u32 row) = nullptr;
+    // getSecondsToDisableBlocking, in the place of LivingEntity's (what its weapon says): Game::disables_blocking asks.
+    float (*disables_blocking)(const Game& g, u32 row) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;

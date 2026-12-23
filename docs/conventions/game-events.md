@@ -82,24 +82,28 @@ Whoever may be warned is warned with everybody within sixteen blocks, by the cou
 (`WardenSpawnTracker`: `Player::warnings`, in the player's file since version 15, ticked with the player - in a frozen game
 too).
 
-**No warden comes yet.** Without a mind (`mob-ai.md`) it would stand where it came up for good, be saved with its chunk, keep every
-shrieker within twenty-four blocks silent, and be killed at no risk. `Game::summon_warden`, the one place that makes one, goes through
-vanilla's twenty tries (`SpawnUtil.trySpawnMob`) all the same, for they are heard: vanilla makes a warden at each floor it finds, which
-plays `WARDEN_AGITATED` eighty blocks about (`Warden.finalizeSpawn`), and asks only then whether there is room for it. So
+**The fourth warning calls one up**: `Game::summon_warden`, vanilla's twenty tries (`SpawnUtil.trySpawnMob`), each at a floor
+somewhere about. Vanilla makes a warden at each it finds and finishes it (`Warden.finalizeSpawn`, `TRIGGERED`), which is heard eighty
+blocks about, and asks only then whether there is room for it. So
 
-- a floor without room is that voice, a try at a time, as in vanilla;
-- room for one ends the tries and is **silent** here - the voice there is of one that comes up, and nothing does;
-- then, as where vanilla found room nowhere: `WARDEN_LISTENING_ANGRY`, and darkness.
+- a floor without room is that voice, a try at a time, and nobody is made for it here;
+- what is asked is asked of one that lies in the ground already, a block high (`kObstructWarden`: the liquid and who is in the way; the
+  blocks of one that stands);
+- where there is room it is made with `SpawnReason::kTriggered`: it comes up, and its client has it do so from the first (the data of its
+  `add_entity`);
+- where there is room nowhere: `WARDEN_LISTENING_ANGRY`. The dark comes either way (`Game::apply_darkness_around`, a warden's own too).
 
-When the warden has a mind: set `Game::kWardenThinks`, and add what else `Warden.finalizeSpawn` does of `TRIGGERED` where
-`summon_warden` says so.
+What it is and does: `server/mobs/mob_warden.cpp`, its rows `tools/mcgen/mobs/warden.py`. **Whom it is angry at** is
+`server/mobs/warden_anger.hpp` (`AngerManagement`), pure: suspects that are here, the angriest first and a player before anybody as
+angry, and those it knows by their UUID alone - from its tag, or gone from here -, whom it looks for every other second. **Whoever has
+a warden notice something** calls `increase_anger` (which asks `can_target`) and `disturb`, as its hooks do.
 
 ## Held to vanilla by
 
 - `compare.py block_probe -k sculk`: `sculk_sensors` (phases tick by tick, wool, range, two in a tick, water, what stands on
   one, amethyst, the calibrated one's inputs), `sculk_events` (what each of some forty things done beside a sensor tells),
   `sculk_shriekers` (four warnings - the fourth where a warden finds no floor, and again where every floor has no room, for vanilla's
-  finds none either), and `sculk` (the catalyst).
+  finds none either), and `sculk` (the catalyst). `compare.py mob_probe -k warden`: one that is called up, and all that it does then.
   Its steps with `heard=True` take each tick with a loop of a standing game behind it: what a block entity changed is shown a
   loop later. Whom a *player's own* tick makes heard (a step in the water, a bite) is counted in loops, not in ticks: keep the
   bots out of it, or let it be over within a step's action. A stack of more than an item allows is refused to a bot, and a step
@@ -113,11 +117,13 @@ When the warden has a mind: set `Game::kWardenThinks`, and add what else `Warden
   is told of every event that somebody was near enough to hear, by either server: put a sensor down, do the thing, and diff
   (a step with `heard=True`). New events are compared that way before they are called done.
 - `tests/integration/run.py -k sculk`, `-k calibrated`, `-k listens`, `-k sneaks`, `-k told_of`, `-k told_to`, `-k warden`; `unit_tests`
-  `Listeners.*`, `GameEvents.*`, `Steps.*`.
+  `Listeners.*`, `GameEvents.*`, `Steps.*`, `Warden*`.
 
 ## Where this differs from vanilla
 
-- No warden comes (above). Beyond what a tick may cost (above) fewer hear, or later.
+- Beyond what a tick may cost (above) fewer hear, or later.
+- A warden's tag may name whom it was angry at for as long as that lasts where vanilla's would not: somebody that is gone without having died
+  is taken for one that may come back. Of a tag it takes 256 suspects.
 - `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
   that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
   not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.

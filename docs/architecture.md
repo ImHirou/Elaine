@@ -274,7 +274,7 @@ a young one of a type whose young have no size here (an ocelot: `Game::can_be_ba
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`, a villager's gossip), and not of others
-(a warden's `anger`); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
+(a slime's `Size`); a `UUID` is taken where `EntityType.loadEntityRecursive` makes the entity
 (`/summon`, a spawner: `Game::summon`'s `named`), whom its `Passengers` name is made with it (`Game::summon_with_riders`), and "Spawn eggs" below lists
 the keys that are left. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of
 what moves here (a mob, a primed TNT, a falling block: `Entity.getGravity` is 0 for it), and stays

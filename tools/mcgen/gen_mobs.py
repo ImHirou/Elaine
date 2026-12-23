@@ -3074,6 +3074,7 @@ inline constexpr unsigned char kNavStrider = 3;      // Strider.StriderPathNavig
 inline constexpr unsigned char kNavFlying = 4;       // FlyingPathNavigation
 inline constexpr unsigned char kNavBee = 5;          // ...a bee's: it stops over whatever is no air
 inline constexpr unsigned char kNavGhastling = 6;    // ...HappyGhast.BabyFlyingPathNavigation: a fluid is not in its way
+inline constexpr unsigned char kNavWarden = 7;       // Warden's: the ground's, to which going up or down is no way at all
 // (...and from here on what goes in the water: ai::in_the_water)
 inline constexpr unsigned char kNavFirstOfWater = 16;
 inline constexpr unsigned char kNavAmphibious = 16;  // AmphibiousPathNavigation: it walks and swims

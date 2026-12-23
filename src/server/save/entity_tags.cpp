@@ -3,7 +3,7 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant). What the others save (whom a warden is angry at) is not read; of those a structure
+// them of what thinks here (a pig's variant). What the others save (how large a slime is) is not read; of those a structure
 // comes with it is kept as the tag said it (kUnread).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,

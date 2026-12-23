@@ -26,6 +26,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -404,6 +405,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
                 continue;
+            if (const auto fn = hooks_of(ents_.type[row]).ignores_explosion; UNLIKELY(fn != nullptr) && fn(*this, row)) continue;
             const PoseSize size = size_of(row);  // (as large as it is now: less of a calf is seen, and its eyes are lower)
             const Hit h =
                 hit(box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(size.eyes),

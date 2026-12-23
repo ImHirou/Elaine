@@ -452,7 +452,7 @@ MEETS = {"": "kMeetsAny", "canBreed": "kMeetsCanBreed"}
 SCHEDULES = {"": "kScheduleNone", "villager_activity": "kScheduleVillager", "baby_villager_activity": "kScheduleBabyVillager"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
-MOST_UPDATES = 6     # the most activities an updateActivity goes through (a piglin's): Brain::update
+MOST_UPDATES = 7     # the most activities an updateActivity goes through (a warden's): Brain::update
 # How many of each stand here: what a family enters behind them (tools/mcgen/mobs/) has its function by name (_named).
 HERE = {"PREDICATES": len(PREDICATES), "FINDERS": len(FINDERS), "STOPS": len(STOPS), "FORGETS": len(FORGETS), "SENSORS": len(SENSORS), "LOOKS": len(LOOKS)}
 

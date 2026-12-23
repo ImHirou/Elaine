@@ -45,9 +45,8 @@ class in `gen_spawning.SCHOOLS`: a salmon's five, else a fish's eight). A tropic
 
 **What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
-with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category of which nothing can come where the
-dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
+with the types there are. (A warden, which no biome lists, is a sculk shrieker's to call: `game-events.md`.) A category of which
+nothing can come where the dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
 `Game::spawn_categories_` has those that a biome or a structure of some chunk lists that has been in this world
 (`natural_categories`, as each enters it), with a type that is made - so no bat is looked for in the nether, whatever its chunks were
 made or imported with.
