@@ -48,8 +48,8 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kHappyGhast || type == entity_type::kVillager ||
-           type == entity_type::kAxolotl || type == entity_type::kSulfurCube;
+    return type == entity_type::kHappyGhast || type == entity_type::kVillager || type == entity_type::kAxolotl ||
+           type == entity_type::kSulfurCube;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
