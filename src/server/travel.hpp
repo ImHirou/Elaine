@@ -180,6 +180,7 @@ struct Arrival {
     // all of this is said of, and sits on nothing (Entity.teleportSpectators, of the passenger's own transition).
     bool beside = false;
     Uuid root{}, mount{};
+    u32 place = 0;  // ...and how many of those who went with it sat there before it: they get on again in that order
     Seat seat;
     u8 clock = 0;   // the dimension by whose clock the game times in that record are,
     u64 wrote = 0;  // and what it said then (Game::rebase)

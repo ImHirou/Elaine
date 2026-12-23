@@ -1641,6 +1641,8 @@ class Game {
     void enter_wall_grid(u32 slot);
     void leave_wall_grid(u32 slot);
     void wake_at_wall(u32 row);
+    // How far a wall's box may reach from where it is: a happy ghast's is four blocks wide.
+    static constexpr double kWallReach = 2.0;
     void be_wall(u32 row, bool on);
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
@@ -1836,6 +1838,8 @@ class Game {
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
     void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
+    i32 ambient_interval(u32 row, const ai::Mind& mind) const;
+    void reset_ambient_sound(u32 row, ai::Mind& mind) { mind.ambient_sound_time = -ambient_interval(row, mind); }
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
     // ---- what swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")

@@ -366,8 +366,7 @@ void Game::merchant_traded(u32 pi, u32 offer) {
     const u32 row = ents_.resolve(players_[pi].open_entity);
     const Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
     if (!m || offer >= m->offers.size()) return;
-    if (ai::Mind* const mind = mind_of(ents_.slot[row]))
-        mind->ambient_sound_time = -static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
+    if (ai::Mind* const mind = mind_of(ents_.slot[row])) reset_ambient_sound(row, *mind);
     if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->reward_trade_xp) {
         const item::Offer sold = m->offers[offer];
         (this->*c->reward_trade_xp)(row, sold);
@@ -380,9 +379,8 @@ void Game::merchant_heard(u32 pi, bool valid) {
     const MerchantClass* const c = row == kNone ? nullptr : merchant_class(ents_.type[row]);
     ai::Mind* const mind = c ? mind_of(ents_.slot[row]) : nullptr;
     if (!mind) return;
-    const i32 interval = static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
-    if (mind->ambient_sound_time <= -interval + 20) return;
-    mind->ambient_sound_time = -interval;
+    if (mind->ambient_sound_time <= -ambient_interval(row, *mind) + 20) return;
+    reset_ambient_sound(row, *mind);
     make_sound(row, valid ? c->yes : c->no);
 }
 
