@@ -231,6 +231,7 @@ void Game::Scores::kill_from_afar(Game& g, u32 victim) {
 // server that keeps none pays a load for it.
 void Game::Scores::gone(Game& g, u32 row) {
     if (row < g.players_.size()) return;
+    if (UNLIKELY(!g.named_away_.empty())) g.named_is_gone(g.ents_.uuid[row]);
     if (UNLIKELY(g.counted_uuids_)) g.write_counted();  // (what it was counted for in this loop goes with it)
     if (LIKELY(!g.shared_.scoreboard().knows_uuids())) return;
     const bool of_team = g.ents_.teams.of(g.ents_.slot[row]) != 0;
@@ -244,6 +245,10 @@ void Game::Scores::gone(Game& g, u32 row) {
 // lock. False: nobody has what is asked for.
 bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits) {
     fits.assign(names.size(), true);
+    if (sel.scored) {
+        for (usize i = 0; i < names.size(); ++i) fits[i] = std::binary_search(sel.scored->begin(), sel.scored->end(), names[i]);
+        return true;
+    }
     const Scoreboard::Held held(g.scoreboard());
     for (const auto& [objective, range] : sel.scores)
         if (!held.objective(objective)) return fits.assign(names.size(), false), false;
@@ -256,6 +261,23 @@ bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<s
         }
     }
     return true;
+}
+std::shared_ptr<const std::vector<std::string>> Game::Scores::who_has(Game& g, const cmd::Selector& sel) {
+    auto who = std::make_shared<std::vector<std::string>>();
+    {
+        const Scoreboard::Held held(g.scoreboard());
+        const auto& [first, within] = sel.scores.front();
+        held.scores_in(first, [&](const std::string& name, const Score& score) {
+            if (!within.matches(score.value)) return;
+            for (usize i = 1; i < sel.scores.size(); ++i) {
+                const Score* const other = held.score(name, sel.scores[i].first);
+                if (!other || !sel.scores[i].second.matches(other->value)) return;
+            }
+            who->push_back(name);
+        });
+    }
+    std::sort(who->begin(), who->end());
+    return who;
 }
 void Game::Scores::keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows) {
     std::vector<std::string> names;
@@ -334,8 +356,11 @@ const Text* Game::Scores::holders(Game& g, const cmd::Value& v, const cmd::Sourc
         out.push_back({std::move(name), std::move(shown), {}});
     };
     if (v.text == "*") {
-        if (wildcard)
-            for (std::string& name : Scoreboard::Held(g.scoreboard()).tracked()) by_name(std::move(name));
+        if (wildcard) {
+            // (Taken first: a temporary in the head of a loop lives as long as the loop, and this one holds the mutex.)
+            std::vector<std::string> all = Scoreboard::Held(g.scoreboard()).tracked();
+            for (std::string& name : all) by_name(std::move(name));
+        }
         return out.empty() ? &kNoScores : nullptr;
     }
     const cmd::Selector& sel = v.selector;

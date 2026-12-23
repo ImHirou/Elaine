@@ -846,14 +846,15 @@ void Hub::on_world(const WorldState& state) {
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
     if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
+    // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,
+    // while no game writes one: once an autosave, then; and behind each that stops, whose last counts are in it.
+    if (state.dimension == kOverworldDimension || stopping_) write_scoreboard();
 }
 
 // world.json: what the world was opened with, the spawn it has now, what each game last handed
-// over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file. Beside it the
-// scoreboard, where anything of it is another than it was when it was last written (server/records/scoreboard_file.cpp).
+// over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file.
 void Hub::write_world() {
     if (info_.dir.empty()) return;
-    if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(scoreboard_file(info_.dir), {board.data, board.len});
     shared_.copy_to(kept_);
     const std::string json = world_json(info_, spawn_, kept_);
     if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)
@@ -861,6 +862,15 @@ void Hub::write_world() {
         return;
     }
     files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
+}
+
+// scoreboard.bin, where anything of it is another than it was when it was last written (server/records/scoreboard_file.cpp) - or
+// where that did not come to the disk.
+void Hub::write_scoreboard() {
+    if (info_.dir.empty()) return;
+    const std::string path = scoreboard_file(info_.dir);
+    if (UNLIKELY(files_.failed(path))) shared_.scoreboard().unsaved();
+    if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
 }
 
 // ---------------------------------------------------------------------------- conducting

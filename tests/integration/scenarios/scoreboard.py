@@ -17,6 +17,14 @@ def _board_start(srv: Server, *names: str) -> list:
     return clients
 
 
+def _pass(*clients: Client, ticks: int = 4) -> None:
+    """What settle() waits for, passing over whatever else has come: an answer that is on its way - to a click, to a mode that somebody
+    else was given - is no mistake here."""
+    for _ in range(ticks):
+        for c in clients:
+            told_by(c, ticks=1)
+
+
 def _score_board(c: Client, line: str) -> list:
     return run_command(c, "scoreboard " + line)["said"]
 
@@ -49,12 +57,12 @@ def scoreboard_is_written_and_shown(srv: Server):
     assert _score_board(a, "players set Alice nothing 1") == [failure(tr("arguments.objective.notFound", "nothing"))]
     assert _score_board(a, "players set Alice kills 5") == [tr("commands.scoreboard.players.set.success.single", kills, _holder("Alice"), 5)]
     assert _score_board(a, "players set Bob,#fake kills 5")[0]["translate"].endswith("set.success.single")      # (a name is anything up to a space)
-    settle(b)
+    _pass(b)
     assert not b.objectives and not b.score_packets, b.score_packets
     # ---- shown: the objective, where, and the scores there are
     assert _score_board(a, "objectives setdisplay sidebar kills") == [tr("commands.scoreboard.objectives.display.set", "sidebar", "kills")]
     assert _score_board(a, "objectives setdisplay sidebar kills") == [failure(tr("commands.scoreboard.objectives.display.alreadySet"))]
-    settle(b)
+    _pass(b)
     for c in (a, b):
         assert c.objectives == {"kills": {"title": "kills", "render": "integer", "format": None}}, c.objectives
         assert c.shown_objectives == {"sidebar": "kills"} and [name for name, _ in c.score_packets[:2]] == ["set_objective", "set_display_objective"]
@@ -69,7 +77,7 @@ def scoreboard_is_written_and_shown(srv: Server):
     assert _score_board(a, "players set * kills 2147483647") == [tr("commands.scoreboard.players.set.success.multiple", kills, 3, 2147483647)]
     _score_board(a, "players add Alice kills 1")
     assert _score_board(a, "players reset Bob,#fake") == [tr("commands.scoreboard.players.reset.all.single", "Bob,#fake")]
-    settle(b)
+    _pass(b)
     assert {who: s["value"] for (who, _), s in b.scores.items()} == {"Alice": -2147483648, "Bob": 2147483647}, b.scores
     # ---- how it is shown
     assert _score_board(a, 'objectives modify kills displayname {text:"Kills",color:"red"}') == \
@@ -80,7 +88,7 @@ def scoreboard_is_written_and_shown(srv: Server):
     assert _score_board(a, "objectives modify kills numberformat styled {bold:true}") == [tr("commands.scoreboard.objectives.modify.objectiveFormat.set", "kills")]
     _score_board(a, 'players display name Alice kills "The one"')
     _score_board(a, "players display numberformat Bob kills blank")
-    settle(b)
+    _pass(b)
     assert b.objectives["kills"]["render"] == "hearts" and b.objectives["kills"]["title"] == {"text": "Kills", "color": "red"}
     assert b.objectives["kills"]["format"]["type"] == "minecraft:styled", b.objectives
     assert b.scores[("Alice", "kills")]["display"] == "The one" and b.scores[("Bob", "kills")]["format"] == {"type": "minecraft:blank"}, b.scores
@@ -89,11 +97,11 @@ def scoreboard_is_written_and_shown(srv: Server):
     _score_board(a, "objectives setdisplay sidebar.team.red kills")
     assert _score_board(a, "objectives setdisplay sidebar") == [tr("commands.scoreboard.objectives.display.cleared", "sidebar")]
     assert _score_board(a, "objectives setdisplay sidebar") == [failure(tr("commands.scoreboard.objectives.display.alreadyEmpty"))]
-    settle(b)
+    _pass(b)
     assert b.shown_objectives == {"list": "kills", "sidebar.team.red": "kills"} and len(b.scores) == 2
     _score_board(a, "objectives setdisplay list")
     _score_board(a, "objectives setdisplay sidebar.team.red")
-    settle(b)
+    _pass(b)
     assert not b.objectives and not b.scores, (b.objectives, b.scores)
     assert _score_board(a, "objectives remove kills") == [tr("commands.scoreboard.objectives.remove.success", red)]
     assert _score_board(a, "players list Bob") == [tr("commands.scoreboard.players.list.entity.empty", _holder("Bob"))]
@@ -136,7 +144,7 @@ def scoreboard_counts_what_a_player_is(srv: Server):
                            "sidebar.team.gray"), kinds):
         _score_board(a, f"objectives add {kind} {kind}")
         _score_board(a, f"objectives setdisplay {slot} {kind}")
-    settle(a, b)
+    _pass(a, b)
     assert not a.scores and a.objectives["health"]["render"] == "hearts" and a.objectives["food"]["render"] == "integer", (a.scores, a.objectives)
     run_command(a, "damage Bob 3")
     pass_ticks((a, b), lambda got: _value(a, "Bob", "health") is not None)
@@ -207,7 +215,7 @@ def scoreboard_counts_a_statistic(srv: Server):
     _score_board(a, "objectives setdisplay sidebar played")
     pass_ticks((a, b), lambda got: (_value(b, "Bob", "played") or 0) >= 20)
     mark, was = len(b.score_packets), _value(b, "Bob", "played")
-    settle(b, ticks=10)
+    _pass(b, ticks=10)
     told = [p["value"] for name, p in b.score_packets[mark:] if name == "set_score" and p["owner"] == "Bob"]
     assert told == list(range(was + 1, was + 1 + len(told))) and len(told) >= 9, (was, told)
 
@@ -221,10 +229,10 @@ def scoreboard_of_two_dimensions(srv: Server):
     a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
     crossed(b, said=False)
     b.send("player_loaded")
-    settle(a, b)
+    _pass(a, b)
     a.mark_chat_read()
     make_op(srv, b, "Bob")
-    settle(a)
+    _pass(a)
     _score_board(a, "objectives add sum dummy")
     _score_board(a, "objectives setdisplay sidebar sum")
     pass_ticks((a, b), lambda got: "sum" in b.objectives)
@@ -248,13 +256,80 @@ def scoreboard_of_two_dimensions(srv: Server):
 
 
 @test()
+def scoreboard_lines_keep_their_order_over_two_dimensions(srv: Server):
+    """Lines that are typed one behind the other, with somebody in the nether: whom `scores` lets through is who has them as the line
+    is typed, and what one line writes the next one reads."""
+    a, b = _board_start(srv, "Alice", "Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    _pass(a, b)
+    a.mark_chat_read()
+    _score_board(a, "objectives add x dummy")
+    _score_board(a, "objectives setdisplay sidebar x")
+
+    def typed(*lines: str, then) -> None:
+        """All of these in one write, so that one loop reads them; until `then` is so, and that it stays so."""
+        a.send_together(*(("chat_command", mc.mc_str(line)) for line in lines))
+        pass_ticks((a, b), then)
+        _pass(a, b, ticks=10)
+        assert then(None), (lines, a.scores, b.xp)
+    # Everybody, then one of them by name.
+    typed("scoreboard players set @a x 0", "scoreboard players set Bob x 5", then=lambda _: (_value(b, "Alice", "x"), _value(b, "Bob", "x")) == (0, 5))
+    # Who has five pays them once.
+    typed(*["scoreboard players remove @a[scores={x=5..}] x 5"] * 3, "scoreboard players add #done x 1",
+          then=lambda _: (_value(b, "#done", "x"), _value(b, "Bob", "x")) == (1, 0))
+    # Who pays is given what they paid for: the levels are given where Bob is, a loop or two after the line behind has taken the price.
+    typed("scoreboard players set Bob x 5", then=lambda _: _value(b, "Bob", "x") == 5)
+    typed("experience add @a[scores={x=5..}] 3 levels", "scoreboard players remove @a[scores={x=5..}] x 5",
+          "experience add @a[scores={x=5..}] 40 levels", then=lambda _: (b.xp and b.xp[2], _value(b, "Bob", "x")) == (3, 0))
+
+
+@test()
+def scoreboard_forgets_who_died_while_a_line_was_on_its_way(srv: Server):
+    """A line that writes a score of every armor stand, once a tick, and in another dimension than they are: one that goes between that
+    dimension's answer and the line has no score behind it. (What is killed and lies there for a second is named by no @e meanwhile: an
+    armor stand is gone at once, as an item is, or a mob that despawns.)"""
+    a, b = _board_start(srv, "Alice", "Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    _pass(a, b)
+    a.mark_chat_read()
+    make_op(srv, b, "Bob")
+    _pass(a)
+    _score_board(a, "objectives add age dummy")
+    _score_board(a, "objectives setdisplay sidebar age")
+    stands = 12
+    for n in range(stands):
+        b.send("chat_command", mc.mc_str(f"summon armor_stand {2 + n}.5 70 12.5 {{NoGravity:1b}}"))
+    pass_ticks((a, b), lambda got: len(of_type(b, "kArmorStand")) == stands)
+    # A server that stands leads its games loop by loop: what Bob says in the loop in which the line is carried out over here is as often
+    # ahead of that as behind it.
+    run_command(a, "tick freeze")
+    for left in range(stands - 1, -1, -1):
+        for n in range(8):
+            a.send("chat_command", mc.mc_str("scoreboard players add @e[type=armor_stand] age 1"))
+            if n == 4:
+                b.send("chat_command", mc.mc_str("kill @e[type=armor_stand,distance=..60,limit=1]"))
+            _pass(a, b, ticks=1)
+        pass_ticks((a, b), lambda got: len(of_type(b, "kArmorStand")) == left)
+        assert len(a.scores) >= left, (left, a.scores)
+    pass_ticks((a, b), lambda got: not a.scores and not b.scores, ticks=1200)
+    _pass(a, b, ticks=10)
+    assert not a.scores, a.scores
+
+
+@test()
 def scoreboard_goes_along(srv: Server):
     """A client keeps its scoreboard when its level is made anew: who changes its dimension is told nothing of it, and what changed
     while it was on its way once, where it arrives - each score as it is by then. Who comes back from death is told nothing either."""
     a, b = _board_start(srv, "Alice", "Bob")
     for line in ("objectives add x dummy", "objectives add y dummy", "objectives setdisplay sidebar x", "players set #a x 1"):
         _score_board(a, line)
-    settle(b)
+    _pass(b)
 
     def sent(place: str, *lines: str) -> list:
         """Bob goes there, and the lines behind it are read by the game he leaves in the same loop. What he is told of the scoreboard."""
@@ -264,7 +339,7 @@ def scoreboard_goes_along(srv: Server):
         crossed(b, said=False)
         b.send("player_loaded")
         pass_ticks((a, b), lambda got: len(a.said(chat)) >= 1 + len(lines) and b.scores == a.scores)
-        settle(b)
+        _pass(b)
         return b.score_packets[mark:]
     assert sent("the_nether") == []
     assert sent("overworld") == []
@@ -291,7 +366,7 @@ def scoreboard_goes_along(srv: Server):
     back = len(b.respawns)
     b.send("client_command", mc.varint(0))
     pass_ticks((a, b), lambda got: len(b.respawns) > back)
-    settle(b)
+    _pass(b)
     assert b.score_packets[mark:] == [], b.score_packets[mark:]
     _score_board(a, "players set #a x 9")
     pass_ticks((a, b), lambda got: _value(b, "#a", "x") == 9)
@@ -408,7 +483,7 @@ def scoreboard_counts_for_who_is_elsewhere(srv: Server):
     run_command(a, pig % 1)
     cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
     a.send("player_loaded")
-    settle(a, b)
+    _pass(a, b)
     a.mark_chat_read()
     assert _value(a, "Alice", "kills") == 1, a.scores
     reaches(a, "kill @e[type=pig]", (b,))
@@ -428,7 +503,7 @@ def scoreboard_in_a_text(srv: Server):
     def told(of: str, more: str = "", to: str = "@a") -> tuple:
         marks = [len(c.chat) for c in (a, b)]
         run_command(a, f'tellraw {to} {{score:{{name:"{of}",objective:"x"}}{more}}}')
-        settle(b)
+        _pass(b)
         got = tuple(c.said(mark) for c, mark in zip((a, b), marks))
         for c in (a, b):
             c.mark_chat_read()
@@ -456,7 +531,7 @@ def scoreboard_in_a_text(srv: Server):
     reaches(a, f"execute in minecraft:the_nether run scoreboard objectives add far dummy {star}", (b,))
     srv.console(f"scoreboard objectives add nobodys dummy {star}")
     srv.typed()
-    settle(a, b)
+    _pass(a, b)
     a.mark_chat_read()
     for slot, name in (("list", "own"), ("sidebar", "far"), ("below_name", "nobodys")):
         _score_board(a, f"objectives setdisplay {slot} {name}")
@@ -482,7 +557,7 @@ def scoreboard_in_a_book(srv: Server):
         pages = b"".join(mc.nbt(page) + b"\x00" for page in written)
         give_stack(c, 36, "kWrittenBook", {"kWrittenBookContent": mc.mc_str("T") + b"\x00" + mc.mc_str("Who") + varint(0) + varint(len(written)) + pages + b"\x00"})
         hold(c, 0)
-        settle(c)
+        _pass(c)
 
     def pages(stack) -> list:
         book = stack[2]["kWrittenBookContent"]
@@ -491,13 +566,13 @@ def scoreboard_in_a_book(srv: Server):
     for c, seq, want in ((a, 1, ["3", "3", "3", written[3], ""]), (b, 1, ["3", "4", written[2], written[3], ""])):
         takes(c)
         use(c, seq, 0.0, 0.0)
-        settle(c)
+        _pass(c)
         assert c.books_opened == [0] and pages(c.slots[36]) == want, c.slots[36]
     run_command(a, "setblock 8 -60 11 lectern")
     takes(b)
     for seq in (2, 3):                                          # laid on it, and its screen
         click(b, (8, -60, 11), 2, seq=seq, cursor=(0.5, 0.5, 0.0))
-        settle(b)
+        _pass(b)
     assert b.window and b.window["type"] == "kLectern", b.window
     assert pages(b.window["slots"][0]) == ["3", "4", "3", written[3], ""], b.window
 
@@ -527,6 +602,13 @@ def scoreboard_of_who_is_gone(srv: Server):
     run_command(a, "kill @e[tag=p]")
     pass_ticks((a,), lambda got: len(a.scores) == 1)
     assert _value(a, "Bob", "x") == 2 and _score_board(a, "players list") == [tr("commands.scoreboard.players.list.success", 1, "Bob")], a.scores
+    # ---- what goes by itself: an item that is picked up, an arrow whose time is over
+    run_command(a, 'summon item 8.5 -60 8.5 {Item:{id:"minecraft:stone"},PickupDelay:60,Tags:["i"]}')
+    run_command(a, 'summon arrow 8.5 -58 14.5 {Tags:["i"],life:1100s,pickup:0b}')
+    said = _score_board(a, "players set @e[tag=i] x 1")
+    assert said == [tr("commands.scoreboard.players.set.success.multiple", _shown_objective("x"), 2, 1)] and len(a.scores) == 3, (said, a.scores)
+    pass_ticks((a,), lambda got: len(a.scores) == 1, ticks=600)
+    assert _value(a, "Bob", "x") == 2, a.scores
 
 
 @test(chunk_unload_seconds=1)
@@ -555,7 +637,7 @@ def scoreboard_of_who_is_away(srv: Server):
                 break
         else:
             raise AssertionError(f"it is {'not ' if there else ''}there yet")
-        settle(a, b)
+        _pass(a, b)
         assert _value(a, pig, "x") == _value(b, pig, "x") == 5, (there, a.scores, b.scores)
         if not there:
             run_command(a, "tp @s 200.5 -60 8.5")
@@ -564,11 +646,11 @@ def scoreboard_of_who_is_away(srv: Server):
     a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
     crossed(b, said=False)
     b.send("player_loaded")
-    settle(a, b)
+    _pass(a, b)
     a.mark_chat_read()
     a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @e[type=pig] 10.5 70 8.5"))
     pass_ticks((a, b), lambda got: of_type(b, "kPig") and not of_type(a, "kPig"))
-    settle(a, b)
+    _pass(a, b)
     assert _value(a, pig, "x") == _value(b, pig, "x") == 5, (a.scores, b.scores)
     a.send("chat_command", mc.mc_str("kill @e[type=pig]"))
     pass_ticks((a, b), lambda got: not a.scores and not b.scores)

@@ -212,13 +212,16 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 - **What a game counts is noted down and written once a loop.** `score_add` and `score_set` ask one bit without the mutex, and where an
   objective has the criterion write a line into `Game::counted_` - criterion, number, and whose: by the name its scores are kept by, since a row
   may be another's, or its player in another dimension, before the loop ends. The loop's end writes them all, in their order, in one hold
-  (`write_counted`). Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
+  (`write_counted`). So what vanilla sends between two of them - the `set_health` between `play_time` and `health` - stands ahead of both here:
+  no client can tell. Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
   game reads or writes the store in between - a command, a selector, a text, somebody who joins - reaches it through **`Game::scoreboard()`**, which
-  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex.
+  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the
+  mutex, and what counts itself (a kill looks up two teams, which nothing that is counted changes).
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
   and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
   something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
-  (difference 4 of `dimensions.md`).
+  (difference 4 of `dimensions.md`) - of a frozen server, whose games begin a loop together, in the same loop or in the next, as the threads
+  fall: a scenario or a probe step across dimensions waits for it and counts no loops.
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
   game it arrives in says the rest (`Scores::catch_up`). Vanilla says nothing of the scoreboard to who changes its dimension or comes back from
   death, and neither does this.
@@ -230,8 +233,26 @@ sends no packet and looks up no row, so names and displays are made before it is
 **The log.** Pieces of 64 KiB, of which the last 4 MiB are kept, whoever has read them: it knows no readers and waits for none. So a game
 that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
 everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
-and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written at its end alone, and
-is held by whoever reads it.
+and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written behind what anybody has
+been handed (`State::unheard`), and is held by whoever reads it. A score that one hold writes a thousand times is one record, written over in its
+place, or a line of `operation` would go past the 4 MiB by itself.
+
+**How long it is held.** Every dimension that counts or tells something waits for whoever holds it. So a line looks each holder up once and not
+once for each pair (`operation`), who wants all the scores of an objective stops at the last (`Kept::scores`), the file is written with the
+overworld's state alone, and **what a loop walks is taken before the loop**: `for (x : Scoreboard::Held(b).tracked())` holds the mutex to the
+loop's end, since C++23. What is left are tens of milliseconds where a hundred thousand names have a score: a newcomer, `players set *`, the file.
+
+**The order of lines.** With somebody in another dimension a line may wait for that game's answer (`dimensions.md`, "Commands"), and one behind
+it may not. A line about the scores of players waits for nobody, if its selector asks only what the list of who is online says (`roster_says`:
+name, game mode, type, `scores`): it is done in its turn. One that waits, and is about something else - `/give @a[scores={coins=10..}]` - is
+about who had them when it was typed (`Selector::scored`): the line behind it that takes the coins has been done by the time it is. One about
+scores that has to wait - `@e`, a tag, a level - asks for them again as it is run, behind the lines that wait ahead of it. That is what
+`dimensions.md`'s difference 5 leaves: such a line writes later than one that was typed behind it.
+
+**Who dies while a line that names it is on its way** (`Game::named_for_another`, `named_is_gone`, `strike_named`): the line would write a score,
+or a team, by the UUID of nobody, for ever. So a game remembers whom it has named for such a line, for as long as that may wait, and strikes off
+again whoever went meanwhile. Whatever takes an entity out of the world for good says `named_is_gone`, first of all - before it asks
+`knows_uuids()`, which the line has yet to make true.
 
 **Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
 written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees
@@ -256,7 +277,8 @@ one: a page with one stays as it was written when who opens the book is no opera
 
 **On disk**: `<level-name>/scoreboard.bin`, a version of its own, everything by its name (`scoreboard_file.cpp` has the layout). The hub writes it
 where it writes `world.json`, if anything changed; a game writes what it has counted before it hands over its last state. One that cannot be
-read is an empty scoreboard, and the log says so. A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
+read is an empty scoreboard, and the log says so; it is moved aside (`scoreboard.bin.unreadable`), and nothing is written over it.
+A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
 cannot be read is left out, where vanilla would begin with none.
 
 ## Teams

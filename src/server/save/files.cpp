@@ -105,7 +105,12 @@ void Files::write_done(base::Task& t) {
     auto* job = static_cast<WriteJob*>(t.data);
     Files& f = *job->files;
     --f.jobs_;
-    if (!job->error.empty()) LOG_ERROR("cannot write %s: %s", job->path.c_str(), job->error.c_str());
+    if (!job->error.empty()) {
+        LOG_ERROR("cannot write %s: %s", job->path.c_str(), job->error.c_str());
+        f.failed_.insert(job->path);
+    } else if (UNLIKELY(!f.failed_.empty())) {
+        f.failed_.erase(job->path);
+    }
     const auto it = f.writing_.find(job->path);
     if (it != f.writing_.end()) {
         if (it->second.stale) {
