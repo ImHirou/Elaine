@@ -194,6 +194,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     const bool ours = ref && !(ref->data & kOpaqueBlockEntity);
     if (!flag(state, info, lectern::kHasBookStride)) {
+        if (p.spectator()) return Used::kPass;  // (getMenuProvider: null without a book, and a spectator is asked no more)
         if (!held.empty() && item::is_lectern_book(held.item())) {
             if (!ours) return of_item(Used::kSuccess);
             ItemStack book = held.with_count(1);  // "book.consumeAndReturn(1, sourceEntity)"

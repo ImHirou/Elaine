@@ -327,7 +327,7 @@ TEST(Access, AListIsInTheOrderOfVanillasMap) {
 
 TEST(Access, AMegabyteOfBansIsRead) {
     std::string json = "[";
-    for (u32 i = 0; i < 12000; ++i) {
+    for (u32 i = 0; i < 14000; ++i) {
         if (i) json += ',';
         json +=
             "{\"uuid\":\"" + text::uuid_string({i, ~u64{i}}) + "\",\"name\":\"Player" + std::to_string(i) + "\",\"reason\":\"\"}";
@@ -337,9 +337,9 @@ TEST(Access, AMegabyteOfBansIsRead) {
     UserList<Ban> list;
     std::string err;
     ASSERT_TRUE(parse_bans(json, false, list, err)) << err;
-    EXPECT_EQ(list.size(), 12000u);
-    EXPECT_EQ(list.all().size(), 12000u);
-    EXPECT_TRUE(list.find({11999, ~u64{11999}}));
+    EXPECT_EQ(list.size(), 14000u);
+    EXPECT_EQ(list.all().size(), 14000u);
+    EXPECT_TRUE(list.find({13999, ~u64{13999}}));
 }
 
 // ---------------------------------------------------------------------------- what is loaded at a start
