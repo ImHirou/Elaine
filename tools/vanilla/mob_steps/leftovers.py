@@ -75,6 +75,8 @@ def charge(p) -> list:
             seen.append(a.block(x, y, z))
         return seen
 
+    lock.console("difficulty normal")
+    lock.console("time set 18000")
     for rule in ("true", "false"):
         lock.console(f"gamerule mob_griefing {rule}")
         for block, up in (("powder_snow", 0.0), ("water_cauldron[level=3]", 0.25), ("powder_snow_cauldron[level=3]", 0.25)):
@@ -113,4 +115,5 @@ def charge(p) -> list:
         out.append((f"a pig with a frost of {frost} in a fire", {"hisses": a.sounds.count(hiss), "frost": p.of_tag(tag, "TicksFrozen")}))
     p.away()
     p.clear_plot()
+    lock.console("difficulty peaceful")
     return out
