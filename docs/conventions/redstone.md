@@ -64,7 +64,7 @@ swallows, then an egg, then a drop. All of them:
 | `bootStrap`: TNT; a carved pumpkin, a wither skeleton's skull | | `prime_tnt`; `Game::dispense_head` (`server/blocks/golems.cpp`), or on somebody's head |
 | `ShulkerBoxDispenseBehavior` | shulker boxes | `dispense_shulker_box` |
 | `EquipmentDispenseItemBehavior` | what is worn and has none of its own | `Game::dispense_equipment` (`server/mobs/pickup.cpp`) |
-| `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT before it is lit | `dispense_use` -> `SulfurCubeCode::feed` (`server/mobs/mob_sulfur_cube.cpp`) |
+| `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT where it may go off, before it is lit | `dispense_use` -> `SulfurCubeCode::feed` (`server/mobs/mob_sulfur_cube.cpp`) |
 | `SpawnEggItemBehavior` | an egg that names somebody | `dispense_use` -> `Game::hatch` |
 | `bootStrap`: an armor stand | | `dispense_armor_stand` (`server/entities/armor_stands.cpp`) |
 | `BoatDispenseItemBehavior`, `MinecartDispenseItemBehavior` | boats, minecarts | `Game::dispense_boat` (`server/entities/boats.cpp`), `Game::dispense_minecart` (`server/entities/minecarts.cpp`): where it can stand, or dropped |

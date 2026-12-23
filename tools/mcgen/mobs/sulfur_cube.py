@@ -41,7 +41,7 @@ CLASSES = {
             # the block in it
             "hasBodyItem": "ported", "isSwallowableItem": "ported", "equipItem": "ported", "shear": "ported",
             "readyForShearing": "elsewhere",            # (server/mobs/shearing.cpp: shears_ready)
-            "canPickUpLoot": "ported", "canHoldItem": "ported", "pickUpItem": "ported", "canUseSlot": "elsewhere",      # (pickup.cpp)
+            "canPickUpLoot": "ported", "canHoldItem": "ported", "pickUpItem": "ported", "canUseSlot": "ported",
             "canDispenserEquipIntoSlot": "ported",
             # (Who asks these two of a mob: a dispenser, of what is worn - and no block that a cube swallows is worn on a body -,
             # what finds an item, which is pickUpItem's of a cube, and `/item`, which is not here.)
@@ -133,7 +133,7 @@ def emit(j) -> str:
             given.append(f'    {{"{m["id"]}", {float(m["amount"])!r}, {OPERATIONS[m["operation"]]}, {attributes[m["attribute"]]}}},\n')
         blast, touch = it.get("explosion"), it.get("contact_damage")
         if touch and not isinstance(touch["amount"], (int, float)):
-            die(where + f"{name}: its contact_damage is drawn ({touch['amount']}): SulfurCubeCode::burn draws nothing")
+            die(where + f"{name}: its contact_damage is drawn ({touch['amount']}): SulfurCubeCode::burns draws nothing")
         knock, heard = it["knockback_modifiers"], it["sound_settings"]
         rows.append(
             f"    {{{first}, {len(given) - first}, {str(it.get('buoyant', False)).lower()}, "

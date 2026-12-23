@@ -4495,6 +4495,7 @@ class Game {
     };
     Dispensed dispense_use(proto::BlockPos pos, u32 facing, ItemStack& stack, ItemStack& remainder);
     bool brush_failed_ = false;  // OptionalDispenseItemBehavior.success of the brush's, which nothing sets to true again
+    bool tnt_refused_ = false;   // ...and of TNT's: from one that might not go off until one is lit
     // ---- pistons (server/redstone/pistons.cpp)
     u32 new_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
     void set_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);

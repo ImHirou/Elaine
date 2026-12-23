@@ -26,7 +26,7 @@ def _fights(cls: str) -> list[tuple]:
 NEAR_ITS_HEIGHT = {"lambda$addTargetingGoals$0": ["if (Math.abs(target.getY() - this.getY()) > 4.0d) goto L23;", "goto L24;  // carrying 1"]}
 
 CLASSES = {
-    "AbstractCubeMob": {        # (an AgeableMob and an Enemy: no Animal, and no Monster)
+    "AbstractCubeMob": {        # (an AgeableMob: no Animal, and no Monster - and an Enemy is only what it is a Slime or a MagmaCube)
         "class": CUBEMOB + "AbstractCubeMob",
         "hooks": True,
         "max_head_x": 0,
