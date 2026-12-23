@@ -275,21 +275,27 @@ def _trader_kept(world: str, now: dict | None = None) -> dict:
 
 
 def _trader_day(world: str, *lines: str) -> tuple:
-    """A server on this world, with somebody in it for a minute (WanderingTraderSpawner.tickDelay: 1200 ticks of each run)."""
+    """A server on this world, with somebody in it for a minute (WanderingTraderSpawner.tickDelay: 1200 ticks of each run). It is the
+    caller's to stop once this returns - and stopped here if it does not. (Mobs come by themselves, or no trader would: what a sheep
+    does to the grass meanwhile is nothing to settle() - collect() takes it.)"""
     srv = Server(EXE, world=world, spawn_mobs="true")
-    a = srv.client()
-    join(a, "Alice")
-    a.send("player_loaded")
-    settle(a)
-    make_op(srv, a, "Alice")
-    for line in ("tick freeze", *lines):        # (what it ticks before and behind the minute is no second one)
-        run_command(a, line)
-    mark = len(srv.read_log())
-    srv.console("tick sprint 1200")
-    srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
-    a.mark_chat_read()
-    settle(a)
-    a.mark_chat_read()
+    try:
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        collect(a)
+        make_op(srv, a, "Alice")
+        for line in ("tick freeze", *lines):        # (what it ticks before and behind the minute is no second one)
+            run_command(a, line)
+        mark = len(srv.read_log())
+        srv.console("tick sprint 1200")
+        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
+        a.mark_chat_read()
+        collect(a)
+        a.mark_chat_read()
+    except BaseException:
+        srv.stop()
+        raise
     return srv, a
 
 
