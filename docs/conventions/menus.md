@@ -15,6 +15,9 @@ is made of the stacks in a menu is counted where it is made (`Menu::works`: a ne
 click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
 is shown its menu (`Game::owe_menu`).
 
+A **grid** says which recipe made its result (`used_`), asks whether its player may make it (`MenuWorld::may_make`) and says when it is taken
+(`award_used`); a click in the recipe book fills it (`Menu::place_recipe`): `records.md`, "The recipe book".
+
 Who **opens what piglins think theirs** - a chest of any kind, a barrel, a shulker box, an ender chest, a cart or a boat with a chest - is
 minded by those at ease that see it: whatever opens one calls `piglins::anger_nearby(*this, pi, true)` behind `send_menu` (or behind the word
 that it is locked), where vanilla has `PiglinAi.angerNearbyPiglins`. A hopper, a dispenser, a furnace is nobody's. (Who breaks one, or a block of

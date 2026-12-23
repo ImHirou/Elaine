@@ -512,7 +512,9 @@ class Menu {
     static constexpr u32 kBundleShare = 8;
     static constexpr u32 kOfferAsked = 32;  // ...and to ask an offer whether two stacks pay for it is as much as so many bytes
     // ...and to lay a recipe into the grid as so many, with a few for each step of the search for what serves which ingredient
-    // (place_recipe). (Of some microseconds each: a client may have four a tick laid, and five hundred at once.)
+    // (place_recipe). Of steps a click comes to 26 100 at the most, by its loops: forty-five kinds of items, nine ingredients
+    // that take all of them, thirteen halvings of how often. (Chosen, not measured: of a plain recipe some six are paid for with
+    // a tick.)
     static constexpr u32 kPlacing = 16u << 10, kPlacingStep = 8;
     void works(const ItemStack* in, u32 n, u32 times = 1) {
         for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;
