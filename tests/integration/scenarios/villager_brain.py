@@ -830,8 +830,10 @@ def villager_brain_comes_to_who_trades(srv: Server):
     assert _flat_distance(v, SPAWN[0], SPAWN[2]) < 2.6 and _does(a, v, "LookAndFollowTradingPlayerSink"), (v.pos, _brain(a, v))
     close_window(a)
     settle(a)
-    step_game(a, 2)
-    assert not _does(a, v, "LookAndFollowTradingPlayerSink") and _memories(a, v)["walk_target"] != "Alice", _brain(a, v)
+    # (What it stops it forgets behind all that begins in that tick. In the next one it may come to her again of its own accord: it looks at who
+    # is near, and SetWalkTargetFromLookTarget is one of the things it does when idle.)
+    step_game(a, 1)
+    assert not _does(a, v, "LookAndFollowTradingPlayerSink") and _memories(a, v)["walk_target"] == "-", _brain(a, v)
 
 
 @test()
