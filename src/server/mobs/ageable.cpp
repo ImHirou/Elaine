@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, a
-// villager, which a village has children of, and an axolotl and a sulfur cube, which a bucket may hold young. Ports of (26.3):
+// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, a villager, which a village has children of, and
+// an axolotl and a sulfur cube, which a bucket may hold young. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -14,8 +14,8 @@
 // who is due while it waits there is looked at again with the next (grow_up_due).
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
-// a tag that asks for one is refused). What is fed to one to grow sooner, what keeps one from growing, and breeding are an animal's
-// (server/mobs/mob_animals.cpp).
+// a tag that asks for one is refused). What is fed to one to grow sooner, what keeps one from growing, and breeding are an
+// animal's (server/mobs/mob_animals.cpp).
 #include <algorithm>
 #include <utility>
 

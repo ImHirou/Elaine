@@ -10618,7 +10618,7 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a turtle.
+    is left of a portal's cooldown (Entity.portalCooldown).
     Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
     grown with its twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
@@ -31989,8 +31989,11 @@ def turtle_eggs(srv: Server):
     BABY = mc.AGEABLE_DATA["kBaby"]
     turtles = of_type(a, "kTurtle")
     assert len(turtles) == 3 and all(t.data[BABY] == (BOOL, True) for t in turtles.values()), turtles
-    at = sorted(t.pos for t in turtles.values())      # a fifth of a block apart, from three tenths in
+    at = sorted(t.spawned[0] for t in turtles.values())      # a fifth of a block apart, from three tenths in
     assert [(round(x, 9), y, round(z, 9)) for x, y, z in at] == [(12.3, -60.0, 11.3), (12.5, -60.0, 11.3), (12.7, -60.0, 11.3)], at
+    # Where its egg lay is its home ("turtle.setHomePos(pos)").
+    homes = [_entity_tag(a, _dashed(t), "home_pos") for t in turtles.values()]
+    assert homes == ["[I; 12, -60, 11]"] * 3, homes
     heard = [s[0] for s in a.sounds]
     assert heard.count(S["kEntityTurtleEggCrack"]) == 2 and heard.count(S["kEntityTurtleEggHatch"]) == 1, heard
     got = said_one(a, "data get entity @e[type=turtle,limit=1] Age")
@@ -40444,7 +40447,8 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "donkey": {"max_health", "Health"}, "mule": {"max_health", "Health"},
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
-         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"}}
+         "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
+         "turtle": {"home_pos"}}      # (where each was made: Turtle.finalizeSpawn)
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned. (And who thinks not yet has an attack only by what it
 # holds: AttributeMap makes the entry with the first that asks for it.)
@@ -47277,6 +47281,7 @@ OWN_KEYS = {
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
+    "turtle": {"home_pos": "[I; 1, -60, 3]", "has_egg": "1b"},
     "polar_bear": ANGER,
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},

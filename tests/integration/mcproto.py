@@ -157,6 +157,7 @@ PUFFERFISH_DATA = _constants("entities.hpp", "pufferfish")    # ...of a pufferfi
 AXOLOTL_DATA = _constants("entities.hpp", "axolotl")      # ...of an axolotl: its variant, whether it was in a bucket
 SULFUR_CUBE_DATA = _constants("entities.hpp", "sulfur_cube")    # ...of a sulfur cube: SULFUR_CUBE_DATA["kFromBucket"]
 TADPOLE_DATA = _constants("entities.hpp", "tadpole")      # ...of a tadpole: TADPOLE_DATA["kAgeLocked"]
+TURTLE_DATA = _constants("entities.hpp", "turtle")        # ...of a turtle: whether it has an egg (TURTLE_DATA["kHasEgg"]), whether it digs
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -164,6 +165,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 VILLAGER_TYPE = _constants("static_ids.hpp", "villager_type")   # minecraft:villager_type ids: VILLAGER_TYPE["kDesert"]
