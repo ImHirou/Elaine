@@ -129,26 +129,23 @@ def test_axolotl_plays_dead_when_it_is_hurt_in_water(srv: Server):
     assert "regeneration" in _entity_tag(a, _dashed(lotl), "active_effects")
     left = int(memory["play_dead_ticks"])
     assert 178 <= left <= 198, memory
-    # A zoglin, which is after anything alive, sees it and lets it be.
-    def hunter():
-        return _mob(a, "kZoglin", f"summon zoglin {lotl.pos[0] + (5 if lotl.pos[0] < 15.5 else -5)} -60 {lotl.pos[2]} {{{NO_SPEED},Silent:1b}}")
-
-    zoglin = hunter()
-    step_game(a, 45)
+    # A zoglin, which is after anything alive, looks at it and lets it be. (It is put clear of the glass, a box 1.4 wide: what is in a wall
+    # already goes on into it when it is pushed, and out of there it sees nobody. The dying push as well, for a second, and until then the
+    # last blow still carries this one along. And that it looks is what says that it sees: `visible_mobs` are all who are near.)
+    step_game(a, 25)
+    x, z = lotl.pos[0] + (4 if lotl.pos[0] < 16 else -4), min(max(lotl.pos[2], 5.75), 12.25)
+    zoglin = _mob(a, "kZoglin", f"summon zoglin {x} -60 {z} {{{NO_SPEED},Silent:1b}}")
+    looks = _until(a, lambda: _memories(a, zoglin)["look_target"] == "Lotl", 90)        # (twenty ticks at the most, and sixty)
     lay = lotl.pos
     memory = _memories(a, zoglin)
-    assert "Lotl" in memory["visible_mobs"] and memory["attack_target"] == "-", memory
+    assert looks is not None and memory["attack_target"] == "-", (memory, zoglin.pos, lay)
     # It is over when the count is at nought - and a tick later what it was at, and who hurt it, are forgotten.
-    assert _until(a, lambda: not _axolotl_plays_dead(lotl), 200) == left - 45, _brain(a, lotl)
+    assert _until(a, lambda: not _axolotl_plays_dead(lotl), 200) == left - 25 - looks, _brain(a, lotl)
     assert max(abs(p - q) for p, q in zip(lotl.pos, lay)) < 0.05, (lay, lotl.pos)
     step_game(a, 1)
     memory = _memories(a, lotl)
     assert _brain(a, lotl)["activities"] == ["core", "idle"] and (memory["play_dead_ticks"], memory["hurt_by_entity"]) == ("-", "-"), memory
-    # (Another zoglin: the first cannot walk, and if it wanted to more than 200 ticks ago it is tired of whomever it is after at once -
-    # StopAttackingIfTargetInvalid.isTiredOfTryingToReachTarget.)
-    run_command(a, "kill @e[type=zoglin]")
-    zoglin = hunter()
-    assert _until(a, lambda: _memories(a, zoglin)["attack_target"] == "Lotl", 45) is not None, _memories(a, zoglin)
+    assert _until(a, lambda: _memories(a, zoglin)["attack_target"] == "Lotl", 45) is not None, (_memories(a, zoglin), zoglin.pos, lotl.pos)
     # (Six points, less two, and four more: at 200, 150, 100 and 50 ticks of the effect.)
     assert _entity_tag(a, _dashed(lotl), "Health") == "8.0f"
 
