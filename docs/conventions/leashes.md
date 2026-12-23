@@ -27,7 +27,7 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   (`RosterWord::kGone`). One that comes back from death or the credits is another: `holder_leaves(pi, false)`.
 - **The tick is at the end of the base tick** (`Entity.baseTick`), between `phys::living_base` and `phys::living_settle`: behind
   gravity's fall count and the water, before what is under 0.003 a tick is dropped, before the mob thinks. `tick_living` does it
-  for whoever has a record, and who has one does not rest. What has no tick of its own here (a bee, a squid, a horse) - no mover that is `kMoverLiving` or `kMoverBoat` - is seen to by
+  for whoever has a record, and who has one does not rest. What has no tick of its own here (a bee) - no mover that is `kMoverLiving` or `kMoverBoat` - is seen to by
   `tick_still_leads`: it is found, let go of and snapped, not pulled.
 - **A boat is led as a mob is** (`tick_boat`, behind its base tick), but makes nothing of its own of it: it does not follow, has no home,
   and when it is broken its lead lies there at once (`AbstractBoat.remove`: `remove_entity`, but where it only leaves). One that a
@@ -36,7 +36,8 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
 - **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
   yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
-- **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
+- **A home** (`Mob.setHomeTo`: `Game::set_home`, `clear_home`, whoever gives one) is five blocks about the holder, while there is one; an elder
+  guardian and a happy ghast make one for themselves. A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in

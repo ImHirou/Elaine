@@ -7,7 +7,7 @@
 //   lead_to, let_go   Leashable.setLeashedTo; dropLeash and removeLeash. Beside them only a tag that is read
 //                     (save/entity_tags.cpp), a mob that becomes another and one that is gone write Store::leads
 //   tick_leash        Leashable.tickLeash, of who has a lead: from Entity.baseTick, behind all else of it
-//   tick_still_leads  ...of who has one and no tick of its own here (a bee, a squid): it is not pulled
+//   tick_still_leads  ...of who has one and no tick of its own here (a bee): it is not pulled
 //   leash_interact    a hand on an entity
 //   knot_interact     ...on a knot
 //   bind_led          ...on a fence
@@ -168,7 +168,7 @@ bool Game::let_go(u32 slot, bool item) {
     const entity::Handle holder = lead->at == entity::Lead::kHeld ? lead->holder : 0;
     ents_.leads.drop(slot);
     led_asked_.drop(slot);
-    ents_.homes.drop(slot);  // Mob.onLeashRemoved: clearHome
+    clear_home(slot);  // Mob.onLeashRemoved
     u32 row = ents_.by_slot(slot);
     // spawnAtLocation(level, Items.LEAD)
     if (item) spawn_item(ItemStack(gen::item::kLead, 1), ents_.x[row], ents_.y[row], ents_.z[row], 10);
@@ -270,15 +270,18 @@ u32 Game::lead_holder(u32 slot) {
     return holder;
 }
 
+// Mob.setHomeTo(pos, radius): what it may not stray from - of who is on a lead, and of who has a home of its own.
+void Game::set_home(u32 slot, BlockPos at, i32 radius) {
+    entity::Home& home = ents_.homes.make(slot);
+    home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
+    home.radius = radius;
+}
+
 // whenLeashedTo(leashHolder), in every tick of who is on a lead: PathfinderMob's, "setHomeTo(leashHolder.blockPosition(), (int)
 // leashElasticDistance() - 1)", and of anybody "leashHolder.notifyLeashHolder(this)" - which a happy ghast alone listens to.
 void Game::when_leashed_to(u32 slot, u32 row, u32 holder) {
-    if (const leashes::Row& type = leashes::kRows[ents_.type[row]]; type.flags & leashes::kPathfinder) {
-        const BlockPos at = block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]);
-        entity::Home& home = ents_.homes.make(slot);
-        home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
-        home.radius = static_cast<i32>(type.elastic) - 1;
-    }
+    if (const leashes::Row& type = leashes::kRows[ents_.type[row]]; type.flags & leashes::kPathfinder)
+        set_home(slot, block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]), static_cast<i32>(type.elastic) - 1);
     if (const auto fn = hooks_of(ents_.type[holder]).leads; UNLIKELY(fn != nullptr)) fn(*this, holder, row);
 }
 
@@ -587,8 +590,9 @@ void Game::write_leash_tag(u32 row, nbt::Writer& w) const {
     }
     if (const entity::Home* home = ents_.homes.find(slot)) {
         w.put_int("home_radius", home->radius);
-        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it: that is what there is then.)
-        if (!heart_bound(row)) w.put_int_array("home_pos", home->at);
+        // (Creaking.addAdditionalSaveData writes its heart under the same name, behind it, and Turtle's its beach: that is what
+        // there is then.)
+        if (!heart_bound(row) && ents_.type[row] != entity_type::kTurtle) w.put_int_array("home_pos", home->at);
     }
 }
 

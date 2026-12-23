@@ -38,13 +38,6 @@ ALWAYS_INLINE i32 ceil_i(double v) {  // Mth.ceil
     return v > static_cast<double>(i) ? i + 1 : i;
 }
 ALWAYS_INLINE bool mth_equal(double a, double b) { return std::fabs(b - a) < 9.999999747378752e-6; }  // Mth.equal
-// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
-// with a modifier of one, the friction it was given.
-ALWAYS_INLINE float modified_friction(float friction, float modifier) {
-    const float f = 1.0f - (1.0f - friction) * modifier;
-    if (f < 0.0f) return 0.0f;
-    return f <= 1.0f || f != f ? f : 1.0f;  // Math.min(f, 1): what is no number stays none
-}
 ALWAYS_INLINE const gp::Material& material(BlockState s) { return gp::kMaterials[gp::kState[s] >> gp::kMaterialShift]; }
 ALWAYS_INLINE BlockState block_at(const World& w, BlockXyz p) { return w.open ? world::kAir : w.blocks.block(p.x, p.y, p.z); }
 

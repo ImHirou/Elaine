@@ -65,7 +65,8 @@ CLASSES = {
         "declares": {
             "setServerStillTimeout": "ported", "createBabyNavigation": "ported", "registerGoals": "ported",
             "adultGhastSetup": "ported", "babyGhastSetup": "ported", "ageBoundaryReached": "ported",
-            "createAttributes": "engine", "sanitizeScale": "engine",
+            "createAttributes": "engine",
+            "sanitizeScale": "engine",      # (no larger than it is made: and the attribute `scale` is given to nobody here, attributes.md)
             "checkFallDamage": "elsewhere", "onClimbable": "elsewhere", "travel": "elsewhere", "playStepSound": "elsewhere",
             "getWalkTargetValue": "ported",
             "canBreatheUnderwater": "elsewhere",        # (gen_damage: a young one does)

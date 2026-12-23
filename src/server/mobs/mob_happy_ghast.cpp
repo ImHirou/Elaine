@@ -197,9 +197,7 @@ void Code::restrict_it(T& t) {
         const double far = static_cast<double>(radius + kRadiusBuffer);
         if (x * x + y * y + z * z < far * far && home->radius == radius) return;
     }
-    entity::Home& home = g.ents_.homes.make(t.slot);
-    home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
-    home.radius = radius;
+    g.set_home(t.slot, at, radius);
 }
 
 // FlyingMoveControl's, of a young one; GhastMoveControl's, of a grown one: careful, and - for as long as it stays where it is -
@@ -317,8 +315,8 @@ float Code::walk_value(const T& t, BlockPos pos) {
 // ---------------------------------------------------------------------------- its tag
 
 void Code::happy_loaded(Game& g, u32 row, ai::Mind&, const nbt::Tag& tag) { set_still(g, row, int_or(tag, "still_timeout", 0)); }
-void Code::happy_write(const Game& g, u32 row, const ai::Mind&, nbt::Writer& w, bool all) {
-    const i32 still = happy(g, row).still_timeout;
+void Code::happy_write(const Game&, u32, const ai::Mind& m, nbt::Writer& w, bool all) {
+    const i32 still = own<HappyGhastOwn>(m, mobs::kClassHappyGhast).still_timeout;
     if (all || still != 0) w.put_int("still_timeout", still);
 }
 
@@ -363,7 +361,7 @@ void Code::boarded(Game& g, u32 row, u32) {
 void Code::got_off(Game& g, u32 row, u32) {
     set_still(g, row, kStillTimeout);
     if (g.is_vehicle(row)) return;
-    g.ents_.homes.drop(g.ents_.slot[row]);  // clearHome
+    g.clear_home(g.ents_.slot[row]);
     g.mob_play_sound(row, gen::sound::kEntityHappyGhastHarnessGogglesUp, 1.0f, 1.0f);
 }
 

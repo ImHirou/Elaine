@@ -214,10 +214,10 @@ def record(p) -> dict:
         out.append(("a pig on it", {"stood": stood, "ten ticks on": held, "and then it fell": beside(pig_tag)[1] < held[0]}))
 
         # ---- leads: a cow, which one lead holds, and a camel, which four do
-        for kind in ("cow", "camel"):
+        for kind, who in (("cow", "7,7,7,7"), ("camel", "8,8,8,8")):      # (the first is dying yet as the second is made)
             begin()
-            eid, tag = made("happy_ghast", (4, 1, 8), HANGS + ",UUID:[I;7,7,7,7]")
-            made(kind, (11, 0, 8), NO_SPEED + ",leash:{UUID:[I;7,7,7,7]}")
+            eid, tag = made("happy_ghast", (4, 1, 8), HANGS + f",UUID:[I;{who}]")
+            made(kind, (11, 0, 8), NO_SPEED + f",leash:{{UUID:[I;{who}]}}")
             step(4)
             leads = shown(eid, HAPPY["kIsLeashHolder"])
             lock.console(f"kill @e[type=minecraft:{kind}]")
@@ -235,7 +235,7 @@ def record(p) -> dict:
         step()
         out.append(("over them, half a minute", {"health": (before, p.of_tag(tag, "Health"))}))
 
-        # ---- what each says when it is hurt
+        # ---- what each says when it is hurt (getVoicePitch is 1: nothing of it is drawn)
         for name, more in (("a happy ghast", ""), ("a ghastling", ",Age:-24000")):
             begin()
             eid, tag = made("happy_ghast", (8, 1, 8), HANGS + more)
@@ -244,7 +244,7 @@ def record(p) -> dict:
             lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
             lock.sync()
             step()
-            out.append((f"{name} is hurt", {"heard": [said[:3] for said in heard("entity.happy_ghast.hurt", "entity.ghastling.hurt")], "health": p.of_tag(tag, "Health")}))
+            out.append((f"{name} is hurt", {"heard": heard("entity.happy_ghast.hurt", "entity.ghastling.hurt"), "health": p.of_tag(tag, "Health")}))
 
         # ---- under water
         for name, more in (("a happy ghast", ""), ("a ghastling", ",Age:-24000")):
