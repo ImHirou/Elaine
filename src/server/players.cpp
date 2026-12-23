@@ -603,9 +603,10 @@ void Game::tick_players() {
         if (UNLIKELY(players_[pi].dead) && !players_[pi].spectator() &&
             players_[pi].records.stats.get(stat::gen::kTimeSinceRest) == 0)
             award_stat(pi, stat::gen::kTimeSinceRest);
-        // ServerPlayer.doTick ends with "if (tickCount % 20 == 0) CriteriaTriggers.LOCATION.trigger(this)". (Not of one that is on
-        // its way to another dimension: in vanilla that is where it is by now.)
-        if (UNLIKELY(players_[pi].ticks % 20 == 0) && LIKELY(!(dirty_[pi] & kLeaving))) Criteria::location(*this, pi);
+        // ServerPlayer.doTick ends with "if (tickCount % 20 == 0) CriteriaTriggers.LOCATION.trigger(this)". Not of who is out of
+        // the level: on its way to another dimension it is there by now in vanilla, and whose death is over is counted no more -
+        // it is the level that raises tickCount (Entity.commonTick).
+        if (UNLIKELY(players_[pi].ticks % 20 == 0) && LIKELY(!(ents_.flags[pi] & flag::kGone))) Criteria::location(*this, pi);
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
         Player& p = players_[pi];

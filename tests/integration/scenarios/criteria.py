@@ -432,14 +432,14 @@ def criteria_of_what_is_made(srv: Server):
 @test()
 def criteria_of_who_comes_back(srv: Server):
     """What a player has is found as its own menu is made (ServerPlayer.initInventoryMenu): when it joins, and when it comes back from
-    death with what it kept. Who only goes to another dimension has the one it had, which is told anew and finds nothing."""
+    death with what it kept - as a spectator does (restoreFrom). Who only goes to another dimension has the one it had, which is told anew
+    and finds nothing. And whose death is over is out of the level, which gives it no tick: neither TICK nor its menu finds anything then."""
     a = _asks_start(srv)
     b = srv.client()
     join(b, "Bob")
     b.send("player_loaded")
     b.ignore = {"player_info_update"}
     settle(b)
-    run_command(a, "gamerule minecraft:keep_inventory true")
     run_command(a, "give Bob minecraft:cobblestone")
     assert _asks_has(b, MINE_STONE)
 
@@ -459,13 +459,30 @@ def criteria_of_who_comes_back(srv: Server):
     run_command(a, "give Bob minecraft:diamond")          # (and what comes there is found there)
     assert _asks_has(b, "story/mine_diamond") and not _asks_has(b, MINE_STONE)
 
+    def unlearns() -> None:
+        """...what every tick would give it again."""
+        run_command(a, "recipe take Bob minecraft:crafting_table")
+        run_command(a, "advancement revoke Bob only minecraft:recipes/decorations/crafting_table")
+        collect(b, 5)
+    unlearns()
+    assert "kCraftingTable" in _asks_makes(b)
+    b.ignore |= {"player_abilities", "game_event"}
+    run_command(a, "gamemode spectator Bob")
+    collect(b)
+    b.ignore = {"player_info_update"}
     srv.console("kill Bob")
     pass_ticks((b,), lambda got: b.death_message is not None)
     b.mark_chat_read()
+    collect(b, 30)                                          # (a death takes twenty)
+    unlearns()
+    run_command(a, "item replace entity Bob hotbar.5 with minecraft:obsidian")
+    collect(b, 10)
+    assert "kCraftingTable" not in _asks_makes(b) and not _asks_has(b, "story/form_obsidian"), "it is out of the level"
     come_back(b)
     b.send("player_loaded")
     collect(b)
     assert _asks_has(b, MINE_STONE) and plain("kCobblestone") in b.slots, b.slots
+    assert _asks_has(b, "story/form_obsidian") and "kCraftingTable" in _asks_makes(b)
     forgets()
     b.close()
     srv.wait_log("Bob left the game")

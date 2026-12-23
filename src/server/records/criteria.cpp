@@ -353,10 +353,10 @@ void Game::Criteria::bred_animals(Game& g, u32 pi, u32 parent, u32 partner, u32 
 //
 // Where it is, is where its own travel has just taken it (phys::OwnWay), for that is put right behind doTick only
 // (ServerGamePacketListenerImpl.tickPlayer: "player.absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ...)"): who falls is some way
-// ahead of its client. (Who is out of the level, its death over, travels no more.)
+// ahead of its client.
 void Game::Criteria::location(Game& g, u32 pi) {
     if (LIKELY(!heard(g, pi, trigger::kLocation))) return;
-    const World w{g, pi, LIKELY(!(g.ents_.flags[pi] & entity::flag::kGone)) ? g.players_[pi].own.at : nullptr};
+    const World w{g, pi, g.players_[pi].own.at};
     Met met;
     if (const BlockPos pos = w.place_of(pi); w.loaded(pos))
         for (const u16 c : criteria::of_biome(g.biome_at(pos.x, pos.y, pos.z)))

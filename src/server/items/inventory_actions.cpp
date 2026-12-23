@@ -320,6 +320,8 @@ void Game::sync_menus() {
         // (ServerPlayer.tick ends with updatePlayerAttributes: here, where its tick is.)
         if (UNLIKELY(dirty_[pi] & kAttrDirty)) update_player_attributes(pi);
         if (UNLIKELY(dirty_[pi] & (kMenuDirty | kMenuTold))) sync_menu(pi);
+        // (One whose death is over is out of the level, and that ticks nobody who is not in it: all this waits for its respawn.)
+        if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone)) continue;
         // ServerPlayer.tick, behind its menu and its camera: "CriteriaTriggers.TICK.trigger(this)".
         if (UNLIKELY(Criteria::heard(*this, pi, trigger::kTick))) Criteria::tick(*this, pi);
     }
@@ -328,7 +330,8 @@ void Game::sync_menus() {
 void Game::sync_menu(u32 pi) {
     dirty_[pi] &= static_cast<u8>(~kMenuTold);  // (what this loop's packets still owe goes out here)
     if (!(dirty_[pi] & kMenuDirty)) return;
-    Criteria::look(*this, pi);
+    // (ServerPlayer.tick: "containerMenu.broadcastChanges()" - of who is in the level. Who is out of it will have a new menu.)
+    if (LIKELY(!(ents_.flags[pi] & entity::flag::kGone))) Criteria::look(*this, pi);
     Player& p = players_[pi];
     if (LIKELY(menu_in_time(p))) {  // (told more than it may be: in a later loop)
         dirty_[pi] &= static_cast<u8>(~kMenuDirty);
