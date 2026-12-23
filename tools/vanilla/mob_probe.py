@@ -6334,6 +6334,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         begin(at=(START[0] + 2, 0, START[2]))
         eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
         b.give(36, "kDiamondSword")
+        lock.sync()         # (...while B is in creative still: the console's next line may be read ahead of B's packet)
         lock.console(f"gamemode survival {name_b}")
         lock.sync()
         lock.run(25)
