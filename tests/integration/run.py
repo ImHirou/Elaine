@@ -50190,12 +50190,14 @@ def _look_into(a: Client, e) -> dict | None:
     return a.window
 
 
-def _sit_on(c: Client, e, teleports: list | None = None) -> None:
+def _sit_on(c: Client, e, teleports: list | None = None, stays: bool = True) -> None:
     """The right button on what one may ride, with whatever is in the hand: its client is put where it sits, and says that it is
-    there."""
+    there. (`stays` False: of one that throws whoever sits on it when it likes, which may be at once.)"""
+    mark = len(c.entity_log)
     c.send("interact", mc.interact(e.id, 0))
     collect(c, 3, teleports=[] if teleports is None else teleports)
-    assert c.rides() == e.id and e.passengers == [c.entity_id], (c.rides(), e.passengers, c.entity_log[-20:])
+    assert ("set_passengers", e.id, (c.entity_id,)) in c.entity_log[mark:], c.entity_log[mark:]
+    assert not stays or (c.rides() == e.id and e.passengers == [c.entity_id]), (c.rides(), e.passengers, c.entity_log[-20:])
 
 
 @test()
@@ -50216,7 +50218,7 @@ def a_horse_takes_to_who_sits_on_it_long_enough(srv: Server):
     give(a, 36, 0, 0)
     mark = len(a.entity_log)
     del a.sounds[:]
-    _sit_on(a, one)
+    _sit_on(a, one, stays=False)
     # ("nextInt(getMaxTemper()) < getTemper()": of less than nothing never.)
     assert _until_by(a, lambda: not one.passengers, 1000, 10), "it throws nobody"
     assert _events_of(a, one, mark) == [6] and len(_hears_of(a, "kEntityHorseAngry")) == 1, (a.entity_log[mark:], a.sounds)
