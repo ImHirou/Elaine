@@ -163,6 +163,26 @@ def fire(p) -> list:
     hits("of one team")
     p.console("team modify reds friendlyFire false")
     hits("...that spares its own")
+    # A TNT between them, whoever lit it, whatever it is of: whom does it hurt?
+    p.console(f"fill {p.w(-7, -1, -5)} {p.w(5, -1, 5)} obsidian")
+    owner = "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(a)))
+    for what, more in (("nobody's", ""), ("hers", f",owner:{owner}"), ("nobody's, of their team", ",Team:reds")):
+        for name in (a, b):
+            p.console(f"effect give {name} minecraft:resistance 100 3")
+            p.console(f"effect give {name} minecraft:instant_health 1 5")
+        p.run(24)
+        for _ in range(24):
+            p.sync()
+        mark = len(p.b.damage_events)
+        p.console(f"summon tnt {p.w(0, 0, 0)} {{fuse:1{more}}}")
+        p.run(2)
+        for _ in range(3):
+            p.sync()
+        hurt = {e[0] for e in p.b.damage_events[mark:]}
+        out.append((f"a TNT, {what}", {"hurts": [who for who, c in (("her", p.a), ("him", p.b)) if c.entity_id in hurt]}))
+    for name in (a, b):
+        p.console(f"effect clear {name}")
+    p.console(f"fill {p.w(-7, -1, -5)} {p.w(5, -1, 5)} grass_block")
     p.console(f"team join blues {b}")
     hits("of two")
     p.console(f"team leave {b}")

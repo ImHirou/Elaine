@@ -271,7 +271,7 @@ def teams_spare_their_own(srv: Server):
     x, y, z = SPAWN
     b.send("move_player_pos", struct.pack(">dddB", x + 2, y, z, 1))
     c.send("move_player_pos", struct.pack(">dddB", x, y, z + 2, 1))
-    settle(a, b, c, ticks=8)
+    settle(a, b, c, ticks=64)       # (whoever has just come cannot be hurt for a while)
     _teams_all(a, "add reds", "add blues", "join reds Alice", "join reds Bob", "join blues Carol")
 
     def struck(target: str) -> bool:
@@ -638,3 +638,185 @@ def teams_are_written_from_every_dimension(srv: Server):
     pass_ticks((a, b), lambda got: b.teams["reds"]["members"] == {"Alice", "Bob"} == a.teams["reds"]["members"])
     assert reaches(a, "team leave @a", (b,)) == [tr("commands.team.leave.success.multiple", 2)]
     pass_ticks((a, b), lambda got: b.teams["reds"]["members"] == set() == a.teams["reds"]["members"])
+
+
+def _teams_ints(uuid: str) -> str:
+    """A UUID as a tag of an owner's has it."""
+    return "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(uuid))
+
+
+@test()
+def teams_are_what_they_are_when_something_is_said(srv: Server):
+    """TeamMsgCommand asks `getTeam()` as it speaks: in one tick a team is emptied and only she who empties it joins it again, and what she
+    says to it then nobody reads who was of it a moment before - in the nether neither, whose game hears of both in one loop."""
+    a, b, c = everybody = _teams_start(srv, "Alice", "Bob", "Carol")
+    _teams_all(a, "add reds", "join reds Alice", "join reds Bob", "join reds Carol")
+    c.order = []
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Carol 8.5 70 8.5"))
+    crossed(c, said=False)
+    c.send("player_loaded")
+    pass_ticks(everybody, lambda got: a.said(mark))
+    words = lambda who, since: [m["message"] for kind, m in spoken(who, since) if kind == "disguised"]      # noqa: E731
+    marks = [len(x.chat) for x in everybody]
+    a.send("chat_command", mc.mc_str("teammsg all of you"))
+    pass_ticks(everybody, lambda got: all(words(x, m) for x, m in zip(everybody, marks)))
+    # (`say` behind it is what everybody reads: whatever was said before it has come by then.) And one who is joined is spoken to at once.
+    for lines, theirs in ((("team empty reds", "team join reds", "teammsg me alone"), (["me alone"], [], [])),
+                          (("team join reds Carol", "teammsg you too"), (["you too"], [], ["you too"]))):
+        marks = [len(x.chat) for x in everybody]
+        a.send_together(*(("chat_command", mc.mc_str(line)) for line in (*lines, "say after")))
+        pass_ticks(everybody, lambda got: all("after" in words(x, m) for x, m in zip(everybody, marks)))      # noqa: B023
+        read = [words(x, m) for x, m in zip(everybody, marks)]
+        assert read == [said + ["after"] for said in theirs], (lines, read)
+
+
+@test(chunk_unload_seconds=1)
+def teams_keep_who_goes_and_comes_back(srv: Server):
+    """Scoreboard.entityRemoved is for who is gone for good (RemovalReason.shouldDestroy): a cow whose chunk leaves the world, or that is
+    sent to the nether and home, is of its team all the while, and again when it is there; when it has died it is of it no more."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    _teams_all(a, "add reds", "modify reds color red")
+    cow = _mob(a, "kCow", f'summon cow {x + 2} {y} {z} {{NoAI:1b,NoGravity:1b,Team:"reds"}}')
+    its = {_teams_uuid(cow)}
+    found = lambda: reaches(a, "data get entity @e[type=cow,team=reds,limit=1] Health")[0].get("translate") == "commands.data.entity.query"      # noqa: E731
+    assert a.teams["reds"]["members"] == its and found()
+    mark = len(a.score_packets)
+
+    run_command(a, f"tp @s 1000.5 {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    until(a, lambda _: not found(), ticks=1000)
+    assert a.teams["reds"]["members"] == its
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: of_type(a, "kCow"), ticks=1000)
+    assert found() and a.teams["reds"]["members"] == its
+
+    for where, to in (("the_nether", (10.5, 70.0, 8.5)), ("overworld", (x + 2, y, z))):
+        reaches(a, f"execute in minecraft:{where} run tp @e[type=cow] %s %s %s" % to)
+        cross_over(a, f"execute in minecraft:{where} run tp @s %s %s %s" % (to[0] - 2, to[1], to[2]))
+        a.send("player_loaded")
+        pass_ticks((a,), lambda _: of_type(a, "kCow"))
+        assert found() and a.teams["reds"]["members"] == its, where
+    # (Nobody was told anything of it: it never was out of its team.)
+    assert not [p for name, p in a.score_packets[mark:] if name == "set_player_team"], a.score_packets[mark:]
+    reaches(a, "kill @e[type=cow]")
+    a.mark_chat_read()
+    step_game(a, 24)
+    assert a.teams["reds"]["members"] == set(), a.teams
+
+
+@test(gamemode="survival")
+def teams_spare_by_who_lit_a_tnt(srv: Server):
+    """Explosion.getIndirectSourceEntity: a TNT is its igniter's (PrimedTnt.getOwner), and whom that one may not harm it does not
+    (ServerPlayer.canHarmPlayer) - it throws them all the same. What team the TNT itself is of spares nobody: it is discarded, and of none,
+    before it explodes (PrimedTnt.tick)."""
+    a, b, c = _teams_start(srv, "Alice", "Bob", "Carol")
+    ids = [cl.entity_id for cl in (a, b, c)]
+    x, y, z = SPAWN
+    b.send("move_player_pos", struct.pack(">dddB", x + 3, y, z, 1))
+    c.send("move_player_pos", struct.pack(">dddB", x, y, z + 3, 1))
+    settle(a, b, c, ticks=64)       # (whoever has just come cannot be hurt for a while)
+    run_command(a, "fill 2 -61 2 18 -61 18 obsidian")
+    _teams_all(a, "add reds", "add blues", "join reds Alice", "join reds Bob", "join blues Carol", "modify reds friendlyFire false")
+    run_command(a, "effect give @a minecraft:resistance 1000 3")
+
+    def blown(more: str) -> set:
+        """Whom of the three a TNT between them hurts; it throws them all."""
+        run_command(a, "effect give @a minecraft:instant_health 1 5")
+        settle(a, b, c, ticks=24)
+        damaged, had = len(a.damage_events), [len(cl.explosions) for cl in (a, b, c)]
+        run_command(a, f"summon tnt {x + 1} {y} {z + 1} {{fuse:1{more}}}")
+        settle(a, b, c, ticks=10)
+        for cl, n in zip((a, b, c), had):
+            (blast,) = cl.explosions[n:]
+            assert blast["knockback"] and any(blast["knockback"]), blast
+        return {name for name, eid in zip("ABC", ids) if any(e[0] == eid for e in a.damage_events[damaged:])}
+
+    hers = f",owner:{_teams_ints(mc.offline_uuid('Alice'))}"
+    assert blown("") == {"A", "B", "C"}
+    assert blown(hers) == {"C"}
+    assert blown(',Team:"reds"') == {"A", "B", "C"}
+    _teams_all(a, "modify reds friendlyFire true")
+    assert blown(hers) == {"A", "B", "C"}
+
+
+@test()
+def teams_wake_who_is_tame(srv: Server):
+    """TamableAnimal.getTeam, in EntitySelector.pushableBy: two wolves of one owner whose team lets nobody push stand in one another, and go
+    apart when its rule is another - or when their owner leaves it -, though they are of no team of their own and have gone to rest."""
+    a, b = _teams_start(srv, "Alice", "Bob", frozen=True)
+    x, y, z = SPAWN
+    _teams_all(a, "add reds", "join reds Bob")
+    for line in ("modify reds collisionRule always", "leave Bob"):
+        run_command(a, "team modify reds collisionRule never")
+        wolves = [_mob(a, "kWolf", f"summon wolf {x + 4 + dx} {y} {z} {{{NO_SPEED},OnGround:1b,Sitting:1b,Owner:{_teams_ints(mc.offline_uuid('Bob'))}}}")
+                  for dx in (0.0, 0.1)]
+        apart = lambda: abs(wolves[1].pos[0] - wolves[0].pos[0])      # noqa: B023, E731
+        step_game(a, 60)
+        assert apart() < 0.11, (line, apart())
+        _teams_all(a, line)
+        step_game(a, 10)
+        assert apart() > 0.3, (line, apart())
+        run_command(a, "kill @e[type=wolf]")
+        step_game(a, 22)
+
+
+@test()
+def teams_mobs_hurt_none_of_their_own(srv: Server):
+    """What the classes ask that hurt whoever is near: an evoker's fangs pass by who is of its team, whatever the team's rules are
+    (EvokerFangs.dealDamageTo: isAlliedTo), a pufferfish and a slime by whom their team does not let them hurt (doTeamsAllowDamage)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    _teams_all(a, "add reds", "join reds Alice")
+    health = lambda tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f"))      # noqa: E731
+
+    at = f"{x + 5} {y} {z}"
+    evoker = _mob(a, "kEvoker", f'summon evoker {x + 5} {y} {z + 4} {{NoAI:1b,Team:"reds"}}')
+    for tag, more in (("mate", ',Team:"reds"'), ("other", "")):
+        run_command(a, f"summon cow {at} {{NoAI:1b,Tags:[{tag}]{more}}}")
+    run_command(a, f"summon evoker_fangs {at} {{Warmup:0,Owner:{_teams_ints(evoker.uuid)}}}")
+    step_game(a, 12)
+    assert (health("mate"), health("other")) == (10.0, 4.0), (health("mate"), health("other"))
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 24)
+
+    for spares in (True, False):
+        run_command(a, f"team modify reds friendlyFire {str(not spares).lower()}")
+        for tag, dx, more in (("mate", -0.9, ',Team:"reds"'), ("other", 0.9, "")):
+            run_command(a, f"summon pig {x + 6 + dx} {y} {z} {{{NO_SPEED},Tags:[{tag}]{more}}}")
+        run_command(a, f'summon pufferfish {x + 6} {y} {z} {{NoAI:1b,PuffState:1,Team:"reds"}}')
+        step_game(a, 1)
+        assert (health("mate"), health("other")) == (10.0 if spares else 8.0, 8.0), (spares, health("mate"), health("other"))
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 24)
+
+    # (Who plays ticks on in a game that stands, and touches what is there: no ticks are counted.)
+    run_command(a, "attribute @s minecraft:max_health base set 1000")
+    run_command(a, "effect give @s minecraft:instant_health 1 9")
+    change_mode(a, "gamemode survival")
+    step_game(a, 60)
+    for spares in (True, False):
+        run_command(a, f"team modify reds friendlyFire {str(not spares).lower()}")
+        mark = len(a.damage_events)
+        slime = _cube(a, "slime", (x + 0.3 + 0.26 * 2 + 0.4, y, z), f'Size:1,{NO_SPEED},Team:"reds"')
+        step_game(a, 31)
+        hits = [e for e in a.damage_events[mark:] if e[2] == slime.id]
+        _cubes_gone(a)
+        assert (not hits) == spares, (spares, hits)
+
+
+@test(gamemode="survival")
+def teams_a_sweep_spares_a_friend(srv: Server):
+    """Player.doSweepAttack: "!isAlliedTo(nearby)": what is of his team is not hurt by the sweep of his sword, whatever its rules are; what
+    is not is."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword")
+    _teams_all(a, "add reds", "join reds Bob")
+    for tag, dx, more in (("mate", 0.9, ',Team:"reds"'), ("other", -0.9, "")):
+        srv.console(f"summon cow {PIG_AT[0] + dx} {PIG_AT[1]} {PIG_AT[2]} {{{NO_SPEED},OnGround:1b,Tags:[{tag}]{more}}}")
+    settle(a, b, ticks=6)
+    again(srv, a, b, 0)
+    strike(srv, a, b, pig)
+    lost = {tag: 10.0 - float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in ("mate", "other")}
+    assert lost == {"mate": 0.0, "other": 1.0}, lost
