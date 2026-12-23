@@ -98,9 +98,9 @@ def warden_comes_up_where_a_shrieker_calls_it(srv: Server):
 
 @test()
 def warden_digs_itself_in(srv: Server):
-    """Digging, WardenAi.setDigCooldown: one that nothing has kept for a minute digs - for a hundred ticks, in which nothing hurts it -
-    and is gone, and leaves nothing; one that was given to stay has its minute anew with every tick; and one that swims is heard,
-    and gone at once."""
+    """Digging, WardenAi.setDigCooldown: one that nothing has kept for a minute digs - for a hundred ticks, in which nothing hurts it,
+    pushes or throws it (isPushable, ignoreExplosion) - and is gone, and leaves nothing; one that was given to stay has its minute anew
+    with every tick; and one that swims is heard, and gone at once."""
     a = brain_start(srv)
     x, y, z = SPAWN
     e = _warden(a, x + 3, y, z + 10, memories="", tag="digs")
@@ -120,10 +120,21 @@ def warden_digs_itself_in(srv: Server):
     assert _memories(a, let)["dig_cooldown"] == _memories(a, kept)["dig_cooldown"] == "INSTANCE (ttl)"
     step_game(a, 1)
     assert _memories(a, let)["dig_cooldown"] == "-" and set(_brain(a, let)["activities"]) == {"core", "dig"}, _brain(a, let)
-    step_game(a, 97)        # (its 103rd: a hundred ticks behind the one it began in)
-    assert _warden_pose(e) == "Digging" and e.id in a.entities
+    # A cow in the same place pushes the one that stands, and what bursts beside it throws it up: neither does so to the one that digs.
+    where = (x + 3, y, z + 10)
+    for w in (e, kept):
+        run_command(a, f"summon cow {w.pos[0] + 0.3} {y} {w.pos[2]} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    assert e.pos == where and kept.pos[0] < x - 3.01, (e.pos, kept.pos)
+    run_command(a, "kill @e[type=cow]")
+    for w in (e, kept):
+        run_command(a, f"summon wind_charge {w.pos[0] + 0.8} {y + 0.6} {w.pos[2]} {{Motion:[0.0d,-0.5d,0.0d],acceleration_power:0.0d}}")
+    step_game(a, 3)
+    assert e.pos == where and kept.pos[1] > y + 0.2 and not of_type(a, "kWindCharge"), (e.pos, kept.pos)
+    step_game(a, 91)        # (its 103rd: a hundred ticks behind the one it began in)
+    assert _warden_pose(e) == "Digging" and e.id in a.entities and e.pos == where
     step_game(a, 1)
-    assert e.id not in a.entities and not of_type(a, "kItem") and not of_type(a, "kExperienceOrb"), a.entities
+    assert e.id not in a.entities and not items_of(a, "kSculkCatalyst") and not of_type(a, "kExperienceOrb"), a.entities
     assert _memories(a, kept)["dig_cooldown"] == "INSTANCE (ttl)" and _warden_pose(kept) == "Standing", _memories(a, kept)
     run_command(a, "kill @e[type=warden]")
     step_game(a, 21)
@@ -207,6 +218,47 @@ def warden_grows_angrier_at_what_it_hears(srv: Server):
     assert set(_brain(a, e)["activities"]) == {"core", "fight"}
     # Within twenty blocks of it it is dark: once in a hundred and twenty ticks (applyDarknessAround).
     assert a.effects[a.entity_id][mc.EFFECT["kDarkness"]][:2] == (0, 260), a.effects
+
+
+@test(gamemode="survival")
+def warden_hears_whose_arrow_it_was(srv: Server):
+    """Warden.VibrationUser.onReceiveVibration, of a projectile: the first that lands makes it ten angrier at whose it was, and it goes to
+    where that fell; another within five seconds thirty-five, and it goes to where they stand. What somebody in creative mode does it
+    does not hear at all."""
+    a = brain_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1], SPAWN[2] + 10
+    e = _warden(a, x, y, z, memories=W_NOT_YET + ',"minecraft:sniff_cooldown":{value:{},ttl:100000L}')
+    hers = _warden_int(W_ALICE)
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(W_ALICE))))
+    run_command(a, "gamemode creative Alice")
+    give(a, 36, I["kStone"])
+    hold(a, 0)
+    click(a, (8, -61, 10), 1, 1)
+    collect(a)
+    assert a.block_at((8, -60, 10)) == mc.BLOCK["kStone"]
+    step_game(a, 2)
+    assert not a.vibrations, a.vibrations
+    run_command(a, "gamemode survival Alice")
+
+    def lands() -> int:
+        """An arrow of hers falls four blocks from it, and it hears that: after how many ticks."""
+        a.vibrations.clear()
+        run_command(a, f"summon arrow {x + 4} {y + 1} {z} {{Motion:[0.0d,-0.5d,0.0d],HasBeenShot:1b,LeftOwner:1b,Owner:[I;{owner}]}}")
+        ticks = _until(a, lambda: a.vibrations, 8)
+        assert ticks is not None, "it never landed"
+        (way,) = a.vibrations       # (from the middle of the block it fell on: sqrt(4 ** 2 + 2.965 ** 2) = 4.98)
+        assert way[0] == (x + 4, y - 0.5, z) and way[1][:2] == ("entity", e.id) and way[2] == 4, way
+        step_game(a, 3)
+        return ticks + 3
+    first = 2 + lands()
+    assert _warden_heard(a, 0) == ["TendrilClicks", "Listening"] and _warden_anger(a) == {hers: 10}, (a.sounds, _warden_anger(a))
+    assert _place(a, e, "disturbance_location") == (12, -61, 18) and _memories(a, e)["recent_projectile"] == "INSTANCE (ttl)", _brain(a, e)
+    step_game(a, 40)        # (VIBRATION_COOLDOWN)
+    mark = len(a.sounds)
+    second = first + 40 + lands()
+    assert _warden_heard(a, mark) == ["TendrilClicks", "ListeningAngry"], a.sounds[mark:]
+    assert _warden_anger(a) == {hers: 10 + 35 - (second // 20 - first // 20)}, (first, second, _warden_anger(a))
+    assert _place(a, e, "disturbance_location") == (math.floor(x), -60, math.floor(SPAWN[2])), _brain(a, e)
 
 
 @test(gamemode="survival")
