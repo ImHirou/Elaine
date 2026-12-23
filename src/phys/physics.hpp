@@ -754,6 +754,17 @@ void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float ya
 // mob.yya, mob.zza)); mob.move(MoverType.SELF, mob.getDeltaMovement())". The tick's own move goes on from where this ends, and
 // the blocks are asked about both ways.
 void stroke(World& w, const Kind& k, Motion& m, Body& b, const Steer& s, float speed, float yaw);
+// Ghast.GhastMoveControl.canReach: may one of this size go straight from where it is to `travel` from there? Every block on that
+// way but those its box is in by now has to let it by: none of its collision shape is met. One that is `careful` keeps out of
+// `avoided` (block ids) besides, goes through a fluid only where it is in one like it already, and wants a block's room about
+// it where it comes to, with nothing there that has a shape, a fluid or is avoided. (Each block of the way is read once; how long
+// that is, is who asks' to bound.)
+struct StraightWay {
+    bool careful = false;
+    bool in_water = false, in_lava = false;  // Entity.isInWater(), isInLava()
+    std::span<const unsigned short> avoided;
+};
+bool way_is_free(const World& w, const Kind& k, const double from[3], const double travel[3], const StraightWay& how);
 // Entity.isUnderWater(): "wasEyeInWater && isInWater()".
 constexpr bool under_water(const Body& b) { return b.was_eyes_in_water && b.in_water; }
 // ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not

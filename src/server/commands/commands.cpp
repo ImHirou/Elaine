@@ -713,11 +713,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     const double xd = x - (leaving ? leaving->arrival.x : ents_.x[row]);
     const double yd = y - (leaving ? leaving->arrival.y : ents_.y[row]);
     const double zd = z - (leaving ? leaving->arrival.z : ents_.z[row]);
-    const double sd = std::sqrt(xd * xd + zd * zd);
-    // (setXRot: a pitch is kept within a quarter turn)
-    const float pitch =
-        std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
-    const float yaw = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    const auto [yaw, pitch] = phys::turned_along(xd, yd, zd);
     if (leaving) {
         leaving->arrival.pitch = pitch, leaving->arrival.yaw = yaw;
         // An entity that is no player has an id of this world's, which in the world it goes to is another

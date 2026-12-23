@@ -55,6 +55,8 @@ struct ClassHooks {
     // behind that in the method is this function's to do, and first of all `XAi.updateActivity(this)`: nobody else does
     // (ai::set_active_to_first_valid: mob-brains.md).
     void (*step)(Game::MobTick& t) = nullptr;
+    // Whether its Brain has a tick there at all ("if (isBaby()) getBrain().tick(level, this)"): false, not in this one.
+    bool (*brain_ticks)(const Game& g, u32 row) = nullptr;
     // A MoveControl, a LookControl, a JumpControl of its own: tick(). "super." is ai::move_control, ai::look_control,
     // ai::jump_control (ai/control.hpp).
     void (*move_control)(Game::MobTick& t) = nullptr;
@@ -92,6 +94,10 @@ struct ClassHooks {
     u32 (*sound_source)(const Game& g, u32 row) = nullptr;
     // playAttackSound: a hit of its own came through (Game::hurt_target).
     void (*attack_sound)(Game& g, u32 row) = nullptr;
+    // getSoundVolume, where that is no constant of its class: `volume` is what the tables say.
+    float (*volume)(const Game& g, u32 row, float volume) = nullptr;
+    // getAmbientSoundInterval: `interval` is its type's.
+    i32 (*ambient_interval)(const Game& g, u32 row, i32 interval) = nullptr;
 
     // ---- what it hears (docs/conventions/game-events.md, "A mob that listens")
     // Its VibrationSystem.Data, in what its class keeps: whoever has this listens, and has the next two; Game::tick_mob_ear(slot,
@@ -136,6 +142,9 @@ struct ClassHooks {
     void (*anger_ends)(Game& g, u32 row, i64 end) = nullptr;
     // isInvulnerableTo, beside LivingEntity's: true, nothing of this source hurts it.
     bool (*invulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ...and ahead of it: true, what LivingEntity's says of this source is not asked - that no fire hurts its type, that nothing
+    // hurts it.
+    bool (*vulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -175,6 +184,9 @@ struct ClassHooks {
     void (*teleports)(Game& g, u32 row) = nullptr;
     // getWalkTargetValue(pos)
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
+    // canBeCollidedWith(other), of one that is a wall now and not then - `other` kNone: to nobody in particular. It is asked
+    // while the game has it among the walls: Game::be_wall, which its class calls wherever that may change.
+    bool (*solid)(const Game& g, u32 row, u32 other) = nullptr;
     // getLightLevelDependentMagicValue
     float (*brightness)(const Game& g, u32 row) = nullptr;
     // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence. (Where one comes by itself the
@@ -299,6 +311,9 @@ struct ClassHooks {
     // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
     // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
     void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
+    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk.)
+    void (*boarded)(Game& g, u32 row, u32 rider) = nullptr;
+    void (*got_off)(Game& g, u32 row, u32 rider) = nullptr;
     // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.
     // (handleStopJump is empty in every class that has it.)
     bool (*can_jump)(const Game& g, u32 row) = nullptr;
@@ -307,6 +322,10 @@ struct ClassHooks {
     void (*open_screen)(Game& g, u32 row, u32 pi) = nullptr;
     // canBeLeashed, of a class whose row in gen::leashes says that it goes by what the mob is at (kCanUnlessAngry)
     bool (*can_be_leashed)(const Game& g, u32 row) = nullptr;
+    // notifyLeashHolder: `led`, whose lead it holds, says so in every tick of its own.
+    void (*leads)(Game& g, u32 row, u32 led) = nullptr;
+    // onElasticLeashPull, behind Leashable's: the lead that it is on itself has pulled it.
+    void (*pulled)(Game& g, u32 row, ai::Mind& m) = nullptr;
 
     // ---- what an operator is told of it
     // registerDebugValues, of the one value its class registers beside Mob's: written into `out` as its codec has it - and which

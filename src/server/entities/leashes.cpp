@@ -17,8 +17,6 @@
 //   holder_*          a player who holds leads leaves the level: vanilla's lead has hold of the object
 //
 // What is NOT here:
-//   * HappyGhast.notifyLeashHolder and its onElasticLeashPull: it has no mind here; what four leads hold (a camel, a sniffer: by
-//     one that can hold four) is pulled as it is there;
 //   * the statistic and the advancement of who used the item.
 #include "server/entities/leashes.hpp"
 
@@ -276,12 +274,16 @@ u32 Game::lead_holder(u32 slot) {
     return holder;
 }
 
+// Mob.setHomeTo(pos, radius), clearHome: what it may not stray from - of who is on a lead, and of who has a home of its own.
 void Game::set_home(u32 slot, BlockPos at, i32 radius) { ents_.homes.make(slot) = {{at.x, at.y, at.z}, radius}; }
 void Game::clear_home(u32 slot) { ents_.homes.drop(slot); }
 
-// PathfinderMob.whenLeashedTo: "setHomeTo(leashHolder.blockPosition(), (int) leashElasticDistance() - 1)".
-void Game::home_at_holder(u32 slot, u32 holder, const double elastic) {
-    set_home(slot, block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]), static_cast<i32>(elastic) - 1);
+// whenLeashedTo(leashHolder), in every tick of who is on a lead: PathfinderMob's, "setHomeTo(leashHolder.blockPosition(), (int)
+// leashElasticDistance() - 1)", and of anybody "leashHolder.notifyLeashHolder(this)" - which a happy ghast alone listens to.
+void Game::when_leashed_to(u32 slot, u32 row, u32 holder) {
+    if (const leashes::Row& type = leashes::kRows[ents_.type[row]]; type.flags & leashes::kPathfinder)
+        set_home(slot, block_at(ents_.x[holder], ents_.y[holder], ents_.z[holder]), static_cast<i32>(type.elastic) - 1);
+    if (const auto fn = hooks_of(ents_.type[holder]).leads; UNLIKELY(fn != nullptr)) fn(*this, holder, row);
 }
 
 // Leashable.tickLeash, of one that moves: `m` is its motion as its base tick left it. Rows and Movers may have moved.
@@ -292,7 +294,7 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
     entity::Lead& lead = *ents_.leads.find(slot);
     const leashes::Row& type = leashes::kRows[ents_.type[row]];
     const double distance = leash_distance(row, holder);
-    if (type.flags & leashes::kPathfinder) home_at_holder(slot, holder, type.elastic);
+    when_leashed_to(slot, row, holder);
     double momentum = lead.angular_momentum;
     if (distance > type.snap) {
         play_sound(gen::sound::kItemLeadBreak, cb::Sound::kSourceNeutral, ents_.x[holder], ents_.y[holder], ents_.z[holder], 1.0f,
@@ -330,6 +332,7 @@ void Game::tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, ph
                     camel_can_change_pose(t))
                     camel_stand_up(row);
             }
+            if (const auto fn = hooks_of(ents_.type[row]).pulled; UNLIKELY(fn != nullptr) && mind) fn(*this, row, *mind);
         } else if ((type.flags & leashes::kStaysClose) && mind && !panicking(row)) {
             // PathfinderMob.closeRangeLeashBehaviour. (Of one that has no mind nothing walks.)
             mind->disabled &= static_cast<u8>(~ai::kFlagMove);
@@ -367,9 +370,8 @@ void Game::tick_still_leads() {
         const u32 holder = lead_holder(slot);
         if (holder == kNone) continue;
         const u32 now = ents_.by_slot(slot);
-        const leashes::Row& type = leashes::kRows[ents_.type[now]];
-        if (type.flags & leashes::kPathfinder) home_at_holder(slot, holder, type.elastic);
-        if (!(leash_distance(now, holder) > type.snap)) continue;
+        when_leashed_to(slot, now, holder);
+        if (!(leash_distance(now, holder) > leashes::kRows[ents_.type[now]].snap)) continue;
         play_sound(gen::sound::kItemLeadBreak, cb::Sound::kSourceNeutral, ents_.x[holder], ents_.y[holder], ents_.z[holder], 1.0f,
                    1.0f);
         lead_snaps(slot);

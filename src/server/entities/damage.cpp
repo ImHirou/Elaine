@@ -177,8 +177,9 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
-    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], e.volume * louder, pitch,
-               player ? row : kNone);
+    float volume = e.volume;
+    if (const auto fn = hooks_of(type).volume; UNLIKELY(fn != nullptr)) volume = fn(*this, row, volume);
+    play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch, player ? row : kNone);
 }
 
 // Entity.markHurt: its velocity goes to whoever sees it, and to itself, when the tracker next looks - as it is then. A mob
@@ -364,9 +365,11 @@ i32 Game::safe_for(u32 row) const {
 // Entity.isInvulnerableToBase.
 // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)", and its class's.
 bool Game::invulnerable_to(u32 row, const DamageSource& source) const {
-    if (invulnerable_to_base(row, source) || immune_to(row, source)) return true;
-    const auto fn = hooks_of(ents_.type[row]).invulnerable;
-    return UNLIKELY(fn != nullptr) && fn(*this, row, source);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if ((invulnerable_to_base(row, source) || immune_to(row, source)) &&
+        !(UNLIKELY(own_code.vulnerable != nullptr) && own_code.vulnerable(*this, row, source)))
+        return true;
+    return UNLIKELY(own_code.invulnerable != nullptr) && own_code.invulnerable(*this, row, source);
 }
 
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
@@ -1056,14 +1059,10 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             entity_event(row, kEventHoneyFall);
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
-        case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
-            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
-            // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
-                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
-                !carefully)
-                cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+        case gp::kFallSlime:  // "if (!entity.isSuppressingBounce()) entity.causeFallDamage(fallDistance, 0.0f, fall())"
+            // (Of everybody: it hurts nobody, but a horse and a breeze are heard to land, a creeper's fuse is shorter for it, a
+            // cart of TNT goes off - and who rides falls as far.)
+            if (!carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone
