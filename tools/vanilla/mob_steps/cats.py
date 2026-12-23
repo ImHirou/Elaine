@@ -6,8 +6,9 @@ import struct
 
 import mcproto as mc
 
-# How one is won, what a hand does to it and whom each of the two hunts; what a cat does about the house; how an ocelot goes and what scares it.
-PARTS = {"cats", "cats_at_home", "ocelots"}
+# How one is won, what a hand does to it, a chest under one, whom each of the two hunts; on what a cat sits and lies (the long one); what it
+# does beside who sleeps; how an ocelot goes and what scares it.
+PARTS = {"cats", "cats_at_home", "cats_asleep", "ocelots"}
 
 STILL = ',OnGround:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'
 TAMABLE, OCELOT = mc._constants("entities.hpp", "tamable_animal"), mc._constants("entities.hpp", "ocelot")
@@ -31,6 +32,7 @@ def record(p) -> dict:
     def begin(stands: tuple = (4, 0, 8)) -> None:
         """The plot, empty, by night; B on it, who has everything and holds nothing."""
         p.away()
+        lock.console("kill @e[type=cat]")       # (down there: @e finds no dead, and one that sat on a chest would sit on it for a second more)
         p.clear_plot()
         lock.console(f"fill {at((-1, -1, -1))} {at((14, -1, 14))} minecraft:stone")
         lock.console("time set 18000")
@@ -47,7 +49,13 @@ def record(p) -> dict:
         del a.sounds[:], a.events[:]
 
     def made(mob: str, more: str, dx: float = 0.0, dz: float = 0.0) -> tuple:
-        return p.summon_even(mob, x + 0.5 + dx, float(y), z + 0.5 + dz, more)
+        """...and no other of its kind: one of his that is thrown into the void lives there for a hundred ticks, and in the first of them is
+        back beside him (FollowOwnerGoal) - and on his bed, where only one lies (spaceIsOccupied)."""
+        eid, tag = p.summon_even(mob, x + 0.5 + dx, float(y), z + 0.5 + dz, more)
+        lock.console(f"kill @e[type={mob},tag=!{tag}]")
+        lock.sync()
+        a.absorb()
+        return eid, tag
 
     def shows(eid: int, accessor: int, otherwise=0):
         return a.data.get(eid, {}).get(accessor, otherwise)
@@ -72,7 +80,7 @@ def record(p) -> dict:
             if kind == "system_chat":
                 said = mc.Reader(bytes.fromhex(data)).nbt()
                 if isinstance(said, dict) and said.get("translate") == "commands.data.block.query":
-                    return str(said["with"][-1])
+                    return "".join(str(x.get("text", "") if isinstance(x, dict) else x) for x in [said["with"][-1], *said["with"][-1].get("extra", [])])
         return None
 
     if "cats" in parts:
@@ -106,6 +114,16 @@ def record(p) -> dict:
                     rows[f"{i}: {item}"] = [state(tag), of_tag(tag, "Age"), events(eid), [h[3:] for h in a.heard if h[0] == mc.SOUND["kEntityCatEat"]]]
                     del a.heard[:]
                 out.append((f"{name}, {whose}", rows))
+
+        # ---- a comparator that a chest with a cat on it is put before: it looks when something beside it changes
+        for name, more in (("a stray that stands", ",NoAI:1b"), ("his that sits", HIS + ",NoAI:1b,Sitting:1b"), ("his that stands", HIS + ",NoAI:1b")):
+            begin()
+            lock.console(f"setblock {at((9, 0, 9))} minecraft:comparator[facing=north]")
+            lx, ly, lz = w((9, 0, 8))
+            p.summon_even("cat", lx + 0.5, ly + 0.875, lz + 0.5, more)
+            lock.console(f'setblock {at((9, 0, 8))} minecraft:chest[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:64}}]}}')
+            lock.run(4)
+            out.append((f"a chest under {name}", {"signal": signal((9, 0, 9))}))
 
         # ---- whom each hunts, of its own
         for mob, name, more in (("cat", "a stray", STILL), ("cat", "his", HIS_STILL), ("ocelot", "an ocelot", STILL)):
@@ -147,17 +165,9 @@ def record(p) -> dict:
                     if sat or lay:
                         break
                 out.append((f"{whose} by a {seat}{f', {up} up' if up else ''}", {"sits": sat, "lies": lay, "told to": of_tag(tag, "Sitting")}))
+        parts["cats_at_home"], out = out, []
 
-        # ---- a comparator behind a chest with a cat on it
-        for name, more in (("a stray that stands", ",NoAI:1b"), ("his that sits", HIS + ",NoAI:1b,Sitting:1b"), ("his that stands", HIS + ",NoAI:1b")):
-            begin()
-            lock.console(f'setblock {at((9, 0, 8))} minecraft:chest[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:64}}]}}')
-            lx, ly, lz = w((9, 0, 8))
-            p.summon_even("cat", lx + 0.5, ly + 0.875, lz + 0.5, more)
-            lock.console(f"setblock {at((9, 0, 9))} minecraft:comparator[facing=north]")
-            lock.run(4)
-            out.append((f"a chest under {name}", {"signal": signal((9, 0, 9))}))
-
+    if "cats_asleep" in parts:
         # ---- beside whoever sleeps
         lock.console("gamerule minecraft:players_sleeping_percentage 101")
         lay = eased = False
@@ -185,7 +195,7 @@ def record(p) -> dict:
         lock.console("gamerule minecraft:players_sleeping_percentage 100")
         lock.console("time set 18000")
         lock.sync()
-        parts["cats_at_home"], out = out, []
+        parts["cats_asleep"], out = out, []
 
     if "ocelots" in parts:
         # ---- how it goes there: by how far it is off, what is seen of it. (Whether it leaps the last blocks is drawn: it is let try again.)

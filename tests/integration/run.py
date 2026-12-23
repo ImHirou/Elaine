@@ -7716,6 +7716,20 @@ def step_game(c: Client, ticks: int) -> dict:
     return got["blocks"]
 
 
+def clear_mobs(c: Client) -> None:
+    """In a game that stands still and where mobs come by themselves: none does from here on (spawn_mobs is off), every entity but
+    the players is gone, and what they left lying. (A slime that is killed leaves others behind, unless it is the smallest: peace just
+    takes it, Mob.checkDespawn. And whether monsters come is asked of the rule as the difficulty is set, not as the rule is: so the
+    difficulty first, and who turns the rule on again has them all.)"""
+    run_command(c, "difficulty peaceful")
+    step_game(c, 1)
+    run_command(c, "difficulty normal")
+    run_command(c, "gamerule spawn_mobs false")
+    for _ in range(2):
+        run_command(c, "kill @e[type=!player]")
+        step_game(c, 21)
+
+
 def ring(centre: tuple, d: int) -> list:
     """The cells `d` steps from `centre` on its level: where a fluid is after d of its steps."""
     x, y, z = centre
@@ -38423,10 +38437,11 @@ def nothing_spawns_in_a_trial_chamber():
 @test()
 def a_fortress_has_its_own_monsters():
     """In the pieces of a fortress, and on nether bricks anywhere in the box around them all (NaturalSpawner.mobsAt,
-    isInNetherFortressBounds), blazes, wither skeletons, skeletons and zombified piglins come by themselves, and nobody of the
-    wastes about it but these last; on netherrack in that box, and on bricks beside it, it is the wastes' own - no other. Four
+    isInNetherFortressBounds), blazes, wither skeletons, skeletons, zombified piglins and magma cubes come by themselves, and nobody of
+    the wastes about it but these last two; on netherrack in that box, and on bricks beside it, it is the wastes' own - no other. Four
     floors in a nether of nothing, whose chunks were told of the boxes while the server was away: they are in a chunk's file."""
-    FORTRESS, WASTES = {"kBlaze", "kWitherSkeleton", "kSkeleton", "kZombifiedPiglin"}, {"kPiglin", "kEnderman", "kZombifiedPiglin"}
+    FORTRESS = {"kBlaze", "kWitherSkeleton", "kSkeleton", "kZombifiedPiglin", "kMagmaCube"}
+    WASTES = {"kPiglin", "kEnderman", "kZombifiedPiglin", "kGhast", "kMagmaCube"}
     # Each fourteen blocks a side, two chunks from the next, and thirty-two and more from Alice (24 is too near).
     floors = {(-4, 0): ("nether_bricks", FORTRESS), (-2, 0): ("netherrack", FORTRESS), (0, 0): ("netherrack", WASTES),
               (2, 0): ("nether_bricks", WASTES)}
@@ -38497,9 +38512,7 @@ def mobs_spawn_no_further_than_the_view(srv: Server):
     settle(a)
     make_op(srv, a, "Alice")
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
-    run_command(a, "gamerule spawn_mobs false")
-    run_command(a, "kill @e[type=!player]")
-    step_game(a, 24)
+    clear_mobs(a)
     run_command(a, "time set 18000")
     assert run_command(a, "fill -32 -61 -32 47 -61 47 glass")["said"] == [tr("commands.fill.success", 6400)]
     run_command(a, "gamerule spawn_mobs true")
