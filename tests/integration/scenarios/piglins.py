@@ -695,8 +695,9 @@ def test_piglins_young_ones_ride_young_hoglins(srv: Server):
     hoglin = _mob(a, "kHoglin", f"summon hoglin {x} {y} {z} {{{SAFE},Age:-24000}}")
     young = _piglin(a, x + 0.8, z, ',IsBaby:1b,Tags:["young"]')
     grown = _piglin(a, x - 3, z, ",CannotHunt:1b")
-    # (Its sensor's first turn, and up to eight hundred ticks from it on.)
-    for _ in range(43):
+    # (Its sensor's first turn, up to eight hundred ticks from it on, and as long as it takes to give up a stroll it has no speed for:
+    # Mount asks that there is no WALK_TARGET, and MoveToTargetSink holds on to one for two hundred and fifty.)
+    for _ in range(60):
         step_game(a, 20)
         if hoglin.passengers:
             break
