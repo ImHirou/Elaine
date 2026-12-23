@@ -764,6 +764,35 @@ def test_villager_tells_a_debug_screen_what_it_knows(srv: Server):
 
 
 @test()
+def test_villager_is_left_under_the_ceiling_it_stands_in(srv: Server):
+    """Some of a village's people come down on what stands in a room two blocks high, a fiftieth over its edge, and have their eyes in the ceiling:
+    it hurts them every ten ticks, they panic, and no way leads from there, for it would begin in the block over the floor, which the
+    ceiling is in (WalkNodeEvaluator.getStart). Nobody moves them: they are dead in tick 191, where they came down, as in vanilla (mob_probe,
+    villager_own). One that comes down on the floor beside that is hurt once, on its way, and walks off."""
+    a = brain_start(srv)
+    run_command(a, "time set 1000")
+    x, y, z = (math.floor(v) for v in SPAWN)
+    x += 4
+    run_command(a, f"fill {x - 3} {y + 2} {z - 4} {x + 5} {y + 2} {z + 4} stone")
+    DIES = 3
+    for block, high in (("smooth_stone_slab", 0.5), ("spruce_log", 1.0), ("air", 0.0)):
+        run_command(a, f"setblock {x + 1} {y} {z} {block}")
+        mark = len(a.entity_log)
+        v = _mob(a, "kVillager", f"summon villager {x + 0.72} {y + 1} {z + 0.5}")
+        step_game(a, 190)
+        assert not _villager_events(a, v, DIES, mark), block
+        stands = v.pos == (x + 0.72, y + high, z + 0.5)
+        if high:
+            assert stands and "panic" in _brain(a, v)["activities"] and _entity_tag(a, _dashed(v), "Health") == "1.0f", (block, v.pos, _brain(a, v))
+        else:
+            assert not stands and _entity_tag(a, _dashed(v), "Health") == "19.0f", (v.pos, _brain(a, v))
+        step_game(a, 1)
+        assert _villager_events(a, v, DIES, mark) == bool(high), block
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+
+
+@test()
 def test_villager_turns_into_another_as_one_is_made(srv: Server):
     """Mob.convertTo, of a villager and into one: the new one stands and looks where the old one did (Entity.copyPosition: its yaw and its pitch),
     but its head is where its constructor turned it, in the first six degrees, for nobody says otherwise; and which hand it uses is drawn

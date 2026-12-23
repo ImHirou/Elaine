@@ -244,14 +244,15 @@ def record(p) -> dict:
     # ---- how one is shown that has become another: turned as who it was, and its head as it was made (Entity.copyPosition says nothing of it)
     def shown(kind: str) -> list:
         """Of each of a kind that was shown since the last look: its pitch, its yaw and its head's, a byte each - the head of one that nobody has turned
-        is within the first six degrees, and that is all there is to say of it: it is drawn."""
+        is within the first six degrees, and that is all there is to say of it: it is drawn. (Not of whom summon_even threw out of the world: they
+        become others where they fall.)"""
         rows = []
         for name, packet in a.log:
             if name == "add_entity":
                 r = mc.Reader(bytes.fromhex(packet))
                 r.varint(), r.take(16)
-                if r.varint() == mc.ENTITY_TYPE[kind]:
-                    r.take(24), mc.read_lp_vec3(r)
+                if r.varint() == mc.ENTITY_TYPE[kind] and (r.f64(), r.f64(), r.f64())[1] > y - 8:
+                    mc.read_lp_vec3(r)
                     pitch, yaw, head = r.take(3)
                     rows.append((pitch, yaw, "as it was made" if head < 5 else head))
         a.absorb()
@@ -276,20 +277,17 @@ def record(p) -> dict:
             rows += shown(becomes)
         out.append((f"how it is shown what comes of {name}", {"pitch, yaw, head": rows}))
 
-    # ---- in a room two blocks high, a fiftieth over the edge of what lies in it: its eyes are in the ceiling. What becomes of it
-    for name, block in (("a slab", "smooth_stone_slab"), ("a bed", "red_bed[facing=south]"), ("nothing", "air")):
+    # ---- in a room two blocks high, a fiftieth over the edge of what stands there: its eyes are in the ceiling, and no way leads from where it is.
+    # (Not on a bed: that throws it up again as it comes down, and whether it finds one from the air is drawn. From the floor it walks off.)
+    for name, block, stays in (("a slab", "smooth_stone_slab", True), ("a log", "spruce_log", True), ("nothing", "air", False)):
         begin()
         lock.console(f"fill {x - 4} {y + 2} {z - 4} {x + 5} {y + 2} {z + 4} stone")
         lock.console(f"setblock {x + 1} {y} {z} {block}")
         eid, tag = p.summon_even("villager", x + 0.72, y + 1.0, z + 0.5)
-        lock.run(5)
-        stood, health = p.of_tag(tag, "Pos"), []
+        rows = []
         for _ in range(24):
-            health.append(p.of_tag(tag, "Health"))
-            if health[-1] is None:
-                break
-            now = p.of_tag(tag, "Pos")
             lock.run(10)
-        out.append((f"over the edge of {name} under a ceiling", {"Pos": stood, "Health, every ten ticks": health, **({} if name == "nothing" else {"goes away": now != stood})}))
+            rows.append((p.of_tag(tag, "Health"), p.of_tag(tag, "Pos")))
+        out.append((f"over the edge of {name} under a ceiling", {"every ten ticks": rows if stays else [health for health, _ in rows]}))
     begin()
     return {"villager_own": out}
