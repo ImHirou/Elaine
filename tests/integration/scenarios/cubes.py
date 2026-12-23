@@ -485,6 +485,9 @@ def slimes_come_in_a_swamp_by_the_moon():
             x0, z0 = -64 + 72 * east, -64 + 72 * south
             said = run_command(a, f"fill {x0} {feet - 1} {z0} {x0 + 71} {feet - 1} {z0 + 71} stone")["said"]
             assert said == [tr("commands.fill.success", 72 * 72)], said
+        # (And a wall along the edge of the third: a slime that hops off it dies of the fall, and is two to four of them on the first.)
+        said = run_command(a, "fill -64 69 8 7 71 8 barrier")["said"]
+        assert said == [tr("commands.fill.success", 72 * 3)], said
         run_command(a, "tp @s 8.5 60 8.5")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -504,6 +507,8 @@ def slimes_come_in_a_swamp_by_the_moon():
                 step_game(a, 50)
                 for e in a.entities.values():
                     px, _, pz = e.spawned[0]
+                    if math.hypot(px - 8.5, pz - 8.5) > 60:     # (she sees 64 far: this one may have come from another floor)
+                        continue
                     where = floors[px >= 8, pz >= 8]
                     if e.type == mc.ENTITY_TYPE["kSlime"]:
                         slimes[e.uuid] = where
