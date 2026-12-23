@@ -120,6 +120,7 @@ def stats_a_way_is_counted_by_what_it_goes_through(srv: Server):
     a.go(11.501, y + 16, 8.5, False)
     assert _stats_ways(a) == {"aviate_one_cm": 500}, "a way of nothing is awarded all the same, and told"
     _stats_put(a, 8.5, y, 12.5)
+    a.go(8.5, y, 12.5)                          # (on the ground: the wings are shut)
 
     # ---- and in creative mode
     change_mode(a, "gamemode creative")
@@ -206,7 +207,8 @@ def stats_of_a_sleep_and_a_death(srv: Server):
     collect(a, ticks=4)
     back = _stats_asked(a)
     assert 0 < back["time_since_death"] < back["time_since_rest"], back
-    a.go(a.feet[0] + 1.0, a.feet[1], a.feet[2])
+    x, y, z = a.feet                            # (beside the bed: away from it)
+    a.go(x + (1.0 if x > 8.5 else -1.0), y, z)
     assert _stats_ways(a) == {"walk_one_cm": 700}, "what was walked before is no life's"
 
 
@@ -257,7 +259,7 @@ def stats_go_along_to_another_dimension(srv: Server):
     a.go(11.5, y + 1, 8.5, False)
     cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
     a.send("player_loaded")
-    collect(a)
+    run_command(a, "fill 7 69 7 9 73 12 air")   # (whatever a nether has there: nothing is in her way)
     there = _stats_asked(a)
     assert set(there) == _STATS_TIMES | {"jump"} and there["jump"] == 1, there
     assert there["play_time"] > before["play_time"] and len({there[time] for time in _STATS_TIMES}) == 1, (before, there)
