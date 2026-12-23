@@ -133,11 +133,6 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
-// AvoidEntityGoal, and every class of it.
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid: an entity handle
-};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -202,10 +197,6 @@ struct TargetState {
     i32 unseen_ticks;  // unseenTicks
     i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
     // (A DefendVillageTargetGoal's potentialTarget is `target`, and which of its lives that player was in, `timestamp`.)
-};
-struct LookAtState {  // LookAtPlayerGoal, and the classes of it
-    u64 look_at;      // lookAt: an entity handle
-    i32 look_time;    // lookTime
 };
 struct EndermiteOwn {  // Endermite
     i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
