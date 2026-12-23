@@ -9,7 +9,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"stat_ways", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
+PARTS = {"stat_ways", "stat_answers", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
 
 TIMES = {"custom/minecraft:" + name for name in ("play_time", "total_world_time", "time_since_death", "time_since_rest", "sneak_time")}
 SHIFT = 0x20        # player_input: the sneak key
@@ -213,19 +213,47 @@ def record(p) -> dict:
             go(x + 6, y + 4, z - 8, False)
             steps.append((f"{name}: out of it, into the air", told(a)))
         mode("survival")
-        put(x + 1, y, z + 1)
-        told(a)
-        before, where = tired(), answers(0.5, 0.0, 0.0)
-        p.console(f"execute as {a.name} at @s run tp @s ~ ~ ~-4")
-        rest(3)
-        del a._put
-        steps.append(("half a block into shallow water as it answers", told(a) | {"what that cost": cost(before), "put": beside(where)}))
         put(x + 4, y + 10, z - 8)
         told(a)
         go(x + 4, y + 1, z - 8, False)
         steps.append(("a fall that ends in it", told(a)))
         put(x, y, z)
         p.console(f"fill {p.w(2, 0, -9)} {p.w(6, 2, -2)} minecraft:air")
+
+    # ---------------------------------------------------------------- who is put somewhere by an offset, and has gone on by the time it answers
+    if wanted("stat_answers"):
+        steps = part("stat_answers")
+        p.console(f"fill {p.w(2, 0, -4)} {p.w(6, 0, -2)} minecraft:water")
+        p.console(f"fill {p.w(2, 0, -9)} {p.w(6, 2, -7)} minecraft:water")
+        p.console(f"fill {p.w(6, 0, 8)} {p.w(6, 3, 8)} minecraft:stone")
+        p.console(f"fill {p.w(5, 0, 8)} {p.w(5, 3, 8)} minecraft:ladder[facing=west]")
+        for what, stands, line, on in (("on the ground", (0.0, 0.0), "~ ~ ~1", (0.5, 0.0, 0.0)),
+                                       ("a jump", (0.0, 0.0), "~ ~ ~1", (0.0, 0.5, 0.0)),
+                                       ("up in the air", (0.0, 0.0), "~ ~8 ~", (0.0, 0.5, 0.0)),
+                                       ("down in the air", (0.0, 0.0), "~ ~8 ~", (0.0, -3.0, 0.0)),
+                                       ("into shallow water", (1.0, 1.0), "~ ~ ~-4", (0.5, 0.0, 0.0)),
+                                       ("up out of a leap into shallow water", (1.0, 1.0), "~ ~ ~-4", (0.5, 0.5, 0.0)),
+                                       ("into deep water", (1.0, -4.0), "~ ~ ~-4", (0.5, 0.0, 0.0)),
+                                       ("out of shallow water", (1.0, 1.0), "~1 ~ ~-4", (-0.9, 0.0, 0.0)),
+                                       ("out of deep water", (1.0, -4.0), "~1 ~ ~-4", (-0.9, 0.0, 0.0)),
+                                       ("from water to the ground, and on", (3.0, -3.0), "~-3 ~ ~", (-0.5, 0.0, 0.0)),
+                                       ("on to a ladder", (4.0, 8.0), "~ ~ ~", (1.0, 0.0, 0.0)),
+                                       ("up a ladder", (5.0, 8.0), "~ ~ ~", (0.0, 1.5, 0.0)),
+                                       ("down a ladder", (5.0, 8.0), "~ ~2 ~", (0.0, -0.5, 0.0))):
+            put(x + stands[0], y, z + stands[1])
+            told(a)
+            before, where = tired(), answers(*on)
+            p.said(a, "tp @s " + line)          # (she herself: the server this is held against has no more of /execute than `in`)
+            rest(3)
+            del a._put
+            steps.append((what, told(a) | {"what that cost": cost(before), "put": beside(where)}))
+            go(a.pos[0], y, a.pos[2])
+            steps.append((f"{what}: and down on the ground", told(a)))
+            rest()
+            whole()
+        put(x, y, z)
+        for of in ((2, 0, -9), (6, 2, -2)), ((5, 0, 8), (6, 3, 8)):
+            p.console(f"fill {p.w(*of[0])} {p.w(*of[1])} minecraft:air")
 
     # ---------------------------------------------------------------- wings
     if wanted("stat_wings"):
