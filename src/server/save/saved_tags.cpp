@@ -1626,12 +1626,12 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     if (entity::is_tamable(type)) write_tame_tag(row, w, true);  // ---- TamableAnimal: whose it is, whether it sits
     if (entity::is_boat(type)) write_leash_tag(row, w), write_boat_tag(row, w, true);  // ---- AbstractBoat, AbstractChestBoat
     if (entity::is_cart(type)) write_cart_tag(row, w, true);  // ---- AbstractMinecart and the classes below it
-    write_hoglin_tag(row, w, true);   // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
-    write_goat_tag(row, w, true);     // ---- Goat: whether it screams, its horns
-    write_dragon_tag(row, w);         // ---- EnderDragon: what it is about, how long it has been dying
-    write_creaking_tag(row, w);       // ---- Creaking: its heart
-    write_monster_tag(row, w, true);  // ---- Zombie, Creeper
-    write_own_tag(row, w, true);      // ---- what the hooks of its classes write
+    write_hoglin_tag(row, w, true);    // ---- Hoglin: whether it becomes a zoglin, how soon, whether it is hunted
+    write_goat_tag(row, w, true);      // ---- Goat: whether it screams, its horns
+    write_dragon_tag(row, w);          // ---- EnderDragon: what it is about, how long it has been dying
+    write_creaking_tag(row, w);        // ---- Creaking: its heart
+    write_monster_tag(row, w, true);   // ---- Zombie, Creeper
+    write_own_tag(row, w, true);       // ---- what the hooks of its classes write
     write_bucketed_tag(row, w, true);  // ---- who goes into a bucket: what it is one of
     write_villager_tag(row, w);        // ---- Villager, ZombieVillager: of which kind it is, its trade, its level
     if (!c.unread.empty()) w.put_raw({c.unread.data() + 1, c.unread.size() - 2});  // ---- a class nothing here reads for
