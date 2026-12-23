@@ -1740,6 +1740,7 @@ TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
     // ...and so does a line: onto the lid, whether it is looked at or something flies (an arrow over it would fall through to the
     // box), stopped at once where it begins under it; and the block on its way stops what flies, and is not looked at.
     const double over[3] = {8.5, -57.5, 8.5}, under[3] = {8.5, -58.75, 8.5}, ground[3] = {8.5, -61.5, 8.5};
+    const double west[3] = {11.5, -59.5, 8.5}, east[3] = {12.9, -59.5, 8.5};
     for (const ClipBlock how : {ClipBlock::kOutline, ClipBlock::kCollider, ClipBlock::kVisual}) {
         const ClipHit onto = clip(dim, over, ground, how, ClipFluid::kNone);
         EXPECT_TRUE(onto.hit && !onto.inside && onto.y == -60);
@@ -1747,12 +1748,15 @@ TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
         const ClipHit within = clip(dim, under, ground, how, ClipFluid::kNone);
         EXPECT_TRUE(within.hit && within.inside);
         EXPECT_NEAR(within.at[1], -58.75, 0.01);
-        const double west[3] = {11.5, -59.5, 8.5}, east[3] = {12.9, -59.5, 8.5};
         const ClipHit moved = clip(dim, west, east, how, ClipFluid::kNone);
         EXPECT_EQ(moved.hit, how != ClipBlock::kOutline);
         if (moved.hit) EXPECT_EQ(moved.at[0], 12.5);
     }
-    EXPECT_TRUE(clip_hits(dim, over, under));
+    // clip_hits asks the same (by its table a block on its way has no shape at all) - of the cells the line goes through, as
+    // BlockGetter.traverseBlocks does: one that ends in the lid, but above the box's own cell, meets nothing.
+    EXPECT_TRUE(clip_hits(dim, west, east));
+    EXPECT_FALSE(clip_hits(dim, over, under));
+    EXPECT_FALSE(clip(dim, over, under, ClipBlock::kCollider, ClipFluid::kNone).hit);
     // A query whose range has the block on an edge - one cell north and one cell up of the box - still asks
     // for the moving piston, and for nothing else there.
     shapes.asked = 0;
