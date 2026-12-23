@@ -258,7 +258,12 @@ def criteria_where_a_player_is(srv: Server):
     _asks_flies(a, False)
     collect(a, 45)
     assert _asks_met(a, time_) == {"plains"}, "she falls"
-    run_command(a, "tp @s 8.5 -60 8.5")
+    # The nether's biomes are "Hot Tourist Destinations", and none of an adventurer's time.
+    _asks_flies(a, True)
+    goes_over(srv, a, "Alice", "the_nether")
+    a.send("player_loaded")
+    collect(a, 45)
+    assert _asks_met(a, "nether/explore_nether") == {"nether_wastes"} and _asks_met(a, time_) == {"plains"}
 
 
 @test()
@@ -281,15 +286,18 @@ def criteria_in_a_piece_of_a_structure():
         os.unlink(srv.log.name)
         srv = None
         # (Alice stands at (8.5, -60, 8.5). In the order of the structures, as a chunk has them.)
-        rewrite_chunk(world, 0, 0, with_structure_boxes(("end_city", 0, (0, -60, 0), (3, -50, 15)), ("stronghold", 0, (6, -61, 6), (10, -55, 10)),
-                                                        ("trial_chambers", 1, (0, -64, 0), (15, 0, 15))))
+        rewrite_chunk(world, 0, 0, with_structure_boxes(
+            ("bastion_remnant", 0, (12, -60, 0), (15, -50, 7)), ("end_city", 0, (0, -60, 0), (3, -50, 15)),
+            ("fortress", 0, (12, -60, 8), (15, -50, 15)), ("stronghold", 0, (6, -61, 6), (10, -55, 10)),
+            ("trial_chambers", 1, (0, -64, 0), (15, 0, 15))))
         srv, a = begins()
         collect(a, 25)
         assert _asks_has(a, "story/follow_ender_eye")
-        assert not _asks_has(a, "end/find_end_city"), "that is beside her"
-        a.go(3.5, -60.0, 8.5)
-        collect(a, 25)
-        assert _asks_has(a, "end/find_end_city")
+        for x, z, name in ((3.5, 8.5, "end/find_end_city"), (13.5, 4.5, "nether/find_bastion"), (13.5, 12.5, "nether/find_fortress")):
+            assert not _asks_has(a, name), "that is beside her"
+            a.go(x, -60.0, z)
+            collect(a, 25)
+            assert _asks_has(a, name), name
         assert not _asks_has(a, "adventure/minecraft_trials_edition"), "that is around her, and none of its pieces is"
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -392,6 +400,230 @@ def criteria_of_a_click_and_a_blow(srv: Server):
     ghast = _mob(a, "kGhast", "summon minecraft:ghast 12.5 -60 8.5 {NoAI:1b,Health:0.1f}")
     a.send_together(("attack", varint(ghast.id)), ("punch",))
     assert _asks_has(a, alliance)
+
+
+@test()
+def criteria_of_what_kills_whom(srv: Server):
+    """Who is killed, and of what: a ghast of its own fireball ("Return to Sender") and a breeze of its own wind ("Blowback"), which a blow of
+    hers has sent back; a pillager of a crossbow's arrow, a skeleton of one that reaches it when she is fifty blocks away. A trident hurts whom it
+    hits; a mace that comes down from fifteen blocks is worth more than a hundred points, whatever its victim has left; and a dragon is
+    killed by who hits its head. All of them are "Monsters Hunted"."""
+    a = _asks_start(srv)
+    b = _rider_joins(srv, a, "Bob")         # (where he is the game goes on, wherever she goes)
+    b.go(8.5, -60.0, 14.5)
+    run_command(a, "time set 18000")        # (nobody burns)
+    loaded = 'crossbow[charged_projectiles=[{id:"minecraft:arrow"}]]'
+    for slot, what in enumerate(("spyglass", loaded, "trident", "mace[enchantments={density:5}]")):
+        run_command(a, f"item replace entity @s hotbar.{slot} with minecraft:{what}")
+
+    # ---- what she sends back - and through a spyglass, first, whose that is ("Is It a Balloon?").
+    run_command(a, "summon minecraft:ghast 17.5 -60 8.5 {NoAI:1b}")
+    hold(a, 0)
+    use(a, 1, -90.0, 0.0)
+    assert _asks_has(a, "adventure/spyglass_at_ghast")
+    action(a, 6)                    # RELEASE_USE_ITEM
+    for kind, name in (("fireball", "nether/return_to_sender"), ("breeze_wind_charge", "adventure/blowback")):
+        if name == "adventure/blowback":
+            run_command(a, "summon minecraft:breeze 14.5 -60 8.5 {NoAI:1b,Health:1f}")
+        ball = _charge(a, (11.0, SPAWN[1] + f32(1.62) - 0.3, 8.5), kind=kind)
+        a.send_together(("attack", varint(ball.id)), ("punch",))
+        assert not _asks_has(a, name), "it is on its way"
+        _flown_out(a, ball.id)
+        assert _asks_has(a, name)
+
+    # ---- what she shoots: an arrow hangs before her while the game stands, and flies on when it goes on.
+    hold(a, 1)
+    _mob(a, "kPillager", "summon minecraft:pillager 13.5 -60 8.5 {NoAI:1b,Health:1f}")
+    use(a, 2, -90.0, 0.0)
+    collect(a)
+    step_game(a, 3)
+    assert _asks_has(a, "adventure/whos_the_pillager_now")
+    run_command(a, f"item replace entity @s hotbar.1 with minecraft:{loaded}")
+    _mob(a, "kSkeleton", "summon minecraft:skeleton 13.5 -60 8.5 {NoAI:1b,Health:1f}")
+    use(a, 3, -90.0, 0.0)
+    collect(a)
+    assert len(of_type(a, "kArrow")) == 1
+    run_command(a, "tp @s -37.5 -60 8.5")
+    step_game(a, 3)
+    assert _asks_has(a, "adventure/sniper_duel")
+    run_command(a, "tp @s 8.5 -60 8.5")
+
+    # ---- what she throws, and what she comes down with.
+    zombie = _mob(a, "kZombie", "summon minecraft:zombie 8.5 -60 10 {NoAI:1b}")
+    hold(a, 2)
+    use(a, 4, 0.0, 0.0)
+    collect(a, 14)                  # (it is drawn for ten: a player's own ticks go on)
+    action(a, 6)
+    assert not _asks_has(a, "adventure/throw_trident")
+    step_game(a, 2)
+    assert _asks_has(a, "adventure/throw_trident")
+    step_game(a, 20)                # (until it can be hurt again)
+    hold(a, 3)
+    collect(a, 45)                  # (such an arm rests for a second and two thirds)
+    a.go(8.5, -44.0, 8.5, ground=False)
+    collect(a)
+    # (6 of the mace, 22 for eight blocks, one for each more and two and a half for each of all fifteen and a half - and half as much again.)
+    a.send_together(("move_player_pos", struct.pack(">dddB", 8.5, -59.5, 8.5, 0)), ("attack", varint(zombie.id)), ("punch",))
+    assert _asks_has(a, "adventure/overoverkill")
+    a.go(8.5, -60.0, 8.5)
+
+    # ---- the dragon ("Is It a Plane?"), over her head, which is the third of what there is to look at.
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 1)
+    dragon, _ = _dragon(a, 8.5, -56, 11.5, "Health:1f")
+    step_game(a, 1)                 # (its parts are where it is from its first tick on)
+    hold(a, 0)
+    use(a, 5, 0.0, -90.0)
+    assert _asks_has(a, "adventure/spyglass_at_dragon")
+    action(a, 6)
+    hold(a, 3)
+    collect(a, 45)
+    assert not _asks_has(a, "end/kill_dragon")
+    a.send("attack", varint(dragon.id + 1))
+    assert _asks_has(a, "end/kill_dragon")
+    assert _asks_has(a, "adventure/kill_a_mob")
+    assert _asks_met(a, "adventure/kill_all_mobs") == {"ghast", "breeze", "pillager", "skeleton", "zombie", "ender_dragon"}
+
+
+@test()
+def criteria_of_what_a_block_is_used_for(srv: Server):
+    """ITEM_USED_ON_BLOCK asks what was clicked, as it was, and with what: "Lighten Up" is a bulb scraped that gives light, and none that gives none;
+    a compass is bound to a lodestone; a vault is opened by its own key, and the ominous one by the ominous. PLACED_BLOCK asks what stands
+    there now: a heart between two logs, asleep or awake, or the log that is laid on one; a dried ghast in water, not on the grass; the two
+    seeds a sniffer finds. And a disc that is put on in a plain is no "Sound of Music"."""
+    a = _asks_start(srv)
+    run_command(a, "time set 6000")
+    hold(a, 0)
+    seq = iter(range(1, 100))
+
+    def clicks(pos: tuple, item: str, name: str) -> bool:
+        """The right button on the top of a block, with that in her hand: is it made then?"""
+        give(a, 36, I[item])
+        click(a, pos, 1, seq=next(seq))
+        return _asks_has(a, name)
+
+    for lit in ("false", "true"):
+        run_command(a, f"setblock 10 -60 8 exposed_copper_bulb[lit={lit}]")
+        assert clicks((10, -60, 8), "kIronAxe", "adventure/lighten_up") == (lit == "true"), lit
+    run_command(a, "setblock 10 -60 10 lodestone")
+    assert clicks((10, -60, 10), "kCompass", "adventure/use_lodestone")
+
+    under_lock, revaulting = "adventure/under_lock_and_key", "adventure/revaulting"
+    vault, ominous = (8, -60, 11), (6, -60, 10)
+    run_command(a, "setblock %d %d %d vault[facing=north]" % vault)
+    run_command(a, "setblock %d %d %d vault[facing=north,ominous=true]" % ominous + '{config:{key_item:{id:"minecraft:ominous_trial_key",count:1}}}')
+    step_game(a, 21)                # (each has looked for somebody, and seen her: from then on it takes a key)
+    assert not clicks(ominous, "kTrialKey", under_lock) and not _asks_has(a, revaulting), "that is not its key"
+    assert clicks(vault, "kTrialKey", under_lock) and not _asks_has(a, revaulting)
+    assert clicks(ominous, "kOminousTrialKey", revaulting)
+
+    heart = "adventure/heart_transplanter"
+    for y in (-60, -58):
+        run_command(a, f"setblock 8 {y} 13 pale_oak_log")
+    assert clicks((8, -60, 13), "kCreakingHeart", heart) and _asks_met(a, heart) == {"place_creaking_heart_dormant"}
+    _asks_forget(a, heart)
+    run_command(a, "time set 18000")
+    run_command(a, "setblock 8 -59 13 air")
+    assert clicks((8, -60, 13), "kCreakingHeart", heart) and _asks_met(a, heart) == {"place_creaking_heart_awake"}
+    _asks_forget(a, heart)
+    run_command(a, "setblock 8 -58 13 air")
+    assert clicks((8, -59, 13), "kPaleOakLog", heart) and _asks_met(a, heart) == {"place_pale_oak_log"}
+
+    run_command(a, "setblock 12 -60 8 water")
+    assert not clicks((12, -61, 10), "kDriedGhast", "husbandry/place_dried_ghast_in_water"), "on the grass"
+    assert clicks((12, -61, 8), "kDriedGhast", "husbandry/place_dried_ghast_in_water")
+    run_command(a, "fill 5 -61 7 6 -61 7 farmland")
+    for x, seed in ((5, "kTorchflowerSeeds"), (6, "kPitcherPod")):
+        assert clicks((x, -61, 7), seed, "husbandry/plant_any_sniffer_seed"), seed
+        _asks_forget(a, "husbandry/plant_any_sniffer_seed")
+    run_command(a, "setblock 10 -60 6 jukebox")
+    assert not clicks((10, -60, 6), "kMusicDiscCat", "adventure/play_jukebox_in_meadows"), "this is a plain"
+
+
+@test()
+def criteria_a_song_in_a_meadow():
+    """"Sound of Music": a disc in a jukebox, and the biome it stands in is a meadow (LocationCheck, of where the block is)."""
+    world = flat_world_of("meadow")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = _asks_start(srv)
+        run_command(a, "setblock 10 -60 8 jukebox")
+        hold(a, 0)
+        give(a, 36, I["kStick"])
+        click(a, (10, -60, 8), 1, seq=1)
+        assert not _asks_has(a, "adventure/play_jukebox_in_meadows"), "a stick plays nothing"
+        give(a, 36, I["kMusicDiscCat"])
+        click(a, (10, -60, 8), 1, seq=2)
+        assert _asks_has(a, "adventure/play_jukebox_in_meadows")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def criteria_of_whom_one_deals_with(srv: Server):
+    """VILLAGER_TRADE asks where it is done: "Star Trader" is at the height of 319, and no trade on the ground. TAME_ANIMAL asks which cat it is;
+    EFFECTS_CHANGED for thirty-four effects at once; FILLED_BUCKET what is in it now; ITEM_DURABILITY_CHANGED on whom one sits as the stick wears."""
+    a = _asks_start(srv)
+    trader = _mob(a, "kWanderingTrader", 'summon minecraft:wandering_trader 10.5 -60 8.5 {NoAI:1b,Offers:{Recipes:['
+                                         '{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:apple",count:1}}]}}')
+    run_command(a, "fill 6 318 6 12 318 10 stone")
+    for high in (False, True):
+        if high:
+            run_command(a, "tp @e[type=minecraft:wandering_trader] 10.5 319 8.5")
+            run_command(a, "tp @s 8.5 319 8.5")
+        give(a, 37, I["kEmerald"])
+        _use_on(a, trader, None)
+        assert a.window and a.window["type"] == "kMerchant", a.window
+        for slot in (inv(a.window, 37), 0, 2):          # the emerald onto the counter, and what it buys
+            menu_click(a, slot, 0, PICKUP)
+            settle(a)
+        close_window(a)
+        assert _asks_has(a, "adventure/trade") and _asks_has(a, "adventure/trade_at_world_height") == high
+    run_command(a, "tp @s 8.5 -60 8.5")
+
+    tamed = set()
+    for variant in ("tabby", "black"):
+        cat = _mob(a, "kCat", f'summon minecraft:cat 8.5 -60 10 {{NoAI:1b,variant:"minecraft:{variant}"}}')
+        tamed.add(variant)
+        for _ in range(60):         # (one fish in three: sixty in vain are one run in 10^10)
+            _use_on(a, cat, I["kCod"])
+            if _asks_has(a, "husbandry/tame_an_animal") and variant in _asks_met(a, "husbandry/complete_catalogue"):
+                break
+        assert _asks_met(a, "husbandry/complete_catalogue") == tamed
+
+    tadpole = _mob(a, "kTadpole", "summon minecraft:tadpole 8.5 -60 6.5 {NoAI:1b}")
+    _use_on(a, tadpole, I["kWaterBucket"])
+    assert _asks_has(a, "husbandry/tadpole_in_a_bucket")
+
+    for effect in ("absorption bad_omen blindness breath_of_the_nautilus conduit_power darkness dolphins_grace fire_resistance glowing haste "
+                   "hero_of_the_village hunger infested invisibility jump_boost levitation mining_fatigue nausea night_vision oozing poison raid_omen "
+                   "regeneration resistance slow_falling slowness speed strength trial_omen water_breathing weakness weaving wind_charged wither").split():
+        assert not _asks_has(a, "nether/all_effects"), effect
+        run_command(a, f"effect give @s minecraft:{effect} 1000")
+    assert _asks_has(a, "nether/all_effects")
+    run_command(a, "effect clear @s")
+
+    for what, name in (("netherite_hoe", "husbandry/obtain_netherite_hoe"), ("sniffer_egg", "husbandry/obtain_sniffer_egg"),
+                       ("wither_skeleton_skull", "nether/get_wither_skull"), ("ancient_debris", "nether/obtain_ancient_debris"),
+                       ("crying_obsidian", "nether/obtain_crying_obsidian"), ("dragon_breath", "end/dragon_breath"), ("dragon_egg", "end/dragon_egg")):
+        assert not _asks_has(a, name), name
+        run_command(a, f'summon item 8.5 -60 8.5 {{Item:{{id:"minecraft:{what}",count:1}}}}')
+        assert _asks_has(a, name), name
+
+    strider = _mob(a, "kStrider", f"summon minecraft:strider 10.5 -60 8.5 {{{SADDLED},OnGround:1b}}")
+    change_mode(a, "gamemode survival")     # (of who has everything nothing wears)
+    run_command(a, "item replace entity @s hotbar.4 with minecraft:warped_fungus_on_a_stick")
+    hold(a, 4)
+    assert gets_on(a, strider) and not _asks_has(a, "nether/ride_strider")
+    use(a, 1, -90.0, 0.0)
+    collect(a, 3, teleports=[])
+    assert _asks_has(a, "nether/ride_strider")
 
 
 @test()

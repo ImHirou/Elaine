@@ -18,6 +18,7 @@ in one line, where vanilla's method says it, and knows nothing of who listens.
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
 | `tools/mcgen/gen_criteria.py` | `criteria.hpp`: what each criterion asks, and by what it is found |
+| `tools/mcgen/check_criteria.py` | ...and whether that is what the pack says, read a second time |
 
 New files of `src/server/records/` and `tests/unit/records/` are found by CMake by themselves.
 
@@ -188,8 +189,6 @@ a second reader that shares nothing with the first - `generate` stops where the 
   a player has met everything of the trigger: `Player::listens` has no bit for it. Beside that the three that ask for more than one stack look through the
   whole inventory, once for every look that finds anything, as long as one of them is open - and one is for nearly everybody, for good
   (`netherite_armor`). A trigger that comes to have hundreds gets a way of its own as well.
-- **Whoever changes a player's stacks marks its menu** (`touch_inventory`) or has it told (`tell_menu`): a stack that nobody looks at is awarded
-  nothing, and its client is not told of it either. (To find who does not: with `Player::menu` made const, for once, the compiler names every place that writes.)
 - **Nobody** (`kNobody`) is null: every predicate of an entity says no, also one that is turned round (`inverted`) - who has no child yet, or no
   source, is not asked (`BredAnimalsTrigger`: "child == null"). A place over or under what can be
   built in, or in a chunk that is not there, has no biome, no structure and no block (`Level.isLoaded`). What may be gone by then - who fell to
@@ -199,14 +198,17 @@ a second reader that shares nothing with the first - `generate` stops where the 
 
 **Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`); `LOCATION` with every twentieth of its ticks
 (`Game::tick_players`), and of where its own travel has just taken it (`phys::OwnWay::at`), for it is put back behind that: who hangs in the air is found up to
-four blocks further down, so a test of a place has its client fly; and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
-each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). Whoever changes what a player has marks
-its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
+four blocks further down, so a test of a place has its client fly (who looks through another's eyes is where that one is); and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
+each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). **Whoever changes what a player has marks
+its menu** (`touch_inventory`) or has it told (`tell_menu`), as for its client's sake - and also where the client knows already, as of what it threw away itself:
+a stack that nobody looks at is awarded nothing. (Who does not? With `Player::menu` made const, for once, the compiler names every place that writes to one.)
 No tick asks any of the three of who is out of the level (`flag::kGone`: on its way to another dimension, or its death is over): a level ticks who is in it, and
 nobody else (`ServerPlayer.tick`, `Entity.commonTick`), so that waits for the arrival, or the respawn. (What a command gives it is looked at there and then: `tell_menu`.)
 
 Compared by `compare.py records_probe -k asks`: a newcomer's stacks one by one with the recipes in their order, menus that open and shut, where it is,
-what it looks at. `tests/unit/records/criteria_test.cpp` holds the table to the pack's words, and says what a slot costs.
+what it looks at. That the table is what the pack says is `check_criteria.py`'s to find; `tests/unit/records/criteria_test.cpp` says what a row of it means, and what
+a slot costs. `scenarios/criteria.py` has the three above, and makes what no scenario of another area makes: a new advancement that is shown is a few lines in
+one of its scenarios, made by what the game does (a ball that is struck, a vault that is opened) and not by `/advancement`.
 
 ## The scoreboard: one for the server
 
