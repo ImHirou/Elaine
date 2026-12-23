@@ -21,7 +21,7 @@ CLASSES = {
         "hooks": True,
         "sounds": "wolf_sound_variant", "sound_variants": True, "own_sounds": ["growl_sound", "pant_sound", "whine_sound"],
         "volume": 0.4, "food": "#wolf_food", "offspring": "wolf", "baby": (0.3, 0.425, 0.34375),
-        "saves": ["CollarColor", "anger_end_time", "AngerTime", "angry_at"], "times": ["anger_end_time"],
+        "saves": ["CollarColor"],
         # (_methods has a body down to its first label.)
         "reads": {
             "getAmbientSound": ["if (!this.isAngry()) goto L23;", "return this.getSoundSet().growlSound().value();"],

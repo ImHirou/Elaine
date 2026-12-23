@@ -127,6 +127,7 @@ def wolf_eats_and_wears_a_collar(srv: Server):
         _use_on(a, hurt, None)
         assert _wolf_tag(a, "h", "CollarColor") == "11b" and _wolf_tag(a, "h", "Sitting") == "0b"
         assert left()[2] == plain("kBlueDye", 1), a.slots[36:39]
+    step_game(a, 1)
     assert _wolf_shows(hurt, "kCollarColor", 14) == 11, hurt.data
     _use_on(b, hurt, I["kLimeDye"])
     assert _wolf_tag(a, "h", "CollarColor") == "11b" and _wolf_tag(a, "h", "Sitting") == "0b"
@@ -245,8 +246,8 @@ def wolf_hunts_what_it_hunts(srv: Server):
 @test()
 def wolf_fights_for_its_owner(srv: Server):
     """Whoever hurts its owner has the wolf at them (OwnerHurtByTargetGoal), and whom its owner hurts (OwnerHurtTargetGoal) - but one
-    that was told to sit; what it bites remembers its owner for it: a sheep that dies of it leaves experience, as of a player's
-    hand. When it dies, its owner reads of what (TamableAnimal.die), and nobody else - in the nether, too."""
+    that was told to sit; what it bites remembers its owner for it: a skeleton that nobody else touched leaves experience, as of a
+    player's hand. When it dies, its owner reads of what (TamableAnimal.die), and nobody else - in the nether, too."""
     a, b = _wolf_start(srv)
     x, y, z = SPAWN
     for name in ("Alice", "Bob"):
@@ -259,20 +260,35 @@ def wolf_fights_for_its_owner(srv: Server):
     run_command(a, "damage Alice 1 minecraft:player_attack by Bob")
     assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 60) is not None
     assert _until(a, lambda: settle(b) or b.health < had, 60) is not None, b.health
-    assert had - b.health == 4.0 and "MeleeAttackGoal" not in _running(a, still), b.health
+    # (Four points on normal, of which he has mended one at the most by the time he is asked.)
+    assert 3.0 <= had - b.health <= 4.0 and "MeleeAttackGoal" not in _running(a, still), b.health
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
 
-    # A sheep she hit, with one point left, dies of the wolf's bite.
-    wolf = _wolf(a, 3, 1.2, f'{WOLF_HERS},Health:40f,Tags:["w"]')
-    sheep = _mob(a, "kSheep", f'summon sheep {x + 3} {y} {z} {{{NO_SPEED},Health:5f,Tags:["prey"]}}')
-    step_game(a, 3)
-    a.send_together(("attack", varint(sheep.id)), ("punch",))
+    # A cow she hits, which no wolf hunts. (What hurt her is minded for a hundred ticks: until then a new one is at Bob.)
+    step_game(a, 100)
+    wolf = _wolf(a, 3, 1.2, f"{WOLF_HERS},Health:40f")
+    cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{NO_SPEED}}}")
+    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 40) is None
+    a.send_together(("attack", varint(cow.id)), ("punch",))
     settle(a)
-    assert _until(a, lambda: of_type(a, "kExperienceOrb") or not of_type(a, "kSheep"), 200) is not None
+    assert _until(a, lambda: "MeleeAttackGoal" in _running(a, wolf), 60) is not None
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 2)
+
+    # A skeleton with a bite's worth of life in it, far from her: what it leaves is seen in the tick it dies.
+    wolf = _wolf(a, 9, 1.2, f"{WOLF_HERS},Health:40f")
+    _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{NO_SPEED},Health:4f}}")
+    assert _until(a, lambda: of_type(a, "kExperienceOrb") or not of_type(a, "kSkeleton"), 400) is not None
     assert of_type(a, "kExperienceOrb"), a.entities
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
 
     # Its death.
+    _wolf(a, 2, 1.2, f'{WOLF_HERS},Health:40f,Tags:["w"]')
+    step_game(a, 1)
     said = run_command(a, "kill @e[tag=w]")["said"]
     assert [m["translate"] for m in said] == ["death.attack.genericKill", "commands.kill.success.single"], said
     assert said[0]["with"][0]["translate"] == "entity.minecraft.wolf", said
@@ -290,11 +306,11 @@ def wolf_fights_for_its_owner(srv: Server):
 
 @test()
 def wolf_shakes_itself_dry(srv: Server):
-    """One that was in water shakes itself once it stands on land and goes nowhere (entity events 8, and 56 where it gets wet again
-    before it is through), and is heard to."""
+    """One that was in water shakes itself once it stands on land and goes nowhere (entity event 8; 56 where it gets wet again before
+    it is through), and is heard to."""
     a = monster_start(srv)
     at = (math.floor(SPAWN[0]) + 2, math.floor(SPAWN[1]), math.floor(SPAWN[2]))
-    wolf = _wolf(a, 0, 0, f'{NO_SPEED},OnGround:1b,Tags:["w"]')
+    wolf = _wolf(a, 2, 0, f'{NO_SPEED},OnGround:1b,Tags:["w"]')
     step_game(a, 2)
     mark = len(a.entity_log)
     assert _until(a, lambda: 8 in _events_of(a, wolf, mark), 60) is None        # (it is dry)
@@ -324,7 +340,7 @@ def wolf_shakes_itself_dry(srv: Server):
 
 @test()
 def wolf_has_its_pups_and_its_kinds(srv: Server):
-    """Two of hers that are in love have a pup that is hers too, its collar of what theirs make together, and as healthy as they; a
+    """Two of hers that are in love have a pup that is hers too, its collar of what theirs make together (blue and red: purple), and as healthy as they; a
     wild one, and one that sits, is nobody's match (Wolf.canMate). An egg makes the wolf its components say; one that begs is shown
     to (DATA_INTERESTED_ID) while she holds a bone. What it is goes with it into another dimension."""
     a, b = _wolf_start(srv)
@@ -332,12 +348,12 @@ def wolf_has_its_pups_and_its_kinds(srv: Server):
     LOVE = "InLove:600"
     hers = f"{WOLF_HERS},Health:40f"
     _wolf(a, 5, 0, f'{hers},{LOVE},CollarColor:11b,variant:"minecraft:snowy",Tags:["one"]')
-    _wolf(a, 6.2, 0, f'{hers},{LOVE},CollarColor:4b,variant:"minecraft:snowy",Tags:["two"]')
+    _wolf(a, 6.2, 0, f'{hers},{LOVE},CollarColor:14b,variant:"minecraft:snowy",Tags:["two"]')
     known = set(of_type(a, "kWolf"))
     assert _until(a, lambda: set(of_type(a, "kWolf")) - known, 200) is not None
     (pup,) = set(of_type(a, "kWolf")) - known
     who = "@e[type=wolf,tag=!one,tag=!two,limit=1]"
-    assert _entity_tag(a, who, "CollarColor") == "13b" and _entity_tag(a, who, "Health") == "40.0f", a.entities[pup].data
+    assert _entity_tag(a, who, "CollarColor") == "10b" and _entity_tag(a, who, "Health") == "40.0f", a.entities[pup].data
     assert _entity_tag(a, who, "variant") == '"minecraft:snowy"' and int(_entity_tag(a, who, "Age")) < 0
     assert _wolf_shows(a.entities[pup], "kOwneruuid", None) == mc.offline_uuid("Alice"), a.entities[pup].data
     for more in (f"{NO_SPEED},OnGround:1b,{LOVE}", f"{hers},Sitting:1b,{LOVE}"):

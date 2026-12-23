@@ -42,10 +42,10 @@ The jar's third `OwnableEntity` is a vex, whose owner is behind its mind as a ho
   `last_damage(row, ticks)`.
 - **What a wolf bites, its owner bit**: `hurt_by_player` (`LivingEntity.resolvePlayerResponsibleForDamage`) is the one place that says
   whose the last hit was. It goes by the UUID - the owner may be anywhere -, and it is a wolf's alone, not a cat's.
-- **Its owner reads what it died of** (`TamableAnimal.die`): `tell_owner_of_death`, which `Game::die` runs for every tamable type behind
-  its class's `die` - no class does it. The message is `death_message(row)`, a player's too; what hurt one that may be tame is kept in
-  `fights_` (`record_fight`), of no other mob. An owner in another dimension is told by a note (`Note::kSays`: a system message for a
-  player who is elsewhere).
+- **Its owner reads what it died of** (`TamableAnimal.die`; the rule `show_death_messages`): `tell_owner_of_death`, which
+  `Game::die` runs for every tamable type behind its class's `die` - no class does it. The message is `death_message(row)`, a
+  player's too; what hurt one that may be tame is kept in `fights_` (`record_fight`), of no other mob. An owner in another
+  dimension is told by a note (`Note::kSays`: a system message for a player who is elsewhere).
 - **Its eating** is heard by `tame_eats`: the `eats` hook, or the eating sound of its variant at a pitch of one (a cat's). A wolf has none.
 - **What only a tame one may wear** is asked where slots are: `can_use_slot` (a nautilus's saddle and armor), and
   `dispense_equipment` for who takes it of a dispenser. Neither `TamableAnimal` nor `Wolf` says anything of a dispenser: a wolf is

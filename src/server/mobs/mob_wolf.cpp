@@ -84,13 +84,8 @@ struct ClassCode<Wolf> {
         return !armor.empty() && armor.item() == gen::item::kWolfArmor && !source.is(dmg::kTagBypassesWolfArmor);
     }
 
-    // DATA_ANGER_END_TIME is where vanilla keeps the end of its anger. Here that is behind its mind, with any other's: what it
-    // shows follows it.
-    static void show_anger(Game& g, u32 row, WolfOwn& o) {
-        if (LIKELY(o.shown_end == o.anger.anger_end)) return;
-        o.shown_end = o.anger.anger_end;
-        g.ents_.set_shown(row, ed::wolf::kAngerEndTime, o.shown_end);
-    }
+    // DATA_ANGER_END_TIME: whoever sees it is shown until when it is angry.
+    static void anger_ends(Game& g, u32 row, i64 end) { g.ents_.set_shown(row, ed::wolf::kAngerEndTime, end); }
 
     // ---- its tick
 
@@ -108,7 +103,6 @@ struct ClassCode<Wolf> {
             g.entity_event(row, kEventShakes);
         }
         g.update_persistent_anger(row, m, true);
-        show_anger(g, row, o);
         // tick, behind super's: "if (!isAlive()) return"
         if (UNLIKELY(!g.alive(row))) return false;
         if (UNLIKELY(g.in_water_or_rain(row))) {
@@ -149,7 +143,7 @@ struct ClassCode<Wolf> {
 
     // hurtServer: whatever hurts it, it does not stay sitting for that.
     static bool hurt(Game& g, u32 row, const entity::DamageSource& source, float damage) {
-        if (g.invulnerable_to_base(row, source) || g.immune_to(row, source)) return false;
+        if (g.invulnerable_to(row, source)) return false;
         g.tell_to_sit(row, false);
         return g.hurt_living(row, source, damage);
     }
@@ -191,10 +185,7 @@ struct ClassCode<Wolf> {
     // ---- how it is made, and its young
 
     // DATA_ANGER_END_TIME is made -1, where the field of another neutral mob begins at nought.
-    static void made(Game&, ai::Mind& m) {
-        WolfOwn& o = own_of(m);
-        o.anger.anger_end = o.shown_end = -1;
-    }
+    static void made(Game&, ai::Mind& m) { own_of(m).anger.anger_end = -1; }
 
     // applyTamingSideEffects
     static void tamed(Game& g, u32 row, bool side_effects) {
@@ -241,21 +232,11 @@ struct ClassCode<Wolf> {
     }
 
     // ---- its tag. (What it is one of, and its voice: "variant", "sound_variant", as any animal's - save/entity_tags.cpp.)
-    static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
+    static void loaded(Game& g, u32 row, ai::Mind&, const nbt::Tag& tag) {
         g.ents_.set_shown(row, ed::wolf::kCollarColor, dye_or(tag, "CollarColor", kDefaultCollar));
-        Game::MonsterTag of;  // readPersistentAngerSaveData
-        if (const nbt::Tag end = tag.get("anger_end_time"); end.numeric())
-            of.anger_end = end.long_value(), of.has_anger_end = true;
-        else if (const nbt::Tag time = tag.get("AngerTime"); time.numeric())
-            of.anger_time = time.int_value(), of.has_anger_time = true;
-        of.has_angry_at = uuid_of(tag.get("angry_at"), of.angry_at);
-        g.anger_loaded(row, m, of);
-        show_anger(g, row, own_of(m));
     }
-    static void write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) {
-        if (const i32 colour = collar(g, row); all || colour != kDefaultCollar)
-            w.put_byte("CollarColor", static_cast<i8>(colour));
-        g.write_anger_tag(m, w, all);
+    static void write(const Game& g, u32 row, const ai::Mind&, nbt::Writer& w, bool all) {
+        if (const i32 colour = collar(g, row); all || colour != kDefaultCollar) w.put_byte("CollarColor", static_cast<i8>(colour));
     }
 
     // ---- a hand on it
@@ -402,6 +383,7 @@ constinit const ClassHooks kHooksWolf = {
     .ambient = ClassCode<Wolf>::ambient,
     .hurt_sound = ClassCode<Wolf>::hurt_sound,
     .neutral = ClassCode<Wolf>::neutral,
+    .anger_ends = ClassCode<Wolf>::anger_ends,
     .hurt = ClassCode<Wolf>::hurt,
     .actually_hurt = ClassCode<Wolf>::actually_hurt,
     .die = ClassCode<Wolf>::die,

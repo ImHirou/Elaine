@@ -19,8 +19,12 @@ was. (`counts=False`, for the generators: the text as it was before that, which 
 """
 from __future__ import annotations
 
+import hashlib
+import os
+import pathlib
 import re
 import sys
+import zlib
 
 _PKG = re.compile(r"(?<![\w$])(?:[a-z_][\w$]*[/.])+(?=[A-Za-z_$])")
 
@@ -503,7 +507,28 @@ def render(method: Method, boot: dict[int, str], counts: bool = False) -> list[s
     return out
 
 
+_KEPT = pathlib.Path(__file__).resolve().parents[2] / ".cache" / "mc" / "pseudo"
+_SELF = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
+
+
 def pseudo(text: str, method_rx: str | None, fields: bool = True, counts: bool = False) -> str:
+    """The pseudo-code of what `javap` printed. An answer is a function of the question and of this file, and is kept under
+    .cache/mc/pseudo/ by both: `generate` asks some 1500 times, which was three fifths of its time (2026-12-23)."""
+    key = hashlib.sha256("\0".join([_SELF, method_rx or "", str(fields), str(counts), text]).encode()).hexdigest()
+    kept = _KEPT / key
+    try:
+        return zlib.decompress(kept.read_bytes()).decode()
+    except (OSError, zlib.error):
+        out = _pseudo(text, method_rx, fields, counts)
+    if _KEPT.parent.is_dir():
+        _KEPT.mkdir(exist_ok=True)
+        tmp = kept.with_name(f"{key}.{os.getpid()}.tmp")    # whole or not there: two runs may ask the same thing
+        tmp.write_bytes(zlib.compress(out.encode(), 1))
+        tmp.replace(kept)
+    return out
+
+
+def _pseudo(text: str, method_rx: str | None, fields: bool, counts: bool) -> str:
     rx = re.compile(method_rx) if method_rx else None
     out: list[str] = []
     for cls in parse_classes(text):

@@ -321,11 +321,11 @@ void Game::write_tame_tag(u32 row, nbt::Writer& w, bool all) const {
 // ---------------------------------------------------------------------------- its death
 
 // die, ahead of LivingEntity's: "if (level.getGameRules().get(SHOW_DEATH_MESSAGES) && getOwner() instanceof ServerPlayer player)
-// player.sendSystemMessage(getCombatTracker().getDeathMessage())" - the rule is as it is made, on. An owner in another dimension
-// is told there: by a note, a loop later.
+// player.sendSystemMessage(getCombatTracker().getDeathMessage())". An owner in another dimension is told there: by a note, a loop
+// later.
 void Game::tell_owner_of_death(u32 row) {
     const entity::Ref owner = owner_ref(row);
-    if (LIKELY(!owner.some)) return;
+    if (LIKELY(!owner.some) || !show_death_messages_) return;
     if (const u32 who = owner_of(row); who != kNone) {
         if (who < players_.size()) system_message(who, death_message(row));
         return;

@@ -12,8 +12,7 @@
 //
 // What is NOT here:
 //   * the rest of DoorInteractGoal - `passed`, by the way the mob came from: its own canContinueToUse asks that, and
-//     BreakDoorGoal's, which is in its place, does not (OpenDoorGoal's asks it too: no mob that runs one is here yet);
-//   * the game rule mob_griefing: as it is made, on - doors are broken.
+//     BreakDoorGoal's, which is in its place, does not (OpenDoorGoal's asks it too: no mob that runs one is here yet).
 #include "server/mobs/goals.hpp"
 
 #include "world/shapes.hpp"
@@ -89,7 +88,7 @@ bool Goals::break_door_can_use(T& t, const Row& row, void* state) {
     BreakDoorState& s = *static_cast<BreakDoorState*>(state);
     const Game& g = t.g;
     if (!door_in_the_way(t, g.world_, (g.ents_.flags[t.row] & entity::flag::kHorizontalCollision) != 0, s)) return false;
-    return valid_difficulty(row, g.difficulty_) && !door_open(g.world_, s);
+    return g.mob_griefing_ && valid_difficulty(row, g.difficulty_) && !door_open(g.world_, s);
 }
 
 // "breakTime <= getDoorBreakTime() && !isOpen() && doorPos.closerToCenterThan(mob.position(), 2.0) &&
