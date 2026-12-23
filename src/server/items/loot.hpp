@@ -151,6 +151,9 @@ u32 enchantment_max_level(u32 enchantment);
 u32 enchantment_anvil_cost(u32 enchantment);
 // Repairable.isValidRepairItem of the item's own REPAIRABLE: `with` is one of what mends it.
 bool repairs(u32 item, u32 with);
+// ItemStack.isValidRepairItem: by the stack's REPAIRABLE - its item's, unless its patch took that away. (A stack that says
+// another is none that is kept here: item/components.hpp, kUnsupported.)
+bool mends(const item::ItemStack& stack, const item::ItemStack& with);
 
 // EnchantmentHelper.has(stack, EnchantmentEffectComponents.PREVENT_EQUIPMENT_DROP), the curse of vanishing: what dies or
 // breaks with it on leaves it to nobody.

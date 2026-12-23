@@ -12,8 +12,9 @@ import mcproto as mc
 
 PARTS = {"breeze"}
 BRAINS, BREEZES, CHARGE = mc.DEBUG_SUBSCRIPTION["kBrains"], mc.DEBUG_SUBSCRIPTION["kBreezes"], mc.ENTITY_TYPE["kBreezeWindCharge"]
-STANDS = 'attributes:[{id:"minecraft:movement_speed",base:0d}]'
-SHORT = 'attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:follow_range",base:12d}]'
+# One that goes nowhere by itself, and that no burst of wind throws: where its own burst, and so how far that would, is drawn.
+STANDS = 'attributes:[{id:"minecraft:movement_speed",base:0d},{id:"minecraft:explosion_knockback_resistance",base:1d}]'
+SHORT = STANDS[:-1] + ',{id:"minecraft:follow_range",base:12d}]'
 POSES = {value: name[1:] for name, value in mc.POSE.items()}
 HEARD = {value: name[len("kEntityBreeze"):] for name, value in mc.SOUND.items() if name.startswith("kEntityBreeze")}
 
@@ -134,19 +135,29 @@ def record(p) -> dict:
     lock.console("gamerule minecraft:natural_health_regeneration false")
     # ---- a jump, from the tick it breathes in to where it has shot and rests: four cells back and five aside, which only forty degrees
     # are slow enough for - or, a block up and out of water, five and two: fifty-five
-    for name, floor, start, back, aside in (("on the ground", None, (9, 0, 5), 4, 5), ("out of shallow water", "minecraft:water", (9, -1, 5), 5, 2)):
+    # - and one that is hurt as it breathes in, with a jump boost: higher, and sooner ready for the next.
+    for name, floor, start, back, aside in (("on the ground", None, (9, 0, 5), 4, 5), ("out of shallow water", "minecraft:water", (9, -1, 5), 5, 2),
+                                            ("hurt, and with a jump boost", None, (9, 0, 5), 4, 5)):
         begin()
         if floor:
             lock.console(f"fill {p.at((8, -1, 4))} {p.at((10, -1, 6))} {floor}")
             lock.run(2)
         to = (start[0] - back, 0, start[2] + aside)
         eid, tag = made("breeze", start, f"OnGround:1b,{SHORT},{holds(breeze_jump_target=place(to))}")
+        if "boost" in name:
+            lock.console(f"effect give @e[tag={tag},limit=1] minecraft:jump_boost 1000 1")
         if not until(lambda: pose(eid) == "Inhaling", 110):
             raise AssertionError(f"a breeze {name} never breathes in: {a.values.get((eid, BRAINS))}")
+        if "hurt" in name:
+            lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
+            lock.sync()
+            absorb()
         known = len(a.added)
         # (What it glided before that was heard too.)
         del a.sounds[:]
-        facts = ticks_of(eid, tag, 50, "breeze_jump_inhaling", "breeze_jump_cooldown", "breeze_leaving_water", "breeze_shoot",
+        # (To where the shot is over, in the 46th: what it is at next - where it glides to, and whether that is the block beside it, which
+        # it lets be - is drawn.)
+        facts = ticks_of(eid, tag, 47, "breeze_jump_inhaling", "breeze_jump_cooldown", "breeze_leaving_water", "breeze_shoot",
                          "breeze_shoot_charging", "breeze_shoot_recovering", "breeze_shoot_cooldown")
         facts["charges"] = a.kinds[known:].count(CHARGE)
         out.append((f"a breeze jumps {name}", facts))
@@ -161,7 +172,9 @@ def record(p) -> dict:
         facts, shot = {}, None
         for tick in range(1, 26):
             step()
-            facts[f"tick {tick}"] = (pose(eid), heard(), [memory(eid, "breeze_" + key) for key in ("shoot", "shoot_charging", "shoot_cooldown")])
+            # (That it is to shoot has sixty ticks to go, and not for good as its tag has it, if it strolled before it knew of B.)
+            facts[f"tick {tick}"] = (pose(eid), heard(), [(memory(eid, "breeze_" + key) or "").removesuffix(" (ttl)")
+                                                          for key in ("shoot", "shoot_charging", "shoot_cooldown")])
             fresh = [i for i in range(known, len(a.added)) if a.kinds[i] == CHARGE]
             if fresh and shot is None:
                 shot = tick
@@ -192,22 +205,47 @@ def record(p) -> dict:
                 if first[-1] == "Inhaling" or name == "B three cells off":
                     break
         out.append((f"a breeze with {name}", {"breathes in": "Inhaling" in first, "is after B": memory(eid, "attack_target") not in (None, "-")}))
-    # ---- somebody it sits on, and water it swims in: it is stuck, and shoots
+    # ---- whom it does not see: it is after them for so many ticks more
     begin()
-    known = len(a.added)
-    x, y, z = p.w((9, 0, 8))
-    lock.console(f'summon minecraft:pig {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Passengers:[{{id:"minecraft:breeze",Tags:["mp","rider"],{STANDS}}}]}}')
+    eid, tag = made("breeze", (9, 0, 8), f"OnGround:1b,{STANDS},{holds(breeze_jump_cooldown='{}', breeze_shoot_cooldown='{}')}")
+    fights = lambda: memory(eid, "attack_target") not in (None, "-") and "fight" in a.values[(eid, BRAINS)]["activities"]   # noqa: E731
+    facts = {"is after B": until(fights, 70)}
+    lock.console(f"fill {p.at((6, 0, -1))} {p.at((6, 6, 16))} minecraft:stone")
     lock.sync()
-    absorb()
-    (eid,) = p.new_of("kBreeze", known)
-    shots, seen = [], set()
-    for tick in range(130):
-        before = len(a.added)
-        step()
-        seen.add(pose(eid))
-        if CHARGE in a.kinds[before:]:
-            shots.append(tick)
-    out.append(("a breeze on a pig", {"jumps": bool(seen & {"Inhaling", "LongJumping"}), "ticks from shot to shot": sorted({n - m for m, n in zip(shots, shots[1:])})}))
+    facts["for so many ticks more"] = next((tick for tick in range(1, 130) if (step(), memory(eid, "attack_target"))[1] == "-"), None)
+    out.append(("a wall before a breeze", facts))
+    # ---- B further off than it follows, and further than it shoots
+    begin((1, 0, 8))
+    lock.console(f"fill {p.at((5, 4, 7))} {p.at((7, 4, 9))} minecraft:stone")
+    eid, tag = made("breeze", (6, 0, 8), f"OnGround:1b,{SHORT}")
+    facts = {"is after B": until(fights, 70)}
+    x, y, z = p.w((15, 0, 8))
+    lock.console(f"tp @e[tag={tag},limit=1] {x + 0.5!r} {y} {z + 0.5!r}")
+    lock.sync()
+    facts["lets B be before it would forget"] = until(lambda: memory(eid, "attack_target") == "-", 70)
+    out.append(("B fourteen cells from a breeze that follows for twelve", facts))
+    # ---- somebody it sits on, nothing under it, and water it swims in: it is stuck, and shoots
+    for name in ("on a pig", "that levitates"):
+        begin()
+        known = len(a.added)
+        x, y, z = p.w((9, 0, 8))
+        if name == "on a pig":
+            lock.console(f'summon minecraft:pig {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Passengers:[{{id:"minecraft:breeze",Tags:["mp","rider"],{STANDS}}}]}}')
+        else:
+            lock.console(f'summon minecraft:breeze {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp","rises"],PersistenceRequired:1b,{STANDS}}}')
+            lock.console("effect give @e[tag=rises,limit=1] minecraft:levitation 1000 0")
+        lock.sync()
+        absorb()
+        (eid,) = p.new_of("kBreeze", known)
+        shots, seen = [], set()
+        for tick in range(130):
+            before = len(a.added)
+            step()
+            seen.add(pose(eid))
+            if CHARGE in a.kinds[before:]:
+                shots.append(tick)
+        out.append((f"a breeze {name}", {"jumps": bool(seen & {"Inhaling", "LongJumping"}),
+                                         "ticks from shot to shot": sorted({n - m for m, n in zip(shots, shots[1:])})}))
     # (Three deep, and a block over the middle that keeps it under: at the top it is in no more than its eyes are high now and then,
     # and jumps from there.)
     begin()
@@ -250,8 +288,15 @@ def record(p) -> dict:
         for _ in range(16):
             step()
             states.append(moved(tag))
-        # (A stroll it chose is heard too: Slide.)
+        # (A stroll it chose is heard too: Slide. And no jump of its own: B is not there.)
         out.append((f"a breeze falls {name}", {"its way": states, "it is heard to land": heard().count("Land"), "it has": p.of_tag(tag, "Health")}))
+    begin(None)
+    lock.console(f"fill {p.at((8, -1, 7))} {p.at((10, -1, 9))} minecraft:slime_block")
+    x, y, z = p.w((9, 5, 8))
+    lock.console(f'summon minecraft:pig {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],{STANDS},Passengers:[{{id:"minecraft:breeze",Tags:["mp","rider"],{STANDS}}}]}}')
+    lock.run(16)
+    absorb()
+    out.append(("a breeze on a pig that falls five blocks, on slime", {"it is heard to land": heard().count("Land"), "it has": p.of_tag("rider", "Health")}))
     # ---- what flies at it
     for name, kind, more in (("an arrow", "arrow", "Motion:[1.0d,0.0d,0.0d],NoGravity:1b"), ("a snowball", "snowball", "Motion:[1.0d,0.0d,0.0d],NoGravity:1b"),
                              ("a wind charge", "wind_charge", "Motion:[0.5d,0.0d,0.0d],acceleration_power:0.0d")):

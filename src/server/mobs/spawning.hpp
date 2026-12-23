@@ -16,6 +16,7 @@ namespace proto::gen::spawning {
 struct List;
 }
 namespace world {
+struct Chunk;
 class Dimension;
 struct StructureBox;
 }  // namespace world
@@ -63,6 +64,10 @@ i32 under_the_roof(const world::Dimension& blocks, i32 x, i32 y, i32 z);
 const proto::gen::spawning::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
                                                    bool on_nether_bricks);
 
+// The categories, a bit each, of which something may come in this chunk by itself: by the lists of its biomes and of the
+// structures in it, and of these what is made here at all (a mind, its rules).
+u32 natural_categories(const world::Chunk& c);
+
 // What a mob of a type that costs something in the biome it is in weighs on the others (PotentialCalculator.PointCharge).
 struct SpawnCharge {
     proto::BlockPos at;
@@ -86,9 +91,10 @@ inline double potential_energy_change(std::span<const SpawnCharge> there, proto:
 // a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's, Axolotl's).
 struct SpawnGroup {
     enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish, kAxolotl } kind = kNone;
-    u8 size = 0;                // AgeableMobGroupData.groupSize
-    float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
-    bool baby = false;          // ZombieGroupData.isBaby
+    u8 size = 0;  // AgeableMobGroupData.groupSize
+    // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1; 0: AgeableMobGroupData(false) (mob_animals.cpp)
+    float baby_chance = 0.05f;
+    bool baby = false;  // ZombieGroupData.isBaby
     // ZombieGroupData.canSpawnJockey: true of every one Zombie.finalizeSpawn makes, and not of who is a jockey itself
     // (mob_strider.cpp)
     bool can_spawn_jockey = true;
@@ -97,7 +103,7 @@ struct SpawnGroup {
     bool unplaced = false;
     proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
-    i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
+    i16 coat = -1;  // HorseGroupData.variant, LlamaGroupData.variant, WolfPackData.type: every one of a herd has the first one's
     u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
     // SchoolSpawnGroupData.leader, as an entity handle: whom the others of a school swim behind; TropicalFishGroupData.variant
     // (mob_fish.cpp)

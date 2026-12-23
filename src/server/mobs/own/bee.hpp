@@ -21,6 +21,7 @@ struct BeeOwn {
     bool has_hive, has_flower;
     bool pollinating;  // BeePollinateGoal.pollinating (ai::Nav::held goes with it: set_pollinating)
     bool in_hive;      // a hive took it in this tick: it is discarded behind it
+    bool look_cut;     // its last look for a flower did not come to all there are (nearby_flower)
     u8 blacklisted;    // BeeGoToHiveGoal.blacklistedTargets: how many of these, the oldest first
     proto::BlockPos blacklist[3];
     // BeeGoToHiveGoal.travellingTicks, BeeGoToKnownFlowerGoal's: what an operator is told of

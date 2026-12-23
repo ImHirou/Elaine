@@ -25,6 +25,22 @@ void Game::tick_custom_spawners(bool enemies) {
     tick_trader_spawner(enemies);
 }
 
+// EntityType.spawn(level, pos, reason): create, "snapTo(x + 0.5, y, z + 0.5, wrapDegrees(random.nextFloat() * 360.0f), 0.0f)",
+// its head and its body as it is turned, finalizeSpawn, addFreshEntityWithPassengers, playAmbientSound. (Of a kind that peace
+// allows: EntityType.canSpawn is the caller's.)
+u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why) {
+    if (ents_.full()) return kNone;
+    const float yaw = ai::wrap_degrees(random_float() * 360.0f);
+    const u32 slot =
+        summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y), static_cast<double>(at.z) + 0.5, yaw);
+    if (slot == kNone) return kNone;
+    finalize_spawn(slot, nullptr, why);
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return kNone;
+    if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
+    return slot;
+}
+
 // SpawnUtil.trySpawnMob(type, spawnReason, level, start, spawnAttempts, spawnRangeXZ, spawnRangeY, strategy, checkCollisions):
 // a column is drawn about `start` and the first ground looked for in it from `y` over it to `y` under. The mob's slot, made and
 // finished, and heard; kNone: no try found a place.
@@ -33,9 +49,10 @@ void Game::tick_custom_spawners(bool enemies) {
 // comes to nothing would have drawn in finalizeSpawn is not drawn. "level.getWorldBorder().isWithinBounds": there is no border.
 u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts, i32 xz, i32 y, SpawnStrategy strategy,
                         bool check_collisions) {
-    const auto nothing_in = [](BlockState s) {
-        bool dynamic = false;
-        return world::collision_boxes(s, dynamic).empty() && !dynamic;
+    // "aboveState.getCollisionShape(level, abovePos).isEmpty()": to nobody in particular - powder snow is nothing
+    const auto nothing_in = [&](BlockPos pos) {
+        const world::Reach shape = world::collision_reach(world_, pos.x, pos.y, pos.z);
+        return shape.low > shape.high;
     };
     // "getBlock() instanceof StainedGlassPaneBlock", "... StainedGlassBlock": the sixteen of each stand side by side
     const auto stained = [](u32 kind) {
@@ -47,7 +64,7 @@ u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts,
                among(gen::block::kWhiteStainedGlassPane, gen::block::kBlackStainedGlassPane);
     };
     // SpawnUtil.Strategy.canSpawnOn(level, pos, state, abovePos, aboveState)
-    const auto holds = [&](BlockState on, BlockState above) {
+    const auto holds = [&](BlockState on, BlockState above, BlockPos above_at) {
         if (strategy == SpawnStrategy::kLegacyIronGolem) {
             const u32 kind = world::block_of(on);
             for (const u32 never :
@@ -62,7 +79,7 @@ u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts,
             return (world::is_air(above) || over == block_kind::kLiquid || over == block_kind::kBubbleColumn) &&
                    (world::is_solid(on) || kind == world::block_of(static_cast<BlockState>(gen::block::kPowderSnow)));
         }
-        if (!nothing_in(above) || !world::collision_face_full(on, world::kUp)) return false;
+        if (!nothing_in(above_at) || !world::collision_face_full(on, world::kUp)) return false;
         return strategy != SpawnStrategy::kOnColliderNoLeaves || world::block_info_of(on).kind != block_kind::kLeaves;
     };
     for (i32 i = 0; i < attempts; ++i) {
@@ -75,7 +92,7 @@ u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts,
         for (i32 k = y; k >= -y && !found; --k) {
             --at.y;
             const BlockState on = state_for_client(at);
-            found = holds(on, above);
+            found = holds(on, above, {at.x, at.y + 1, at.z});
             above = on;
         }
         if (!found) continue;

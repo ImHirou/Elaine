@@ -212,8 +212,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool blocklike = !breezes && !players_charge && (mob_griefing_ || (kind.breaks && !kind.keeps_blocks));
     // ServerExplosion.canTriggerBlocks: of a breeze's charge, the rule's to say.
     const bool triggers = mob_griefing_ || !breezes;
-    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
-    const bool spares_hulls = spared_by_rule(blast);
+    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)" -
+    // which is of what blew up, and not of its damage (Explosion.getIndirectSourceEntity): itself, if it lives; a shot's owner;
+    // of an end crystal and a cart of TNT nobody, whoever set it off. (Of a TNT who lit it, which is not kept here.)
+    const bool spares_hulls = blew_up != kNone && spared_by_rule(living(blew_up)   ? blew_up
+                                                                 : is_shot(source) ? shot_owner(source)
+                                                                                   : kNone);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;
@@ -244,6 +248,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const u32 np = static_cast<u32>(players_.size());
     knock_.assign(np, Knock{});
     for (u32 pi = 0; pi < np; ++pi) {
+        if (UNLIKELY(ents_.slot[pi] == source)) continue;  // "level.getEntities(this.source, ..)": all but what blew up
         const PoseSize size = pose_size(ents_.pose[pi]);
         Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height), ents_.x[pi], ents_.y[pi],
                     ents_.z[pi], ents_.y[pi] + static_cast<double>(size.eyes),
@@ -393,7 +398,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
                 continue;
             }
-            if (row < np || !living(row) || out_of_sections(row, area)) continue;  // (players: above)
+            // (Players: above. And who blows up and lives on - a wither - is neither hurt nor thrown by it: getEntities, again.)
+            if (row < np || slot == source || !living(row) || out_of_sections(row, area)) continue;
             // ArmorStand.ignoreExplosion: "explosion.shouldAffectBlocklikeEntities() ? isInvisible() : true"
             if (UNLIKELY(ents_.type[row] == entity_type::kArmorStand) &&
                 (!blocklike || ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1)))
@@ -440,7 +446,10 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut, a button pressed, a bell rung, a candle put out
-            if (LIKELY(triggers)) explosion_hit(state, pos);
+            if (LIKELY(triggers))
+                explosion_hit(state, pos);
+            else if (world::block_info_of(state).kind == block_kind::kBeehive)
+                anger_bees_near(pos);  // (BeehiveBlock.onExplosionHit does not ask canTriggerBlocks)
             continue;
         }
         if (state == world::kAir || world::is_air(state)) continue;
@@ -452,7 +461,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             // explosion.getIndirectSourceEntity() instanceof Player": nobody is known to have lit anything here.)
             spawn_after_break(state, pos, ItemStack(), false);
             if (info.kind == block_kind::kBeehive)
-                hive_exploded(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
+                hive_broken_by(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
             drops_.clear();
             block_drops(state, pos, ItemStack(), true, drops_, 0, decays ? &radius : nullptr);
             for (ItemStack& stack : drops_) {
@@ -470,7 +479,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
                 if (!stack.empty()) collected_.push_back({pos, std::move(stack)});
             }
         }
-        set_block(pos, world::kAir);        // setBlockAndUpdate: a chest spills, the neighbours hear of it
+        set_block(pos, world::kAir);  // setBlockAndUpdate: a chest spills, the neighbours hear of it
         if (UNLIKELY(info.kind == block_kind::kBeehive)) anger_bees_near(pos);  // BeehiveBlock.onExplosionHit, behind Block's
         if (info.kind == block_kind::kTnt)  // TntBlock.wasExploded: a short fuse, 10 to 29 ticks
             prime_tnt(pos, static_cast<i32>(random_int(static_cast<u32>(std::max(1, kFuse / 4)))) + kFuse / 8, false);

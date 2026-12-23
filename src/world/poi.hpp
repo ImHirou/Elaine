@@ -206,7 +206,6 @@ class Index {
 
     // ---- its file (`poi.bin`)
     bool unsaved() const { return unsaved_; }
-    void saved() { unsaved_ = false; }
     void write(base::ByteBuf& out) const;  // all at once
     // The same by and by: begin_file, then write_some until it says that file() is whole. Of a chunk that changes meanwhile the
     // file has what it was or what it is, and unsaved() says that there is more to write.

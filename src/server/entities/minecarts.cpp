@@ -16,7 +16,6 @@
 //
 // What is NOT here:
 //   * NewMinecartBehavior and the game rule max_minecart_speed, an experiment's that is off (minecart_improvements);
-//   * PiglinAi.angerNearbyPiglins of who opens or breaks one that holds something: no piglin here minds a chest yet;
 //   * a cart of TNT whose fuse ends in the tick in which it runs into something explodes twice in vanilla: once here;
 //   * a `CustomName` its command block had, once the cart was renamed: the cart's name is what is saved;
 //   * statistics; the smoke of a fuse and of a fire, which are the client's.
@@ -30,6 +29,7 @@
 #include "item/food.hpp"
 #include "phys/minecart.hpp"
 #include "server/game.hpp"
+#include "server/mobs/piglins.hpp"
 #include "server/redstone/redstone.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/rail.hpp"
@@ -258,13 +258,9 @@ bool Game::cart_took(u32 slot, const double before[3], u32 pricks) {
     const entity::Handle self = ents_.handle(row);
     phys::Body& body = movers_[slot].body;
     const Burnt burnt = took_fire(row, body, before, false);
-    body.freezes = 0, body.ignited = false;
-    if (UNLIKELY(body.melted)) {
-        const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
-        body.melted = false;
-        melt(at, row);
-    }
-    if (LIKELY(pricks == 0 && !burnt.any())) return false;
+    const bool frosted = UNLIKELY(body.freezes || body.ignited) && frost_of(row, body);
+    if (UNLIKELY(body.melted)) melt_all(body, row);
+    if (LIKELY(pricks == 0 && !burnt.any())) return frosted;
     const auto here = [&] { return (row = ents_.resolve(self)) != kNone; };
     for (u32 i = 0; i < pricks && here(); ++i) hurt(row, entity::damage_of(dmg::kCactus), 1.0f);
     for (u32 i = 0; i < burnt.fire && here(); ++i) hurt(row, entity::damage_of(dmg::kInFire), burnt.fire_damage(i));
@@ -396,6 +392,7 @@ Game::Used Game::cart_interact(u32 pi, u32 row, u32 hand) {
         case entity_type::kChestMinecart: {
             const bool opened = open_hold(pi, row);
             game_event_of(events::kContainerOpen, row, pi);  // (whether it opened or not: interactWithContainerVehicle)
+            piglins::anger_nearby(*this, pi, true);
             return opened ? Used::kSuccess : Used::kConsume;
         }
         case entity_type::kHopperMinecart: return open_hold(pi, row) ? Used::kSuccess : Used::kConsume;

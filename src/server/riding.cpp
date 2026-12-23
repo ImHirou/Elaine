@@ -15,7 +15,9 @@
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -27,6 +29,7 @@ using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 namespace gp = proto::gen::physics;
 namespace gr = proto::gen::riding;
+namespace ed = proto::gen::entity_data;
 namespace equip = item::equip;
 namespace flag = entity::flag;
 
@@ -100,6 +103,7 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         std::find(still_mounts_.begin(), still_mounts_.end(), on) == still_mounts_.end())
         still_mounts_.push_back(on);
     if (entity::is_horse(ents_.type[vehicle])) horse_boarded(vehicle, row);
+    if (const auto fn = hooks_of(ents_.type[vehicle]).boarded; UNLIKELY(fn != nullptr)) fn(*this, vehicle, row);
     if (event) game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (!player) {
         // Mob.startRiding: "if (result && isLeashed()) dropLeash()". (A knot may be gone of it, and a lead lie there: rows have
@@ -147,6 +151,7 @@ void Game::remove_vehicle(u32 row) {
     if (UNLIKELY(is_cushion(vehicle)) && ents_.slot[vehicle] != removed_)  // Cushion.removePassenger
         play_sound(gen::sound::kEntityCushionGetUp, cb::Sound::kSourceNeutral, ents_.x[vehicle], ents_.y[vehicle],
                    ents_.z[vehicle], 1.0f, 1.0f);
+    if (const auto fn = hooks_of(ents_.type[vehicle]).got_off; UNLIKELY(fn != nullptr)) fn(*this, vehicle, row);
     // Entity.removeVehicle. (Who leaves with its chunk tells nobody: unride.)
     game_event(events::kEntityDismount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (player) {  // ServerPlayer.removeVehicle
@@ -235,6 +240,9 @@ u32 Game::controlling_passenger(u32 row) const {
         case gr::kDriverBoat: return player ? first : kNone;
         case gr::kDriverSaddle:
             if (player && saddled(row)) return first;
+            break;
+        case gr::kDriverHarness:  // HappyGhast: "isWearingBodyArmor() && !isOnStillTimeout()", and a player
+            if (player && !ents_.shown(row, ed::happy_ghast::kStaysStill) && wears_rightly(row, equip::kBody)) return first;
             break;
         case gr::kDriverStick:
             if (player && saddled(row)) {
@@ -949,10 +957,9 @@ std::array<double, 3> Game::known_movement(u32 row) const {
 }
 
 // KineticWeapon.getMotion, before its "scale(20.0)": Entity.getKnownSpeed - of what is no player and rides, that of what is under
-// them all. Of what lives and no player moves that is how far it came in the tick before its last (Entity.computeSpeed, the head
-// of its baseTick: note_known_speed) - nothing, where it rests. What else there is has its velocity here, which on the ground is
-// not falling - but a cart, whose velocity may be many times what its rail lets it go -, and so has whoever nobody noted yet: in
-// the first tick in which a spear is held out.
+// them all. Of what no player moves that is how far it came in the tick before its last (Entity.computeSpeed, the head of its
+// baseTick: note_known_speed; a cart keeps its own) - nothing, where it rests. Whoever nobody noted yet - in the first tick in
+// which a spear is held out - has its velocity, which on the ground is not falling; so has primed TNT, which no speed hurts.
 std::array<double, 3> Game::known_speed(u32 row) const {
     if (row >= players_.size() && is_passenger(row)) row = ents_.by_slot(ents_.riding.root(ents_.slot[row]));
     const u32 by = moves_as(row);
@@ -981,7 +988,7 @@ void Game::ask_known_speeds() {
     speeds_until_ = entity_tick_ + 2;
 }
 
-// Entity.computeSpeed, as the tick of something that lives begins: "lastKnownSpeed = position().subtract(lastKnownPosition);
+// Entity.computeSpeed, as its tick begins: "lastKnownSpeed = position().subtract(lastKnownPosition);
 // lastKnownPosition = position()". Of one that was not noted before - nobody asked then - it is what it moves by.
 void Game::note_known_speed(u32 slot, u32 row) {
     if (slot >= known_speeds_.size()) known_speeds_.resize(std::max<usize>(ents_.slot_count(), slot + 1), KnownSpeed{});
@@ -1030,17 +1037,28 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
+            if (open_hold(pi, vehicle)) {
+                game_event_of(events::kContainerOpen, vehicle, pi);
+                piglins::anger_nearby(*this, pi, true);
+            }
+        } else if (const auto fn = hooks_of(ents_.type[vehicle]).open_screen) {
+            fn(*this, vehicle, pi);
         } else {
             open_horse_inventory(pi, vehicle);
         }
         return;
     }
     const u32 vehicle = controlled_vehicle(pi);
-    if (vehicle == kNone || !entity::is_horse(ents_.type[vehicle])) return;
+    if (vehicle == kNone) return;
+    const i32 power = static_cast<i32>(c.data);
+    if (const ClassHooks& own_code = hooks_of(ents_.type[vehicle]); own_code.jump) {
+        if (c.action != sb::PlayerCommand::kStopRidingJump && power > 0 && own_code.can_jump(*this, vehicle))
+            own_code.jump(*this, vehicle, power);
+        return;
+    }
+    if (!entity::is_horse(ents_.type[vehicle])) return;
     const bool camel = entity::is_camel(ents_.type[vehicle]);
     if (c.action == sb::PlayerCommand::kStopRidingJump) return camel ? mount_jump_ends(vehicle) : horse_jump_ends(vehicle);
-    const i32 power = static_cast<i32>(c.data);
     if (power <= 0 || !(camel ? mount_jumps(vehicle) : horse_jumps(vehicle))) return;
     camel ? mount_jump(vehicle, power) : horse_jump(vehicle, power);
 }

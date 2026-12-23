@@ -91,5 +91,17 @@ inline double mth_atan2(double y, double x) {
     if (neg_y) theta = -theta;
     return theta;
 }
+// Entity.lookAt: how something is turned to look along a way - "setXRot(Mth.wrapDegrees((float) -(Mth.atan2(yd, sd) *
+// 57.2957763671875)))", which keeps it within a quarter turn, and "setYRot(Mth.wrapDegrees((float) (Mth.atan2(zd, xd) *
+// 57.2957763671875) - 90.0f))", of which that one is less than a turn already.
+struct Turned {
+    float yaw, pitch;
+};
+inline Turned turned_along(double xd, double yd, double zd) {
+    const double sd = std::sqrt(xd * xd + zd * zd);
+    const float pitch = static_cast<float>(-(mth_atan2(yd, sd) * 57.2957763671875));
+    const float yaw = static_cast<float>(mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
+    return {yaw < -180.0f ? yaw + 360.0f : yaw, pitch < -90.0f ? -90.0f : pitch > 90.0f ? 90.0f : pitch};
+}
 
 }  // namespace phys

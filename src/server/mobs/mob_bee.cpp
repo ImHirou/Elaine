@@ -17,12 +17,14 @@
 //   * its hive or its flower in a chunk that is not loaded: vanilla loads the chunk to look. Here such a hive counts as one
 //     that is there, with no fire about it (Hives: kUnknown), so that a bee at the edge of what is loaded does not forget it;
 //   * all the flowers it cannot get to, in one look: of those it has not tried kMostSearches are tried, and the others with its
-//     next look, one to three seconds later (nearby_flower);
+//     next looks, one to three seconds apart. Until one of them has come through nothing is tried a second time, though its
+//     thirty seconds be over (nearby_flower);
 //   * how far it is rolled, the nectar that drips from it (updateRollAmount, tick: its client's; the draws of the drops are
 //     not made).
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -269,9 +271,15 @@ struct ClassCode<Bee> {
         const BeeOwn& o = own_of(t);
         return t.env.game_time > o.hive_validated + o.validate_hive_every;
     }
+    // Level.isLoaded(pos): of a height outside the world - a tag may say any - it is not, wherever that is: nothing is dropped.
+    static bool is_loaded(const T& t, BlockPos pos) {
+        const world::Dimension& w = t.g.world_;
+        const i64 up = static_cast<i64>(pos.y) - w.min_y();
+        return up >= 0 && up < static_cast<i64>(w.sections()) * 16 && w.find(pos.x >> 4, pos.z >> 4) != nullptr;
+    }
     static void validate_hive_start(T& t, const Row&, void*) {
         BeeOwn& o = own_of(t);
-        if (o.has_hive && t.g.world_.find(o.hive.x >> 4, o.hive.z >> 4) && !hive_valid(t)) drop_hive(o);
+        if (o.has_hive && is_loaded(t, o.hive) && !hive_valid(t)) drop_hive(o);
         o.hive_validated = t.env.game_time;
     }
     static bool validate_flower_can_use(T& t, const Row&, void*) {
@@ -280,13 +288,8 @@ struct ClassCode<Bee> {
     }
     static void validate_flower_start(T& t, const Row&, void*) {
         BeeOwn& o = own_of(t);
-        if (o.has_flower && t.g.world_.find(o.flower.x >> 4, o.flower.z >> 4)) {
-            // (A tag may say any height: outside the world is no flower, and is not looked at.)
-            const i64 up = static_cast<i64>(o.flower.y) - t.g.world_.min_y();
-            if (up < 0 || up >= static_cast<i64>(t.g.world_.sections()) * 16 ||
-                !attracts(t.g.world_.block(o.flower.x, o.flower.y, o.flower.z)))
-                drop_flower(t.g, o);
-        }
+        if (o.has_flower && is_loaded(t, o.flower) && !attracts(t.g.world_.block(o.flower.x, o.flower.y, o.flower.z)))
+            drop_flower(t.g, o);
         o.flower_validated = t.env.game_time;
     }
 
@@ -474,7 +477,7 @@ struct ClassCode<Bee> {
             const i64 at = static_cast<i64>(pack_block_pos(p.x, p.y, p.z));  // BlockPos.asLong
             for (const Game::FarFlower& f : known) {
                 if (f.at != at) continue;
-                if (time >= f.until) break;
+                if (time >= f.until && !o.look_cut) break;
                 next.push_back(f);
                 return false;
             }
@@ -489,14 +492,22 @@ struct ClassCode<Bee> {
             next.push_back({at, time + kUnreachableFor});
             return false;
         });
-        // (A look that was cut short has not come to all it knows: those are kept, or it would never come past the first of
-        // them.)
+        // (A look that was cut short has not come to all it knows: those are kept. And none is tried anew until a look has come
+        // through, however long that takes: the nearest would be tried again before the furthest were tried at all. What is out
+        // of its reach by now and has run out goes all the same: no more is kept than a look can see and thirty seconds bring.)
+        const bool was_cut = std::exchange(o.look_cut, cut);
         if (UNLIKELY(cut)) {
+            const BlockPos from = block_at(t.self);
+            const auto about = [&](const Game::FarFlower& f) {
+                const BlockPos p = unpack_block_pos(static_cast<u64>(f.at));
+                return std::abs(p.x - from.x) <= kFlowerReach && std::abs(p.y - from.y) <= kFlowerReach &&
+                       std::abs(p.z - from.z) <= kFlowerReach;
+            };
             const usize seen = next.size();
             for (const Game::FarFlower& f : known)
-                if (time < f.until && std::none_of(
-                                          next.begin(), next.begin() + static_cast<std::ptrdiff_t>(seen),
-                                          [&](const Game::FarFlower& n) { return n.at == f.at; }))
+                if ((time < f.until || (was_cut && about(f))) &&
+                    std::none_of(next.begin(), next.begin() + static_cast<std::ptrdiff_t>(seen),
+                                 [&](const Game::FarFlower& n) { return n.at == f.at; }))
                     next.push_back(f);
         }
         if (o.far_flowers == 0 && !next.empty()) {

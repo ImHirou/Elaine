@@ -63,7 +63,7 @@ def rules_mobs_go_by_are_kept_with_the_world():
 @test()
 def rules_of_a_vanilla_world_are_imported():
     """data/minecraft/game_rules.dat (GameRuleMap: a value by rule): what is not as it is made is set here; what is as it is made, or
-    is what it may not be, is not."""
+    is what it may not be, is not. Of those that are none here one line of the log names what the world had set, and no other."""
     import gzip
     world = tempfile.mkdtemp(prefix="world-rules-old-")
     srv = None
@@ -72,12 +72,15 @@ def rules_of_a_vanilla_world_are_imported():
         with open(os.path.join(world, "data", "minecraft", "game_rules.dat"), "wb") as f:
             f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": {
                 "minecraft:mob_griefing": mc.Byte(0), "minecraft:universal_anger": mc.Byte(1), "minecraft:pvp": mc.Byte(1),
-                "minecraft:max_entity_cramming": 5, "minecraft:max_snow_accumulation_height": 99}})))
+                "minecraft:max_entity_cramming": 5, "minecraft:max_snow_accumulation_height": 99,
+                "minecraft:keep_inventory": mc.Byte(1), "minecraft:fall_damage": mc.Byte(1), "minecraft:respawn_radius": 3}})))
         srv = Server(EXE, world=world, start_timeout=30)
         a = _rules_start(srv)
         for name, value in (("mob_griefing", "false"), ("universal_anger", "true"), ("pvp", "true"), ("max_entity_cramming", "5"),
                             ("max_snow_accumulation_height", "1")):
             assert said_one(a, f"gamerule {name}") == tr("commands.gamerule.query", name, value)
+        warned = [line for line in srv.read_log().splitlines() if "game rules of the world" in line]
+        assert len(warned) == 1 and warned[0].endswith(": keep_inventory = 1, respawn_radius = 3"), warned
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None
@@ -247,3 +250,134 @@ def rules_how_many_may_crowd(srv: Server):
     assert crowd() == 0
     _rule(a, "max_entity_cramming", "2")
     assert crowd() > 0
+
+
+@test()
+def rules_which_blast_loses_what_it_breaks(srv: Server):
+    """Each blast's drops decay by a rule of its own kind (Level.ExplosionInteraction): a creeper's by mob_explosion_drop_decay, a
+    TNT's by tnt_explosion_drop_decay - which is off as it is made -, an end crystal's by block_explosion_drop_decay. Without its
+    rule all it broke lies there, with it a part - whatever the other two say."""
+    a = wet_start(srv)
+    change_mode(a, "gamemode spectator")        # (nothing throws her)
+    y, spot = int(SPAWN[1]), 0
+    RULES = ("mob_explosion_drop_decay", "tnt_explosion_drop_decay", "block_explosion_drop_decay")
+
+    def broken(what: str) -> tuple:
+        """How many blocks it took, and how many items lie there then: of dirt and grass each leaves one."""
+        nonlocal spot
+        x, z = 8 + 14 * (spot % 3 - 1), 8 + 14 * (spot // 3 - 1)
+        spot = (spot + 1) % 9
+        run_command(a, f"fill {x - 6} {y - 3} {z - 6} {x + 6} {y - 1} {z + 6} dirt")
+        run_command(a, "summon " + what.format(x=x, y=y, z=z))
+        changed = {}
+        if "crystal" in what:
+            changed = run_command(a, "damage @e[type=end_crystal,limit=1] 1 minecraft:generic")["blocks"]
+        changed = {**changed, **step_game(a, 3)}
+        settle(a)
+        lying = sum(e.data[D_ITEM][1][1] for e in items_of(a, "kDirt"))
+        run_command(a, "kill @e[type=item]")
+        step_game(a, 1)
+        return list(changed.values()).count(AIR), lying
+
+    for rule, what in ((RULES[0], "creeper {x} {y} {z} {{ignited:1b,Fuse:1s}}"), (RULES[1], "tnt {x} {y} {z} {{fuse:1s}}"),
+                       (RULES[2], "end_crystal {x} {y} {z} {{ShowBottom:0b}}")):
+        for decays in ("false", "true"):
+            for other in RULES:
+                value = decays if other == rule else "true" if decays == "false" else "false"
+                run_command(a, f"gamerule {other} {value}")
+            gone, lying = broken(what)
+            assert gone > 10 and ((lying == gone) if decays == "false" else (0 < lying < gone)), (rule, decays, gone, lying)
+
+
+@test(gamemode="survival")
+def rules_about_who_dies(srv: Server):
+    """show_death_messages: nobody is told of a death without it, and who died sees an empty line. forgive_dead_players: a zombified
+    piglin that is angry at somebody forgets them as they die - and does not without it."""
+    a, b, *_ = hurt_start(srv)
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    bob = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))
+
+    def dies(tag: str) -> tuple:
+        """Bob does: what is said of it to Alice, what he is shown, and at whom the piglin is angry then."""
+        _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 8} {y} {z} {{{NO_SPEED},Tags:["{tag}"],anger_end_time:100000000L,angry_at:{bob}}}')
+        mark = len(a.chat)
+        run_command(a, "kill Bob")
+        settle(a, b)
+        told = [m[1] for m in a.chat[mark:] if isinstance(m[1], dict) and str(m[1].get("translate", "")).startswith("death.")]
+        shown = b.death_message
+        said = run_command(a, f"data get entity @e[tag={tag},limit=1] angry_at")["said"][0]
+        come_back(b)
+        b.send("player_loaded")         # (nothing hurts who has not said so)
+        settle(a, b)
+        return len(told), shown, said.get("translate") == "commands.data.entity.query"
+
+    told, shown, angry = dies("one")
+    assert told == 1 and shown["translate"].startswith("death.") and not angry, (told, shown, angry)
+    _rule(a, "show_death_messages", "false")
+    _rule(a, "forgive_dead_players", "false")
+    told, shown, angry = dies("two")
+    assert told == 0 and shown in ("", {"text": ""}) and angry, (told, shown, angry)
+
+
+@test()
+def rules_what_mobs_and_shots_leave_alone(srv: Server):
+    """mob_griefing off: a snow golem leaves no snow, and a boat is not spared by a blast that a mob only set off - of an end crystal
+    nobody is behind (Explosion.getIndirectSourceEntity). projectiles_can_break_blocks off: an arrow leaves a pot whole.
+    tnt_explodes off: a cart of TNT whose fuse is over goes without a blast. entity_drops off: a frame that is knocked down, as well."""
+    a = wet_start(srv)
+    x, y, z = math.floor(SPAWN[0]), int(SPAWN[1]), math.floor(SPAWN[2])
+
+    def golem() -> bool:
+        run_command(a, f"setblock {x + 5} {y} {z} air")
+        run_command(a, f"summon snow_golem {x + 5}.5 {y} {z}.5 {{{NO_SPEED}}}")
+        snowed = step_game(a, 2).get((x + 5, y, z)) == mc.BLOCK["kSnow"]
+        run_command(a, "kill @e[type=snow_golem]")
+        step_game(a, 21)
+        run_command(a, f"setblock {x + 5} {y} {z} air")
+        return snowed
+
+    def pot() -> bool:
+        at = (x + 5, y, z + 4)
+        run_command(a, f"setblock {x + 5} {y} {z + 4} decorated_pot")
+        run_command(a, f"summon arrow {x + 3}.5 {y + 0.5} {z + 4}.5 {{Motion:[1.5d,0.0d,0.0d]}}")
+        broke = step_game(a, 3).get(at) == AIR
+        run_command(a, "kill @e[type=arrow]")
+        run_command(a, f"setblock {x + 5} {y} {z + 4} air")
+        return broke
+
+    def frame() -> bool:
+        run_command(a, "kill @e[type=item]")
+        run_command(a, f"setblock {x + 5} {y} {z - 4} stone")
+        run_command(a, f"summon item_frame {x + 4} {y} {z - 4} {{Facing:4b}}")
+        settle(a)
+        run_command(a, "damage @e[type=item_frame,limit=1] 1 minecraft:generic")
+        settle(a)
+        assert not of_type(a, "kItemFrame")
+        return bool(items_of(a, "kItemFrame"))
+
+    def cart() -> bool:
+        booms = len(a.explosions)
+        run_command(a, f"summon tnt_minecart {x + 30} {y} {z} {{fuse:1}}")
+        step_game(a, 4)
+        settle(a)
+        assert not of_type(a, "kTntMinecart")
+        return len(a.explosions) > booms
+
+    for rule, happens in (("mob_griefing", golem), ("projectiles_can_break_blocks", pot), ("entity_drops", frame), ("tnt_explodes", cart)):
+        _rule(a, rule, "false")
+        assert not happens(), rule
+        _rule(a, rule, "true")
+        assert happens(), rule
+
+    _rule(a, "mob_griefing", "false")
+    boat = _mob(a, "kOakBoat", f"summon oak_boat {x + 12} {y} {z + 14}")
+    _mob(a, "kEndCrystal", f"summon end_crystal {x + 9} {y} {z + 14} {{ShowBottom:0b}}")
+    _mob(a, "kSkeleton", f"summon skeleton {x} {y} {z + 14} {{NoAI:1b}}")
+    run_command(a, "damage @e[type=end_crystal,limit=1] 1 minecraft:mob_attack by @e[type=skeleton,limit=1]")
+    step_game(a, 1)
+    settle(a)
+    assert boat.id not in a.entities, "the crystal blew up, not the skeleton"
