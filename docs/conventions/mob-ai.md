@@ -312,7 +312,7 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   (`itself`: `getMoveToTarget`). `wait` is `nextStartTick` where that is no draw (a cat's: forty looks). What another class overrides
   besides becomes a field of `BlockGoal` with it.
 - **A goal left out** is entered as left out, with why (`"left_out": "no entity is of a team yet"`: a shulker's defence): its row is there and
-  never runs, the type is "in part" on the site (`site_areas.MOBS_DONE` is for those with none left out), and nothing is
+  never runs, `roadmap.py` stops unless `site_areas.MOBS_MAY_LACK` names it with why, and nothing is
   silently missing.
 
 ## What a goal may ask
@@ -458,7 +458,7 @@ A mob is entered **by family, in files of its own**; what is left to touch of th
 | its tag, its egg, its bucket | `loading` (what it reads **ahead of** "super."), `loaded`, `write`, `components` (`applyImplicitComponents`: what the stack it is made of says of its class), `to_bucket`, `from_bucket` |
 | tame (`taming.md`) | `tamed`, `wants_to_attack`, `flies_to_owner` |
 | a hand on it, what it eats | `interact`, `eats`, `use_item`, `ate`, `consumes`, `named` |
-| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
+| what it takes up and wears | `replaces`, `wants`, `picks_up`, `pickup_reach`, `can_hold`, `preferred_weapon`, `pick_up`, `inventory`, `slots` (the stacks of its own that `/item` reaches), `other_equipment`, `dispenser_slot`, `can_use_slot`, `equip_sound`, `equipped` (what a class makes of what it holds or wears: run where the equipment is found to have changed, `Game::equipment_changed`) |
 | who rides and leads it (`riding.md`, `leashes.md`) | `ridden`, `boarded`, `got_off`, `can_jump`, `jump`, `open_screen`, `can_be_leashed`, `leads`, `pulled` |
 | what an operator is told | `debug`: the one value a class registers beside Mob's, and the subscription it is of (one of `Game::kOwnDebug`) |
 
@@ -640,8 +640,10 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 - **A class that moves in a way of its own** is ported with its mind: a spider is out of `gen_physics.OWN_MOVEMENT`
   (`WALL_CLIMBERS`), `phys::Body::climbs` is its `onClimbable` - the game sets it behind every tick from what the tick
   ran into (`spider_climbs`) - and what `LivingEntity.travel` does of it is `src/phys`'s.
-- **A method that is ported in part** is entered `left out: <what is missing>`, and the type is "in part": the slots `/item` would reach
-  (`getSlot`), a team.
+- **A method that is ported in part** is entered `left out: <what is missing>`, and the type is "in part". `roadmap.py` stops for one that
+  `site_areas.MOBS_MAY_LACK` does not name: every mob is done, and what is left is what nobody could notice, or a team's.
+- **A mob that carries stacks of its own** (`getSlot` from 300 on) gives them by the hook `slots`; `Game::Slots` (`server/items/slots.cpp`)
+  does the rest, and `getSlot` is entered `ported`.
 - **What a mob takes of what lies by it** (`Mob.aiStep`, of one that `CanPickUpLoot`) is `Game::pick_up_loot` ->
   `equip_if_possible`, and what a dispenser puts on whom `Game::dispense_equipment`: both ask `can_use_slot` who can
   wear what where, and `equip_in_world` puts it on. A class with a word of its own on a saddle (a pig's, and by
@@ -860,5 +862,5 @@ so; `gen_mobs.py` stops at whatever is missing):
    itself; then scenarios in run.py for what a client sees, a line in a restart scenario for what is kept, unit tests
    for a new table or packet value. One that a biome lists comes by itself from now on, if its rules are entered
    (`spawning.md`).
-8. **Said**: its row of `docs/status.md`, its entry of `site_areas.MOBS_PART` (or `MOBS_DONE`), `roadmap.py`,
+8. **Said**: its row of `docs/status.md`, `roadmap.py` (which stops for a mob of the jar that is not whole),
    and this file where building it showed the design to be otherwise.
