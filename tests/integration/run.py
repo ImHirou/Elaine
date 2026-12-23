@@ -8805,7 +8805,8 @@ def soul_speed_comes_and_goes(srv: Server):
     assert paces((10.5, 11.5), 60) == before
     soul, escapes = mc.PARTICLE["kSoul"], mc.SOUND["kParticleSoulEscape"]
     assert not any(p[0] == soul for p in a.particles[particles:]) and not any(snd[0] == escapes for snd in a.sounds[sounds:])
-    goes(5.5)
+    goes(4.5)
+    goes(5.5)       # (a block again: how it last moved is how it goes until it says otherwise)
     particles, sounds = len(a.particles), len(a.sounds)
     assert paces((4.5, 5.5), 300) > before, "three hundred steps and no wear: once in two hundred thousand"
     souls = [p for p in a.particles[particles:] if p[0] == soul]
@@ -50389,6 +50390,7 @@ def a_llama_carries_as_much_as_it_is_strong(srv: Server):
     items = ",".join('{Slot:%db,id:"minecraft:stone",count:%d}' % (slot, slot + 1) for slot in (0, 8, 9, 14))
     one = _mob(a, "kLlama", f'summon llama {x + 2} {y} {z} {{OnGround:1b,{NO_SPEED},Tame:1b,ChestedHorse:1b,Strength:3,Variant:2,Items:[{items}],'
                             'Tags:["one"]}')
+    step_game(a, 1)     # (what is put on before its first tick is not heard: LivingEntity.onEquipItem, firstTick)
     assert one.data[D_CHEST][1] is True and one.data[D_STRENGTH][1] == 3 and one.data[mc.LLAMA_DATA["kVariant"]][1] == 2, one.data
     give(a, 36, I["kSaddle"])
     give(a, 37, I["kWhiteCarpet"])
