@@ -48,6 +48,43 @@ client is ever told of). A criterion's: the criteria of all advancements in that
 advancement's criteria are a range, and what must be kept only of what a client sees (when a criterion was met) is kept below one bound. A
 recipe's: its place among all ids of `data/minecraft/recipe`, sorted.
 
+## Statistics
+
+`StatsCounter` and `ServerStatsCounter` are `Stats` (`server/records/stats.*`), a player's `Records::stats`.
+
+- **A statistic is one number** (`stat::Id`): its kind (`stat::gen::Type`) over what it is of - a block, an item, an entity type, or one of
+  `stat::gen::Custom`. `stat::mined(block)`, `stat::used(item)`, `stat::killed(type)` make one; of a custom one its name is enough where
+  `award_stat`, `reset_stat`, `Stats::get` are called - they have an overload for it, for that enum is a number too, and as a `stat::Id` it
+  would be a block that was mined.
+- **The store.** The 78 custom ones are an array, since every tick of a player's counts four of them; the others a flat table with open
+  addressing, eight bytes each: a player has some hundreds of the ten thousand there are. Nothing is ever taken out, and nothing is
+  allocated where a number that is there goes up.
+- **Nought is not none.** `award_stat(pi, id, 0)` and `reset_stat` leave a statistic that its player has, and that its client is told of
+  (`Object2IntMap.put`): a glide too short to be a hundredth of a block, `time_since_death` on a death screen. So do not guard a call with
+  "if there is anything to count" unless vanilla does. A sum stops at the most an int is; there is no least.
+- **What its client is told** (`award_stats`) it is told when it asks (`client_command`, REQUEST_STATS) and at no other time: what was set
+  since it asked last, all of it the first time. Every question is answered, as in vanilla, a second one in the same tick with a packet of
+  nothing: an answer costs what has changed since the last, and looking for that no more than two words where nothing did.
+- **In the file** (`Stats::save`; the layout stands in `stats.hpp`): by kind, in the order of their numbers, each as how far it lies behind the one
+  before and its count, two VarInts. What does not add up is refused whole. A file of version 17 has `PlayerData::since_rest` alone, which is where
+  `time_since_rest` begins then, and where the statistics cannot be read; the field is written still, and says what the statistic says.
+
+**What a player's own body counts** is counted here, and nowhere else:
+
+| What | Where | As |
+|---|---|---|
+| `play_time`, `total_world_time`, `time_since_death`, `sneak_time`, `time_since_rest` | `Game::tick_stats`, behind all of a player's tick, in a game that stands too | `ServerPlayer.doTick`: the first two of everybody - who is dead or sees the credits as well -, but not of a spectator beside a chunk that is not there. A death within the tick has set the last to nought before it goes up |
+| `walk_`, `sprint_`, `crouch_`, `swim_`, `walk_on_water_`, `walk_under_water_`, `climb_`, `fly_`, `aviate_one_cm` | `Game::moved_so_far`, of each move packet, with what it costs in food | `checkMovementStatistics`: the first that is so, in that method's order. Each move is rounded by itself |
+| `minecart_`, `boat_`, `pig_`, `horse_`, `strider_`, `happy_ghast_`, `nautilus_one_cm` | `Game::rode_so_far`, from `ride_tick` | `checkRidingStatistics`: how far the rider itself came, by what it sits on (`stat::ridden`), whatever carries that |
+| `jump` | `Game::on_move` | `jumpFromGround` |
+| `fall_one_cm` | `Game::cause_fall_damage`, of a player | `Player.causeFallDamage`: from two blocks on, whatever it does to it; not of who may fly |
+| `leave_game` | `Game::remove_player`, ahead of the save | `PlayerList.remove` |
+
+`time_since_rest` and `time_since_death` are reset by `start_sleeping` and `player_dies`; the phantoms ask the first.
+
+Rounding is `stat::centimetres` (`Math.round` of a float: ends where an int does) and `stat::hundredths` (`(int) Math.round` of a double: the low half
+of a long). Tests: `tests/unit/records/stats_test.cpp` (the store against a map), `scenarios/stats.py`; against vanilla `records_probe.py -k stats`.
+
 ## The scoreboard: one for the server
 
 Every dimension's game reads and writes it and none may wait: `/scoreboard players add` in the overworld and in the nether in one tick are two
@@ -70,3 +107,6 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 ## What is left out
 
 (Entered by whoever leaves it out, with why.)
+
+- The statistics of a vanilla world's players (`stats/<uuid>.json`) are not imported: its players are not.
+- The loop or two in which a player is between two dimensions count for none of its times (`dimensions.md`: in vanilla there are none).

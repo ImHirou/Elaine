@@ -237,9 +237,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         phys::Motion goes = motion_of(pi);
         const bool jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
         keep_velocity(pi, goes);
-        // ServerPlayer.jumpFromGround: a jump is counted, and what it costs. Whom a hit took off the ground has not jumped,
-        // though its client goes up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is
-        // told how it goes.
+        // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
+        // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
         if (UNLIKELY(jumped)) {
             award_stat(pi, stat::gen::kJump);
             cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);

@@ -24,9 +24,8 @@ using namespace proto;
 
 u32 stat::ridden(u32 entity_type) {
     namespace type = proto::gen::entity_type;
-    // "if (vehicle instanceof AbstractMinecart) ... else if (vehicle instanceof AbstractBoat) ... Pig ... AbstractHorse ...
-    // Strider
-    // ... HappyGhast ... AbstractNautilus". (No class is two of them: the order says nothing.)
+    // "vehicle instanceof AbstractMinecart", AbstractBoat, Pig, AbstractHorse, Strider, HappyGhast, AbstractNautilus, one asked
+    // behind the other. (No class is two of them: the order says nothing.)
     if (entity::is_cart(entity_type)) return gen::kMinecartOneCm;
     if (entity::is_boat(entity_type)) return gen::kBoatOneCm;
     if (entity::is_horse(entity_type)) return gen::kHorseOneCm;
