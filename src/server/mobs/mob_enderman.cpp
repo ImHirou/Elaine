@@ -698,6 +698,10 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(ents_.type[row] == entity_type::kZombieVillager)) draw_trade(row);
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
+    // Mob: "persistenceRequired = input.getBooleanOr("PersistenceRequired", false)", of one whose constructor had it stay (an
+    // elder guardian's).
+    if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & cold::kPersistent))
+        ents_.make_cold(row).bits &= static_cast<u16>(~cold::kPersistent);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m || !neutral_of(*m)) return;
     anger_loaded(row, *m, MonsterTag{});

@@ -397,6 +397,10 @@ MOBS_GOALS(MOBS_DECLARE_GOAL, MOBS_NO_GOAL)
 #undef MOBS_DECLARE_GOAL
 #undef MOBS_NO_GOAL
 
+// The fields of the first goal of a kind that a mob's goal selector has, for the class that keeps the goal in a field of its own
+// and tells it something ("this.randomStrollGoal.trigger()": a StrollState's force_trigger). Null: it has none.
+void* goal_state(ai::Mind& mind, u32 kind);
+
 // What a class of MoveToBlockGoal says of itself (goals_blocks.cpp). isValidTarget is two questions: `wanted`, of the
 // block alone - it is asked of the palettes of whole sections before a block is looked at -, and `fits`, of what is
 // about it (none: nothing more).

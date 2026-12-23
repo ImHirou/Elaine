@@ -431,9 +431,9 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
-// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid, an elder guardian). A velocity it was given would
-// stay with it for good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something
-// does move it: it is given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
+// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid). A velocity it was given would stay with it for
+// good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
+// given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
     return row >= players_.size() &&
@@ -555,6 +555,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     moving_effects(slot, mvp->body);
     const gp::Flight& flight = gp::kFlight[ents_.type[row]];
     if (UNLIKELY(flight.flies)) before_flight(slot, row);  // (server/mobs/flying.cpp)
+    const auto acts = hooks_of(ents_.type[row]).acts;
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
@@ -580,7 +581,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.) And of a class whose aiStep moves
     // it before super's has its turn (a wither's), that, in the same place.
     const auto begin = [&] {
-        if (LIKELY(!led && !flight.acts_first)) return phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(!led && !flight.acts_first && !acts)) return phys::living_begin(w, kind, m, mvp->body);
         if (UNLIKELY(phys::living_base(w, kind, m, mvp->body) == phys::Fate::kGone)) return phys::Fate::kGone;
         if (led) {
             tick_leash(slot, w, kind, m);
@@ -593,6 +594,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             if (camel) as_it_lies();
         }
         if (UNLIKELY(flight.acts_first)) acts_first(row, m);
+        if (UNLIKELY(acts != nullptr)) acts(*this, row, m, mvp->body);  // (a fish that lies on land flops)
         phys::living_settle(w, kind, m, mvp->body);
         return phys::Fate::kStays;
     };
