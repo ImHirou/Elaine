@@ -183,14 +183,16 @@ def villager_brain_gives_way_to_who_is_further_in_the_trade(srv: Server):
     assert _memories(a, old)["job_site"] == _vbrain_told_place(job)
     run_command(a, "kill @e[tag=late]")
     step_game(a, 1)
-    # One that the other has seen stand there for long is given the place, by a tag: another brain. Its own knows of nobody yet, and the
-    # list of the other is the one it was.
+    # One that the other has seen stand there for long has it in mind, two blocks from it, and is given it a step nearer
+    # (AssignProfessionFromJobSite): it has it for the rest of that tick, though the other's list is the one it was.
     given = _vbrain(a, 7.5, 0.5, f",{NO_SPEED}" + _vbrain_trade("farmer", 9), tag="given")
+    assert _vbrain_waits(a, lambda: _memories(a, given)["potential_job_site"] == _vbrain_told_place(job), 60) is not None, _brain(a, given)
     step_game(a, SETTLED)
-    run_command(a, f"data merge entity {_vbrain_one('given')} {{{knows[1:]}}}")
-    assert '"minecraft:job_site": {value: ' in _entity_tag(a, _vbrain_one("given"), "Brain"), _entity_tag(a, _vbrain_one("given"), "Brain")
+    run_command(a, f"tp {_vbrain_one('given')} {x + 6.9} {y} {z + 0.5}")
     step_game(a, 1)
-    assert _memories(a, given)["job_site"] == "-" and _memories(a, old)["job_site"] == _vbrain_told_place(job), _brain(a, given)
+    assert _memories(a, given)["job_site"] == _memories(a, old)["job_site"] == _vbrain_told_place(job), (_brain(a, given), _brain(a, old))
+    step_game(a, 1)
+    assert _memories(a, given)["job_site"] == "-" and _memories(a, old)["job_site"] == _vbrain_told_place(job), (_brain(a, given), _brain(a, old))
 
 
 @test()
@@ -612,6 +614,42 @@ def _vbrain_pen(a: Client, dx: int, dz: int, wide: int, deep: int) -> None:
     x, y, z = VBRAIN[0] + dx, VBRAIN[1], VBRAIN[2] + dz
     run_command(a, f"fill {x - 1} {y} {z - 1} {x + wide} {y} {z + deep} oak_fence")
     run_command(a, f"fill {x} {y} {z} {x + wide - 1} {y} {z + deep - 1} air")
+
+
+@test()
+def villager_brain_gives_its_bed_back_as_the_server_stops():
+    """Villager.releasePoi: one that dies in the nether gives its bed in the overworld back, and be it in the breath in which the server is
+    told to stop: what is said to a game that goes no more round is heard before it writes down which places are taken."""
+    world = tempfile.mkdtemp(prefix="mc-world-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = _vbrain_start(srv)
+        x, y, z = VBRAIN
+        _, head = _vbrain_bed(a, 5, 0)
+        place = _vbrain_told_place(head)
+        home = lambda e: _memories(a, e)["home"]                                        # noqa: E731
+        v = _vbrain(a, 3.5, 4.5, f",{NO_SPEED}")
+        assert _vbrain_waits(a, lambda: home(v) == place, 250) is not None, _brain(a, v)
+        run_command(a, "execute in minecraft:the_nether run tp @e[tag=v] 10.5 70 8.5")
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+        pass_ticks((a,), lambda _: len(of_type(a, "kVillager")) == 1)
+        # (Twenty loops a second: what is mailed to the overworld and that it is to stop reach it in the same one.)
+        run_command(a, "tick rate 20")
+        a.send_together(("chat_command", mc.mc_str("kill @e[type=villager]")), ("chat_command", mc.mc_str("stop")))
+        assert srv.proc.wait(timeout=30) == 0, srv.read_log()
+        srv.stop()
+
+        srv = Server(EXE, world=world)
+        a = _vbrain_start(srv)
+        cross_over(a, f"execute in minecraft:overworld run tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
+        assert a.block_at(head) == bed("kRedBed", "south", "head")
+        other = _vbrain(a, 3.5, 4.5, f",{NO_SPEED}", tag="other")
+        assert _vbrain_waits(a, lambda: home(other) == place, 250) is not None, _brain(a, other)
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
