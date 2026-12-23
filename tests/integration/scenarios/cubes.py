@@ -261,6 +261,7 @@ def cubes_hurt_whom_they_touch(srv: Server):
         # Close enough that the box of the one meets the box of the other, a block wider: not so near that it hops onto them.
         e = _cube(a, name, (x + 0.3 + 0.26 * size + 0.4, y, z), f"{more}Size:{size - 1},{NO_SPEED}")
         step_game(a, 31)
+        _cubes_gone(a)      # (what the last hit took is told a tick behind it)
         hits = a.damage_events[mark:]
         if hurts is None:
             assert not hits and a.health == 1000.0, (name, size, more, hits, a.health)
@@ -271,7 +272,6 @@ def cubes_hurt_whom_they_touch(srv: Server):
             assert len(hits) >= 3 and a.health == 1000.0 - len(hits) * hurts, (name, size, hits, a.health)
             attack = [s for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntitySlimeAttack"]]
             assert len(attack) == len(hits) and all(s[3] == 1.0 and 0.8 <= s[4] <= 1.2 for s in attack), attack
-        _cubes_gone(a)
 
 
 @test()
