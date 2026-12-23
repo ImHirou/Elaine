@@ -133,6 +133,8 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         if (in.value("displayName") && !text_of("displayName", shown)) return 0;
         Team made;
         made.name = in.value("team")->text;
+        // (It stands wherever the team is named, twice beside what it is called: it is held to what its texts are.)
+        if (made.name.size() > kMostTeamText) return in.fail(Text::literal("That name is too large for this server"));
         made.display_name = encoded(Text::literal(made.name));
         bool is_new;
         {
@@ -148,8 +150,11 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         return teams();
     }
     if (what == "list" && !in.value("team")) {  // listTeams
+        std::vector<Team> all;  // (what is made of them is made when nobody waits for the scoreboard any more)
+        Scoreboard::Held(board).each_team([&](const Team& team) { all.push_back(team); });
         std::vector<Text> names;
-        Scoreboard::Held(board).each_team([&](const Team& team) { names.push_back(team_shown(team)); });
+        names.reserve(all.size());
+        for (const Team& team : all) names.push_back(team_shown(team));
         const i32 n = static_cast<i32>(names.size());
         in.success(n == 0 ? tr("commands.team.list.teams.empty")
                           : tr("commands.team.list.teams.success").arg(n).arg(format_list(std::move(names))),
