@@ -3,8 +3,8 @@
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   CopperGolemStatueBlock (getStateForPlacement, useItemOn, updatePose, getAnalogOutputSignal, getCloneItemStack),
-//   WeatheringCopperGolemStatueBlock (useItemOn), CopperGolemStatueBlockEntity (removeStatue, initCopperGolem,
-//   getItem), CopperGolemStatueBlock.Pose.getNextPose
+//   WeatheringCopperGolemStatueBlock (useItemOn), CopperGolemStatueBlockEntity (createStatue, removeStatue,
+//   initCopperGolem, getItem), CopperGolemStatueBlock.Pose.getNextPose, and of CopperGolem.turnToStatue the block
 //   DriedGhastBlock (getStateForPlacement, setPlacedBy, randomTick, tick, tickWaterlogged, spawnGhastling)
 //
 // A statue's block entity is a Gadget that keeps the components its item had - a name, which the golem an axe
@@ -12,9 +12,6 @@
 // through wax, an axe and the weather (Game::set_block: shouldChangedStateKeepBlockEntity), which are the
 // honeycomb's, the axe's transformer's and the random tick's, as for any copper.
 //
-// What is NOT here:
-//   * a copper golem that has weathered through and becomes a statue (CopperGolem.turnToStatue): no mob has a
-//     brain, and nothing keeps how weathered a golem is - the one an axe frees is new copper, as vanilla's is.
 // (What a small happy ghast does from there on: server/mobs/mob_happy_ghast.cpp.)
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
@@ -108,6 +105,31 @@ Game::Used Game::use_statue(u32 pi, BlockPos pos, BlockState state, const ItemSt
                                                              : state - pose * props::golem_statue::kCopperGolemPoseStride));
     game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
+}
+
+// CopperGolem.turnToStatue, of the block: an oxidized statue in the pose, turned as the golem in `row` is ("Direction.fromYRot(
+// getYRot())") - set with all of a change's updates - and in it the golem's name (createStatue). False: it did not come to stand
+// there, or not with a block entity.
+bool Game::golem_stands_still(u32 row, BlockPos pos, u32 pose) {
+    const u32 slot = ents_.slot[row], facing = horizontal_direction(ents_.yaw[row]);
+    set_block(
+        pos, static_cast<BlockState>(gen::block::kOxidizedCopperGolemStatue + pose * props::golem_statue::kCopperGolemPoseStride +
+                                     (facing - world::kNorth) * props::golem_statue::kFacingStride));
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    if (world::block_info_of(state).kind != block_kind::kGolemStatue || !world_.block_entity(pos.x, pos.y, pos.z) ||
+        (row = ents_.by_slot(slot)) == kNone)
+        return false;
+    // "setComponents(... .set(DataComponents.CUSTOM_NAME, copperGolem.getCustomName()))": as if it had been placed of a stack
+    // that is named so.
+    ItemStack as(world::block_info_of(state).item, 1);
+    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty()) {
+        item::PatchBuilder named;
+        named.set(item::component::kCustomName, c->name);
+        item::PatchId id = 0;
+        if (named.build(id) == item::Verdict::kOk) as = ItemStack(as.item(), 1, id);
+    }
+    decor_from_stack(pos, as);
+    return true;
 }
 
 // CopperGolemStatueBlock.getAnalogOutputSignal: "state.getValue(POSE).ordinal() + 1".

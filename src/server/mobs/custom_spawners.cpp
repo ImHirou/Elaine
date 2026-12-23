@@ -25,6 +25,22 @@ void Game::tick_custom_spawners(bool enemies) {
     tick_trader_spawner(enemies);
 }
 
+// EntityType.spawn(level, pos, reason): create, "snapTo(x + 0.5, y, z + 0.5, wrapDegrees(random.nextFloat() * 360.0f), 0.0f)",
+// its head and its body as it is turned, finalizeSpawn, addFreshEntityWithPassengers, playAmbientSound. (Of a kind that peace
+// allows: EntityType.canSpawn is the caller's.)
+u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why) {
+    if (ents_.full()) return kNone;
+    const float yaw = ai::wrap_degrees(random_float() * 360.0f);
+    const u32 slot =
+        summon(type, static_cast<double>(at.x) + 0.5, static_cast<double>(at.y), static_cast<double>(at.z) + 0.5, yaw);
+    if (slot == kNone) return kNone;
+    finalize_spawn(slot, nullptr, why);
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone) return kNone;
+    if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
+    return slot;
+}
+
 // SpawnUtil.trySpawnMob(type, spawnReason, level, start, spawnAttempts, spawnRangeXZ, spawnRangeY, strategy, checkCollisions):
 // a column is drawn about `start` and the first ground looked for in it from `y` over it to `y` under. The mob's slot, made and
 // finished, and heard; kNone: no try found a place.

@@ -70,8 +70,13 @@ bool Game::can_be_leashed(u32 row) const {
     };
     switch (r.can) {
         case leashes::kCanAlways: return true;
-        // Wolf.isAngry, AbstractNautilus.isAggravated: none of them has a mind here to be angry with.
-        case leashes::kCanUnlessAngry: return type != entity_type::kZombieNautilus || !mob_sits_on(row);
+        case leashes::kCanUnlessAngry: {
+            // Wolf.isAngry; AbstractNautilus.isAggravated is its class's.
+            if (const ai::Mind* m = mind_of(ents_.slot[row]))
+                if (const NeutralOwn* n = neutral_of(*m); n && angry(*n)) return false;
+            const auto fn = hooks_of(type).can_be_leashed;
+            return !fn || fn(*this, row);
+        }
         case leashes::kCanUnlessMobRides:  // "!isMobControlled()" - and ZombieHorse's: "isTamed() || ..."
             return !mob_sits_on(row) || (type == entity_type::kZombieHorse && ents_.horse_flag(row, entity::horse::kTame));
         case leashes::kCanWithBody: {  // SulfurCube.hasBodyItem
@@ -270,12 +275,9 @@ u32 Game::lead_holder(u32 slot) {
     return holder;
 }
 
-// Mob.setHomeTo(pos, radius): what it may not stray from - of who is on a lead, and of who has a home of its own.
-void Game::set_home(u32 slot, BlockPos at, i32 radius) {
-    entity::Home& home = ents_.homes.make(slot);
-    home.at[0] = at.x, home.at[1] = at.y, home.at[2] = at.z;
-    home.radius = radius;
-}
+// Mob.setHomeTo(pos, radius), clearHome: what it may not stray from - of who is on a lead, and of who has a home of its own.
+void Game::set_home(u32 slot, BlockPos at, i32 radius) { ents_.homes.make(slot) = {{at.x, at.y, at.z}, radius}; }
+void Game::clear_home(u32 slot) { ents_.homes.drop(slot); }
 
 // whenLeashedTo(leashHolder), in every tick of who is on a lead: PathfinderMob's, "setHomeTo(leashHolder.blockPosition(), (int)
 // leashElasticDistance() - 1)", and of anybody "leashHolder.notifyLeashHolder(this)" - which a happy ghast alone listens to.

@@ -431,6 +431,7 @@ struct Body {
     // (The game's to set, before the tick and behind the thought.) Drowned.wantsToSwim() of one that has its AI: under water it
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
+    bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
     bool swimming = false;            // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
@@ -566,8 +567,9 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 // ravager): that class's code asks, behind the tick, when Body::last is final.
 // (In the scratch: good until physics is next asked for something.)
 std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
-// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall):
-// m.vel[1] and Body::needs_sync.
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall, a
+// panda that hears another sneeze): up it goes as with any jump, unless it rises faster already - m.vel[1] and
+// Body::needs_sync, by which whoever sees it is told.
 void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)

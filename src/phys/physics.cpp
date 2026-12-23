@@ -1038,9 +1038,9 @@ ALWAYS_INLINE bool climbable(BlockState s) {
 // step unheard. The other is what a game event tells of (Body::step_from). (What lies on that block is a player's to ask, as it
 // is played: Game::play_player_step.)
 // A player's pose and its swimming are asked too (`up`: how far up or down the move went, "clippedMovement.y"). Not asked,
-// for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat, an ocelot and a fox that
-// stalk, none of which has a mind here, "isSwimming()" of a cat or an ocelot that sprints under water: a mind that brings one
-// of them brings its question here. (A drowned's is Body::swimming.)
+// for nothing that is moved here does any of it yet: the same of a mob - "isCrouching()" of a cat and an ocelot that stalk,
+// neither of which has a mind here, "isSwimming()" of one that sprints under water: a mind that brings one of them brings its
+// question here. (A fox's is Body::crouches, a drowned's Body::swimming.)
 NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, double up) {
     const BlockXyz under = on_pos(w, m, b, 1.0e-5f);
     const BlockState standing = block_at(w, under);
@@ -1049,7 +1049,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
     const BlockState on = block_at(w, at);
     // Entity.vibrationAndSoundEffectsFromBlock
     const auto walks_on = [&](BlockState s) {
-        return !world::is_air(s) && (b.on_ground || climbable(s) || (UNLIKELY(k.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
+        return !world::is_air(s) &&
+               (b.on_ground || climbable(s) || (UNLIKELY(k.crouches || b.crouches) && up == 0) || UNLIKELY(k.on_rails)) &&
                LIKELY(!k.swims && !b.swimming);
     };
     // Entity.waterSwimSound, in floats where vanilla is: how loud, by the velocity the move left it.

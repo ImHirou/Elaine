@@ -270,7 +270,7 @@ command's tag is read by.
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
-a young one of a type whose young have no size here (a panda: `Game::can_be_baby`), a small armor
+a young one of a type whose young have no size here (a parrot: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`), and not of others
@@ -396,7 +396,7 @@ the mob, and the tracker is told to take it as it is then (`Tracker::created_as_
 `ServerEntity` when the entity is added to its level).
 
 What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
-makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby panda, a
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a young parrot, a
 small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
 it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
@@ -607,8 +607,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **`can_break`** is not read, so an adventurer mines nothing.
 - The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
   been shown the silverfish when it would go.
-- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) and the
-  piglins that guard a block: neither is there.
+- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) is not there.
 - A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
   throws.
 
@@ -2965,8 +2964,9 @@ hearts, exhaustion. `hurt` may drop things and so move rows: the target is its h
 twenty-fifth a point, less what the hit is hard for the armor's toughness, a fifth of the armor at
 least; breach is asked of the weapon in the main hand of what hit), then the enchantments of what
 is worn (DAMAGE_PROTECTION rows, by the tags of the damage: a twenty-fifth a point, of twenty at
-most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`); a mob's does not wear,
-as in vanilla. Before any of that a shield takes what comes from before its holder
+most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`), and so does what is on
+the body of a horse and of a wolf (`Horse.hurtArmor`, `Wolf.hurtArmor`); any other mob's does not wear, as in vanilla. (A wolf's
+armor takes the whole of most hits before that: `Wolf.actuallyHurt`.) Before any of that a shield takes what comes from before its holder
 (`applyItemBlocking`: the angle on the ground between where the head looks and where the hit came
 from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds.
 
@@ -4918,7 +4918,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, a piglin - is a body that
+Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker - is a body that
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no

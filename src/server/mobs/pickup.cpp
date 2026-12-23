@@ -6,8 +6,9 @@
 //   canReplaceEqualItem, getApproximateAttributeWith, setItemSlotAndDropWhenKilled, canDispenserEquipIntoSlot),
 //   LivingEntity (getEquipmentSlotForItem, isEquippableInSlot, canUseSlot, canEquipWithDispenser, setItemSlot,
 //   onEquipItem, take), Zombie, ZombifiedPiglin, AbstractSkeleton and WitherSkeleton (canHoldItem, wantsToPickUp,
-//   getPreferredWeaponType), Pig, Strider and AbstractHorse (canUseSlot, canDispenserEquipIntoSlot), Pig, Strider and Camel
-//   (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot, EquipmentDispenseItemBehavior.dispenseEquipment.
+//   getPreferredWeaponType), Pig, Strider, AbstractHorse and AbstractNautilus (canUseSlot, canDispenserEquipIntoSlot), Pig,
+//   Strider, AbstractNautilus and Camel (getEquipSound, getSaddleSound, isTamed), ArmorStand.canUseSlot,
+//   EquipmentDispenseItemBehavior.dispenseEquipment.
 // Which mobs may (CanPickUpLoot) is drawn as they are made: Game::finalize_monster (server/mobs/mob_monsters.cpp) and
 // Game::egg_on_mob; one that becomes another takes it along (ConversionType: Game::convert_mob). What it leaves of all
 // this when it dies is Game::drop_death_loot (server/items/loot.cpp).
@@ -16,7 +17,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a fox...).
+//     some of them say otherwise than Mob does of what they take (a sulfur cube, a villager).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -29,6 +30,7 @@
 #include "item/tool.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
+#include "world/fluid.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -150,7 +152,8 @@ constexpr bool wears_saddle(u32 type) {
 }
 
 // LivingEntity.getEquipSound(slot, stack, equippable): "equippable.equipSound()" - but of a saddle Pig's PIG_SADDLE,
-// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE.
+// Strider's STRIDER_SADDLE, and Camel's "getSaddleSound()": CAMEL_SADDLE, a camel husk's CAMEL_HUSK_SADDLE. (A nautilus' is
+// its hook's.)
 u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
     if (slot == eq::kSaddle) {
         if (type == entity_type::kPig) return gen::sound::kEntityPigSaddle;
@@ -166,13 +169,14 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
-// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
-// ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
+// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and whatever a class of its own says of it
+// (a nautilus).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
+    if (const auto fn = hooks_of(type).can_use_slot; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row, slot); says != Answer::kSuper) return says == Answer::kYes;
     const entity::Cold* c = ents_.cold(row);
     if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
-    if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
         static constexpr u8 kFilter[eq::kCount] = {0, 5, 1, 2, 3, 4, 6, 7};
@@ -201,8 +205,9 @@ void Game::equip_heard(u32 row, u32 slot, const ItemStack& stack) {
     const entity::Cold* c = ents_.cold(row);
     if (!(c && (c->bits & entity::cold::kSilent)) && stack.equip_slot() == slot) {
         const u32 type = ents_.type[row];
-        play_sound(equip_sound(type, slot, stack), gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f);
+        u32 sound = equip_sound(type, slot, stack);
+        if (const auto fn = hooks_of(type).equip_sound; UNLIKELY(fn != nullptr)) sound = fn(*this, row, slot, sound);
+        play_sound(sound, gen::physics::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     }
     if (!player || item::humanoid_armor(slot))
         game_event_of(stack.equip_slot() != item::kNoEquipSlot ? events::kEquip : events::kUnequip, row);
@@ -287,6 +292,25 @@ bool Game::pick_up_loot(u32 slot) {
     return took;
 }
 
+// "level.getEntitiesOfClass(ItemEntity.class, area, e -> !e.hasPickUpDelay() && e.isAlive() && ...)", and of what it finds the
+// first: the one that has lain there longest, as pick_up_loot has them. (A goal's of what it goes to: Fox's ALLOWED_ITEMS,
+// Panda.canPickUpAndEat - of which `takes` is what is asked of the stack.) Its row; kNone: none is there.
+u32 Game::first_item_in(u32 slot, const world::Aabb& area, bool (*takes)(const ItemStack& stack)) const {
+    if (LIKELY(item_slot_.empty())) return kNone;
+    constexpr double kHalf = 0.125;  // (the cells are by where an item stands: pick_up_loot)
+    u32 found = kNone, order = ~0u;
+    item_grid_.for_each(item_cell_of(area.min[0] - kHalf), item_cell_of(area.min[2] - kHalf), item_cell_of(area.max[0] + kHalf),
+                        item_cell_of(area.max[2] + kHalf), [&](u32 lies) {
+                            const u32 row = ents_.by_slot(lies), k = item_of_slot_[lies];
+                            if (row == kNone || k == kNone || movers_[lies].order >= order) return;
+                            const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
+                            if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) return;
+                            if (ents_.item[row].empty() || (takes && !takes(ents_.item[row]))) return;
+                            if (world::intersects(area, box_of(row))) found = row, order = movers_[lies].order;
+                        });
+    return found;
+}
+
 // Mob.canHoldItem, of a class that says it by a hook.
 bool Game::may_hold(u32 row, const ItemStack& stack) const {
     const auto fn = hooks_of(ents_.type[row]).can_hold;
@@ -304,9 +328,14 @@ pickup::Bases Game::pickup_bases(u32 slot) const {
 bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     const ItemStack found = ents_.item[ents_.by_slot(lies)];
     const u32 count = equip_if_possible(slot, found, bases);
-    if (count == 0) return false;
-    // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
-    const u32 row = ents_.by_slot(slot), item_row = ents_.by_slot(lies);
+    if (count != 0) take_item(ents_.by_slot(slot), lies, count);
+    return count != 0;
+}
+
+// LivingEntity.take(entity, count), of so many of what lies there, which are the mob's now: whoever sees the item sees it go to
+// it.
+void Game::take_item(u32 row, u32 lies, u32 count) {
+    const u32 item_row = ents_.by_slot(lies);
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
     tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
@@ -314,7 +343,6 @@ bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     // it takes that many off it by the packet)
     ents_.item[item_row].shrink(count);
     if (ents_.item[item_row].empty()) remove_item(lies);
-    return true;
 }
 
 // Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the

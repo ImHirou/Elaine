@@ -88,14 +88,15 @@ def test_guardians_burn_whom_they_look_at(srv: Server):
         assert _until(a, lambda: _guardian_beam(e) == 0, 60) is not None, (kind, e.data)
     run_command(a, "difficulty normal")
 
-    # A wall between them, half way there: it is after nobody. And with her two and a half blocks from it: a guardian is
-    # not, an elder is as it was.
+    # A wall between them, half way there: it is after nobody. And with her two blocks from it - from where it is by now: one
+    # that strolled before it saw her has swayed about, by a block at the most -: a guardian is not, an elder is as it was.
     for kind, what, burnt in (("guardian", "wall", False), ("guardian", "near", False), ("elder_guardian", "near", True)):
         back()
         e = looks(kind)
         hits = len(a.damage_events)
         step_game(a, 20)
-        run_command(a, "fill 18 -60 5 18 -55 11 stone" if what == "wall" else "tp @s 16 -60 8.5")
+        run_command(a, "fill 18 -60 5 18 -55 11 stone" if what == "wall" else
+                    f"tp @s {e.pos[0] + 1.9} {e.pos[1]} {e.pos[2]}")
         step_game(a, 3)
         assert (_guardian_beam(e) == a.entity_id) is burnt, (kind, what, e.data)
         step_game(a, 60)
@@ -164,7 +165,7 @@ def test_guardians_elder_tires_who_is_about_it(srv: Server):
     fifty blocks who is in survival mining fatigue, three levels of it for five minutes, and shows itself to them (game_event 10, whose
     number says whether it is heard: not a silent one's) (ElderGuardian.customServerAiStep, MobEffectUtil.addEffectToPlayersAround):
     him whose fatigue is less than that, not him who has it and more than a minute of it, nor who is further off, nor her in creative
-    mode. And from its first tick on its home is where it was then, sixteen blocks about."""
+    mode, who stands beside him. And from its first tick on its home is where it was then, sixteen blocks about."""
     a = monster_start(srv)
     b = srv.client()
     join(b, "Bob")
@@ -207,13 +208,15 @@ def test_guardians_elder_tires_who_is_about_it(srv: Server):
         if told in ("first", "again"):      # (his own ticks go on: what is left of it by now)
             assert 5900 < b.effects[b.entity_id][FATIGUE][1] <= 6000, b.effects
     assert came == [("far", [], 0), ("first", [0.0], 2), ("has it", [], 2), ("again", [1.0], 2)], came
+    # (Nor was she shown one: a `game_event` that comes to her in one of these steps fails it, step_game.)
+    assert FATIGUE not in a.effects.get(a.entity_id, {}), a.effects
 
 
 @test()
 def test_guardians_flop_on_land(srv: Server):
     """Out of the water a guardian that stands on the ground is thrown up half a block a tick, again with every landing (Guardian.aiStep):
     one and a quarter blocks up each time, by what falling leaves of that. In water it has all its air at once, where anybody else -
-    it, too, on land - has four points more a tick. And with nobody to be after it sinks to the bottom."""
+    it, too, on land - has four points more a tick. And with nobody to be after it sinks to the bottom between its strolls."""
     a = monster_start(srv)
     _mob(a, "kGuardian", f'summon guardian 3.5 -60 8.5 {{{NO_SPEED},OnGround:1b,Air:10s,Tags:["land"]}}')
     heights = []
@@ -236,11 +239,51 @@ def test_guardians_flop_on_land(srv: Server):
 
     run_command(a, "kill @e[tag=land]")
     _guardian_pool(a)
-    _mob(a, "kGuardian", f'summon guardian 13.5 -58.5 8.5 {{{NO_SPEED},Air:10s,Tags:["wet"]}}')
+    _mob(a, "kGuardian", 'summon guardian 13.5 -58.5 8.5 {Air:10s,Tags:["wet"]}')
     step_game(a, 1)
     assert _entity_tag(a, "@e[tag=wet,limit=1]", "Air") == "300s"
-    # (Faster by 0.005 a tick, of which it keeps nine tenths. Now and then it strolls, for some seconds, and does not sink then.)
-    assert _until_by(a, lambda: _entity_tag(a, "@e[tag=wet,limit=1]", "Pos[1]") == "-60.0d", 1000, 10)
+    # (Faster by 0.005 a tick, of which it keeps nine tenths: forty-odd ticks from there to the bottom, and more than every other
+    # rest between two strolls is as long. One without speed would not do: once it strolls it is never done, for the ways a
+    # navigation has to give up go by its speed.)
+    assert _until_by(a, lambda: _entity_tag(a, "@e[tag=wet,limit=1]", "Pos[1]") == "-60.0d", 3000, 10)
+
+
+@test()
+def test_guardians_swim_where_they_want_to(srv: Server):
+    """A guardian on its way does not sink (Guardian.travelInWater: "if (!isMoving() && getTarget() == null)") - one with no speed, which
+    never gets there, hangs where it is but for its sway -, and what takes it up is the velocity its MoveControl gives it
+    (GuardianMoveControl.tick): one that lies at the bottom of eight blocks of water, and is hit, is soon off and more than a block
+    above it."""
+    a = monster_start(srv)
+    run_command(a, "fill 11 -60 4 21 -52 14 glass")
+    run_command(a, "fill 12 -60 5 20 -53 13 water")
+
+    def hit(tag: str) -> None:
+        run_command(a, f"damage @e[tag={tag},limit=1] 1 minecraft:magic")
+
+    # It would be two blocks down in sixty ticks; its sway is less than a quarter of a block. (What it wants may be where it is:
+    # then it is done at once, and is asked again.)
+    hangs = _mob(a, "kGuardian", f'summon guardian 16.5 -56.5 9.5 {{{NO_SPEED},Tags:["hangs"]}}')
+    for _ in range(5):
+        run_command(a, "tp @e[tag=hangs] 16.5 -56.5 9.5")
+        hit("hangs")
+        step_game(a, 12)
+        ys = [hangs.pos[1]]
+        while _guardian_moves(hangs) and len(ys) <= 60:
+            step_game(a, 1)
+            ys.append(hangs.pos[1])
+        if len(ys) > 60:
+            break
+    assert len(ys) > 60 and max(ys) - min(ys) < 0.5, ys
+    run_command(a, "kill @e[tag=hangs]")
+
+    # (Three in four of the places it can want are two blocks up or more; one hit in thirty points of health a time.)
+    goes = _mob(a, "kGuardian", 'summon guardian 16.5 -60 9.5 {Tags:["goes"]}')
+    for _ in range(12):
+        hit("goes")
+        if _until(a, lambda: goes.pos[1] > -58.9, 40) is not None:
+            break
+    assert goes.pos[1] > -58.9, goes.pos
 
 
 @test()
@@ -271,8 +314,8 @@ def test_guardians_an_elder_stays_and_leaves_a_sponge(srv: Server):
 
 @test()
 def test_guardians_come_to_a_monument():
-    """In the box around a monument guardians come by themselves, in the water - under a roof: where it sees the sky one time in twenty
-    (Guardian.checkGuardianSpawnRules, Structure.spawnOverrides) -; in the same water beside it none does."""
+    """In the box around a monument guardians come by themselves, in the water under a roof (Guardian.checkGuardianSpawnRules,
+    Structure.spawnOverrides); in the same water beside it none does."""
     pools = {(3, 0): True, (3, 2): False}
     world = tempfile.mkdtemp(prefix="world-monument-")
     srv = None
@@ -314,6 +357,35 @@ def test_guardians_come_to_a_monument():
         assert set(here) == set(pools) and not here[(3, 2)], here
         assert all(-60 <= y < -56 for _, y, _ in here[(3, 0)]), here
         closed()
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def test_guardians_an_elder_keeps_its_home():
+    """An elder guardian comes back with its chunk as it was: its home is where its tag said and as wide, though it is not there -
+    one that had been lost would have been made again, sixteen blocks about where it is (ElderGuardian.customServerAiStep) -, and
+    it stays."""
+    world = tempfile.mkdtemp(prefix="world-elder-")
+    srv = None
+    try:
+        for again in (False, True):
+            srv = Server(EXE, world=world, difficulty="normal")
+            a = srv.client()
+            join(a, "Alice")
+            a.send("player_loaded")
+            settle(a)
+            make_op(srv, a, "Alice")
+            if not again:
+                run_command(a, "summon elder_guardian 12.5 -60 8.5 {PersistenceRequired:1b,home_radius:9,home_pos:[I;8,-58,3]}")
+            settle(a, ticks=10)
+            one = "@e[type=elder_guardian,limit=1]"
+            assert [_entity_tag(a, one, key) for key in ("home_radius", "home_pos", "PersistenceRequired")] == ["9", "[I; 8, -58, 3]", "1b"]
+            assert srv.stop() == 0, srv.read_log()
+            os.unlink(srv.log.name)
+            srv = None
     finally:
         if srv:
             srv.stop()
