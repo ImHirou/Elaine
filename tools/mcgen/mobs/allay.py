@@ -42,6 +42,7 @@ CLASSES = {
 
 # What else mob_allay.cpp is a port of.
 HELD = {
+    ALLAY + "Allay": "1e4d469bedc8",       # (its numbers and its mobInteract are typed into mob_allay.cpp)
     ALLAY + "Allay$JukeboxListener": "d7a657038759",
     ALLAY + "Allay$VibrationUser": "33569b79cba9",
     "net.minecraft.world.entity.npc.InventoryCarrier": "fbf0f521c9ea",

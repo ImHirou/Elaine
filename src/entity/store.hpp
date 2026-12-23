@@ -321,9 +321,6 @@ struct Cold {
     i32 temper = 0;          // AbstractHorse.temper: kept, and read by nothing of a camel's
     i64 last_pose_tick = 0;  // Camel.LAST_POSE_CHANGE_TICK: when it stood up, or - below nought - lay down (set_last_pose_tick)
     u32 carried = 0;         // Enderman.DATA_CARRY_STATE: the block state it carries; 0 (air): none (set_carried)
-    // AgeableMob.ageLockParticleTimer of a young one that has no mind to keep it behind: the pass over the entities from which on
-    // a golden dandelion is taken again (Game::lock_age_mindless).
-    u64 age_lock_until = 0;
     // Frog.DATA_TONGUE_TARGET_ID: the network id of what its tongue is out for; 0: nothing (set_tongue_target)
     i32 tongue_target = 0;
     i32 home_pos[3] = {0, 0, 0};  // Creaking.HOME_POS: the block of the creaking heart that made it (set_creaking_home)
@@ -373,8 +370,8 @@ struct Cold {
     // MushroomCow.stewEffects: what the flower a brown one was fed gives its next stew - a value of the component
     // suspicious_stew_effects as a stack keeps it. Empty: null.
     std::vector<u8> stew;
-    // What its class saves of it and nothing here reads yet - a villager's trades and its gossips -: a compound, type
-    // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
+    // What its class does nothing with but keep it - what a zombie villager sold and had heard as a villager
+    // (mob_zombie_villager.cpp) -: a compound, type and payload, of those entries of the tag it was made of. Empty: none.
     std::vector<u8> unread;
     // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
     // (Store::set_shown). Empty: every one is what it was made as.

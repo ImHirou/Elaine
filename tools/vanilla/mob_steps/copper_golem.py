@@ -182,7 +182,7 @@ def record(p) -> dict:
     lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:cactus")
     step()
     out.append(("hurt as it stands at a chest", {"at it in": came, "shows": shows(eid), "heard": heard()}))
-    step(6)
+    step(40)                # (its sensor looks once in twenty ticks whether it was hurt, and the chest once in five who is there)
     out.append(("...whose lid comes down", {"heard": heard(), "in the chest": chest((8, 0, 4))}))
 
     # ---- green
@@ -200,6 +200,8 @@ def record(p) -> dict:
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:cactus")
         step()
         hurt = heard()
+        step(22)            # (who has just been hurt dies unheard)
+        forget()
         lock.console(f"kill @e[tag={tag}]")
         step()
         out.append((f"what one sounds like that is {state}", {"hurt": hurt, "dies": heard()}))
@@ -214,7 +216,10 @@ def record(p) -> dict:
         forget()
         known = len(a.added)
         lock.console(f"gamemode survival {p.name_b}")
-        lock.console(f"item replace entity {p.name_b} weapon.mainhand with minecraft:{item or 'air'}" + (" 1" if item else ""))
+        lock.console(f"clear {p.name_b}")
+        lock.sync()
+        if item:
+            lock.console(f"give {p.name_b} minecraft:{item} 1")
         b.select(0)
         lock.sync()
         b.c.send("interact", mc.interact(eid))

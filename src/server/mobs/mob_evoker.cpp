@@ -3,7 +3,7 @@
 // (SpellcasterIllager: server/mobs/spells.hpp), each function named for the method it follows:
 //   SpellcasterIllager.customServerAiStep    the time of a spell runs
 //   SpellcasterCastingSpellGoal              ...and while it does its mob stands, and looks at whom it casts at
-//   SpellcasterUseSpellGoal                  a spell: twenty ticks after it began it is done
+//   SpellcasterUseSpellGoal                  a spell: at the tenth look after it began it is done
 //   Evoker.EvokerSummonSpellGoal             three vexes, the likelier the fewer there are about
 //   Evoker.EvokerAttackSpellGoal             fangs out of the ground: two rings around itself, or a line to whom it is after
 //   Evoker.EvokerWololoSpellGoal             of one that is after nobody: a blue sheep is a red one
@@ -128,10 +128,9 @@ struct ClassCode<Evoker> {
 
     // considersEntityAsAlly: beside its friends (AbstractIllager's, which Game::considers_ally asks behind this) a vex whose root
     // owner it is, or one of them.
-    static bool ally(const Game& g, u32 row, u32 other) {
+    static bool ally(Game& g, u32 row, u32 other) {
         if (LIKELY(g.ents_.type[other] != entity_type::kVex)) return false;
-        // (root_owner writes down in the vex where its owner was found, and nothing else.)
-        const u32 root = const_cast<Game&>(g).root_owner(other);
+        const u32 root = g.root_owner(other);
         return root != kNone && (root == row || listed(mobs::kIllagers, g.ents_.type[root]));
     }
 

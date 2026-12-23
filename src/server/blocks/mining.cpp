@@ -447,7 +447,8 @@ void Game::set_damage(u32 row, u32 slot, i32 value) {
     const u32 now = static_cast<u32>(std::clamp(value, 0, item::max_damage(stack)));
     patch.set(item::component::kDamage, {bytes, static_cast<usize>(put_varint(bytes, now) - bytes)});
     item::PatchId id = 0;
-    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+    // (PatchedDataComponentMap.set: what is mended whole has no damage of its own any more, and is as good as new.)
+    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), item::sanitized(stack.item(), id));
     // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
     // (tick_players), a mob's the game's (show_worn).
     if (row < players_.size())

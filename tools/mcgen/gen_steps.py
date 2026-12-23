@@ -121,8 +121,8 @@ SWIM_BY_HAND = {"SkeletonHorse": "7399cb3d18a0"}
 SWIM_VOLUME = {"Turtle": (1.5, None, "5bef3d417a6b"), "SkeletonHorse": (25.0, 0.1, "222922cff976")}
 
 # ---- isFlapping, onFlap: a game event (phys::fly) - and a parrot's is heard (entity.parrot.fly: Game::tell_move), and a dragon's,
-# which a client makes for itself. (What else flaps - an allay, a bat, a bee, a phantom, a vex: a game event by the count of its
-# ticks - is gen_physics.FLIES'.)
+# which a client makes for itself. (What else flaps - a bat, a bee, a phantom, a vex by the count of its ticks, an allay whenever it
+# is off the ground: a game event - is gen_physics.FLIES'.)
 FLAPS = {"Chicken": "bfa38b211296", "Parrot": "06e2bb37fff4", "EnderDragon": "ef78772fccad"}
 # ---- checkFallDamage: Entity's tells of who came down (HIT_GROUND), but these classes' is empty (Row::lands is false).
 NEVER_LAND = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Parrot", "Phantom"}
@@ -334,7 +334,8 @@ def emit(hdr: str, version: str, game: dict, sounds: dict[str, int], block_tags:
                 elif step[0] == "copper":
                     # (By how far it has weathered: kCopperGolem below.)
                     by.update(how="kSound", when="kGreen", sound=sound("COPPER_GOLEM_STEP"), volume=1.0)
-                # ("cube": nothing of one that holds a block, else the block's own. None here holds one, nor is any moved.)
+                elif step[0] == "cube":
+                    by.update(how="kCube", volume=0.15)
             if by["how"] == "kBlock":
                 by["volume"] = 0.15
             if nearest(chain, PLAYERS):
@@ -362,6 +363,7 @@ enum : unsigned char {
     kBlock,   // the block's own step sound, at `volume` of its volume and at its pitch
     kSound,   // `sound` at `volume` - or `other`, by `when`
     kHorse,   // AbstractHorse's: by what the block sounds like, and what lies on it
+    kCube,    // SulfurCube's: the block's own, but nothing of one that has a block in it ("if (!hasBodyItem()) super...")
     kSilent,  // nothing
     kPlayer,  // Player's: the block's own, or what lies on it, and in water a stroke besides (Game::play_player_step)
 };

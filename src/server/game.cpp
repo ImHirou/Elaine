@@ -686,6 +686,7 @@ void Game::stop_with_the_hub() {
     // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
     // here (it has left the other world, and nobody writes it but this one).
     if (!came_across_.empty()) place_crossers(true);
+    run_notes(true);
 }
 
 void Game::drain(u32 ri) {
@@ -1544,12 +1545,14 @@ void Game::remove_player(u32 pi) {
     vehicle_let_go(pi);  // (what it got off goes into its chunk's bytes with the next loop: this file waits for nothing)
     box_.send_as(kHub, MailKind::kLeft, Left{ents_.slot[pi], {p.reactor, p.slot, p.gen}}, {}, save_player(pi));
     // "if (player.getRootVehicle().hasExactlyOnePlayerPassenger()) { player.stopRiding(); vehicle.getPassengersAndSelf()
-    // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it.
-    if (UNLIKELY(is_passenger(pi)) && keeps_players())
-        if (const u32 root = ents_.riding.root(ents_.slot[pi]); only_player_on(root) == pi) {
-            unride(pi, true);
-            take_group(root);
-        }
+    // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it - and of anybody,
+    // "player.unRide()": what was ridden stays, and has been got off (a happy ghast holds still, a cushion is heard).
+    if (UNLIKELY(is_passenger(pi))) {
+        const u32 root = ents_.riding.root(ents_.slot[pi]);
+        const bool alone = keeps_players() && only_player_on(root) == pi;
+        remove_vehicle(pi);
+        if (alone) take_group(root);
+    }
     // "for (ThrownEnderpearl pearl : player.getEnderPearls()) pearl.setRemoved(UNLOADED_WITH_PLAYER)": its pearls
     // leave with it - they are in its file - and are in the air again when it comes back.
     if (UNLIKELY(!shot_slots_.empty())) {
@@ -1565,7 +1568,7 @@ void Game::remove_player(u32 pi) {
     p.menu.leave(effects_);
     apply_effects(pi);
     if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
-    if (chest_open && p.open_counted) {
+    if (chest_open && p.counted_down()) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }

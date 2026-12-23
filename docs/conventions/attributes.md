@@ -17,9 +17,12 @@ scale, a player's `max_health`), never stored and ignored. Who is told what is `
 joins it when a client comes to read it of an entity it merely sees - read the client's jar for that
 (`mcgen.py find --client`), and name the reader in the comment. A new writer of vanilla's (an effect, equipment,
 a mob's own draw) is a function in `server/entities/attributes.cpp`, with its cases in the section `attribute` of
-`command_probe.py` before it is called done. What a class sets by something that is not kept here - a slime, a magma cube
-and a sulfur cube by their size (`AbstractCubeMob.setSize`) - is entered as of the one there is
-(`gen_attributes.SMALLEST_CUBE`, held to the classes): it goes with the port that keeps the `Size`.
+`command_probe.py` before it is called done. What a class sets by its own state it sets as it is made: a slime, a magma cube and a sulfur cube by
+their size (`CubeCode::set_size`, in `made`), each base with `attrs.set_base`, which makes the instance as vanilla's
+`getAttribute(..).setBaseValue(..)` does. What of its tag that hangs on is read **ahead of** the attributes the tag gives, which lie
+over it (`ClassHooks::loading`) - those a chunk keeps too, which go along with the tag (`EntityTag::kept_attributes`). What a class
+gives them by what it holds or wears - the block in a sulfur cube - is `ClassHooks::equipped`'s, ahead of what the stack itself says:
+modifiers that no tag saves (`addOrUpdateTransientModifier`), for they come again with the stack.
 
 **What an enchantment does to an attribute while its wearer is somewhere** (LOCATION_CHANGED: soul speed) is not equipment's to give:
 `server/entities/boots.cpp` puts it on and takes it off, and `Mover::quick` says that it is on - whoever makes a new `ServerPlayer` or a

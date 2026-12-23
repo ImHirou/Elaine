@@ -220,6 +220,25 @@ void Game::knockback(u32 row, double power, double xd, double zd, const Thrown& 
     wake(ents_.slot[row]);
 }
 
+// LivingEntity.dealDefaultKnockback, but for what a player is shown of it (indicateDamage): away from where it came from - a
+// place, or what hit. From where that is, as (xd, zd).
+std::array<double, 2> Game::default_knockback(u32 row, const DamageSource& source, float damage) {
+    double xd = 0.0, zd = 0.0;
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+    // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
+    // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
+    // (FireworkRocketEntity's).)
+    if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
+        shots_[source.direct].kind != kShotRocket)
+        xd = -ents_.vx[direct], zd = -ents_.vz[direct];
+    else if (source.has_position || UNLIKELY(source.direct_gone))
+        xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
+    else if (direct != kNone)
+        xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
+    knockback(row, kDefaultKnockback, xd, zd, {&source, damage});
+    return {xd, zd};
+}
+
 // ---------------------------------------------------------------------------- a hit
 
 // ItemEntity.hurtServer: five points of health, and gone when they are. What its stack resists
@@ -482,8 +501,12 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (dead_or_dying(row)) return false;
     // "if (source.is(DamageTypeTags.IS_FIRE) && hasEffect(MobEffects.FIRE_RESISTANCE)) return false"
     if (UNLIKELY(ents_.effects.has(ents_.slot[row], fx::kFireResistance)) && source.is(dmg::kTagIsFire)) return false;
-    if (UNLIKELY(player && sleeping(row))) stop_sleep_in_bed(row, true, true);  // "if (isSleeping()) stopSleeping()"
-    if (!player) mind_hurt(row);                                                // "noActionTime = 0"
+    if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
+        const u32 its = ents_.slot[row];
+        get_up(row);
+        if ((row = ents_.by_slot(its)) == kNone) return false;
+    }
+    if (!player) mind_hurt(row);  // "noActionTime = 0"
     if (damage < 0.0f) damage = 0.0f;
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
@@ -540,20 +563,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (!source.is(dmg::kTagNoImpact) && (!blocked || damage > 0.0f)) mark_hurt(row);
         // (A hit that was kept off whole throws nobody.)
         if (!source.is(dmg::kTagNoKnockback) && !(blocked && damage <= 0.0f)) {
-            // dealDefaultKnockback: away from where it came from - a place, or what hit
-            double xd = 0.0, zd = 0.0;
-            const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
-            // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
-            // (FireworkRocketEntity's).)
-            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
-                shots_[source.direct].kind != kShotRocket)
-                xd = -ents_.vx[direct], zd = -ents_.vz[direct];
-            else if (source.has_position || UNLIKELY(source.direct_gone))
-                xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
-            else if (direct != kNone)
-                xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
-            knockback(row, kDefaultKnockback, xd, zd, {&source, damage});
+            const auto [xd, zd] = default_knockback(row, source, damage);
             if (player && !blocked) {  // ServerPlayer.indicateDamage
                 const float dir =
                     static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875 - static_cast<double>(ents_.yaw[row]));
@@ -579,7 +589,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
                 die(row, source);
         }
     } else if (full) {
-        make_sound(row, hurt_sound(row, source, false));  // playHurtSound
+        // playHurtSound: Mob's, "resetAmbientSoundTime()", and LivingEntity's behind it
+        if (ai::Mind* const mind = mind_of(slot)) reset_ambient_sound(row, *mind);
+        make_sound(row, hurt_sound(row, source, false));
     }
     // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
     if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
@@ -863,6 +875,11 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
+        const entity::Handle dies = ents_.handle(row);
+        get_up(row);
+        if ((row = ents_.resolve(dies)) == kNone) return;
+    }
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
         if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
@@ -910,14 +927,14 @@ void Game::die(u32 row, const DamageSource& source) {
 // where it is afterwards: what its effects made are entities.
 bool Game::end_death(u32& row) {
     entity_event(row, cb::EntityEvent::kPoof);
+    if (row >= players_.size()) {
+        remove_entity(ents_.slot[row], false, true);
+        return false;
+    }
     // Its effects hear of the removal first (triggerOnDeathMobEffects) - and what they do may make entities.
     const entity::Handle self = ents_.handle(row);
     effects_of_the_dead(row, true);
     if ((row = ents_.resolve(self)) == kNone) return false;
-    if (row >= players_.size()) {
-        remove_entity(ents_.slot[row]);
-        return false;
-    }
     player_gone(row);
     return true;
 }
@@ -1084,11 +1101,13 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
     }
 }
 
-// LivingEntity.canBreatheUnderwater: "is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)" - and of a happy ghast "if (isBaby()) return
-// true" before it.
+// LivingEntity.canBreatheUnderwater: "is(EntityTypeTags.CAN_BREATHE_UNDER_WATER)" - of a happy ghast "if (isBaby()) return
+// true" before it, and of a class that goes by what is in it its own (ClassHooks::breathes_water: a sulfur cube's).
 bool Game::breathes_water(u32 row) const {
     const dmg::Entity& says = dmg::kEntity[ents_.type[row]];
-    return (says.flags & dmg::kBreathesWater) != 0 || (UNLIKELY(says.young_breathe) && age_of(row) < 0);
+    if ((says.flags & dmg::kBreathesWater) || (UNLIKELY(says.young_breathe) && age_of(row) < 0)) return true;
+    const auto fn = hooks_of(ents_.type[row]).breathes_water;
+    return UNLIKELY(fn != nullptr) && fn(*this, row);
 }
 
 // LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
@@ -1174,7 +1193,7 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if (burned && !strike(dmg::kOnFire, 1.0f)) return false;
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
-        // ("isInWall": LivingEntity's, "!isSleeping() && super.isInWall()" - of a player that sleeps the bed says so.)
+        // (LivingEntity.isInWall: "!isSleeping() && super.isInWall()". Of a player that sleeps the bed says so.)
         if ((hurts & phys::kHurtInWall) && LIKELY(!sleeping(row)) && !strike(dmg::kInWall, 1.0f)) return false;
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
@@ -1273,6 +1292,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
 // and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
 bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
+    if (const auto fn = hooks_of(ents_.type[row]).freezes; UNLIKELY(fn != nullptr) && !fn(*this, row)) return false;
     const auto warm = [](const ItemStack& stack) {
         if (stack.empty()) return false;
         for (const u16 item : dmg::kFreezeImmuneWearables)
@@ -1550,7 +1570,7 @@ void Game::player_gone(u32 pi) {
     p.menu.leave(effects_);
     apply_effects(pi);
     if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
-    if (chest_open && p.open_counted) {
+    if (chest_open && p.counted_down()) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
     }

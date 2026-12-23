@@ -255,6 +255,9 @@ enum class BlastRule : u8 {
     // MinecartTNT.getBlockExplosionResistance, shouldBlockExplode, of one that is primed: a rail and what lies under one resist
     // nothing, and stay.
     kSparesRails,
+    // PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR, of what blows up soon after it came through a portal: a nether portal resists
+    // nothing, and stays.
+    kSparesPortals,
     // WitherSkull.getBlockExplosionResistance, of a blue one: "isDangerous() && WitherBoss.canDestroy(block) ? Math.min(0.8f,
     // resistance) : resistance".
     kBlueSkull,

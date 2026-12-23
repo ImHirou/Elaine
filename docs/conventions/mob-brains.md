@@ -5,12 +5,8 @@ jump, how the next of these mobs is entered, and what has to be known to compare
 here too - the tick, mind and body, a class's own code, the probe: such a mob has a mind like any other, the same
 navigation, controls and body, with no goal rows and a brain behind it.
 
-21 entity types make one. Entered are the armadillo, the zoglin, the camel, the hoglin, the sniffer, the goat, the
-frog and the creaking. Left are the allay, the axolotl and the tadpole (what walks and swims along one path is there, `pathfinding.md`;
-a navigation and controls of their own are not), the breeze, the camel husk (its body is a camel's, `mob_camel.cpp`: it
-lacks the mind), the copper golem, the happy ghast, the two nautiluses, the piglin and the piglin brute
-(items, anger, and a hunt: `StartHuntingHoglin` asks `Hoglin.canBeHunted`, whose key is kept) - and the villager and
-the warden, which are areas of their own.
+21 entity types make one, and all are entered. A class without a `makeBrain` of its own has that of the nearest above
+it and is entered nowhere again: a camel husk's is the camel's.
 
 ## Where things are
 
@@ -30,15 +26,17 @@ the warden, which are areas of their own.
   memories that have run out are forgotten, the sensors whose turn it is look, every behaviour of an active
   activity that does not run tries to start, every one that runs ticks or stops. The game is its host
   (`BrainHost`, brains.cpp): what a kind's functions are, the draws, the time. Then the class picks its activity
-  (`<Mob>Ai.updateActivity`: `ai::set_active_to_first_valid` over the generated list, `update`) and does what is its
-  own (`Game::armadillo_step`, `zoglin_step`, `camel_step`, `hoglin_step`, `sniffer_step`, `goat_step`, `frog_step`,
-  `creaking_step`).
+  (`<Mob>Ai.updateActivity`: `ai::set_active_to_first_valid` over the generated list, `update`, of seven at the most:
+  `gen_brains.MOST_UPDATES`) and does what is its own (its hook `step`; of the first that were entered `Game::armadillo_step` and its like).
+  A brain begins at IDLE, or at what its entry's `default` says ("fight": a breeze).
   Where nothing of that list may be active it stays at what it was: a frog whose leap ends in water is at LONG_JUMP
   until `LongJumpMidJump` is over.
 - **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
-  order (`Activity.hashCode` is its name's: `kActivityBucket`), within an activity as they were added.
+  order (`Activity.hashCode` is its name's: `kActivityBucket`; of two in one bucket the one that was added last is first, for
+  `computeIfAbsent` puts it ahead: a villager's rest before its core), within an activity as they were added.
   `gen_brains.py` flattens that into one list of rows a brain (`kBehaviorRows`); a row runs when its activity's
-  bit is set. Nothing of a brain is worked out at run time - which memory types it registers neither.
+  bit is set. Beside its rows an activity may say `requires`, `erases` (what is forgotten as another takes its place: an axolotl's
+  PLAY_DEAD) and `before` (the lines in front of the one that makes it). Nothing of a brain is worked out at run time - which memory types it registers neither.
 - **A behaviour is a row and a kind.** The row (`gen_brains.BRAINS`) is the expression that makes it, as the
   bytecode has it - `generate` compares the line of every activity - and what the port reads of it. The kind
   (`BEHAVIORS`, `kBehavior*`) is its class, by shape: `behavior` (a class of `Behavior`: `can_start`, `start`,
@@ -61,10 +59,13 @@ the warden, which are areas of their own.
     method it names (`FINDERS`, `FORGETS`);
   - `duration`: the two bounds, of a class whose constructor is given them (`new Digging(160, 180)`; the kind's is
     `args`). A row that a method of the `Ai` class makes (`createIdleMovementBehaviors()`) is `of_method(name, row)`:
-    the call is held to the activity's line, the row to what the method returns.
+    the call is held to the activity's line, the row to what the method returns (`made_first`: the lines it has before that).
 - **An inner class that does something before `super.start`** (`CamelAi$CamelPanic`, the anonymous `SnifferAi$1`) is a
   kind of its own, with the functions of the class it extends and the digests of both. An operator is told a class's
-  simple name, and of an anonymous one none.
+  simple name, and of an anonymous one none. **A shared behaviour that its class hands something** is a kind of its family's over the
+  shared functions: a warden's `StopAttackingIfTargetInvalid`, which tells it whom it let be (`WardenLetsBe`); an axolotl's, which are told
+  how fast by where it is ("isInWater() ? 0.5f : 0.15f": the shared function is handed a copy of the row in which `f[0]` is what it is
+  now, `by_water`).
 - **What a behaviour keeps** between its ticks, and a one-shot between its turns, is in the brain's bytes, its size in the
   row (`MoveToTargetState`, `BallUpState`, `FindLandState`: when it may look again). What a `stop` asks with `timedOut` it
   reads off the `ai::RunState` that lies before its state.
@@ -78,6 +79,9 @@ the warden, which are areas of their own.
   (`own_offset(classes)`) and before the goal rows' states (there are none); `Mind::bits & kHasBrain` says so.
   `Game::make_brain` / `end_brain` with the mind. A mob with a brain asks it where a goal mob asks its goals:
   `target_of` (`Mob.getTargetFromBrain`: `ATTACK_TARGET`), `panicking` (`IS_PANICKING`), the ambient sound.
+- **Goals beside a Brain**: a tadpole has a fish's three. The selectors have their turn first, then the Brain, as in vanilla. **A Brain for
+  a part of its mob's life** (a happy ghast's, while it is young): the hook `brain_ticks` says whether it has a tick, `Game::still_brain` is
+  stopAll and clearMemories, and the goals come and go by `Game::register_goals`, `remove_goals`.
 
 ## What it remembers
 
@@ -117,13 +121,15 @@ the warden, which are areas of their own.
   drawn below it; the range their `TargetingConditions` look to is one for every mob in the game - the `FOLLOW_RANGE`
   of whichever mob's sensor looked last (`Game::sensor_range_`), as vanilla's static conditions are.
 - **A sensor that looks for a block** asks the palettes of the sections it reaches into first, as
-  `LevelChunkSection.maybeHas` does (`nearest_repellent`, a hoglin's: eight sections at the most), walks the cells in the
+  `LevelChunkSection.maybeHas` does (`Behaviors::nearest_repellent`, a hoglin's and a piglin's, each with what repels it: eight sections at the most), walks the cells in the
   order of `BlockPos.withinBoxByManhattanDistance`, and takes a chunk that is not loaded for one that holds none.
 - **What a sensor finds that no behaviour asks for and no tag keeps** is looked for only while an operator is told of
   brains (`NEAREST_VISIBLE_WANTED_ITEM` of a goat: `Behaviors::sense_items`). The generator sees whether a row of the brain
   asks for it (`mobs::Brain::seeks_items`); a class whose own code alone does says `"seeks_items": True` in its entry.
+- A sensor whose `SensorType` field is of a class above its own names that one (`typed`: a happy ghast's `AdultSensorAnyType`).
 - **What one mob does to another's brain** (`HoglinAi.broadcastAttackTarget`, `broadcastRetreat`) goes through
-  `Behaviors::brain_at(g, row, brain, def)`, over the list its own sensor left: no search.
+  `Behaviors::brain_at(g, row, brain, def)`, over the list its own sensor left: no search. (A piglin's by `told(g, row, mind)`, a tick of
+  the other one.)
 
 ## What an operator is told
 
@@ -133,7 +139,9 @@ their class's simple name (a gate as `RunOne: [child]`), a line a memory, sorted
 ` (ttl: <game time>)` for one that runs out, 255 characters at the most with its three dots among them
 (`StringUtil.truncateStringIfNecessary`). The dump is built for every brain mob somebody sees while somebody asks, and
 told when its hash changes. Left as they are: a subscriber who comes is told a dump made then (vanilla: the last one
-told), and a damage source that is no entity's reads `DamageSource` (vanilla prints an object's address).
+told), and a damage source that is no entity's reads `DamageSource` (vanilla prints an object's address). What an `InventoryCarrier`
+carries is in the dump by its class's hook `inventory`. A breeze tells `breezes` besides - whom it is after, where it jumps to -, a bee,
+which has no Brain, `bees`: the hook `debug`.
 
 ## What brains share
 
@@ -157,6 +165,13 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 
 - **What a class answers for them** are hooks of its own (`mob-ai.md`, "A class's hooks"): `wants` (`Mob.wantsToPickUp`),
   `picks_up` (`canPickUpLoot`), `can_breed`.
+- **What a Brain does with items**: `Behaviors::throw_item(g, slot, stack, at[, speed, below_eyes])` is `BehaviorUtils.throwItem`;
+  `Game::take_item(row, item, count)` is `LivingEntity.take` with the count taken off what lies there: for a `pick_up` hook that is
+  `InventoryCarrier.pickUpItem`.
+- **Of those that fly**: `RandomFly` (`RandomStroll.fly(speed)`, `flying.cpp`: an allay's, a young happy ghast's; `mobs/shared.py` has its row
+  with `CrossbowAttack`'s). A happy ghast's own are the shared ones another way: `FlyingPanic` (`AnimalPanic` with a height to fly to),
+  `FollowTemptationByEyes` (`lookInTheEyes`), `BabyFollowSomebody` (`BabyFollowAdult` with a memory of its own).
+- **Of those that swim**: `TryFindLiquid` (`behaviors_water.cpp`): `n` how far, `f` the speed.
 - **A schedule is an environment attribute** (`gameplay/villager_activity`, `baby_villager_activity`): a timeline says it by
   the overworld's clock, in every dimension. `gen_brains.SCHEDULES` has the keyframes as tables, `Game::scheduled_activity`
   reads them, the brain asks once in twenty-one ticks. `ai::set_active_if_possible` is `setActiveActivityIfPossible`,
@@ -183,6 +198,8 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
 - **A class that chooses otherwise** (`LongJumpToPreferredBlock`: a frog's, which one time in two asks about the lily
   pads and the big dripleaves first) is a kind of its own with its own next candidate (`ai::PreferredJumps`) and landing
   test: the head of `behaviors_jump.hpp` says how it is built.
+- **A jump that asks nothing of the way** (a breeze's: `calculateJumpVectorForAngle` with `checkCollision` false) is `ai::jump_vector` with
+  `ai::Unchecked{}`: no block is asked, nor how long it is in the air.
 
 ## Entering a mob with a Brain
 
@@ -244,6 +261,12 @@ told), and a damage source that is no entity's reads `DamageSource` (vanilla pri
   (`"minecraft:long_jump_cooling_down":{value:1}`, `ram_cooldown_ticks`) and is asked when that is over.
 - **A frog or a goat that is not to jump** says so in its tag
   (`Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}`).
+- **A warden** whose tag says nothing of `dig_cooldown` digs in its third tick; one that a sniff would decide wants `sniff_cooldown`; whom
+  its tag's `anger` names it looks for in its twentieth or its fortieth tick, which of the two is drawn.
+- **Whether piglins dance** is a function of the game's time (`wantsToDance`): a scenario runs to a tick in which they do, and says from
+  which numbers.
+- **The range sensors look to is one for all** ("What it sees"), and a brute's follow range is 12 where a piglin's is 16: a test with both asks
+  at distances where both say the same.
 - **A dump names entities**: a step puts the names it knows as who they are to it (`A`, `B`, `the cow` - the name
   `debug_name` makes of the UUID the client was shown) and says apart whether the mob's own name is the one its UUID
   makes. A memory that runs out is told with the game time it runs out at: left out. Which of two parents has the young
@@ -273,10 +296,24 @@ The two are one thing in two files: `server/mobs/mob_creaking.cpp` (what looks a
   further off than a client with a view of two chunks is shown, so the heart is asked (`/data get block ... creaking`). One
   that is looked at is idle, whatever it is after, and may think of a stroll meanwhile: its way behind a look is drawn.
 
+## Piglins
+
+`ClassCode<Piglin>` (`server/mobs/piglin_ai.hpp`) has `PiglinAi` and what `PiglinBruteAi` shares with it, each function named for its method, over a
+tick: its own, or one made for another piglin that is told something (`told`). What makes an item moves rows: `t.row` is asked for again
+behind it.
+
+- **AVOID_TARGET** is an `ai::Remembered`; of what type it was is kept beside it (`PiglinOwn::flees_from`), for `wantsToStopFleeing` asks that
+  of one that is gone too. It is set by `flee_from` alone.
+- **`stopHoldingOffHandItem` is where it barters.** What it cannot carry it throws, and where it could carry all that is an item of nothing:
+  whoever looks is shown it, for a tick, as in vanilla.
+- **A tag that says nothing of `CanPickUpLoot` says that it does** (`AbstractPiglin.readAdditionalSaveData`): it is written where it does not.
+- What the rest of the game tells them is `server/mobs/piglins.hpp`: `anger_nearby` (who opened what is theirs: `menus.md`), `guarded`.
+
 ## In the probe
 
 `mob_probe.py` has `brain` (the armadillo, the zoglin and - `-k brain -k hoglin` alone - the hoglin), `camel`,
-`sniffer`, `goat`, `frog` and `creaking`; its head says what each asks. What they ask is the same on both servers - how a player whom
+`sniffer`, `goat`, `frog` and `creaking`; its head says what each asks, and the others are parts of their family's (`mob-ai.md`, "Tests and
+probes"). What they ask is the same on both servers - how a player whom
 a goat throws is told to go, too (architecture.md, "A player's body"). A
 camel is led over six of the fixtures of `walk`, on stone - on grass it would graze, and stand; `walk_test.cpp` plays
 `FollowTemptation` and `MoveToTargetSink` for whoever is led by a Brain. How high it holds its head is left out of the

@@ -15,6 +15,8 @@
 // What is NOT here:
 //   * the advancement of what it brings to a note block (CriteriaTriggers.ALLAY_DROP_ITEM_ON_BLOCK), and of what it was thrown
 //     (onItemPickup): there are none;
+//   * the component interact_animation of what is taken from it, which no swing of a hand here reads yet: every item's own is the
+//     default, and only a stack that was given another would be seen to be taken otherwise;
 //   * that it glows, spins as it dances and holds its item up: its client's.
 #include "server/mobs/allay.hpp"
 
@@ -129,6 +131,7 @@ struct ClassCode<Allay> {
     // throwItem: one of what it carries, to a block over the place - and now and then that is heard.
     static void throw_one(T& t, const double (&target)[3]) {
         Game& g = t.g;
+        if (UNLIKELY(g.ents_.full())) return;            // (nothing can lie there now: it keeps what it has)
         ItemStack one = state(t.mind).carried.split(1);  // "getInventory().removeItem(0, 1)"
         if (one.empty()) return;
         if (state(t.mind).carried.empty()) state(t.mind).carried = {};
@@ -194,7 +197,7 @@ struct ClassCode<Allay> {
     // ---------------------------------------------------------------------------- whom it likes
 
     // isLikedPlayer
-    static bool likes(const Game& g, u32 row, u32 other) {
+    static bool likes(Game& g, u32 row, u32 other) {
         if (other == kNone || other >= g.players_.size()) return false;
         const ai::Mind* m = g.mind_of(g.ents_.slot[row]);
         const ai::Memory* liked = m ? remembered(*m, mobs::kMemoryLikedPlayer) : nullptr;
@@ -300,7 +303,7 @@ struct ClassCode<Allay> {
         if (!held.empty() && hand == cb::SwingAnimation::kMainHand && given.empty()) {
             g.equip_in_world(row, eq::kMainhand, {});
             g.entity_sound(slot, gen::sound::kEntityAllayItemTaken, kSourceNeutral, 2.0f, 1.0f, pi);
-            g.swing(row, cb::SwingAnimation::kMainHand, {}, false);  // (getInteractAnimation: every item's is the default)
+            g.swing(row, cb::SwingAnimation::kMainHand, {}, false);  // (getInteractAnimation: the default)
             if (ItemStack carried = std::exchange(state(m).carried, {}); !carried.empty()) {
                 const double at[3] = {g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]};
                 Behaviors::throw_item(g, slot, std::move(carried), at);

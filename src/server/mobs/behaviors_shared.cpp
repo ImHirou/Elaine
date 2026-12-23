@@ -285,7 +285,7 @@ bool Behaviors::look_and_interact_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.n[0] * row.n[0]);
     const u32 who =
-        visible_closest(t, [&](u32 other) { return distance_sqr(t, g.ents_, other) <= far && g.ents_.type[other] == row.type; });
+        visible_closest(t, [&](u32 other) { return g.ents_.type[other] == row.type && distance_sqr(t, g.ents_, other) <= far; });
     if (who == kNone) return false;
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryInteractionTarget, g.ents_.handle(who));
     set_look_target(t, entity_tracker(g, who, true));

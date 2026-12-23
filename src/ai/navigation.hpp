@@ -16,6 +16,7 @@
 #pragma once
 
 #include <limits>
+#include <span>
 
 #include "ai/mind.hpp"
 
@@ -123,6 +124,8 @@ bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos 
 // moveTo(entity, speed): the same with a reach of one - but for WallClimberNavigation, whose own has none, and which goes for the
 // entity though it finds no path, as fast.
 bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
+// ...of one that asks so in every tick (OcelotAttackGoal), as nav_move_to_again is of a place.
+bool nav_move_to_entity_again(NavAsked& last, Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, double speed_modifier);
 // recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.
 void nav_recompute(Mind& m, const Self& self, NavEnv& env);
 // shouldRecomputePath(pos): a block changed there - is that near the way it has left?
@@ -144,5 +147,14 @@ bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, prot
 // GroundPathNavigation overrides only the one without a length, and looks for no ground under this one's. Whose the
 // path is, is as with nav_create_path's.
 Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length);
+// PathNavigation.createPath(Set<BlockPos>, reachRange): a path to whichever of them is the nearest way off (Path::target), or -
+// if none can be got to - to where it comes nearest to one. To the blocks themselves, loaded or not, as with a length above. No
+// more than twelve of them. None: null.
+inline constexpr u32 kMostTargets = 12;
+Path* nav_create_path_to_any(Mind& m, const Self& self, NavEnv& env, std::span<const proto::BlockPos> targets, i32 reach);
+
+// BlockState.entityCanStandOn(level, pos, mob): "Block.isFaceFull(getCollisionShape(level, pos, CollisionContext.of(entity)),
+// Direction.UP)", of who is at the height `y`: the top of the shape is whole.
+bool can_stand_on(const world::Dimension& blocks, proto::BlockPos pos, double y);
 
 }  // namespace ai

@@ -35,10 +35,10 @@ def _illagers_health(a: Client, tag: str) -> float:
 
 @test()
 def test_illagers_an_evoker_casts_fangs_in_a_line(srv: Server):
-    """EvokerAttackSpellGoal, of whom it is after more than three blocks off: it is seen and heard to begin, stands, and twenty ticks
-    later sixteen fangs are in the ground in a line to them and past them, a block and a quarter apart. They come out one tick after
-    the other, bite who stands there for six in their eighth tick of that, and are gone. (A spell that no evoker cast would leave
-    her all her health.)"""
+    """EvokerAttackSpellGoal, of whom it is after more than three blocks off: it is seen and heard to begin, stands, and at its
+    tenth look, the first counted, sixteen fangs are in the ground in a line to them and past them, a block and a quarter apart. They
+    come out one tick after the other, bite who stands there for six in their eighth tick of that, and are gone. (A spell that no
+    evoker cast would leave her all her health.)"""
     a = monster_start(srv)
     x, y, z = SPAWN
     _illagers_eight_vexes(a, x + 7, y, z)
@@ -50,7 +50,8 @@ def test_illagers_an_evoker_casts_fangs_in_a_line(srv: Server):
     assert [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kEntityEvokerPrepareAttack"]) == 1, a.sounds[heard:]
     assert "EvokerAttackSpellGoal" in _running(a, evoker)
     took = _illagers_until(a, 22, lambda: of_type(a, "kEvokerFangs"), "no fangs")
-    assert 18 <= took <= 21, took
+    # (Eighteen - and seventeen where the spell began in its first tick, in which every mob looks, and its id has it look in even ones.)
+    assert took in (17, 18), took
     assert mc.SOUND["kEntityEvokerCastSpell"] in [s[0] for s in a.sounds[heard:]]
     fangs = sorted(of_type(a, "kEvokerFangs").values(), key=lambda e: -e.pos[0])
     assert len(fangs) == 16, len(fangs)
@@ -150,16 +151,66 @@ def test_illagers_fangs_are_hurt_by_nothing(srv: Server):
     a = monster_start(srv)
     x, y, z = SPAWN
     fangs = _mob(a, "kEvokerFangs", f"summon evoker_fangs {x + 5} {y} {z} {{Warmup:1000}}")
-    assert said_one(a, "damage @e[type=evoker_fangs,limit=1] 100 out_of_world")["translate"] == "commands.damage.invulnerable"
+    assert said_one(a, "damage @e[type=evoker_fangs,limit=1] 100 out_of_world") == failure(tr("commands.damage.invulnerable"))
     step_game(a, 5)
     assert fangs.id in a.entities and fangs.pos == (x + 5, y, z)
+
+
+@test(chunk_unload_seconds=1)
+def test_illagers_fangs_are_kept_wherever_they_go(srv: Server):
+    """Fangs that are in the ground still know how long that is for and whose they are (EvokerFangs' `Warmup` and `Owner`): when their
+    chunk has left the world and is back, in another dimension and home again, where /tp puts them, where a piston pushes them. And
+    /kill takes them."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    fx = math.floor(x) + 2.5
+    said = lambda key: reaches(a, f"data get entity @e[type=evoker_fangs,limit=1] {key}")[0]      # noqa: E731
+    tag = lambda key: shown(said(key)["with"][-1]).replace(" ", "")                              # noqa: E731
+    keeps = lambda: (int(tag("Warmup")), tag("Owner"), tag("Rotation"))                          # noqa: E731
+    _mob(a, "kEvokerFangs", f"summon evoker_fangs {fx} {y} {z} {{Warmup:1000,Owner:[I;1,2,3,4],Rotation:[90f,0f]}}")
+    step_game(a, 3)
+    was = keeps()
+    assert was == (997, "[I;1,2,3,4]", "[90.0f,0.0f]"), was
+
+    # Their chunk goes, and is back.
+    run_command(a, f"tp @s 1000.5 {y} {z}")
+    a.sync_chunks(2, (62, 0))
+    until(a, lambda _: said("Warmup").get("translate") != "commands.data.entity.query", ticks=1000)
+    run_command(a, f"tp @s {x} {y} {z}")
+    a.sync_chunks(2, (0, 0))
+    until(a, lambda _: of_type(a, "kEvokerFangs"), ticks=1000)
+    assert keeps() == was, (keeps(), was)
+
+    # They go to the nether, and home.
+    for where, to in (("the_nether", (10.5, 70.0, 8.5)), ("overworld", (fx, y, z))):
+        reaches(a, f"execute in minecraft:{where} run tp @e[type=evoker_fangs] %s %s %s" % to)
+        cross_over(a, f"execute in minecraft:{where} run tp @s %s %s %s" % (to[0] - 2, to[1], to[2]))
+        a.send("player_loaded")
+        pass_ticks((a,), lambda _: of_type(a, "kEvokerFangs"))
+        assert keeps() == was, (where, keeps(), was)
+        (fangs,) = of_type(a, "kEvokerFangs").values()
+        assert tuple(fangs.pos) == to, (where, fangs.pos)
+
+    # A command moves them, and a piston: they are pushed out of the block its head comes into, and are a quarter of one wide to a side.
+    run_command(a, f"tp @e[type=evoker_fangs] {fx} {y} {z + 3}")
+    settle(a)
+    assert tuple(fangs.pos) == (fx, y, z + 3), fangs.pos
+    bx, by, bz = math.floor(fx), math.floor(y), math.floor(z) + 3
+    run_command(a, f"setblock {bx - 1} {by} {bz} piston[facing=east]")
+    run_command(a, f"setblock {bx - 2} {by} {bz} redstone_block")
+    step_game(a, 6)
+    pushed = float(tag("Pos[0]").rstrip("d")) - fx
+    assert 0.75 <= pushed < 0.8 and keeps() == (was[0] - 6, *was[1:]), (pushed, keeps(), was)
+    assert said_one(a, "kill @e[type=evoker_fangs]")["translate"] == "commands.kill.success.single"
+    settle(a)
+    assert not of_type(a, "kEvokerFangs")
 
 
 @test()
 def test_illagers_an_evoker_calls_three_vexes(srv: Server):
     """EvokerSummonSpellGoal, of one with no vex about: three of them a block over it and up to two to the sides, each with a sword of
-    iron, its evoker for an owner, the block it came in for the one it keeps to, and half a minute to two to live - and after whom
-    their owner is after (VexCopyOwnerTargetGoal), whom none of them has seen."""
+    iron, its evoker for an owner, the block it came in for the one it keeps to, and half a minute to two to live - and each of them
+    charges at whom their owner is after."""
     a = monster_start(srv)
     x, y, z = SPAWN
     evoker = _mob(a, "kEvoker", f"summon evoker {x + 6} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')}}}")
@@ -182,16 +233,24 @@ def test_illagers_an_evoker_calls_three_vexes(srv: Server):
         assert _entity_tag(a, one, "owner").replace(" ", "") == _illagers_ints(evoker)
         assert 20 * 30 - 1 <= int(_entity_tag(a, one, "life_ticks")) <= 20 * 119, _entity_tag(a, one, "life_ticks")
         assert _entity_tag(a, one, "drop_chances").replace(" ", "") == "{mainhand:0.0f}"
-    step_game(a, 4)
-    assert all("VexCopyOwnerTargetGoal" in _running(a, e) for e in vexes.values()), [_running(a, e) for e in vexes.values()]
     # Its hands go down as the hundred ticks of the spell are over (whatever else it casts then).
-    left = _illagers_until(a, 100, lambda: _illagers_spell(evoker) != SPELL_SUMMONS, "it casts for good")
+    charged = set()
+
+    def over(done) -> bool:
+        charged.update(e.id for e in vexes.values() if "VexChargeAttackGoal" in _running(a, e))
+        return done()
+
+    left = _illagers_until(a, 100, lambda: over(lambda: _illagers_spell(evoker) != SPELL_SUMMONS), "it casts for good")
     assert left >= 70, left
+    # (A draw of one in four, every other tick that it is not on its way somewhere.)
+    _illagers_until(a, 300, lambda: over(lambda: charged == set(vexes)),
+                    lambda: [(e.id in charged, e.id in a.entities, e.pos, _running(a, e)) for e in vexes.values()])
 
 
 @test()
 def test_illagers_an_evoker_dyes_a_blue_sheep(srv: Server):
-    """EvokerWololoSpellGoal, of one that is after nobody: a blue sheep that it sees is red forty ticks after it began; one of another
+    """EvokerWololoSpellGoal, of one that is after nobody: a blue sheep that it sees is red at the twentieth look of its
+    spell, thirty-eight ticks after the first; one of another
     colour, or that a wall hides, stays as it is, and so does every one where the rule mob_griefing is off."""
     a = monster_start(srv)
     x, y, z = SPAWN
@@ -211,7 +270,7 @@ def test_illagers_an_evoker_dyes_a_blue_sheep(srv: Server):
     assert mc.SOUND["kEntityEvokerPrepareWololo"] in [s[0] for s in a.sounds[heard:]]
     wool = lambda e: e.data[mc.SHEEP_DATA["kWool"]][1]
     took = _illagers_until(a, 42, lambda: wool(blue) != 11, "it stayed blue")
-    assert wool(blue) == 14 and 38 <= took <= 41, (wool(blue), took)
+    assert wool(blue) == 14 and took == 38, (wool(blue), took)
     assert white.data.get(mc.SHEEP_DATA["kWool"], (0, 0))[1] == 0 and wool(hidden) == 11
     _illagers_until(a, 24, lambda: _illagers_spell(evoker) == 0, "it casts for good")
 
@@ -279,3 +338,58 @@ def test_illagers_an_illusioner_blinds_nobody_where_it_is_easy(srv: Server):
     for _ in range(150):
         step_game(a, 1)
         assert _illagers_spell(illusioner) in (0, SPELL_DISAPPEARS), _illagers_spell(illusioner)
+
+
+@test()
+def test_illagers_an_illusioner_blinds_a_player_once_wherever_they_were(srv: Server):
+    """lastTargetId is the number of an entity, and a player's stays theirs when they change dimension: Bob, whom it has blinded, goes to
+    the nether, comes back, is shot at again, and is not blinded again. When he has left the game and is back he has another, and is."""
+    a, b = monster_start(srv), srv.client()
+    x, y, z = SPAWN
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    for line in ("difficulty hard", "gamemode survival Bob", "effect give Bob resistance infinite 4 true"):
+        reaches(a, line, (b,))
+    illusioner = _mob(a, "kIllusioner", f"summon illusioner {x + 8} {y} {z} {{{NO_SPEED},equipment:{{mainhand:{{id:bow}}}},"
+                                        f"{_hurt_by('Bob')}}}")
+    heard = lambda what, mark: mc.SOUND[what] in [s[0] for s in a.sounds[mark:]]      # noqa: E731
+    blinds = lambda mark: heard("kEntityIllusionerPrepareBlindness", mark)            # noqa: E731
+
+    def steps(ticks: int, done) -> bool:
+        """...ten at a time, and Bob's client takes what it is sent."""
+        for _ in range(0, ticks, 10):
+            step_game(a, 10)
+            pass_ticks((b,), lambda _: True)
+            if done():
+                return True
+        return False
+
+    def goes(where: str) -> None:
+        b.order = []
+        a.send("chat_command", mc.mc_str(f"execute in minecraft:{where} run tp Bob {x} {y if where == 'overworld' else 70} {z}"))
+        crossed(b, said=False)
+        b.send("player_loaded")
+
+    assert steps(120, lambda: blinds(0)), "it blinds nobody"
+    steps(40, lambda: False)
+    goes("the_nether")
+    pass_ticks((a, b), lambda _: not of_type(a, "kPlayer"))
+    steps(20, lambda: False)
+    mark = len(a.sounds)
+    goes("overworld")
+    pass_ticks((a, b), lambda _: of_type(a, "kPlayer"))
+    # (It takes whom it sees for a target by a draw of one in five or so, every other tick.)
+    assert steps(600, lambda: heard("kEntitySkeletonShoot", mark)), "it is after him no more"
+    steps(220, lambda: False)
+    assert not blinds(mark), "he is blinded again"
+
+    b.close()
+    srv.wait_log("Bob left the game")
+    pass_ticks((a,), lambda _: not of_type(a, "kPlayer"))
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    pass_ticks((a, b), lambda _: of_type(a, "kPlayer"))
+    assert illusioner.id in a.entities and steps(800, lambda: blinds(mark)), "who is new to it is not blinded"

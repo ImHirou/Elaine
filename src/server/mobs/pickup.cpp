@@ -169,7 +169,7 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
 // a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and whatever a class of its own says of it
-// (a nautilus).
+// (a nautilus, a sulfur cube).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     if (const auto fn = hooks_of(type).can_use_slot; UNLIKELY(fn != nullptr))

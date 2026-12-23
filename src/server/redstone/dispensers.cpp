@@ -5,8 +5,8 @@
 //   DefaultDispenseItemBehavior (dispense, execute, spawnItem, consumeWithRemainder,
 //   addToInventoryOrDispense), OptionalDispenseItemBehavior.playSound
 //   and, of DispenseItemBehavior.bootStrap, what a dispenser does with: TNT (a primed one before it), an
-//   empty bucket (the fluid before it is taken up), flint and steel (FlintAndSteelDispenseItemBehavior: a
-//   fire before it, a candle lit, TNT set off - not the sulfur cube it would set off: no such entity), and a
+//   empty bucket (the fluid before it is taken up), flint and steel (FlintAndSteelDispenseItemBehavior: a sulfur
+//   cube with TNT in it is lit, else there is a fire before it, a candle lit, TNT set off), and a
 //   carved pumpkin and a wither skeleton's skull (a golem or a wither gets its head, or somebody there puts it on)
 //
 // Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
@@ -30,6 +30,7 @@
 #include <iterator>
 
 #include "server/game.hpp"
+#include "server/mobs/sulfur_cube.hpp"
 #include "server/redstone/redstone.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -257,12 +258,13 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         }
         dispensed(true);
     } else if (item == it::kFlintAndSteel) {
-        // FlintAndSteelDispenseItemBehavior: a fire in the block before it, where one can be; else what stands
-        // there is lit - a candle, a cake's - or goes off (TNT). It wears by one whatever came of it: with
-        // nothing to light it has still "succeeded": its one failure is a TNT that may not go off (tnt_explodes).
+        // FlintAndSteelDispenseItemBehavior: a sulfur cube with TNT in it is lit; else there is a fire in the block before it,
+        // where one can be; else what stands there is lit - a candle, a cake's - or goes off (TNT). It wears by one whatever came
+        // of it: with nothing to light it has still "succeeded": its one failure is a TNT that may not go off (tnt_explodes).
         const BlockState target = state_for_client(front);
         bool lit = true;
-        if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
+        if (SulfurCubeCode::light(*this, front)) {
+        } else if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
             game_event(events::kBlockPlace, front);
         } else if (const u32 kind = world::block_info_of(target).kind;

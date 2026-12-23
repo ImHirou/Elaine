@@ -302,7 +302,7 @@ GOALS = {
     "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                         "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
     # DefendVillageTargetGoal (mob_iron_golem.cpp): a player of whom a villager about it thinks a hundred worse than nothing -
-    # by what that one has made of the blows it took, and what a tag says it has heard (Game::villager_reputation).
+    # by what that one has made of the blows it took, and has heard of others (Villagers::reputation).
     "DefendVillageTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                 "digest": {"target.DefendVillageTargetGoal": "f6c2e00b778d", "target.TargetGoal": "49958e882dbb"}},
     # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
@@ -498,6 +498,7 @@ PORTED_MIND = {
 #     baby        its BABY_DIMENSIONS: (width, height, eye height), ("scale", its type's times that, eye height) - or
 #                 ("half",) of a class that has none: LivingEntity.getAgeScale, half of all three
 #                 or ("scaled", its type's times that, eyes and all) of a class whose own are no more than that
+#                 or ("same",) of one whose size goes by something else than its age: its hook has it
 #     sitting     its *_SITTING_DIMENSIONS, where a class has any (a camel): as they read - its own code has the numbers
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
@@ -807,8 +808,8 @@ PORTED_MOBS = {
         },
     },
     # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
-    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (The game rule mob_griefing, which
-    # its aiStep asks before it lays snow: as it is made, on - there are no rules of griefing here yet.)
+    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (Its aiStep asks
+    # the game rule mob_griefing before it lays snow.)
     "SnowGolem": {
         "class": ENTITY + "animal.golem.SnowGolem",
         "ambient": "entity.snow_golem.ambient", "water_sensitive": True,
@@ -1994,6 +1995,11 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
         if m or "getAgeScale" in methods:
             die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS or a getAgeScale of its own")
+    elif "baby" in entry and entry["baby"][0] == "same":
+        # (Its size goes by something else than its age - its class's own code has it, the `size` hook -, and a young one is as
+        # large as its type is.)
+        if m or "getAgeScale" in methods or not entry.get("hooks"):
+            die(f"{where}.baby: {entry['class']} has BABY_DIMENSIONS, a getAgeScale of its own, or no hooks to say how large it is")
     elif "baby" in entry:
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
@@ -2221,7 +2227,7 @@ def _check_goals(version: str) -> None:
         if "left_out" in kind:
             continue
         declared: set[str] = set()
-        flags = None
+        flags = ""
         classes = [c if c.startswith("net.") else GOAL + c for c in kind["digest"]]
         for cls, digest in zip(classes, kind["digest"].values()):
             now = _digest(version, cls)
@@ -2230,9 +2236,12 @@ def _check_goals(version: str) -> None:
                     f"{digest}):\n       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
             methods = _methods(version, cls)
             declared |= set(methods) & set(GOAL_METHODS)
-        text = mcgen.javap_text(version, mcgen.JAVAP_CODE, classes)
-        found = re.findall(r"setFlags\(EnumSet\.of\(([^)]*)\)\)", pseudo.pseudo(text, None, fields=False))
-        flags = " ".join(sorted({f.split(".")[-1] for call in found for f in call.split(", ")}, key=["MOVE", "LOOK", "JUMP", "TARGET"].index))
+            # (Goal.setFlags clears what was set before it: the constructor of the class itself, which is named first, has the last
+            # word, and one above it only where it says nothing.)
+            found = re.findall(r"setFlags\(EnumSet\.of\(([^)]*)\)\)",
+                               pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [cls]), None, fields=False))
+            flags = flags or " ".join(sorted({f.split(".")[-1] for call in found for f in call.split(", ")},
+                                             key=["MOVE", "LOOK", "JUMP", "TARGET"].index))
         if flags != kind["flags"]:
             die(f"{name} sets the flags '{flags}', gen_mobs.GOALS has '{kind['flags']}'")
         if declared != kind["declares"]:
@@ -2904,6 +2913,8 @@ inline constexpr unsigned char kFloor[] = {
         own = chain[:chain.index("Mob")]
         if not own or any(c not in PORTED_MOBS for c in own):
             continue
+        if any("left_out" in gen_brains.BRAINS.get(c, {}) for c in own):
+            continue    # (its class is here and its brain is not yet: it does not think - gen_brains.brains_here)
         facts = dict(MOB_DEFAULTS)
         for cls in reversed(own):           # (the class nearest the type's own says last)
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
@@ -2964,15 +2975,17 @@ inline constexpr unsigned char kFloor[] = {
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
         # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
         never_young = any("canBeABaby" in PORTED_MOBS[c]["declares"] for c in own if c != "AgeableMob")
-        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
+        # (...and a sulfur cube is fed and has young without being one.)
+        if bool({"Animal", "SulfurCube"} & set(own)) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         # (...or one of a class above it, whose young it never is: a camel husk's is a camel's.)
         baby = (0.0, 0.0, 0.0) if never_young or not facts["baby"] else facts["baby"]
         f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
-        elif baby[0] in ("half", "scaled"):     # LivingEntity.getAgeScale: a half of all three; EntityDimensions.scale: of all three
-            baby = tuple(f32(f32(t[key]) * f32(0.5 if baby[0] == "half" else baby[1])) for key in ("width", "height", "eye_height"))
+        elif baby[0] in ("half", "scaled", "same"):     # LivingEntity.getAgeScale: a half of all three; EntityDimensions.scale: of all three
+            by = {"half": 0.5, "same": 1.0}.get(baby[0]) or baby[1]
+            baby = tuple(f32(f32(t[key]) * f32(by)) for key in ("width", "height", "eye_height"))
         # Its brain: the nearest class of its chain that makes one (makeBrain).
         brain = next((brain_of[c] for c in own if c in brain_of), None)
         if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):

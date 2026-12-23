@@ -34,9 +34,10 @@ constexpr u32 kNone = entity::kNone;
 
 const MerchantClass* Game::merchant_class(u32 type) {
     static constexpr MerchantClass kMerchants[] = {
-        // Villager (its mind's: server/mobs/mob_villager.cpp). showProgressBar is AbstractVillager's, "return true".
-        {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, nullptr, nullptr, nullptr, nullptr,
-         nullptr},
+        // (server/mobs/mob_villager.cpp.) showProgressBar is AbstractVillager's, "return true". (There is no stopTrading of its
+        // own: the prices it let the last one off for stay in its offers.)
+        {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, &Game::villager_update_trades,
+         &Game::villager_trades_updated, &Game::villager_rewards, &Game::villager_level, &Game::villager_xp},
         // (server/mobs/mob_wandering_trader.cpp)
         {entity_type::kWanderingTrader, false, false, snd::kEntityWanderingTraderYes, snd::kEntityWanderingTraderNo,
          &Game::trader_update_trades, nullptr, &Game::trader_rewards, nullptr, nullptr},
@@ -366,8 +367,7 @@ void Game::merchant_traded(u32 pi, u32 offer) {
     const u32 row = ents_.resolve(players_[pi].open_entity);
     const Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
     if (!m || offer >= m->offers.size()) return;
-    if (ai::Mind* const mind = mind_of(ents_.slot[row]))
-        mind->ambient_sound_time = -static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
+    if (ai::Mind* const mind = mind_of(ents_.slot[row])) reset_ambient_sound(row, *mind);
     if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->reward_trade_xp) {
         const item::Offer sold = m->offers[offer];
         (this->*c->reward_trade_xp)(row, sold);
@@ -380,9 +380,8 @@ void Game::merchant_heard(u32 pi, bool valid) {
     const MerchantClass* const c = row == kNone ? nullptr : merchant_class(ents_.type[row]);
     ai::Mind* const mind = c ? mind_of(ents_.slot[row]) : nullptr;
     if (!mind) return;
-    const i32 interval = static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
-    if (mind->ambient_sound_time <= -interval + 20) return;
-    mind->ambient_sound_time = -interval;
+    if (mind->ambient_sound_time <= -ambient_interval(row, *mind) + 20) return;
+    reset_ambient_sound(row, *mind);
     make_sound(row, valid ? c->yes : c->no);
 }
 

@@ -33,7 +33,7 @@ A pointer to a raid is good for the length of the call that asked for it: `tick_
 an empty list where there is no raid. Of the raid: `active`, `stopped()`, `over()`, `victory()`, `loss()`, `first_wave_spawned()`,
 `between_waves()`, `alive()`, `center`, `omen_level`.
 
-What a villager's brain asks, by its behaviours (theirs to write):
+What a villager's brain asks, by its behaviours (`server/mobs/villager_raid.cpp`):
 
 | Behaviour | Asks |
 |---|---|
@@ -75,8 +75,8 @@ captain) is `loot::Who::raider`.
 Drunk of a bottle, a **bad omen** does nothing until its holder - a player, no spectator, not in peace - stands in a village that has no raid
 about it whose omen is at its most (5). Then it is a **raid omen** of thirty seconds (`apply_effect_tick`), and the place is remembered
 (`Player::raid_omen_at`: `raid_omen_position`, kept, and taken along to another dimension - where the raid then is; not by who comes back from the
-dead or the end). In its last tick that is `create_or_extend_raid`: no raid in the nether, nor where the rule `raids` says no. The bad omen is there for
-a tick more than the raid omen that came of it: the walk over the effects ends where one of them is new (`tick_effects`).
+dead or the end). In its last tick that is `create_or_extend_raid`: no raid in the nether, nor where the rule `raids` says no. The bad omen is still
+there in the tick the raid omen comes in, and goes in the next: the walk over the effects ends where one of them is new (`tick_effects`).
 
 ## An illager that casts spells
 
@@ -85,7 +85,8 @@ spell takes (`SpellTicks`), what is shown of it, and the two kinds of goal every
 its numbers and its two sounds, a goal whose state begins with a `SpellState`, and four functions - `spell_can_use` and what the spell asks
 beside it, `spell_can_continue`, `begin`, and a tick that is `if (!due(state)) return;`, the spell, `cast` (its mob may be gone by then: `t.row`
 is asked for again after whatever makes or hurts). Such a goal has no flags and is ticked with every other tick, so a warmup of twenty ticks
-is ten of its ticks. Around it stands the casting goal, which has the mob stand and look on until the time is up.
+is ten of its ticks, the one it began in the first: the spell is done eighteen ticks behind that. What a spell gives its own mob goes through
+`add_own_effect`. Around it stands the casting goal, which has the mob stand and look on until the time is up.
 
 - **Fangs** (`evoker_fangs.cpp`, and `fangs.hpp` for what needs no game: where a spell puts them, what one does in which of its ticks) are no
   projectile, whatever their package says: a row of the entity table that goes nowhere, in `still_grid_`, with a turn of its own
@@ -102,7 +103,8 @@ is ten of its ticks. Around it stands the casting goal, which has the mob stand 
 
 - **It begins** with `create_or_extend_raid(pi, pos)`: a player's raid omen that has run out, at the place it was had. The centre is the middle
   of the village's points of interest that are held within 64 blocks (`villages.md`), and the place itself where there are none.
-- **It goes on** while the chunk of its centre is here (`active`) and that is in a village; when it is in none any more it goes to the nearest
+- **It goes on** while somebody has the chunk of its centre (`active`: `Game::somebody_has`, and not whether the chunk is in the world still, which it is
+  for some hundred ticks when everybody has left) and that is in a village; when it is in none any more it goes to the nearest
   section within two that is (`move_raid_centre`).
 - **A wave** comes when nobody of the last is left and its three hundred ticks have run (`should_spawn_group`), three, five or seven of them by the
   difficulty it began on, and one more for an omen of two and up. `spawn_wave`: the first who may lead leads.
@@ -141,6 +143,9 @@ is within thirty-two, and forty ticks after that all of them within forty-eight 
 ## Where this differs from vanilla
 
 - `ObtainRaidLeaderBannerGoal` remembers eight banners it found no way to, not any number.
+- What somebody has goes by the view its client asks for, in vanilla by the server's `view-distance`: with a view of two chunks a raid six chunks off waits,
+  and a wave comes from within three chunks of somebody (`find_wave_pos` asks for places that tick).
+- An import does not take a vanilla world's raids: its villages are none until somebody takes a bed (`villages.md`), so each would be over in its first tick.
 - The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
 - Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`), the
   debug subscription `minecraft:raids`.

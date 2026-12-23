@@ -275,6 +275,7 @@ Game::Used Game::use_shelf(u32 pi, BlockPos pos, BlockState state, const BlockIn
     const ItemStack removed = c.items[slot];
     c.items[slot] = held;
     p.menu.inv.selected_item() = p.instabuild() && removed.empty() ? held : removed;
+    ++p.menu.inv.hand_moved;
     touch_inventory(pi);
     // (ShelfBlockEntity.setChanged - of a swap of nothing with nothing too - with ITEM_INTERACT_FINISH: "newInventoryItem
     // .has(USE_EFFECTS) && !newInventoryItem.get(USE_EFFECTS).interactVibrations() ? null : ..", so of an empty hand as well.)

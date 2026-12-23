@@ -35,7 +35,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
   and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
   horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - **A class that does something as somebody gets on or off** (`addPassenger`, `removePassenger`) has `ClassHooks::boarded` and `got_off`,
-  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk.
+  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk. A player who
+  quits gets off first (`remove_player`: `PlayerList.remove`'s `stopRiding`), and only then what was theirs alone leaves with them.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -368,7 +369,7 @@ the piglins about mind it, a chest's (`piglins::anger_nearby`; whoever breaks on
 **On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
 only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
 
-Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a sulfur cube: `kMoverNone`) neither pushes a boat
+Not here: `controlBoat`, the rocking and the splashes, which are its client's. What has no tick here (a mannequin: `kMoverNone`) neither pushes a boat
 nor is pushed by one, as with everybody else.
 
 How one drifts is held to the bit by `physics_probe.py`'s lot `boat_` (`tests/unit/data/physics_boats.bin`, `Boat.ReplaysWhatAVanillaServerRecorded`,
