@@ -9,13 +9,12 @@
 //     an animal of its kind looks like: an axolotl's and a tropical fish's variant, a salmon's size, how far a pufferfish is
 //     blown up, a tadpole's age (entity::Cold::figure, entity/bucketed.hpp) - and that it was in a bucket (Cold::from_bucket)
 //
-// The four fish think (server/mobs/mob_fish.cpp). A tadpole, an axolotl and a cube have no mind here, so what comes out of a
-// bucket of theirs is what /summon makes: a tadpole and a cube stay where they are put, an axolotl falls and is pushed. What is
-// therefore not here: that they swim, play dead, heal; that a tadpole grows into a frog (its age is kept as it is, and goes into
-// the bucket and out of it); that being out of a bucket keeps one from being removed far from everybody (nothing here removes
-// them). An axolotl's HuntingCooldown, which is its brain's, is lost in a bucket. That one of those that stand still has no
-// gravity is not known of them (they all have the flag here): no bucket says so. A sulfur cube is of size one
-// (gen_attributes.py), so a grown one comes out as small as a young one. Nor are here: statistics and advancements.
+// A fish, a tadpole and an axolotl think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp): what their minds make of
+// it - that one that was in a bucket is never removed for being far from everybody, that an axolotl's bucket keeps for how long
+// it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. A cube has no mind here, so what comes
+// out of its bucket is what /summon makes: it stays where it is put. That it has no gravity is not known of it (it has the flag
+// here as it is): no bucket says so. A sulfur cube is of size one (gen_attributes.py), so a grown one comes out as small as a
+// young one. Nor are here: statistics and advancements.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -23,7 +22,7 @@
 #include "item/bundle.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
-#include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/fluid.hpp"
 
@@ -96,15 +95,6 @@ void Game::set_from_bucket(u32 row) {
     ents_.dirty[row] |= 1u << of.from_bucket;
 }
 
-// The finalizeSpawn of the class, of one that comes by itself: Axolotl's before Mob's. (A fish's is behind its hook:
-// mob_fish.cpp.) (An axolotl's "getVariant" is one of two that were drawn for its group: of one alone, one of the two. Its
-// variants but the blue one.)
-void Game::finalize_bucketed(u32 row) {
-    if (LIKELY(ents_.type[row] != entity_type::kAxolotl)) return;
-    const u32 pair[2] = {random_int(4), random_int(4)};  // Axolotl.Variant.getCommonSpawnVariant
-    set_figure(row, static_cast<i32>(pair[random_int(2)]));
-}
-
 // applyImplicitComponents of the seven: what a stack - an egg, a bucket - says its mob is.
 void Game::take_bucketed_components(u32 row, const ItemStack& stack) {
     const auto value = [&](u32 component, i32 otherwise) -> i32 {  // (an enum's id: held to its constants when it was decoded)
@@ -141,16 +131,6 @@ void Game::take_bucketed_components(u32 row, const ItemStack& stack) {
             ents_.make_cold(row).drop_chance[item::equip::kBody] = 2.0f;  // DropChances.PRESERVE_ITEM_DROP_CHANCE
             return;
         }
-        default: return;
-    }
-}
-
-// Mob.playAmbientSound of those of them that say anything and do not think - one that does has said it (Axolotl.getAmbientSound:
-// "isInWater() ? AXOLOTL_IDLE_WATER : AXOLOTL_IDLE_AIR" - one that has just been made has not looked yet, and is in none).
-void Game::play_bucketed_ambient(u32 row) {
-    if (mind_of(ents_.slot[row])) return;
-    switch (ents_.type[row]) {
-        case entity_type::kAxolotl: return make_sound(row, gen::sound::kEntityAxolotlIdleAir);
         default: return;
     }
 }
@@ -288,8 +268,8 @@ bool Game::let_out_of_bucket(u32 pi, const ItemStack& stack, BlockPos at) {
             tag = kept.root();
         load_from_bucket(row, tag);
         set_from_bucket(row);
-        if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);
-        play_bucketed_ambient(row);
+        if (const auto fn = hooks_of(type).from_bucket; fn != nullptr) fn(*this, row, tag);
+        if (const ai::Mind* m = mind_of(slot)) play_ambient_sound(row, *m);  // (it has not looked yet whether it is in water)
         wake(slot);
     }
     game_event(events::kEntityPlace, at, pi);
@@ -385,6 +365,7 @@ bool Game::save_to_bucket(u32 row, ItemStack& bucket) const {
     if (type == entity_type::kAxolotl) w.put_int("Age", age_of(row)), w.put_byte("AgeLocked", locked);
     if (type == entity_type::kTadpole) w.put_int("Age", figure(row)), w.put_byte("AgeLocked", locked);
     if (type == entity_type::kSulfurCube) w.put_int("age", age_of(row)), w.put_byte("age_locked", locked);
+    if (const auto fn = hooks_of(type).to_bucket; fn != nullptr) fn(*this, row, w);
     w.end_compound();
     // As a stack has it: read as anybody's value is, which puts its entries in the order vanilla's have.
     if (item::check_value(comp::kBucketEntityData, {built.data, built.len}, data) != item::Verdict::kOk) return false;
