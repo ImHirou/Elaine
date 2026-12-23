@@ -646,7 +646,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             }
         }
         // (Of one that has thought it was asked before it did: think_at_rest.)
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
+            mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims))
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);

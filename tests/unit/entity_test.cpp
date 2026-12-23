@@ -2695,8 +2695,9 @@ TEST(Tracker, WhoStandsInAVillageIsShownAsWhatATagSaidOfThem) {
 
 TEST(Tracker, AZombieVillagerIsShownYoungAndOnItsWayBack) {
     // A client draws it by what every zombie shows (Zombie.DATA_BABY_ID, and DATA_DROWNED_CONVERSION_ID, by which one shakes that
-    // drowns - a tag may say it of this one, which never does) and by its own (ZombieVillager.DATA_CONVERTING_ID: it shakes on its
-    // way back). Whoever comes later is shown the same, and what ends is told as ended. A drowned is a zombie too, and may be young.
+    // drowns - a tag may say it of this one, which never does) and by its own (ZombieVillager.DATA_CONVERTING_ID: it shakes on
+    // its way back). Whoever comes later is shown the same, and what ends is told as ended. A drowned is a zombie too, and may be
+    // young.
     namespace cold = entity::cold;
     World w;
     const u32 a = w.add_player(0.5, 64, 0.5, 10);
