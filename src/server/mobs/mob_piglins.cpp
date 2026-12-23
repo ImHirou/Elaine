@@ -19,7 +19,11 @@
 //   * PiglinArmPose, and that one shakes while it converts: its client works both out of what it is shown (Piglin.getArmPose:
 //     that it dances, draws its crossbow, is aggressive, what is in its hands; the renderer: that it is not immune, and where it
 //     is);
-//   * /item and a predicate on an entity's slots, which know hands and what is worn (Piglin.getSlot: its eight, from 300 on);
+//   * getSlot, its eight slots by number (from 300 on): for /item, which no command here is, and for a predicate on an entity's
+//   slots;
+//   * the world's own sequence for what it gives (the table's "random_sequence": what the first, the second ingot of a world
+//   gives goes
+//     by its seed): Game::mob_loot draws all that a mob gives by the game's source. The odds are the same;
 //   * the advancements (THROWN_ITEM_PICKED_UP_BY_ENTITY, "distract_piglin" and its like).
 #include "server/mobs/piglin_ai.hpp"
 
@@ -64,7 +68,6 @@ constexpr i64 kAdmireDuration = 119;                       // ...ADMIRE_DURATION
 constexpr i64 kEatCooldown = 200;                          // ...EAT_COOLDOWN
 constexpr i64 kHitByPlayerTimeout = 400;                   // ...HIT_BY_PLAYER_MEMORY_TIMEOUT
 constexpr i64 kBabyFleesFor = 100;                         // ...BABY_FLEE_DURATION_AFTER_GETTING_HIT
-constexpr i32 kTimeBetweenHunts[2] = {600, 2400};          // ...TIME_BETWEEN_HUNTS: TimeUtil.rangeOfSeconds(30, 120)
 constexpr i32 kRetreatDuration[2] = {100, 400};            // ...RETREAT_DURATION: (5, 20)
 constexpr double kPlayerAngerRange = 16.0;                 // ...PLAYER_ANGER_RANGE
 constexpr double kDistanceFromZombified = 6.0;             // ...DESIRED_DISTANCE_FROM_ZOMBIFIED
@@ -122,6 +125,8 @@ bool ClassCode<Piglin>::can_be_hunted(const Game& g, u32 row) {
 
 bool ClassCode<Piglin>::zombified(u32 type) { return type == entity_type::kZombifiedPiglin || type == entity_type::kZoglin; }
 
+// isNearZombified. (One that has gone at once, through a portal or with its chunk, is nobody here: vanilla's memory is where it
+// was until the sensor looks again.)
 bool ClassCode<Piglin>::near_zombified(const T& t) {
     const u32 who = remembered(t, mobs::kMemoryNearestVisibleZombified);
     return UNLIKELY(who != kNone) && closer_than(t.g.ents_, t.row, who, kDistanceFromZombified);
@@ -217,8 +222,8 @@ void each_piglin(Game::MobTick& t, const entity::Store& ents, u32 memory, F&& te
 }  // namespace
 
 // dontKillAnyMoreHoglinsForAWhile. (Of a brute, which remembers no such thing, the draw is made all the same.)
-void ClassCode<Piglin>::dont_hunt_for_a_while(T& t) {
-    ai::set_flag(*t.brain, *t.def, mobs::kMemoryHuntedRecently, true, between(t, kTimeBetweenHunts));
+void ClassCode<Piglin>::dont_hunt_for_a_while(T& t, ai::Brain& b, const ai::BrainDef& d) {
+    ai::set_flag(b, d, mobs::kMemoryHuntedRecently, true, between(t, kTimeBetweenHunts));
 }
 
 void ClassCode<Piglin>::set_anger_target(T& t, u32 target) {
@@ -691,9 +696,10 @@ void ClassCode<Piglin>::step(T& t) {
     Game& g = t.g;
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    const u8 old = ai::active_non_core(b);
+    // (getActiveNonCoreActivity, before and behind: one is active beside the core ones, which always are.)
+    const u32 old = b.active;
     ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-    if (ai::active_non_core(b) != old)
+    if (b.active != old)
         if (const u32 sound = sound_of_activity(g, t.row, t.mind); sound != mobs::kNoSound) g.make_sound(t.row, sound);
     g.set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
     // "if (!hasMemoryValue(RIDE_TARGET) && isBabyRidingBaby(body)) stopRiding()"
@@ -899,7 +905,7 @@ struct ClassCode<PiglinBrute> {
 
     // PiglinBruteAi.playActivitySound: "if (activity == Activity.FIGHT) body.playAngrySound()"
     static void activity_sound(T& t) {
-        if (ai::active_non_core(*t.brain) == mobs::kActivityFight) t.g.make_sound(t.row, gen::sound::kEntityPiglinBruteAngry);
+        if (ai::is_active(*t.brain, mobs::kActivityFight)) t.g.make_sound(t.row, gen::sound::kEntityPiglinBruteAngry);
     }
 
     // customServerAiStep, behind its brain's tick: updateActivity, and maybePlayActivitySound - in a fight it is heard some once
@@ -907,9 +913,9 @@ struct ClassCode<PiglinBrute> {
     static void step(T& t) {
         ai::Brain& b = *t.brain;
         const ai::BrainDef& d = *t.def;
-        const u8 old = ai::active_non_core(b);
+        const u32 old = b.active;
         ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-        if (ai::active_non_core(b) != old) activity_sound(t);
+        if (b.active != old) activity_sound(t);
         t.g.set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
         if (static_cast<double>(t.next_float()) < kAngrySoundLikelihood) activity_sound(t);
         ClassCode<Piglin>::converts(t);
