@@ -159,11 +159,14 @@ void Game::make_brain(ai::Mind& m) {
         Game& g;
         u32 next_int(u32 bound) { return g.random_int(bound); }
     } draws{*this};
-    ai::brain_init(*brain_of(m), brain_def(type.brain), type.brain, draws);
+    ai::Brain& b = *brain_of(m);
+    const ai::BrainDef& d = brain_def(type.brain);
+    ai::brain_init(b, d, type.brain, draws);
+    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
 }
 
 // A brain as its class makes it (Brain.Provider.makeBrain), with what was kept of the one before it, or in a tag
-// ("brain.setMemoryInternal(type, value, ttl)"; of a type the brain has not, nothing).
+// ("brain.setMemoryInternal(type, value, ttl)"; of a type the brain has not, nothing) - and at what its schedule has for it.
 void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept) {
     ai::Brain& b = *brain_of(mind);
     const ai::BrainDef& d = brain_def(brain);
@@ -189,6 +192,7 @@ void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> 
             default: m->v.time = s.value;
         }
     }
+    ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
 }
 
 void Game::end_brain(ai::Mind& m) {
@@ -229,17 +233,20 @@ void Game::brain_tick(MobTick& t) {
 // remembers what a tag would keep. The same brain again is one made anew too. In the middle of its own tick - a behaviour that
 // gives it a trade - it waits until that is over. (Vanilla's goes on with the old brain's list for the rest of that tick, whose
 // behaviours then ask the new brain's memories.)
+// Whoever has the mob's MobTick in hand - a `step` hook - changes it by that: the rows and the slots of its memories are the new
+// brain's from there on, and `t.def` says so.
+void Game::change_brain(MobTick& t, u32 brain) {
+    if (t.brain->ticking)
+        t.brain->next = static_cast<u8>(brain);
+    else
+        renew_brain(t, brain);
+}
 void Game::change_brain(u32 row, u32 brain) {
-    ai::Mind* mind = mind_of(ents_.slot[row]);
-    ai::Brain* b = mind ? brain_of(*mind) : nullptr;
-    if (!b) return;
-    if (b->ticking) {
-        b->next = static_cast<u8>(brain);
-        return;
-    }
     const u32 slot = ents_.slot[row];
+    ai::Mind* mind = mind_of(slot);
+    if (!mind || !brain_of(*mind)) return;
     MobTick t = tick_of(slot, row, *mind, kind_of(slot, row));
-    renew_brain(t, brain);
+    change_brain(t, brain);
 }
 void Game::renew_brain(MobTick& t, u32 brain) {
     ai::Brain& b = *t.brain;
@@ -270,17 +277,12 @@ void Game::renew_brain(MobTick& t, u32 brain) {
 }
 
 // EnvironmentAttributeSystem.getValue of what a brain's schedule is (gen::mobs::kSchedule*), whose timeline runs in every
-// dimension (#universal) and by the overworld's clock: the activity of the last keyframe the day has come to - and before
-// the first of them, the one the day before ended with (its value is a step's: LerpFunction.ofStep). IDLE of none.
+// dimension (#universal) and by the overworld's clock (ai::activity_at).
 u32 Game::scheduled_activity(u32 schedule) const {
     std::span<const mobs::ScheduleFrame> frames;
     if (schedule == mobs::kScheduleVillager) frames = mobs::kScheduleVillagerActivityFrames;
     if (schedule == mobs::kScheduleBabyVillager) frames = mobs::kScheduleBabyVillagerActivityFrames;
-    const i64 day = (clocks_[reg::world_clock::kOverworld].total_ticks % 24000 + 24000) % 24000;  // Math.floorMod
-    u32 activity = mobs::kActivityIdle;
-    for (const mobs::ScheduleFrame& f : frames)
-        if (day >= f.from) activity = f.activity;
-    return activity;
+    return ai::activity_at(frames, clocks_[reg::world_clock::kOverworld].total_ticks);
 }
 
 // Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
@@ -948,7 +950,8 @@ bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
                     if (saved.places.size() ==
                         (memory == mobs::kMemorySnifferExploredPositions ? ai::kPlacesMost : ai::kPlacesOfTag))
                         break;
-                    if (ai::Place place; place_of(e, place)) saved.places.push_back(place);
+                    if (ai::Place place; place_of(e, place) && !ai::in_set_already(saved.places, place, memory))
+                        saved.places.push_back(place);
                 }
                 break;
             case mobs::kValueGlobal:
