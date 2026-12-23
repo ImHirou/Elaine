@@ -3,6 +3,7 @@
 
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_POI_HPP
 
 namespace world {
 
@@ -15,7 +16,7 @@ namespace path = proto::gen::path;
 // blocks one by one: bit 0, a state whose collision shape reaches out of its block
 // (BlockState.hasLargeCollisionShape); bit 1, one that acts on an entity in it or on it; bit 2, one
 // that breaks a fall (#fall_damage_resetting); bit 3, one a path keeps away from that is no fluid
-// (a cactus, a fire: path::kDanger).
+// (a cactus, a fire: path::kDanger); bit 4, one that is a point of interest (a bed, a bell, a hive).
 u32 traits_of_section(const Section& s) {
     if (s.bits == 0) return section_traits(s.single);
     u32 t = 0;
@@ -59,12 +60,13 @@ u32 section_traits(BlockState s) {
                 ? 2u
                 : 0u) |
            ((m.flags & physics::kFallResetting) ? 4u : 0u) |
-           (((path::kDanger >> (path::kState[s] & path::kTypeMask)) & 1) ? 8u : 0u);
+           (((path::kDanger >> (path::kState[s] & path::kTypeMask)) & 1) ? 8u : 0u) | (proto::gen::poi::kOfState[s] ? 16u : 0u);
 }
 
 u32 fill_section_masks(Chunk& c) {
     u32 any = 0;
-    c.filled_sections = c.large_sections = c.entity_sections = c.fall_sections = c.fluid_sections = c.danger_sections = 0;
+    c.filled_sections = c.large_sections = c.entity_sections = c.fall_sections = c.fluid_sections = c.danger_sections =
+        c.poi_sections = 0;
     for (u32 si = 0; si < c.sections_count; ++si) {
         const u32 traits = traits_of_section(c.sections[si]), bit = 1u << si;
         if (!c.sections[si].only_air()) c.filled_sections |= bit;
@@ -73,6 +75,7 @@ u32 fill_section_masks(Chunk& c) {
         if (traits & 2) c.entity_sections |= bit;
         if (traits & 4) c.fall_sections |= bit;
         if (traits & 8) c.danger_sections |= bit;
+        if (traits & 16) c.poi_sections |= bit;
         any |= traits;
     }
     return any & 3;

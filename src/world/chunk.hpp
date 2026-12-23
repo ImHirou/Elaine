@@ -267,6 +267,9 @@ struct Chunk {
     // a cactus, a fire, a wither rose (path::kDanger; water and lava are fluid_sections'). What the search asks
     // before it reads the cells around one (ai::cell_type).
     u32 danger_sections = 0;
+    // ...and those that hold, or held, a point of interest (poi::kOfState): what the dimension's index of them looks at as the
+    // chunk comes (poi::Index::adopt). Most chunks have none.
+    u32 poi_sections = 0;
     // ---- block ticks. Which chunks are simulated is the game's to say, by the players' simulation
     // distance: how many of them have this chunk within it (ChunkLevel.isEntityTicking: where mobs come, and random
     // ticks - Dimension::ticks_at_random), and how many within one chunk more (scheduled ticks: isBlockTicking).

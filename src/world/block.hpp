@@ -113,7 +113,8 @@ ALWAYS_INLINE bool collision_face_full(BlockState s, u32 dir) {
 
 // What a state means to the queries that ask a chunk about its sections first (Chunk::large_sections
 // and the masks beside it): bit 0 a collision shape that reaches out of its cell, bit 1 it acts on
-// an entity in it or on it, bit 2 it breaks a fall, bit 3 a path keeps away from it. (world/chunk.cpp)
+// an entity in it or on it, bit 2 it breaks a fall, bit 3 a path keeps away from it, bit 4 it is a point of interest.
+// (world/chunk.cpp)
 u32 section_traits(BlockState s);
 
 // ---- cold tables (world/block.cpp)

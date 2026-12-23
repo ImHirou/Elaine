@@ -108,6 +108,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     if (const u32 portal = world::block_of(static_cast<BlockState>(gen::block::kNetherPortal));
         UNLIKELY((old_block == portal) != (new_block == portal)))
         portal_block_changed(pos, new_block == portal);
+    // ServerLevel.updatePOIOnBlockStateChange: every point of interest (world/poi.hpp).
+    if (UNLIKELY(world::poi::kOfState[old] != world::poi::kOfState[state])) poi_.changed(pos, old, state);
     if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron))
         sky_chunks_.add(pos.x >> 4, pos.z >> 4, SkyChunks::kCauldron);
     // ...and where the lightning rods are, by chunk (server/lightning.cpp).

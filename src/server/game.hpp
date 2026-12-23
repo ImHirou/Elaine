@@ -59,6 +59,7 @@
 #include "server/items/maps.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/mobs/custom_spawners.hpp"
 #include "server/mobs/horses.hpp"
 #include "server/mobs/mounts.hpp"
 #include "server/mobs/spawning.hpp"
@@ -77,6 +78,7 @@
 #include "world/dimension.hpp"
 #include "world/fluid.hpp"
 #include "world/generator.hpp"
+#include "world/poi.hpp"
 #include "worldgen/generator.hpp"
 
 namespace proto::gen::mobs {
@@ -2779,6 +2781,27 @@ class Game {
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
     bool survival_player_within(double x, double y, double z, double range) const;
     float slime_surface_chance() const;
+    // SpawnUtil.trySpawnMob: a mob somewhere about a place, on the first ground there is in a column that is drawn. Its slot;
+    // kNone: no try found a place (server/mobs/custom_spawners.cpp).
+    u32 try_spawn_mob(u32 type, SpawnReason why, proto::BlockPos start, i32 attempts, i32 xz, i32 y, SpawnStrategy strategy,
+                      bool check_collisions);
+    // ---- the custom spawners (server/mobs/custom_spawners.*): ServerLevel.tickCustomSpawners, one function each.
+    void tick_custom_spawners(bool enemies);
+    void tick_phantom_spawner(bool enemies);
+    void tick_patrol_spawner(bool enemies);
+    void tick_cat_spawner(bool enemies);
+    void tick_village_siege(bool enemies);
+    void tick_trader_spawner(bool enemies);
+    CustomSpawners custom_spawners_;
+    // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
+    // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
+    i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
+    bool close_to_village(proto::BlockPos pos, i32 sections) const {
+        return sections <= world::poi::kMaxVillageDistance && sections_to_village(pos) <= sections;
+    }
+    bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
+    void load_poi();
+    void save_poi();
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -5235,6 +5258,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
+    world::poi::Index poi_;            // the dimension's points of interest, and its villages (docs/conventions/villages.md)
     double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.

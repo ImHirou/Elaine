@@ -40,6 +40,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
+  poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
   riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
@@ -76,6 +77,7 @@ import gen_food
 import gen_commands
 import gen_game
 import gen_leashes
+import gen_poi
 import gen_mining
 import gen_physics
 import gen_riding
@@ -3959,6 +3961,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                                                   static_regs["minecraft:entity_type"]["entries"].items()},
                                              block_ids, flatten_tags(data.tags("block"), block_ids, "minecraft:block")["minecraft:fences"],
                                              gen_physics.cdouble)
+    poi_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:point_of_interest_type"]["entries"].items()}
+    tables.update(gen_poi.emit(hdr, version, d, game, static_regs,
+                               flatten_tags(data.tags("point_of_interest_type"), poi_ids, "minecraft:point_of_interest_type")))
     event_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:game_event"]["entries"].items()}
     tables["game_events.hpp"] = gen_events.emit(hdr, version, static_regs,
                                                 flatten_tags(data.tags("game_event"), event_ids, "minecraft:game_event"),

@@ -382,6 +382,7 @@ add_library(core STATIC
   src/world/generator.cpp
   src/world/dimension.cpp
   src/world/collide.cpp
+  src/world/poi.cpp
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
@@ -568,6 +569,7 @@ if(MC_TESTS)
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
+      tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp
       tests/unit/ticks_test.cpp
       tests/unit/fluid_test.cpp

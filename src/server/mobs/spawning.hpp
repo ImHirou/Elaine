@@ -31,6 +31,13 @@ enum class SpawnReason : u8 {
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
 };
 
+// SpawnUtil.Strategy: on what Game::try_spawn_mob puts somebody.
+enum class SpawnStrategy : u8 {
+    kLegacyIronGolem,     // LEGACY_IRON_GOLEM: something solid under air or a liquid, and no glass, leaves, ice, ...
+    kOnCollider,          // ON_TOP_OF_COLLIDER: a whole top under what nothing runs into
+    kOnColliderNoLeaves,  // ON_TOP_OF_COLLIDER_NO_LEAVES
+};
+
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
 
