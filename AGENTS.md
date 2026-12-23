@@ -272,5 +272,6 @@ changing that area:
 | `riding.md` | who sits on whom, who steers, boats, mounts: one way on and off, what a vehicle is asked, how riders tick, are kept and cross |
 | `leashes.md` | a mob on a lead: the ways on and off one, the pull's place in a tick, a mob's home, the knot |
 | `placed-entities.md` | item frames, paintings, cushions, armor stands, a map in a frame: how each is made and goes |
+| `records.md` | what a player did, counted and told: statistics, the triggers of advancements and where they are said, the recipe book, the scoreboard and its teams - one for the server, behind a mutex, and what a game has of it |
 | `end.md` | the dragon of the end, the crystals, the fight, clouds and boss bars: who owns what, a dragon's parts and their ids, who finds them by a box |
 | `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-8 of 9 built: players, entities and a command's reach cross, by portals too**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |

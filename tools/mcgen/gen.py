@@ -43,6 +43,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
   poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
+  stats.hpp           the statistics there are; triggers.hpp: the triggers of advancements (gen_stats.py)
   riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
@@ -85,6 +86,7 @@ import gen_physics
 import gen_raids
 import gen_riding
 import gen_spawning
+import gen_stats
 import gen_steps
 import gen_worldgen
 import mcgen
@@ -4061,6 +4063,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     stats.update(tables.pop("_stats"))
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
+    tables.update(gen_stats.emit(hdr, static_regs))
     tables["leashes.hpp"] = gen_leashes.emit(hdr, version, game, {n.split(":", 1)[1]: e["protocol_id"] for n, e in
                                                                   static_regs["minecraft:entity_type"]["entries"].items()},
                                              block_ids, flatten_tags(data.tags("block"), block_ids, "minecraft:block")["minecraft:fences"],

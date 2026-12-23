@@ -69,6 +69,8 @@
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/precipitation.hpp"
+#include "server/records/records.hpp"
+#include "server/records/scoreboard.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
 #include "server/save/player_data.hpp"
@@ -210,6 +212,7 @@ class Game {
     struct Commands;  // the server's own commands (server/commands/commands.cpp)
     struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
+    struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -538,6 +541,11 @@ class Game {
         } shoulders[2];
         bool shouldered = false;
         i64 shouldered_at = 0;
+        // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
+        Records records;
+        // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
+        // where what listens is (server/records/advancements.cpp).
+        u64 listens = 0;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
@@ -3303,6 +3311,32 @@ class Game {
         return server::in_search(ents_.x[row], ents_.y[row], ents_.z[row], box);
     }
     entity::Ref refer_to(u32 row) const { return {ents_.uuid[row], ents_.handle(row), true}; }  // EntityReference.of(entity)
+
+    // ---- what is kept of what a player did (docs/conventions/records.md). Whoever counts or tells something of a player says it
+    // through these and through Game::Criteria (server/records/criteria.hpp), and in no other way.
+    // ServerPlayer.awardStat, resetStat: the statistic, and every objective of the scoreboard that counts it
+    // (server/records/stats.cpp).
+    void award_stat(u32 pi, stat::Id id, i32 n = 1);
+    void award_stat(u32 pi, stat::gen::Custom which, i32 n = 1) { award_stat(pi, stat::custom(which), n); }
+    void reset_stat(u32 pi, stat::Id id);
+    void send_stats(u32 pi);  // ServerStatsCounter.sendStats: what changed since it asked last
+    // PlayerAdvancements (server/records/advancements.cpp): of who has just joined, before anything is told; award, revoke
+    // (false: nothing changed); flushDirty.
+    void begin_advancements(u32 pi);
+    bool award_criterion(u32 pi, u32 criterion);
+    bool revoke_criterion(u32 pi, u32 criterion);
+    void flush_advancements(u32 pi, bool show);
+    // ServerPlayer.awardRecipes, resetRecipes: how many of them were new, were known (server/records/recipe_book.cpp).
+    i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
+    i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
+    void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
+    // The scoreboard (server/records/scoreboard.cpp): all of it to who has just joined (PlayerList.updateEntireScoreboard); what
+    // of it changed since, in any dimension, to every player of this game - once a loop, and behind whatever here changed it.
+    void send_scoreboard(u32 pi);
+    void tell_scoreboard();
+    // Scoreboard.forAllObjectives(criterion, player, add(n) | set(n)): nothing, and next to no time, where no objective has it.
+    void score_add(u32 pi, criterion::Id of, i32 n);
+    void score_set(u32 pi, criterion::Id of, i32 n);
 
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
     // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.

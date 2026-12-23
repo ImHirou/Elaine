@@ -53,6 +53,9 @@
     "proto/gen/v777/leashes.hpp"  // who can be put on a lead, and how it is led (server/entities/leashes.cpp)
 #define PROTO_GEN_POI_HPP \
     "proto/gen/v777/poi.hpp"  // points of interest: their types, and which a block state is (through world/poi.hpp)
+#define PROTO_GEN_STATS_HPP "proto/gen/v777/stats.hpp"  // the statistics there are (through server/records/stats.hpp)
+#define PROTO_GEN_TRIGGERS_HPP \
+    "proto/gen/v777/triggers.hpp"  // the triggers of advancements (through server/records/advancements.hpp)
 #define PROTO_GEN_RIDING_HPP \
     "proto/gen/v777/riding.hpp"  // who can sit on whom, and where (through entity/riding.hpp, phys/riding.hpp)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/items/loot.cpp only)

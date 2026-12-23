@@ -103,6 +103,11 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         out.commit(p);
     }
     out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.since_rest)));
+    for (const std::vector<u8>* kept : {&d.stats, &d.advancements, &d.recipes}) {
+        p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + kept->size()), static_cast<u32>(kept->size()));
+        if (!kept->empty()) p = proto::put_bytes(p, kept->data(), kept->size());
+        out.commit(p);
+    }
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -334,6 +339,13 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     if (version >= 17) {
         out.since_rest = static_cast<i32>(r.be32());
         if (!r.ok || out.since_rest < 0) return false;
+    }
+    for (std::vector<u8>* kept : {&out.stats, &out.advancements, &out.recipes}) {
+        kept->clear();
+        if (version < 18) continue;
+        const std::span<const u8> bytes_of = r.bytes(r.varint());  // (what they say is their own classes' to read)
+        if (!r.ok) return false;
+        kept->assign(bytes_of.begin(), bytes_of.end());
     }
     return r.done();
 }

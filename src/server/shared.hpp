@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
 #include "worldgen/random.hpp"
 
@@ -78,6 +79,10 @@ class Shared {
     // the mutex; read by any thread at any time, as a game's count of loops is.
     i32 last_map() const { return last_map_.load(std::memory_order_relaxed); }
 
+    // The scoreboard, behind a mutex of its own (docs/conventions/records.md): a game that holds this may hold that too, and
+    // never the other way about.
+    Scoreboard& scoreboard() { return scoreboard_; }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -92,6 +97,7 @@ class Shared {
     std::vector<RandomSequence> sequences_;
     std::atomic<i32> last_map_;
     std::vector<MapStart> map_starts_;
+    Scoreboard scoreboard_;
 };
 
 }  // namespace server

@@ -354,7 +354,8 @@ set(MC_GAME_SOURCES
 )
 # The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
 # is not entered here.
-file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp)
+# So are the files of what is kept of what players did (docs/conventions/records.md).
+file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp src/server/records/*.cpp)
 list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp)
 list(APPEND MC_GAME_SOURCES ${mc_mob_sources})
 list(REMOVE_DUPLICATES MC_GAME_SOURCES)
@@ -572,7 +573,7 @@ if(MC_TESTS)
   if(GTest_FOUND)
     enable_testing()
     # (The unit tests of a family of mobs: whatever is there - docs/testing.md, "Where a scenario goes".)
-    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp)
+    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp tests/unit/records/*.cpp)
     add_executable(unit_tests
       tests/unit/varint_test.cpp
       tests/unit/wire_test.cpp

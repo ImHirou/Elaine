@@ -1141,7 +1141,17 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         for (u32 side = 0; side < 2; ++side)  // ...ShoulderEntityLeft, ShoulderEntityRight
             if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
         p.since_rest = saved->since_rest;  // (vanilla's is in the player's stats/<uuid>.json)
+        // What it did (server/records/records.hpp). One of the three that cannot be read is begun anew, and the others stay.
+        const auto keep = [&](auto& into, std::span<const u8> bytes, const char* what) {
+            if (bytes.empty() || into.load(bytes)) return;
+            LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
+            into = {};
+        };
+        keep(p.records.stats, saved->stats, "statistics");
+        keep(p.records.advancements, saved->advancements, "advancements");
+        keep(p.records.recipes, saved->recipes, "known recipes");
     }
+    begin_advancements(pi);
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
         entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
         v.by_player = saved->hurt_by_player, v.by_player_time = saved->hurt_by_player_time;
@@ -1222,9 +1232,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
-    // it predicts), and so on. The recipe book stays empty: nothing is unlocked.
+    // it predicts), and so on.
     out(pi).append(recipes_frame_.data, recipes_frame_.len);
     send_permission_level(pi);  // its permission level, and the commands it may use
+    send_recipe_book(pi);
+    send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.
     broadcast_system(Text::translatable("multiplayer.player.joined").arg(display_name(pi)).color(text::Color::kYellow), pi);
@@ -1692,6 +1704,14 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = p.since_rest;
+    const auto keep = [&](std::vector<u8>& into, const auto& of) {
+        player_scratch_.clear();
+        of.save(player_scratch_);
+        into.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
+    };
+    keep(d.stats, p.records.stats);
+    keep(d.advancements, p.records.advancements);
+    keep(d.recipes, p.records.recipes);
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

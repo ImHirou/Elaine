@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (17)
+//     u8      version (18)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -58,6 +58,9 @@
 //     2 x     who sits on its left and on its right shoulder (ShoulderEntityLeft, ShoulderEntityRight):  - not before version 17
 //             VarInt n + n bytes, the entity as vanilla's tag has it, `id` and all; n = 0: nobody
 //     i32     for how many ticks it has not slept (Stats.TIME_SINCE_REST), not negative            - not before version 17
+//     3 x     its statistics, its advancements, its recipe book (server/records/records.hpp):                - not before version
+//     18
+//             VarInt n + n bytes, which begin with a version of their own; n = 0: a new player's
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -145,10 +148,13 @@ struct PlayerData {
     // For how many ticks it has not slept, nor died: Player::since_rest. 0 where the file says nothing of it (of a version
     // before 17).
     i32 since_rest = 0;
+    // What is kept of what it did, each as its own class writes it (server/records/records.hpp). Nothing - a new player's -,
+    // where the file says nothing of it (of a version before 18).
+    std::vector<u8> stats, advancements, recipes;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 17;
+inline constexpr u8 kPlayerVersion = 18;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
