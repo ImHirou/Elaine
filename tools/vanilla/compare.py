@@ -8,7 +8,7 @@
     tools/vanilla/compare.py container_probe --noise           # ...and each server against itself
 
 The probes that record a scripted session (command_probe.py, component_probe.py, container_probe.py,
-inventory_probe.py, entity_probe.py, swing_probe.py) take a server that runs already, and its
+inventory_probe.py, entity_probe.py, swing_probe.py, records_probe.py) take a server that runs already, and its
 console. This starts both servers at once, records each probe on both side by side, and stops
 both at the end, whatever happened - and leaves the vanilla server of the next run starting behind
 it (below). block_probe.py starts its two servers itself; it is run here
@@ -35,7 +35,7 @@ servers have): a recording is the same script at the same ticks on either, and t
   * Ours runs on a free port, in a world of its own that is removed afterwards.
   * The bots get names made of the time, because vanilla keeps what a player it has seen held.
   * `-k word` is handed to the probes that know it (command_probe's and block_probe's sections,
-    component_probe's cases): they record only the parts whose names hold one of the words.
+    component_probe's cases, records_probe's parts): they record only the parts whose names hold one of the words.
   * `--keep dir` leaves the recordings and the servers' logs there.
   * `--noise`: all of it twice - servers and worlds as new the second time as the first, the
     bots of the same names - and the two recordings of each server are diffed as well. What
@@ -501,7 +501,7 @@ def record_all(args, work: Path, port: int, env: dict, stamp: str) -> dict:
     return out
 
 
-PROBE_NAME = re.compile(r"[PQ]\d[a-d][0-9a-z]{5}C?")   # a bot of this script
+PROBE_NAME = re.compile(r"[PQ]\d[a-z][0-9a-z]{5}C?")   # a bot of this script (records_probe.py names those who join later c, d, e ...)
 
 
 def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp: str) -> dict:
