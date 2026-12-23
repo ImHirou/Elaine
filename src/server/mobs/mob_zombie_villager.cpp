@@ -6,15 +6,15 @@
 //   Zombie (killedEntity, convertVillagerToZombieVillager - so a husk's, a drowned's, a zombified piglin's and a zombie
 //   villager's), ZombieVillager (tick, mobInteract, startConverting, getConversionProgress, finishConversion,
 //   removeWhenFarAway, add / readAdditionalSaveData, setTradeOffers, setGossips, setVillagerXp, initializeZombieVillagerData),
-//   VillagerDataHolder (finalizeVillagerType: of which kind either is, by its biome - VillagerType.byBiome),
-//   Villager.setLastHurtByMob, and onReputationEventFrom, of ZOMBIE_VILLAGER_CURED and VILLAGER_HURT
+//   VillagerDataHolder (finalizeVillagerType: of which kind either is, by its biome - VillagerType.byBiome)
 // How the one becomes the other is Mob.convertTo's, whatever the mob (Game::convert_mob, server/mobs/mob_animals.cpp).
 //
 // The other killedEntity there are: Entity's ("return true"), Creeper's (Game::killed_entity, server/mobs/mob_monsters.cpp) and
 // Player's, which counts a statistic - there are none here.
 //
-// What one hands the other it hands as a tag (what_it_keeps), and the villager's class reads it as it reads its own. A zombie
-// villager does nothing with its offers and its gossip: they lie in entity::Cold::unread, and its experience behind its mind.
+// What one hands the other it hands as a tag (what_it_keeps), and the villager's class writes it and reads it as it does its own
+// (server/mobs/mob_villager.cpp). A zombie villager does nothing with its offers and its gossip: they lie in
+// entity::Cold::unread, and its experience behind its mind.
 //
 // What is NOT here: the advancement of whoever cured one (CURED_ZOMBIE_VILLAGER).
 #include <algorithm>
@@ -24,6 +24,7 @@
 #include "item/trading.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/drowned.hpp"
+#include "server/mobs/villager.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -46,17 +47,10 @@ constexpr u32 kNone = entity::kNone;
 
 constexpr u32 kZombieInfected = 1026, kZombieConverted = 1027;  // LevelEvent.SOUND_ZOMBIE_INFECTED, SOUND_ZOMBIE_CONVERTED
 constexpr u8 kConverting = 16;                                  // EntityEvent.ZOMBIE_CONVERTING: a client hears it be cured
-constexpr u8 kVillagerAngry = 13;                               // EntityEvent.VILLAGER_ANGRY
 
 BlockPos block_position(const entity::Store& ents, u32 row) {
     return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
 }
-
-// GossipType: its name, and by how much one of it weighs.
-constexpr struct {
-    std::string_view name;
-    i32 weight;
-} kGossipKinds[] = {{"major_negative", -5}, {"minor_negative", -1}, {"minor_positive", 1}, {"major_positive", 5}, {"trading", 1}};
 
 // A tag as a mob keeps it (entity::Cold::unread), read. Good for as long as `doc` is.
 nbt::Tag read(std::span<const u8> bytes, nbt::Doc& doc) {
@@ -69,37 +63,21 @@ bool is_gossip(nbt::Tag e) {
     if (e.type != nbt::kCompound || !uuid_of(e.get("Target"), whom)) return false;
     const nbt::Tag type = e.get("Type"), value = e.get("Value");
     if (type.type != nbt::kString || !value.numeric() || value.int_value() <= 0) return false;
-    return std::ranges::any_of(kGossipKinds, [&](const auto& k) { return type.str() == k.name; });
+    for (u32 k = 0; k < Gossips::kKinds; ++k)
+        if (type.str() == Gossips::kind(k).name) return true;
+    return false;
 }
 
 }  // namespace
 
-void zombie_villager::put_gossips(nbt::Tag heard, const Uuid* cured_by, nbt::Writer& w) {
-    static constexpr struct {
-        std::string_view type;
-        i32 value;
-    } kThanks[2] = {{"major_positive", 20}, {"minor_positive", 25}};
-    const auto stays = [&](nbt::Tag gossip) {
-        if (!is_gossip(gossip)) return false;
-        const nbt::Tag type = gossip.get("Type");
-        Uuid whom;
-        return !(cured_by && uuid_of(gossip.get("Target"), whom) && whom == *cured_by &&
-                 (type.str() == kThanks[0].type || type.str() == kThanks[1].type));
-    };
-    u32 count = cured_by ? 2 : 0;
+void zombie_villager::put_gossips(nbt::Tag heard, nbt::Writer& w) {
+    u32 count = 0;
     if (heard.type == nbt::kList)
-        for (const nbt::Tag gossip : heard.elements()) count += stays(gossip);
+        for (const nbt::Tag gossip : heard.elements()) count += is_gossip(gossip);
     w.begin_list("Gossips", count ? nbt::kCompound : nbt::kEnd, count);
     if (heard.type == nbt::kList)
         for (const nbt::Tag gossip : heard.elements())
-            if (stays(gossip)) w.put_raw(gossip.bytes());
-    for (const auto& thanks : kThanks) {
-        if (!cured_by) break;
-        put_uuid(w, "Target", *cured_by);
-        w.put_string("Type", thanks.type);
-        w.put_int("Value", thanks.value);
-        w.end_compound();
-    }
+            if (is_gossip(gossip)) w.put_raw(gossip.bytes());
 }
 
 template <>
@@ -113,8 +91,7 @@ struct ClassCode<struct ZombieVillager> {
     static void what_it_keeps(Game& g, u32 row, std::vector<u8>& out);
     // ...to a villager that is there now, who has what its tag has not as it was made. `undropped`: what it wears for good, by
     // the place in its inventory.
-    static void hand_to_villager(Game& g, u32 row, std::span<const u8> kept, const Uuid* cured_by,
-                                 std::span<const ItemStack> undropped);
+    static void hand_to_villager(Game& g, u32 row, std::span<const u8> kept, std::span<const ItemStack> undropped);
 
     static void start(Game& g, u32 row, ai::Mind& m, const Uuid* starter, i32 time);
     static i32 progress(Game& g, u32 row);
@@ -145,7 +122,7 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
     nbt::Doc doc;
     std::vector<u8> said;
     nbt::Tag own;
-    if (const ai::Mind* m = g.mind_of(slot); villager && m) {
+    if (villager) {
         // "villager.getOffers()": who was never asked for them has them made now - and may have some still to come.
         g.offers_of(row);
         base::ByteBuf its;
@@ -163,28 +140,20 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
     w.root(nbt::kCompound);
     for (const std::string_view key : {"Offers", "DueTrades", "Gossips"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    // (Of a villager without a mind that has no trade, too: getOffers makes it an empty list.)
-    const entity::Cold* c = g.ents_.cold(row);
-    const u8 trade = c ? c->villager_profession : u8{gen::villager_profession::kNone};
-    if (villager && !own.get("Offers") &&
-        (trade == gen::villager_profession::kNone || trade == gen::villager_profession::kNitwit))
-        item::offers_to_nbt({}, w, "Offers");
-    const ai::Mind* m = g.mind_of(slot);
+    const ai::Mind* const m = g.mind_of(slot);
     w.put_int("Xp", villager ? int_or(own, "Xp", 0) : m ? own_of(*m).xp : 0);
     w.end_compound();
     out.assign(kept.data, kept.data + kept.len);
 }
 
-void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kept, const Uuid* cured_by,
-                                       std::span<const ItemStack> undropped) {
+void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kept, std::span<const ItemStack> undropped) {
     nbt::Doc doc;
     const nbt::Tag own = read(kept, doc);
     base::ByteBuf its;
     nbt::Writer w(its);
     w.root(nbt::kCompound);
-    for (const std::string_view key : {"Offers", "DueTrades", "Xp"})
+    for (const std::string_view key : {"Offers", "DueTrades", "Gossips", "Xp"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    zombie_villager::put_gossips(own.get("Gossips"), cured_by, w);
     if (const auto n = std::ranges::count_if(undropped, [](const ItemStack& s) { return !s.empty(); }); n != 0) {
         w.begin_list("Inventory", nbt::kCompound, static_cast<u32>(n));
         for (const ItemStack& s : undropped) {
@@ -195,17 +164,8 @@ void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kep
         }
     }
     w.end_compound();
-    ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
-    if (!m) {  // (it is kept until there is one: server/save/entity_tags.cpp, kUnread)
-        g.ents_.make_cold(row).unread.assign(its.data, its.data + its.len);
-        return;
-    }
     nbt::Doc whole;
-    const nbt::Tag tag = read({its.data, its.len}, whole);
-    MerchantTag goods;
-    read_merchant_tag(tag, goods);
-    g.take_merchant_tag(row, std::move(goods));
-    if (const auto fn = hooks_of(g.ents_.type[row]).loaded) fn(g, row, *m, tag);
+    if (ai::Mind* const m = g.mind_of(g.ents_.slot[row])) Villagers::loaded(g, row, *m, read({its.data, its.len}, whole));
 }
 
 // ---------------------------------------------------------------------------- a villager that a zombie kills
@@ -348,10 +308,16 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
     // (Villager's constructor: "setCanPickUpLoot(true)" - and preserveCanPickUpLoot is not asked for. Which hand it uses is drawn
     // anew.)
     c.bits = static_cast<u16>((c.bits | cold::kPickUpLoot) & ~cold::kLeftHanded);
-    hand_to_villager(g, made, kept, how.has_starter && here() ? &how.starter : nullptr, undropped);
-    // "villager.finalizeSpawn(level, ..., CONVERSION, null)"
+    hand_to_villager(g, made, kept, undropped);
+    // "villager.finalizeSpawn(level, ..., CONVERSION, null)" - and refreshBrain, which is the end of `loaded` here: nothing it
+    // goes by is another behind that -; then who cured it is thanked: "level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player,
+    // villager)".
     g.finalize_spawn(slot, nullptr, SpawnReason::kConversion);
-    if ((made = ents.by_slot(slot)) != kNone) g.add_effect(made, entity::Effect{200, static_cast<u8>(fx::kNausea), 0});
+    if ((made = ents.by_slot(slot)) != kNone) {
+        if (how.has_starter && here())
+            Villagers::on_reputation_event(g, made, ReputationEvent::kZombieVillagerCured, how.starter);
+        g.add_effect(made, entity::Effect{200, static_cast<u8>(fx::kNausea), 0});
+    }
     if (!quiet) g.level_event(kZombieConverted, at, 0);
     return true;
 }
@@ -366,8 +332,7 @@ void ZombieVillagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag)
     if (const nbt::Tag offers = tag.get("Offers"); offers.type == nbt::kCompound)
         item::offers_to_nbt(item::offers_from_nbt(offers), w, "Offers");
     if (const nbt::Tag due = tag.get("DueTrades"); due.type == nbt::kList) w.put_raw("DueTrades", due.type, due.bytes());
-    if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
-        zombie_villager::put_gossips(gossips, nullptr, w);
+    if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList) zombie_villager::put_gossips(gossips, w);
     const bool any = kept.len != none;
     w.end_compound();
     if (any)
@@ -395,84 +360,6 @@ void ZombieVillagers::write(const Game&, u32, const ai::Mind& m, nbt::Writer& w,
     if (all || o.converting) w.put_int("ConversionTime", o.converting ? o.conversion_time : -1);
     if (o.has_starter) put_uuid(w, "ConversionPlayer", o.starter);
     if (all || o.xp != 0) w.put_int("Xp", o.xp);
-}
-
-// ---------------------------------------------------------------------------- what a villager makes of a blow
-
-// Villager.setLastHurtByMob, ahead of LivingEntity's: "serverLevel.onReputationEvent(VILLAGER_HURT, hurtBy, this)" - it thinks
-// the worse of whoever that was: "gossips.add(source.getUUID(), GossipType.MINOR_NEGATIVE, 25)", two hundred at the most
-// (GossipContainer.add) -, and "if (isAlive() && hurtBy instanceof Player) level.broadcastEntityEvent(this, VILLAGER_ANGRY)", of
-// which clouds rise. (What those who see one die of a blow make of it is a mind's: tellWitnessesThatIWasMurdered.)
-void Game::villager_hurt(u32 row, u32 by) {
-    constexpr std::string_view kType = "minor_negative";
-    constexpr i32 kWorse = 25, kWorst = 200;
-    const Uuid whom = ents_.uuid[by];
-    entity::Cold& c = ents_.make_cold(row);
-    nbt::Doc doc;
-    nbt::Tag own;
-    if (!c.unread.empty() && doc.parse(c.unread, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) own = doc.root();
-    const auto is_it = [&](nbt::Tag gossip) {
-        Uuid of;
-        const nbt::Tag type = gossip.get("Type");
-        return gossip.type == nbt::kCompound && type.type == nbt::kString && type.str() == kType &&
-               uuid_of(gossip.get("Target"), of) && of == whom;
-    };
-    i32 value = 0;
-    u32 others = 0;
-    const nbt::Tag heard = own.get("Gossips");
-    if (heard.type == nbt::kList) {
-        for (const nbt::Tag gossip : heard.elements()) {
-            if (is_it(gossip))
-                value = std::clamp(gossip.get("Value").numeric() ? gossip.get("Value").int_value() : 0, 0, kWorst);
-            else
-                others += gossip.type == nbt::kCompound;
-        }
-    }
-    base::ByteBuf kept;
-    nbt::Writer w(kept);
-    w.root(nbt::kCompound);
-    if (own.type == nbt::kCompound)
-        for (const nbt::Tag e : own.entries())
-            if (e.name() != "Gossips") w.put_raw(e.name(), e.type, e.bytes());
-    w.begin_list("Gossips", nbt::kCompound, others + 1);
-    if (heard.type == nbt::kList)
-        for (const nbt::Tag gossip : heard.elements())
-            if (gossip.type == nbt::kCompound && !is_it(gossip)) w.put_raw(gossip.bytes());
-    put_uuid(w, "Target", whom);
-    w.put_string("Type", kType);
-    w.put_int("Value", std::min(value + kWorse, kWorst));
-    w.end_compound();
-    w.end_compound();
-    c.unread.assign(kept.data, kept.data + kept.len);
-    if (alive(row) && by < players_.size()) entity_event(row, kVillagerAngry);
-}
-
-// Villager.getPlayerReputation: "gossips.getReputation(player.getUUID(), type -> true)" - how much of each kind of gossip it has
-// of them, by what that kind weighs (GossipType.weight). What it has heard is in its tag, which is not read for somebody who is
-// not in it at all: a golem asks this every other tick, of every villager about it and of whoever is near.
-i32 Game::villager_reputation(u32 row, const Uuid& of) const {
-    const entity::Cold* c = ents_.cold(row);
-    if (!c || c->unread.empty()) return 0;
-    char as_said[16];  // (four ints, the high one first and big-endian each)
-    store_be64(as_said, of.hi), store_be64(as_said + 8, of.lo);
-    const std::string_view all_said(reinterpret_cast<const char*>(c->unread.data()), c->unread.size());
-    if (all_said.find(std::string_view(as_said, sizeof as_said)) == std::string_view::npos) return 0;
-    nbt::Doc doc;
-    if (doc.parse(c->unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return 0;
-    const nbt::Tag heard = doc.root().get("Gossips");
-    if (heard.type != nbt::kList) return 0;
-    i32 of_kind[std::size(kGossipKinds)] = {};  // (GossipContainer.update: of one kind said twice of somebody, the last)
-    for (const nbt::Tag gossip : heard.elements()) {
-        Uuid whom;
-        if (gossip.type != nbt::kCompound || !uuid_of(gossip.get("Target"), whom) || whom != of) continue;
-        const nbt::Tag type = gossip.get("Type"), value = gossip.get("Value");
-        for (u32 k = 0; k < std::size(kGossipKinds) && type.type == nbt::kString; ++k)
-            if (type.str() == kGossipKinds[k].name) of_kind[k] = value.numeric() ? value.int_value() : 0;
-    }
-    u32 all = 0;
-    for (u32 k = 0; k < std::size(kGossipKinds); ++k)
-        all += static_cast<u32>(of_kind[k]) * static_cast<u32>(kGossipKinds[k].weight);
-    return static_cast<i32>(all);
 }
 
 // ---------------------------------------------------------------------------- what one is made as
