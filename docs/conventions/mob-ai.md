@@ -784,16 +784,16 @@ test of one has to know are `mob-brains.md`.
   is given no speed or put back every tick (`docs/testing.md`); what is a horse, a camel too, is stood on stone: on
   grass it grazes, and wants nothing meanwhile. `--slow` has the herd of a thousand, which keeps the tick (1.1 ms a
   tick, all of the server's, a quiet laptop).
-- **Speed**: `bench 'ai: idle'` (the engine's share of a mind with nothing to do: 27 M minds a second, 37 ns
-  each, a busy i5-9300H - of a budget of 50 ns a tick with the game's share, which only a server with a herd
-  far from every player measures: not measured), `'ai: walk'` (a cow led along a line: 1.3 M ticks a second,
-  most of it the body's move), `'ai: paths'`. **A question that every mob is asked in every tick has a price of its own**: with a dozen
-  of them, each a table or two away, the thousand cows went from 1.18 ms to 1.33 (2026-12-23). So whether its class has a hook is one load
-  (`hooks_of`), whether it is of a class one bit (`classes & kClassGoat`: a mask of several is a mask of three words), what few types answer
-  otherwise one look by its type (`kSizedApart`), and who stands in the cells about it is asked where it is before anything else
-  (`push_entities`): 1.09. Counted by `perf stat -e instructions:u -t <the tick thread>` over a `/tick sprint`, which no other program
-  on the machine moves. Against vanilla, `tools/vanilla/mob_perf.py` - the same herds on
-  both under `/tick sprint` - is not built.
+- **Speed**: `bench 'ai: idle'` (the engine's share of a mind with nothing to do: 27 M minds a second, 37 ns each, a
+  busy i5-9300H - of a budget of 50 ns a tick with the game's share, which only a server with a herd far from every
+  player measures: not measured), `'ai: walk'` (a cow led along a line: 1.3 M ticks a second, most of it the body's
+  move), `'ai: paths'`. **A question that every mob is asked in every tick has a price of its own**: with a dozen of
+  them, each a table or two away, the thousand cows went from 1.18 ms to 1.33 (2026-12-23). So whether its class has a
+  hook is one load (`hooks_of`), whether it is of a class one bit (`classes & kClassGoat`: a mask of several is a mask
+  of three words), what few types answer otherwise one look by its type (`kSizedApart`), and who stands in the cells
+  about it is asked where it is before anything else (`push_entities`): 1.09. Counted by `perf stat -e instructions:u`
+  on the tick's thread over a `/tick sprint`: a number that no other program on the machine moves. Against vanilla,
+  `tools/vanilla/mob_perf.py` - the same herds on both under `/tick sprint` - is not built.
 
 ## Build order
 
