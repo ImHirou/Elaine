@@ -325,13 +325,10 @@ TEST(Criteria, SeveralAreAwardedInVanillasOrder) {
         EXPECT_EQ(of.size(), count[t]) << t;
         EXPECT_EQ(*of.rbegin(), count[t] - 1) << t;
     }
-    // The four of `changed_dimension`: java.util.HashMap has them by "h ^ h >>> 16" of the hash of (id, name) in sixteen buckets,
-    // worked out by hand from String.hashCode, 31 * h + c: Java's own order of them.
-    criteria::Met met;
-    for (const u16 c : criteria::of_trigger(trigger::kChangedDimension)) met.add(c);
-    const auto order = met.in_order();
-    ASSERT_EQ(order.size(), 4u);
-    const auto bucket = [](u32 c) {
+    // java.util.HashMap has them by "h ^ h >>> 16" of the hash of (id, name), in as many buckets as it came to have: worked out
+    // here by hand from String.hashCode, 31 * h + c. Two of one bucket come as they were put in, by the ids of their
+    // advancements.
+    const auto bucket = [](u32 c, u32 buckets) {
         const auto hash = [](std::string_view s) {
             u32 h = 0;
             for (const char ch : s) h = 31 * h + static_cast<u8>(ch);
@@ -339,9 +336,32 @@ TEST(Criteria, SeveralAreAwardedInVanillasOrder) {
         };
         const std::string_view path = advancement::id(advancement::of(c)).substr(sizeof("minecraft:") - 1);
         const u32 h = (hash("minecraft") * 31 + hash(path)) * 31 + hash(advancement::criterion_name(c));
-        return (h ^ h >> 16) & 15;
+        return (h ^ h >> 16) & (buckets - 1);
     };
-    for (usize i = 1; i < order.size(); ++i) EXPECT_LE(bucket(order[i - 1]), bucket(order[i]));
+    const auto comes_before = [&](u32 a, u32 b, u32 buckets) {
+        const u32 of_a = bucket(a, buckets), of_b = bucket(b, buckets);
+        return of_a != of_b ? of_a < of_b : advancement::id(advancement::of(a)) < advancement::id(advancement::of(b));
+    };
+    // The four of `changed_dimension`, in sixteen.
+    criteria::Met met;
+    for (const u16 c : criteria::of_trigger(trigger::kChangedDimension)) met.add(c);
+    const auto order = met.in_order();
+    ASSERT_EQ(order.size(), 4u);
+    for (usize i = 1; i < order.size(); ++i) EXPECT_TRUE(comes_before(order[i - 1], order[i], 16)) << name_of(order[i]);
+    // Those of every stack, among the 1914 of `inventory_changed`: 4096 of them, since three quarters of 2048 are fewer.
+    ASSERT_GT(count[trigger::kInventoryChanged], 1536u);
+    ASSERT_LE(count[trigger::kInventoryChanged], 3072u);
+    u32 together = 0;
+    for (u32 item = 0; item < kItems; ++item) {
+        criteria::Met of_it;
+        criteria::of_changed(one(item), [](u32) { return true; }, of_it);
+        const auto met_by_it = of_it.in_order();
+        for (usize i = 1; i < met_by_it.size(); ++i) {
+            EXPECT_TRUE(comes_before(met_by_it[i - 1], met_by_it[i], 4096)) << name_of(met_by_it[i]) << ", item " << item;
+            together += bucket(met_by_it[i - 1], 4096) == bucket(met_by_it[i], 4096);
+        }
+    }
+    EXPECT_EQ(together, 1u);  // (bamboo planks: a pressure plate's and a trapdoor's)
 }
 
 // A recipe's own criterion is the one of the advancement that gives it.

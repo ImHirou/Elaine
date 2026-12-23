@@ -639,7 +639,9 @@ def vanilla_order(advancements, criteria: list) -> dict[int, int]:
         slots *= 2
     buckets: dict[int, list[int]] = {}
     namespace = java_hash("minecraft")
-    for c in criteria:      # (put in the order of the advancements' ids)
+    # (Two of one bucket come as they were put in: by the ids of their advancements, as the registry of these is filled -
+    # ResourceManagerRegistryLoadTask: "entrySet().stream().sorted(Map.Entry.comparingByKey())" - and read, registerListeners.)
+    for c in sorted(criteria, key=lambda c: advancements.all[c.advancement].id):
         path = advancements.all[c.advancement].id.split(":", 1)[1]
         h = ((namespace * 31 + java_hash(path)) * 31 + java_hash(c.name)) & 0xFFFFFFFF
         buckets.setdefault((h ^ h >> 16) & slots - 1, []).append(c.number)

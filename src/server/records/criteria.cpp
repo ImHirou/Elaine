@@ -41,7 +41,8 @@ static_assert(std::size(table::kTriggerFirst) == trigger::kCount + 1);
 
 struct Game::Criteria::World {
     const Game& g;
-    u32 pi;  // whose criteria they are
+    u32 pi;                        // whose criteria they are
+    const double* here = nullptr;  // where that one is, if it is not where the entity table has it (Criteria::location)
 
     bool listening(u32 criterion) const { return g.players_[pi].records.advancements.listening(criterion); }
 
@@ -60,10 +61,15 @@ struct Game::Criteria::World {
     u32 row_of(u32 slot) const { return g.row_of_slot(slot); }
 
     // ---- where
-    void at(u32 row, double (&out)[3]) const { out[0] = g.ents_.x[row], out[1] = g.ents_.y[row], out[2] = g.ents_.z[row]; }
+    void at(u32 row, double (&out)[3]) const {
+        out[0] = g.ents_.x[row], out[1] = g.ents_.y[row], out[2] = g.ents_.z[row];
+        if (UNLIKELY(here != nullptr) && row == pi) std::copy_n(here, 3, out);
+    }
     void player_at(double (&out)[3]) const { at(pi, out); }
-    BlockPos place_of(u32 row) const {  // BlockPos.containing
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+    BlockPos place_of(u32 row, double lower = 0.0) const {  // BlockPos.containing
+        double is[3];
+        at(row, is);
+        return {floor_int(is[0]), floor_int(is[1] - lower), floor_int(is[2])};
     }
     u32 dimension() const { return g.dimension_; }
     // Level.isLoaded, without which a place has no biome, no structure, no smoke and no block (LocationPredicate.matches): not so
@@ -90,8 +96,7 @@ struct Game::Criteria::World {
         if (slot >= g.movers_.size() || !g.stands_on_ground(row)) return false;
         const phys::Body& body = g.movers_[slot].body;
         if (body.has_support) return in(set, block({body.support[0], body.support[1], body.support[2]}));
-        return in(set, block({floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row] - static_cast<double>(1.0E-5f)),
-                              floor_int(g.ents_.z[row])}));
+        return in(set, block(place_of(row, static_cast<double>(1.0E-5f))));
     }
 
     // ---- what it has, whom it is with
@@ -345,9 +350,13 @@ void Game::Criteria::bred_animals(Game& g, u32 pi, u32 parent, u32 partner, u32 
 
 // Once a second a player (ServerPlayer.doTick). All but six of its criteria are a biome each: where it is is looked up once, and
 // says which of them it is. The structures ask what the chunk keeps, which for most chunks is nothing.
+//
+// Where it is, is where its own travel has just taken it (phys::OwnWay), for that is put right behind doTick only
+// (ServerGamePacketListenerImpl.tickPlayer: "player.absSnapTo(firstGoodX, firstGoodY, firstGoodZ, ...)"): who falls is some way
+// ahead of its client. (Who is out of the level, its death over, travels no more.)
 void Game::Criteria::location(Game& g, u32 pi) {
     if (LIKELY(!heard(g, pi, trigger::kLocation))) return;
-    const World w{g, pi};
+    const World w{g, pi, LIKELY(!(g.ents_.flags[pi] & entity::flag::kGone)) ? g.players_[pi].own.at : nullptr};
     Met met;
     if (const BlockPos pos = w.place_of(pi); w.loaded(pos))
         for (const u16 c : criteria::of_biome(g.biome_at(pos.x, pos.y, pos.z)))

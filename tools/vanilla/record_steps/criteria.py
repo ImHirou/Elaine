@@ -16,6 +16,13 @@ DROP_ONE, RELEASE = 5, 6                                # ServerboundPlayerActio
 A_SECOND = 22                                           # loops: every twentieth of a player's ticks asks where it is
 
 
+def made(entry: dict) -> str:
+    """What a recipe makes, by name: an item, or a stack of it - or what kind of thing else shows it."""
+    result = entry["recipe"]["result"]
+    item = result.get("item")
+    return result["type"] if item is None else NAMES[item[0] if isinstance(item, tuple) else item]
+
+
 class Newcomer:
     """Somebody who joins now, stands where the module's place is, and says what is new to it."""
 
@@ -41,7 +48,7 @@ class Newcomer:
         self.p.console(line.replace("@", self.name))
 
     def to(self, dx: float, dy: float, dz: float, level: str = "overworld") -> None:
-        """It is put into the middle of that block's column, in this dimension or another."""
+        """It is put into the middle of that block's column, `dy` over the grass, in this dimension or another."""
         x, y, z = self.p.at(math.floor(dx), 0, math.floor(dz))
         before = len(self.c.respawns)
         self.do(f"execute in minecraft:{level} run tp @ {x + 0.5} {y + dy} {z + 0.5} 0 0")
@@ -61,10 +68,16 @@ class Newcomer:
             self.c.send("player_loaded")
             self.p.sync()
 
-    def stand(self, dx: float, dy: float, dz: float) -> None:
-        """...and its client says so itself: on the ground."""
+    def stand(self, dx: float, dy: float, dz: float, ground: bool = True) -> None:
+        """...and its client says so itself: on the ground, or not."""
         self.to(dx, dy, dz)
-        self.c.send("move_player_pos", struct.pack(">dddB", *self.c.pos, 1))
+        self.c.send("move_player_pos", struct.pack(">dddB", *self.c.pos, ground))
+        self.p.sync()
+
+    def fly(self, flies: bool) -> None:
+        """(Whom nothing holds up falls by the server's own reckoning in each of its ticks, and is put back: where it is is asked in
+        between. Who flies stays.)"""
+        self.c.send("player_abilities", b"\x02" if flies else b"\x00")
         self.p.sync()
 
     def look(self, yaw: float, pitch: float) -> None:
@@ -111,10 +124,15 @@ class Newcomer:
         c = self.c
         met = {name: sorted(k for k, is_met in it["criteria"].items() if is_met) for name, it in c.advancements.items()}
         was, self.met = self.met, met
-        came = [[NAMES[it[0] if isinstance(it, tuple) else it] for it in (e["recipe"]["result"]["item"] for e in packet["added"].values())]
-                for packet in c.book_packets[self.packets:] if packet["added"]]
+        came = [made(entry) for packet in c.book_packets[self.packets:] for entry in packet["added"].values()]
         self.packets = len(c.book_packets)
         return {"met": {name: got for name, got in met.items() if got and got != was.get(name)}, "recipes": came}
+
+    def met_of(self, name: str, loops: int) -> dict:
+        """What is met of this one, new or not, when so many loops are over. (For what is asked once in twenty of them: in which it was
+        is nobody's to say.)"""
+        self.news(loops)
+        return {"met": self.met.get("minecraft:" + name)}
 
 
 def asks_stacks(p, out: list) -> None:
@@ -205,27 +223,38 @@ def asks_menus(p, out: list) -> None:
 def asks_places(p, out: list) -> None:
     n = Newcomer(p, "places")
     n.to(-2, 0, 0)
-    n.do("advancement grant @ only minecraft:adventure/root")
-    out.append(("it is in the plains", n.news(A_SECOND)))
-    plains = "adventure/adventuring_time minecraft:plains"
-    for name, y in (("far over everything", 500), ("a block over what can be built in", 380), ("in the highest block there is", 379.5)):
-        n.to(-2, y, 0)
-        n.forget(plains)
-        out.append((name, n.news(2 * A_SECOND)))
+    n.do("advancement grant @ only minecraft:adventure/root")          # (so that its client is shown the next)
+    time_, plains = "adventure/adventuring_time", "minecraft:adventure/adventuring_time minecraft:plains"
+    out.append(("it is in the plains", n.met_of(time_, A_SECOND)))
+    n.fly(True)
+    # (The highest block that can be built in is at 319, and the grass is at -61.)
+    for name, dy in (("far over everything", 500), ("a block over what can be built in", 380), ("in the highest block there is", 379.5)):
+        n.to(-2, dy, 0)
+        n.do(f"advancement revoke @ only {plains}")
+        out.append((name, n.met_of(time_, 2 * A_SECOND)))
+    n.to(-2, 380, 0)
+    n.do(f"advancement revoke @ only {plains}")
+    n.fly(False)
+    out.append(("it falls from a block over what can be built in", n.met_of(time_, 2 * A_SECOND)))
     n.to(-2, 0, 0)
-    n.news(A_SECOND)
 
-    snow = (0, 0, 0)
-    n.do(f"setblock {p.w(*snow)} powder_snow")
-    for name, boots, where in (("leather boots on grass", "leather_boots", (-2, 0, 0)), ("iron boots on powder snow", "iron_boots", (0, 1, 0)),
-                               ("leather boots over powder snow", "leather_boots", (0, 3, 0)),
-                               ("leather boots on powder snow", "leather_boots", (0, 1, 0))):
-        n.do(f"item replace entity @ armor.feet with minecraft:{boots}")
-        n.news()
-        n.to(*where) if where[1] == 3 else n.stand(*where)
-        out.append((name, n.news(2 * A_SECOND)))
+    light = "adventure/walk_on_powder_snow_with_leather_boots"
+    n.do(f"setblock {p.w(0, 0, 0)} powder_snow")
+    n.do("item replace entity @ armor.feet with minecraft:leather_boots")
+    n.stand(-2, 0, 0)
+    out.append(("leather boots on grass", n.met_of(light, 2 * A_SECOND)))
+    n.fly(True)
+    n.stand(0, 1, 0, ground=False)
+    out.append(("leather boots right over powder snow, in flight", n.met_of(light, 2 * A_SECOND)))
+    n.do("item replace entity @ armor.feet with minecraft:iron_boots")
+    n.fly(False)
+    n.stand(0, 1, 0)
+    out.append(("iron boots on powder snow", n.met_of(light, 2 * A_SECOND)))
+    n.do("item replace entity @ armor.feet with minecraft:leather_boots")
+    n.stand(0, 1, 0)
+    out.append(("leather boots on powder snow", n.met_of(light, 2 * A_SECOND)))
     n.to(-2, 0, 0)
-    n.do(f"setblock {p.w(*snow)} air")
+    n.do(f"setblock {p.w(0, 0, 0)} air")
     n.do("clear @")
     n.go()
 
@@ -279,6 +308,12 @@ def asks_things(p, out: list) -> None:
 
 def record(p) -> dict:
     p.console("gamerule minecraft:show_advancement_messages false")
+    # (The two that are there all the time stand aside: what lies at a newcomer's feet is its own to pick up, and nobody is in its way.)
+    for c in (p.a, p.b):
+        p.console(f"tp {c.name} {p.w(-2, 0, -14)}")
+    p.sync()
+    for c in (p.a, p.b):
+        p.lock.chunks(c)
     out: dict[str, list] = {}
     for part in (asks_stacks, asks_menus, asks_places, asks_things):
         if not p.only or part.__name__ in p.only:

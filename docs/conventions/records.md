@@ -134,8 +134,9 @@ that reads it; its case in `conditions.hpp`; what a `World` has to answer for it
 - **In a structure** is in the box of one of its pieces, and the chunk has those (`Chunk::structure_boxes`, `spawning.md`): of the structures an
   advancement asks for (`gen_criteria.structures_asked`), and of no other.
 
-**Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`), `LOCATION` with every twentieth of its ticks
-(`Game::tick_players`), and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
+**Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`); `LOCATION` with every twentieth of its ticks
+(`Game::tick_players`), and of where its own travel has just taken it (`phys::OwnWay::at`), for it is put back behind that: who hangs in the air is found up to
+four blocks further down, so a test of a place has its client fly; and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
 each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). Whoever changes what a player has marks
 its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
 

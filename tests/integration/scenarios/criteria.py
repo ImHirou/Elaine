@@ -39,6 +39,12 @@ def _asks_makes(c: Client) -> set:
     return {names[it[0] if isinstance(it, tuple) else it] for it in of}
 
 
+def _asks_flies(c: Client, flies: bool) -> None:
+    """...or not. (Whom nothing holds up falls by the server's own reckoning, tick after tick a little faster, and is put back where its
+    client has it: what asks where it is in between - LOCATION - finds it up to four blocks further down. Who flies stays.)"""
+    c.send("player_abilities", b"\x02" if flies else b"\x00")
+
+
 def _asks_forget(c: Client, *names: str) -> None:
     """It has made none of these - without a name: nothing at all."""
     for name in names or ("",):
@@ -218,22 +224,26 @@ def criteria_awards_leave_a_menu_right(srv: Server):
 @test()
 def criteria_where_a_player_is(srv: Server):
     """LOCATION, once in twenty of a player's ticks: the world is a plain, and "Adventuring Time" has it - of who is in it. Over the
-    height that is built in there is no biome (LocationPredicate: "level.isLoaded(pos)"), and in another dimension another."""
+    height that is built in there is no biome (LocationPredicate: "level.isLoaded(pos)"). Who falls there is asked where the server's own
+    travel has just taken it (ServerPlayer.doTick, ahead of tickPlayer's absSnapTo): in the world already, whatever its client says."""
     a = _asks_start(srv)
     run_command(a, "advancement grant @s only minecraft:adventure/root")
     time_, plains = "adventure/adventuring_time", "minecraft:adventure/adventuring_time minecraft:plains"
     collect(a, 25)
     assert _asks_met(a, time_) == {"plains"}
-    run_command(a, "tp @s 8.5 400 8.5")
+    _asks_flies(a, True)
+    for y, found in ((400, set()), (320, set()), (319.9, {"plains"})):      # (320: the first block that nobody can build in)
+        run_command(a, f"tp @s 8.5 {y} 8.5")
+        run_command(a, f"advancement revoke @s only {plains}")
+        collect(a, 45)
+        assert _asks_met(a, time_) == found, y
+    run_command(a, "tp @s 8.5 320 8.5")
     run_command(a, f"advancement revoke @s only {plains}")
-    collect(a, 45)
-    assert _asks_met(a, time_) == set()
-    run_command(a, "tp @s 8.5 320 8.5")             # (the first block that nobody can build in)
-    collect(a, 45)
-    assert _asks_met(a, time_) == set()
-    run_command(a, "tp @s 8.5 319.9 8.5")
     collect(a, 25)
-    assert _asks_met(a, time_) == {"plains"}
+    assert _asks_met(a, time_) == set()
+    _asks_flies(a, False)
+    collect(a, 45)
+    assert _asks_met(a, time_) == {"plains"}, "she falls"
     run_command(a, "tp @s 8.5 -60 8.5")
 
 
@@ -286,10 +296,12 @@ def criteria_on_powder_snow_in_leather_boots(srv: Server):
     run_command(a, "item replace entity @s armor.feet with minecraft:leather_boots")
     collect(a, 25)
     assert not _asks_has(a, light), "on grass"
-    a.go(10.5, -58.0, 8.5, ground=False)
+    _asks_flies(a, True)
+    a.go(10.5, -59.0, 8.5, ground=False)
     collect(a, 25)
-    assert not _asks_has(a, light), "over it"
+    assert not _asks_has(a, light), "right over it, but in flight"
     run_command(a, "item replace entity @s armor.feet with minecraft:iron_boots")
+    _asks_flies(a, False)
     a.go(10.5, -59.0, 8.5)
     collect(a, 25)
     assert not _asks_has(a, light), "in boots of iron"
