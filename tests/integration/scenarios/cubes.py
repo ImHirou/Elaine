@@ -17,8 +17,8 @@ def _size_shown(e) -> int:
 
 
 def _cubes_gone(a: Client) -> None:
-    """None is there any more, nor anything else that is no player. (One that is killed leaves others behind, unless it is the
-    smallest: peace just takes it - Mob.checkDespawn discards.)"""
+    """None is there any more, nor anything else that is no player - where none comes by itself meanwhile. (One that is killed leaves
+    others behind, unless it is the smallest: peace just takes it - Mob.checkDespawn discards.)"""
     run_command(a, "difficulty peaceful")
     step_game(a, 1)
     run_command(a, "difficulty normal")
@@ -497,6 +497,8 @@ def slimes_come_in_a_swamp_by_the_moon():
         run_command(a, "tick rate 1000")
         for night, moon in ((0, "full"), (4, "new")):
             run_command(a, f"time set {night * 24000 + 18000}")
+            run_command(a, "gamerule spawn_mobs true")
+            run_command(a, "difficulty hard")       # (whether monsters come is asked of the rule as this is set)
             slimes, others = {}, set()
             for _ in range(4):      # (seventy is the most there may be: whoever is no slime makes room)
                 step_game(a, 50)
@@ -511,6 +513,7 @@ def slimes_come_in_a_swamp_by_the_moon():
                 step_game(a, 20)
             assert others == {50, 51, 69, 70}, (moon, others)
             assert set(slimes.values()) == ({51, 69} if moon == "full" else set()), (moon, slimes)
+            run_command(a, "gamerule spawn_mobs false")
             _cubes_gone(a)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
