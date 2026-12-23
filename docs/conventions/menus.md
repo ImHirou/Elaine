@@ -15,6 +15,13 @@ is made of the stacks in a menu is counted where it is made (`Menu::works`: a ne
 click, a button or a name asks `Game::may_work` first; its client has done by itself what is not done then, and
 is shown its menu (`Game::owe_menu`).
 
+Each of these - and `sync_menus`, and the menu of one that joins or comes back - **begins with a look at what its player has** (`Game::Criteria::look`:
+`AbstractContainerMenu.triggerSlotListeners`, `ServerPlayer`'s listener), whether anything can be told now or not: a stack that is another than when
+its slot was last looked at is `INVENTORY_CHANGED` of the advancements. A menu that opens has looked at nothing yet and finds everything (`Menu::open` forgets the 36
+slots all of them have); one that is closed has handed on what it saw, so there is one memory for all (`Menu::seen_`); a lectern shows none
+of them. An award comes in the middle of it: the look hands on copies and goes by index. What a look finds goes out ahead of the slots' own
+packets, where vanilla has them slot by slot: no client can tell. Another way to tell a menu looks first as well.
+
 A **grid** says which recipe made its result (`used_`), asks whether its player may make it (`MenuWorld::may_make`) and says when it is taken
 (`award_used`); a click in the recipe book fills it (`Menu::place_recipe`): `records.md`, "The recipe book".
 

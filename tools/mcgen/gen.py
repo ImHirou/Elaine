@@ -47,6 +47,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   stats.hpp           the statistics there are; triggers.hpp: the triggers of advancements (gen_stats.py)
   advancements.hpp    how many advancements there are; advancement_tables.hpp: what each is; advancements.bin: each as
                       update_advancements carries it (gen_advancements.py)
+  criteria.hpp        what each criterion of an advancement asks, and what it is found by (gen_criteria.py)
   riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
 
@@ -82,6 +83,7 @@ import gen_trials
 import gen_mobs
 import gen_food
 import gen_commands
+import gen_criteria
 import gen_game
 import gen_leashes
 import gen_poi
@@ -4071,6 +4073,10 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
     tables.update(gen_stats.emit(hdr, static_regs))
     tables.update(gen_advancements.emit(hdr, version, static_regs, item_ids, comp_ids, synced["banner_pattern"], varint, mc_str, nbt_of_json))
+    damage_ids = {n: i for i, n in enumerate(data.entries("damage_type"))}
+    tables["criteria.hpp"] = gen_criteria.emit(hdr, version, data, static_regs, synced, blocks,
+                                               sorted(flatten_tags(data.tags("damage_type"), damage_ids, "minecraft:damage_type")),
+                                               flatten_tags, nbt_of_json, gen_physics.cdouble)     # (the bits: gen_damage's kTag*)
     tables["leashes.hpp"] = gen_leashes.emit(hdr, version, game, {n.split(":", 1)[1]: e["protocol_id"] for n, e in
                                                                   static_regs["minecraft:entity_type"]["entries"].items()},
                                              block_ids, flatten_tags(data.tags("block"), block_ids, "minecraft:block")["minecraft:fences"],

@@ -16,8 +16,7 @@
 //
 // What is NOT here:
 //   * what its client makes of it: how it is squeezed (squish, targetSquish, decreaseSquish), and the particles it comes down
-//     with - for which vanilla's tick draws from the entity's own random on the server too, and nobody is shown anything of it;
-//   * teams (doTeamsAllowDamage, and the one its parts are entered in as it splits).
+//     with - for which vanilla's tick draws from the entity's own random on the server too, and nobody is shown anything of it.
 #include "server/mobs/cubes.hpp"
 
 #include <algorithm>
@@ -26,6 +25,7 @@
 #include "ai/control.hpp"
 #include "phys/mth.hpp"
 #include "server/mobs/sulfur_cube.hpp"
+#include "server/records/teams.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -312,6 +312,7 @@ void CubeCode::removed(Game& g, u32 slot, bool leaves) {
     const i32 count = !sulfur                          ? 2 + static_cast<i32>(g.random_int(3))  // getSplitCount
                       : SulfurCubeCode::primed(g, row) ? 0
                                                        : 2;
+    const std::string team = Game::Teams::of(g, row);  // (all of them are of it: the first takes it over from the old one)
     for (i32 i = 0; i < count; ++i) {
         const float xd = (static_cast<float>(i % 2) - 0.5f) * offset, zd = (static_cast<float>(i / 2) - 0.5f) * offset;
         if (!g.can_spawn(type) || g.ents_.full()) return;  // ("entityType.create(level(), TRIGGERED)": null, for all of them)
@@ -321,6 +322,7 @@ void CubeCode::removed(Game& g, u32 slot, bool leaves) {
         g.let_go(slot, true);
         const u32 made = g.summon(type, x + static_cast<double>(xd), y + 0.5, z + static_cast<double>(zd), 0.0f);
         g.convert_common(slot, made, false);
+        Game::Teams::hand_on(g, slot, made, team);
         // setUpSplitCube: "cubeMob.setSize(halfSize, true); cubeMob.snapTo(..., random.nextFloat() * 360.0f, 0.0f)"
         const u32 part = g.ents_.by_slot(made);
         head_as_made(g, part);
@@ -360,7 +362,7 @@ void CubeCode::deal_damage(Game& g, u32 row, u32 target) {
     ai::Mind* const m = g.mind_of(slot);
     if (!m) return;
     T t = g.tick_of(slot, row, *m, g.kind_of(slot, row));
-    if (!g.within_melee_range(t, target) || !g.has_line_of_sight(t, target)) return;
+    if (g.teams_spare(row, target) || !g.within_melee_range(t, target) || !g.has_line_of_sight(t, target)) return;
     // getAttackDamage: "(float) getAttributeValue(ATTACK_DAMAGE)" - MagmaCube's: "super.getAttackDamage() + 2.0f"
     float damage = static_cast<float>(g.ents_.attrs.value(slot, attr::kAttackDamage));
     if (g.ents_.type[row] == entity_type::kMagmaCube) damage = damage + 2.0f;

@@ -774,7 +774,7 @@ bool Game::pushable(u32 row) const {
     return movers_[slot].kind == gp::kMoverLiving && ticks_where_it_is(row);
 }
 
-// EntitySelector.pushableBy(but), of whom nobody is of a team: no spectator, and isPushable.
+// "NO_SPECTATORS.and(Entity::isPushable)"
 void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const {
     const double reach = static_cast<double>(push_half_width_);
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
@@ -784,6 +784,17 @@ void Game::pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) 
                             if (pushable(row) && world::intersects(box, box_of(row)) && !out_of_sections(row, box))
                                 out.push_back(slot);
                         });
+}
+
+// EntitySelector.pushableBy: ...of whom the two teams' rules let it push - one whose own says never, nobody.
+void Game::pushables_by(u32 slot, const world::Aabb& box, std::vector<u32>& out) const {
+    const usize first = out.size();
+    pushables_in(box, slot, out);
+    if (LIKELY(!teams_hold_ || out.size() == first)) return;
+    const u32 row = ents_.by_slot(slot);
+    out.erase(std::remove_if(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
+                             [&](u32 other) { return !pushes_by_team(row, ents_.by_slot(other)); }),
+              out.end());
 }
 
 // ArmorStand.pushEntities, whose box a cart is in that somebody could ride: "if (distanceToSqr(entity) <= 0.2) entity.push(this)"

@@ -207,7 +207,7 @@ bool Scoreboard::Held::read(std::span<const u8> bytes) {
         for (std::string& m : t.members) m = in.name();
         if (!in.r.ok || (t.team.color >= std::size(kTeamColors) && t.team.color != Team::kNoColor)) return false;
     }
-    if (!in.r.ok || in.r.remaining() != 0) return false;  // (one that ends where a count should stand has none of it: count)
+    if (!in.r.done()) return false;  // (a file that is cut off where a count stands, too: it read as one of nothing)
 
     std::vector<std::string> names;
     for (Objective& o : objectives) {

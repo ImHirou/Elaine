@@ -374,8 +374,12 @@ def record(p) -> dict:
         p.console(f"damage {a.name} 1 minecraft:generic")
         rest(2)
         del a.take
-        at = came.index("set_health") if "set_health" in came else None
-        steps.append(("a hit, with both on display", {"around its health": came[max(at - 1, 0):at + 2] if at is not None else None}))
+        # (The scores among themselves: this server tells what a loop counted as that ends, behind the set_health that stands between
+        # them in vanilla - docs/conventions/records.md, "The scoreboard".)
+        scores = [name for name in came if name != "set_health"]
+        at = scores.index("hearts") if "hearts" in scores else None
+        steps.append(("a hit, with both on display", {"it is told of its health": "set_health" in came,
+                                                      "around the score of it": scores[max(at - 1, 0):at + 2] if at is not None else None}))
         for name in ("played", "hearts"):
             p.console(f"scoreboard objectives remove {name}")
         whole()

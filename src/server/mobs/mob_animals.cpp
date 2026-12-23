@@ -31,6 +31,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/teams.hpp"
 
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
@@ -643,6 +644,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     const u32 slot = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
     row = ents_.by_slot(old_slot);
     u32 made = ents_.by_slot(slot);
+    const std::string team = Teams::of(*this, row);  // (ConversionParams.single: "mob.getTeam()")
     // "to.copyPosition(from)": where it is, its yaw and its pitch. Where its head looks nobody sets: it is as LivingEntity's
     // constructor has it, "random.nextFloat() * 6.2831855f" - of degrees, so to the south -, and is shown so.
     ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = random_float() * 6.2831855f;
@@ -687,6 +689,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
     // "from.getSleepingPos().ifPresent(to::setSleepingPos)" - and not its pose: a witch made of who slept stands, and is asleep.
     if (UNLIKELY(ents_.sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
     convert_common(old_slot, slot, keep && keep_pick_up);
+    Teams::hand_on(*this, old_slot, slot, team);
     tracker_.created_as_it_is(ents_.by_slot(slot));  // "serverLevel.addFreshEntity(newMob)", behind all of that
     remove_entity(old_slot);                         // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;

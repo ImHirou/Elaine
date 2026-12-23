@@ -6,8 +6,7 @@
 // What is NOT read, and answered with an error of this server's own instead of vanilla's
 // "expected ...":
 //   * a block's `{...}`, and the `[...]` of an item predicate (an item's own is read);
-//   * the selector option that asks what does not exist here: predicate.
-// A selector's `tag` and `team` are read and compared with what every entity has: none.
+//   * the selector option that asks what is not here: predicate.
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>

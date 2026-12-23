@@ -13,6 +13,7 @@
 //
 // What is NOT here: `time`, which its client counts for itself.
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 
@@ -109,7 +110,7 @@ void Game::tick_crystal(u32 slot, u32 row) {
 // EndCrystal.hurtServer: whatever hurts it, and however little, is the end of it - but the dragon. It blows up, on the account
 // of whoever is behind it, unless a blast did it: then it is only gone. (The blast comes first here and the crystal goes
 // behind it, as with a TNT: who is hurt is told what blew up, and that has to be there still. It is no part of its own blast
-// either way.)
+// either way - and of no team any more, as it is removed by then: it spares nobody.)
 bool Game::hurt_crystal(u32 row, const DamageSource& source) {
     if (invulnerable_to_base(row, source)) return false;
     const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
@@ -118,6 +119,7 @@ bool Game::hurt_crystal(u32 row, const DamageSource& source) {
     const entity::Handle self = ents_.handle(row);
     const Uuid id = ents_.uuid[row];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    Scores::gone(*this, row);
     if (!source.is(dmg::kTagIsExplosion)) {
         // "source.getEntity() != null ? damageSources().explosion(this, source.getEntity()) : null"
         Blast blast = tnt_blast();

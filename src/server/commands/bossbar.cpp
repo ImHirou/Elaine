@@ -246,7 +246,7 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
         in.fail(Text::literal("That name is too large for this server"));
         return true;
     };
-    if (what == "add") {  // createBar
+    if (what == "add") {       // createBar
         std::vector<u8> name;  // (asked before whether there is one of that id)
         if (!Scores::resolved(in, "name", name)) return 0;
         if (bar) return in.fail(tr("commands.bossbar.create.failed").arg(id));

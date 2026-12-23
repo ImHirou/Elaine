@@ -17,7 +17,7 @@
 //   logged_, teams_changed_      under mutex_, released        any thread, at any time, acquired
 //   wanted_, named_, uuids_      under mutex_, relaxed         any thread, at any time, relaxed: who reads one a
 //                                                              moment late has asked a moment early
-//   a TeamView                   once, by who asks first       by whoever was handed it: it never changes
+//   a TeamView, a TeamRoll       once, by who asks first       by whoever was handed it: it never changes
 //
 // What a game counts it notes down for itself and writes once a loop (Game::counted_), and how far its players were told is its
 // own too (Game::scores_told_, scores_seen_): no other thread sees those.
@@ -42,6 +42,7 @@
 
 #include "base/buf.hpp"
 #include "base/types.hpp"
+#include "entity/teams.hpp"
 #include "nbt/nbt.hpp"
 #include "proto/wire.hpp"
 #include "server/records/stats.hpp"
@@ -170,15 +171,34 @@ struct Team {
     u8 name_tags = kAlways, death_messages = kAlways, collision = kPushAlways;
 };
 
-// The teams as they were at one moment, and who is of which: a player by its name, anybody else by its UUID
-// (Entity.getScoreboardName).
-struct TeamView {
-    std::vector<Team> teams;                         // [0] is no team
-    u16 of(std::string_view scoreboard_name) const;  // which of them; 0: none
-    // Whether anybody is of one by a UUID: whoever is no player asks for its team only then.
-    bool any_uuid = false;
+// Entity.getStringUUID the other way: the UUID that `name` is, written as an entity's name on the scoreboard is - small letters,
+// all thirty-six. False: it is a player's name, or anything else.
+bool uuid_of_holder(std::string_view name, Uuid& id);
 
-    std::vector<std::pair<std::string, u16>> members;  // (sorted by the name)
+// Who was of which team at one moment: a player by its name, anybody else by its UUID (Entity.getScoreboardName).
+struct TeamRoll {
+    std::vector<std::pair<std::string, u16>> members;  // sorted by the name; the team: which of TeamView::teams
+    std::shared_ptr<entity::UuidTeams> uuids;          // ...of those whose name is a UUID, once more by that
+    u16 of(std::string_view scoreboard_name) const;    // 0: of none
+};
+// The teams as they were at one moment, and the roll they are counted by.
+struct TeamView {
+    std::vector<Team> teams;  // [0] is no team
+    std::shared_ptr<const TeamRoll> roll;
+    static std::shared_ptr<const TeamView> nothing();  // there is no team
+};
+// Who has joined a team since a roll was made, or left one (0).
+struct TeamChange {
+    std::string member;
+    u16 team = 0;
+};
+// A game's look at the teams: a snapshot, and how far it has read what changed of the roll since. Most changes are somebody who
+// joins - a part of a cube, a vex, what a command summons with a team -, and for one of those nobody copies a roll of thousands.
+struct TeamsSeen {
+    std::shared_ptr<const TeamView> view = TeamView::nothing();
+    std::vector<TeamChange> news;  // those that were new to it when it asked last, in their order
+    usize read = 0;                // how many of the changes behind view->roll it has been handed
+    u64 changed = ~u64{0};         // Scoreboard::teams_changed() as it was then
 };
 
 // What clients are to be told of the scoreboard, in the order it happened: packets without their frames, one behind the other, in
@@ -296,7 +316,7 @@ class Scoreboard {
     // ---- asked without the mutex, by any thread, at any time
     // How far the log has come: a game that has told as much has nothing to tell.
     u64 logged() const { return logged_.load(std::memory_order_acquire); }
-    // How often a team, or who is of one, has changed: when this moves, teams() is another than it was.
+    // How often a team, or who is of one, has changed: when this moves, there is something new of them (teams()).
     u64 teams_changed() const { return teams_changed_.load(std::memory_order_acquire); }
     // Whether an objective has this criterion: whoever counts one asks this first, and as a rule nothing else.
     bool wants(criterion::Id id) const {
@@ -414,8 +434,9 @@ class Scoreboard {
         State& s_;
     };
 
-    // The teams as they are now, for a game to keep (made once for every change, by whoever asks first).
-    std::shared_ptr<const TeamView> teams();
+    // The teams as they are now: `seen` is brought up to date. (A team that is another makes the snapshot anew, a team that comes
+    // or goes the roll as well - and so do as many changes as it has members: whoever asks first makes either, for all games.)
+    void teams(TeamsSeen& seen);
 
     // The file's bytes, if anything changed since they were last asked for (the hub's: Hub::write_scoreboard) - or if what was
     // written then did not come to the disk, which `unsaved` says.

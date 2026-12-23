@@ -195,57 +195,36 @@ void Game::Scores::tick(Game& g, u32 pi) {
 
 void Game::Scores::death(Game& g, u32 pi) { g.score_add(pi, criterion::kDeathCount, 1); }
 
-namespace {
-
-// ServerPlayer.handleTeamKill, both ways: what counts for the killer is of the colour of the victim's team, and for the victim of
-// the killer's. `count`: one more of that for the killer, who may be in another dimension.
-template <class Count>
-void count_team_kill(Scoreboard& board, const std::string& killer, const std::string& victim, Count&& count, u8& killers) {
-    killers = Team::kNoColor;
-    bool any = false;  // (nobody counts such: nobody's team is looked up)
-    for (u32 c = 0; c < std::size(kTeamColors) && !any; ++c)
-        any = board.wants(criterion::kTeamKill + c) || board.wants(criterion::kKilledByTeam + c);
-    if (LIKELY(!any)) return;
-    u8 victims;
-    {
-        const Scoreboard::Held held(board);
-        const auto color_of = [&](const std::string& who) {
-            const Team* const team = held.team(held.team_of(who));
-            return team ? team->color : Team::kNoColor;
-        };
-        victims = color_of(victim), killers = color_of(killer);
-    }
-    if (victims != Team::kNoColor) count(criterion::kTeamKill + victims);
-}
-
-}  // namespace
-
+// ServerPlayer.handleTeamKill, both ways: "ownTeam = scoreboard.getPlayersTeam(target.getScoreboardName()); if (ownTeam != null
+// && ownTeam.getColor().isPresent()) {...}" - what counts is of the colour of the target's own team, and no owner's.
 void Game::Scores::team_kill(Game& g, u32 killer, u32 victim) {
-    u8 killers;
-    count_team_kill(
-        g.shared_.scoreboard(), name_of(g, killer), name_of(g, victim), [&](criterion::Id of) { g.score_add(killer, of, 1); },
-        killers);
-    if (killers != Team::kNoColor) g.score_add(victim, criterion::kKilledByTeam + killers, 1);
+    const u32 victims = g.ents_.teams.of(g.ents_.slot[victim]), killers = g.ents_.teams.of(g.ents_.slot[killer]);
+    if (LIKELY((victims | killers) == 0)) return;
+    if (const Team* const t = g.team_at(victims); t && t->color < std::size(kTeamColors))
+        g.score_add(killer, criterion::kTeamKill + t->color, 1);
+    if (const Team* const t = g.team_at(killers); t && t->color < std::size(kTeamColors))
+        g.score_add(victim, criterion::kKilledByTeam + t->color, 1);
 }
 
-// The same of a killer who has gone to another dimension since (getKillCredit finds a player in any level): all of
-// ServerPlayer.awardKillScore that is the scoreboard's is counted here, by that one's name.
+// "killer.awardKillScore(this, source)" (Tracks::award_kill_score), of a player who has gone to another dimension since its hit:
+// getKillCredit finds it there. What of that is the scoreboard's is counted here, by its name.
 void Game::Scores::kill_from_afar(Game& g, u32 victim) {
     const entity::Ref& by = g.vitals_of(victim).by_player;
     const Roster::Row* const away = by.some ? g.others_.who(by.id) : nullptr;
-    if (LIKELY(!away)) return;
-    Scoreboard& board = g.shared_.scoreboard();
+    if (LIKELY(away == nullptr)) return;
+    const Scoreboard& board = g.shared_.scoreboard();
     const auto count = [&](criterion::Id of) {
         if (!board.wants(of)) return;
         base::ByteBuf called;
-        if (board.wants_names(of)) player_display_name(away->name, away->uuid).encode(called);
+        if (board.wants_names(of)) g.player_display_name(away->name, away->uuid).encode(called);
         g.note_score(away->name, {called.data, called.len}, of, 1, false);
     };
     count(criterion::kTotalKillCount);
     if (victim < g.players_.size()) count(criterion::kPlayerKillCount);
-    u8 killers;
-    count_team_kill(board, std::string(away->name), name_of(g, victim), count, killers);
-    if (killers != Team::kNoColor) g.score_add(victim, criterion::kKilledByTeam + killers, 1);
+    if (const Team* const t = g.team_at(g.ents_.teams.of(g.ents_.slot[victim])); t && t->color < std::size(kTeamColors))
+        count(criterion::kTeamKill + t->color);
+    if (const Team* const t = g.team_at(g.team_of_player(away->name)); t && t->color < std::size(kTeamColors))
+        g.score_add(victim, criterion::kKilledByTeam + t->color, 1);
 }
 
 // Scoreboard.entityRemoved, of who is no player and is gone for good: nobody's scores are kept by the UUID of who is no more. A
@@ -255,7 +234,9 @@ void Game::Scores::gone(Game& g, u32 row) {
     if (UNLIKELY(!g.named_away_.empty())) g.named_is_gone(g.ents_.uuid[row]);
     if (UNLIKELY(g.counted_uuids_)) g.write_counted();  // (what it was counted for in this loop goes with it)
     if (LIKELY(!g.shared_.scoreboard().knows_uuids())) return;
+    const bool of_team = g.ents_.teams.of(g.ents_.slot[row]) != 0;
     Scoreboard::Held(g.scoreboard()).entity_gone(text::uuid_string(g.ents_.uuid[row]));
+    if (of_team) g.follow_teams();  // (it is of none from here on: it may be there for a moment yet, and blow up)
 }
 
 // ---------------------------------------------------------------------------- what is asked

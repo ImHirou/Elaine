@@ -55,6 +55,7 @@
 #include "entity/identity.hpp"
 #include "entity/leads.hpp"
 #include "entity/riding.hpp"
+#include "entity/teams.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -454,6 +455,8 @@ class Store {
     // through the game (server/entities/leashes.cpp).
     BySlot<Lead> leads;
     BySlot<Home> homes;
+    // ...and which team each is of (entity/teams.hpp), by slot. Ask it through the game (Game::team_of).
+    Teams teams;
 
     // ---- who sits on whom (entity/riding.hpp), by slot. Read it freely; the game alone writes it, by these two - of rows -,
     // which keep flag::kMounted and tell the tracker (kPassengersDirty). (server/riding.cpp: Game::start_riding, stop_riding.)

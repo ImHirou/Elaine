@@ -326,6 +326,11 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
+    if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
+        const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;
+        for (usize t = 1; t < teams.teams.size(); ++t) out.push_back(teams.teams[t].name);
+        return;
+    }
     if (asked.type == cmd::Type::kRecipe) {  // RecipeCommand.LEARNABLE_RECIPE: "!r.isSpecial()"
         for (const RecipeNumber recipe : learnable_recipes())
             if (const std::string_view id = recipe_id(recipe); cmd::suggests_resource(asked.typed, id)) out.emplace_back(id);

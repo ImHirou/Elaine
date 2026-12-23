@@ -167,7 +167,8 @@ u32 DragonPhases::nearest_player(Game& g, Dragon& d, const double at[3], double 
     for (u32 pi = 0, n = static_cast<u32>(g.players_.size()); pi < n; ++pi) {
         const double x = g.ents_.x[pi], y = g.ents_.y[pi], z = g.ents_.z[pi];
         if (within_y >= 0.0 && !(std::fabs(y - g.ents_.y[row]) <= within_y)) continue;
-        if (!may_be_attacked(g, pi)) continue;
+        // TargetingConditions.test, of a fight: "!targeter.canAttack(target) || targeter.isAlliedTo(target)"
+        if (!may_be_attacked(g, pi) || UNLIKELY(g.allied(row, pi))) continue;
         if (range > 0.0) {
             const double reach = std::max(range * g.visibility_percent(pi, entity_type::kEnderDragon), 2.0);
             if (square(g.ents_.x[row] - x) + square(g.ents_.y[row] - y) + square(g.ents_.z[row] - z) > reach * reach) continue;

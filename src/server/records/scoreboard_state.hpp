@@ -38,6 +38,7 @@ struct Scoreboard::State {
         std::string name;  // (team.name)
         Team team;
         std::vector<Member*> members;  // in no order: members_of
+        u16 number = 0;                // which it is in `roll` (0: there is none, or it is none of the first 65535)
         u32 most = 0;                  // how many it ever had at once: a HashSet's table grows and does not shrink
     };
 
@@ -47,7 +48,10 @@ struct Scoreboard::State {
     u64 log(const P& packet);
     void name_known(std::string_view name, bool comes);  // Scoreboard::uuids_, of a holder or a member that comes or goes
     void criterion_changed(criterion::Id id);
-    void teams_moved();
+    void team_changed();                                   // one of them is another than it was
+    void teams_moved();                                    // there is one more, or one less: they are counted anew
+    void member_moved(std::string_view member, u16 team);  // somebody has joined one, or left one (0)
+    void count_teams();                                    // makes the roll
     void track(Kept& o);
     void untrack(Kept& o);
     void show(u32 slot, Kept* o);
@@ -80,8 +84,11 @@ struct Scoreboard::State {
     u32 numbers = 0;  // how many objectives there ever were
     u32 tracked = 0;  // how many are shown
     u64 joined = 0;
-    bool dirty = false;                    // ServerScoreboard.dirty
-    std::shared_ptr<const TeamView> view;  // of the teams as they are; none: they changed since
+    bool dirty = false;  // ServerScoreboard.dirty
+    // What the games are handed (Scoreboard::teams): none: it is to be made anew. Behind a roll what has changed since.
+    std::shared_ptr<const TeamView> view;
+    std::shared_ptr<const TeamRoll> roll;
+    std::vector<TeamChange> since;
 };
 
 }  // namespace server

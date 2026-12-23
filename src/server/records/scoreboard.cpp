@@ -171,17 +171,6 @@ cb::SetScore set_score(std::string_view owner, const Objective& o, const Score& 
     return {owner, o.name, s.value, s.display(), view(s.format())};
 }
 
-// Whether a name is a UUID as Entity.getStringUUID writes one.
-bool is_uuid(std::string_view s) {
-    if (s.size() != 36) return false;
-    for (usize i = 0; i < 36; ++i) {
-        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
-        const char c = s[i];
-        if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    }
-    return true;
-}
-
 std::vector<u8> plain_text(std::string_view text) {  // Component.literal(text), as it is kept
     base::ByteBuf out;
     nbt::Writer w(out);
@@ -216,7 +205,7 @@ u64 Scoreboard::State::log(const P& packet) {
 }
 
 void Scoreboard::State::name_known(std::string_view name, bool comes) {
-    if (is_uuid(name)) b.uuids_.fetch_add(comes ? 1u : ~0u, std::memory_order_relaxed);
+    if (Uuid id; uuid_of_holder(name, id)) b.uuids_.fetch_add(comes ? 1u : ~0u, std::memory_order_relaxed);
 }
 
 void Scoreboard::State::criterion_changed(criterion::Id id) {
@@ -236,8 +225,20 @@ void Scoreboard::State::criterion_changed(criterion::Id id) {
     if (!some && at != by_criterion.end()) by_criterion.erase(at);
 }
 
-void Scoreboard::State::teams_moved() {
+void Scoreboard::State::team_changed() {
     view.reset();
+    dirty = true;
+    b.teams_changed_.fetch_add(1, std::memory_order_release);
+}
+void Scoreboard::State::teams_moved() {
+    roll.reset();
+    since.clear();
+    team_changed();
+}
+// (As many changes as there are members, and the roll is due: so what one of them costs is what it takes to sort one more name.)
+void Scoreboard::State::member_moved(std::string_view member, u16 team) {
+    if (roll && since.size() >= std::max<usize>(64, roll->members.size())) return teams_moved();
+    if (roll) since.push_back({std::string(member), team});
     dirty = true;
     b.teams_changed_.fetch_add(1, std::memory_order_release);
 }
@@ -365,7 +366,7 @@ void Scoreboard::State::leave(std::string_view name) {
     name_known(name, false);
     const std::string_view who[1] = {m->name};
     log(cb::SetPlayerTeam{g.team.name, cb::SetPlayerTeam::kLeave, {}, {}, {}, 0, 0, cb::SetPlayerTeam::kNoColor, 0, who});
-    teams_moved();
+    member_moved(name, 0);
 }
 
 // ---------------------------------------------------------------------------- held: objectives
@@ -597,7 +598,7 @@ bool Scoreboard::Held::change_team(std::string_view name, const std::function<vo
     fn(g->team);
     g->team.name = g->name;
     s_.put_team(*g, false, [&](const auto& packet) { s_.log(packet); });  // onTeamChanged
-    s_.teams_moved();
+    s_.team_changed();
     return true;
 }
 
@@ -616,7 +617,7 @@ bool Scoreboard::Held::join_team(std::string_view member, std::string_view team)
     g->most = std::max(g->most, static_cast<u32>(g->members.size()));
     const std::string_view who[1] = {member};
     s_.log(cb::SetPlayerTeam{g->team.name, cb::SetPlayerTeam::kJoin, {}, {}, {}, 0, 0, cb::SetPlayerTeam::kNoColor, 0, who});
-    s_.teams_moved();
+    s_.member_moved(member, g->number);
     return true;
 }
 
@@ -653,28 +654,82 @@ void Scoreboard::Held::all(Reading& out) const {
     out.to = s_.told.end();
 }
 
-u16 TeamView::of(std::string_view scoreboard_name) const {
+bool uuid_of_holder(std::string_view name, Uuid& id) {
+    if (name.size() != 36) return false;
+    u64 half[2] = {0, 0};
+    u32 digits = 0;
+    for (usize i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return false;
+            continue;
+        }
+        const u32 v = c >= '0' && c <= '9'   ? static_cast<u32>(c - '0')
+                      : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a') + 10
+                                             : 16;
+        if (v == 16) return false;
+        half[digits / 16] = half[digits / 16] << 4 | v;
+        ++digits;
+    }
+    id = {half[0], half[1]};
+    return true;
+}
+
+u16 TeamRoll::of(std::string_view scoreboard_name) const {
     const auto at = std::lower_bound(members.begin(), members.end(), scoreboard_name,
                                      [](const auto& m, std::string_view name) { return m.first < name; });
     return at != members.end() && at->first == scoreboard_name ? at->second : 0;
 }
 
-std::shared_ptr<const TeamView> Scoreboard::teams() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (s_->view) return s_->view;
-    auto made = std::make_shared<TeamView>();
-    made->teams.resize(1);
-    s_->teams.down([&](const State::Group& g) {
-        if (made->teams.size() > 0xFFFF) return;  // (a number of sixteen bits: who is of a later one is of none, here)
-        const u16 number = static_cast<u16>(made->teams.size());
-        made->teams.push_back(g.team);
-        for (const State::Member* m : g.members) {
-            made->members.emplace_back(m->name, number);
-            made->any_uuid |= is_uuid(m->name);
+std::shared_ptr<const TeamView> TeamView::nothing() {
+    static const std::shared_ptr<const TeamView> none = [] {
+        auto made = std::make_shared<TeamView>();
+        made->teams.resize(1);
+        auto roll = std::make_shared<TeamRoll>();
+        roll->uuids = std::make_shared<entity::UuidTeams>();
+        made->roll = std::move(roll);
+        return made;
+    }();
+    return none;
+}
+
+void Scoreboard::State::count_teams() {
+    auto made = std::make_shared<TeamRoll>();
+    made->uuids = std::make_shared<entity::UuidTeams>();
+    made->members.reserve(members.size());
+    u32 number = 0;
+    teams.down([&](Group& g) {
+        g.number = ++number <= 0xFFFF ? static_cast<u16>(number) : u16{0};  // (who is of a later one is of none, here)
+        if (g.number == 0) return;
+        for (const Member* m : g.members) {
+            made->members.emplace_back(m->name, g.number);
+            if (Uuid id; uuid_of_holder(m->name, id)) made->uuids->put(id, g.number);
         }
     });
     std::sort(made->members.begin(), made->members.end());
-    return s_->view = std::move(made);
+    roll = std::move(made);
+    since.clear();
+    view.reset();
+}
+
+void Scoreboard::teams(TeamsSeen& seen) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    State& s = *s_;
+    if (!s.roll) s.count_teams();
+    if (!s.view) {
+        auto made = std::make_shared<TeamView>();
+        made->teams.resize(1);
+        s.teams.down([&](const State::Group& g) {
+            if (g.number != 0) made->teams.push_back(g.team);
+        });
+        made->roll = s.roll;
+        s.view = std::move(made);
+    }
+    if (seen.view->roll != s.roll) seen.read = 0;
+    seen.view = s.view;
+    seen.news.assign(s.since.begin() + static_cast<std::ptrdiff_t>(seen.read), s.since.end());
+    seen.read = s.since.size();
+    seen.changed = teams_changed_.load(std::memory_order_relaxed);
 }
 
 bool Scoreboard::save(base::ByteBuf& out) {

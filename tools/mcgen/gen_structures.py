@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import struct
 
+import gen_criteria
 from mcgen import die, vdir
 
 import worldgen
@@ -735,14 +736,18 @@ inline constexpr Structure kStructures[kStructureCount] = {{
     for i, (name, *_) in enumerate(t.structures):
         out.append(f"inline constexpr u32 k{''.join(part.capitalize() for part in name.split('_'))} = {i};\n")
     # (NaturalSpawner.isInNetherFortressBounds: on a fortress's bricks the box around all of it is asked too.)
-    boxes = [sum({1 if box == "piece" else 2 for box, _ in overrides.values()}) | (2 if name == "fortress" else 0)
+    asked = gen_criteria.structures_asked(version)
+    if unknown := asked - {s[0] for s in t.structures}:
+        die(f"gen_structures: an advancement asks for the structures {sorted(unknown)}, which there are none of")
+    boxes = [sum({1 if box == "piece" else 2 for box, _ in overrides.values()}) | (2 if name == "fortress" else 0) | (4 if name in asked else 0)
              for name, overrides in zip((s[0] for s in t.structures), spawn_overrides(vanilla, [s[0] for s in t.structures]))]
     out.append(f"""}}  // namespace id
 
-// Which boxes of a start whoever spawns mobs asks about (Structure.spawnOverrides, NaturalSpawner.isInNetherFortressBounds;
-// proto::gen::spawning::kOverrides says what spawns there): its pieces', and the one around them all. A chunk keeps these
-// (worldgen/spawn_boxes.hpp), and of a structure with none of them nothing.
-inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2;
+// Which boxes of a start are asked about when its chunks have long been made: by whoever spawns mobs (Structure.spawnOverrides,
+// NaturalSpawner.isInNetherFortressBounds; proto::gen::spawning::kOverrides says what spawns there) - its pieces', and the one
+// around them all -, and by the advancements that are for being in it (LocationPredicate.structures) - its pieces' (kAskedPieces).
+// A chunk keeps these (worldgen/spawn_boxes.hpp), and of a structure with none of them nothing.
+inline constexpr u8 kSpawnPieces = 1, kSpawnWhole = 2, kAskedPieces = 4;
 inline constexpr u8 kSpawnBoxes[kStructureCount] = {{{", ".join(map(str, boxes))}}};
 
 // The structures of each decoration step, in the order a decoration places them.

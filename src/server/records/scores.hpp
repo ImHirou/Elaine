@@ -24,13 +24,11 @@ struct Game::Scores {
     static std::vector<u8> called(const Game& g, u32 row);  // Entity.getDisplayName, as a score keeps it
 
     // ---- what a game counts
-    static void tick(Game& g, u32 pi);      // ServerPlayer.doTick: its health, its food, ... where one is another than it was
-    static void death(Game& g, u32 pi);     // ServerPlayer.die: ObjectiveCriteria.DEATH_COUNT
-    // ServerPlayer.awardKillScore calls the first where vanilla calls it (Tracks::award_kill_score); the second is the whole of
-    // it for a killer who has gone to another dimension since.
-    static void team_kill(Game& g, u32 killer, u32 victim);
-    static void kill_from_afar(Game& g, u32 victim);
-    static void gone(Game& g, u32 row);     // ServerLevel.EntityCallbacks.onDestroyed: "getScoreboard().entityRemoved(entity)"
+    static void tick(Game& g, u32 pi);   // ServerPlayer.doTick: its health, its food, ... where one is another than it was
+    static void death(Game& g, u32 pi);  // ServerPlayer.die: ObjectiveCriteria.DEATH_COUNT
+    static void team_kill(Game& g, u32 killer, u32 victim);  // ServerPlayer.handleTeamKill, of both
+    static void kill_from_afar(Game& g, u32 victim);         // its killer is a player who is in another dimension by now
+    static void gone(Game& g, u32 row);  // ServerLevel.EntityCallbacks.onDestroyed: "getScoreboard().entityRemoved(entity)"
 
     // ---- what is asked of it
     // The option `scores` of a selector: of these rows those who have what it asks for - all of them asked at once.

@@ -37,6 +37,9 @@ void keep(u32 structure, bool whole, const Box& box, i32 cx, i32 cz, std::vector
 }  // namespace
 
 bool keeps_spawn_boxes(u32 structure) { return structure < st::kStructureCount && st::kSpawnBoxes[structure] != 0; }
+bool says_what_spawns(u32 structure) {
+    return structure < st::kStructureCount && (st::kSpawnBoxes[structure] & (st::kSpawnPieces | st::kSpawnWhole)) != 0;
+}
 
 Box box_around(u32 structure, std::span<const Box> pieces) {
     // PiecesContainer.calculateBoundingBox, Structure.adjustBoundingBox
@@ -48,7 +51,7 @@ Box box_around(u32 structure, std::span<const Box> pieces) {
 void add_spawn_boxes(u32 structure, std::span<const Box> pieces, const Box& whole, i32 cx, i32 cz,
                      std::vector<world::StructureBox>& out) {
     const u8 kinds = st::kSpawnBoxes[structure];
-    if (kinds & st::kSpawnPieces)
+    if (kinds & (st::kSpawnPieces | st::kAskedPieces))
         for (const Box& piece : pieces) keep(structure, false, piece, cx, cz, out);
     if (kinds & st::kSpawnWhole) keep(structure, true, whole, cx, cz, out);
 }

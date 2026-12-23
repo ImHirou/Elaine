@@ -1119,6 +1119,7 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
         bool find_structure_boxes(const Chunk& c, std::vector<StructureBox>& out) override {
             ++asked;
             EXPECT_NE(c.sections[0].get(0, 0, 0), kAir);  // (its blocks are there)
+            had.assign(boxes_of(c).begin(), boxes_of(c).end());
             out = found;
             return knows;
         }
@@ -1128,7 +1129,7 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
         Hills hills;
         bool knows = false;
         u32 asked = 0;
-        std::vector<StructureBox> found;
+        std::vector<StructureBox> found, had;
     } gen;
     std::string err;
     LoadedChunk made, unknown, answered, kept;
@@ -1186,6 +1187,30 @@ TEST(ChunkBytes, StructuresBoxesAreKeptAndAskedForOnce) {
     EXPECT_TRUE(refused(6, 0x23));  // x: 3 to 2
     EXPECT_TRUE(refused(1, 0x80));  // y1, its high byte
     EXPECT_FALSE(refused(8, 51));
+    // A file from before the pieces of more structures were kept says that its boxes are known (16) and not that they are all of
+    // them (64): its generator is asked once more - what it is asked of has its boxes -, and one that does not know leaves them.
+    std::vector<u8> older = with;
+    ASSERT_EQ(older[1] & (16 | 64), 16 | 64);
+    older[1] &= static_cast<u8>(~64);
+    const std::vector<StructureBox> first = held(kept.chunk);
+    LoadedChunk as_it_was, more, more_kept;
+    gen.knows = false, gen.asked = 0, gen.had.clear();
+    ASSERT_TRUE(load_chunk(older, 4, 4, kOverworld, gen, as_it_was, err)) << err;
+    EXPECT_EQ(gen.asked, 1u);
+    EXPECT_EQ(gen.had, first);
+    EXPECT_TRUE(as_it_was.chunk.boxes_known);
+    EXPECT_FALSE(as_it_was.chunk.dirty);
+    EXPECT_EQ(held(as_it_was.chunk), first);
+    gen.knows = true;
+    gen.found = {first[0], {43, 0, 0 | 4 << 4, 7 | 9 << 4, -20, -16}, first[1]};
+    ASSERT_TRUE(load_chunk(older, 4, 4, kOverworld, gen, more, err)) << err;
+    EXPECT_EQ(gen.asked, 2u);
+    EXPECT_TRUE(more.chunk.dirty);
+    EXPECT_EQ(held(more.chunk), gen.found);
+    ASSERT_TRUE(load_chunk(bytes_of_chunk(more.chunk), 4, 4, kOverworld, gen, more_kept, err)) << err;
+    EXPECT_EQ(gen.asked, 2u);
+    EXPECT_FALSE(more_kept.chunk.dirty);
+    EXPECT_EQ(held(more_kept.chunk), gen.found);
 }
 
 // The game is told of a chunk with somebody to be made as the chunk begins to tick (Dimension::to_spawn), and says of whom it

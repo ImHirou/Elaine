@@ -616,6 +616,7 @@ TEST(Scoreboard, DimensionsThatWriteAtOnceTellEachClientTheSame) {
         std::mt19937 random(me + 7);
         const auto below = [&](u32 n) { return static_cast<u32>(random() % n); };
         Dimension d{board};
+        TeamsSeen teams;
         u32 to_come = kEach;
         const auto takes_in = [&](bool all) {
             std::vector<Dimension::Traveller> in;
@@ -644,7 +645,7 @@ TEST(Scoreboard, DimensionsThatWriteAtOnceTellEachClientTheSame) {
                     held.reset(much + std::to_string(k));
                 }
             }
-            (void)board.teams();
+            board.teams(teams);
             d.tell_scoreboard();
             if (!d.here.empty() && below(6) == 0) {
                 const Dimension::Traveller t = d.leave(below(static_cast<u32>(d.here.size())), below(12));
@@ -694,10 +695,12 @@ TEST(Scoreboard, ThreadsThatAddAtOnceLoseNothing) {
     u64 to = 0;
     std::thread one(adds, "one"), two(adds, "two");
     std::thread asks([&] {
+        TeamsSeen seen;
         while (done.load() < 2) {
             EXPECT_TRUE(board.wants(criterion::kTotalKillCount));
             EXPECT_FALSE(board.wants(criterion::kDeathCount) || board.knows_uuids());
-            EXPECT_EQ(board.teams()->teams.size(), 2u);
+            board.teams(seen);
+            EXPECT_EQ(seen.view->teams.size(), 2u);
         }
     });
     i32 last = 0;

@@ -31,7 +31,7 @@
 //
 // What is NOT here, each left out where vanilla has it:
 //   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
-//     they are in a new vanilla world - teams;
+//     they are in a new vanilla world;
 //   * a kill whose killer has gone to another dimension since: vanilla finds them there and counts it (Tracks::kill_credit).
 //     The scoreboard's part of it is counted (Scores::kill_from_afar).
 #include <algorithm>
@@ -48,6 +48,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
+#include "server/records/teams.hpp"
 #include "server/records/tracks.hpp"
 #include "world/block.hpp"
 
@@ -489,9 +490,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (!client_loaded(p)) return false;
         if (UNLIKELY(p.changing_dimension) && source.type != dmg::kEnderPearl) return false;
         // ServerPlayer.hurtServer: "source.getEntity() instanceof Player player && !canHarmPlayer(player)" -
-        // the game rule pvp. (Teams, which may say the same of two players, there are none of.)
-        if (UNLIKELY(!pvp_) && source.cause != entity::kNoEntity) {
-            if (const u32 by = ents_.by_slot(source.cause); by != kNone && by < np) return false;
+        // the game rule pvp, and a team that does not let its own be hurt: by itself neither.
+        if (UNLIKELY(!pvp_ || teams_spare_) && source.cause != entity::kNoEntity) {
+            if (const u32 by = ents_.by_slot(source.cause); by != kNone && by < np && !can_harm_player(row, by)) return false;
         }
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
@@ -1589,7 +1590,7 @@ std::string Game::log_name(u32 row) const {
     std::snprintf(where, sizeof where, "x=%.2f, y=%.2f, z=%.2f]", ents_.x[row], ents_.y[row], ents_.z[row]);
     std::string out(gen::entity_type::kNames[ents_.type[row]]);
     out += "['";
-    out += display_name(row).plain();
+    out += entity_name(row).plain();
     out += "'/";
     out += std::to_string(ents_.net_id(row));
     out += ", l='";
@@ -1621,7 +1622,7 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
     text_scratch_.clear();
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
-    if (show_death_messages_) broadcast_system(message);
+    if (show_death_messages_) Teams::tell_death(*this, pi, message);
     stop_using(pi);  // LivingEntity.die
     if (UNLIKELY(players_[pi].shouldered)) empty_shoulders(pi);
     if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied
@@ -1632,7 +1633,7 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
-    Scores::death(*this, pi);  // DEATH_COUNT
+    Scores::death(*this, pi);  // "getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment)"
     // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));
     // killer.awardKillScore(this, source); createWitherRose(killer); }"
     if (const u32 killer = Tracks::kill_credit(*this, pi); killer != kNone) {

@@ -137,6 +137,8 @@ enum class Type : u8 {
     // which is how a command asks who they are). `text`, `selector`. The server suggests who is online.
     kScoreHolder,
     kScoreHolders,
+    kTeam,       // team: the name of a team (TeamArgument); whether there is one is asked when the line runs
+    kTeamColor,  // team_color: one of TeamColor's sixteen, by its name in `text`, its id in `integer` (TeamColorArgument)
     // recipe: the id of a recipe (ResourceKeyArgument over minecraft:recipe): an identifier as it is read - whether there is one
     // of that name that can be learnt is asked when the line runs. The server suggests them (a client has no list of recipes).
     kRecipe,
