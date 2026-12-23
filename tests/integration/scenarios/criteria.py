@@ -411,7 +411,8 @@ def criteria_of_what_kills_whom(srv: Server):
     a = _asks_start(srv)
     b = _rider_joins(srv, a, "Bob")         # (where he is the game goes on, wherever she goes)
     b.go(8.5, -60.0, 14.5)
-    run_command(a, "time set 18000")        # (nobody burns)
+    run_command(a, "time set 18000")        # (nobody burns by day, nor in the fire that a ghast's ball leaves where the next of them stand)
+    run_command(a, "gamerule minecraft:mob_griefing false")
     loaded = 'crossbow[charged_projectiles=[{id:"minecraft:arrow"}]]'
     for slot, what in enumerate(("spyglass", loaded, "trident", "mace[enchantments={density:5}]")):
         run_command(a, f"item replace entity @s hotbar.{slot} with minecraft:{what}")
@@ -419,6 +420,8 @@ def criteria_of_what_kills_whom(srv: Server):
     # ---- what she sends back - and through a spyglass, first, whose that is ("Is It a Balloon?").
     run_command(a, "summon minecraft:ghast 17.5 -60 8.5 {NoAI:1b}")
     hold(a, 0)
+    look(a, -90.0, 0.0)
+    collect(a)                      # (she looks with her head, which is turned as she is at the end of her tick: Player.aiStep)
     use(a, 1, -90.0, 0.0)
     assert _asks_has(a, "adventure/spyglass_at_ghast")
     action(a, 6)                    # RELEASE_USE_ITEM
@@ -568,7 +571,9 @@ def criteria_a_song_in_a_meadow():
 @test()
 def criteria_of_whom_one_deals_with(srv: Server):
     """VILLAGER_TRADE asks where it is done: "Star Trader" is at the height of 319, and no trade on the ground. TAME_ANIMAL asks which cat it is;
-    EFFECTS_CHANGED for thirty-four effects at once; FILLED_BUCKET what is in it now; ITEM_DURABILITY_CHANGED on whom one sits as the stick wears."""
+    EFFECTS_CHANGED for thirty-four effects at once; FILLED_BUCKET what is in it now - of whoever has everything nothing, for what it fills goes into
+    the inventory, and what is asked is what is left of it (ItemUtils.createFilledResult, Inventory.add) -; ITEM_DURABILITY_CHANGED on whom one
+    sits as the stick wears."""
     a = _asks_start(srv)
     trader = _mob(a, "kWanderingTrader", 'summon minecraft:wandering_trader 10.5 -60 8.5 {NoAI:1b,Offers:{Recipes:['
                                          '{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:apple",count:1}}]}}')
@@ -597,10 +602,6 @@ def criteria_of_whom_one_deals_with(srv: Server):
                 break
         assert _asks_met(a, "husbandry/complete_catalogue") == tamed
 
-    tadpole = _mob(a, "kTadpole", "summon minecraft:tadpole 8.5 -60 6.5 {NoAI:1b}")
-    _use_on(a, tadpole, I["kWaterBucket"])
-    assert _asks_has(a, "husbandry/tadpole_in_a_bucket")
-
     for effect in ("absorption bad_omen blindness breath_of_the_nautilus conduit_power darkness dolphins_grace fire_resistance glowing haste "
                    "hero_of_the_village hunger infested invisibility jump_boost levitation mining_fatigue nausea night_vision oozing poison raid_omen "
                    "regeneration resistance slow_falling slowness speed strength trial_omen water_breathing weakness weaving wind_charged wither").split():
@@ -616,8 +617,16 @@ def criteria_of_whom_one_deals_with(srv: Server):
         run_command(a, f'summon item 8.5 -60 8.5 {{Item:{{id:"minecraft:{what}",count:1}}}}')
         assert _asks_has(a, name), name
 
+    for survives in (False, True):
+        if survives:
+            change_mode(a, "gamemode survival")     # (from here on what she uses wears, too)
+        tadpole = _mob(a, "kTadpole", "summon minecraft:tadpole 8.5 -60 6.5 {NoAI:1b}")
+        run_command(a, "item replace entity @s hotbar.0 with minecraft:water_bucket")
+        hold(a, 0)
+        _use_on(a, tadpole, None)
+        assert tadpole.id not in a.entities and _asks_has(a, "husbandry/tadpole_in_a_bucket") == survives
+
     strider = _mob(a, "kStrider", f"summon minecraft:strider 10.5 -60 8.5 {{{SADDLED},OnGround:1b}}")
-    change_mode(a, "gamemode survival")     # (of who has everything nothing wears)
     run_command(a, "item replace entity @s hotbar.4 with minecraft:warped_fungus_on_a_stick")
     hold(a, 4)
     assert gets_on(a, strider) and not _asks_has(a, "nether/ride_strider")
