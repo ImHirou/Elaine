@@ -1282,6 +1282,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     continue
                 # (Where B throws no block changes: what a vanilla server sends there is the blocks about a player
                 # whose client stands where the server's own body of it does not.)
+                # (Nor what a dispensed fire charge lights far from the dispenser: where that is is drawn, and when it goes out.)
+                if st["part"] == "dispense" and pos[2] - hz > 6:
+                    continue
                 # (Nor the ground: grass under a block that was put on it is dirt after a random tick, some time.)
                 if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow", "crossbow", "rocket", "hook") and pos[1] >= math.floor(hy):
                     happened.append((name, f"{rel(pos)} state {r.varint()}"))
