@@ -42,7 +42,7 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # `generate-structures` whether it has the structures this server makes,
                                                            # `generate-nether-and-end` - on, as in vanilla - whether its nether and
                                                            # its end have their terrain or are the void)
-                                                           # (`difficulty`: peaceful, easy, normal - the default here - or hard; `natural-health-regeneration`
+                                                           # (`difficulty`: peaceful, easy - the default, as in vanilla -, normal or hard; `natural-health-regeneration`
                                                            # and `pvp`: the game rules of those names; `players-sleeping-percentage`:
                                                            # that rule too - how many of a hundred must sleep for a night to pass)
                                                            # (`gamemode` and `force-gamemode`: what a newcomer is, and whether

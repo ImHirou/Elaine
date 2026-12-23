@@ -827,9 +827,15 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
 
-**New, and waiting for the user's word** (2026-12-22; not agreed to yet):
+8. The dragon does not go on after a player who left the end alive (in vanilla: to where that player's coordinates are in the
+   other dimension); it is after them again as after anybody, when they come back. (Agreed to on 2026-12-23, as is the next.)
+9. A firework rocket that drives somebody's elytra lets go of them when they go to another dimension: it stays, and they are gone.
 
-8. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
+**New, and waiting for the user's word** (not agreed to yet):
+
+10. A trident with loyalty whose owner is in another dimension stays where it is until they are back (in vanilla it flies to their
+   coordinates, in its own dimension, and hangs there).
+11. Who rides is on its seat in the tick it arrives in. In vanilla it is put as far from the vehicle as it was in the
    dimension it left, sits on it, and is moved to its seat with the vehicle's next tick.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and

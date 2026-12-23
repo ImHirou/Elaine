@@ -103,10 +103,11 @@ class Server:
         opts = {"server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false", "debug": "true",
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
-                "tick-rate": TICK_RATE,
+                "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false"}
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
+        opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
         self.log = tempfile.NamedTemporaryFile("w+", suffix=".log", delete=False)
         # A world of terrain that is new finds where it begins before the game runs - its first
@@ -18067,6 +18068,18 @@ def a_hit_hurts(srv: Server):
         "commands.attribute.base_value.set.success", tr("attribute.name.max_health"), bob, 6.0)
     settle(a, b)
     assert b.health == 6.0 and a.entities[idb].data[D_HEALTH] == (FLOAT, 6.0)
+
+
+@test(difficulty=None)
+def a_server_that_is_not_told_is_easy(srv: Server):
+    """DedicatedServerProperties: the difficulty is easy where nothing says another."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    assert a.difficulty[0] == 1, a.difficulty
+    assert said_one(a, "difficulty") == tr("commands.difficulty.query", tr("options.difficulty.easy"))
 
 
 @test(gamemode="survival")

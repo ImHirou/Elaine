@@ -91,9 +91,8 @@ struct Settings {
     // survival: creative here until there is a survival to play.
     GameType gamemode = GameType::kCreative;
     // difficulty: a name or an id, as DedicatedServerProperties reads it (`/difficulty` changes it;
-    // a server's properties are its world's difficulty with every start, as in vanilla). Vanilla's
-    // default is easy: normal here, where a hit is what its source says it is (hit::by_difficulty).
-    Difficulty difficulty = Difficulty::kNormal;
+    // a server's properties are its world's difficulty with every start, as in vanilla). The default is vanilla's.
+    Difficulty difficulty = Difficulty::kEasy;
     // natural-health-regeneration: the game rule of that name - does a player that has eaten heal
     // by itself (FoodData.tick), and one in a peaceful world at any rate?
     bool natural_health_regeneration = true;
