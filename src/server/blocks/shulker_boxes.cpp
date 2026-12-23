@@ -19,7 +19,6 @@
 // It opens only where the half block before its lid is free.
 //
 // What is NOT here:
-//   * the statistic;
 //   * a dispenser places it into what `is_replaceable` alone (a single layer of snow stays);
 //   * the lid's state is not kept with the chunk - vanilla's is not either: a box is shut when it is read.
 #include <algorithm>
@@ -275,7 +274,8 @@ void Game::shulker_will_be_destroyed(u32 pi, BlockPos pos, BlockState state) {
     const u32 data = ref->data;
     // (RandomizableContainerBlockEntity.isEmpty looks into it, and unpackLootTable(player) does: filled either way.
     // A table whose map is still being looked for fills when it is found - the box is gone by then.)
-    unpack_loot(data, false, 0, pi);
+    // (Of who gets no drop it is isEmpty that does, and then nobody has found anything: "unpackLootTable(null)".)
+    unpack_loot(data, false, 0, pi, players_[pi].instabuild() ? kNone : pi);
     if (!players_[pi].instabuild()) return;
     const Chest& box = chests_[data];
     if (std::all_of(std::begin(box.items), std::end(box.items), [](const ItemStack& s) { return s.empty(); })) return;

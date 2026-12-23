@@ -11,8 +11,7 @@
 // The menus themselves are server/items/inventory.cpp (Menu, "stations"); what they make of their stacks is
 // item/stations.hpp; the maps of the cartography table are server/items/maps.cpp.
 //
-// Not here: statistics (INTERACT_WITH_...). The recipes a smithing table and a stonecutter unlock are the menu's to say
-// (Menu::award_used).
+// What a smithing table and a stonecutter unlock is the menu's to say (Menu::award_used).
 #include <cmath>
 
 #include "server/game.hpp"
@@ -31,13 +30,18 @@ struct Station {
     Menu::Kind menu;
     u32 menu_type;
     const char* title;  // the block's CONTAINER_TITLE
+    stat::gen::Custom counted;
 };
 constexpr Station kStations[] = {
-    {block_kind::kStonecutter, Menu::Kind::kStonecutter, gen::menu::kStonecutter, "container.stonecutter"},
-    {block_kind::kLoom, Menu::Kind::kLoom, gen::menu::kLoom, "container.loom"},
-    {block_kind::kGrindstone, Menu::Kind::kGrindstone, gen::menu::kGrindstone, "container.grindstone_title"},
-    {block_kind::kSmithingTable, Menu::Kind::kSmithing, gen::menu::kSmithing, "container.upgrade"},
-    {block_kind::kCartographyTable, Menu::Kind::kCartography, gen::menu::kCartographyTable, "container.cartography_table"},
+    {block_kind::kStonecutter, Menu::Kind::kStonecutter, gen::menu::kStonecutter, "container.stonecutter",
+     stat::gen::kInteractWithStonecutter},
+    {block_kind::kLoom, Menu::Kind::kLoom, gen::menu::kLoom, "container.loom", stat::gen::kInteractWithLoom},
+    {block_kind::kGrindstone, Menu::Kind::kGrindstone, gen::menu::kGrindstone, "container.grindstone_title",
+     stat::gen::kInteractWithGrindstone},
+    {block_kind::kSmithingTable, Menu::Kind::kSmithing, gen::menu::kSmithing, "container.upgrade",
+     stat::gen::kInteractWithSmithingTable},
+    {block_kind::kCartographyTable, Menu::Kind::kCartography, gen::menu::kCartographyTable, "container.cartography_table",
+     stat::gen::kInteractWithCartographyTable},
 };
 
 }  // namespace
@@ -70,6 +74,7 @@ Game::Used Game::use_station(u32 pi, BlockPos pos, u32 kind, u32 hand) {
         Player& p = players_[pi];
         p.open_pos = pos;
         p.take_sound_tick = kNever;
+        if (!p.spectator()) award_stat(pi, kStations[i].counted);  // (a spectator's click asks the block for its menu alone)
         break;
     }
     return Used::kSuccess;

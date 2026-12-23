@@ -8,8 +8,6 @@
 // reads the one that was touched last. The stacks are a Chest's (chest_kind): what a hopper fills and empties
 // (one book a slot, books alone), what spills when the block goes, what is written with the chunk; the slot
 // that was touched last is Chest::num[kLastSlot].
-//
-// What is NOT here: statistics.
 #include <cmath>
 
 #include "item/food.hpp"
@@ -99,13 +97,14 @@ Game::Used Game::use_bookshelf(u32 pi, BlockPos pos, BlockState state, const Blo
     if (!held.empty() && item::is_bookshelf_book(held.item())) {
         if (!hit) return Used::kPass;
         if (!occupied(state, info, slot)) {
+            award_stat(pi, stat::used(held.item()));
             const bool enchanted = held.item() == gen::item::kEnchantedBook;
             chests_[ref->data].items[slot] = held.with_count(1);  // "itemStack.consumeAndReturn(1, player)"
             consume(pi, hand);
             bookshelf_slot_changed(pos, slot);
             play_sound(enchanted ? gen::sound::kBlockChiseledBookshelfInsertEnchanted : gen::sound::kBlockChiseledBookshelfInsert,
                        cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
-            return Used::kSuccess;
+            return of_item(Used::kSuccess);
         }
     }
     if (hand != cb::SwingAnimation::kMainHand || !hit) return Used::kPass;

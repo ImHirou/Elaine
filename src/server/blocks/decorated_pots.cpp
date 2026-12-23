@@ -9,8 +9,6 @@
 // right, front - are the entry `sherds` of the kept tag, as the tag of a vanilla pot has them, and the item's
 // POT_DECORATIONS. What a client is shown is the block entity's update tag, which lies with its chunk; a stack
 // that goes in or out is not told (DecoratedPotBlockEntity has no setChanged of its own).
-//
-// What is NOT here: statistics.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
@@ -78,6 +76,7 @@ Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, 
     const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
     if (!held.empty() && (in.empty() || (item::same_item_same_components(in, held) && in.count() < in.max_stack()))) {
         block_event(pos.x, pos.y, pos.z, kEventWobbles, kWobblePositive);
+        award_stat(pi, stat::used(held.item()));
         if (in.empty())
             in = held.with_count(1);  // "itemStack.consumeAndReturn(1, player)"
         else
@@ -89,7 +88,7 @@ Game::Used Game::use_decorated_pot(u32 pi, BlockPos pos, const ItemStack& held, 
         world_.mark_dirty(pos.x, pos.z);
         container_changed(pos);
         game_event(events::kBlockChange, pos, pi);
-        return Used::kSuccess;
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
     play_sound(gen::sound::kBlockDecoratedPotInsertFail, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);

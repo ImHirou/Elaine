@@ -19,11 +19,11 @@
 // beacon's three numbers (levels, primary, secondary: Beacon::data). Its screen sends the two effects it chose
 // (set_beacon); they are taken where something was paid and the levels allow them, and the payment is used up.
 //
-// What is NOT here: the advancement of a beacon that is built (CriteriaTriggers.CONSTRUCT_BEACON), the statistic of
-// one that is used; the beam's colours (the client's).
+// What is NOT here: the beam's colours (the client's).
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -316,10 +316,14 @@ void Game::tick_beacons() {
             b.last_check_y = world_.min_y() - 1;
             const bool was = previous > 0, is = b.data[0] > 0;
             b.beam = b.checking;
-            if (!was && is)
+            if (!was && is) {
                 play_sound(gen::sound::kBlockBeaconActivate, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                            1.0f, 1.0f);
-            else if (was && !is)
+                // "new AABB(x, y, z, x, y - 4, z).inflate(10.0, 5.0, 10.0)", of the numbers of its block
+                const double x = pos.x, y = pos.y, z = pos.z;
+                players_in({{x - 10.0, y - 4.0 - 5.0, z - 10.0}, {x + 10.0, y + 5.0, z + 10.0}},
+                           [&, levels = b.data[0]](u32 pi) { Criteria::construct_beacon(*this, pi, levels); });
+            } else if (was && !is)
                 play_sound(gen::sound::kBlockBeaconDeactivate, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                            1.0f, 1.0f);
         }
@@ -341,12 +345,14 @@ Game::Used Game::use_beacon(u32 pi, BlockPos pos, u32 hand) {
     if (!p.spectator() && !unlocks(gadgets_[gadget].keep, p.menu.inv.selected_item())) {
         chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                      name ? text::Text::encoded(title) : text::Text::translatable("container.beacon"));
+        award_stat(pi, stat::gen::kInteractWithBeacon);
         return Used::kSuccess;
     }
     open_menu(pi, Menu::Kind::kBeacon, gen::menu::kBeacon, title, 0);
     p.open_pos = pos;
     p.open_data[0] = gadget;
     send_menu(pi);
+    if (!p.spectator()) award_stat(pi, stat::gen::kInteractWithBeacon);
     return Used::kSuccess;
 }
 

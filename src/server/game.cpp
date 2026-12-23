@@ -1140,7 +1140,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
         for (u32 side = 0; side < 2; ++side)  // ...ShoulderEntityLeft, ShoulderEntityRight
             if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
-        p.since_rest = saved->since_rest;  // (vanilla's is in the player's stats/<uuid>.json)
         // What it did (server/records/records.hpp). One of the three that cannot be read is begun anew, and the others stay.
         const auto keep = [&](auto& into, std::span<const u8> bytes, const char* what) {
             if (bytes.empty() || into.load(bytes)) return;
@@ -1148,6 +1147,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             into = {};
         };
         keep(p.records.stats, saved->stats, "statistics");
+        // (A file from before the statistics has one of them: PlayerData::since_rest.)
+        if (p.records.stats.size() == 0 && saved->since_rest > 0)
+            p.records.stats.set(stat::gen::kTimeSinceRest, saved->since_rest);
         keep(p.records.advancements, saved->advancements, "advancements");
         keep(p.records.recipes, saved->recipes, "known recipes");
     }
@@ -1558,6 +1560,7 @@ void Game::remove_player(u32 pi) {
     // The hub is told: it writes what is kept of the player - one owner of the file, so that whoever
     // comes back under this profile reads what was written - and the seat is free when it has heard.
     vehicle_let_go(pi);  // (what it got off goes into its chunk's bytes with the next loop: this file waits for nothing)
+    award_stat(pi, stat::gen::kLeaveGame);  // (PlayerList.remove begins with it, ahead of "save(player)")
     box_.send_as(kHub, MailKind::kLeft, Left{ents_.slot[pi], {p.reactor, p.slot, p.gen}}, {}, save_player(pi));
     // "if (player.getRootVehicle().hasExactlyOnePlayerPassenger()) { player.stopRiding(); vehicle.getPassengersAndSelf()
     // .forEach(e -> e.setRemoved(UNLOADED_WITH_PLAYER)); }": it is in the file, and leaves with it - and of anybody,
@@ -1704,7 +1707,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.warnings = p.warnings;
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
-    d.since_rest = p.since_rest;
+    d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
     const auto keep = [&](std::vector<u8>& into, const auto& of) {
         player_scratch_.clear();
         of.save(player_scratch_);

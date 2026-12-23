@@ -33,7 +33,7 @@
 //   * an orb that follows a player who has gone (vanilla's keeps flying to where that one was:
 //     a reference to an entity that is no more) looks for another;
 //   * vanilla's own sequence of draws (the game's source for everything);
-//   * the rule keep_inventory (as it is made), statistics, advancements.
+//   * the rule keep_inventory (as it is made).
 #include <algorithm>
 #include <cmath>
 

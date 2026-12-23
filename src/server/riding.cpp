@@ -616,8 +616,10 @@ void Game::ride_tick(u32 vehicle, u32 row) {
         // connection's: tick_players.)
         if (players_[row].shift) return stop_riding(row);
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
+        const double was[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         position_rider(vehicle, row);
         movers_[slot].body.fall_distance = 0;
+        rode_so_far(row, vehicle, ents_.x[row] - was[0], ents_.y[row] - was[1], ents_.z[row] - was[2]);
         return;
     }
     if (const u8 kind = slot < movers_.size() ? movers_[slot].kind : u8{gp::kMoverNone}; kind != gp::kMoverNone) {

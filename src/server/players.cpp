@@ -183,8 +183,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
                           has_pos ? std::clamp(m.y, -kMaxVertical, kMaxVertical) : ents_.y[pi],
                           has_pos ? std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal) : ents_.z[pi]};
     // "if (player.isSleeping()) { if (movedDist > 1.0) teleport(player's place, the packet's rotation); return; }":
-    // who sleeps lies where its bed is, turned as it was.
-    if (UNLIKELY(sleeping(pi)) && body) {
+    // who sleeps lies where its bed is, turned as it was - whatever it answers to being put there, too.
+    if (UNLIKELY(sleeping(pi))) {
         const double dx = to[0] - p.first_good[0], dy = to[1] - p.first_good[1], dz = to[2] - p.first_good[2];
         if (dx * dx + dy * dy + dz * dz > 1.0)
             resend_position(pi);
@@ -217,6 +217,8 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
         p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
         p.moved_this_tick = true;
+        moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1,
+                     false);
         return;
     }
 
@@ -237,7 +239,10 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         keep_velocity(pi, goes);
         // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
         // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
-        if (UNLIKELY(jumped)) cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
+        if (UNLIKELY(jumped)) {
+            award_stat(pi, stat::gen::kJump);
+            cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
+        }
         if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
         b.needs_sync = false;
     }
@@ -275,7 +280,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
-    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting, true);
 }
 
 // handlePlayerPositionChange, from "if (level.tickRateManager().runsNormally())" to "moved too quickly!": does a packet say that
@@ -341,26 +346,48 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
     }
 }
 
-// ServerPlayer.checkMovementStatistics, of which there is what a way costs: swimming and wading
-// a hundredth of a point a block, sprinting on the ground a tenth - by the centimetre, rounded.
-void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
+// ServerPlayer.checkMovementStatistics: a way it went on its own - who rides says nothing of one (on_move) - is counted by what
+// it went through, the first of these that is so, and costs what that costs: swimming and wading a hundredth of a point a block,
+// sprinting on the ground a tenth, by the hundredths of a block that are counted. The water is what its last look at it found
+// (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
+// (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now. `body`: it was its body that went, and that has
+// looked (phys::player_moved) - not so the answer to a teleport.
+void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting, bool body) {
+    if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
     const Player& p = players_[pi];
-    // "Math.round((float) Math.sqrt(...) * 100.0f)" (of a client that says it is at the other end of the world: an int's most)
-    const auto cm = [](double square) {
-        return floor_int(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5);
-    };
-    if (((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1) || p.eyes_in_water) {
-        if (const i32 distance = cm(dx * dx + dy * dy + dz * dz); distance > 0)
-            cause_exhaustion(pi, food::kExhaustionSwim * static_cast<float>(distance) * 0.01f);
-    } else if (p.in_water) {
-        if (const i32 distance = cm(dx * dx + dz * dz); distance > 0)
-            cause_exhaustion(pi, food::kExhaustionSwim * static_cast<float>(distance) * 0.01f);
-    } else if (on_ground && sprinting) {
-        const i32 distance = cm(dx * dx + dz * dz);
+    const phys::Body& found = movers_[ents_.slot[pi]].body;
+    const u32 flags = ents_.shared_flags[pi];
+    const auto whole = [&] { return stat::centimetres(dx * dx + dy * dy + dz * dz); };
+    const auto across = [&] { return stat::centimetres(dx * dx + dz * dz); };
+    const auto went = [&](stat::gen::Custom which, i32 distance, float costs) {
         if (distance <= 0) return;
-        // "else if (onClimbable())" comes before the ground: the block its feet are in.
-        if (UNLIKELY(on_climbable(pi))) return;
-        cause_exhaustion(pi, food::kExhaustionSprint * static_cast<float>(distance) * 0.01f);
+        award_stat(pi, which, distance);
+        if (costs != 0.0f) cause_exhaustion(pi, costs * static_cast<float>(distance) * 0.01f);
+    };
+    bool in_water = found.in_water, eyes_in_water = found.eyes_in_water;
+    if (UNLIKELY(p.spectator() || !body) && !in_water) {  // (a spectator's moves look at nothing here: phys::player_moved)
+        const PoseSize size = pose_size(ents_.pose[pi]);
+        const world::InWater now =
+            world::water_around(world_, box_of(pi), ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);
+        in_water = now.in, eyes_in_water = now.eyes;
+    }
+    if (((flags >> shared_flag::kSwimming) & 1) && !p.flying && !p.spectator()) {  // Player.isSwimming
+        went(stat::gen::kSwimOneCm, whole(), food::kExhaustionSwim);
+    } else if (eyes_in_water) {
+        went(stat::gen::kWalkUnderWaterOneCm, whole(), food::kExhaustionSwim);
+    } else if (in_water) {
+        went(stat::gen::kWalkOnWaterOneCm, across(), food::kExhaustionSwim);
+    } else if (UNLIKELY(on_climbable(pi))) {
+        if (dy > 0) award_stat(pi, stat::gen::kClimbOneCm, stat::hundredths(dy));
+    } else if (on_ground) {
+        if (sprinting)
+            went(stat::gen::kSprintOneCm, across(), food::kExhaustionSprint);
+        else  // (either costs "0.0f * (float) distance * 0.01f")
+            went(ents_.pose[pi] == pose::kCrouching ? stat::gen::kCrouchOneCm : stat::gen::kWalkOneCm, across(), 0.0f);
+    } else if ((flags >> shared_flag::kFallFlying) & 1) {
+        award_stat(pi, stat::gen::kAviateOneCm, whole());  // (nought too)
+    } else if (const i32 distance = across(); distance > 25) {
+        award_stat(pi, stat::gen::kFlyOneCm, distance);
     }
 }
 
@@ -550,6 +577,11 @@ void Game::tick_players() {
         update_pose(pi);
         // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
         if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
+        // tick_stats stands where doTick has it, but ahead of what the player touched and stood in above, which is Player.tick's
+        // in vanilla and comes before it: whoever that killed has its time since it slept at one with this tick, not at nought.
+        if (UNLIKELY(players_[pi].dead) && !players_[pi].spectator() &&
+            players_[pi].records.stats.get(stat::gen::kTimeSinceRest) == 0)
+            award_stat(pi, stat::gen::kTimeSinceRest);
         if (UNLIKELY(players_[pi].goes_back)) go_back(pi);
         if (UNLIKELY(ents_.mounted(pi) || players_[pi].steers != 0)) note_steered(pi);
         Player& p = players_[pi];

@@ -515,6 +515,7 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
         const ItemStack& with = equipment(pi, slot);
         if (!with.empty() && with.info().kind == gen::item_kind::kMace) mace_hurt_enemy(pi, target);
         item_hurt = item::weapon_of(equipment(pi, slot)).is;
+        if (item_hurt) award_stat(pi, stat::used(equipment(pi, slot).item()));
     }
     // (Of a hit on a part of a dragon they are done to the part: that is set alight, or slowed, and shows nothing of it.)
     if (apply) post_attack_effects(part == kNone ? target : 0, source, &equipment(pi, slot));
@@ -530,6 +531,8 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
 // ...and what the trident does that took the player into it (riptide), whichever hand that is in by now: its enchantments'
 // effects, and a use of it. `target`: 0 for a part of a dragon, as above.
 void Game::spin_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source) {
+    if (target_lives && item::weapon_of(weapon_item(pi)).is)  // ItemStack.hurtEnemy
+        award_stat(pi, stat::used(weapon_item(pi).item()));
     post_attack_effects(target, source, &weapon_item(pi));
     if (!target_lives) return;
     if (const item::Weapon w = item::weapon_of(weapon_item(pi)); w.is) wear_weapon_item(pi, w.wear_per_attack);

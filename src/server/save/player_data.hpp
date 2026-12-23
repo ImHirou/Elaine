@@ -145,8 +145,8 @@ struct PlayerData {
     // Who sits on its shoulders, left and right: the whole of each as a compound (Player::Shoulder::tag). Nobody, where the file
     // says nothing of it (of a version before 17).
     std::vector<u8> shoulders[2];
-    // For how many ticks it has not slept, nor died: Player::since_rest. 0 where the file says nothing of it (of a version
-    // before 17).
+    // For how many ticks it has not slept, nor died: what the statistic time_since_rest says, which a file of version 17 has
+    // alone, without the others. 0 where the file says nothing of it (of a version before 17).
     i32 since_rest = 0;
     // What is kept of what it did, each as its own class writes it (server/records/records.hpp). Nothing - a new player's -,
     // where the file says nothing of it (of a version before 18).

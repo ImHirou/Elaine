@@ -642,19 +642,19 @@ ALWAYS_INLINE void bubble_column(const Kind& k, Motion& m, Body& b, bool down, B
     }
 }
 
-// HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly.
-void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
+// HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly. True: it does (isSlidingDown).
+bool honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
     constexpr double kDrag = 0.9800000190734863;
     const auto old_delta_y = [](double y) { return y / kDrag + 0.08; };
     const auto new_delta_y = [](double y) { return (y - 0.08) * kDrag; };
     // isSlidingDown
-    if (b.on_ground) return;
-    if (m.pos[1] > static_cast<double>(by) + 0.9375 - 1.0e-7) return;
-    if (!(old_delta_y(m.vel[1]) < -0.08)) return;
+    if (b.on_ground) return false;
+    if (m.pos[1] > static_cast<double>(by) + 0.9375 - 1.0e-7) return false;
+    if (!(old_delta_y(m.vel[1]) < -0.08)) return false;
     const double dx = std::fabs(static_cast<double>(bx) + 0.5 - m.pos[0]),
                  dz = std::fabs(static_cast<double>(bz) + 0.5 - m.pos[2]);
     const double overlap = 0.4375 + static_cast<double>(k.width / 2.0f);
-    if (!(dx + 1.0e-7 > overlap || dz + 1.0e-7 > overlap)) return;
+    if (!(dx + 1.0e-7 > overlap || dz + 1.0e-7 > overlap)) return false;
     // doSlideMovement
     if (old_delta_y(m.vel[1]) < -0.13) {
         const double factor = -0.05 / old_delta_y(m.vel[1]);
@@ -663,6 +663,7 @@ void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
     }
     m.vel[1] = new_delta_y(-0.05);
     b.fall_distance = 0;
+    return true;
 }
 
 // InsideBlockEffectApplier.StepBasedCollector, of what the two fluids do to what is in them:
@@ -843,6 +844,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             if (!collided_with_box(k, from, to, lo, hi)) return true;
         }
         if (!told.add(x, y, z)) return true;
+        if (w.names_entered && std::find(w.scratch.entered.begin(), w.scratch.entered.end(), s) == w.scratch.entered.end())
+            w.scratch.entered.push_back(s);
         if (fx.counting) advance_step(w, k, fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
             if (UNLIKELY(k.wall_climber)) {
@@ -854,7 +857,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             else
                 b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
         } else if (inside == gp::kInsideHoney) {
-            honey_inside(k, m, b, x, y, z);
+            if (honey_inside(k, m, b, x, y, z)) w.slid = true;
         } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
             b.hurts |= kHurtCactus;
             if (b.cacti != 0xFF) ++b.cacti;

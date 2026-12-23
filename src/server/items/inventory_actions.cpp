@@ -20,6 +20,7 @@
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 namespace server {
 
@@ -403,7 +404,12 @@ void Game::apply_effects(u32 pi) {
             case Effect::kBundleSound: bundle_sound(pi, fx.value); break;               // server/items/bundles.cpp
             case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value); break;  // server/mobs/mob_horse.cpp
             case Effect::kTradeUpdated: merchant_heard(pi, fx.value != 0); break;       // server/mobs/merchants.cpp
-            case Effect::kTraded: merchant_traded(pi, fx.value); break;
+            case Effect::kTraded:  // "merchant.notifyTrade(offer); player.awardStat(Stats.TRADED_WITH_VILLAGER)"
+                merchant_traded(pi, fx.value);
+                award_stat(pi, stat::gen::kTradedWithVillager);
+                break;
+            case Effect::kCrafted: award_stat(pi, stat::crafted(fx.value), fx.slot); break;
+            case Effect::kPotionTaken: Criteria::brewed_potion(*this, pi, static_cast<i32>(fx.value) - 1); break;
         }
     }
     effects_.swap(doing);  // (both are empty: the list keeps its room)
@@ -414,14 +420,20 @@ void Game::apply_effects(u32 pi) {
 // its own arm already and is not told to.
 //
 // The item is thrown the way the player looks (createItemStackToDrop).
+//
+// ServerPlayer.drop: what is thrown from the hand is counted, by the item and once more by the throw.
 void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     if (stack.empty()) return;
+    const u32 item = stack.item(), count = stack.count();
     swing(pi, cb::SwingAnimation::kMainHand, {}, !predicted);
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
     const u32 slot = spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
-    if (thrown && slot != kNone) set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
+    if (!thrown || slot == kNone) return;
+    set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
+    award_stat(pi, stat::dropped(item), static_cast<i32>(count));
+    award_stat(pi, stat::gen::kDrop);
 }
 
 // Player.dropEquipment, of one that died: what has the curse of vanishing is gone (destroyVanishingCursedItems, before

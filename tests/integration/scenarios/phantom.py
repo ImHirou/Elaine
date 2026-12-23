@@ -196,17 +196,15 @@ def phantom_burns_under_the_sun(srv: Server):
 
 
 def _phantom_awake(world: str, name: str, ticks: int | None = None) -> int:
-    """For how long somebody has not slept, as their file has it: its last number (server/save/player_data.hpp). `ticks`: that it
-    is so long."""
+    """For how long somebody has not slept, as their file has it (_stats_kept: scenarios/stats.py). `ticks`: that it is so long - in a
+    file of version 17, which ends with that number and says nothing else of what they did."""
     path = os.path.join(world, "playerstate", player_file(name))
-    with open(path, "rb") as f:
-        kept = bytearray(f.read())
-    assert kept[0] == 17, kept[0]
-    if ticks is not None:
-        kept[-4:] = struct.pack(">i", ticks)
-        with open(path, "wb") as f:
-            f.write(kept)
-    return struct.unpack(">i", kept[-4:])[0]
+    kept, at, _, said = _stats_kept(path)
+    if ticks is None:
+        return said["custom/minecraft:time_since_rest"]
+    with open(path, "wb") as f:
+        f.write(b"\x11" + kept[1:at] + struct.pack(">i", ticks))
+    return ticks
 
 
 @test()

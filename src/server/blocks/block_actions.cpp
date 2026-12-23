@@ -20,6 +20,7 @@
 #include "item/combat.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
 
@@ -45,6 +46,25 @@ constexpr double kShapeEpsilon = 1.0e-7;
 
 // Direction.getAxis() as an index into BlockInfo::alt for kPlaceAxis (x, y, z).
 constexpr u32 kAxisOf[6] = {1, 1, 2, 2, 0, 0};
+
+// The blocks whose class has a useItemOn and no useWithoutItem: a click that one of them takes is the item's, with whatever is
+// in the hand, nothing too. (Those that have both say which it was: Game::of_item.)
+bool only_takes_items(u32 kind) {
+    namespace k = gen::block_kind;
+    switch (kind) {
+        case k::kCauldron:
+        case k::kBeehive:
+        case k::kCampfire:
+        case k::kCandle:
+        case k::kGolemStatue:
+        case k::kPumpkin:
+        case k::kRedstoneOre:
+        case k::kShelf:
+        case k::kTnt:
+        case k::kVault: return true;
+        default: return false;
+    }
+}
 
 }  // namespace
 
@@ -284,11 +304,21 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
         using_ = &u;
+        // InteractionResult.consumesAction
+        const auto consumes = [](Used what) {
+            return what == Used::kSuccess || what == Used::kSuccessServer || what == Used::kConsume;
+        };
+        item_took_ = u.hand != 0 || only_takes_items(block.kind);  // (the off hand is asked useItemOn alone)
+        put_out_of_hand_.reset();
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
         using_ = nullptr;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
-        if (p.spectator() && used != Used::kPass) used = Used::kConsume;
+        // (Whoever is none is told of: with the stack as it was before, "usedItemStack = itemStack.copy()".)
+        if (p.spectator() && used != Used::kPass)
+            used = Used::kConsume;
+        else if (consumes(used))
+            item_took_ ? Criteria::item_used_on_block(*this, pi, pos, held) : Criteria::default_block_use(*this, pi, pos);
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
         // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
@@ -347,6 +377,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 if (held.info().kind == gen::item_kind::kSolidBucket && !p.instabuild()) {
                     (u.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]) =
                         ItemStack(gen::item::kBucket, 1);
+                    put_out_of_hand_.emplace();
                     touch_inventory(pi);
                 }
             } else {
@@ -367,7 +398,23 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                     if (used == Used::kConsume && e.cooldown) add_cooldown(pi, held.item(), e.cooldown);
                 }
             }
+            // ItemStack.useOn: "if (success.wasItemInteraction()) player.awardStat(Stats.ITEM_USED.get(usedItem))" - which every
+            // useOn that succeeds is, a CONSUME too: of a painting that has no room, of a meal that is begun on (which is counted
+            // once more when it is eaten).
+            if (consumes(used)) {
+                award_stat(pi, stat::used(held.item()));
+                Criteria::item_used_on_block(*this, pi, pos, held);
+            }
         }
+        // handleUseItemOn: "CriteriaTriggers.ANY_BLOCK_USE.trigger(player, pos, itemStack)" - of the stack it began with, as the
+        // use has left it. (An empty hand's is nothing still, though what was taken out of the block may lie there.)
+        if (consumes(used) && UNLIKELY(Criteria::heard(*this, pi, trigger::kAnyBlockUse))) {
+            const ItemStack left = held.empty()       ? ItemStack()
+                                   : put_out_of_hand_ ? *put_out_of_hand_
+                                                      : (u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]);
+            Criteria::any_block_use(*this, pi, pos, left);
+        }
+        put_out_of_hand_.reset();
         // Only a Success swings - SUCCESS, or SUCCESS_SERVER: the client did not know it would (a sign
         // whose editor opens) and is shown its own arm with everybody else. CONSUME does not.
         if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, u.hand, {}, used == Used::kSuccessServer);
@@ -479,6 +526,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     if (kind == gen::item_kind::kBook) {
         if (p.spectator() || on_cooldown(p, held) || !may_use(pi, held)) return;
         open_book(pi, u.hand);
+        award_stat(pi, stat::used(held.item()));
         swing(pi, u.hand, {}, false);
         return;
     }
@@ -581,6 +629,7 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     const bool creative = p.mode == GameType::kCreative;
     if ((worn.enchantment_level(reg::enchantment::kBindingCurse) && !creative) || item::same_item_same_components(in_hand, worn))
         return Used::kFail;
+    award_stat(pi, stat::used(in_hand.item()));
     const ItemStack before = worn;
     if (in_hand.count() <= 1) {
         ItemStack to_hand = worn.empty() ? (creative ? in_hand : ItemStack()) : std::move(worn);
@@ -742,6 +791,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
         if (placed.kind == gen::block_kind::kCommandBlock)
             command_block_placed_by(at,
                                     item::effective(held, item::component::kBlockEntityData).state == item::Patches::State::kSet);
+        Criteria::placed_block(*this, pi, at, held);
     }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player

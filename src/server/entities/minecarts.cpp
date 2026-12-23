@@ -18,7 +18,7 @@
 //   * NewMinecartBehavior and the game rule max_minecart_speed, an experiment's that is off (minecart_improvements);
 //   * a cart of TNT whose fuse ends in the tick in which it runs into something explodes twice in vanilla: once here;
 //   * a `CustomName` its command block had, once the cart was renamed: the cart's name is what is saved;
-//   * statistics; the smoke of a fuse and of a fire, which are the client's.
+//   * the smoke of a fuse and of a fire, which are the client's.
 #include "server/entities/minecarts.hpp"
 
 #include <algorithm>
@@ -388,7 +388,7 @@ Game::Used Game::cart_interact(u32 pi, u32 row, u32 hand) {
             // Minecart.interact: "if (!player.isSecondaryUseActive() && !isVehicle() && ...) return player.startRiding(this) ?
             // SUCCESS_SERVER : CONSUME"
             if (players_[pi].shift || is_vehicle(row)) return Used::kPass;
-            return start_riding(pi, row) ? Used::kSuccess : Used::kConsume;
+            return start_riding(pi, row) ? Used::kSuccessServer : Used::kConsume;
         case entity_type::kChestMinecart: {
             const bool opened = open_hold(pi, row);
             game_event_of(events::kContainerOpen, row, pi);  // (whether it opened or not: interactWithContainerVehicle)

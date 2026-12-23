@@ -15,8 +15,7 @@
 // stack of several that is given several enchantments could tell ("price = 40", whatever was added before).
 //
 // What is NOT here:
-//   * the text filter a name goes through (ServerPlayer.getTextFilter: a server without one passes everything);
-//   * the statistic (INTERACT_WITH_ANVIL).
+//   * the text filter a name goes through (ServerPlayer.getTextFilter: a server without one passes everything).
 #include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
@@ -321,6 +320,7 @@ Game::Used Game::use_anvil(u32 pi, BlockPos pos, u32 hand) {
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
     open_menu(pi, Menu::Kind::kAnvil, gen::menu::kAnvil, title_anvil_, 0);
     players_[pi].open_pos = pos;
+    if (!players_[pi].spectator()) award_stat(pi, stat::gen::kInteractWithAnvil);
     return Used::kSuccess;
 }
 
