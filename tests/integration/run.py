@@ -16,6 +16,7 @@ import argparse
 import collections
 import concurrent.futures
 import datetime
+import dis
 import hashlib
 import http.server
 import itertools
@@ -10549,16 +10550,17 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown).
-    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
-    grown with its twenty-fifth, the calf with its thirtieth."""
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a happy ghast.
+    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle and
+    the ghast grown with their twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
     BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
     # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
     counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
-              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28)}
+              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28),
+              "ghast": ("happy_ghast", "Age", -25)}
     for i, (tag, (kind, key, value)) in enumerate(counts.items()):
-        run_command(a, f'summon {kind} {81.5 + 2.5 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
+        run_command(a, f'summon {kind} {81.5 + 2.5 * (i % 6)} -60 {8.5 + 5 * (i // 6)} {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
 
     def told() -> dict:
         return {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", key)) for tag, (_, key, _) in counts.items()}
@@ -10570,19 +10572,21 @@ def an_age_waits_for_its_chunk(srv: Server):
 
     run_command(a, "tp @s 72.5 -60 8.5")
     a.sync_chunks(2, (4, 0))    # (as above: who is seen before that is taken away again, and what she knew of them is out of date)
-    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle"), ticks=1000)
-    (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
-    assert turtle.data[BABY] == YES, turtle.data
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kHappyGhast"),
+          ticks=1000)
+    (turtle,), (ghast,) = of_type(a, "kTurtle").values(), of_type(a, "kHappyGhast").values()
+    (calf,) = [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
+    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES, (turtle.data, ghast.data)
     step_game(a, 19)
-    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9}, told()
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "ghast": -6}, told()
     assert not of_type(a, "kItem")
     step_game(a, 1)
     (egg,) = of_type(a, "kItem").values()
     assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
     step_game(a, 4)
-    assert turtle.data[BABY] == YES and told()["turtle"] == -1, told()
+    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES and told()["turtle"] == told()["ghast"] == -1, told()
     step_game(a, 1)
-    assert turtle.data[BABY] == NO and told()["turtle"] == 0, told()
+    assert turtle.data[BABY] == NO and ghast.data[BABY] == NO and told()["turtle"] == told()["ghast"] == 0, told()
     step_game(a, 4)
     assert calf.data[BABY] == YES and told()["calf"] == -1, told()
     step_game(a, 1)
@@ -40445,7 +40449,9 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
          # (NautilusAi.initMemories: how long a pufferfish is let be)
-         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"}}
+         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"},
+         # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
+         "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
 NO_ANGER_AS_MADE = {"bee"}
@@ -40456,7 +40462,8 @@ DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment"
                  "fox": {"equipment"},
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
+                 "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"}}      # (a sword or a crossbow; one piece in ten of its armour)
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -43904,8 +43911,9 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
     heard, told = len(a.sounds), len(a.entity_log)
     shots = lambda: [snd[0] for snd in a.sounds[heard:]].count(mc.SOUND["kEntitySkeletonShoot"])
-    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were.)
-    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id]
+    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were; and what it
+    # begins to draw is shown by itself, each time: LivingEntity.startUsingItem.)
+    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id and HEAD in what]
     # The first arrow with its twenty-first tick, another every sixty: three at the least, and on to the first after the sun
     # wore the helmet - what a wear does to the drawing, the next arrow tells. The sun asks one tick in twenty-five
     # (30 * nextFloat() under twice what the light, one, has over 0.4) and wears it one time in two: not once in the 681
@@ -47294,6 +47302,11 @@ OWN_KEYS = {
     "llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "2", "Strength": "4"},
     "trader_llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "3", "Strength": "5", "DespawnDelay": "1234"},
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    # AbstractPiglin's - who picks things up unless its tag says that it does not -, Piglin's
+    "piglin": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b",
+               "Inventory": '[{count: 3, id: "minecraft:gold_nugget"}]', "Brain": '{memories: {"minecraft:hunted_recently": {value: 1b, ttl: 900L}}}'},
+    "piglin_brute": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123",
+                     "Brain": '{memories: {"minecraft:home": {value: {pos: [I; 1, 70, 3], dimension: "minecraft:the_nether"}}}}'},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
@@ -47352,17 +47365,13 @@ OWN_KEYS = {
                  "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
                  "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). TamableAnimal's and Cat's; AbstractPiglin's and Piglin's.
+    # it was said (entity_tags.cpp, kUnread). TamableAnimal's and Cat's.
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
-    "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
-               "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
-    "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
-                     "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
     "wither": {"Invul": "200"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
@@ -52530,7 +52539,11 @@ SCENARIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios"
 for _name in sorted(os.listdir(SCENARIOS)):
     if _name.endswith(".py"):
         with open(os.path.join(SCENARIOS, _name)) as _f:
-            exec(compile(_f.read(), os.path.join(SCENARIOS, _name), "exec"))
+            _code = compile(_f.read(), os.path.join(SCENARIOS, _name), "exec")
+        # (One that takes a name again would have it changed for whoever used it before - a helper of the same name in two files.)
+        _again = set(_code.co_names) & globals().keys() & {_i.argval for _i in dis.get_instructions(_code) if _i.opname == "STORE_NAME"}
+        assert not _again, f"scenarios/{_name} gives {sorted(_again)} another meaning: a name of its own, please"
+        exec(_code)
 
 
 if __name__ == "__main__":

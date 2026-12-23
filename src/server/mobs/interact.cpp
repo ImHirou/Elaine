@@ -6,8 +6,7 @@
 //
 // What is NOT here:
 //   * what is no mob, but a boat, a cart, a stand, a knot and what hangs;
-//   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
-//     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby;
+//   * a spawn egg on a mob whose class is not ported (an AgeableMob's young one is made by its getBreedOffspring);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -144,9 +143,10 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
 // AgeableMob, what its class makes of itself and itself (getBreedOffspring); of any other, a new one of its type
 // ("type.create(level, EntitySpawnReason.SPAWN_ITEM_USE)": no finalizeSpawn, so nothing of a zombie's is drawn) -
 // and then "offspring.setBaby(true); if (!offspring.isBaby()) return Optional.empty()": of the ported classes only
-// Zombie's (and so its subclasses') and Zoglin's setBaby make one young, Mob's own does nothing, and of a creeper,
-// a skeleton, a golem nothing is made - nor of a frog, which is an AgeableMob that is never young (canBeABaby).
-// (Piglin's would too: not ported.) PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something was.
+// Zombie's (and so its subclasses'), Zoglin's and what a class has a hook for - Piglin's (ClassHooks::set_baby) - make one young,
+// Mob's own does nothing, and of a creeper, a skeleton, a golem, a piglin brute nothing is made - nor of a frog, which is an
+// AgeableMob that is never young (canBeABaby). PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something
+// was.
 Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
@@ -160,8 +160,9 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     const bool ageable = (mob.classes & mobs::kClassAgeableMob) != 0;
     // (Of a class that says itself what its young one is, that is known once it is drawn.)
     const bool says = ageable && hooks_of(type).offspring != nullptr;
+    const auto its_own = hooks_of(type).set_baby;
     if (ageable ? !says && (mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring))
-                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
+                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)) && !its_own)
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
@@ -178,7 +179,9 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     } else {
         slot = summon(type, x, y, z, 0.0f);
         const u32 baby = ents_.by_slot(slot);
-        if (mob.classes & mobs::kClassZombie)
+        if (its_own)
+            its_own(*this, baby, true);
+        else if (mob.classes & mobs::kClassZombie)
             set_baby_zombie(baby, true);
         else
             set_baby_zoglin(baby, true);
@@ -205,8 +208,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
 // and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
 // "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
-// "shulker/color" ("setVariant(Optional.of(color))"), Villager and ZombieVillager "villager/variant", and the seven that go into
-// a bucket theirs.
+// "shulker/color" ("setVariant(Optional.of(color))"), Villager and ZombieVillager "villager/variant", and the
+// seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {

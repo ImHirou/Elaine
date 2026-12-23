@@ -3,8 +3,8 @@
 // of an entity, and a spawn egg's tag over the mob it has made. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
 // FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3), and of the classes below
-// them of what thinks here (a pig's variant, a villager's gossip). What the others save is not read; of those a structure comes
-// with it is kept as the tag said it (kUnread).
+// them of what thinks here (a pig's variant). What the others save (whom a warden is angry at) is not read; of those a structure
+// comes with it is kept as the tag said it (kUnread).
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -129,16 +129,12 @@ void read_anger(nbt::Tag tag, Tag& out) {
 // as the tag said it (entity::Cold::unread), and is there on the day there is a mind to read it: whoever gets one reads its
 // keys itself, and leaves this list.
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
-constexpr std::string_view kPiglinKeys[] = {
-    "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
 constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
     std::span<const std::string_view> keys;
 } kUnread[] = {
     {entity_type::kCat, kCatKeys},
-    {entity_type::kPiglin, kPiglinKeys},
-    {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
@@ -455,7 +451,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
             out.conversion_time = number(tag, "StrayConversionTime", -1);
-        } else if (classes & mobs::kClassZoglin) {  // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)"
+        } else if (classes & (mobs::kClassZoglin | mobs::kClassPiglin)) {
+            // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)" - and Piglin's, whose other keys its hook reads: how
+            // large it is, is asked before it is there (size_to_be).
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
         } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
             if (flag(tag, "sheared")) c.monster |= cold::kSheared;

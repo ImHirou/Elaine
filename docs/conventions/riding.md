@@ -124,7 +124,8 @@ slot: whoever calls one of these asks for the row again.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a nautilus, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
   `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
-  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` (no mind), a leash.
+  (`mob_horse.cpp`), `Mount` a young piglin's on a young hoglin (`behaviors_piglins.cpp`; it gets off by `DismountOrSkipMounting`, and
+  where its brain is about no ride any more). In nobody: `Raid` (none), `HappyGhast` (no mind), a leash.
 
 ## What a client says
 
@@ -222,8 +223,6 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   has players leave in between.
 - `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
   player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
-  Of its steps two differ: a young piglin is made a grown one here, for its `IsBaby` is not read yet (`kUnread`, `save/entity_tags.cpp`), and
-  sits, and is sat on, as one.
 
 ## A cart
 
@@ -354,7 +353,8 @@ stack's name and data on it.
 
 **What is told of it** (`game-events.md`): `ENTITY_PLACE` by `use_boat`, `ENTITY_DAMAGE` by `hurt_vehicle`, `SPLASH` for each cell of a column under
 it, one time in a hundred, `STEP` and `SWIM` of its own way (`Kind::steps`: told, never heard). A hold's `CONTAINER_OPEN` is posted by whoever calls
-`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`.
+`open_hold` - a spectator calls it too (`interact_on`), and is told of nowhere -, its `CONTAINER_CLOSE` by `hold_closed`. The same callers have
+the piglins about mind it, a chest's (`piglins::anger_nearby`; whoever breaks one that holds something by hand, a hopper's too: `destroy_vehicle`).
 
 **On a lead** (`leashes.md`) it is pulled as whatever is led is, at the end of its base tick, and rests as little; one that a player rows is
 only turned by it. It drops the lead when it is broken (`remove_entity`), and can hold others by theirs.
