@@ -7726,7 +7726,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
                  '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
         bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
-        # (One that is kept young: any other is older by the ticks that ran - there, and not here, where a tadpole does not grow yet.)
+        # (One that is kept young: any other is older by the ticks that ran.)
         bucketed("tadpole", ",Age:1234,AgeLocked:1b", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
         bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl/variant":"blue"',
                  "FromBucket", "Variant", "Age", "AgeLocked")

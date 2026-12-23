@@ -539,20 +539,28 @@ void Game::own_step(u32 row, ai::Mind& m) {
         --a.forced_age_timer;
     }
     if (a.age_lock_timer > 0) {
-        if (a.age_lock_timer % 2 == 0) {
-            const entity::Cold* c = ents_.cold(row);
-            const bool locked = c && (c->bits & entity::cold::kAgeLocked);
-            // "new Vec3(getRandomX(1.0), getRandomY(0.2) + getBbHeight() + yParticleOffset, getRandomZ(1.0))"
-            const double px = random_x(x);
-            const double py = y + static_cast<double>(size.height) * ((2.0 * random_double() - 1.0) * 0.2) +
-                              static_cast<double>(size.height) + static_cast<double>(locked ? 0.2f : 0.0f);
-            const double pz = random_x(z);
-            send_particles(locked ? gen::particle::kPauseMobGrowth : gen::particle::kResetMobGrowth, px, py, pz, 1, 0.0, 0.0, 0.0,
-                           0.0);
-        }
+        show_age_lock(row, a.age_lock_timer);
         --a.age_lock_timer;
     }
     if (a.forced_age_timer == 0 && a.age_lock_timer == 0) m.bits &= static_cast<u8>(~ai::kOwnStep);
+}
+
+// AgeableMob.makeAgeLockedParticle, of what its timer says (`left`, over nought: whose it is counts it): every other tick it is
+// seen whether it is kept from growing now. (A tadpole's too, which is no AgeableMob.)
+void Game::show_age_lock(u32 row, i32 left) {
+    if (left % 2 != 0) return;
+    const PoseSize size = size_of(row);
+    const auto random_x = [&](double mid) {
+        return mid + static_cast<double>(size.width) * ((2.0 * random_double() - 1.0) * 1.0);
+    };
+    const entity::Cold* c = ents_.cold(row);
+    const bool locked = c && (c->bits & entity::cold::kAgeLocked);
+    // "new Vec3(getRandomX(1.0), getRandomY(0.2) + getBbHeight() + yParticleOffset, getRandomZ(1.0))"
+    const double px = random_x(ents_.x[row]);
+    const double py = ents_.y[row] + static_cast<double>(size.height) * ((2.0 * random_double() - 1.0) * 0.2) +
+                      static_cast<double>(size.height) + static_cast<double>(locked ? 0.2f : 0.0f);
+    const double pz = random_x(ents_.z[row]);
+    send_particles(locked ? gen::particle::kPauseMobGrowth : gen::particle::kResetMobGrowth, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
 }
 
 // ---------------------------------------------------------------------------- a table of its own

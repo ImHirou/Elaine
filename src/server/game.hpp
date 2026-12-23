@@ -1813,6 +1813,7 @@ class Game {
     // what it is one of and sounds like, a sheep's wool, a chicken's eggs
     void mob_made(ai::Mind& mind);
     void own_step(u32 row, ai::Mind& mind);
+    void show_age_lock(u32 row, i32 left);  // AgeableMob.makeAgeLockedParticle
     bool in_love(u32 row);
     i32 love_time(u32 row) const;
     bool love_cause(u32 row, Uuid& cause) const;

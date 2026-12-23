@@ -248,7 +248,8 @@ over that call.
 `finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a zombie pack
 is young or not, all of it; spiders on hard share an effect). Of a herd each behind the first is young by its class's chance
 (`SpawnGroup::baby_chance`: one in twenty, of camels one in five, of polar bears all); a hoglin draws one in five for itself
-before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
+before that, the first too, and a frog is drawn like any other and never young for it. Axolotls draw nothing: all but the first two
+of a group are young, and each is one of two variants that the first drew (`SpawnGroup::pair`). Null for a mob that is made alone
 (`/summon`, an egg).
 
 **A body without a mind is finished too**, where its class has something to say of it: a zombie villager and a drowned as any zombie

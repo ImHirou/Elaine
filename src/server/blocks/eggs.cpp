@@ -7,15 +7,14 @@
 //   SnifferEggBlock (onPlace, hatchBoost, tick)
 //   FrogspawnBlock (canSurvive, mayPlaceOn, onPlace, tick, hatchFrogspawn, spawnTadpoles)
 //
-// What hatches is an entity as /summon makes one. A small sniffer has its mind (server/mobs/mob_sniffer.cpp); a turtle's
-// and a tadpole's are not there yet: those stay where they come out. The two that are not grown up grow
-// (server/mobs/ageable.cpp).
+// What hatches is an entity as /summon makes one. A small sniffer has its mind (server/mobs/mob_sniffer.cpp), and so has a tadpole,
+// which grows into a frog (server/mobs/mob_tadpole.cpp); a turtle's is not there yet: it stays where it comes out. The two that are
+// not grown up grow (server/mobs/ageable.cpp).
 //
 // What is NOT here:
 //   * the game rule mob_griefing and spawn protection (canDestroyEgg): whatever lives may break an egg, but a
 //     turtle and a bat (a zombie that sets out to: server/mobs/goals_blocks.cpp);
 //   * a turtle's home (Turtle.setHomePos): data of its own, which nothing keeps of an entity here;
-//   * a tadpole growing into a frog (Tadpole.ageUp), and a frog's kind by the biome it grows up in;
 //   * a falling block that lands in frogspawn (entityInside).
 #include <algorithm>
 

@@ -55,9 +55,9 @@ const proto::gen::spawning::List* structure_spawns(std::span<const world::Struct
                                                    bool on_nether_bricks);
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
-// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
+// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's, Axolotl's).
 struct SpawnGroup {
-    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
+    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kAxolotl } kind = kNone;
     u8 size = 0;                // AgeableMobGroupData.groupSize
     float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
     bool baby = false;          // ZombieGroupData.isBaby
@@ -66,6 +66,7 @@ struct SpawnGroup {
     bool can_spawn_jockey = true;
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
     i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
+    u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how
