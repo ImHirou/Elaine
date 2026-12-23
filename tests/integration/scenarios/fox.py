@@ -124,7 +124,11 @@ def test_fox_takes_one_and_spits_out_what_it_had(srv: Server):
     run_command(a, "kill @e[type=item]")
     step_game(a, 2)
     # Six blocks off, and both see it: one goes there, the other does not pick anything up. (The goal looks on every second tick, and
-    # passes one look in five: four hundred ticks. It walks at a fifth more than its speed.)
+    # passes one look in five: four hundred ticks. It walks at a fifth more than its speed. And it sees eight blocks far: a wall about
+    # them, or one that strolls first may be too far off to find it again.)
+    bx, by, bz = math.floor(x) + 4, math.floor(y), math.floor(z)
+    run_command(a, f"fill {bx - 3} {by} {bz - 2} {bx + 3} {by + 1} {bz + 8} barrier")
+    run_command(a, f"fill {bx - 2} {by} {bz - 1} {bx + 2} {by + 1} {bz + 7} air")
     _mob(a, "kItem", f'summon item {x + 4} {y} {z} {{Item:{{id:"minecraft:stick"}},Age:-32768}}')
     picks = _mob(a, "kFox", f"summon fox {x + 4} {y} {z + 6} {{CanPickUpLoot:1b}}")
     leaves = _mob(a, "kFox", f"summon fox {x + 4} {y} {z + 1} {{{NO_SPEED}}}")
