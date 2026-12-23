@@ -31,9 +31,15 @@ constexpr double kMotionTolerance = 1.0E-7;
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven. A camel, whose one LONG takes twelve, has no pose of a stand's.)
-constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score; a monster's own four)
-constexpr u32 kDefaultFacing = 3;                                              // HangingEntity.DEFAULT_DIRECTION: the south
-constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
+// (...and a player's score; a monster's own four; and what is of gen::shown: nine values at most, a UUID the longest)
+constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11 + 9 * 20;
+static_assert([] {
+    for (const auto& of : proto::gen::shown::kOf)
+        if (of.count > 9) return false;
+    return true;
+}());
+constexpr u32 kDefaultFacing = 3;  // HangingEntity.DEFAULT_DIRECTION: the south
+constexpr i32 kDefaultFuse = 80;   // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
 
@@ -365,7 +371,7 @@ namespace mobs = proto::gen::mobs;
 ALWAYS_INLINE mobs::ClassMask classes_of(u32 type) {
     const u8 mob = mobs::kMobOf[type];
     if (mob != mobs::kNoMob) return mobs::kMobs[mob].classes;
-    return UNLIKELY(is_zombie_body(type)) ? mobs::kClassZombie : 0;
+    return UNLIKELY(is_zombie_body(type)) ? mobs::ClassMask(mobs::kClassZombie) : mobs::ClassMask{};
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
 u32 monster_data(u32 type, u16 monster) {
@@ -500,6 +506,12 @@ u32 Tracker::non_default(u32 e) const {
             }
             if (UNLIKELY(s_.type[e] == entity_type::kTadpole) && (c->bits & cold::kAgeLocked))
                 mask |= bit_of(ed::tadpole::kAgeLocked);
+            if (UNLIKELY(!c->shown.empty())) {
+                const auto& of = proto::gen::shown::kOf[s_.type[e]];
+                for (u32 i = 0; i < of.count; ++i)
+                    if (const auto& v = proto::gen::shown::kValues[of.first + i]; c->shown[v.at] != v.standard)
+                        mask |= bit_of(v.accessor);
+            }
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -614,6 +626,30 @@ u8* Tracker::put_hull(u8* p, u32 type, const Hull& h, u32 mask) {
             const std::span<const u8> text = h.last_output.empty() ? std::span<const u8>(kNoText) : h.last_output;
             p = put_u8(put_u8(p, command::kIdLastOutput), ed::serializer::kComponent);
             p = put_bytes(p, text.data(), text.size());
+        }
+    }
+    return p;
+}
+
+// What of gen::shown is among them: each as its serializer has it. (OPTIONAL_LIVING_ENTITY_REFERENCE: a bool, and the UUID.)
+u8* Tracker::put_shown(u8* p, u32 e, u32 mask) const {
+    namespace gs = proto::gen::shown;
+    const gs::Of& of = gs::kOf[s_.type[e]];
+    const std::vector<i64>& words = s_.cold(e)->shown;
+    for (u32 i = 0; i < of.count; ++i) {
+        const gs::Value& v = gs::kValues[of.first + i];
+        if (!(mask & bit_of(v.accessor))) continue;
+        const i64 now = words[v.at];
+        switch (v.how) {
+            case gs::kByte: p = cb::put_entity_byte(p, v.accessor, static_cast<u8>(now)); break;
+            case gs::kBool: p = cb::put_entity_bool(p, v.accessor, now != 0); break;
+            case gs::kVarint: p = cb::put_entity_varint(p, v.accessor, v.serializer, static_cast<u32>(now)); break;
+            case gs::kLong: p = cb::put_entity_long(p, v.accessor, now); break;
+            default:
+                p = put_u8(put_u8(p, v.accessor), v.serializer);
+                p = put_u8(p, now != 0);
+                if (now != 0) p = put_uuid(p, Uuid{static_cast<u64>(words[v.at + 1u]), static_cast<u64>(words[v.at + 2u])});
+                break;
         }
     }
     return p;
@@ -1033,7 +1069,8 @@ void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain) {
                       (UNLIKELY(s_.type[e] == entity_type::kCommandBlockMinecart)
                            ? s_.hull(e).command.size() + s_.hull(e).last_output.size() + 16
                            : 0));
-    const u8* end = put_data(entries, e, mask, plain);
+    u8* end = put_data(entries, e, mask, plain);
+    if (UNLIKELY(c != nullptr && !c->shown.empty())) end = put_shown(end, e, mask);
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }
 

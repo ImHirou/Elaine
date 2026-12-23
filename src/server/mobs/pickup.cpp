@@ -29,6 +29,7 @@
 #include "item/combat.hpp"
 #include "item/components.hpp"
 #include "item/tool.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
@@ -253,6 +254,7 @@ bool Game::pick_up_loot(u32 slot) {
     // that lie in two sections.
     std::sort(item_scratch_.begin(), item_scratch_.end(), [&](u32 a, u32 b) { return movers_[a].order < movers_[b].order; });
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[ents_.type[row]]];
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
     // What anything it finds is weighed over (nothing it puts on changes a base).
     const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
     const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
@@ -268,7 +270,16 @@ bool Game::pick_up_loot(u32 slot) {
         const u64 ticked = entity_tick_ + (movers_[lies].order < movers_[slot].order ? 1 : 0);
         if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) continue;
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
-        if (found.empty() || !pickup::wants(type.classes, found, young_rider)) continue;
+        if (found.empty()) continue;
+        const Answer says = own_code.wants ? own_code.wants(*this, ents_.by_slot(slot), found) : Answer::kSuper;
+        if (says == Answer::kSuper ? !pickup::wants(type.classes, found, young_rider) || !may_hold(ents_.by_slot(slot), found)
+                                   : says == Answer::kNo)
+            continue;
+        if (UNLIKELY(own_code.pick_up != nullptr)) {
+            took |= own_code.pick_up(*this, slot, lies);
+            if (ents_.by_slot(slot) == kNone) return took;
+            continue;
+        }
         // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
         const u32 count = equip_if_possible(slot, found, bases);
         if (count == 0) continue;
@@ -285,6 +296,12 @@ bool Game::pick_up_loot(u32 slot) {
         if (ents_.item[item_row].empty()) remove_item(lies);
     }
     return took;
+}
+
+// Mob.canHoldItem, of a class that says it by a hook.
+bool Game::may_hold(u32 row, const ItemStack& stack) const {
+    const auto fn = hooks_of(ents_.type[row]).can_hold;
+    return LIKELY(fn == nullptr) || fn(*this, row, stack) != Answer::kNo;
 }
 
 // Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the
@@ -307,7 +324,8 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         where = eq::kMainhand;
         replaces = equipment(row, where).empty();
     }
-    if (!replaces || !pickup::can_hold(classes, found, UNLIKELY(is_passenger(row)) && baby_zombie(row))) return 0;
+    if (!replaces || !pickup::can_hold(classes, found, UNLIKELY(is_passenger(row)) && baby_zombie(row)) || !may_hold(row, found))
+        return 0;
     if (const ItemStack current = equipment(row, where); !current.empty()) {
         const float chance = ents_.cold(row)->drop_chance[where];
         if (std::max(random_float() - 0.1f, 0.0f) < chance) {

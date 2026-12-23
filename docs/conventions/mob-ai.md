@@ -38,6 +38,7 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 | `src/server/mobs/mob_<name>.cpp` | what a class does of its own - what it counts, what a hand does to it, what it is made as, a goal that is an inner class of it: a file a mob or a family. `mob_animals.cpp` has what is every animal's, `mob_monsters.cpp` what is every monster's; which has what is in `docs/layout.md` |
 | `src/server/mobs/` `ageable.cpp`, `equipment.*`, `pickup.*`, `interact.cpp` | an age, and how large anybody is now; what a mob is made holding and wearing; what it takes of what lies by it, and what a dispenser puts on whom; the right button on an entity: `handleInteract`, `Player.interactOn`, `Mob.interact` and what comes before a mob's own answer (a name tag, the egg of its kind), an item's `interactLivingEntity` (a dye) |
 | `src/server/mobs/brains.cpp`, `behaviors.hpp`, `behaviors_*.cpp` | a Brain and what it does: `mob-brains.md` |
+| `src/server/mobs/class_hooks.*`, `own_states.hpp`, `own/`, `tools/mcgen/mobs/` | how a family of mobs hooks itself in from files of its own: "A class's hooks" |
 | `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`: rows, a bit a ported class (`kClass*`), and what a class says of itself - its navigation (`NAVIGATIONS`), its food, its young, its sounds, how large a young one is. (`gen_brains.py` has the brains, `gen_steps.py` what is heard of a type as it goes, whether it thinks or not) |
 | `tools/vanilla/mob_probe.py` | the probe: "Tests and probes". `mob_perf.py`, the comparison of speed, is not there |
 
@@ -388,8 +389,9 @@ declares**, each with a word for what was done about it - ported, a table, left 
 that with the class (as `gen_physics.LIVING_DECLARES` does for movement): a method nobody entered stops it, and so does
 a version that adds one. The words of what is heard of it as it goes (`playStepSound`, `getStepSound`, `getSwimSound`,
 `playSwimSound`, `nextStep`, `getMovementEmission`) are `"engine"`: `gen_steps.py` has them by class for the whole jar
-(`physics.md`, "What is heard of it"). The code of a class is `server/mobs/mob_<name>.cpp`, reached by a bit of the type
-(`gen::mobs::Mob::classes & mobs::kClassSheep`) - one bit test where a class has none.
+(`physics.md`, "What is heard of it"). The code of a class is `server/mobs/mob_<name>.cpp`, reached by its hooks (below) or, of
+the mobs that were ported first, by a bit of the type (`gen::mobs::Mob::classes & mobs::kClassSheep`) - one test where a class
+has none.
 
 What the engine asks of a class is a table, not a call: its navigation (a class of one that nobody entered in
 `NAVIGATIONS` stops the generator) and its options, its maluses (`setPathfindingMalus` in constructors),
@@ -399,6 +401,38 @@ a young one is (`BABY_DIMENSIONS`; of a class without, `("half",)`), the registr
 entered beside the class and held to the method it is read from (`gen_mobs._check_facts`) - so are a skeleton's least
 ticks between two shots (`bow`: `getHardAttackInterval`, `getAttackInterval`) and what its `getArrow` does to an arrow
 (`arrow`: an effect the arrow carries, or seconds alight).
+
+### A class's hooks
+
+A mob is entered **by family, in files of its own**, and touches no shared file for what a class does of its own. A family
+`wolf` (its name is in `tools/mcgen/mobs/__init__.py`, `FAMILIES`) has:
+
+| File | What |
+|---|---|
+| `tools/mcgen/mobs/wolf.py` | its tables, under the names `mobs/__init__.py` lists: `CLASSES` (an entry is `PORTED_MOBS`'s), `GOALS`, `BRAINS`, `BEHAVIORS`, `SENSORS`, the digests of whatever else its C++ is a port of (`HELD`), and `emit(j)`: tables of its own, in `namespace proto::gen::mobs::wolf` |
+| `src/server/mobs/own/wolf.hpp` | what its classes keep behind their mind: plain structs, zeroed, and `MOBS_OWN(Wolf, WolfOwn)` for each. `own<WolfOwn>(mind, mobs::kClassWolf)` is where it is. Nothing includes it but `own_states.hpp` |
+| `src/server/mobs/mob_wolf.cpp` (and more: `src/server/mobs/*.cpp` is built whatever it is called) | `struct Wolf; template <> struct ClassCode<Wolf> { static ... };` - a friend of `Game`, as `Goals` is -, `constinit const ClassHooks kHooksWolf = {...};`, `constinit const GoalOps kGoalOps<id>`, `constinit const BehaviorOps kBehaviorOps<id>` and the functions by name of `behaviors.hpp` (`kSensorFn<id>`, `kPreFn<word>` ...). What was entered and is nowhere does not link |
+| `tests/integration/scenarios/wolf.py`, `tools/vanilla/mob_steps/wolf.py`, `tests/unit/mobs/wolf_test.cpp` | its scenarios, its steps of the probe, its unit tests |
+
+- **`"hooks": True`** in a class's entry says that `server/mobs/class_hooks.hpp` asks it: a function pointer for each place
+  where vanilla calls a method that a class overrides - `before` and `after` its tick, `step` (`customServerAiStep`), `attack`,
+  `hurt`, `interact`, `finalize`, `loaded` and `write` ... The header says of each when it is asked, what it answers and which
+  shared function is `super.` A type's hook is that of the nearest class of its chain that has one. A hook that is missing is
+  added: a line in its group, one where vanilla calls the method.
+- **The classes that were there before** (`PORTED_MOBS` in `gen_mobs.py`) are asked for by a bit where a hook is asked for
+  first. They stay as they are; what is said of them below holds for a class with hooks too - only where it is written differs.
+- **`"reads": {method: [its lines]}`**, in an entry: a method no table here answers (`getWalkTargetValue` with an `if`), because
+  a hook does - held to the lines the hook was written from. **`"registers": [lines]`**: a `registerGoals` that is more than
+  `addGoal` after `addGoal` (a goal in a local, a flag taken off one), whose `goals` somebody read out of it. **`"sizes": {field:
+  text}`**: its `*_DIMENSIONS`, where its `size` hook answers.
+- **`"saves": [keys]`**: what of its tag its `loaded` reads; `"times"`: those of them that are game times (moved to the other
+  clock with who crosses). `write` puts them back.
+- **What it shows** (`SynchedEntityData`) needs no field and no line in the tracker: `ents_.set_shown(row, ed::wolf::kInterested,
+  1)`, `shown`, `set_shown_flag`, `set_shown_uuid` (`gen::shown`: every value of a mob class that no older field is for, by its
+  accessor, with its default). A value that is not what it was is told to whoever sees the mob, and to whoever comes to.
+- **A size of its own** (`size`) is asked of a mob that has an `entity::Cold`; what it shows makes one, and a class that is of
+  another size as it is made makes one in `made`.
+- Every sound and every particle has its name (`gen::sound::kEntityWolf...`), whether anything uses it or not.
 
 How a class's own code is built (`mob_animals.cpp` is the model):
 

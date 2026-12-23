@@ -20,11 +20,13 @@
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include "ai/control.hpp"
 #include "phys/mth.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_SPAWNING_HPP
 
 namespace server {
 
@@ -262,11 +264,13 @@ void Behaviors::look_around_start(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- RandomStroll, SetWalkTargetFromLookTarget
 
-// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - with no place found it has triggered
-// all the same ("walkTarget.setOrErase(...)", of a memory that had no value).
+// RandomStroll.stroll(speedModifier): "LandRandomPos.getPos(body, 10, 7)" - of stroll(speedModifier, maxHorizontalDistance,
+// maxVerticalDistance) those two, which are the row's (n) -: with no place found it has triggered all the same
+// ("walkTarget.setOrErase(...)", of a memory that had no value).
 bool Behaviors::stroll_trigger(T& t, const Row& row, void*) {
+    const i32 across = row.n[0] ? row.n[0] : 10, up = row.n[1] ? row.n[1] : 7;
     double pos[3];
-    if (ai::land_random_pos(Goals::pos_ask(t), 10, 7, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
+    if (ai::land_random_pos(Goals::pos_ask(t), across, up, pos))  // "new WalkTarget(pos, speedModifier, 0)": the block it is in
         set_walk_target(t, block_tracker({floor_i(pos[0]), floor_i(pos[1]), floor_i(pos[2])}), row.f[0], 0);
     return true;
 }
@@ -327,7 +331,9 @@ bool Behaviors::can_mate(T& t, u32 partner) {
     if (UNLIKELY(t.type.classes & mobs::kClassSniffer) &&
         (t.g.ents_.state(t.row) > entity::sniffer::kScenting || t.g.ents_.state(partner) > entity::sniffer::kScenting))
         return false;
-    return partner != t.row && t.g.ents_.type[partner] == t.mind.type && t.g.in_love(t.row) && t.g.in_love(partner);
+    if (partner == t.row || t.g.ents_.type[partner] != t.mind.type || !t.g.in_love(t.row) || !t.g.in_love(partner)) return false;
+    const auto fn = hooks_of(t.mind.type).may_mate;
+    return LIKELY(fn == nullptr) || fn(t.g, t.row, partner);
 }
 // findValidBreedPartner: the nearest it sees of the partner's type that it can mate with and that does not panic.
 u32 Behaviors::breed_partner(T& t, const Row& row) {
@@ -451,14 +457,28 @@ bool Behaviors::follow_adult_trigger(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- SetEntityLookTarget
 
-// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type and no further than that -
-// "new EntityTracker(mob, true)". Whoever sits on it is not looked at ("&& !body.hasPassenger(mob)").
+namespace {
+
+// The Predicate<LivingEntity> of a SetEntityLookTarget: a class's own is a word of its family's LOOKS (kLookFn<word>).
+bool looked_at(const Game& g, const mobs::BehaviorRow& row, u32 who) {
+    switch (row.n[0]) {
+        // "category.equals(mob.getType().getCategory())"
+        case mobs::kLookCategory: return gen::spawning::kTypes[Behaviors::type_of(g, who)].category == row.n[1];
+        default: return row.n[0] < mobs::kFirstNamedLook || named_look(g, row.n[0], who);
+    }
+}
+
+}  // namespace
+
+// SetEntityLookTarget.create(type, maxDist), its trigger: the nearest it sees of the type - or of the MobCategory, or that its
+// class's predicate takes (gen::mobs::kLook*) - and no further than that - "new EntityTracker(mob, true)". Whoever sits on it is
+// not looked at ("&& !body.hasPassenger(mob)").
 bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.f[0] * row.f[0]);  // "maxDistSqr = maxDist * maxDist", a float
     const u32 target = visible_closest(t, [&](u32 who) {
-        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && distance_sqr(t, g.ents_, who) <= far &&
-               !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
+        return (row.type == mobs::kAnyType || g.ents_.type[who] == row.type) && looked_at(g, row, who) &&
+               distance_sqr(t, g.ents_, who) <= far && !(g.is_passenger(who) && g.vehicle_of(who) == t.row);
     });
     if (target == kNone) return false;
     set_look_target(t, entity_tracker(g, target, true));
@@ -467,146 +487,157 @@ bool Behaviors::look_at_entity_trigger(T& t, const Row& row, void*) {
 
 // ---------------------------------------------------------------------------- every kind
 
+// (A kind's functions are a constant of its name, in the file that has them; these are the first ones'. Their sizes are other
+// files' in part: they are made as this file starts, ahead of the table below. One that is in a file of its own is `constinit`:
+// behaviors.hpp.)
+const BehaviorOps kBehaviorOpsSwim = {Behaviors::swim_can_start, nullptr, Behaviors::swim_can_start,
+                                      Behaviors::swim_tick,      nullptr, 0};
+const BehaviorOps kBehaviorOpsLookAtTargetSink = {
+    nullptr, nullptr, Behaviors::look_sink_can_still_use, Behaviors::look_sink_tick, Behaviors::look_sink_stop, 0};
+const BehaviorOps kBehaviorOpsMoveToTargetSink = {Behaviors::move_sink_can_start,     Behaviors::move_sink_start,
+                                                  Behaviors::move_sink_can_still_use, Behaviors::move_sink_tick,
+                                                  Behaviors::move_sink_stop,          sizeof(MoveToTargetState)};
+const BehaviorOps kBehaviorOpsCountDownCooldownTicks = {
+    nullptr, nullptr, Behaviors::cooldown_can_still_use, Behaviors::cooldown_tick, Behaviors::cooldown_stop, 0};
+const BehaviorOps kBehaviorOpsSetEntityLookTargetSometimes = {
+    Behaviors::look_sometimes_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(LookSometimesState)};
+const BehaviorOps kBehaviorOpsRandomLookAround = {nullptr, Behaviors::look_around_start, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsRandomStroll = {Behaviors::stroll_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetWalkTargetFromLookTarget = {
+    Behaviors::walk_to_look_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+// (DoNothing and a gate are the engine's own: ai/brain.hpp)
+const BehaviorOps kBehaviorOpsAnimalPanic = {Behaviors::panic_can_start, Behaviors::panic_start, Behaviors::panic_can_still_use,
+                                             Behaviors::panic_tick,      Behaviors::panic_stop,  0};
+const BehaviorOps kBehaviorOpsAnimalMakeLove = {Behaviors::make_love_can_start,     Behaviors::make_love_start,
+                                                Behaviors::make_love_can_still_use, Behaviors::make_love_tick,
+                                                Behaviors::make_love_stop,          sizeof(MakeLoveState)};
+const BehaviorOps kBehaviorOpsFollowTemptation = {
+    nullptr, nullptr, Behaviors::tempt_can_still_use, Behaviors::tempt_tick, Behaviors::tempt_stop, 0};
+const BehaviorOps kBehaviorOpsBabyFollowAdult = {Behaviors::follow_adult_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+// (behaviors_fight.cpp)
+const BehaviorOps kBehaviorOpsStartAttacking = {Behaviors::start_attacking_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetWalkTargetFromAttackTargetIfTargetOutOfReach = {
+    Behaviors::walk_to_attack_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsMeleeAttack = {Behaviors::melee_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsStopAttackingIfTargetInvalid = {
+    Behaviors::stop_attacking_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+// (mob_armadillo.cpp: ArmadilloAi's inner classes - an AnimalPanic that rolls out first, a MoveToTargetSink that
+// does not start while it hides)
+const BehaviorOps kBehaviorOpsArmadilloPanic = {Behaviors::panic_can_start,     Behaviors::armadillo_panic_start,
+                                                Behaviors::panic_can_still_use, Behaviors::panic_tick,
+                                                Behaviors::panic_stop,          0};
+const BehaviorOps kBehaviorOpsArmadilloMoveToTargetSink = {Behaviors::armadillo_move_can_start, Behaviors::move_sink_start,
+                                                           Behaviors::move_sink_can_still_use,  Behaviors::move_sink_tick,
+                                                           Behaviors::move_sink_stop,           sizeof(MoveToTargetState)};
+const BehaviorOps kBehaviorOpsArmadilloBallUp = {Behaviors::ball_up_can_start,     Behaviors::ball_up_start,
+                                                 Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
+                                                 Behaviors::ball_up_stop,          sizeof(BallUpState)};
+const BehaviorOps kBehaviorOpsArmadilloRollOut = {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsCamelPanic = {Behaviors::panic_can_start,     Behaviors::camel_panic_start,
+                                            Behaviors::panic_can_still_use, Behaviors::panic_tick,
+                                            Behaviors::panic_stop,          0};
+const BehaviorOps kBehaviorOpsRandomSitting = {
+    Behaviors::random_sitting_can_start, Behaviors::random_sitting_start, nullptr, nullptr, nullptr, 0};
+// (behaviors_away.cpp)
+const BehaviorOps kBehaviorOpsBecomePassiveIfMemoryPresent = {
+    Behaviors::become_passive_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetWalkTargetAwayFrom = {Behaviors::walk_away_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsEraseMemoryIf = {Behaviors::erase_memory_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetEntityLookTarget = {Behaviors::look_at_entity_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+// (mob_sniffer.cpp: SnifferAi's inner classes - an AnimalPanic, an AnimalMakeLove and a FollowTemptation that end its
+// sniffing as they start, and what it does all day)
+const BehaviorOps kBehaviorOpsSnifferPanic = {Behaviors::panic_can_start,     Behaviors::sniffer_panic_start,
+                                              Behaviors::panic_can_still_use, Behaviors::panic_tick,
+                                              Behaviors::panic_stop,          0};
+const BehaviorOps kBehaviorOpsSnifferMakeLove = {Behaviors::make_love_can_start,     Behaviors::sniffer_love_start,
+                                                 Behaviors::make_love_can_still_use, Behaviors::make_love_tick,
+                                                 Behaviors::make_love_stop,          sizeof(MakeLoveState)};
+const BehaviorOps kBehaviorOpsSnifferFollowTemptation = {
+    nullptr, Behaviors::sniffer_tempt_start, Behaviors::tempt_can_still_use, Behaviors::tempt_tick, Behaviors::tempt_stop, 0};
+const BehaviorOps kBehaviorOpsSnifferDigging = {Behaviors::digging_can_start,     Behaviors::digging_start,
+                                                Behaviors::digging_can_still_use, nullptr,
+                                                Behaviors::digging_stop,          0};
+const BehaviorOps kBehaviorOpsSnifferFinishedDigging = {nullptr, Behaviors::rising_start, Behaviors::rising_can_still_use,
+                                                        nullptr, Behaviors::rising_stop,  0};
+const BehaviorOps kBehaviorOpsSnifferFeelingHappy = {nullptr, Behaviors::happy_start, Behaviors::sniffer_goes_on,
+                                                     nullptr, Behaviors::happy_stop,  0};
+const BehaviorOps kBehaviorOpsSnifferScenting = {
+    Behaviors::scenting_can_start, Behaviors::scenting_start, Behaviors::sniffer_goes_on, nullptr, Behaviors::scenting_stop, 0};
+const BehaviorOps kBehaviorOpsSnifferSearching = {Behaviors::searching_can_start,     Behaviors::searching_start,
+                                                  Behaviors::searching_can_still_use, nullptr,
+                                                  Behaviors::searching_stop,          0};
+const BehaviorOps kBehaviorOpsSnifferSniffing = {Behaviors::sniffing_can_start,     Behaviors::sniffing_start,
+                                                 Behaviors::sniffing_can_still_use, nullptr,
+                                                 Behaviors::sniffing_stop,          0};
+// (behaviors_jump.cpp)
+const BehaviorOps kBehaviorOpsLongJumpMidJump = {nullptr, Behaviors::mid_jump_start, Behaviors::mid_jump_can_still_use,
+                                                 nullptr, Behaviors::mid_jump_stop,  0};
+const BehaviorOps kBehaviorOpsLongJumpToRandomPos = {Behaviors::long_jump_can_start,
+                                                     Behaviors::long_jump_start,
+                                                     Behaviors::long_jump_can_still_use,
+                                                     Behaviors::long_jump_tick,
+                                                     nullptr,
+                                                     sizeof(LongJumpState)};
+// (mob_goat.cpp)
+const BehaviorOps kBehaviorOpsRamTarget = {Behaviors::ram_can_still_use,
+                                           Behaviors::ram_start,
+                                           Behaviors::ram_can_still_use,
+                                           Behaviors::ram_tick,
+                                           nullptr,
+                                           sizeof(RamState)};
+const BehaviorOps kBehaviorOpsPrepareRamNearestTarget = {nullptr,
+                                                         Behaviors::prepare_ram_start,
+                                                         Behaviors::prepare_ram_can_still_use,
+                                                         Behaviors::prepare_ram_tick,
+                                                         Behaviors::prepare_ram_stop,
+                                                         sizeof(PrepareRamState)};
+// (behaviors_water.cpp, and a frog's own: mob_frog.cpp)
+const BehaviorOps kBehaviorOpsTriggerIf = {Behaviors::trigger_if, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsRandomSwim = {Behaviors::random_swim_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsTryFindLand = {Behaviors::find_land_trigger, nullptr, nullptr, nullptr, nullptr,
+                                             sizeof(FindLandState)};
+const BehaviorOps kBehaviorOpsTryFindLiquid = {Behaviors::find_liquid_trigger, nullptr, nullptr, nullptr, nullptr,
+                                               sizeof(FindLandState)};
+const BehaviorOps kBehaviorOpsTryFindLandNearLiquid = {
+    Behaviors::find_land_near_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)};
+const BehaviorOps kBehaviorOpsTryLaySpawnOnFluidNearLand = {Behaviors::lay_spawn_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsCroak = {Behaviors::croak_can_start, Behaviors::croak_start, Behaviors::croak_can_still_use,
+                                       Behaviors::croak_tick,      Behaviors::croak_stop,  sizeof(CroakState)};
+const BehaviorOps kBehaviorOpsShootTongue = {Behaviors::tongue_can_start,     Behaviors::tongue_start,
+                                             Behaviors::tongue_can_still_use, Behaviors::tongue_tick,
+                                             Behaviors::tongue_stop,          sizeof(ShootTongueState)};
+const BehaviorOps kBehaviorOpsLongJumpToPreferredBlock = {Behaviors::long_jump_can_start,
+                                                          Behaviors::preferred_jump_start,
+                                                          Behaviors::long_jump_can_still_use,
+                                                          Behaviors::preferred_jump_tick,
+                                                          nullptr,
+                                                          sizeof(PreferredJumpState)};
+const BehaviorOps kBehaviorOpsCreakingSwim = {
+    Behaviors::creaking_swim_can_start, nullptr, Behaviors::creaking_swim_can_start, Behaviors::swim_tick, nullptr, 0};
+
+// (behaviors_shared.cpp)
+const BehaviorOps kBehaviorOpsInteractWithDoor = {Behaviors::door_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(DoorState)};
+const BehaviorOps kBehaviorOpsGoToWantedItem = {Behaviors::wanted_item_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsInteractWith = {Behaviors::interact_with_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsSetLookAndInteract = {Behaviors::look_and_interact_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsGoToTargetLocation = {Behaviors::target_location_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsStopBeingAngryIfTargetDead = {
+    Behaviors::stop_being_angry_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+const BehaviorOps kBehaviorOpsStrollToPoi = {
+    Behaviors::stroll_to_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsStrollAroundPoi = {
+    Behaviors::stroll_around_poi_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsStrollToPoiList = {
+    Behaviors::stroll_to_poi_list_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(StrollPoiState)};
+const BehaviorOps kBehaviorOpsUpdateActivityFromSchedule = {Behaviors::schedule_trigger, nullptr, nullptr, nullptr, nullptr, 0};
+
+// By the id of the kind: the generated list has every one in its place. A gate and a DoNothing have no functions.
 const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds] = {
-    /* kBehaviorSwim */ {Behaviors::swim_can_start, nullptr, Behaviors::swim_can_start, Behaviors::swim_tick, nullptr, 0},
-    /* kBehaviorLookAtTargetSink */
-    {nullptr, nullptr, Behaviors::look_sink_can_still_use, Behaviors::look_sink_tick, Behaviors::look_sink_stop, 0},
-    /* kBehaviorMoveToTargetSink */
-    {Behaviors::move_sink_can_start, Behaviors::move_sink_start, Behaviors::move_sink_can_still_use, Behaviors::move_sink_tick,
-     Behaviors::move_sink_stop, sizeof(MoveToTargetState)},
-    /* kBehaviorCountDownCooldownTicks */
-    {nullptr, nullptr, Behaviors::cooldown_can_still_use, Behaviors::cooldown_tick, Behaviors::cooldown_stop, 0},
-    /* kBehaviorSetEntityLookTargetSometimes */
-    {Behaviors::look_sometimes_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(LookSometimesState)},
-    /* kBehaviorRandomLookAround */ {nullptr, Behaviors::look_around_start, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorRandomStroll */ {Behaviors::stroll_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorSetWalkTargetFromLookTarget */ {Behaviors::walk_to_look_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    // (DoNothing and a gate are the engine's own: ai/brain.hpp)
-    /* kBehaviorDoNothing */ {},
-    /* kBehaviorRunOne */ {},
-    /* kBehaviorAnimalPanic */
-    {Behaviors::panic_can_start, Behaviors::panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
-     Behaviors::panic_stop, 0},
-    /* kBehaviorAnimalMakeLove */
-    {Behaviors::make_love_can_start, Behaviors::make_love_start, Behaviors::make_love_can_still_use, Behaviors::make_love_tick,
-     Behaviors::make_love_stop, sizeof(MakeLoveState)},
-    /* kBehaviorFollowTemptation */
-    {nullptr, nullptr, Behaviors::tempt_can_still_use, Behaviors::tempt_tick, Behaviors::tempt_stop, 0},
-    /* kBehaviorBabyFollowAdult */ {Behaviors::follow_adult_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    // (behaviors_fight.cpp)
-    /* kBehaviorStartAttacking */ {Behaviors::start_attacking_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorSetWalkTargetFromAttackTargetIfTargetOutOfReach */
-    {Behaviors::walk_to_attack_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorMeleeAttack */ {Behaviors::melee_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorStopAttackingIfTargetInvalid */ {Behaviors::stop_attacking_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    // (mob_armadillo.cpp: ArmadilloAi's inner classes - an AnimalPanic that rolls out first, a MoveToTargetSink that
-    // does not start while it hides)
-    /* kBehaviorArmadilloPanic */
-    {Behaviors::panic_can_start, Behaviors::armadillo_panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
-     Behaviors::panic_stop, 0},
-    /* kBehaviorArmadilloMoveToTargetSink */
-    {Behaviors::armadillo_move_can_start, Behaviors::move_sink_start, Behaviors::move_sink_can_still_use,
-     Behaviors::move_sink_tick, Behaviors::move_sink_stop, sizeof(MoveToTargetState)},
-    /* kBehaviorArmadilloBallUp */
-    {Behaviors::ball_up_can_start, Behaviors::ball_up_start, Behaviors::ball_up_can_still_use, Behaviors::ball_up_tick,
-     Behaviors::ball_up_stop, sizeof(BallUpState)},
-    /* kBehaviorArmadilloRollOut */ {Behaviors::roll_out_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorCamelPanic */
-    {Behaviors::panic_can_start, Behaviors::camel_panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
-     Behaviors::panic_stop, 0},
-    /* kBehaviorRandomSitting */
-    {Behaviors::random_sitting_can_start, Behaviors::random_sitting_start, nullptr, nullptr, nullptr, 0},
-    // (behaviors_away.cpp)
-    /* kBehaviorBecomePassiveIfMemoryPresent */ {Behaviors::become_passive_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorSetWalkTargetAwayFrom */ {Behaviors::walk_away_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorEraseMemoryIf */ {Behaviors::erase_memory_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorSetEntityLookTarget */ {Behaviors::look_at_entity_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    // (mob_sniffer.cpp: SnifferAi's inner classes - an AnimalPanic, an AnimalMakeLove and a FollowTemptation that end its
-    // sniffing as they start, and what it does all day)
-    /* kBehaviorSnifferPanic */
-    {Behaviors::panic_can_start, Behaviors::sniffer_panic_start, Behaviors::panic_can_still_use, Behaviors::panic_tick,
-     Behaviors::panic_stop, 0},
-    /* kBehaviorSnifferMakeLove */
-    {Behaviors::make_love_can_start, Behaviors::sniffer_love_start, Behaviors::make_love_can_still_use, Behaviors::make_love_tick,
-     Behaviors::make_love_stop, sizeof(MakeLoveState)},
-    /* kBehaviorSnifferFollowTemptation */
-    {nullptr, Behaviors::sniffer_tempt_start, Behaviors::tempt_can_still_use, Behaviors::tempt_tick, Behaviors::tempt_stop, 0},
-    /* kBehaviorSnifferDigging */
-    {Behaviors::digging_can_start, Behaviors::digging_start, Behaviors::digging_can_still_use, nullptr, Behaviors::digging_stop,
-     0},
-    /* kBehaviorSnifferFinishedDigging */
-    {nullptr, Behaviors::rising_start, Behaviors::rising_can_still_use, nullptr, Behaviors::rising_stop, 0},
-    /* kBehaviorSnifferFeelingHappy */
-    {nullptr, Behaviors::happy_start, Behaviors::sniffer_goes_on, nullptr, Behaviors::happy_stop, 0},
-    /* kBehaviorSnifferScenting */
-    {Behaviors::scenting_can_start, Behaviors::scenting_start, Behaviors::sniffer_goes_on, nullptr, Behaviors::scenting_stop, 0},
-    /* kBehaviorSnifferSearching */
-    {Behaviors::searching_can_start, Behaviors::searching_start, Behaviors::searching_can_still_use, nullptr,
-     Behaviors::searching_stop, 0},
-    /* kBehaviorSnifferSniffing */
-    {Behaviors::sniffing_can_start, Behaviors::sniffing_start, Behaviors::sniffing_can_still_use, nullptr,
-     Behaviors::sniffing_stop, 0},
-    // (behaviors_jump.cpp)
-    /* kBehaviorLongJumpMidJump */
-    {nullptr, Behaviors::mid_jump_start, Behaviors::mid_jump_can_still_use, nullptr, Behaviors::mid_jump_stop, 0},
-    /* kBehaviorLongJumpToRandomPos */
-    {Behaviors::long_jump_can_start, Behaviors::long_jump_start, Behaviors::long_jump_can_still_use, Behaviors::long_jump_tick,
-     nullptr, sizeof(LongJumpState)},
-    // (mob_goat.cpp)
-    /* kBehaviorRamTarget */
-    {Behaviors::ram_can_still_use, Behaviors::ram_start, Behaviors::ram_can_still_use, Behaviors::ram_tick, nullptr,
-     sizeof(RamState)},
-    /* kBehaviorPrepareRamNearestTarget */
-    {nullptr, Behaviors::prepare_ram_start, Behaviors::prepare_ram_can_still_use, Behaviors::prepare_ram_tick,
-     Behaviors::prepare_ram_stop, sizeof(PrepareRamState)},
-    // (behaviors_water.cpp, and a frog's own: mob_frog.cpp)
-    /* kBehaviorGateBehavior */ {},
-    /* kBehaviorTriggerIf */ {Behaviors::trigger_if, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorRandomSwim */ {Behaviors::random_swim_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorTryFindLand */ {Behaviors::find_land_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
-    /* kBehaviorTryFindLandNearLiquid */
-    {Behaviors::find_land_near_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
-    /* kBehaviorTryLaySpawnOnFluidNearLand */ {Behaviors::lay_spawn_trigger, nullptr, nullptr, nullptr, nullptr, 0},
-    /* kBehaviorCroak */
-    {Behaviors::croak_can_start, Behaviors::croak_start, Behaviors::croak_can_still_use, Behaviors::croak_tick,
-     Behaviors::croak_stop, sizeof(CroakState)},
-    /* kBehaviorShootTongue */
-    {Behaviors::tongue_can_start, Behaviors::tongue_start, Behaviors::tongue_can_still_use, Behaviors::tongue_tick,
-     Behaviors::tongue_stop, sizeof(ShootTongueState)},
-    /* kBehaviorLongJumpToPreferredBlock */
-    {Behaviors::long_jump_can_start, Behaviors::preferred_jump_start, Behaviors::long_jump_can_still_use,
-     Behaviors::preferred_jump_tick, nullptr, sizeof(PreferredJumpState)},
-    /* kBehaviorCreakingSwim */
-    {Behaviors::creaking_swim_can_start, nullptr, Behaviors::creaking_swim_can_start, Behaviors::swim_tick, nullptr, 0},
-    // (behaviors_water.cpp)
-    /* kBehaviorTryFindLiquid */ {Behaviors::find_liquid_trigger, nullptr, nullptr, nullptr, nullptr, sizeof(FindLandState)},
+#define MOBS_BEHAVIOR_OPS(id) kBehaviorOps##id,
+#define MOBS_NO_BEHAVIOR_OPS(id) BehaviorOps{},
+    MOBS_BEHAVIORS(MOBS_BEHAVIOR_OPS, MOBS_NO_BEHAVIOR_OPS)
+#undef MOBS_BEHAVIOR_OPS
+#undef MOBS_NO_BEHAVIOR_OPS
 };
-static_assert(mobs::kBehaviorSwim == 0 && mobs::kBehaviorLookAtTargetSink == 1 && mobs::kBehaviorMoveToTargetSink == 2 &&
-              mobs::kBehaviorCountDownCooldownTicks == 3 && mobs::kBehaviorSetEntityLookTargetSometimes == 4 &&
-              mobs::kBehaviorRandomLookAround == 5 && mobs::kBehaviorRandomStroll == 6 &&
-              mobs::kBehaviorSetWalkTargetFromLookTarget == 7 && mobs::kBehaviorDoNothing == 8 && mobs::kBehaviorRunOne == 9 &&
-              mobs::kBehaviorAnimalPanic == 10 && mobs::kBehaviorAnimalMakeLove == 11 && mobs::kBehaviorFollowTemptation == 12 &&
-              mobs::kBehaviorBabyFollowAdult == 13 && mobs::kBehaviorStartAttacking == 14 &&
-              mobs::kBehaviorSetWalkTargetFromAttackTargetIfTargetOutOfReach == 15 && mobs::kBehaviorMeleeAttack == 16 &&
-              mobs::kBehaviorStopAttackingIfTargetInvalid == 17 && mobs::kBehaviorArmadilloPanic == 18 &&
-              mobs::kBehaviorArmadilloMoveToTargetSink == 19 && mobs::kBehaviorArmadilloBallUp == 20 &&
-              mobs::kBehaviorArmadilloRollOut == 21);
-static_assert(mobs::kBehaviorCamelPanic == 22 && mobs::kBehaviorRandomSitting == 23);
-static_assert(mobs::kBehaviorBecomePassiveIfMemoryPresent == 24 && mobs::kBehaviorSetWalkTargetAwayFrom == 25 &&
-              mobs::kBehaviorEraseMemoryIf == 26);
-static_assert(mobs::kBehaviorSetEntityLookTarget == 27 && mobs::kBehaviorSnifferPanic == 28 &&
-              mobs::kBehaviorSnifferMakeLove == 29 && mobs::kBehaviorSnifferFollowTemptation == 30 &&
-              mobs::kBehaviorSnifferDigging == 31 && mobs::kBehaviorSnifferFinishedDigging == 32 &&
-              mobs::kBehaviorSnifferFeelingHappy == 33 && mobs::kBehaviorSnifferScenting == 34 &&
-              mobs::kBehaviorSnifferSearching == 35 && mobs::kBehaviorSnifferSniffing == 36);
-static_assert(mobs::kBehaviorLongJumpMidJump == 37 && mobs::kBehaviorLongJumpToRandomPos == 38);
-static_assert(mobs::kBehaviorRamTarget == 39 && mobs::kBehaviorPrepareRamNearestTarget == 40);
-static_assert(mobs::kBehaviorGateBehavior == 41 && mobs::kBehaviorTriggerIf == 42 && mobs::kBehaviorRandomSwim == 43 &&
-              mobs::kBehaviorTryFindLand == 44 && mobs::kBehaviorTryFindLandNearLiquid == 45 &&
-              mobs::kBehaviorTryLaySpawnOnFluidNearLand == 46 && mobs::kBehaviorCroak == 47 && mobs::kBehaviorShootTongue == 48 &&
-              mobs::kBehaviorLongJumpToPreferredBlock == 49);
-static_assert(mobs::kBehaviorCreakingSwim == 50);
-static_assert(mobs::kBehaviorTryFindLiquid == 51);
-static_assert(mobs::kBehaviorKinds == 52);
 
 }  // namespace server

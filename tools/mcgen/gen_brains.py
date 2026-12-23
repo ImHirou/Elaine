@@ -80,8 +80,12 @@ PORTED = {
 #   places    a List of GlobalPos: places, each with the dimension it is in
 #   place     a Vec3
 #   uuids     a List of UUIDs - kept as the entities they are of (ai::HandleList)
+#   global    a GlobalPos: one place, with the dimension it is in (ai::Place)
+#   uuid      a UUID: somebody who may be elsewhere, and come back (ai::Named)
+# Every type of MemoryModuleType is entered, but DUMMY: whoever ports a brain finds its memories here. (A set is a list that
+# holds nothing twice: `places`. SPEAR_STATUS, an enum, is its ordinal.)
 VALUE_KINDS = ["flag", "number", "time", "entity", "tracker", "walk", "damage", "entities", "visible", "path", "pos", "unit",
-               "places", "place", "uuids"]
+               "places", "place", "uuids", "global", "uuid"]
 MEMORIES = {
     "walk_target": "walk",
     "look_target": "tracker",
@@ -130,18 +134,99 @@ MEMORIES = {
     "is_in_water": "unit",
     "is_pregnant": "unit",
     "unreachable_tongue_targets": "uuids",
+    # ---- what more than one brain has (behaviors_shared.cpp)
+    "interaction_target": "entity",
+    "doors_to_close": "places",
+    "item_pickup_cooldown_ticks": "number",
+    "home": "global",
+    "job_site": "global",
+    "potential_job_site": "global",
+    "meeting_point": "global",
+    "secondary_job_site": "places",
+    "angry_at": "uuid",
+    "celebrate_location": "pos",
+    # ---- a copper golem's (mob_copper_golem.cpp)
+    "visited_block_positions": "places",
+    "unreachable_transport_block_positions": "places",
+    "transport_items_cooldown_ticks": "number",
+    # ---- a piglin's and a piglin brute's
+    "universal_anger": "flag",
+    "admiring_item": "flag",
+    "time_trying_to_reach_admire_item": "number",
+    "disable_walk_to_admire_item": "flag",
+    "admiring_disabled": "flag",
+    "hunted_recently": "flag",
+    "dancing": "flag",
+    "nearest_visible_nemesis": "entity",
+    "nearest_visible_huntable_hoglin": "entity",
+    "nearest_visible_baby_hoglin": "entity",
+    "nearest_targetable_player_not_wearing_gold": "entity",
+    "nearby_adult_piglins": "entities",
+    "nearest_visible_adult_piglins": "entities",
+    "nearest_visible_zombified": "entity",
+    "nearest_player_holding_wanted_item": "entity",
+    "ate_recently": "flag",
+    "ride_target": "entity",
+    "spear_fleeing_time": "number",
+    "spear_fleeing_position": "place",
+    "spear_charge_position": "place",
+    "spear_engage_time": "number",
+    "spear_status": "number",
+    # ---- a villager's
+    "visible_villager_babies": "entities",
+    "nearest_bed": "pos",
+    "nearest_hostile": "entity",
+    "hiding_place": "global",
+    "heard_bell_time": "time",
+    "golem_detected_recently": "flag",
+    "last_slept": "time",
+    "last_woken": "time",
+    "last_worked_at_poi": "time",
+    # ---- an allay's
+    "liked_player": "uuid",
+    "liked_noteblock_position": "global",
+    "liked_noteblock_cooldown_ticks": "number",
+    # ---- an axolotl's, a nautilus's
+    "play_dead_ticks": "number",
+    "has_hunting_cooldown": "flag",
+    "charge_cooldown_ticks": "number",
+    "attack_target_cooldown": "number",
+    # ---- a warden's
+    "roar_target": "entity",
+    "disturbance_location": "pos",
+    "recent_projectile": "unit",
+    "is_sniffing": "unit",
+    "is_emerging": "unit",
+    "roar_sound_delay": "unit",
+    "dig_cooldown": "unit",
+    "roar_sound_cooldown": "unit",
+    "touch_cooldown": "unit",
+    "vibration_cooldown": "unit",
+    "sonic_boom_cooldown": "unit",
+    "sonic_boom_sound_cooldown": "unit",
+    "sonic_boom_sound_delay": "unit",
+    # ---- a breeze's
+    "breeze_jump_cooldown": "unit",
+    "breeze_shoot": "unit",
+    "breeze_shoot_charging": "unit",
+    "breeze_shoot_recovering": "unit",
+    "breeze_shoot_cooldown": "unit",
+    "breeze_jump_inhaling": "unit",
+    "breeze_jump_target": "pos",
+    "breeze_leaving_water": "unit",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
-    "flag": "Boolean", "number": "Integer", "time": "Long",
-    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin", "ItemEntity"),
+    "flag": "Boolean", "number": ("Integer", "SpearAttack$SpearStatus"), "time": "Long",
+    "entity": ("LivingEntity", "Player", "AgeableMob", "Animal", "Mob", "AbstractPiglin", "ItemEntity", "Entity", "Hoglin"),
     "tracker": "PositionTracker", "walk": "WalkTarget", "damage": "DamageSource",
-    "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>"),
-    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos", "unit": "Unit", "places": "List<GlobalPos>",
-    "place": "Vec3", "uuids": "List<UUID>",
+    "entities": ("List<LivingEntity>", "List<Player>", "List<Hoglin>", "List<AbstractPiglin>"),
+    "visible": "NearestVisibleLivingEntities", "path": "Path", "pos": "BlockPos", "unit": "Unit",
+    "places": ("List<GlobalPos>", "Set<GlobalPos>"), "place": "Vec3", "uuids": "List<UUID>", "global": "GlobalPos", "uuid": "UUID",
 }
-CODECS = {"flag": "Codec.BOOL", "number": "Codec.INT", "time": "Codec.LONG", "unit": "Unit.CODEC",
-          "places": "Codec.list(GlobalPos.CODEC)"}
+CODECS = {"flag": ("Codec.BOOL",), "number": ("Codec.INT",), "time": ("Codec.LONG",), "unit": ("Unit.CODEC",),
+          "places": ("Codec.list(GlobalPos.CODEC)", "GlobalPos.CODEC.listOf().xmap(&Sets.newHashSet, &Lists.newArrayList)"),
+          "pos": ("BlockPos.CODEC",), "global": ("GlobalPos.CODEC",), "uuid": ("UUIDUtil.CODEC",)}
 
 P, A, R = "present", "absent", "registered"
 STATUS = {P: "VALUE_PRESENT", A: "VALUE_ABSENT", R: "REGISTERED"}
@@ -182,12 +267,15 @@ SENSORS = {
 #                          time it runs for, drawn between its two bounds
 #             "oneshot"    BehaviorBuilder.create: memory conditions, then a trigger - started and stopped in one tick
 #             "nothing"    DoNothing              "gate"  GateBehavior, RunOne: rows with children
+#             "triggers"   TriggerGate, "sequence" BehaviorBuilder.sequence: one-shots over one-shots, which are its children
 #   requires  entryCondition, or the memories of a one-shot's group(...), in the order they are asked in.
 #             "memory": the row's own memory (CountDownCooldownTicks: present) - and in a list, OWN is the one
 #             the row was made with (a memory type that is an argument of the method that makes the behaviour)
 #   duration  (min, max) as its constructor hands them to Behavior's; "args": they are the row's (`duration`)
 #   no_timeout  it overrides timedOut: never
+#             OWN2 is a second one (`memory2`)
 OWN = "<the row's memory>"
+OWN2 = "<the row's second memory>"
 BEHAVIORS = {
     # ---- what moves and turns it (behaviors_core.cpp)
     "Swim": {"shape": "behavior", "requires": [], "duration": (60, 60), "digest": {"Swim": "4ede7e56cb1a"}},
@@ -322,6 +410,28 @@ BEHAVIORS = {
     # ---- out of water, the way back into it (behaviors_water.cpp): an axolotl's. `n` how far it looks, `f` its speed
     "TryFindLiquid": {"shape": "oneshot", "requires": [("attack_target", A), ("walk_target", A), ("look_target", R)],
                       "digest": {"TryFindLiquid": "6c0600cfd316"}},
+    # ---- what several brains share (behaviors_shared.cpp)
+    "InteractWithDoor": {"shape": "oneshot", "requires": [("path", P), ("doors_to_close", R), ("nearest_living_entities", R)],
+                         "digest": {"InteractWithDoor": "6e88efc95f7e"}},
+    # (Of one that does not interrupt a walk WALK_TARGET is asked for as absent: go_to_wanted_item() below makes the row.)
+    "GoToWantedItem": {"shape": "oneshot", "digest": {"GoToWantedItem": "05428d352747"},
+                       "requires": [("look_target", R), ("walk_target", R), ("nearest_visible_wanted_item", P),
+                                    ("item_pickup_cooldown_ticks", R)]},
+    "InteractWith": {"shape": "oneshot", "digest": {"InteractWith": "3b1c0b389d2c"},
+                     "requires": [(OWN, R), ("look_target", R), ("walk_target", A), ("nearest_visible_living_entities", P)]},
+    "SetLookAndInteract": {"shape": "oneshot", "digest": {"SetLookAndInteract": "1a9eeab5d76e"},
+                           "requires": [("look_target", R), ("interaction_target", A), ("nearest_visible_living_entities", P)]},
+    "GoToTargetLocation": {"shape": "oneshot", "digest": {"GoToTargetLocation": "7c7b4c6d5dfc"},
+                           "requires": [(OWN, P), ("attack_target", A), ("walk_target", A), ("look_target", R)]},
+    "StopBeingAngryIfTargetDead": {"shape": "oneshot", "requires": [("angry_at", P)], "digest": {"StopBeingAngryIfTargetDead": "86cb31314cfb"}},
+    "StrollToPoi": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P)], "digest": {"StrollToPoi": "0092dd571dd6"}},
+    "StrollAroundPoi": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P)], "digest": {"StrollAroundPoi": "71f548cb684b"}},
+    "StrollToPoiList": {"shape": "oneshot", "requires": [("walk_target", R), (OWN, P), (OWN2, P)], "digest": {"StrollToPoiList": "4d60b50460da"}},
+    "UpdateActivityFromSchedule": {"shape": "oneshot", "requires": [], "digest": {"UpdateActivityFromSchedule": "bb0d27b9c334"}},
+    # (TriggerGate: a one-shot over triggers - no gate: its children are asked, and none of them ever runs.)
+    "TriggerGate": {"shape": "triggers", "requires": [], "digest": {"TriggerGate": "c33ccc86f5fd"}},
+    "BehaviorBuilder.sequence": {"id": "Sequence", "shape": "sequence", "requires": [],
+                                 "digest": {"declarative.BehaviorBuilder": "021070bcbcc7"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
@@ -333,8 +443,28 @@ FINDERS = {"Zoglin.findNearestValidAttackTarget": "kFinderZoglin", "HoglinAi.fin
 # When a StopAttackingIfTargetInvalid lets one be that it may attack all the same (its StopAttackCondition): a word of the
 # port for the method it names. (The first: "return false".)
 STOPS = {"": "kStopNever", "not CreakingAi.isAttackTargetStillReachable": "kStopCreaking"}
+# Whom a SetEntityLookTarget looks at, beside a type of entity (its Predicate<LivingEntity>): a word of the port for the method
+# it names. ("a category": the row's `category`, a MobCategory.)
+LOOKS = {"": "kLookAny", "a category": "kLookCategory"}
+# Whom an InteractWith asks of the other and of itself (its two filters: "&AgeableMob.canBreed" of both; else anybody).
+MEETS = {"": "kMeetsAny", "canBreed": "kMeetsCanBreed"}
+# A Brain's schedule (Brain.setSchedule): the environment attribute it is, which a timeline says by the time of day.
+SCHEDULES = {"": "kScheduleNone", "villager_activity": "kScheduleVillager", "baby_villager_activity": "kScheduleBabyVillager"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
+# How many of each stand here: what a family enters behind them (tools/mcgen/mobs/) has its function by name (_named).
+HERE = {"PREDICATES": len(PREDICATES), "FINDERS": len(FINDERS), "STOPS": len(STOPS), "FORGETS": len(FORGETS), "SENSORS": len(SENSORS), "LOOKS": len(LOOKS)}
+
+
+def _named(table: dict, what: str, prefix: str) -> list[str]:
+    """The words of a table that families entered, without the prefix all of them have: X(Piglin) of kFinderPiglin."""
+    out = []
+    for word in list(table.values())[HERE[what]:]:
+        if not word.startswith(prefix) or not word[len(prefix):].isidentifier():
+            die(f"gen_brains.{what}: the word of a family's entry begins with {prefix}: {word}")
+        if word[len(prefix):] not in out:
+            out.append(word[len(prefix):])
+    return out
 
 
 def kind_id(cls: str) -> str:
@@ -373,14 +503,40 @@ HOGLIN_IDLE_MOVEMENT = run_one([(b("RandomStroll.stroll(0.4f)", "RandomStroll", 
                                 (b("new DoNothing(30, 60)", "DoNothing", duration=(30, 60)), 1)])
 
 
-def gate(children: list, requires: tuple | list) -> dict:
-    """new GateBehavior(entryCondition, no exitErasedMemories, ORDERED, TRY_ALL, [(behaviour, weight) ...]): every one of
-    its children is tried, in the order they are listed in."""
+def gate(children: list, requires: tuple | list, erases: tuple | list = (), run_one: bool = False) -> dict:
+    """new GateBehavior(entryCondition, exitErasedMemories, ORDERED, TRY_ALL or RUN_ONE, [(behaviour, weight) ...]): its children
+    are tried in the order they are listed in, every one of them or up to the first that starts; `erases`: what it forgets as it
+    stops."""
     listed = ", ".join(f"Pair.of({c['text']}, Integer.valueOf({w}))" for c, w in children)
     need = ", ".join(f"MemoryModuleType.{m.upper()}, MemoryStatus.{STATUS[s]}" for m, s in requires)
-    text = (f"new GateBehavior(ImmutableMap.of({need}), ImmutableSet.of(), GateBehavior$OrderPolicy.ORDERED, "
-            f"GateBehavior$RunningPolicy.TRY_ALL, ImmutableList.of({listed}))")
-    return {"text": text, "kind": "GateBehavior", "requires": list(requires), "children": children}
+    gone = ", ".join(f"MemoryModuleType.{m.upper()}" for m in erases)
+    text = (f"new GateBehavior(ImmutableMap.of({need}), ImmutableSet.of({gone}), GateBehavior$OrderPolicy.ORDERED, "
+            f"GateBehavior$RunningPolicy.{'RUN_ONE' if run_one else 'TRY_ALL'}, ImmutableList.of({listed}))")
+    return {"text": text, "kind": "GateBehavior", "requires": list(requires), "children": children, "erases": list(erases),
+            "run_one": run_one}
+
+
+def trigger_one_shuffled(children: list, text: str | None = None) -> dict:
+    """TriggerGate.triggerOneShuffled([(one-shot, weight) ...]): in an order that is drawn, up to the first that triggers - and it
+    has triggered itself whatever they say. What its children ask of the memories it does not register (BehaviorBuilder.point has
+    none): a type nothing else of the brain names is not there, and they do nothing. `text`: where the list is no ImmutableList.of."""
+    listed = ", ".join(f"Pair.of({c['text']}, Integer.valueOf({w}))" for c, w in children)
+    return {"text": text or f"TriggerGate.triggerOneShuffled(ImmutableList.of({listed}))", "kind": "TriggerGate", "children": children,
+            "shuffled": True, "run_one": True}
+
+
+def sequence(first: dict, second: dict) -> dict:
+    """BehaviorBuilder.sequence(trigger, one-shot): the second, if the first triggers. (Of a triggerIf(predicate) before a
+    one-shot with rows of its own `pre` is enough; before a TriggerGate this is it. The first's memories are not registered.)"""
+    return {"text": f"BehaviorBuilder.sequence({first['text']}, {second['text']})", "kind": "BehaviorBuilder.sequence",
+            "children": [(first, 0), (second, 0)]}
+
+
+def go_to_wanted_item(text: str, speed: float, interrupts: bool, distance: int, **params) -> dict:
+    """GoToWantedItem.create([predicate,] speedModifier, interruptOngoingWalk, maxDistToWalk). The predicate: the row's `pre`."""
+    return b(text, "GoToWantedItem", f=[speed], n=[distance],
+             requires=[("look_target", R), ("walk_target", R if interrupts else A), ("nearest_visible_wanted_item", P),
+                       ("item_pickup_cooldown_ticks", R)], **params)
 
 
 # ---- the brains: by the mob class that makes one (makeBrain: BRAIN_PROVIDER).
@@ -394,7 +550,12 @@ def gate(children: list, requires: tuple | list) -> dict:
 #               `erases`: the memory types forgotten when another takes its place ("create(.., list, MEMORY)" is both:
 #               `memory`). `set`: the class whose of(...) the bytecode makes them a set with (java.util.Set, if it says none).
 #   update      updateActivity's "setActiveActivityToFirstValid(ImmutableList.of(...))"; `update_first`: what it does before,
-#               where that is more than a line (its class's own code has it)
+#               where that is more than a line (its class's own code has it). None: its class picks its activity otherwise
+#               (a villager: UpdateActivityFromSchedule)
+#   schedule    the environment attribute its class hands Brain.setSchedule ("villager_activity": SCHEDULES)
+#   variant_of  a brain its class makes as well, for a mob that is another by its age or its trade (a villager's): the key of
+#               the entry in front of it, which is the one a mob is made with. Its own key is a name for it ("VillagerBaby"),
+#               Game::change_brain(row, mobs::kBrainVillagerBaby) gives a mob it. All of a class's stand behind one another.
 #   provider    what its provider names for the activities, where that is no lambda of its class; `handed_on`: what
 #               getActivities hands a method that makes one of them
 BRAINS = {
@@ -772,7 +933,7 @@ def _needs(row: dict) -> list:
     need = row["requires"] if "requires" in row else BEHAVIORS[row["kind"]]["requires"]
     if need == "memory":
         return [(row["memory"], P)]
-    return [(row["memory"] if m == OWN else m, s) for m, s in need]
+    return [(row["memory"] if m == OWN else row["memory2"] if m == OWN2 else m, s) for m, s in need]
 
 
 def _activity_line(act: dict) -> str:
@@ -819,10 +980,10 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
     for name, kind in BEHAVIORS.items():
         for cls, digest in kind["digest"].items():
             held(cls if cls.startswith("net.") else BEHAVIOR + cls, digest, f"the behaviour {name}")
-        if kind["shape"] not in ("behavior", "oneshot", "nothing", "gate"):
+        if kind["shape"] not in ("behavior", "oneshot", "nothing", "gate", "triggers", "sequence"):
             die(f"gen_brains.BEHAVIORS[{name}]: '{kind['shape']}' is no shape of a behaviour")
         for m, _ in kind.get("requires", []) if isinstance(kind.get("requires"), list) else []:
-            if m not in MEMORIES and m != OWN:
+            if m not in MEMORIES and m not in (OWN, OWN2):
                 die(f"gen_brains.BEHAVIORS[{name}] asks for the memory {m}, which gen_brains.MEMORIES does not have")
     # SensorType: the field a sensor is entered by names its class. MemoryModuleType: what a memory's value is.
     sensor_types = fields_of(version, SENSING + "SensorType")
@@ -834,7 +995,7 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
         _, codec, field = registered_as(version, fields_of, name)
         if field not in ((wanted,) if isinstance(wanted, str) else wanted):
             die(f"MemoryModuleType.{name.upper()} is a MemoryModuleType<{field}>, gen_brains.MEMORIES has it as '{kind}'")
-        if codec and codec != CODECS.get(kind):
+        if codec and codec not in CODECS.get(kind, ()):
             die(f"MemoryModuleType.{name.upper()} is saved by {codec}: a codec Game::write_brain_tag does not write for '{kind}'")
     for name, brain in BRAINS.items():
         where = f"gen_brains.BRAINS[{name}]"
@@ -862,25 +1023,50 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
                 if "made_by" in row and methods.get(row["made_by"]) != [f"return {row['made']};"]:
                     die(f"{where}: {brain['ai']}.{row['made_by']} reads\n         {methods.get(row['made_by'])}\n       the entry makes\n"
                         f"         {[f'return {row["made"]};']}")
-        update = f"setActiveActivityToFirstValid(ImmutableList.of({', '.join('Activity.' + a.upper() for a in brain['update'])}));"
+        update = f"setActiveActivityToFirstValid(ImmutableList.of({', '.join('Activity.' + a.upper() for a in brain.get('update', []))}));"
         ai_text = fields_of(version, brain["ai"])
-        if "update_first" in brain:     # (methods_of has a body down to its first label: the rest is looked for in the class)
+        if "update" not in brain:
+            updates = "setActiveActivityToFirstValid" not in ai_text
+        elif "update_first" in brain:     # (methods_of has a body down to its first label: the rest is looked for in the class)
             updates = methods.get("updateActivity") == brain["update_first"] and ai_text.count(f".{update}\n") == 1
         else:
             updates = any(line.endswith(update) for line in methods.get("updateActivity", []))
         if not updates:
             die(f"{where}.update: {brain['ai']}.updateActivity reads {methods.get('updateActivity')}")
+        if brain.get("schedule", "") not in SCHEDULES:
+            die(f"{where}.schedule: {brain['schedule']} is none of gen_brains.SCHEDULES")
         for const, value in brain.get("constants", {}).items():
             if f"    {const} = {value};" not in ai_text:
                 die(f"{where}.constants: {brain['ai']} does not make its {const} as '{value}'")
 
 
-def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activity_ids: dict, memory_ids: dict, cfloat32) -> tuple:
-    """(the text of the tables, {mob class: the index of its brain in kBrains})."""
+def schedules(timeline: dict, spoken_of: list, activity_ids: dict) -> list:
+    """What a day has of each of SCHEDULES (but the first, none): [(from which tick of the day on, the activity) ...], the first
+    of them the one the day ends with. `timeline`: timeline/villager_schedule.json; `spoken_of`: the environment attributes that
+    a dimension type or a biome says of itself."""
+    out = []
+    if timeline.get("clock") != "minecraft:overworld" or timeline.get("period_ticks") != 24000:
+        die("timeline/villager_schedule.json: Game::scheduled_activity knows a day of 24000 ticks of the overworld's clock")
+    for name in list(SCHEDULES)[1:]:
+        track = timeline["tracks"].get(f"minecraft:gameplay/{name}")
+        if not track or set(track) != {"keyframes"}:
+            die(f"timeline/villager_schedule.json: gameplay/{name} is {track}: Game::scheduled_activity knows keyframes alone")
+        if f"minecraft:gameplay/{name}" in spoken_of:
+            die(f"a dimension type or a biome says gameplay/{name} of itself: Game::scheduled_activity asks the timeline alone")
+        frames = [(k["ticks"], k["value"].split(":", 1)[1]) for k in track["keyframes"]]
+        if [t for t, _ in frames] != sorted(t for t, _ in frames) or any(a not in activity_ids for _, a in frames):
+            die(f"timeline/villager_schedule.json: gameplay/{name}: {frames}")
+        out.append((name, [(0, frames[-1][1])] * (frames[0][0] > 0) + frames))
+    return out
+
+
+def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activity_ids: dict, memory_ids: dict, cfloat32,
+         timeline: dict, spoken_of: list, doors: list) -> tuple:
+    """(the text of the tables, {mob class: the index of its brain in kBrains}). `timeline`, `spoken_of`: schedules()'s;
+    `doors`: the numbers of the blocks of #mob_interactable_doors."""
+    from gen_spawning import CATEGORIES     # (which imports gen_mobs, and that this)
     check(version, methods_of, digest_of, fields_of)
     memories = list(MEMORIES)
-    if len(memories) > 64:
-        die("a brain keeps a bit a memory type: at most sixty-four are ported")
     keys = {name: registered_as(version, fields_of, name) for name in memories}
     for name in memories:
         if "minecraft:" + keys[name][0] not in memory_ids:
@@ -953,14 +1139,18 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             for child, weight in children:
                 todo.append(len(flat))
                 flat.append({"row": child, "activity": flat[i]["activity"], "priority": flat[i]["priority"], "group": None, "weight": weight})
-        if len(flat) > 64:
-            die(f"{where}: more than sixty-four behaviours - a brain keeps a bit a row")
+        if len(flat) > 256:
+            die(f"{where}: more than 256 behaviours - a brain keeps a bit a row (ai::RowSet)")
 
         def required(entry: dict) -> list:
-            """BehaviorControl.getRequiredMemories: its entry condition's - a gate's, with its children's."""
+            """BehaviorControl.getRequiredMemories: its entry condition's - a gate's, with its children's; a sequence's, its
+            second's ("BehaviorBuilder$2"); a TriggerGate's, none."""
             out = [m for m, _ in _needs(entry["row"])]
-            if "children" in entry:
+            shape = BEHAVIORS[entry["row"]["kind"]]["shape"]
+            if "children" in entry and shape != "triggers":
                 first, count = entry["children"]
+                if shape == "sequence":
+                    first, count = first + 1, count - 1
                 for child in flat[first:first + count]:
                     out += required(child)
             return out
@@ -993,6 +1183,14 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             bits += ["kRowNoTimeout"] * bool(kind.get("no_timeout")) + ["kRowShuffled"] * bool(row.get("shuffled"))
             bits += ["kRowRunOne"] * bool(row.get("run_one")) + ["kRowChild"] * (entry["group"] is None)
             child_first, child_count = entry.get("children", (0, 0))
+            if child_count and shape in ("triggers", "sequence"):
+                wrong = [c["row"]["kind"] for c in flat[child_first:child_first + child_count]
+                         if BEHAVIORS[c["row"]["kind"]]["shape"] not in ("oneshot", "triggers", "sequence")]
+                if wrong:
+                    die(f"{where}: {row['text'][:60]} is over {wrong}, which are no one-shots")
+            if child_count > 16:
+                die(f"{where}: {row['text'][:60]} has more children than ai::kGateChildren")
+            erased_first, erased_count = list_of(row.get("erases", []))
             f = list(row.get("f", [])) + [0.0] * (3 - len(row.get("f", [])))
             n = list(row.get("n", [])) + [0] * (3 - len(row.get("n", [])))
             if "finder" in row:
@@ -1001,18 +1199,23 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
                 n[0] = FORGETS[row["forgets"]]
             if "stops" in row:
                 n[0] = STOPS[row["stops"]]
+            if row["kind"] == "SetEntityLookTarget":
+                n[0], n[1] = LOOKS[row.get("looks", "a category" if "category" in row else "")], CATEGORIES.index(row.get("category", "misc"))
+            if row["kind"] == "InteractWith":
+                n[2] = MEETS[row.get("meets", "")]
             etype = "kAnyType"
             if "type" in row:
                 if row["type"] not in entity_ids:
                     die(f"{where}: {row['type']} is no entity type")
                 etype = str(entity_ids[row["type"]])
-            memory = f"kMemory{camel(row['memory'])}" if "memory" in row else "kNoMemory"
+            memory, memory2 = (f"kMemory{camel(row[key])}" if key in row else "kNoMemory" for key in ("memory", "memory2"))
             told = kind_told(row["kind"]) if shape != "oneshot" else ""
             rows_out.append(
                 f"    {{kBehavior{kind_id(row['kind'])}, kShape{shape.capitalize()}, kActivity{camel(entry['activity'])}, {entry['priority']}, "
                 f"{' | '.join(bits) or '0'}, {PREDICATES[row.get('pre', '')]}, {cond_first}, {cond_count}, {duration[0]}, {duration[1]}, "
                 f"{child_first}, {child_count}, {entry['weight']}, {{{', '.join(cfloat32(v) for v in f)}}}, "
-                f"{{{', '.join(str(v) for v in n)}}}, {etype}, {memory}, \"{told}\"}},  // {name} {i}: {row['text'][:70]}\n")
+                f"{{{', '.join(str(v) for v in n)}}}, {etype}, {memory}, {memory2}, {erased_first}, {erased_count}, \"{told}\"}},  "
+                f"// {name} {i}: {row['text'][:70]}\n")
         first_sensor = len(sensors_out)
         for s in brain["sensors"]:
             sensors_out.append(f"    {{kSensor{camel(s.lower())}, {SENSORS[s]['rate']}}},  // {name}\n")
@@ -1023,13 +1226,23 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             erased_first, erased_count = list_of([act["memory"]] if act.get("memory") else [])
             activities_out.append(f"    {{kActivity{camel(act['activity'])}, {cond_first}, {cond_count}, {erased_first}, {erased_count}}},  // {name}\n")
         slots = [registered.index(m) if m in registered else None for m in memories]
-        if len(brain["update"]) > 5 or any(a not in added for a in brain["update"]):
+        listed = brain.get("update", [])
+        if len(listed) > 5 or any(a not in added for a in listed):
             die(f"{where}.update: more than five activities, or one the brain has not")
-        update = [f"kActivity{camel(a)}" for a in brain["update"]] + ["0"] * (5 - len(brain["update"]))
-        brain_of[name] = len(brains_out)
+        update = [f"kActivity{camel(a)}" for a in listed] + ["0"] * (5 - len(listed))
+        first_of_class = brain.get("variant_of", name)
+        of_class = [k for k, other in BRAINS.items() if other.get("variant_of", k) == first_of_class]
+        at = list(BRAINS).index(first_of_class)
+        if list(BRAINS)[at:at + len(of_class)] != of_class:
+            die(f"{where}: the brains of one class ({of_class}) stand behind one another, the one it is made with first")
+        if "variant_of" not in brain:
+            brain_of[name] = len(brains_out)
+        # (NearestItemSensor's memory: nobody can tell that it is there but by a behaviour that asks for it, and an operator.)
+        seeks = any(m == "nearest_visible_wanted_item" for entry in flat for m, _ in _needs(entry["row"])) or bool(brain.get("seeks_items"))
         brains_out.append(
             f"    {{{first_row}, {len(flat)}, {len(top)}, {first_sensor}, {len(brain['sensors'])}, {first_activity}, "
-            f"{len(brain['activities'])}, {len(registered)}, {{{', '.join(update)}}}, {len(brain['update'])},\n"
+            f"{len(brain['activities'])}, {len(registered)}, {{{', '.join(update)}}}, {len(listed)}, {len(of_class)}, "
+            f"{SCHEDULES[brain.get('schedule', '')]}, {'true' if seeks else 'false'},\n"
             f"     {{{', '.join('kNoSlot' if s is None else str(s) for s in slots)}}}}},  // {name}\n")
 
     o = ["""
@@ -1045,11 +1258,8 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
     o.append("inline constexpr unsigned char kMemoryValue[kMemoryKinds] = {"
              + ", ".join(f"kValue{MEMORIES[name].capitalize()}" for name in memories) + "};\n"
              "// MemoryModuleType.canSerialize: the ones with a codec are part of an entity's tag (`Brain`).\n"
-             "inline constexpr unsigned long long kMemorySaved = 0")
-    for i, name in enumerate(memories):
-        if keys[name][1]:
-            o.append(f" | 1ull << {i}")
-    o.append(";\n// MemoryStatus, of a condition.\n"
+             "inline constexpr unsigned char kSavedMemories[] = {" + ", ".join(str(i) for i, name in enumerate(memories) if keys[name][1]) + "};\n"
+             "// MemoryStatus, of a condition.\n"
              "inline constexpr unsigned char kStatusPresent = 0, kStatusAbsent = 1, kStatusRegistered = 2;\n"
              "struct Condition {\n    unsigned char memory, status;\n};\n"
              "inline constexpr Condition kConditions[] = {\n")
@@ -1068,14 +1278,20 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
              "// A sensor (SensorType): server/mobs/brains.cpp has its function. A row: the kind, and Sensor.scanRate.\n")
     o += [f"inline constexpr unsigned char kSensor{camel(name.lower())} = {i};\n" for i, name in enumerate(sensor_kinds)]
     o.append(f"inline constexpr unsigned kSensorKinds = {len(sensor_kinds)};\n"
+             f"inline constexpr unsigned kFirstNamedSensor = {HERE['SENSORS']};  // (from here on a function by name)\n"
+             f"#define MOBS_SENSORS(X) {' '.join(f'X({camel(name.lower())})' for name in sensor_kinds[HERE['SENSORS']:])}\n"
              "struct SensorRow {\n    unsigned char kind, rate;\n};\ninline constexpr SensorRow kSensorRows[] = {\n" + "".join(sensors_out) + "};\n\n"
              "// A kind of behaviour: a class of net.minecraft.world.entity.ai.behavior (server/mobs/behaviors_*.cpp has its functions).\n")
     o += [f"inline constexpr unsigned char kBehavior{kind_id(name)} = {i};\n" for i, name in enumerate(kinds)]
-    o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n" + """// What a behaviour is to Brain.tick.
+    o.append(f"inline constexpr unsigned kBehaviorKinds = {len(kinds)};\n"
+             "// Every kind in the order of its id: X of one that has functions (kBehaviorOps<id>), NONE of a gate and of DoNothing.\n#define MOBS_BEHAVIORS(X, NONE) "
+             + " ".join(f"{'NONE' if BEHAVIORS[name]['shape'] in ('gate', 'nothing') else 'X'}({kind_id(name)})" for name in kinds) + "\n" + """// What a behaviour is to Brain.tick.
 inline constexpr unsigned char kShapeBehavior = 0;  // a class of Behavior: it runs until it times out or cannot go on
 inline constexpr unsigned char kShapeOneshot = 1;   // BehaviorBuilder.create: memory conditions, then a trigger - over in the tick
 inline constexpr unsigned char kShapeNothing = 2;   // DoNothing: it runs for a time that is drawn, and does nothing
 inline constexpr unsigned char kShapeGate = 3;      // GateBehavior: its children are rows too
+inline constexpr unsigned char kShapeTriggers = 4;  // TriggerGate: a one-shot that asks its children to trigger, in turn or shuffled
+inline constexpr unsigned char kShapeSequence = 5;  // BehaviorBuilder.sequence: a one-shot, its second child if its first triggers
 // BehaviorRow::bits
 inline constexpr unsigned char kRowGroup = 1;       // the first of its priority and activity: where Brain asks whether that one is active
 inline constexpr unsigned char kRowNoTimeout = 2;   // its class overrides timedOut: never
@@ -1087,14 +1303,35 @@ inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 inline constexpr unsigned char kPreMayMove = 3;  // "Predicate.not(Camel::refuseToMove)"
 inline constexpr unsigned char kPreOnGround = 4, kPreInWater = 5;  // Entity.onGround, Entity.isInWater
 inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.canMove: MeleeAttack's own canAttackPredicate
-// Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FINDERS.values())) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(FORGETS.values())) + """// When a StopAttackingIfTargetInvalid lets one be that it may attack (BehaviorRow::n[0]): its StopAttackCondition.
-""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(STOPS.values())) + """inline constexpr unsigned short kAnyType = 0xFFFF;
-// A behaviour of a brain, with what it was made with, by kind:
+""" + f"inline constexpr unsigned char kFirstNamedPre = {HERE['PREDICATES']};  // (from here on a function by name: MOBS_PREDICATES)\n"
+             + "".join(f"inline constexpr unsigned char kPre{word} = {HERE['PREDICATES'] + i};\n" for i, word in enumerate(_named(PREDICATES, "PREDICATES", "kPre"))) + """// Whom a StartAttacking takes (BehaviorRow::n[0]): its TargetFinder.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(FINDERS.values()))) + """// What an EraseMemoryIf asks before it forgets (BehaviorRow::n[0]): its Predicate.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(FORGETS.values()))) + """// When a StopAttackingIfTargetInvalid lets one be that it may attack (BehaviorRow::n[0]): its StopAttackCondition.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(STOPS.values()))) + """// Whom a SetEntityLookTarget looks at beside its type (BehaviorRow::n[0]): its Predicate. kLookCategory: whose type is of
+// the MobCategory n[1] (spawning::kTypes).
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(dict.fromkeys(LOOKS.values()))) + """// Whom an InteractWith is for (BehaviorRow::n[2]): what it asks of itself and of the other.
+""" + "".join(f"inline constexpr int {word} = {i};\n" for i, word in enumerate(MEETS.values())) + """// Brain.schedule, as the environment attribute its class hands it: what a mob is at by the time of day (kSchedule of it: from
+// which tick of the overworld's day on it is at what; the first begins the day, with what the last ended the one before it with).
+""" + "".join(f"inline constexpr unsigned char {word} = {i};\n" for i, word in enumerate(SCHEDULES.values())) + """struct ScheduleFrame {
+    unsigned short from;
+    unsigned char activity;
+};
+""" + "".join(f"inline constexpr ScheduleFrame kSchedule{camel(name)}Frames[] = {{"
+              + ", ".join(f"{{{t}, kActivity{camel(a)}}}" for t, a in frames) + "};\n"
+              for name, frames in schedules(timeline, spoken_of, activity_ids)) + """// The blocks of #mob_interactable_doors (InteractWithDoor), sorted.
+inline constexpr unsigned short kMobInteractableDoors[] = {""" + ", ".join(str(b) for b in doors) + """};
+inline constexpr unsigned short kAnyType = 0xFFFF;
+""" + "".join(f"inline constexpr int kFirstNamed{one} = {HERE[what]};\n" for one, what in (("Finder", "FINDERS"), ("Forget", "FORGETS"), ("Stop", "STOPS"), ("Look", "LOOKS")))
+             + "// What families entered (tools/mcgen/mobs/), in the order of their ids: a function each, by name (server/mobs/behaviors.hpp).\n"
+             + f"#define MOBS_PREDICATES(X) {' '.join(f'X({w})' for w in _named(PREDICATES, 'PREDICATES', 'kPre'))}\n"
+             + f"#define MOBS_LOOKS(X) {' '.join(f'X({w})' for w in _named(LOOKS, 'LOOKS', 'kLook'))}\n"
+             + f"#define MOBS_FINDERS(X) {' '.join(f'X({w})' for w in _named(FINDERS, 'FINDERS', 'kFinder'))}\n"
+             + f"#define MOBS_FORGETS(X) {' '.join(f'X({w})' for w in _named(FORGETS, 'FORGETS', 'kForget'))}\n"
+             + f"#define MOBS_STOPS(X) {' '.join(f'X({w})' for w in _named(STOPS, 'STOPS', 'kStop'))}\n" + """// A behaviour of a brain, with what it was made with, by kind:
 //   f   Swim, CreakingSwim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach, SetWalkTargetAwayFrom, RandomSwim, TryFindLand,
-//       TryFindLandNearLiquid, TryFindLiquid: the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
+//       TryFindLandNearLiquid, TryFindLiquid, GoToWantedItem, InteractWith, GoToTargetLocation, StrollToPoi, StrollAroundPoi, StrollToPoiList:
+//       the speed modifier. FollowTemptation: the speed modifier, and how near is near enough to a
 //       young one and to a grown one. SetEntityLookTargetSometimes: how far it looks. RandomLookAround: maxYaw, minPitch,
 //       maxPitch. (SnifferPanic, SnifferMakeLove, SnifferFollowTemptation: as the class each extends. SetEntityLookTarget:
 //       how far it looks.) LongJumpToRandomPos, LongJumpToPreferredBlock: maxJumpVelocityMultiplier, maxLongJumpHeight and
@@ -1106,11 +1343,16 @@ inline constexpr unsigned char kPreCanMove = 6;                    // Creaking.c
 //       at the least. BecomePassiveIfMemoryPresent: the ticks it is passive for. SetWalkTargetAwayFrom: desiredDistance,
 //       and interruptCurrentWalk. EraseMemoryIf: kForget*. LongJumpMidJump, LongJumpToRandomPos, LongJumpToPreferredBlock:
 //       the two bounds of timeBetweenLongJumps. PrepareRamNearestTarget: minRamDistance, maxRamDistance, ramPrepareTime.
-//       TryFindLand, TryFindLandNearLiquid: how far. StopAttackingIfTargetInvalid: kStop*.
+//       TryFindLand, TryFindLandNearLiquid: how far. StopAttackingIfTargetInvalid: kStop*. RandomStroll: how far across and
+//       up or down (nought: 10 and 7). SetEntityLookTarget: kLook*, and the category. GoToWantedItem: maxDistToWalk.
+//       InteractWith: interactionRange, stopDistance, kMeets*. SetLookAndInteract: interactionRange. GoToTargetLocation:
+//       closeEnoughDist. StrollToPoi, StrollToPoiList: closeEnoughDist, maxDistanceFromPoi. StrollAroundPoi: maxDistanceFromPoi.
 //   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
-//           AnimalMakeLove: the partner's.
+//           AnimalMakeLove: the partner's. InteractWith, SetLookAndInteract: the other's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.
 //       SetWalkTargetAwayFrom: what it walks away from - a place (kValuePos) or an entity. EraseMemoryIf: what it forgets.
+//       InteractWith: whom it is to deal with. GoToTargetLocation (kValuePos), StrollToPoi, StrollAroundPoi (kValueGlobal): where
+//       it goes. StrollToPoiList: the places (kValuePlaces), and as memory2 the one it keeps near (kValueGlobal).
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows
 // kBehaviorRows[the brain's first + children .. + child_count), each with its `weight` in the gate's ShufflingList.
 struct BehaviorRow {
@@ -1122,7 +1364,8 @@ struct BehaviorRow {
     float f[3];
     int n[3];
     unsigned short type;
-    unsigned char memory;
+    unsigned char memory, memory2;
+    unsigned short erased, erased_count;  // GateBehavior.exitErasedMemories: kMemoryLists[erased .. + erased_count)
     const char* name;  // BehaviorControl.debugString of a class of Behavior: its simple name - of an anonymous one, nothing
 };
 inline constexpr BehaviorRow kBehaviorRows[] = {
@@ -1147,10 +1390,14 @@ struct Brain {
     unsigned short activities, activity_count;
     unsigned char memory_count;
     unsigned char update[5], update_count;
+    unsigned char of_class;  // of the one a mob is made with: how many brains its class makes, itself and those behind it
+    unsigned char schedule;  // kSchedule*
+    bool seeks_items;        // something of it asks for NEAREST_VISIBLE_WANTED_ITEM
     unsigned char slot_of[kMemoryKinds];
 };
 inline constexpr Brain kBrains[] = {
 """ + "".join(brains_out) + """};
 inline constexpr unsigned char kNoBrain = 0xFF;
+""" + "".join(f"inline constexpr unsigned char kBrain{name} = {i};\n" for i, name in enumerate(BRAINS)) + """
 """)
     return "".join(o), brain_of

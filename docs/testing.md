@@ -20,6 +20,11 @@ The whole of them; AGENTS.md has the gate.
   And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
   told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
   `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
+- **Where a scenario goes**: a mob family's in a file of its own, `tests/integration/scenarios/<family>.py` - run in the names of
+  `run.py`, whose helpers, `mc` and `@test` it uses without an import; the first line is the SPDX one, and the names of its
+  tests begin with the family's (`def test_wolf_sits(srv)`) -, everything else in `run.py`. A family's steps of the mob probe
+  are `tools/vanilla/mob_steps/<family>.py` (its `__init__.py` says what one has), its unit tests
+  `tests/unit/mobs/<family>_test.cpp`: what lies there is built.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

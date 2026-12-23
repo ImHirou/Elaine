@@ -31,13 +31,53 @@ struct BehaviorOps {
 };
 // By kind (gen::mobs::kBehavior*).
 extern const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds];
+// ...and by name, which is how one is entered: `constinit const BehaviorOps kBehaviorOpsSwim = {.can_start = ..., };` in the file
+// that has its functions (constinit: the table above is made of them as the program starts). A kind that no file has does not
+// link.
+#define MOBS_DECLARE_BEHAVIOR(id) extern const BehaviorOps kBehaviorOps##id;
+#define MOBS_NO_BEHAVIOR(id)
+MOBS_BEHAVIORS(MOBS_DECLARE_BEHAVIOR, MOBS_NO_BEHAVIOR)
+#undef MOBS_DECLARE_BEHAVIOR
+#undef MOBS_NO_BEHAVIOR
+// What a family of mobs enters beside its behaviours (tools/mcgen/mobs/<family>.py), each a function by name in one of its files:
+// - SENSORS: `void kSensorFn<id>(t)` - what the sensor's doTick does of its mob.
+// - PREDICATES: `bool kPreFn<word>(t)` - what a BehaviorBuilder.triggerIf asks.
+// - FINDERS: `u32 kFinderFn<word>(t)` - whom a StartAttacking takes: a row, kNone for nobody.
+// - STOPS: `bool kStopFn<word>(t, target)` - whether a StopAttackingIfTargetInvalid lets one be that it may attack.
+// - FORGETS: `bool kForgetFn<word>(t)` - whether an EraseMemoryIf forgets.
+// - LOOKS: `bool kLookFn<word>(game, who)` - whether a SetEntityLookTarget looks at them.
+#define MOBS_DECLARE_SENSOR(id) void kSensorFn##id(Game::MobTick& t);
+#define MOBS_DECLARE_PRE(word) bool kPreFn##word(Game::MobTick& t);
+#define MOBS_DECLARE_FINDER(word) u32 kFinderFn##word(Game::MobTick& t);
+#define MOBS_DECLARE_STOP(word) bool kStopFn##word(Game::MobTick& t, u32 target);
+#define MOBS_DECLARE_FORGET(word) bool kForgetFn##word(Game::MobTick& t);
+#define MOBS_DECLARE_LOOK(word) bool kLookFn##word(const Game& g, u32 who);
+MOBS_SENSORS(MOBS_DECLARE_SENSOR)
+MOBS_PREDICATES(MOBS_DECLARE_PRE)
+MOBS_FINDERS(MOBS_DECLARE_FINDER)
+MOBS_STOPS(MOBS_DECLARE_STOP)
+MOBS_FORGETS(MOBS_DECLARE_FORGET)
+MOBS_LOOKS(MOBS_DECLARE_LOOK)
+#undef MOBS_DECLARE_SENSOR
+#undef MOBS_DECLARE_PRE
+#undef MOBS_DECLARE_FINDER
+#undef MOBS_DECLARE_STOP
+#undef MOBS_DECLARE_FORGET
+#undef MOBS_DECLARE_LOOK
+// ...and by their number, behind the ones that are cases of a switch in the shared files.
+bool named_pre(Game::MobTick& t, u32 pre);
+u32 named_finder(Game::MobTick& t, i32 finder);
+bool named_stop(Game::MobTick& t, i32 stop, u32 target);
+bool named_forget(Game::MobTick& t, i32 forget);
+bool named_look(const Game& g, i32 look, u32 who);
 
 // The brain of a mob class, laid out (server/mobs/brains.cpp): which of gen::mobs::kBrains.
 const ai::BrainDef& brain_def(u32 brain);
+u32 brain_room(u32 brain);
 // Where a mind's Brain is: behind what its classes keep. Null: its class makes none.
 ALWAYS_INLINE ai::Brain* brain_of(ai::Mind& mind) {
     if (LIKELY(!(mind.bits & ai::kHasBrain))) return nullptr;
-    return reinterpret_cast<ai::Brain*>(mind.state() + own_offset(mobs::kMobs[mobs::kMobOf[mind.type]].classes));
+    return reinterpret_cast<ai::Brain*>(mind.state() + own_end(mobs::kMobOf[mind.type]));
 }
 ALWAYS_INLINE const ai::Brain* brain_of(const ai::Mind& mind) { return brain_of(const_cast<ai::Mind&>(mind)); }
 
@@ -94,11 +134,21 @@ struct PreferredJumpState {  // LongJumpToPreferredBlock
     bool wants;              // currentlyWantingPreferredOnes
 };
 
+struct DoorState {  // InteractWithDoor
+    i32 last[3];    // lastCheckedNode, if has_last
+    i32 cooldown;   // remainingCooldown
+    bool has_last;
+};
+struct StrollPoiState {  // StrollToPoi, StrollAroundPoi, StrollToPoiList
+    i64 next_ok;         // nextOkStartTime
+};
+
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
 struct Behaviors {
     using Row = mobs::BehaviorRow;
     using T = Game::MobTick;
     // ---- brains.cpp: what all of them ask of a brain
+    static u32 type_of(const Game& g, u32 row) { return g.ents_.type[row]; }
     static ai::Tracker block_tracker(proto::BlockPos pos);
     static ai::Tracker place_tracker(const double pos[3]);
     static ai::Tracker entity_tracker(Game& g, u32 row, bool track_eye, bool target_eye = false);
@@ -109,7 +159,7 @@ struct Behaviors {
     static void set_look_target(T& t, const ai::Tracker& tracker);
     static void set_walk_target(T& t, const ai::Tracker& tracker, float speed, i32 close_enough);
     static bool targetable(T& t, u32 target);
-    static bool attackable(T& t, u32 target);
+    static bool attackable(T& t, u32 target, bool line_of_sight = true);
     static bool visible_at(T& t, ai::EntityList& list, u32 i, u32 row);
     static bool visible_contains(T& t, u32 target);
     template <class Pred>
@@ -242,8 +292,7 @@ struct Behaviors {
     static bool long_jump_vector(T& t, const Row& row, proto::BlockPos pos, double out[3]);
     template <class Next, class Lands>
     static void long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpCandidates& left, Next&& next, Lands&& lands);
-    // ---- mob_goat.cpp: RamTarget and PrepareRamNearestTarget, and the sensor only a goat has so far
-    static void sense_items(T& t);
+    // ---- mob_goat.cpp: RamTarget and PrepareRamNearestTarget
     static bool ram_would_hit(T& t, u32 target);
     static void ram_finish(T& t);
     static void ram_hit(T& t, const Row& row, const RamState& s, u32 target);
@@ -284,6 +333,30 @@ struct Behaviors {
     static void preferred_jump_start(T& t, const Row& row, void* state);
     static void preferred_jump_tick(T& t, const Row& row, void* state);
     static bool frog_lands(T& t, proto::BlockPos pos);
+    // ---- behaviors_shared.cpp: what more than one of the brains has - what they are for is said there...
+    static u32 named(Game& g, ai::Named& who);
+    static u32 living_named(T& t, u32 memory);
+    static void walk_and_look_at(T& t, const ai::Tracker& tracker, float speed, i32 close_enough);
+    static bool near_center(proto::BlockPos pos, const T& t, double distance);
+    static bool near_center(const i32 (&pos)[3], double x, double y, double z, double distance);
+    static bool can_breed(const Game& g, u32 row);
+    static bool wants_to_pick_up(T& t, u32 item);
+    static bool can_pick_up_loot(const T& t);
+    static void sense_items(T& t);
+    // ...and the behaviours
+    static bool interactable_door(const Game& g, proto::BlockPos pos, bool& open);
+    static bool comes_through(T& t, proto::BlockPos door);
+    static void close_doors(T& t, const proto::BlockPos* from, const proto::BlockPos* to);
+    static bool door_trigger(T& t, const Row& row, void* state);
+    static bool wanted_item_trigger(T& t, const Row& row, void* state);
+    static bool interact_with_trigger(T& t, const Row& row, void* state);
+    static bool look_and_interact_trigger(T& t, const Row& row, void* state);
+    static bool target_location_trigger(T& t, const Row& row, void* state);
+    static bool stop_being_angry_trigger(T& t, const Row& row, void* state);
+    static bool stroll_to_poi_trigger(T& t, const Row& row, void* state);
+    static bool stroll_around_poi_trigger(T& t, const Row& row, void* state);
+    static bool stroll_to_poi_list_trigger(T& t, const Row& row, void* state);
+    static bool schedule_trigger(T& t, const Row& row, void* state);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

@@ -128,11 +128,6 @@ inline constexpr u8 kOwnStep = 2;  // a class of it has something to do in every
 inline constexpr u8 kInLove = 4;   // Animal.inLove was above nought when it was last set or asked
 // Its class makes a Brain (makeBrain: ai/brain.hpp), which is behind the mind with what its classes keep.
 inline constexpr u8 kHasBrain = 8;
-// ...and two that a class of what swims says of itself (docs/conventions/physics.md, "What swims"):
-inline constexpr u8 kKeepsUp = 16;     // it does not sink though it is after nobody (Guardian.travelInWater: isMoving())
-inline constexpr u8 kHoldsStill = 32;  // its move and its look control do nothing (an axolotl that plays dead)
-static_assert((kJumpWish | kOwnStep | kInLove | kHasBrain | kKeepsUp | kHoldsStill) ==
-              kJumpWish + kOwnStep + kInLove + kHasBrain + kKeepsUp + kHoldsStill);  // (a bit each)
 
 struct Mind {
     // ---- what a tick with nothing to do reads and writes

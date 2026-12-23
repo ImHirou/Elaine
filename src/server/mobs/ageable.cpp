@@ -22,6 +22,7 @@
 
 #include "entity/bucketed.hpp"
 #include "item/codec.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -77,6 +78,7 @@ PoseSize Game::long_jump_size(u32 row) const {
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
+    if (const auto fn = hooks_of(ents_.type[row]).size; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (UNLIKELY(ents_.type[row] == entity_type::kAreaEffectCloud)) {
         // AreaEffectCloud.getDimensions: "EntityDimensions.scalable(getRadius() * 2.0f, 0.5f)" - whose eyes are at 0.85 of that.
         return {ents_.cloud_radius(row) * 2.0f, 0.5f, 0.5f * 0.85f};

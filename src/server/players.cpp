@@ -23,6 +23,7 @@
 #include "base/java_number.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 namespace server {
 
@@ -526,6 +527,10 @@ void Game::tick_players() {
             if (UNLIKELY(players_[pi].xp.total != players_[pi].sent_xp)) send_experience(pi);
         }
     }
+    // ...and the mobs whose class does something about it (a slime, a pufferfish: ClassHooks::touched).
+    if (UNLIKELY(count_of_types(touching_types()) != 0))
+        for (u32 pi = 0; pi < n; ++pi)
+            if (touches(pi) && !players_[pi].spectator()) touch_mobs(pi);
     // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from it, and it from that. (Only
     // asked while there is anything but players to push - and not while the game stands: ServerPlayer.pushEntities.)
     if (UNLIKELY(push_grid_.size() > n) && rate_.runs_normally()) {

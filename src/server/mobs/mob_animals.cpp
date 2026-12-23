@@ -32,6 +32,7 @@
 #include <cmath>
 #include <utility>
 
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "entity/variants.hpp"
@@ -132,7 +133,7 @@ u8 Game::random_sheep_color(u32 climate) {
 // drawn from all there are.
 void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
-    if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
+    if (!mob || !(mob->classes & mobs::kClassAgeableMob)) return;
     if (UNLIKELY(mob->classes & mobs::kClassStrider)) {  // Strider's: who sits on it (server/mobs/mob_strider.cpp)
         finalize_strider(row, group);
         if (row == kNone) return;
@@ -273,6 +274,8 @@ Game::Offspring Game::offspring_of(u32 row, u32 partner) {
     } else if (mob.classes & mobs::kClassAbstractHorse) {
         horse_offspring(row, partner, young);  // (server/mobs/mob_horse.cpp)
     }
+    if (const auto fn = hooks_of(ents_.type[row]).offspring; UNLIKELY(fn != nullptr) && !fn(*this, row, partner, young))
+        young.type = mobs::kNoOffspring;
     return young;
 }
 
@@ -290,6 +293,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
     if (young.ram > 0) goat_cooldowns(baby, young.long_jump, young.ram);
     if (UNLIKELY(entity::is_horse(type))) horse_born(baby, young);  // (its coat, and what its parents gave it)
     set_age(baby, baby_start_age(type));
+    if (const auto fn = hooks_of(type).born; UNLIKELY(fn != nullptr)) fn(*this, baby, young);
     return slot;
 }
 
@@ -305,12 +309,16 @@ void Game::breed(MobTick& t, u32 partner) {
     // none: what it leaves is an egg - mob_sniffer.cpp. Nor does Frog's: one of the two is pregnant.)
     const bool lays = (mob.classes & mobs::kClassSniffer) != 0, frog = (mob.classes & mobs::kClassFrog) != 0;
     // (Of a horse and a donkey it is a mule: Horse.getBreedOffspring, Donkey's.)
-    const u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
+    u32 type = UNLIKELY(entity::is_horse(t.mind.type)) ? horse_offspring_type(t.row, partner) : mob.offspring;
     if (!lays && !frog && (type == mobs::kNoOffspring || !can_spawn(type))) return;
     if (!frog && ents_.room() < 2) return;
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = frog ? Offspring{} : offspring_of(t.row, partner);
+    if (UNLIKELY(young.type != ~0u)) {  // (its class's getBreedOffspring says which, or that there is none)
+        if (young.type == mobs::kNoOffspring || !can_spawn(young.type)) return;
+        type = young.type;
+    }
     // finalizeSpawnChildFromBreeding. (Of the six thousand ticks, this tick's is counted for whichever of the two has
     // its aiStep still before it in this pass: the one whose goal this is, and the other if it ticks behind it.)
     set_age(t.row, kParentAge);
@@ -339,6 +347,7 @@ void Game::mob_sheared(u32 slot, u32 pi) {
 // Mob.ate, and of a sheep: its wool is back, and a young one is a minute older.
 void Game::mob_ate(u32 row) {
     game_event_of(events::kEat, row);
+    if (const auto fn = hooks_of(ents_.type[row]).ate; UNLIKELY(fn != nullptr)) return fn(*this, row);
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassSheep)) return;
     if (const entity::Cold* c = ents_.cold(row); c && (c->wool & kWoolSheared)) set_wool(row, c->wool & kWoolColor);
@@ -395,6 +404,11 @@ i32 Game::egg_time(u32 row) const {
 // AgeableMob.setAge across nought (ageBoundaryReached and what else follows from it): a chicken that is grown
 // counts towards its egg from here, one that is young again does not; a goat hits as hard as its age has it.
 void Game::age_changed(u32 row, bool was_baby) {
+    if (const auto fn = hooks_of(ents_.type[row]).aged; UNLIKELY(fn != nullptr)) {
+        const entity::Handle self = ents_.handle(row);
+        fn(*this, row, was_baby);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     if (ents_.type[row] == entity_type::kHoglin) return hoglin_age_changed(row, !was_baby);  // (server/mobs/mob_hoglins.cpp)
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (m && is_a(*m, mobs::kClassGoat)) return goat_aged(row, !was_baby);
@@ -485,6 +499,7 @@ void Game::passed_by(u32 slot, u32 row) {
         if (AnimalOwn& a = own<AnimalOwn>(*m, mobs::kClassAnimal); a.love_until > entity_tick_) ++a.love_until;
     if (is_a(*m, mobs::kClassChicken))
         if (ChickenOwn& c = own<ChickenOwn>(*m, mobs::kClassChicken); c.egg_at != kNever) ++c.egg_at;
+    if (const auto fn = hooks_of(m->type).passed_by; UNLIKELY(fn != nullptr)) fn(*this, slot, row, *m);
 }
 
 // ...of what is kept with the entity and not with a mind: its age, and a camel husk's love.
@@ -744,6 +759,11 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     const u32 slot = ents_.slot[row];
     const i32 age = age_of(row);
     const bool baby = age < 0 && can_be_baby(ents_.type[row]);  // (isBaby: a frog is none at any age)
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if (UNLIKELY(own_code.interact != nullptr)) {
+        if (Used used = Used::kPass; own_code.interact(*this, pi, row, hand, used)) return used;
+        if ((row = ents_.by_slot(slot)) == kNone) return Used::kPass;
+    }
 
     // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
     // and worn by it, or used up.
@@ -832,6 +852,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     // (interactionResult.consumesAction() && isFood(heldItem)) playEatingSound()" - unless what it ate was the last of the
     // stack, which is no food any more.)
     const auto eats = [&](u32 who) {
+        if (UNLIKELY(own_code.eats != nullptr)) return own_code.eats(*this, who);
         if (mob.classes & mobs::kClassSniffer) return sniffer_eats(who);
         if (UNLIKELY(mob.classes & mobs::kClassStrider)) {
             // Strider.mobInteract, behind Animal's: "if (hasFood && !isSilent()) level().playSound(null, getX(), getY(), getZ(),
@@ -857,7 +878,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above; Hoglin.canFallInLove: "!isPacified";
         // ZombieHorse's: "return false")
         if (age == 0 && !loving && !((mob.classes & mobs::kClassHoglin) && hoglin_pacified(row)) &&
-            !(mob.classes & mobs::kClassZombieHorse)) {
+            !(mob.classes & mobs::kClassZombieHorse) && (LIKELY(!own_code.may_love) || own_code.may_love(*this, row))) {
             consume(pi, hand);  // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
             eats(row);

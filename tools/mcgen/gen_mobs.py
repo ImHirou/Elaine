@@ -27,6 +27,7 @@ import hashlib
 import json
 import re
 import struct
+import sys
 import zipfile
 
 import gen_brains
@@ -343,19 +344,13 @@ GOALS = {
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
     "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
-    # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim, and a fish's own class of it,
-    # which one that follows another does not begin; the way back into water of what lies by it; the way up of what has little
-    # air left, which nothing interrupts (`kept`: isInterruptable says no); a fish that swims behind another of its kind
+    # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim; the way back into water of what
+    # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                            "digest": {"RandomSwimmingGoal": "4b02ba0c17e8", "RandomStrollGoal": "b004d4c2b2a8"}},
-    "AbstractFish$FishSwimGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
-                                  "digest": {ENTITY_ + "animal.fish.AbstractFish$FishSwimGoal": "e54b1df304d7",
-                                             "RandomSwimmingGoal": "4b02ba0c17e8", "RandomStrollGoal": "b004d4c2b2a8"}},
     "TryFindLiquidGoal": {"flags": "", "declares": {"canUse", "start"}, "digest": {"TryFindLiquidGoal": "cd3af495f9b2"}},
     "BreathAirGoal": {"flags": "MOVE LOOK", "kept": True, "declares": {"canUse", "canContinueToUse", "isInterruptable", "start", "tick"},
                       "digest": {"BreathAirGoal": "1797761fda70"}},
-    "FollowFlockLeaderGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
-                              "digest": {"FollowFlockLeaderGoal": "0b89c9f38b19"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -363,7 +358,7 @@ GOALS = {
 
 # The goals that end in RangedAttackMob.performRangedAttack, and the classes whose own Game::perform_ranged_attack
 # calls (server/mobs/mobs.cpp): a mob with one of the goals has one of the classes, or the generator stops.
-RANGED_GOALS = {"RangedAttackGoal", "RangedBowAttackGoal"}
+RANGED_GOALS = {"RangedAttackGoal", "RangedBowAttackGoal", "RangedCrossbowAttackGoal"}
 RANGED_ATTACKERS = {"AbstractSkeleton", "SnowGolem", "Llama"}
 
 
@@ -442,8 +437,10 @@ PORTED_MIND = {
 #     smooth_swim the five numbers a SmoothSwimmingMoveControl is made with, of a class that makes one - or whose own control,
 #                 `move_control`, is a class of it (an axolotl's: "super(axolotl, 85, 10, 0.1f, 0.5f, 0)")
 #     smooth_look how far from its body a SmoothSwimmingLookControl lets the head be, likewise (`look_control`)
-#     move_control  the class of the move control its constructor makes, where that is another than those two: a fish's is
-#                 ai::fish_move_control, any other its class's own to tick, at the end of its step (docs/conventions/mob-ai.md)
+#     move_control  the class of the move control its constructor makes, where that is another and **never goes back to waiting**
+#                 (MoveControl.tick's "operation = WAIT"): whether it wants anything is asked of its path then
+#                 (ai::move_control_idle) - what swims. A fish's is ai::fish_move_control, any other ticks in its class's hook
+#     look_control  the class of the look control, where it is one of SmoothSwimmingLookControl
 #     bow         (getHardAttackInterval, getAttackInterval): the least ticks between a skeleton's shots, on hard and else
 #     arrow       what its getArrow does to an arrow behind ProjectileUtil.getMobArrow: ("slowness", 600) - an effect of
 #                 so many ticks (Arrow.addEffect) - or ("fire", 100.0) - alight for so many seconds (igniteForSeconds)
@@ -1690,6 +1687,7 @@ PORTED_MOBS = {
         },
     },
 }
+CLASS_WORDS = 3      # gen::mobs::ClassMask: sixty-four classes a word
 # The classes every mob's chain ends in: the engine's (server/mobs/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
@@ -1722,6 +1720,26 @@ SOUND_KEYS = ("ambient_sound", "hurt_sound", "death_sound", "step_sound", "eat_s
 VARIANT_BIOMES = {"warm": "#minecraft:spawns_warm_variant_farm_animals", "cold": "#minecraft:spawns_cold_variant_farm_animals"}
 # ...and a frog its own: other biomes.
 FROG_BIOMES = {"warm": "#minecraft:spawns_warm_variant_frogs", "cold": "#minecraft:spawns_cold_variant_frogs"}
+
+# ---- the mobs that are entered by family, a file each (tools/mcgen/mobs/): behind the tables above
+import mobs as families     # noqa: E402
+
+families.enter(sys.modules[__name__], gen_brains)
+
+
+def saved_text(chains: list[list[str]]) -> str:
+    """kSavedKey, kSavedKeysOf and kSavedTimes, of what the entries of a chain's classes say."""
+    keys: list[str] = []
+    rows, times = [], []
+    for own in chains:
+        first = len(keys)
+        for cls in reversed(own):
+            keys += [k for k in PORTED_MOBS[cls].get("saves", []) if k not in keys[first:]]
+            times += [k for k in PORTED_MOBS[cls].get("times", []) if k not in times]
+        rows.append(f"{{{first}, {len(keys) - first}}}")
+    return ("inline constexpr const char* kSavedKey[] = {" + ", ".join(f'"{k}"' for k in keys + [""]) + "};\n"
+            "inline constexpr SavedKeys kSavedKeysOf[] = {" + ", ".join(rows) + "};\n"
+            "inline constexpr const char* kSavedTimes[] = {" + ", ".join(f'"{k}"' for k in times + [""]) + "};\n")
 
 
 def _digest(version: str, cls: str) -> str:
@@ -1796,6 +1814,11 @@ def _goal_methods(version: str, name: str) -> dict[str, list[str]]:
 def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list[str]]) -> None:
     """What PORTED_MOBS says of a class - its food, its young, its sounds - against the method that says it."""
     where = f"gen_mobs.PORTED_MOBS[{die_at}]"
+    # `reads`: a method that no table here answers - its class's own code does (a hook) -, held to the lines that was written from.
+    for method, lines in entry.get("reads", {}).items():
+        if methods.get(method) != ([lines] if isinstance(lines, str) else lines):
+            die(f"{where}.reads: {entry['class']}.{method} reads {methods.get(method)}")
+    methods = {name: body for name, body in methods.items() if name not in entry.get("reads", {})}
 
     def first(method: str) -> str:
         return (methods.get(method) or [""])[0]
@@ -1847,7 +1870,11 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     # beside it - the class's own code answers with them.)
     m = re.search(r"^    BABY(?:_STANDING)?_DIMENSIONS = (.*);$", text, re.M)
     sitting = dict(re.findall(r"^    (\w+_SITTING_DIMENSIONS) = (.*);$", text, re.M))
-    if sitting != entry.get("sitting", {}):
+    # `sizes`: the lines of a class whose own code says how large it is (its `size` hook), held as they stand.
+    for name, value in entry.get("sizes", {}).items():
+        if not re.search(rf"^    {name} = {re.escape(value)};$", text, re.M):
+            die(f"{where}.sizes: {entry['class']} has no field {name} = {value}")
+    if sitting != entry.get("sitting", {}) and "sizes" not in entry:
         die(f"{where}.sitting: {entry['class']} has the sizes {sitting}")
     if "baby" in entry and entry["baby"][0] == "scale":
         # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
@@ -1866,7 +1893,7 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
-    elif m and die_at != "AbstractCow":     # (AbstractCow's are nobody's: both classes below it have their own)
+    elif m and die_at != "AbstractCow" and "sizes" not in entry:     # (AbstractCow's are nobody's: both classes below it have their own)
         die(f"{where}: {entry['class']} has BABY_DIMENSIONS ({m.group(1)}) and no `baby`")
     # (An armadillo's: "isScared() ? 0 : 32" - the head of one that hides does not turn at all: Game::self_of.)
     if ("max_head_y" in entry) != ("getMaxHeadYRot" in methods) or (
@@ -1908,8 +1935,8 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         made = re.search(rf"^    this\.{field} = new ([\w$]+)\((.*)\);$", text, re.M)
         if (own in entry) != bool(made and made.group(1) == entry.get(own)):
             die(f"{where}.{own}: {entry['class']} makes a {made.group(1) if made else 'Mob'}'s")
-        if made and made.group(1) not in (smooth, entry.get(own), *OWN_CONTROLS):
-            die(f"{where}: {entry['class']} makes a {made.group(1)}: enter it as `{own}` - or in OWN_CONTROLS, where think() has a word for it")
+        if made and made.group(1) not in (smooth, entry.get(own), *OWN_CONTROLS) and not entry.get("hooks"):
+            die(f"{where}: {entry['class']} makes a {made.group(1)}, and has no hooks: who ticks it?")
         if own in entry:
             body = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"].rsplit(".", 1)[0] + "." + entry[own]]),
                                  None, fields=False)
@@ -2027,7 +2054,13 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
                 del classes[:]
             read.append((m.group(1), int(m.group(2)), m.group(3), args))
 
-    if "registerGoals" not in methods and "addBehaviourGoals" in methods:
+    if "registers" in entry:
+        # (A registerGoals that is more than addGoal after addGoal - a goal in a local, a flag set on one, a loop -: its lines as they
+        # stand, and the goals as somebody read them out of them.)
+        if methods.get("registerGoals") != entry["registers"]:
+            die(f"gen_mobs.PORTED_MOBS[{die_at}].registers: {entry['class']}.registerGoals reads {methods.get('registerGoals')}")
+        read = [(sel, prio, cls, args) for sel, prio, cls, args, _ in entry.get("goals", [])]
+    elif "registerGoals" not in methods and "addBehaviourGoals" in methods:
         # (A class that declares only what registerGoals above it calls - ZombifiedPiglin: Zombie's, with its own
         # addBehaviourGoals in the place of Zombie's.)
         lines_of("registerGoals", above(0))
@@ -2339,11 +2372,8 @@ inline constexpr unsigned char kFloor[] = {
     kinds = list(GOALS)
     rows_by_class = {name: _mob_rows(version, name, entry) for name, entry in PORTED_MOBS.items()}
     class_names = list(PORTED_MOBS)
-    if len(class_names) > 64:
-        die(f"gen_mobs.PORTED_MOBS has {len(class_names)} classes and gen::mobs::ClassMask is sixty-four bits: make it "
-            "two words (Mob::classes, kClass*, and every ClassMask in server/mobs/goals.hpp, entity/tracker.cpp, "
-            "save/entity_tags.cpp, mobs/brains.cpp, mob_monsters.cpp's Conversion), or give the classes that only "
-            "one type has no bit of their own")
+    if len(class_names) > CLASS_WORDS * 64:
+        die(f"gen_mobs.PORTED_MOBS has {len(class_names)} classes and gen::mobs::ClassMask is {CLASS_WORDS} words: gen_mobs.CLASS_WORDS")
     colors = [c["serialized"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]]
     if len(colors) != 16 or [c["id"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]] != list(range(16)):
         die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
@@ -2545,7 +2575,7 @@ inline constexpr unsigned char kFloor[] = {
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
                    "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal", "RunAroundLikeCrazyGoal",
-                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal", "RandomSwimmingGoal", "AbstractFish$FishSwimGoal") or melee:
+                   "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal", "RandomSwimmingGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
             f[0] = params["within"]     # MoveTowardsTargetGoal(mob, speedModifier, within)
@@ -2563,8 +2593,8 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(of_class(params["of"], t["name"]))
         if cls == "RandomStrollGoal":
             n = params.get("interval", 120)     # RandomStrollGoal(mob, speedModifier, interval = DEFAULT_INTERVAL)
-        if cls in ("RandomSwimmingGoal", "AbstractFish$FishSwimGoal"):
-            n = params["interval"]      # RandomSwimmingGoal(mob, speedModifier, interval); a fish's: "super(fish, 1, 40)"
+        if cls == "RandomSwimmingGoal":
+            n = params["interval"]      # RandomSwimmingGoal(mob, speedModifier, interval)
         if cls == "WaterAvoidingRandomStrollGoal":
             # WaterAvoidingRandomStrollGoal(mob, speedModifier, probability): PROBABILITY, 0.001f, where it is given none.
             f[0] = params.get("probability", 0.001)
@@ -2641,12 +2671,18 @@ inline constexpr unsigned char kFloor[] = {
     brain_text, brain_of = gen_brains.emit(
         version, _methods, _digest, fields_of, entity_ids,
         {name: e["protocol_id"] for name, e in static_regs["minecraft:activity"]["entries"].items()},
-        static_regs["minecraft:memory_module_type"]["entries"], cfloat32)
-    for cls in gen_brains.BRAINS:
+        static_regs["minecraft:memory_module_type"]["entries"], cfloat32,
+        json.loads(data.zip.read("data/minecraft/timeline/villager_schedule.json")),
+        [key for n in data.names if n.endswith(".json") and n.startswith(("data/minecraft/dimension_type/", "data/minecraft/worldgen/biome/"))
+         for key in json.loads(data.zip.read(n)).get("attributes", {})],
+        sorted(block_tags.get("minecraft:mob_interactable_doors")
+               or die("the block tag #mob_interactable_doors is gone: InteractWithDoor asked it")))
+    for cls in brain_of:
         if cls not in PORTED_MOBS or "makeBrain" not in PORTED_MOBS[cls]["declares"]:
-            die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain")
+            die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain (and no `variant_of`)")
     rows_out: list[str] = []
     mobs_out: list[str] = []
+    chains_out: list[list[str]] = []
     mob_of = [0xFF] * len(entity_ids)
     thinking = []
     for t in sorted(game["entities"]["types"], key=lambda t: entity_ids[t["name"].split(":", 1)[1]]):
@@ -2676,7 +2712,7 @@ inline constexpr unsigned char kFloor[] = {
         if any(cls in RANGED_GOALS for _, _, cls, _, _ in goals + late):
             shooter = next((c for c in own if "performRangedAttack" in PORTED_MOBS[c]["declares"]), None)
             if shooter is None or PORTED_MOBS[shooter]["declares"]["performRangedAttack"] != "ported" or \
-                    shooter not in RANGED_ATTACKERS:
+                    (shooter not in RANGED_ATTACKERS and not PORTED_MOBS[shooter].get("hooks")):
                 die(f"{t['name']}: a goal of it calls performRangedAttack, which {shooter or 'none of its classes'} has not "
                     f"ported or Game::perform_ranged_attack does not call - port it, give the dispatch its class, enter "
                     f"the class in gen_mobs.RANGED_ATTACKERS")
@@ -2743,6 +2779,7 @@ inline constexpr unsigned char kFloor[] = {
         control = ("kControlSmooth" if facts["smooth_swim"] else "kControlMove" if not facts["move_control"] else
                    "kControlFish" if facts["move_control"] == "AbstractFish$FishMoveControl" else "kControlOwn")
         mob_of[entity_ids[short]] = len(mobs_out)
+        chains_out.append(own)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
             f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
@@ -2753,7 +2790,7 @@ inline constexpr unsigned char kFloor[] = {
             f"kWalkValue{facts['walk_value'].capitalize()}, {'true' if facts['stays'] else 'false'}, "
             f"{'true' if t['allowed_in_peaceful'] else 'false'}, {category['despawnDistance']}, {category['noDespawnDistance']}, "
             f"{'true' if in_part else 'false'},\n     "
-            + " | ".join(f"kClass{c}" for c in reversed(own)) + f", {food[0]}, {food[1]}, "
+            + (" | ".join(f"kClass{c}" for c in reversed(own)) if len(own) > 1 else f"kClass{own[0]}") + f", {food[0]}, {food[1]}, "
             f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
@@ -2763,7 +2800,9 @@ inline constexpr unsigned char kFloor[] = {
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
-              for i, name in enumerate(kinds)) + f"inline constexpr unsigned kGoalKinds = {len(kinds)};\n" + """
+              for i, name in enumerate(kinds)) + f"inline constexpr unsigned kGoalKinds = {len(kinds)};\n"
+             + "// Every kind in the order of its id: X of one that has functions (kGoalOps<id>), LEFT_OUT of a row that never runs.\n#define MOBS_GOALS(X, LEFT_OUT) "
+             + " ".join(f"{'LEFT_OUT' if 'left_out' in GOALS[name] else 'X'}({goal_id(name)})" for name in kinds) + "\n" + """
 // Goal.Flag, a bit each in its order (GoalRow::flags), and GoalRow::bits.
 inline constexpr unsigned char kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFlagTarget = 8;
 inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTick
@@ -2820,15 +2859,44 @@ inline constexpr unsigned char kNavFrog = 17;        // ...Frog.FrogPathNavigati
 inline constexpr unsigned char kNavTurtle = 18;      // ...Turtle.TurtlePathNavigation
 inline constexpr unsigned char kNavWaterBound = 19;  // WaterBoundPathNavigation: it swims, and that is all
 inline constexpr unsigned char kNavBreaching = 20;   // ...of a dolphin, which goes through the air as well
-// Mob::move_control: which MoveControl it has - Mob's, SmoothSwimmingMoveControl (Mob::smooth), AbstractFish.FishMoveControl,
-// or one of its class's own, which its class ticks at the end of its step.
+// Mob::move_control: which MoveControl it has - Mob's, SmoothSwimmingMoveControl (Mob::smooth), AbstractFish.FishMoveControl, or
+// one of its class's own that never waits, as those two do not. (A class's hook, where it has one, is what ticks:
+// ClassHooks::move_control.)
 inline constexpr unsigned char kControlMove = 0, kControlSmooth = 1, kControlFish = 2, kControlOwn = 3;
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
-// the next): Mob::classes has those of a type's chain. Sixty-four of them at most - the generator stops past that.
-using ClassMask = unsigned long long;
-""" + "".join(f"inline constexpr ClassMask kClass{name} = 1ull << {i};\n" for i, name in enumerate(class_names)) + """
+// the next): Mob::classes has those of a type's chain. A test against a constant - `classes & kClassCow` - is a test of the one
+// word that bit is in.
+struct ClassMask {
+    unsigned long long w[""" + str(CLASS_WORDS) + """];
+    constexpr explicit operator bool() const {
+        unsigned long long any = 0;
+        for (const unsigned long long word : w) any |= word;
+        return any != 0;
+    }
+    friend constexpr ClassMask operator&(ClassMask a, ClassMask b) {
+        for (unsigned i = 0; i < """ + str(CLASS_WORDS) + """; ++i) a.w[i] &= b.w[i];
+        return a;
+    }
+    friend constexpr ClassMask operator|(ClassMask a, ClassMask b) {
+        for (unsigned i = 0; i < """ + str(CLASS_WORDS) + """; ++i) a.w[i] |= b.w[i];
+        return a;
+    }
+    friend constexpr bool operator==(const ClassMask&, const ClassMask&) = default;
+    friend constexpr bool operator==(ClassMask a, int) { return !a; }  // (`(classes & kClassGoat) != 0`: with nought alone)
+};
+// One of them: its number, and - wherever a mask is asked for - its bit.
+struct Class {
+    unsigned char number;
+    constexpr operator ClassMask() const {
+        ClassMask m{};
+        m.w[number >> 6] = 1ull << (number & 63);
+        return m;
+    }
+    friend constexpr ClassMask operator|(Class a, Class b) { return ClassMask(a) | ClassMask(b); }
+};
+""" + "".join(f"inline constexpr Class kClass{name}{{{i}}};\n" for i, name in enumerate(class_names)) + """inline constexpr unsigned kClassCount = """ + str(len(class_names)) + """;
 // What a mob sounds like, where a sound variant says (CowSoundVariant; PigSoundVariant.PigSoundSet): sound events,
 // kNoSound for one the set has not.
 struct SoundSet {
@@ -2988,6 +3056,24 @@ inline constexpr unsigned char kMobOf[entity_type::kCount] = {
 """ + "".join("    " + ", ".join(str(m) for m in mob_of[i:i + 32]) + ",\n" for i in range(0, len(mob_of), 32)) + """};
 // (""" + ", ".join(thinking) + """)
 
+// ---- the classes whose own code is behind hooks (server/mobs/class_hooks.hpp: kHooks<Class>), and the chain of each type of
+// kMobs: its ported classes by their numbers, the one nearest the type first; kNoClass behind the last.
+#define MOBS_HOOKED_CLASSES(X) """ + " ".join(f"X({name})" for name in class_names if PORTED_MOBS[name].get("hooks")) + """
+inline constexpr unsigned char kNoClass = 0xFF;
+inline constexpr unsigned kMaxChain = """ + str(max(len(c) for c in chains_out)) + """;
+inline constexpr unsigned char kChain[][kMaxChain] = {
+""" + "".join("    {" + ", ".join([str(class_names.index(c)) for c in own] + ["kNoClass"] * (max(len(c) for c in chains_out) - len(own))) + "},  // " + ", ".join(own) + "\n"
+              for own in chains_out) + """};
+// What the hooks of a type's classes read of its tag by themselves (ClassHooks::loaded; an entry's "saves"): the keys that are kept
+// of it, by the row of kMobs: kSavedKey[first .. first + count) - and those of all of them that are game times ("times": moved to
+// the other dimension's clock with who crosses).
+struct SavedKeys {
+    unsigned short first, count;
+};
+""" + saved_text(chains_out) + families.emit(families.Jar(
+        version=version, game=game, data=data, static_regs=static_regs, block_tags=block_tags, item_tags=item_tags, fluid_tags=fluid_tags,
+        biome_tags=biome_tags, biome_names=biome_names, entity_ids=entity_ids, item_ids=item_ids, sound_ids=sound_ids, components_of=components_of,
+        tagged_types=tagged_types, methods_of=lambda cls: _methods(version, cls), fields_of=lambda cls: fields_of(version, cls), cfloat32=cfloat32)) + """
 }  // namespace proto::gen::mobs
 """)
     return {"mobs.hpp": "".join(o), "state_path.bin": state_path, "state_floor.bin": bytes(floor), "state_walk.bin": bytes(walk)}

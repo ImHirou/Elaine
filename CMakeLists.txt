@@ -303,6 +303,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/behaviors_fight.cpp
   src/server/mobs/behaviors_away.cpp
   src/server/mobs/behaviors_jump.cpp
+  src/server/mobs/behaviors_shared.cpp
   src/server/mobs/behaviors_water.cpp
   src/server/mobs/mob_frog.cpp
   src/server/mobs/mob_creaking.cpp
@@ -320,8 +321,6 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_zombie_villager.cpp
   src/server/mobs/mob_polar_bear.cpp
   src/server/mobs/goals_doors.cpp
-  src/server/mobs/goals_water.cpp
-  src/server/mobs/swimming.cpp
   src/server/mobs/mob_vindicator.cpp
   src/server/mobs/mob_camel.cpp
   src/server/mobs/mob_strider.cpp
@@ -348,6 +347,12 @@ set(MC_GAME_SOURCES
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
 )
+# The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
+# is not entered here.
+file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp)
+list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp)
+list(APPEND MC_GAME_SOURCES ${mc_mob_sources})
+list(REMOVE_DUPLICATES MC_GAME_SOURCES)
 add_library(core STATIC
   ${MC_GAME_SOURCES}
   src/base/log.cpp
@@ -384,6 +389,7 @@ add_library(core STATIC
   src/world/generator.cpp
   src/world/dimension.cpp
   src/world/collide.cpp
+  src/world/poi.cpp
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
   src/worldgen/density.cpp
@@ -554,6 +560,8 @@ if(MC_TESTS)
   endif()
   if(GTest_FOUND)
     enable_testing()
+    # (The unit tests of a family of mobs: whatever is there - docs/testing.md, "Where a scenario goes".)
+    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp)
     add_executable(unit_tests
       tests/unit/varint_test.cpp
       tests/unit/wire_test.cpp
@@ -571,6 +579,7 @@ if(MC_TESTS)
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
+      tests/unit/poi_test.cpp
       tests/unit/player_data_test.cpp
       tests/unit/ticks_test.cpp
       tests/unit/fluid_test.cpp
@@ -637,6 +646,7 @@ if(MC_TESTS)
       tests/unit/structure_mobs_test.cpp
       tests/unit/spawn_boxes_test.cpp
       tests/unit/thread_patches.cpp
+      ${mc_mob_tests}
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)
     mc_executable(unit_tests)

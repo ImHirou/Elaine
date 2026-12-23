@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 
 #include "item/food.hpp"
@@ -73,7 +74,7 @@ constexpr std::string_view kBabySpeed = "minecraft:baby";  // Zombie.SPEED_MODIF
 
 // A ConversionTracker, as the constructor of its class makes it.
 struct Game::Conversion {
-    mobs::ClassMask cls;     // the class it is of: its state is behind the mind (ConversionOwn)
+    mobs::Class cls;         // the class it is of: its state is behind the mind (ConversionOwn)
     i32 afflicted_for;       // totalAfflictionTime: the ticks it is afflicted for before it begins to convert
     i32 converts_for;        // totalConversionTime: ...and the ticks it converts for, shaking
     u32 into;                // convertsTo: the entity type it becomes
@@ -218,6 +219,10 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // and does not stroll. Endermite.tick, Silverfish.tick: its body, the way it is turned (mob_mites.cpp).
 // (Sniffer.tick - no monster's - has its own there too: mob_sniffer.cpp.)
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
+    if (const auto fn = hooks_of(m.type).before; UNLIKELY(fn != nullptr)) {
+        if (!fn(*this, slot, row, m) || (row = ents_.by_slot(slot)) == kNone) return false;
+        if (!is_a(m, mobs::kClassMonster)) return true;
+    }
     if (is_a(m, mobs::kClassSniffer)) return sniffer_before(slot, row);
     if (is_a(m, mobs::kClassStrider)) return strider_before(slot, row, m), true;  // (an Animal: nothing of a Monster's)
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
@@ -275,6 +280,8 @@ bool Game::mob_after(u32 slot, u32 row, ai::Mind& m, bool picks) {
     // Strider.tick, behind all of super's: lava bears it (mob_strider.cpp).
     if (UNLIKELY(type.classes & mobs::kClassStrider) && (row = ents_.by_slot(slot)) != kNone)
         return strider_after(slot, row) || took;
+    if (const auto fn = hooks_of(m.type).after; UNLIKELY(fn != nullptr) && (row = ents_.by_slot(slot)) != kNone)
+        return fn(*this, slot, row, m) || took;
     return took;
 }
 
@@ -568,6 +575,7 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (killer == kNone) return true;
     if (std::binary_search(std::begin(mobs::kZombies), std::end(mobs::kZombies), ents_.type[killer]))
         return zombie_killed(killer, row);
+    if (const auto fn = hooks_of(ents_.type[killer]).killed; UNLIKELY(fn != nullptr)) return fn(*this, killer, row, source);
     const ai::Mind* m = mind_of(source.cause);
     if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
     if (!ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls) return true;

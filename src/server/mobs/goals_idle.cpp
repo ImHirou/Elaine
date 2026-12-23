@@ -16,6 +16,7 @@
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 
 #include "ai/control.hpp"
 #include "world/block.hpp"
@@ -95,6 +96,7 @@ bool Goals::steered(const T& t) { return UNLIKELY(t.g.ents_.mounted(t.row)) && t
 // place is asked with.
 float Goals::walk_value(void* ctx, BlockPos pos) {
     const T& t = *static_cast<const T*>(ctx);
+    if (const auto fn = hooks_of(t.mind.type).walk_value; UNLIKELY(fn != nullptr)) return fn(t, pos);
     // Hoglin.getWalkTargetValue: "if (HoglinAi.isPosNearNearestRepellent(this, pos)) return -1.0f" - of its brain, not
     // of the place.
     if (UNLIKELY(t.type.walk_value == mobs::kWalkValueHoglin) && Behaviors::near_repellent(t, pos)) return -1.0f;
@@ -287,6 +289,8 @@ bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
+
+const u16 Goals::kStrollState = sizeof(StrollState);
 
 // RandomSwimmingGoal: RandomStrollGoal's, with a getPosition of its own - "BehaviorUtils.getRandomSwimmablePos(mob, 10, 7)".
 bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {
@@ -485,235 +489,335 @@ void Goals::climb_snow_tick(T& t, const Row&, void*) { ai::jump(t.mind); }  // "
 
 // ---------------------------------------------------------------------------- every kind
 
+// (A kind's functions are a constant of its name, in the file that has them; these are the first ones'. Their sizes are other
+// files' in part: they are made as this file starts, ahead of the table below. One that is in a file of its own is `constinit`:
+// goals.hpp.)
+const GoalOps kGoalOpsFloat = {Goals::float_can_use, nullptr, nullptr, nullptr, Goals::float_tick, 0, Goals::float_made};
+const GoalOps kGoalOpsPanic = {
+    Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState), nullptr};
+const GoalOps kGoalOpsTempt = {Goals::tempt_can_use, nullptr, Goals::tempt_start, Goals::tempt_stop, Goals::tempt_tick,
+                               sizeof(TemptState),   nullptr};
+const GoalOps kGoalOpsWaterAvoidingRandomStroll = {Goals::stroll_can_use,
+                                                   Goals::stroll_can_continue,
+                                                   Goals::stroll_start,
+                                                   Goals::stroll_stop,
+                                                   nullptr,
+                                                   sizeof(StrollState),
+                                                   nullptr};
+const GoalOps kGoalOpsLookAtPlayer = {Goals::look_at_player_can_use,
+                                      Goals::look_at_player_can_continue,
+                                      Goals::look_at_player_start,
+                                      Goals::look_at_player_stop,
+                                      Goals::look_at_player_tick,
+                                      sizeof(LookAtState),
+                                      nullptr};
+const GoalOps kGoalOpsRandomLookAround = {Goals::look_around_can_use,
+                                          Goals::look_around_can_continue,
+                                          Goals::look_around_start,
+                                          nullptr,
+                                          Goals::look_around_tick,
+                                          sizeof(LookAroundState),
+                                          nullptr};
+// (goals_animals.cpp: the sizes of their states are that file's)
+const GoalOps kGoalOpsBreed = {Goals::breed_can_use, Goals::breed_can_continue, nullptr, Goals::breed_stop,
+                               Goals::breed_tick,    Goals::kBreedState,        nullptr};
+const GoalOps kGoalOpsFollowParent = {Goals::follow_parent_can_use,
+                                      Goals::follow_parent_can_continue,
+                                      Goals::follow_parent_start,
+                                      Goals::follow_parent_stop,
+                                      Goals::follow_parent_tick,
+                                      Goals::kFollowParentState,
+                                      nullptr};
+const GoalOps kGoalOpsEatBlock = {Goals::eat_block_can_use,
+                                  Goals::eat_block_can_continue,
+                                  Goals::eat_block_start,
+                                  Goals::eat_block_stop,
+                                  Goals::eat_block_tick,
+                                  Goals::kEatBlockState,
+                                  nullptr};
+// (goals_target.cpp: TargetGoal's canContinueToUse and stop are every one's)
+const GoalOps kGoalOpsNearestAttackableTarget = {Goals::nearest_target_can_use,
+                                                 Goals::target_can_continue,
+                                                 Goals::nearest_target_start,
+                                                 Goals::target_stop,
+                                                 nullptr,
+                                                 Goals::kTargetState,
+                                                 nullptr};
+const GoalOps kGoalOpsHurtByTarget = {Goals::hurt_by_can_use,
+                                      Goals::target_can_continue,
+                                      Goals::hurt_by_start,
+                                      Goals::target_stop,
+                                      nullptr,
+                                      Goals::kTargetState,
+                                      nullptr};
+const GoalOps kGoalOpsSpiderTarget = {Goals::spider_target_can_use,
+                                      Goals::target_can_continue,
+                                      Goals::nearest_target_start,
+                                      Goals::target_stop,
+                                      nullptr,
+                                      Goals::kTargetState,
+                                      nullptr};
+// (goals_attack.cpp: a MeleeAttackGoal and the three classes of it are one set of functions, which ask the row's kind)
+const GoalOps kGoalOpsMeleeAttack = {Goals::melee_can_use,
+                                     Goals::melee_can_continue,
+                                     Goals::melee_start,
+                                     Goals::melee_stop,
+                                     Goals::melee_tick,
+                                     Goals::kMeleeState,
+                                     nullptr};
+const GoalOps kGoalOpsZombieAttack = {Goals::melee_can_use,
+                                      Goals::melee_can_continue,
+                                      Goals::melee_start,
+                                      Goals::melee_stop,
+                                      Goals::melee_tick,
+                                      Goals::kMeleeState,
+                                      nullptr};
+const GoalOps kGoalOpsSpiderAttack = {Goals::spider_attack_can_use,
+                                      Goals::spider_attack_can_continue,
+                                      Goals::melee_start,
+                                      Goals::melee_stop,
+                                      Goals::melee_tick,
+                                      Goals::kMeleeState,
+                                      nullptr};
+const GoalOps kGoalOpsSkeletonMelee = {Goals::melee_can_use,
+                                       Goals::melee_can_continue,
+                                       Goals::melee_start,
+                                       Goals::melee_stop,
+                                       Goals::melee_tick,
+                                       Goals::kMeleeState,
+                                       nullptr};
+const GoalOps kGoalOpsSwell = {Goals::swell_can_use, nullptr, Goals::swell_start, Goals::swell_stop, Goals::swell_tick,
+                               Goals::kSwellState,   nullptr};
+const GoalOps kGoalOpsAvoidEntity = {Goals::avoid_can_use,
+                                     Goals::avoid_can_continue,
+                                     Goals::avoid_start,
+                                     Goals::avoid_stop,
+                                     Goals::avoid_tick,
+                                     Goals::kAvoidState,
+                                     nullptr};
+const GoalOps kGoalOpsLeapAtTarget = {
+    Goals::leap_can_use, Goals::leap_can_continue, Goals::leap_start, nullptr, nullptr, Goals::kLeapState, nullptr};
+const GoalOps kGoalOpsRangedBowAttack = {Goals::bow_can_use, Goals::bow_can_continue, Goals::bow_start, Goals::bow_stop,
+                                         Goals::bow_tick,    Goals::kBowState,        nullptr};
+const GoalOps kGoalOpsRestrictSun = {
+    Goals::restrict_sun_can_use, nullptr, Goals::restrict_sun_start, Goals::restrict_sun_stop, nullptr, 0, nullptr};
+const GoalOps kGoalOpsFleeSun = {Goals::flee_sun_can_use,
+                                 Goals::flee_sun_can_continue,
+                                 Goals::flee_sun_start,
+                                 nullptr,
+                                 nullptr,
+                                 Goals::kFleeSunState,
+                                 nullptr};
+// (mob_enderman.cpp)
+const GoalOps kGoalOpsEndermanFreezeWhenLookedAt = {
+    Goals::freeze_can_use, nullptr, Goals::freeze_start, nullptr, Goals::freeze_tick, Goals::kFreezeState, nullptr};
+const GoalOps kGoalOpsEndermanLeaveBlock = {Goals::leave_block_can_use, nullptr, nullptr, nullptr,
+                                            Goals::leave_block_tick,    0,       nullptr};
+const GoalOps kGoalOpsEndermanTakeBlock = {Goals::take_block_can_use, nullptr, nullptr, nullptr,
+                                           Goals::take_block_tick,    0,       nullptr};
+const GoalOps kGoalOpsEndermanLookForPlayer = {Goals::look_for_player_can_use,
+                                               Goals::look_for_player_can_continue,
+                                               Goals::look_for_player_start,
+                                               Goals::look_for_player_stop,
+                                               Goals::look_for_player_tick,
+                                               Goals::kLookForPlayerState,
+                                               nullptr};
+const GoalOps kGoalOpsResetUniversalAngerTarget = {Goals::reset_anger_can_use, nullptr, nullptr, nullptr, nullptr, 0, nullptr};
+// (mob_shulker.cpp)
+const GoalOps kGoalOpsShulkerAttack = {
+    Goals::shulker_attack_can_use, nullptr, Goals::shulker_attack_start, Goals::shulker_attack_stop, Goals::shulker_attack_tick,
+    Goals::kShulkerAttackState,    nullptr};
+const GoalOps kGoalOpsShulkerPeek = {Goals::shulker_peek_can_use,
+                                     Goals::shulker_peek_can_continue,
+                                     Goals::shulker_peek_start,
+                                     Goals::shulker_peek_stop,
+                                     Goals::shulker_peek_tick,
+                                     Goals::kShulkerPeekState,
+                                     nullptr};
+const GoalOps kGoalOpsShulkerNearestAttack = {Goals::shulker_nearest_can_use,
+                                              Goals::target_can_continue,
+                                              Goals::nearest_target_start,
+                                              Goals::target_stop,
+                                              nullptr,
+                                              Goals::kTargetState,
+                                              nullptr};
+// (rows that are there and never run: gen_mobs.GOALS, `left_out`)
+// (goals_blocks.cpp)
+const GoalOps kGoalOpsZombieAttackTurtleEgg = {Goals::trample_can_use,
+                                               Goals::trample_can_continue,
+                                               Goals::trample_start,
+                                               Goals::trample_stop,
+                                               Goals::trample_tick,
+                                               Goals::kTrampleState,
+                                               nullptr};
+// (an endermite's and a silverfish's)
+const GoalOps kGoalOpsClimbOnTopOfPowderSnow = {Goals::climb_snow_can_use, nullptr, nullptr, nullptr,
+                                                Goals::climb_snow_tick,    0,       nullptr};
+// (mob_mites.cpp: a silverfish's - its MergeWithStoneGoal stops as a RandomStrollGoal does)
+const GoalOps kGoalOpsSilverfishWakeUpFriends = {Goals::wake_friends_can_use, nullptr, nullptr, nullptr,
+                                                 Goals::wake_friends_tick,    0,       nullptr};
+const GoalOps kGoalOpsSilverfishMergeWithStone = {Goals::merge_can_use,
+                                                  Goals::merge_can_continue,
+                                                  Goals::merge_start,
+                                                  Goals::stroll_stop,
+                                                  nullptr,
+                                                  Goals::kMergeState,
+                                                  nullptr};
+// (mob_blaze.cpp: a blaze's)
+const GoalOps kGoalOpsBlazeAttack = {
+    Goals::blaze_attack_can_use, nullptr, Goals::blaze_attack_start, Goals::blaze_attack_stop, Goals::blaze_attack_tick,
+    Goals::kBlazeAttackState,    nullptr};
+const GoalOps kGoalOpsMoveTowardsRestriction = {Goals::towards_home_can_use,
+                                                Goals::towards_home_can_continue,
+                                                Goals::stroll_start,
+                                                nullptr,
+                                                nullptr,
+                                                sizeof(StrollState),
+                                                nullptr};
+// (goals_attack.cpp: a snow golem's; what it throws, mob_snow_golem.cpp)
+const GoalOps kGoalOpsRangedAttack = {Goals::ranged_can_use, Goals::ranged_can_continue, nullptr, Goals::ranged_stop,
+                                      Goals::ranged_tick,    Goals::kRangedState,        nullptr};
+// (a RandomStrollGoal is WaterAvoidingRandomStrollGoal's but for where it goes)
+const GoalOps kGoalOpsRandomStroll = {Goals::random_stroll_can_use,
+                                      Goals::stroll_can_continue,
+                                      Goals::stroll_start,
+                                      Goals::stroll_stop,
+                                      nullptr,
+                                      sizeof(StrollState),
+                                      nullptr};
+const GoalOps kGoalOpsRandomSwimming = {.can_use = Goals::random_swim_can_use,
+                                        .can_continue = Goals::stroll_can_continue,
+                                        .start = Goals::stroll_start,
+                                        .stop = Goals::stroll_stop,
+                                        .state_size = sizeof(StrollState)};
+// (mob_polar_bear.cpp: a polar bear's - its MeleeAttackGoal is MeleeAttackGoal's functions, which ask the row's kind)
+const GoalOps kGoalOpsPolarBearMeleeAttack = {Goals::melee_can_use,
+                                              Goals::melee_can_continue,
+                                              Goals::melee_start,
+                                              Goals::melee_stop,
+                                              Goals::melee_tick,
+                                              Goals::kMeleeState,
+                                              nullptr};
+const GoalOps kGoalOpsPolarBearHurtByTarget = {Goals::hurt_by_can_use,
+                                               Goals::target_can_continue,
+                                               Goals::polar_bear_hurt_by_start,
+                                               Goals::target_stop,
+                                               nullptr,
+                                               Goals::kTargetState,
+                                               nullptr};
+const GoalOps kGoalOpsPolarBearAttackPlayers = {Goals::polar_bear_attack_players_can_use,
+                                                Goals::target_can_continue,
+                                                Goals::nearest_target_start,
+                                                Goals::target_stop,
+                                                nullptr,
+                                                Goals::kTargetState,
+                                                nullptr};
+// (an iron golem's: goals_attack.cpp, this file's strolls, mob_iron_golem.cpp)
+const GoalOps kGoalOpsMoveTowardsTarget = {Goals::move_towards_can_use,
+                                           Goals::move_towards_can_continue,
+                                           Goals::move_towards_start,
+                                           Goals::move_towards_stop,
+                                           nullptr,
+                                           Goals::kMoveTowardsState,
+                                           nullptr};
+const GoalOps kGoalOpsMoveBackToVillage = {Goals::move_back_to_village_can_use,
+                                           Goals::stroll_can_continue,
+                                           Goals::stroll_start,
+                                           Goals::stroll_stop,
+                                           nullptr,
+                                           sizeof(StrollState),
+                                           nullptr};
+const GoalOps kGoalOpsGolemRandomStrollInVillage = {Goals::golem_stroll_can_use,
+                                                    Goals::stroll_can_continue,
+                                                    Goals::stroll_start,
+                                                    Goals::stroll_stop,
+                                                    nullptr,
+                                                    sizeof(StrollState),
+                                                    nullptr};
+const GoalOps kGoalOpsOfferFlower = {Goals::offer_flower_can_use,
+                                     Goals::offer_flower_can_continue,
+                                     Goals::offer_flower_start,
+                                     Goals::offer_flower_stop,
+                                     Goals::offer_flower_tick,
+                                     Goals::kOfferFlowerState,
+                                     nullptr};
+const GoalOps kGoalOpsDefendVillageTarget = {Goals::defend_village_can_use,
+                                             Goals::target_can_continue,
+                                             Goals::defend_village_start,
+                                             Goals::target_stop,
+                                             nullptr,
+                                             Goals::kTargetState,
+                                             nullptr};
+// (goals_doors.cpp)
+const GoalOps kGoalOpsBreakDoor = {Goals::break_door_can_use,
+                                   Goals::break_door_can_continue,
+                                   Goals::break_door_start,
+                                   Goals::break_door_stop,
+                                   Goals::break_door_tick,
+                                   Goals::kBreakDoorState,
+                                   nullptr};
+// (mob_vindicator.cpp)
+const GoalOps kGoalOpsVindicatorJohnnyAttack = {Goals::johnny_can_use,
+                                                Goals::target_can_continue,
+                                                Goals::johnny_start,
+                                                Goals::target_stop,
+                                                nullptr,
+                                                Goals::kTargetState,
+                                                nullptr};
+// (goals_blocks.cpp: a strider's own MoveToBlockGoal)
+const GoalOps kGoalOpsStriderGoToLava = {Goals::to_lava_can_use,
+                                         Goals::to_lava_can_continue,
+                                         Goals::to_lava_start,
+                                         nullptr,
+                                         Goals::to_lava_tick,
+                                         sizeof(MoveToBlockState),
+                                         nullptr};
+// (AbstractHorse.MountPanicGoal.shouldPanic: "!isMobControlled() && super.shouldPanic()" - and no horse that has this goal
+// is ever steered by a mob: ZombieHorse and SkeletonHorse, which are, have none.)
+const GoalOps kGoalOpsMountPanic = {
+    Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState), nullptr};
+// (mob_horse.cpp)
+const GoalOps kGoalOpsRunAroundLikeCrazy = {Goals::run_crazy_can_use,
+                                            Goals::run_crazy_can_continue,
+                                            Goals::run_crazy_start,
+                                            nullptr,
+                                            Goals::run_crazy_tick,
+                                            Goals::kRunCrazyState,
+                                            nullptr};
+const GoalOps kGoalOpsRandomStand = {Goals::random_stand_can_use,
+                                     Goals::random_stand_can_continue,
+                                     Goals::random_stand_start,
+                                     nullptr,
+                                     nullptr,
+                                     Goals::kRandomStandState,
+                                     nullptr};
+const GoalOps kGoalOpsSkeletonTrap = {Goals::skeleton_trap_can_use, nullptr, nullptr, nullptr,
+                                      Goals::skeleton_trap_tick,    0,       nullptr};
+// (mob_llama.cpp)
+const GoalOps kGoalOpsLlamaFollowCaravan = {Goals::caravan_can_use, Goals::caravan_can_continue, nullptr, Goals::caravan_stop,
+                                            Goals::caravan_tick,    Goals::kCaravanState,        nullptr};
+const GoalOps kGoalOpsLlamaHurtByTarget = {Goals::hurt_by_can_use,
+                                           Goals::llama_hurt_by_can_continue,
+                                           Goals::hurt_by_start,
+                                           Goals::target_stop,
+                                           nullptr,
+                                           Goals::kTargetState,
+                                           nullptr};
+const GoalOps kGoalOpsLlamaAttackWolf = {Goals::nearest_target_can_use,
+                                         Goals::target_can_continue,
+                                         Goals::nearest_target_start,
+                                         Goals::target_stop,
+                                         nullptr,
+                                         Goals::kTargetState,
+                                         nullptr};
+
+// By the id of the kind: the generated list has every one in its place. A row that never runs has no functions.
 const GoalOps kGoalOps[mobs::kGoalKinds] = {
-    /* kGoalFloat */ {Goals::float_can_use, nullptr, nullptr, nullptr, Goals::float_tick, 0, Goals::float_made},
-    /* kGoalPanic */
-    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
-     nullptr},
-    /* kGoalTempt */
-    {Goals::tempt_can_use, nullptr, Goals::tempt_start, Goals::tempt_stop, Goals::tempt_tick, sizeof(TemptState), nullptr},
-    /* kGoalWaterAvoidingRandomStroll */
-    {Goals::stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(StrollState),
-     nullptr},
-    /* kGoalLookAtPlayer */
-    {Goals::look_at_player_can_use, Goals::look_at_player_can_continue, Goals::look_at_player_start, Goals::look_at_player_stop,
-     Goals::look_at_player_tick, sizeof(LookAtState), nullptr},
-    /* kGoalRandomLookAround */
-    {Goals::look_around_can_use, Goals::look_around_can_continue, Goals::look_around_start, nullptr, Goals::look_around_tick,
-     sizeof(LookAroundState), nullptr},
-    // (goals_animals.cpp: the sizes of their states are that file's)
-    /* kGoalBreed */
-    {Goals::breed_can_use, Goals::breed_can_continue, nullptr, Goals::breed_stop, Goals::breed_tick, Goals::kBreedState, nullptr},
-    /* kGoalFollowParent */
-    {Goals::follow_parent_can_use, Goals::follow_parent_can_continue, Goals::follow_parent_start, Goals::follow_parent_stop,
-     Goals::follow_parent_tick, Goals::kFollowParentState, nullptr},
-    /* kGoalEatBlock */
-    {Goals::eat_block_can_use, Goals::eat_block_can_continue, Goals::eat_block_start, Goals::eat_block_stop,
-     Goals::eat_block_tick, Goals::kEatBlockState, nullptr},
-    // (goals_target.cpp: TargetGoal's canContinueToUse and stop are every one's)
-    /* kGoalNearestAttackableTarget */
-    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    /* kGoalHurtByTarget */
-    {Goals::hurt_by_can_use, Goals::target_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr, Goals::kTargetState,
-     nullptr},
-    /* kGoalSpiderTarget */
-    {Goals::spider_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    // (goals_attack.cpp: a MeleeAttackGoal and the three classes of it are one set of functions, which ask the row's kind)
-    /* kGoalMeleeAttack */
-    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
-     Goals::kMeleeState, nullptr},
-    /* kGoalZombieAttack */
-    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
-     Goals::kMeleeState, nullptr},
-    /* kGoalSpiderAttack */
-    {Goals::spider_attack_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
-     Goals::kMeleeState, nullptr},
-    /* kGoalSkeletonMelee */
-    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
-     Goals::kMeleeState, nullptr},
-    /* kGoalSwell */
-    {Goals::swell_can_use, nullptr, Goals::swell_start, Goals::swell_stop, Goals::swell_tick, Goals::kSwellState, nullptr},
-    /* kGoalAvoidEntity */
-    {Goals::avoid_can_use, Goals::avoid_can_continue, Goals::avoid_start, Goals::avoid_stop, Goals::avoid_tick,
-     Goals::kAvoidState, nullptr},
-    /* kGoalLeapAtTarget */
-    {Goals::leap_can_use, Goals::leap_can_continue, Goals::leap_start, nullptr, nullptr, Goals::kLeapState, nullptr},
-    /* kGoalRangedBowAttack */
-    {Goals::bow_can_use, Goals::bow_can_continue, Goals::bow_start, Goals::bow_stop, Goals::bow_tick, Goals::kBowState, nullptr},
-    /* kGoalRestrictSun */
-    {Goals::restrict_sun_can_use, nullptr, Goals::restrict_sun_start, Goals::restrict_sun_stop, nullptr, 0, nullptr},
-    /* kGoalFleeSun */
-    {Goals::flee_sun_can_use, Goals::flee_sun_can_continue, Goals::flee_sun_start, nullptr, nullptr, Goals::kFleeSunState,
-     nullptr},
-    // (mob_enderman.cpp)
-    /* kGoalEndermanFreezeWhenLookedAt */
-    {Goals::freeze_can_use, nullptr, Goals::freeze_start, nullptr, Goals::freeze_tick, Goals::kFreezeState, nullptr},
-    /* kGoalEndermanLeaveBlock */
-    {Goals::leave_block_can_use, nullptr, nullptr, nullptr, Goals::leave_block_tick, 0, nullptr},
-    /* kGoalEndermanTakeBlock */
-    {Goals::take_block_can_use, nullptr, nullptr, nullptr, Goals::take_block_tick, 0, nullptr},
-    /* kGoalEndermanLookForPlayer */
-    {Goals::look_for_player_can_use, Goals::look_for_player_can_continue, Goals::look_for_player_start,
-     Goals::look_for_player_stop, Goals::look_for_player_tick, Goals::kLookForPlayerState, nullptr},
-    /* kGoalResetUniversalAngerTarget */
-    {Goals::reset_anger_can_use, nullptr, nullptr, nullptr, nullptr, 0, nullptr},
-    // (mob_shulker.cpp)
-    /* kGoalShulkerAttack */
-    {Goals::shulker_attack_can_use, nullptr, Goals::shulker_attack_start, Goals::shulker_attack_stop, Goals::shulker_attack_tick,
-     Goals::kShulkerAttackState, nullptr},
-    /* kGoalShulkerPeek */
-    {Goals::shulker_peek_can_use, Goals::shulker_peek_can_continue, Goals::shulker_peek_start, Goals::shulker_peek_stop,
-     Goals::shulker_peek_tick, Goals::kShulkerPeekState, nullptr},
-    /* kGoalShulkerNearestAttack */
-    {Goals::shulker_nearest_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    // (rows that are there and never run: gen_mobs.GOALS, `left_out`)
-    /* kGoalShulkerDefenseAttack */ {},
-    /* kGoalSpearUse */ {},
-    /* kGoalMoveThroughVillage */ {},
-    // (goals_blocks.cpp)
-    /* kGoalZombieAttackTurtleEgg */
-    {Goals::trample_can_use, Goals::trample_can_continue, Goals::trample_start, Goals::trample_stop, Goals::trample_tick,
-     Goals::kTrampleState, nullptr},
-    // (an endermite's and a silverfish's)
-    /* kGoalClimbOnTopOfPowderSnow */ {Goals::climb_snow_can_use, nullptr, nullptr, nullptr, Goals::climb_snow_tick, 0, nullptr},
-    // (mob_mites.cpp: a silverfish's - its MergeWithStoneGoal stops as a RandomStrollGoal does)
-    /* kGoalSilverfishWakeUpFriends */
-    {Goals::wake_friends_can_use, nullptr, nullptr, nullptr, Goals::wake_friends_tick, 0, nullptr},
-    /* kGoalSilverfishMergeWithStone */
-    {Goals::merge_can_use, Goals::merge_can_continue, Goals::merge_start, Goals::stroll_stop, nullptr, Goals::kMergeState,
-     nullptr},
-    // (mob_blaze.cpp: a blaze's)
-    /* kGoalBlazeAttack */
-    {Goals::blaze_attack_can_use, nullptr, Goals::blaze_attack_start, Goals::blaze_attack_stop, Goals::blaze_attack_tick,
-     Goals::kBlazeAttackState, nullptr},
-    /* kGoalMoveTowardsRestriction */
-    {Goals::towards_home_can_use, Goals::towards_home_can_continue, Goals::stroll_start, nullptr, nullptr, sizeof(StrollState),
-     nullptr},
-    // (goals_attack.cpp: a snow golem's; what it throws, mob_snow_golem.cpp)
-    /* kGoalRangedAttack */
-    {Goals::ranged_can_use, Goals::ranged_can_continue, nullptr, Goals::ranged_stop, Goals::ranged_tick, Goals::kRangedState,
-     nullptr},
-    // (a RandomStrollGoal is WaterAvoidingRandomStrollGoal's but for where it goes)
-    /* kGoalRandomStroll */
-    {Goals::random_stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
-     sizeof(StrollState), nullptr},
-    // (mob_polar_bear.cpp: a polar bear's - its MeleeAttackGoal is MeleeAttackGoal's functions, which ask the row's kind)
-    /* kGoalPolarBearMeleeAttack */
-    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
-     Goals::kMeleeState, nullptr},
-    /* kGoalPolarBearHurtByTarget */
-    {Goals::hurt_by_can_use, Goals::target_can_continue, Goals::polar_bear_hurt_by_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    /* kGoalPolarBearAttackPlayers */
-    {Goals::polar_bear_attack_players_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop,
-     nullptr, Goals::kTargetState, nullptr},
-    // (an iron golem's: goals_attack.cpp, this file's strolls, mob_iron_golem.cpp)
-    /* kGoalMoveTowardsTarget */
-    {Goals::move_towards_can_use, Goals::move_towards_can_continue, Goals::move_towards_start, Goals::move_towards_stop, nullptr,
-     Goals::kMoveTowardsState, nullptr},
-    /* kGoalMoveBackToVillage */
-    {Goals::move_back_to_village_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
-     sizeof(StrollState), nullptr},
-    /* kGoalGolemRandomStrollInVillage */
-    {Goals::golem_stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
-     sizeof(StrollState), nullptr},
-    /* kGoalOfferFlower */
-    {Goals::offer_flower_can_use, Goals::offer_flower_can_continue, Goals::offer_flower_start, Goals::offer_flower_stop,
-     Goals::offer_flower_tick, Goals::kOfferFlowerState, nullptr},
-    /* kGoalDefendVillageTarget */
-    {Goals::defend_village_can_use, Goals::target_can_continue, Goals::defend_village_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    // (goals_doors.cpp)
-    /* kGoalBreakDoor */
-    {Goals::break_door_can_use, Goals::break_door_can_continue, Goals::break_door_start, Goals::break_door_stop,
-     Goals::break_door_tick, Goals::kBreakDoorState, nullptr},
-    // (mob_vindicator.cpp)
-    /* kGoalVindicatorJohnnyAttack */
-    {Goals::johnny_can_use, Goals::target_can_continue, Goals::johnny_start, Goals::target_stop, nullptr, Goals::kTargetState,
-     nullptr},
-    /* kGoalLongDistancePatrol, kGoalObtainRaidLeaderBanner, kGoalPathfindToRaid, kGoalRaiderMoveThroughVillage */
-    {},
-    {},
-    {},
-    {},
-    /* kGoalRaiderCelebration, kGoalVindicatorBreakDoor, kGoalRaiderOpenDoor, kGoalHoldGroundAttack */
-    {},
-    {},
-    {},
-    {},
-    // (goals_blocks.cpp: a strider's own MoveToBlockGoal)
-    /* kGoalStriderGoToLava */
-    {Goals::to_lava_can_use, Goals::to_lava_can_continue, Goals::to_lava_start, nullptr, Goals::to_lava_tick,
-     sizeof(MoveToBlockState), nullptr},
-    // (AbstractHorse.MountPanicGoal.shouldPanic: "!isMobControlled() && super.shouldPanic()" - and no horse that has this goal
-    // is ever steered by a mob: ZombieHorse and SkeletonHorse, which are, have none.)
-    /* kGoalMountPanic */
-    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
-     nullptr},
-    // (mob_horse.cpp)
-    /* kGoalRunAroundLikeCrazy */
-    {Goals::run_crazy_can_use, Goals::run_crazy_can_continue, Goals::run_crazy_start, nullptr, Goals::run_crazy_tick,
-     Goals::kRunCrazyState, nullptr},
-    /* kGoalRandomStand */
-    {Goals::random_stand_can_use, Goals::random_stand_can_continue, Goals::random_stand_start, nullptr, nullptr,
-     Goals::kRandomStandState, nullptr},
-    /* kGoalSkeletonTrap */
-    {Goals::skeleton_trap_can_use, nullptr, nullptr, nullptr, Goals::skeleton_trap_tick, 0, nullptr},
-    // (mob_llama.cpp)
-    /* kGoalLlamaFollowCaravan */
-    {Goals::caravan_can_use, Goals::caravan_can_continue, nullptr, Goals::caravan_stop, Goals::caravan_tick, Goals::kCaravanState,
-     nullptr},
-    /* kGoalLlamaHurtByTarget */
-    {Goals::hurt_by_can_use, Goals::llama_hurt_by_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    /* kGoalLlamaAttackWolf */
-    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
-     Goals::kTargetState, nullptr},
-    /* kGoalTraderLlamaDefendWanderingTrader */
-    {},
-    // (goals_water.cpp: what swims)
-    /* kGoalRandomSwimming */
-    {Goals::random_swim_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr,
-     sizeof(StrollState), nullptr},
-    /* kGoalFishSwim */
-    {Goals::fish_swim_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(StrollState),
-     nullptr},
-    /* kGoalTryFindLiquid */ {Goals::find_liquid_can_use, nullptr, Goals::find_liquid_start, nullptr, nullptr, 0, nullptr},
-    /* kGoalBreathAir */
-    {Goals::breath_air_can_use, nullptr, Goals::breath_air_start, nullptr, Goals::breath_air_tick, 0, nullptr},
-    /* kGoalFollowFlockLeader */
-    {Goals::follow_flock_can_use, Goals::follow_flock_can_continue, Goals::follow_flock_start, Goals::follow_flock_stop,
-     Goals::follow_flock_tick, Goals::kFollowFlockState, nullptr},
+#define MOBS_GOAL_OPS(id) kGoalOps##id,
+#define MOBS_NO_GOAL_OPS(id) GoalOps{},
+    MOBS_GOALS(MOBS_GOAL_OPS, MOBS_NO_GOAL_OPS)
+#undef MOBS_GOAL_OPS
+#undef MOBS_NO_GOAL_OPS
 };
-static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
-              mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
-              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalEatBlock == 8 &&
-              mobs::kGoalNearestAttackableTarget == 9 && mobs::kGoalHurtByTarget == 10 && mobs::kGoalSpiderTarget == 11 &&
-              mobs::kGoalMeleeAttack == 12 && mobs::kGoalZombieAttack == 13 && mobs::kGoalSpiderAttack == 14 &&
-              mobs::kGoalSkeletonMelee == 15 && mobs::kGoalSwell == 16 && mobs::kGoalAvoidEntity == 17 &&
-              mobs::kGoalLeapAtTarget == 18 && mobs::kGoalRangedBowAttack == 19 && mobs::kGoalRestrictSun == 20 &&
-              mobs::kGoalFleeSun == 21 && mobs::kGoalEndermanFreezeWhenLookedAt == 22 && mobs::kGoalEndermanLeaveBlock == 23 &&
-              mobs::kGoalEndermanTakeBlock == 24 && mobs::kGoalEndermanLookForPlayer == 25 &&
-              mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalShulkerAttack == 27 && mobs::kGoalShulkerPeek == 28 &&
-              mobs::kGoalShulkerNearestAttack == 29 && mobs::kGoalShulkerDefenseAttack == 30 && mobs::kGoalSpearUse == 31 &&
-              mobs::kGoalMoveThroughVillage == 32 && mobs::kGoalZombieAttackTurtleEgg == 33);
-static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 34 && mobs::kGoalSilverfishWakeUpFriends == 35 &&
-              mobs::kGoalSilverfishMergeWithStone == 36 && mobs::kGoalBlazeAttack == 37 &&
-              mobs::kGoalMoveTowardsRestriction == 38 && mobs::kGoalRangedAttack == 39);
-static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack == 41 && mobs::kGoalPolarBearHurtByTarget == 42 &&
-              mobs::kGoalPolarBearAttackPlayers == 43);
-static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage == 45 &&
-              mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
-              mobs::kGoalDefendVillageTarget == 48);
-static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
-              mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
-              mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
-              mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
-              mobs::kGoalTraderLlamaDefendWanderingTrader == 67);
-static_assert(mobs::kGoalRandomSwimming == 68 && mobs::kGoalFishSwim == 69 && mobs::kGoalTryFindLiquid == 70 &&
-              mobs::kGoalBreathAir == 71 && mobs::kGoalFollowFlockLeader == 72 && mobs::kGoalKinds == 73);
 
 }  // namespace server

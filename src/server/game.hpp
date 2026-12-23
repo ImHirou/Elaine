@@ -59,6 +59,7 @@
 #include "server/items/maps.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/mobs/custom_spawners.hpp"
 #include "server/mobs/horses.hpp"
 #include "server/mobs/mounts.hpp"
 #include "server/mobs/spawning.hpp"
@@ -77,11 +78,13 @@
 #include "world/dimension.hpp"
 #include "world/fluid.hpp"
 #include "world/generator.hpp"
+#include "world/poi.hpp"
 #include "worldgen/generator.hpp"
 
 namespace proto::gen::mobs {
 struct SoundSet;
-}
+struct ClassMask;
+}  // namespace proto::gen::mobs
 namespace worldgen {
 class Decorator;  // (worldgen/feature.hpp, which is large)
 }
@@ -1038,6 +1041,7 @@ class Game {
     void pop_experience(proto::BlockPos pos, i32 amount);
     void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     i32 experience_reward(u32 row);
+    i32 experience_of_type(u32 row);
     void drop_experience(u32 row);
     void furnace_used_recipe(Furnace& f, u32 recipe);
     void pop_furnace_experience(Furnace& f, double x, double y, double z);
@@ -1660,6 +1664,10 @@ class Game {
     // its entity and gone with it. One whose tag says NoAI is not asked what it wants, and is not moved at all.
     friend struct Goals;
     friend struct Behaviors;
+    // ---- what a class of mobs does of its own (server/mobs/class_hooks.hpp): the code of one family is a ClassCode of its own
+    friend struct ClassHooks;
+    template <class Family>
+    friend struct ClassCode;
     // ---- a mob's Brain (server/mobs/brains.cpp, behaviors_*.cpp; docs/conventions/mob-ai.md, "The Brain"): made and
     // ended with its mind, ticked between its navigation and its controls (Game::think).
     void make_brain(ai::Mind& mind);
@@ -1673,13 +1681,20 @@ class Game {
     void brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out);
     void write_brain_tag(u32 row, nbt::Writer& w) const;
     bool has_brain_tag(u32 row) const;
-    struct SavedMemory {  // a memory a tag kept (Brain.Packed): its type, its value - a number, or places - and what it has left
+    // A memory a tag kept (Brain.Packed): its type, its value - a number, places (of a GlobalPos or a BlockPos: one), or who
+    // it is - and what it has left.
+    struct SavedMemory {
         u8 memory;
         i64 value, ttl;
         std::vector<ai::Place> places;
+        Uuid id{};
     };
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
+    void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept);
+    void change_brain(u32 row, u32 brain);
+    void renew_brain(MobTick& t, u32 brain);
+    u32 scheduled_activity(u32 schedule) const;
     struct Sensed {  // one a sensor found, and how far off (squared)
         double distance;
         u32 row;
@@ -1807,7 +1822,9 @@ class Game {
         i32 coat = 0;
         double traits[3] = {0, 0, 0};
         bool has_traits = false;
-        u8 strength = 0;  // ...a llama's (Llama.getBreedOffspring)
+        u8 strength = 0;       // ...a llama's (Llama.getBreedOffspring)
+        u32 type = ~0u;        // what it is, where that is not what the row of its parent says (gen::mobs::Mob::offspring)
+        i64 of_class[4] = {};  // what its class's hooks hand on to it (ClassHooks::offspring, born)
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1930,6 +1947,8 @@ class Game {
     bool sees(MobTick& t, u32 target);
     bool within_melee_range(const MobTick& t, u32 target) const;
     bool mob_attack(MobTick& t, u32 target);
+    bool hurt_target(MobTick& t, u32 target);
+    bool allied(u32 row, u32 other) const;
     void set_aggressive(u32 row, bool on);
     void mob_swing(u32 row);
     void remove_goal(MobTick& t, u32 goal);
@@ -1950,8 +1969,8 @@ class Game {
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
     // have a skeleton reassess its weapon); false: the mob is gone.
     // `classes`: those of its type (Mob::classes) - of a zombie without a mind kClassZombie.
-    bool populate_equipment(u32 slot, u64 classes, float special);
-    bool enchant_spawn_equipment(u32 slot, u64 classes, float special);
+    bool populate_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
+    bool enchant_spawn_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool halloween_head(u32 slot);
     void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
@@ -1974,8 +1993,12 @@ class Game {
         return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
                (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
                jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]);
+               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]) ||
+               sized_by_class(ents_.type[row]);
     }
+    static bool sized_by_class(u32 type);                     // ClassHooks::size
+    static std::span<const unsigned short> touching_types();  // ...and those that have ClassHooks::touched
+    void touch_mobs(u32 pi);
     // AgeableMob.getBabyStartAge: what setBaby(true) sets - a sniffer is two days from grown, whatever else one.
     static constexpr i32 baby_start_age(u32 type) { return type == proto::gen::entity_type::kSniffer ? -48000 : -24000; }
     PoseSize long_jump_size(u32 row) const;  // Entity.getDimensions(Pose.LONG_JUMPING), whatever its pose is now
@@ -1994,6 +2017,7 @@ class Game {
     void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
+    void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
     // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
     struct Curing {
@@ -2135,6 +2159,7 @@ class Game {
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
     bool pick_up_loot(u32 slot);
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
+    bool may_hold(u32 row, const ItemStack& stack) const;
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void equip_heard(u32 row, u32 slot, const ItemStack& stack);
@@ -2783,6 +2808,27 @@ class Game {
     bool sees_sky_from_below_water(proto::BlockPos pos) const;
     bool survival_player_within(double x, double y, double z, double range) const;
     float slime_surface_chance() const;
+    // SpawnUtil.trySpawnMob: a mob somewhere about a place, on the first ground there is in a column that is drawn. Its slot;
+    // kNone: no try found a place (server/mobs/custom_spawners.cpp).
+    u32 try_spawn_mob(u32 type, SpawnReason why, proto::BlockPos start, i32 attempts, i32 xz, i32 y, SpawnStrategy strategy,
+                      bool check_collisions);
+    // ---- the custom spawners (server/mobs/custom_spawners.*): ServerLevel.tickCustomSpawners, one function each.
+    void tick_custom_spawners(bool enemies);
+    void tick_phantom_spawner(bool enemies);
+    void tick_patrol_spawner(bool enemies);
+    void tick_cat_spawner(bool enemies);
+    void tick_village_siege(bool enemies);
+    void tick_trader_spawner(bool enemies);
+    CustomSpawners custom_spawners_;
+    // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
+    // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
+    i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
+    bool close_to_village(proto::BlockPos pos, i32 sections) const {
+        return sections <= world::poi::kMaxVillageDistance && sections_to_village(pos) <= sections;
+    }
+    bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
+    void load_poi();
+    void save_poi();
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -3071,6 +3117,7 @@ class Game {
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();
     void finalize_spawn(u32 slot, SpawnGroup* group = nullptr, SpawnReason reason = SpawnReason::kOther);
+    void finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason);
     void set_sprinting(u32 pi, bool on);
     void update_player_attributes(u32 pi);
     float max_health(u32 row) const;
@@ -3332,6 +3379,7 @@ class Game {
     struct EntityTag {
         HungTag hung;
         entity::Cold cold;
+        std::vector<u8> own_keys;  // what the hooks of its classes read of it (ClassHooks::loaded): a compound, type and payload
         bool has_beam = false, show_bottom = true;  // EndCrystal's `beam_target` and `ShowBottom`
         i32 beam[3] = {0, 0, 0};
         bool has_cold = false;
@@ -4699,6 +4747,7 @@ class Game {
     bool door_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     bool door_may_weather(world::BlockState state) const;
     void open_sound(const world::BlockInfo& info, proto::BlockPos pos, bool opening, u32 but);
+    void set_door_open(u32 row, proto::BlockPos pos, bool open);
     void toggle_trapdoor(world::BlockState state, proto::BlockPos pos, u32 but);
     void openable_neighbor_changed(world::BlockState state, proto::BlockPos pos, u32 source_block);
     void explosion_hit(world::BlockState state, proto::BlockPos pos);
@@ -5240,6 +5289,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
+    world::poi::Index poi_;            // the dimension's points of interest, and its villages (docs/conventions/villages.md)
     double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.

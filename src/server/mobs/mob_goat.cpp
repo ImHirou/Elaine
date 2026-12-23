@@ -6,7 +6,6 @@
 //   PrepareRamNearestTarget       it finds somebody to ram and a place to start from, goes there, and lowers its head
 //   RamTarget                     the charge: whom it hits, the blow, the blocks its horns break on
 //   GoatAi.RAM_TARGET_CONDITIONS, initMemories, updateActivity, and what its activities are made with
-//   NearestItemSensor             (SensorType.NEAREST_ITEMS: of the brains that are built, only a goat's has it)
 //   Goat.finalizeSpawn, getBreedOffspring (Game::offspring_of), ageBoundaryReached, dropHorn, createHorn,
 //   playEatingSound, setYHeadRot, and its tag
 //
@@ -293,42 +292,6 @@ void Behaviors::ram_tick(T& t, const Row& row, void* state) {
         over = dx * dx + dy * dy + dz * dz < 0.25 * 0.25;
     }
     if (over) ram_finish(t);
-}
-
-// ---------------------------------------------------------------------------- its sensor
-
-// NearestItemSensor.doTick: of the items that touch its box made wider by 32 to its sides and by 16 up and down, the
-// nearest it would pick up (Mob.wantsToPickUp: anything), nearer than 32 and in sight. Nothing a goat does asks for that
-// memory (NEAREST_VISIBLE_WANTED_ITEM: a piglin's, an allay's and a villager's behaviours do), and it is not kept in its tag:
-// who can tell that it is there is an operator who is told of brains - and while nobody is, nobody is looked for.
-void Behaviors::sense_items(T& t) {
-    Game& g = t.g;
-    ai::Brain& b = *t.brain;
-    const ai::BrainDef& d = *t.def;
-    const bool told = (g.debug_enabled_ >> gen::debug_subscription::kBrains & 1) != 0;
-    if (LIKELY(!told)) return ai::erase_memory(b, d, mobs::kMemoryNearestVisibleWantedItem);
-    world::Aabb box = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
-    box.min[0] -= 32.0, box.min[1] -= 16.0, box.min[2] -= 32.0, box.max[0] += 32.0, box.max[1] += 16.0, box.max[2] += 32.0;
-    std::vector<Game::Sensed>& found = g.sensed_;
-    found.clear();
-    // (The cells are by where an item stands; its box reaches half its width further.)
-    constexpr double kHalf = 0.125;
-    g.item_grid_.for_each(g.item_cell_of(box.min[0] - kHalf), g.item_cell_of(box.min[2] - kHalf),
-                          g.item_cell_of(box.max[0] + kHalf), g.item_cell_of(box.max[2] + kHalf), [&](u32 slot) {
-                              const u32 row = g.ents_.by_slot(slot);
-                              if (row == kNone || !world::intersects(box, g.box_of(row))) return;
-                              const double dx = t.self.x - g.ents_.x[row], dy = t.self.y - g.ents_.y[row];
-                              const double dz = t.self.z - g.ents_.z[row];
-                              found.push_back({dx * dx + dy * dy + dz * dz, row});
-                          });
-    std::stable_sort(found.begin(), found.end(),
-                     [](const Game::Sensed& a, const Game::Sensed& c) { return a.distance < c.distance; });
-    for (const Game::Sensed& item : found) {
-        if (!(item.distance < 32.0 * 32.0)) break;
-        if (!g.has_line_of_sight(t, item.row)) continue;
-        return ai::set_entity(b, d, mobs::kMemoryNearestVisibleWantedItem, g.ents_.handle(item.row));
-    }
-    ai::erase_memory(b, d, mobs::kMemoryNearestVisibleWantedItem);
 }
 
 // ---------------------------------------------------------------------------- what it is made as

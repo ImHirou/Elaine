@@ -84,7 +84,7 @@ bool Behaviors::erase_memory_trigger(T& t, const Row& row, void*) {
         case mobs::kForgetHoglinStopsFleeing:
             forgets = !is_baby(t.g, t.row) && !piglins_outnumber(t.g, t.row, *t.brain, *t.def);
             break;
-        default: break;
+        default: forgets = row.n[0] >= mobs::kFirstNamedForget && named_forget(t, row.n[0]); break;
     }
     if (forgets) ai::erase_memory(*t.brain, *t.def, row.memory);
     return forgets;

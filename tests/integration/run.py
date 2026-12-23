@@ -52471,6 +52471,15 @@ def main() -> int:
     return 1 if failed else 0
 
 
+# The scenarios of a family of mobs, a file each (docs/testing.md, "Where a scenario goes"): run in the names of this one, as if
+# they stood here - with the helpers above, `mc` and the decorator.
+SCENARIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
+for _name in sorted(os.listdir(SCENARIOS)):
+    if _name.endswith(".py"):
+        with open(os.path.join(SCENARIOS, _name)) as _f:
+            exec(compile(_f.read(), os.path.join(SCENARIOS, _name), "exec"))
+
+
 if __name__ == "__main__":
     sys.exit(main())
 

@@ -2,8 +2,7 @@
 // The goals of what swims (net.minecraft.world.entity.ai.goal, 26.3), each read from the jar:
 //   TryFindLiquidGoal       on the ground and out of water, it makes for the first water about it
 //   BreathAirGoal           with little air left it goes up for more, and nothing interrupts it
-//   FollowFlockLeaderGoal   it swims behind another of its kind
-//   AbstractFish.FishSwimGoal   a RandomSwimmingGoal (goals_idle.cpp) that a fish which follows another does not begin
+// (RandomSwimmingGoal is a RandomStrollGoal, and stands with that: goals_idle.cpp.)
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -19,9 +18,6 @@ namespace {
 ALWAYS_INLINE BlockPos block_at(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
 
 }  // namespace
-
-// AbstractFish.FishSwimGoal.canUse: "fish.canRandomSwim() && super.canUse()".
-bool Goals::fish_swim_can_use(T& t, const Row& row, void* state) { return random_swim_can_use(t, row, state); }
 
 // ---------------------------------------------------------------------------- TryFindLiquidGoal
 
@@ -87,23 +83,8 @@ void Goals::breath_air_tick(T& t, const Row&, void*) {
     t.g.stroke(t, 0.02f);
 }
 
-// ---------------------------------------------------------------------------- FollowFlockLeaderGoal
-
-namespace {
-
-struct FollowFlockState {
-    i32 time_to_recalc;  // timeToRecalcPath
-    i32 next_start;      // nextStartTick
-};
-
-}  // namespace
-const u16 Goals::kFollowFlockState = sizeof(FollowFlockState);
-
-// (Of an AbstractSchoolingFish alone, and none of those thinks yet: what it does comes with them.)
-bool Goals::follow_flock_can_use(T&, const Row&, void*) { return false; }
-bool Goals::follow_flock_can_continue(T&, const Row&, void*) { return false; }
-void Goals::follow_flock_start(T&, const Row&, void* state) { static_cast<FollowFlockState*>(state)->time_to_recalc = 0; }
-void Goals::follow_flock_stop(T&, const Row&, void*) {}
-void Goals::follow_flock_tick(T&, const Row&, void*) {}
+const GoalOps kGoalOpsTryFindLiquid = {.can_use = Goals::find_liquid_can_use, .start = Goals::find_liquid_start};
+const GoalOps kGoalOpsBreathAir = {
+    .can_use = Goals::breath_air_can_use, .start = Goals::breath_air_start, .tick = Goals::breath_air_tick};
 
 }  // namespace server
