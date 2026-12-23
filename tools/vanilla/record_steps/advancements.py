@@ -157,7 +157,7 @@ def command(p) -> None:
     says("grant {b} only story/mine_stone")
     p.console("gamerule minecraft:show_advancement_messages true")
 
-    for line in ("grant @s only story/", "grant @s only mine_", "grant @s until minecraft:end/e", "revoke @s from nothing",
+    for line in ("grant @s only ", "grant @s only story/", "grant @s only mine_", "grant @s until minecraft:end/e", "revoke @s from nothing",
                  "grant @s only story/shiny_gear ", "grant @s only story/shiny_gear dia", "grant @s only story/shiny_gear boots",
                  "revoke @s only adventure/salvage_sherd ruin",
                  "grant @s only adventure/adventuring_time old", "grant @s only adventure/adventuring_time minecraft:old", "grant @s only story/none a",

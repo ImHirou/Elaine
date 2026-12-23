@@ -809,7 +809,7 @@ TEST(Advancements, ASelectorAsksForThem) {
               "ok 122");
     EXPECT_EQ(
         asks(),
-        "minecraft:story/root=0 minecraft:adventure/salvage_sherd.has_sherd=1 minecraft:adventure/salvage_sherd.desert_well=0 ");
+        "minecraft:adventure/salvage_sherd.desert_well=0 minecraft:adventure/salvage_sherd.has_sherd=1 minecraft:story/root=0 ");
     // Of what is named twice the last word holds; of one that there is not nobody is anything.
     EXPECT_EQ(selector("@a[advancements={story/root={crafting_table=true},story/root=false}]", &sel), "ok 68");
     EXPECT_EQ(asks(), "minecraft:story/root=0 ");

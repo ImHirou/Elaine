@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <map>
 
 #include "item/codec.hpp"
 #include "item/slot_range.hpp"
@@ -545,11 +546,10 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         // {<advancement>=<bool>, <advancement>={<criterion>=<bool>, ...}, ...}: a map of each, so of what is named twice the last
         // word holds; and the commas may be left out ("if (reader.canRead() && reader.peek() == ',') reader.skip()").
         struct Expected {
-            std::string name;
             bool done = false, by_criteria = false;
-            std::vector<std::pair<std::string, bool>> criteria;
+            std::map<std::string, bool> criteria;
         };
-        std::vector<Expected> expected;
+        std::map<std::string, Expected> expected;
         const auto expect = [&](char c) {  // StringReader.expect
             if (!r.can_read() || r.peek() != c) {
                 err = here(r, tr("parsing.expected").arg(std::string_view(&c, 1)));
@@ -585,19 +585,17 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         r.skip_whitespace();
         while (more()) {
             r.skip_whitespace();
-            Expected one;
-            if (!read_identifier(r, one.name, err) || !equals()) return false;
+            std::string name_of;
+            if (!read_identifier(r, name_of, err) || !equals()) return false;
+            Expected& one = expected[name_of] = {};
             if (r.can_read() && r.peek() == '{') {
                 one.by_criteria = true;
                 ++r.at;
                 r.skip_whitespace();
                 while (more()) {
                     r.skip_whitespace();
-                    std::string criterion(read_unquoted(r));
-                    bool value = false;
-                    if (!equals() || !boolean(value)) return false;
-                    std::erase_if(one.criteria, [&](const auto& c) { return c.first == criterion; });
-                    one.criteria.emplace_back(std::move(criterion), value);
+                    const std::string criterion(read_unquoted(r));
+                    if (!equals() || !boolean(one.criteria[criterion])) return false;
                     comma();
                 }
                 r.skip_whitespace();
@@ -605,22 +603,20 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
             } else if (!boolean(one.done)) {
                 return false;
             }
-            std::erase_if(expected, [&](const Expected& e) { return e.name == one.name; });
-            expected.push_back(std::move(one));
             comma();
         }
         if (!expect('}')) return false;
         advancements = true;
         if (expected.empty()) return true;
         Selector::Test test{Selector::Test::kAdvancements, false, 0, {}, {}, {}};
-        for (const Expected& e : expected) {
-            const u32 number = advancement::find(e.name);
-            if (!e.by_criteria || number == advancement::kNone) {
-                test.progress.push_back({number, false, e.done});
+        for (const auto& [name_of, one] : expected) {
+            const u32 number = advancement::find(name_of);
+            if (!one.by_criteria || number == advancement::kNone) {
+                test.progress.push_back({number, false, one.done});
                 continue;
             }
-            for (const auto& [name_of, value] : e.criteria)
-                test.progress.push_back({advancement::criterion(number, name_of), true, value});
+            for (const auto& [criterion, met] : one.criteria)
+                test.progress.push_back({advancement::criterion(number, criterion), true, met});
         }
         sel.tests.push_back(std::move(test));
         sel.includes_entities = false;

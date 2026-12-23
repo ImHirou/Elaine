@@ -452,8 +452,9 @@ def advancements_need_not_be_announced(srv: Server):
 
 @test()
 def advancements_are_suggested(srv: Server):
-    """What the server offers for an advancement (its client has no registry of them) - by the path as well as whole - and for a criterion:
-    those of the advancement the line names, by any of their words; of one that there is not, none."""
+    """What the server offers for an advancement (its client has no registry of them) - by the path as well as whole; with nothing typed the
+    first thousand (limitSuggestionCount) - and for a criterion: those of the advancement the line names, by any of their words; of one
+    that there is not, none."""
     a, _ = _advancements_start(srv)
     for line, texts in (("grant Bob only story/mi", ["minecraft:story/mine_diamond", "minecraft:story/mine_stone"]),
                         ("revoke Bob until minecraft:end/e", ["minecraft:end/elytra", "minecraft:end/enter_end_gateway"]),
@@ -462,3 +463,6 @@ def advancements_are_suggested(srv: Server):
         word = line.rsplit(" ", 1)[1]
         assert suggestions(a, line) == (len(line) - len(word), len(word), texts), line
     assert suggestions(a, "/advancement grant Bob only story/none a")[2] == []
+    texts = suggestions(a, "/advancement grant Bob only ")[2]
+    assert len(texts) == 1000 and texts == sorted(texts), (len(texts), texts[:3])
+    assert texts[0] == "minecraft:adventure/adventuring_time" and texts[-1].startswith("minecraft:recipes/"), (texts[0], texts[-1])
