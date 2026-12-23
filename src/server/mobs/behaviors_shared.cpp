@@ -14,9 +14,7 @@
 // BehaviorBuilder.sequence are shapes of the engine's (ai/brain.hpp). docs/conventions/mob-brains.md, "What brains share", says
 // how each is entered.
 //
-// What is NOT here:
-//   * the world border (GoToWantedItem: "getWorldBorder().isWithinBounds(item.blockPosition())"): there is none;
-//   * the game rule forgive_dead_players (StopBeingAngryIfTargetDead): as it is made, on.
+// What is NOT here: the world border (GoToWantedItem: "getWorldBorder().isWithinBounds(item.blockPosition())"): there is none.
 #include <algorithm>
 #include <cmath>
 
@@ -95,7 +93,7 @@ bool Behaviors::wants_to_pick_up(T& t, u32 item) {
     if (stack.empty()) return false;
     const auto fn = hooks_of(t.mind.type).wants;
     const Answer says = fn ? fn(t.g, t.row, stack) : Answer::kSuper;
-    return says == Answer::kSuper ? pickup::wants(t.type.classes, stack) : says == Answer::kYes;
+    return says == Answer::kSuper ? pickup::wants(t.type.classes, stack) && t.g.may_hold(t.row, stack) : says == Answer::kYes;
 }
 
 // Mob.canPickUpLoot: "return canPickUpLoot" - and what is a class's own.
@@ -314,10 +312,11 @@ bool Behaviors::target_location_trigger(T& t, const Row& row, void*) {
 }
 
 // StopBeingAngryIfTargetDead.create(), its trigger: whom it is angry at, if that one lives, is here, and is dead or dying -
-// "filter(target -> !target.is(EntityTypes.PLAYER) || gameRules.get(FORGIVE_DEAD_PLAYERS))", which is on.
+// "filter(target -> !target.is(EntityTypes.PLAYER) || gameRules.get(FORGIVE_DEAD_PLAYERS))".
 bool Behaviors::stop_being_angry_trigger(T& t, const Row&, void*) {
     const u32 who = living_named(t, mobs::kMemoryAngryAt);
-    if (who != kNone && t.g.dead_or_dying(who)) ai::erase_memory(*t.brain, *t.def, mobs::kMemoryAngryAt);
+    if (who != kNone && t.g.dead_or_dying(who) && (who >= t.g.players_.size() || t.g.forgive_dead_players_))
+        ai::erase_memory(*t.brain, *t.def, mobs::kMemoryAngryAt);
     return true;
 }
 

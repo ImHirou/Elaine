@@ -1577,7 +1577,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         }
     }
     if (info.mob) {                                     // ---- Mob
-        const auto picks_up = hooks_of(type).picks_up;  // (an allay's: by what it holds)
+        const auto picks_up = hooks_of(type).picks_up;  // ("canPickUpLoot()": an allay's goes by what it holds)
         w.put_byte("CanPickUpLoot", picks_up ? picks_up(*this, row) : (c.bits & cold::kPickUpLoot) != 0);
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)

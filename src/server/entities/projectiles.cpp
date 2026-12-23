@@ -665,12 +665,11 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
     if (UNLIKELY(flies == kShotSmallFireball || flies == kShotLargeFireball)) body.extinguished = false;
     if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !unhurt)
         ents_.flags[row] |= flag::kSyncVelocity;
-    // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)", which is the
-    // game rule mob_griefing's to say for what a mob shot, and that rule is as it is made here.
+    // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)".
     if (UNLIKELY(body.melted)) {
         const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
         body.melted = false;
-        melt(at);
+        if (shot_may_interact(slot)) melt(at, row);
     }
     movers_[slot].body.freezes = 0, movers_[slot].body.ignited = false;
 }
@@ -1101,12 +1100,21 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     thrown_hit(slot);
 }
 
+// Projectile.mayInteract: a player's (Level.mayInteract: there is no spawn protection and no border), and nobody's, always; of
+// anybody else by the game rule mob_griefing.
+bool Game::shot_may_interact(u32 slot) {
+    if (LIKELY(mob_griefing_)) return true;
+    const u32 owner = shot_owner(slot);
+    return owner == kNone || owner < players_.size();
+}
+
 // Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a trident, a snowball, an egg, a fireball, a wind
-// charge, a rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks (on, as it is made),
+// charge, a rocket; no pearl, no bottle, and no shulker's bullet -, by the rule projectiles_can_break_blocks,
 // and by canBreakBlockInAdventureMode: a player's who is no adventurer, or nobody's where a player that is new would be none
 // ("level.getServer().getDefaultGameType()": /defaultgamemode's). A mob's breaks nothing. (Unless its stack had a
 // `can_break` that names the block, which no projectile keeps here.)
 bool Game::shot_may_break(u32 slot) {
+    if (!projectiles_can_break_blocks_) return false;
     const u8 kind = shots_[slot].kind;
     if (!arrow_kind(kind) && kind != kShotSnowball && kind != kShotEgg && !hurting_kind(kind) && kind != kShotRocket)
         return false;
@@ -1118,7 +1126,7 @@ bool Game::shot_may_break(u32 slot) {
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
 // its middle the hit, the stronger; what burns sets off TNT and lights candles and campfires; what breaks blocks breaks a
 // chorus flower and a decorated pot; amethyst chimes.
-// (Projectile.mayInteract is true here: there is no spawn protection and no border, and mobs may grief.)
+// (Where "mayInteract && mayBreak" is asked, mayBreak alone is asked here: what a mob shot may break nothing anyway.)
 void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     const BlockPos pos{hit.x, hit.y, hit.z};
@@ -1144,9 +1152,8 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             // stack has a can_break here - "level.removeBlock(pos, false)".
             const u32 owner = shot_owner(slot);
             const bool adventurer = owner < players_.size() && players_[owner].mode == GameType::kAdventure;
-            if (!burns || adventurer) break;
-            prime_tnt(pos, 80, true, owner);
-            set_block(pos, world::kAir);
+            if (!burns || adventurer || !shot_may_interact(slot)) break;
+            if (prime_tnt(pos, 80, true, owner)) set_block(pos, world::kAir);
             break;
         }
         case block_kind::kCandle:
@@ -1156,7 +1163,7 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
         case block_kind::kCampfire:
             // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - where its shooter may interact
             // ("mayInteract"), which an adventurer may.
-            if (burns && campfire_can_light(state))
+            if (burns && shot_may_interact(slot) && campfire_can_light(state))
                 set_block(pos, static_cast<BlockState>(state - gen::props::campfire::kLitStride));
             break;
         // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - "destroyBlock(pos, true)".

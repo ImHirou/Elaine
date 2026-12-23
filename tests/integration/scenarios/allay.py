@@ -119,7 +119,8 @@ def allay_takes_an_item_and_gives_it_back(srv: Server):
 def allay_brings_what_is_like_what_it_holds(srv: Server):
     """An allay that holds a diamond goes to where others lie, whatever they are called (allayConsidersItemEqual), takes up all of
     them at once and nothing else, and brings them to who gave it the one it holds (GoAndGiveItemsToTarget): from less than three
-    blocks off it throws them, one in every tick - and takes nothing up for three seconds."""
+    blocks off it throws them, one in every tick - and takes nothing up for three seconds. While mobs may do nothing to the world
+    (the rule mob_griefing) it does not even look for them."""
     a = brain_start(srv)
     x, y, z = SPAWN
     change_mode(a, "gamemode survival")
@@ -130,7 +131,12 @@ def allay_brings_what_is_like_what_it_holds(srv: Server):
                             f'Brain:{{memories:{{{_allay_likes("Alice")}}}}}}}')
     lay = {e.id for e in items_of(a, "kDiamond")}
     assert len(lay) == 1, lay
-    # (NearestItemSensor looks once in twenty ticks, and there are some five blocks to go.)
+    run_command(a, "gamerule minecraft:mob_griefing false")
+    wants = lambda: _memories(a, one)["nearest_visible_wanted_item"] != "-"
+    assert _until(a, lambda: wants() or _allay_taken(a, one.id) > 0, 45) is None, (_brain(a, one), one.pos)
+    run_command(a, "gamerule minecraft:mob_griefing true")
+    # (NearestItemSensor looks once in twenty ticks, and there are some blocks to go: it keeps within sixteen of her.)
+    assert _until(a, wants, 21) is not None, _brain(a, one)
     assert _until(a, lambda: _allay_taken(a, one.id) > 0, 200) is not None, (one.pos, _brain(a, one))
     assert _allay_taken(a, one.id) == 3 and _allay_lie(a, "kDiamond") == [] and _allay_lie(a, "kEmerald") == [3]
     assert _brain(a, one)["inventory"] == "[3 minecraft:diamond]", _brain(a, one)

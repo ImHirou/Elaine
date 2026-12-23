@@ -33,7 +33,7 @@
 //   * an orb that follows a player who has gone (vanilla's keeps flying to where that one was:
 //     a reference to an entity that is no more) looks for another;
 //   * vanilla's own sequence of draws (the game's source for everything);
-//   * the rules block_drops, mob_drops and keep_inventory (as they are made), statistics,
+//   * the rule keep_inventory (as it is made), statistics,
 //     advancements, the enchanting table and the anvil (which take levels), the recipes a
 //     furnace's player is given, the dragon's own experience.
 #include <algorithm>
@@ -464,8 +464,10 @@ i32 Game::repair_player_items(u32 pi, i32 amount) {
 
 // ---------------------------------------------------------------------------- where it comes from
 
-// Block.popExperience: orbs out of the middle of the block. (The rule block_drops as it is made.)
-void Game::pop_experience(BlockPos pos, i32 amount) { award_experience(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, amount); }
+// Block.popExperience: orbs out of the middle of the block, while the rule block_drops holds.
+void Game::pop_experience(BlockPos pos, i32 amount) {
+    if (block_drops_) award_experience(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, amount);
+}
 
 // BlockState.spawnAfterBreak of the classes that drop experience (gen_experience.XP_BLOCKS):
 // Block.tryDropExperience - a number drawn from the block's range, and what the tool's
@@ -524,12 +526,12 @@ i32 Game::experience_of_type(u32 row) {
 }
 
 // LivingEntity.dropExperience, of a mob: if a player's hit is remembered ("lastHurtByPlayerMemoryTime
-// > 0") it leaves what its kind does, where it died - not a baby (shouldDropExperience). (The rule
-// mob_drops as it is made; no enchantment changes a mob's experience. A player's own is
+// > 0") it leaves what its kind does, where it died - not a baby (shouldDropExperience), and not without
+// the rule mob_drops. (No enchantment changes a mob's experience. A player's own is
 // Game::player_dies's: isAlwaysExperienceDropper. One that a sculk catalyst heard die leaves none:
 // Game::die.)
 void Game::drop_experience(u32 row) {
-    if (row < players_.size() || !(vitals_of(row).by_player_time > 0) || !should_drop_experience(row)) return;
+    if (row < players_.size() || !mob_drops_ || !(vitals_of(row).by_player_time > 0) || !should_drop_experience(row)) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     award_experience(x, y, z, experience_reward(row));
 }

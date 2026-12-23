@@ -26,7 +26,7 @@ TEST(Dimensions, TheTable) {
     EXPECT_EQ(kDimensions[kEndDimension].type, proto::reg::dimension_type::kTheEnd);
     for (u32 d = 0; d < kDimensionCount; ++d) {
         EXPECT_EQ(dimension_named(kDimensions[d].name), d);
-        EXPECT_EQ(dimension_of(owner_of(d)), d);
+        EXPECT_EQ(dimension_of(owner_of_dimension(d)), d);
         EXPECT_LE(std::string_view(kDimensions[d].thread).size(), 15u) << kDimensions[d].thread;  // (base::set_thread_name)
         // (Its directory is the name without its namespace, as vanilla's is.)
         EXPECT_EQ(std::string("minecraft:") + std::string(kDimensions[d].path), kDimensions[d].name);

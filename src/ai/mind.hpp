@@ -157,6 +157,12 @@ struct Mind {
     float strafe_forwards = 0, strafe_right = 0;
     double look[3] = {0, 0, 0};                    // LookControl.wantedX, wantedY, wantedZ
     float look_yaw_speed = 0, look_pitch_max = 0;  // ...yMaxRotSpeed, xMaxRotAngle
+    // ---- what it uses (LivingEntity.useItem; that it does, and which hand it is in, is shown: entity::living_flag. The game's:
+    // server/mobs/item_use.cpp)
+    i32 use_remaining = 0;  // useItemRemaining: the ticks until it is done with it
+    i32 use_ticks = 0;      // getTicksUsingItem: ...and for how many it has used it
+    u32 stabbed = ~0u;      // recentKineticEnemies: the first of whom the spear it holds out has touched (Game::stabs_)
+    u16 use_item = 0;       // the item of useItem; 0: ItemStack.EMPTY
     // ---- whose it is, and the state of its rows (behind it: Mind::state)
     u16 type = 0;      // its entity type
     u16 size = 0;      // of this record with the state of its rows

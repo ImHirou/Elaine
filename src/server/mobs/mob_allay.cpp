@@ -13,7 +13,6 @@
 // It has an item in its hand, which says what it wants, and one stack more, which is what it has found.
 //
 // What is NOT here:
-//   * the game rule mob_griefing (wantsToPickUp, and what lies by a mob: Mob.aiStep): as it is made, on;
 //   * the advancement of what it brings to a note block (CriteriaTriggers.ALLAY_DROP_ITEM_ON_BLOCK), and of what it was thrown
 //     (onItemPickup): there are none;
 //   * that it glows, spins as it dances and holds its item up: its client's.
@@ -214,11 +213,13 @@ struct ClassCode<Allay> {
         const ai::Mind* m = g.mind_of(g.ents_.slot[row]);
         return m && !in_hand(g, row).empty() && !remembered(*m, mobs::kMemoryItemPickupCooldownTicks);
     }
-    // wantsToPickUp: what is the same as what it holds, if it has room for one of it
+    // getPickupReach: ITEM_PICKUP_REACH, (1, 1, 1)
+    static double pickup_reach(const Game&, u32) { return 1.0; }
+    // wantsToPickUp: what is the same as what it holds, if it has room for one of it - and mobs may do as they like
     static Answer wants(const Game& g, u32 row, const ItemStack& stack) {
         const ItemStack& held = in_hand(g, row);
         const ai::Mind* m = g.mind_of(g.ents_.slot[row]);
-        return answer(m && !held.empty() && item::can_add_to({&state(*m).carried, 1}, stack) &&
+        return answer(m && !held.empty() && g.mob_griefing_ && item::can_add_to({&state(*m).carried, 1}, stack) &&
                       allay::considers_equal(held, stack));
     }
     // InventoryCarrier.pickUpItem: as much of it as goes onto what it carries. (That it wants it, and has room: `wants`.)
@@ -369,14 +370,9 @@ struct ClassCode<Allay> {
 
     // customServerAiStep, behind its brain's tick: AllayAi.updateActivity
     static void step(T& t) { ai::set_active_to_first_valid(*t.brain, *t.def, {t.def->type->update, t.def->type->update_count}); }
-    // Mob.aiStep's looting, further up and down than any other mob's (getPickupReach: ITEM_PICKUP_REACH, (1, 1, 1)); what its own
-    // aiStep does behind that; and what its tick() does behind all of super's. (Nothing of it is its body's: one that rests goes
-    // on resting.)
+    // What its aiStep does behind super's, and its tick() behind that. (Nothing of it is its body's: one that rests goes on
+    // resting.)
     static bool after(Game& g, u32 slot, u32 row, ai::Mind& m) {
-        if (UNLIKELY(picks_up(g, row)) && g.alive(row)) {
-            g.pick_up_loot(slot, 1.0);
-            row = g.ents_.by_slot(slot);
-        }
         AllayOwn& s = state(m);
         const u64 ticks = g.tick_count_in_turn(slot);
         if (ticks % 10 == 0) g.heal(row, 1.0f);  // ("isAlive()": Game::heal asks)
@@ -445,6 +441,7 @@ constinit const ClassHooks kHooksAllay = {
     .interact = ClassCode<Allay>::interact,
     .wants = ClassCode<Allay>::wants,
     .picks_up = ClassCode<Allay>::picks_up,
+    .pickup_reach = ClassCode<Allay>::pickup_reach,
     .pick_up = ClassCode<Allay>::pick_up,
     .inventory = ClassCode<Allay>::inventory,
     .other_equipment = ClassCode<Allay>::other_equipment,
