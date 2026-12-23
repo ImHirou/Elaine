@@ -46,8 +46,11 @@ class in `gen_spawning.SCHOOLS`: a salmon's five, else a fish's eight). A tropic
 **What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made is not tried at all: it would
-try in every chunk on every tick and never fill.
+before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category of which nothing can come where the
+dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
+`Game::spawn_categories_` has those that a biome or a structure of some chunk lists that has been in this world
+(`natural_categories`, as each enters it), with a type that is made - so no bat is looked for in the nether, whatever its chunks were
+made or imported with.
 
 **Which list holds at a place** is asked in one function, `Game::spawns_at` (`NaturalSpawner.mobsAt`), by both looks of a tick -
 what a group is to be, and whether the list where the walk has come to has that too (the type and how many at a time, whatever
@@ -111,7 +114,8 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
   border (`spawn_no_collision`: of a new chunk the blocks alone, or its herd would not be the seed's).
 - **The draws are the level's random** (`Game::random`), which is not vanilla's generator: the same number of draws
   in the same order, and no more can be compared than how often and how many.
-- **Cost.** A world at its caps pays the pass over the entities and nothing else. Below a cap it is a few draws and
+- **Cost.** A world at its caps pays the pass over the entities and nothing else - and one whose chunks list a category that finds no
+  place in them (bats in a flat world, with nowhere dark under the ground) never is at them, as in vanilla. Below a cap it is a few draws and
   one block read a chunk of the area a tick, and a group's work for the tenth of those that land in the open.
   Not measured against vanilla yet (the benchmark pass).
 

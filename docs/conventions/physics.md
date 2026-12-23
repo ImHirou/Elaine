@@ -104,7 +104,8 @@ a move pays a test. Rules that go with it:
 - one that hangs from a ceiling opens down out of the section of the chunk it is in, and whoever is wholly in the section below
   does not find it (`EntitySectionStorage` looks up to the section the asking box ends in). Whatever asks who is in a box asks
   `out_of_search` of each: `walls_in`, `entities_in`, `anybody_in`, `collect_entities`. (The rest of that rule, `out_of_sections`,
-  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon.)
+  tells only of who is wider than two blocks to a side or higher than four over the section it stands in: a dragon, and - of whoever's
+  class says how large it is - a phantom of size 23 and more.)
 
 What it does is compared by `mob_probe.py -k placing`.
 
@@ -114,8 +115,9 @@ What it does is compared by `mob_probe.py -k placing`.
 nothing here moves is in `still_grid_`). **A search looks as far beyond its box as the widest type that is in the grid now
 reaches** (`Game::side_of`: half its width; a shulker, open at a wall, a block and a half): who enters widens that, and
 `left_grid` takes it back when the last of the widest type leaves, or one shulker would have every search look further for as
-long as the server runs. An entity that comes to be wider than its type - a slime's size, a `scale` - has to be told to
-`side_of`.
+long as the server runs. An entity whose class says how large it is (`ClassHooks::size`) and that comes to be wider
+than its type - a phantom's size - says so there and then, `Game::grew_wider(row)`, or no search by a box finds the rest of it;
+`left_grid` lets go of that once the last of such a class is gone.
 
 **Boats and carts** are in `push_grid_` with the living, and what they do to each other and to who touches them is their classes'
 (`docs/conventions/riding.md`, "Whom it touches"). A boat at rest is neither passed by nor ticked: the pass asks who is about it, a search
@@ -128,8 +130,8 @@ of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
-it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
-nautilus, a phantom: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
+it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns
+(`gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
 by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. Those of a structure stay for good,
 and there are more of them the further somebody has walked. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks

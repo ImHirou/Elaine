@@ -183,6 +183,8 @@ struct ClassHooks {
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     // (Said to be wider than its type: Game::grew_wider.)
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
+    // ...and of what a tag describes and is no entity yet: a spawner looks whether there is room for it.
+    PoseSize (*size_to_be)(u32 type, const nbt::Tag& tag) = nullptr;
     // ...and by how much that is its type's, where it is that "scale(factor)": the points it is sat on and sits by go with it
     // (EntityDimensions.scale: "attachments.scale(..)").
     float (*scale)(const Game& g, u32 row) = nullptr;

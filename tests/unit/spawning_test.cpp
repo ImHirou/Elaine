@@ -7,6 +7,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <utility>
 
 #include "proto/frame.hpp"
@@ -45,6 +46,43 @@ TEST(Spawning, TheAreaCountsAChunkOnceHoweverManyPlayersHaveIt) {
     EXPECT_EQ(area.size(), 289u);
     EXPECT_EQ(area.find(-8, 8), nullptr);
     EXPECT_EQ(area.find(12, -8)->players, 1u);
+}
+
+// What may come in a chunk by itself, by category: what its biomes list, each section's one or a palette's many, and what a
+// structure in it does. No biome of the nether or of the end lists a bat (data/minecraft/worldgen/biome/*.json: `ambient`), so
+// none is looked for there - a category nothing fills is tried in every chunk on every tick.
+TEST(Spawning, ACategoryIsTriedWhereAChunkListsIt) {
+    namespace biome = proto::reg::worldgen_biome;
+    const auto chunk = std::make_unique<world::Chunk>();
+    chunk->sections_count = 4;
+    const auto of = [&](u32 id) {
+        for (u32 s = 0; s < chunk->sections_count; ++s) chunk->biome[s] = static_cast<u16>(id);
+        return server::natural_categories(*chunk);
+    };
+    constexpr u32 kBats = 1u << sp::kAmbient, kMonsters = 1u << sp::kMonster, kAnimals = 1u << sp::kCreature;
+    EXPECT_EQ(of(biome::kPlains) & (kBats | kMonsters | kAnimals), kBats | kMonsters | kAnimals);
+    EXPECT_EQ(of(biome::kNetherWastes) & (kBats | kMonsters), kMonsters);
+    EXPECT_EQ(of(biome::kCrimsonForest) & kBats, 0u);
+    EXPECT_EQ(of(biome::kTheEnd), kMonsters);
+    EXPECT_EQ(of(biome::kDeepDark), 0u);
+    EXPECT_EQ(of(0xFFFF), 0u) << "a biome there is none of";
+    // One section that is of another; and one that is of several.
+    of(biome::kTheEnd);
+    chunk->biome[2] = biome::kPlains;
+    EXPECT_EQ(server::natural_categories(*chunk) & kBats, kBats);
+    of(biome::kTheEnd);
+    std::array<world::BiomeSection, 4> many{};
+    many[3].count = 2, many[3].palette[0] = biome::kTheEnd, many[3].palette[1] = biome::kPlains;
+    chunk->biomes = many.data();
+    EXPECT_EQ(server::natural_categories(*chunk) & kBats, kBats);
+    many[3].count = 0;
+    EXPECT_EQ(server::natural_categories(*chunk), kMonsters);
+    // A fortress has monsters of its own, whatever the biome is.
+    of(biome::kDeepDark);
+    world::StructureBox box{static_cast<u8>(sp::kFortress), 0, 0xF0, 0xF0, 0, 10};
+    chunk->structure_boxes.bytes = reinterpret_cast<u8*>(&box), chunk->structure_boxes.len = sizeof box;
+    EXPECT_EQ(server::natural_categories(*chunk), kMonsters);
+    chunk->structure_boxes = {}, chunk->biomes = nullptr;
 }
 
 // Against a map, through enough players that come, move and go for the table to grow and its holes to close.

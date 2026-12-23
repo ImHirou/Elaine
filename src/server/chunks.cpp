@@ -458,6 +458,7 @@ void Game::pump_chunks(u64 tick_start_ns) {
         look_at_new_chunk(*a.chunk);  // (server/precipitation.cpp)
         index_portals(*a.chunk);
         poi_.adopt(*a.chunk);  // (PoiManager.checkConsistencyWithBlocks)
+        spawn_categories_ |= natural_categories(*a.chunk);
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();

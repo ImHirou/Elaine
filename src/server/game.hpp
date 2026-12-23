@@ -2890,10 +2890,11 @@ class Game {
     std::vector<std::unique_ptr<Dragon>> dragons_;  // where one is among them: its row's `fuse`
     std::vector<u32> dragon_scratch_;
     std::vector<entity::Handle> dragon_struck_;
-    // Whether a search of `area` misses it though their boxes touch (in_search): a dragon's, which is that wide, where nothing
-    // else that is looked for is.
+    // Whether a search of `area` misses it though their boxes touch (in_search): a dragon's, which is that wide, and
+    // that of one whose class says how large it is, which may be. (Nothing else that is looked for reaches two blocks to a side.)
     bool out_of_sections(u32 row, const world::Aabb& area) const {
-        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kEnderDragon) && !in_search(row, area);
+        return UNLIKELY(ents_.type[row] == proto::gen::entity_type::kEnderDragon || sized_by_class(ents_.type[row])) &&
+               !in_search(row, area);
     }
     bool silent(u32 row) const {  // Entity.isSilent
         const entity::Cold* c = ents_.cold(row);
@@ -3121,6 +3122,9 @@ class Game {
     void spawn_near(SpawnArea::Cell& cell);
     double nearest_spawn_player(double x, double y, double z) const;
     SpawnArea spawn_area_;
+    // The categories that are tried: of which something may come in a chunk that has been here (natural_categories, as each enters
+    // the world). Any other would be tried in every chunk on every tick, for nothing ever fills its cap - a bat's in the nether.
+    u32 spawn_categories_ = 0;
     u64 spawn_pass_ = 0;  // the ticks that spawned: what the grid and the lists below are of
     struct SpawnGridCell {
         i32 gx = 0, gz = 0;

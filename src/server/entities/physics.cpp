@@ -990,6 +990,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // (A young one is the box it is now, a shulker the one its lid makes of it.)
         if (!world::intersects(box, box_of(other))) continue;
+        if (UNLIKELY(sized_by_class(ents_.type[other])) && !in_search(other, box)) continue;  // (as wide as a dragon, some)
         const auto its = hooks_of(ents_.type[other]).pushable;
         const Answer says = LIKELY(its == nullptr) ? Answer::kSuper : its(*this, other);
         if (UNLIKELY(says == Answer::kNo)) continue;
