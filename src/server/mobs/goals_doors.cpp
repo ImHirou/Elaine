@@ -29,11 +29,13 @@ namespace {
 // What BreakDoorGoal.tick has heard and seen (LevelEvent): a blow on the door, the door giving way.
 constexpr u32 kLevelEventZombieAttacksDoor = 1019, kLevelEventZombieBreaksDoor = 1021;
 
-struct BreakDoorState {
-    BlockPos door;   // doorPos: the upper half of the door in its way
+struct DoorState {  // DoorInteractGoal
+    BlockPos door;  // doorPos: the upper half of the door in its way
+    bool has_door;  // hasDoor
+};
+struct BreakDoorState : DoorState {
     i32 break_time;  // breakTime: the ticks it has been at it
     i32 shown;       // lastBreakProgress and one: the stage of the cracks that was last told; nought (-1) as a goal is made
-    bool has_door;   // hasDoor
 };
 
 // DoorBlock.isWoodenDoor: "block instanceof DoorBlock door && door.type().canOpenByHand()" - copper's too.
@@ -46,7 +48,7 @@ bool wooden_door(world::BlockState state) {
 // of the nodes of its path up to the one behind the next - "mob.distanceToSqr(doorPos.getX(), mob.getY(),
 // doorPos.getZ()) <= 2.25": from the block's corner - or else where its head is. The half a block over the node is the
 // one it is at.
-bool door_in_the_way(const Game::MobTick& t, const world::Dimension& world, bool against_something, BreakDoorState& s) {
+bool door_in_the_way(const Game::MobTick& t, const world::Dimension& world, bool against_something, DoorState& s) {
     if (!against_something) return false;
     const ai::Path* path = t.way().nav.path;
     if (!path || path->done()) return false;
@@ -64,7 +66,7 @@ bool door_in_the_way(const Game::MobTick& t, const world::Dimension& world, bool
 }
 
 // DoorInteractGoal.isOpen: of a door that is no longer one, no - and it has none from then on.
-bool door_open(const world::Dimension& world, BreakDoorState& s) {
+bool door_open(const world::Dimension& world, DoorState& s) {
     if (!s.has_door) return false;
     const world::BlockState state = world.block(s.door.x, s.door.y, s.door.z);
     const world::BlockInfo& info = world::block_info_of(state);
@@ -134,6 +136,43 @@ void Goals::break_door_tick(T& t, const Row& row, void* state) {
     // "levelEvent(2001, doorPos, Block.getId(level.getBlockState(doorPos)))": of what is there now - air.
     g.level_event(Game::kLevelEventDestroyBlock, s.door, static_cast<i32>(g.world_.block(s.door.x, s.door.y, s.door.z)));
     t.row = g.ents_.by_slot(t.slot);  // (what the lower half dropped is an entity: rows move)
+}
+
+// ---------------------------------------------------------------------------- a raider's (docs/conventions/raids.md)
+
+const u16 Goals::kOpenDoorState = sizeof(DoorState);
+
+// AbstractIllager.RaiderOpenDoorGoal: "super.canUse() && hasActiveRaid()" - an OpenDoorGoal that is made not to shut the door
+// after it (closeDoor), which is why it does: its canContinueToUse is "closeDoor && ...", no, so it stops with the next look of
+// its selector, and stop shuts the door. (Its tick counts down forgetTime and sees whether the mob is through: both for that
+// canContinueToUse alone.)
+bool Goals::raider_open_door_can_use(T& t, const Row&, void* state) {
+    const Game& g = t.g;
+    if (LIKELY(own<RaiderOwn>(t.mind, mobs::kClassRaider).raid == 0)) return false;  // (before the door: nobody sees which)
+    return door_in_the_way(t, g.world_, (g.ents_.flags[t.row] & entity::flag::kHorizontalCollision) != 0,
+                           *static_cast<DoorState*>(state)) &&
+           g.has_active_raid(t.row);
+}
+bool Goals::open_door_can_continue(T&, const Row&, void*) { return false; }
+void Goals::open_door_start(T& t, const Row&, void* state) {
+    if (const DoorState& s = *static_cast<const DoorState*>(state); s.has_door) t.g.set_door_open(t.row, s.door, true);
+}
+void Goals::open_door_stop(T& t, const Row&, void* state) {
+    if (const DoorState& s = *static_cast<const DoorState*>(state); s.has_door) t.g.set_door_open(t.row, s.door, false);
+}
+
+// Vindicator.VindicatorBreakDoorGoal: a BreakDoorGoal of one whose raid goes on - "hasActiveRaid() && random.nextInt(
+// reducedTickDelay(10)) == 0 && super.canUse()" -, which is not idle while it is at it.
+bool Goals::vindicator_break_door_can_use(T& t, const Row& row, void* state) {
+    return UNLIKELY(t.g.has_active_raid(t.row)) && t.next_int(static_cast<u32>(ai::reduced_tick_delay(10))) == 0 &&
+           break_door_can_use(t, row, state);
+}
+bool Goals::vindicator_break_door_can_continue(T& t, const Row& row, void* state) {
+    return t.g.has_active_raid(t.row) && break_door_can_continue(t, row, state);
+}
+void Goals::vindicator_break_door_start(T& t, const Row& row, void* state) {
+    break_door_start(t, row, state);
+    t.mind.no_action_time = 0;
 }
 
 // LivingEntity.isSwinging: its SwingState has a swing - for as many of its ticks as that lasts, and one more: "if (ticks++ >

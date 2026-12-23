@@ -838,6 +838,57 @@ const GoalOps kGoalOpsTamableAnimalPanic = {Goals::panic_can_use,
                                             Goals::tame_panic_tick,
                                             sizeof(PanicState),
                                             nullptr};
+// (goals_raid.cpp)
+const GoalOps kGoalOpsLongDistancePatrol = {Goals::patrol_can_use, nullptr, nullptr, nullptr, Goals::patrol_tick,
+                                            Goals::kPatrolState,   nullptr};
+const GoalOps kGoalOpsObtainRaidLeaderBanner = {Goals::banner_can_use,
+                                                Goals::banner_can_continue,
+                                                Goals::banner_start,
+                                                Goals::banner_stop,
+                                                Goals::banner_tick,
+                                                Goals::kBannerState,
+                                                nullptr};
+const GoalOps kGoalOpsPathfindToRaid = {Goals::to_raid_can_use, Goals::to_raid_can_continue, nullptr, nullptr,
+                                        Goals::to_raid_tick,    Goals::kToRaidState,         nullptr};
+const GoalOps kGoalOpsRaiderMoveThroughVillage = {Goals::through_village_can_use,
+                                                  Goals::through_village_can_continue,
+                                                  Goals::through_village_start,
+                                                  Goals::through_village_stop,
+                                                  Goals::through_village_tick,
+                                                  Goals::kThroughVillageState,
+                                                  nullptr};
+const GoalOps kGoalOpsRaiderCelebration = {
+    Goals::celebrate_can_use, nullptr, Goals::celebrate_start, Goals::celebrate_stop, Goals::celebrate_tick, 0, nullptr};
+const GoalOps kGoalOpsVindicatorBreakDoor = {Goals::vindicator_break_door_can_use,
+                                             Goals::vindicator_break_door_can_continue,
+                                             Goals::vindicator_break_door_start,
+                                             Goals::break_door_stop,
+                                             Goals::break_door_tick,
+                                             Goals::kBreakDoorState,
+                                             nullptr};
+const GoalOps kGoalOpsRaiderOpenDoor = {Goals::raider_open_door_can_use,
+                                        Goals::open_door_can_continue,
+                                        Goals::open_door_start,
+                                        Goals::open_door_stop,
+                                        nullptr,
+                                        Goals::kOpenDoorState,
+                                        nullptr};
+const GoalOps kGoalOpsHoldGroundAttack = {
+    Goals::hold_ground_can_use, nullptr, Goals::hold_ground_start, Goals::hold_ground_stop, Goals::hold_ground_tick, 0, nullptr};
+const GoalOps kGoalOpsNearestHealableRaiderTarget = {Goals::heal_raider_can_use,
+                                                     Goals::target_can_continue,
+                                                     Goals::heal_raider_start,
+                                                     Goals::target_stop,
+                                                     nullptr,
+                                                     Goals::kTargetState,
+                                                     nullptr};
+const GoalOps kGoalOpsNearestAttackableWitchTarget = {Goals::witch_attack_can_use,
+                                                      Goals::target_can_continue,
+                                                      Goals::nearest_target_start,
+                                                      Goals::target_stop,
+                                                      nullptr,
+                                                      Goals::kTargetState,
+                                                      nullptr};
 
 // By the id of the kind: the generated list has every one in its place. A row that never runs has no functions.
 const GoalOps kGoalOps[mobs::kGoalKinds] = {

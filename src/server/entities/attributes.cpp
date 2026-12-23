@@ -197,7 +197,7 @@ void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
     finalize_animal(row, group);
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
     finalize_bucketed(row, false);                     // (an axolotl's variant, a salmon's size: server/items/mob_buckets.cpp)
-    finalize_raider(row);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/mob_vindicator.cpp)
+    finalize_raider(row, reason);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/raids.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
     if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed
         ents_.make_cold(row).bits |= entity::cold::kLeftHanded;

@@ -1451,7 +1451,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.armadillo.unroll_start", "entity.armadillo.brush", "entity.zoglin.ambient", "entity.zoglin.angry",
           "entity.zoglin.attack",
           # (potent sulfur's geyser as it starts; the bell; the beacon; the vault)
-          "block.potent_sulfur.geyser_eruption", "block.potent_sulfur.geyser_continuous_eruption", "block.bell.use",
+          "block.potent_sulfur.geyser_eruption", "block.potent_sulfur.geyser_continuous_eruption", "block.bell.use", "block.bell.resonate", "event.raid.horn",
           "block.beacon.activate", "block.beacon.ambient", "block.beacon.deactivate", "block.beacon.power_select",
           "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
           "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
