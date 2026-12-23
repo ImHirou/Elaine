@@ -34,7 +34,10 @@ a mind's, and is there too.
 So **porting a mob that spawns** is `mob-ai.md`'s work, and then: read the rule of its type (`mcgen.py pseudo
 net.minecraft.world.entity.SpawnPlacements --method 'static'` names it), enter it in `RULES` with a kind
 `spawn_rules.cpp` has - or a new kind, written there - and the same for a class's own answer; `mcgen.py generate`
-gives the digest to enter and says what is left. A rule is a kind and a block tag, never a type's name in C++.
+gives the digest to enter and says what is left. A rule is a kind and a block tag, never a type's name in C++. (Of everything that
+lives in the water the rules, the places and the obstruction are entered already: those types spawn from the day they think - but
+for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
+`TropicalFish.isMaxGroupSizeReached`.)
 
 **What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,

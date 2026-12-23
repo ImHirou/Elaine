@@ -43,10 +43,6 @@ struct TemptState {
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
 };
-struct StrollState {
-    double wanted[3];
-    bool force_trigger;
-};
 struct LookAtState {
     u64 look_at;    // lookAt: an entity handle
     i32 look_time;  // lookTime
@@ -289,8 +285,6 @@ bool Goals::random_stroll_can_use(T& t, const Row& row, void* state) {
     StrollState& s = *static_cast<StrollState*>(state);
     return random_stroll_draws(t, s, row.n, true, [&] { return ai::default_random_pos(pos_ask(t), 10, 7, s.wanted); });
 }
-
-const u16 Goals::kStrollState = sizeof(StrollState);
 
 // RandomSwimmingGoal: RandomStrollGoal's, with a getPosition of its own - "BehaviorUtils.getRandomSwimmablePos(mob, 10, 7)".
 bool Goals::random_swim_can_use(T& t, const Row& row, void* state) {

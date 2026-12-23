@@ -29,6 +29,10 @@ class Writer;
 
 namespace server {
 
+// A family's own code: `template <> struct ClassCode<Wolf> { static ... };` (a friend of Game, which only names it).
+template <class Family>
+struct ClassCode;
+
 // An answer that a class may leave to its super.
 enum class Answer : u8 { kSuper, kNo, kYes };
 constexpr Answer answer(bool yes) { return yes ? Answer::kYes : Answer::kNo; }

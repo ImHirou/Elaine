@@ -122,6 +122,11 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
     return found;
 }
 
+// RandomStrollGoal, and every class of it: where it wants to go (a RandomSwimmingGoal's class elsewhere keeps the same).
+struct StrollState {
+    double wanted[3];
+    bool force_trigger;
+};
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -410,7 +415,6 @@ struct Goals {
     static bool stroll_can_use(T& t, const Row& row, void* state);
     static bool random_stroll_can_use(T& t, const Row& row, void* state);
     static bool random_swim_can_use(T& t, const Row& row, void* state);  // (RandomSwimmingGoal.canUse)
-    static const u16 kStrollState;  // the size of a RandomStrollGoal's state, for a class of it elsewhere
     static bool towards_home_can_use(T& t, const Row& row, void* state);
     static bool towards_home_can_continue(T& t, const Row& row, void* state);
     static bool stroll_can_continue(T& t, const Row& row, void* state);
