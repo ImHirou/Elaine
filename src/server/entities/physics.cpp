@@ -1028,10 +1028,14 @@ bool Game::push_entities(u32 row, float width, float height) {
         moves == Answer::kSuper
             ? (!dead_or_dying(row) && !movers_[self].body.climbs && (row < np || LIKELY(ticks_there(row)))) || anyhow(row)
             : moves == Answer::kYes;
+    // What a class does of whom it touches, or of who touches it, it does with every tick: neither rests, though they be in the
+    // very same place, and too close for an impulse.
+    if (UNLIKELY(own_code.push != nullptr || own_code.pushes != nullptr)) pushed = true;
     // ...and behind each push, what its class does of whom it pushed. False: it is gone.
     const auto was_pushed = [&](u32 slot) {
         const u32 other = ents_.by_slot(slot);
         if (const auto fn = other == kNone ? nullptr : hooks_of(ents_.type[other]).pushed; UNLIKELY(fn != nullptr)) {
+            pushed = true;
             fn(*this, other, row);
             if ((row = ents_.by_slot(self)) == kNone) return false;
         }
