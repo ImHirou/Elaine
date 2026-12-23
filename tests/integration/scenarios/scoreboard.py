@@ -130,6 +130,7 @@ def scoreboard_counts_what_a_player_is(srv: Server):
     objective is made -, and the deaths and kills; a new body begins again."""
     a, b = _board_start(srv, "Alice", "Bob")
     run_command(a, "gamemode survival Bob")
+    run_command(a, "gamerule minecraft:natural_health_regeneration false")      # (or it is another number before both have read it)
     kinds = ("health", "food", "air", "armor", "xp", "level", "deathCount", "playerKillCount", "totalKillCount")
     for slot, kind in zip(("list", "sidebar", "below_name", "sidebar.team.red", "sidebar.team.blue", "sidebar.team.green", "sidebar.team.gold", "sidebar.team.aqua",
                            "sidebar.team.gray"), kinds):

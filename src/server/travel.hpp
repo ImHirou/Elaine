@@ -32,6 +32,7 @@
 #include "proto/wire.hpp"
 #include "server/boss_bars.hpp"
 #include "server/mail.hpp"
+#include "server/records/scoreboard.hpp"
 
 namespace server {
 
