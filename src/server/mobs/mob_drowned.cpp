@@ -108,7 +108,7 @@ struct ClassCode<struct Drowned> {
         Game& g = t.g;
         ai::Mind& m = t.mind;
         const bool wants = wants_to_swim(g, t.row, m);
-        // (One that rests has no base tick, and it is that which has it swim, or no longer, to who sees it: updateSwimming.)
+        // (One that rests has no base tick, and it is the next one's that has it swim, or no longer, to who sees it: updateSwimming.)
         if (UNLIKELY(wants != g.movers_[t.slot].body.wants_to_swim)) g.wake(t.slot);
         double vel[3] = {g.ents_.vx[t.row], g.ents_.vy[t.row], g.ents_.vz[t.row]};
         if (wants && t.self.in_water) {

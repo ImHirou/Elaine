@@ -80,9 +80,11 @@ ALWAYS_INLINE BlockPos block_of(const entity::Store& e, u32 row) {
     return {floor_i(e.x[row]), floor_i(e.y[row]), floor_i(e.z[row])};
 }
 
+}  // namespace
+
 // Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by thirty degrees at
 // the most each way.
-void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) {
+void Goals::look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) {
     const double sd = std::sqrt(xd * xd + zd * zd);
     const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
     const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
@@ -91,8 +93,6 @@ void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) 
     const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -30.0f, 30.0f);
     if (std::isfinite(yaw)) its_yaw = yaw;  // Entity.setYRot
 }
-
-}  // namespace
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
 const u16 Goals::kSwellState = sizeof(SwellState);
@@ -404,11 +404,11 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
     }
     s.strafing_time1 = strafing + 1;
     SkeletonOwn& own_state = own<SkeletonOwn>(t.mind, mobs::kClassAbstractSkeleton);
-    if (g.ents_.living_flags[t.row] & 1) {  // isUsingItem
+    if (g.mob_uses(t.row)) {
         if (!sees && s.see_time < -60) {
             g.mob_stop_using(t.row, t.mind);
         } else if (sees) {
-            const i32 pulled = g.tick_count(t.row) - own_state.use_since;  // getTicksUsingItem
+            const i32 pulled = t.mind.use_ticks;  // getTicksUsingItem
             if (pulled >= 20) {
                 g.mob_stop_using(t.row, t.mind);
                 // BowItem.getPowerForTime
@@ -517,7 +517,7 @@ bool Goals::flee_sun_can_use(T& t, const Row&, void* state) {
         const i32 dx = static_cast<i32>(t.next_int(20)) - 10, dy = static_cast<i32>(t.next_int(6)) - 3;
         const i32 dz = static_cast<i32>(t.next_int(20)) - 10;
         const BlockPos pos{at.x + dx, at.y + dy, at.z + dz};
-        if (g.sees_sky(pos) || !(g.walk_target_value(t.type.walk_value, pos) < 0.0f)) continue;
+        if (g.sees_sky(pos) || !(walk_value(&t, pos) < 0.0f)) continue;
         s.wanted[0] = static_cast<double>(pos.x) + 0.5, s.wanted[1] = static_cast<double>(pos.y);
         s.wanted[2] = static_cast<double>(pos.z) + 0.5;
         return true;

@@ -295,7 +295,7 @@ void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool win
 }
 
 // checkWalls: what is in the way of a part of it goes, without a drop - and what it cannot take away slows it. True: there was
-// some of that. (The game rule mob_griefing: as it is made, on.)
+// some of that. Without the game rule mob_griefing it takes nothing away.
 bool Game::dragon_breaks(const world::Aabb& box) {
     const i32 x0 = floor_int(box.min[0]), y0 = floor_int(box.min[1]), z0 = floor_int(box.min[2]);
     const i32 x1 = floor_int(box.max[0]), y1 = floor_int(box.max[1]), z1 = floor_int(box.max[2]);
@@ -305,7 +305,7 @@ bool Game::dragon_breaks(const world::Aabb& box) {
             for (i32 z = z0; z <= z1; ++z) {
                 const world::BlockState state = world_.block(x, y, z);
                 if (LIKELY(world::is_air(state)) || one_of(mobs::kDragonTransparent, state)) continue;
-                if (one_of(mobs::kDragonImmune, state))
+                if (!mob_griefing_ || one_of(mobs::kDragonImmune, state))
                     hit_wall = true;
                 else
                     destroyed |= remove_block({x, y, z});
@@ -372,7 +372,7 @@ void Game::dragon_dying(u32 row) {
 
 // EnderDragon.tickDeath: ten seconds in which it rises, by a tenth of a block a tick; from the hundred and fiftieth tick on its
 // experience comes in ten lots of eight hundredths, and a fifth at the end - twelve thousand for the first dragon of its fight,
-// five hundred for any other. (The game rule mob_drops: as it is made, on.) False: it is gone. `row` is where it is afterwards:
+// five hundred for any other - none without the game rule mob_drops. False: it is gone. `row` is where it is afterwards:
 // orbs are entities.
 bool Game::dragon_tick_death(u32& row) {
     const entity::Handle self = ents_.handle(row);
@@ -382,14 +382,14 @@ bool Game::dragon_tick_death(u32& row) {
     d.death_time = java_add(d.death_time, 1);
     const float whole = static_cast<float>(fights && !dragon_was_killed_before() ? 12000 : 500);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    if (d.death_time > 150 && d.death_time % 5 == 0) award_experience(x, y, z, floor_int(whole * 0.08f));
+    if (d.death_time > 150 && d.death_time % 5 == 0 && mob_drops_) award_experience(x, y, z, floor_int(whole * 0.08f));
     if (d.death_time == 1 && !silent(ents_.resolve(self)))
         global_level_event(kEventDragonDeath, {floor_int(x), floor_int(y), floor_int(z)}, 0);
     if ((row = ents_.resolve(self)) == kNone) return false;
     ents_.y[row] = y + 0.10000000149011612;  // "move(MoverType.SELF, new Vec3(0.0, 0.1f, 0.0))"
     for (double (&part)[3] : d.body.part) part[1] = part[1] + 0.10000000149011612;
     if (d.death_time < 200) return true;
-    award_experience(x, ents_.y[row], z, floor_int(whole * 0.2f));
+    if (mob_drops_) award_experience(x, ents_.y[row], z, floor_int(whole * 0.2f));
     if ((row = ents_.resolve(self)) == kNone) return false;
     if (fights) fight_dragon_killed(row);
     if ((row = ents_.resolve(self)) != kNone) kill_entity(row, kNone);  // "remove(KILLED); gameEvent(ENTITY_DIE)"

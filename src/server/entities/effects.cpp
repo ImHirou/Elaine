@@ -365,12 +365,16 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
     item::potion_effects(stack, given);
     const float scale = item::potion_duration_scale(stack);
     const u32 self = ents_.slot[pi];
+    // ("Player player = user instanceof Player p ? p : null": what a mob drinks is nobody's doing.)
+    const u32 by = pi < players_.size() ? self : kNone;
     for (const item::EffectInstance& i : given) {
+        const u32 row = ents_.by_slot(self);  // (one of them may be the end of a mob, and what it leaves moves rows)
+        if (row == kNone) return;
         const entity::Effect e = entity::Effect::of(i).scaled(scale);
         if (fx::kInfo[e.effect].instantaneous)
-            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self, self);
+            apply_instant_effect(row, e.effect, e.amplifier, 1.0, by, by);
         else
-            add_effect(pi, e);
+            add_effect(row, e);
     }
 }
 
@@ -539,9 +543,10 @@ void Game::tell_effects(u32 pi, u32 of) {
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
     switch (fx::kInfo[e.effect].kind) {
         case fx::kKindWeaving: {
-            // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
-            // made with here, on. Fifteen places drawn in the cube about its feet; of them the first
-            // two or three that can be replaced and have something sturdy under them become cobwebs.
+            // WeavingMobEffect: "if (mob instanceof Player || getGameRules().get(MOB_GRIEFING))".
+            // Fifteen places drawn in the cube about its feet; of them the first two or three that can be replaced and have
+            // something sturdy under them become cobwebs.
+            if (!mob_griefing_ && row >= players_.size()) break;
             const u32 wanted = 2 + random_int(2);  // Mth.randomBetweenInclusive(random, 2, 3)
             const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
             BlockPos webs[3];

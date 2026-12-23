@@ -91,7 +91,8 @@ CLASSES = {
     "ZombieVillager": {
         "class": ZOMBIE + "ZombieVillager", "hooks": True,
         "ambient": "entity.zombie_villager.ambient", "baby": (0.49, 0.98, 0.67),
-        "saves": ["Offers", "Gossips", "Xp", "ConversionTime", "ConversionPlayer"],
+        # (DueTrades is this server's own: merchants.hpp.)
+        "saves": ["Offers", "DueTrades", "Gossips", "Xp", "ConversionTime", "ConversionPlayer"],
         "declares": {
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "finalizeSpawn": "ported",
             "initializeZombieVillagerData": "ported", "tick": "ported", "mobInteract": "ported", "convertsInWater": "ported",
