@@ -2898,6 +2898,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:armor_stand]"), b.select(1), b.action(5), lock.sync(),
                              console("tp @e[type=minecraft:item] {} {} {}".format(at(0, 0, 0)[0] + 0.5, at(0, 2, 0)[1], at(0, 0, 3)[2] + 0.5)), beat(8)))
         step("...and is over", ticks=100, about=[at(0, 1, 3)], action=lambda: console("kill @e[type=minecraft:item]"))
+        # (Thrown from the middle of a block it ends its first tick, in which it is heard, on the edge of one: from a quarter further.)
+        console("tp {} {} {} {}".format(name_b, at(0, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, 0)[2] + 0.75))
+        idle(3)
         step("a snowball of B's lands by a sensor: the shrieker hears that click, for B", ticks=110, heard=True,
              action=lambda: (setblock(at(1, 1, 5), "minecraft:sculk_sensor"), setblock(at(0, 2, 6), "minecraft:stone"), b.select(2), b.look(0.0, 0.0),
                              lock.sync(), b.c.send("use_item", mc.varint(0) + mc.varint(905) + struct.pack(">ff", 0.0, 0.0))))
