@@ -67,6 +67,39 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
   the rest. The log keeps what the slowest game or a traveller has not read yet.
 
+## The test client and the probe
+
+`mcproto.Client` keeps what it is told of the four systems as a vanilla client does (its section "what is kept of what players did": every
+field of every packet, and the handlers it was read from). `stats`, `advancements`, `book`, `book_settings`, `objectives`, `shown_objectives`,
+`scores` and `teams` are the last word of each; `stat_packets`, `advancement_packets`, `book_packets`, `score_packets`, `tab_packets`, `ghosts`
+and `toasts` are lists, in the order things came.
+
+- **Every packet makes the model anew**: `before = c.scores` stays what it was. The lists grow: take `c.score_packets[mark:]`.
+- **What a client throws at is an assertion** - an objective added twice, somebody taken out of a team that is not theirs -, and so is what it
+  only passes over where a vanilla server never sends it: a score of an objective or progress of an advancement it was not told of, a team
+  that is there already, a recipe removed that it does not know. One thing looks like that and is vanilla's: `set_display_objective` with an objective
+  the client does not have shows nothing there (`ServerScoreboard.setDisplayObjective`, `getStopTrackingPackets`).
+- **`recv()` hands none of these packets out**; `wait(name)` does, for this and for whatever else the model takes. It waits for the next one:
+  what came before it is in the model. It gives up after `rounds` answers to a ping (600; `ask_stats` 40), or when none comes, and says what did.
+- An entry of a registry has its namespace (`"minecraft:crafting_shaped"`), an item is its number, a stack `(item, count, components)`; a display
+  has the field names of its codec (`crafting_station`, `contents`). A tag among a recipe's ingredients is `"#minecraft:planks"`. `teams[...]["death_messages"]`
+  is None: no packet says it.
+
+`tools/vanilla/records_probe.py` plays the modules of `tools/vanilla/record_steps/` (`__init__.py`: what one has; `Probe`: what it has in its
+hands) to two clients on both servers: `compare.py records_probe -k <part>`. `--selftest` tries the decoders and the model on packets written
+out by hand, without a server: run it after a change of either. What to know when writing steps:
+
+- What a number means only on its server is left out: an entity's id, **a recipe's display id and its group** (`book()` in `record_steps/client.py`),
+  where an advancement lies among its siblings. Names, UUIDs and times are replaced by the probe.
+- Players' own ticks go on in a game that stands, one a loop, and how many loops there are is nobody's to say: a statistic that counts ticks
+  (`play_time`, `time_since_rest`) is compared by its being there.
+- Whoever joins has had its first twenty-five loops before `third()` returns: the advancements and recipes of `tick`, `inventory_changed` and
+  `location` have come.
+- The part `clients` says what a module broke off with and where, and what a client could make nothing of. A row there on vanilla's side is a
+  mistake of the module or of the test client.
+- A module that breaks off, or is not through in four minutes, loses none of the steps it had - if it has one part, keeps a dict of its parts,
+  or puts them into `p.steps(part)` -, and the next one is played. A loop of a module's own that waits for something counts its rounds.
+
 ## What is left out
 
 (Entered by whoever leaves it out, with why.)
