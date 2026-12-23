@@ -250,7 +250,8 @@ struct Death {
 
 struct Fell {
     Drops drops;
-    std::vector<u16> potions;  // of the stacks in `drops`, 0xFFFF for none
+    std::vector<u16> potions;     // of the stacks in `drops`, 0xFFFF for none
+    std::vector<i16> amplifiers;  // ...and of an ominous bottle among them (-1: it is none)
     bool operator==(const Drops& want) const { return drops == want; }
 };
 
@@ -268,6 +269,7 @@ Fell dies(u32 type, World w = {}, Death d = {}) {
         if (out[i].count <= 0) continue;
         fell.drops.emplace_back(out[i].item, out[i].count);
         fell.potions.push_back(out[i].potion);
+        fell.amplifiers.push_back(out[i].amplifier);
     }
     EXPECT_EQ(w.float_at, w.floats.size()) << "float draws that were not made";
     EXPECT_EQ(w.int_at, w.ints.size()) << "int draws that were not made";
@@ -325,7 +327,11 @@ TEST(Loot, ACaptainWithoutARaidLeavesItsBottle) {
     constexpr i8 kHasRaid = 1, kCaptain = 2;
     Death d;
     d.dead.raider = kCaptain;
-    EXPECT_EQ(dies(et::kPillager, drawn({3}), d), (Drops{{it::kOminousBottle, 1}}));
+    for (const u32 more : {0u, 3u, 4u}) {
+        const Fell bottle = dies(et::kPillager, drawn({more}), d);
+        EXPECT_EQ(bottle, (Drops{{it::kOminousBottle, 1}}));
+        EXPECT_EQ(bottle.amplifiers, (std::vector<i16>{static_cast<i16>(more)}));
+    }
     EXPECT_EQ(dies(et::kVindicator, {}, d), Drops{});
     for (const i8 other : {i8{-1}, i8{0}, kHasRaid, static_cast<i8>(kHasRaid | kCaptain)}) {
         d.dead.raider = other;

@@ -2680,7 +2680,7 @@ TEST(Tracker, ASnifferIsShownWithWhatItDoes) {
 }
 
 TEST(Tracker, WhoStandsInAVillageIsShownAsWhatATagSaidOfThem) {
-    // Those of a structure that have no mind yet: a villager's and a zombie villager's kind, trade and level, a cat's and a
+    // Those that a structure comes with: a villager's and a zombie villager's kind, trade and level, a cat's and a
     // horse's coat, a zombie nautilus's variant - and nothing of one nobody said anything about.
     namespace reg = proto::reg;
     namespace gen = proto::gen;

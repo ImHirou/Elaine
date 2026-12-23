@@ -373,8 +373,8 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
         }
         case sp::kObstructWarden: {
             // Mob's, and "level.noCollision(this, getType().getDimensions().makeBoundingBox(position()))". (One that is called up
-            // is finished before it is asked, and lies in the ground by then, a block high - Warden.getDefaultDimensions: of what
-            // is wet over that, and of who is, Mob's does not ask.)
+            // is finished before it is asked, and lies in the ground by then, a block high - Warden.getDefaultDimensions: Mob's
+            // asks what is wet and who is in that, and what is wet in the block over it, where the box ends.)
             const world::Aabb whole = box;
             if (why == SpawnReason::kTriggered) box.max[1] = y + 1.0;
             return !liquid() && unobstructed() && spawn_no_collision(why, whole);

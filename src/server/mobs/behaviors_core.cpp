@@ -83,11 +83,16 @@ void Behaviors::look_sink_stop(T& t, const Row&, void*) { ai::erase_memory(*t.br
 
 namespace {
 
-// reachedTarget: "walkTarget.getTarget().currentBlockPosition().distManhattan(body.blockPosition()) <= getCloseEnoughDist()"
+// reachedTarget: "walkTarget.getTarget().currentBlockPosition().distManhattan(body.blockPosition()) <= getCloseEnoughDist()".
+// (Vec3i.distManhattan: ints that wrap, added as floats, and an int again. A tag may send somebody to any block: a warden goes
+// and looks where its `listener` says that something was.)
 bool reached_target(Game::MobTick& t, ai::WalkTarget& walk) {
     const BlockPos at = Behaviors::current_block(t.g, walk.target);
-    const i32 far = std::abs(at.x - floor_i(t.self.x)) + std::abs(at.y - floor_i(t.self.y)) + std::abs(at.z - floor_i(t.self.z));
-    return far <= walk.close_enough;
+    const auto far = [](i32 to, double from) {
+        const i32 by = java_sub(floor_i(from), to);
+        return static_cast<float>(by < 0 ? java_sub(0, by) : by);
+    };
+    return java_int(static_cast<double>(far(at.x, t.self.x) + far(at.y, t.self.y) + far(at.z, t.self.z))) <= walk.close_enough;
 }
 
 // tryComputePath: a path to the target - one that does not reach it is taken too, and since when it cannot be
@@ -188,8 +193,8 @@ void Behaviors::move_sink_tick(T& t, const Row& row, void* state) {
     ai::Memory* m = ai::memory_of(b, d, mobs::kMemoryWalkTarget);
     if (!m) return;
     const BlockPos at = current_block(t.g, m->v.walk.target);
-    const double dx = static_cast<double>(at.x - s.last.x), dy = static_cast<double>(at.y - s.last.y),
-                 dz = static_cast<double>(at.z - s.last.z);
+    const double dx = static_cast<double>(at.x) - s.last.x, dy = static_cast<double>(at.y) - s.last.y,
+                 dz = static_cast<double>(at.z) - s.last.z;  // Vec3i.distSqr
     if (dx * dx + dy * dy + dz * dz > 4.0 && try_compute_path(t, s, m->v.walk)) {
         s.last = current_block(t.g, m->v.walk.target);
         move_sink_start(t, row, state);

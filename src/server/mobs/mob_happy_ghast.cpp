@@ -83,7 +83,8 @@ bool Code::stays_still(const Game& g, u32 row) { return g.ents_.shown(row, ed::h
 // its tracker knows it told them of is as it was.
 void Code::set_still(Game& g, u32 row, i32 timeout) {
     HappyGhastOwn& o = happy(g, row);
-    if (o.still_timeout <= 0 && timeout > 0) {
+    const bool begins = o.still_timeout <= 0 && timeout > 0;
+    if (begins) {
         const entity::Store& e = g.ents_;
         g.scratch_.clear();
         write_packet(g.scratch_, g.s_.compression_threshold,
@@ -94,6 +95,9 @@ void Code::set_still(Game& g, u32 row, i32 timeout) {
     o.still_timeout = timeout;
     g.ents_.set_shown(row, ed::happy_ghast::kStaysStill, timeout > 0);
     among_walls(g, row);
+    // (One that carries somebody is among the walls already, and was one to nobody but its kind: what lies in it hears of it
+    // now.)
+    if (begins) g.wake_at_wall(row);
 }
 
 // canBeCollidedWith(other): of a grown one that lives, anybody while it stays where it is - and another happy ghast while it

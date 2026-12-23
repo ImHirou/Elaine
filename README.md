@@ -20,12 +20,12 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                                | 🚧 In progress                     | 🔜 Next              | ⬜ Later                    |
 | ------------------------------------- | --------------------------------- | ------------------- | -------------------------- |
-| Protocol 26.3                         | Items (417/529, 105 in part)      | Villagers & trading | Advancements & statistics  |
+| Protocol 26.3                         | Items (440/529, 88 in part)       | Villagers & trading | Advancements & statistics  |
 | Encryption                            | Commands (44/89)                  | World border        | Scoreboards & teams        |
 | Chunks & light                        | Block entities (48/49, 1 in part) |                     | Movement checks            |
-| World saving                          | Projectiles (15/16, 1 in part)    |                     | Whitelist & bans           |
-| Anvil worldtype import                | Vehicles (11/13, 1 in part)       |                     | RCON                       |
-| Physics                               | Mobs (0/90, 42 in part)           |                     | Proxy support              |
+| World saving                          | Vehicles (13/14, 1 in part)       |                     | Whitelist & bans           |
+| Anvil worldtype import                | Mobs (64/90, 20 in part)          |                     | RCON                       |
+| Physics                               |                                   |                     | Proxy support              |
 | Entity tracking                       |                                   |                     | Secure chat                |
 | Inventory                             |                                   |                     | 500 players in online mode |
 | Fluids                                |                                   |                     | Lua plugins                |
@@ -48,6 +48,7 @@ is compared with a real vanilla server before it is called done.
 | Enchantments                          |                                   |                     |                            |
 | Weather                               |                                   |                     |                            |
 | Fishing                               |                                   |                     |                            |
+| Projectiles                           |                                   |                     |                            |
 
 <!-- End of what roadmap.py writes. -->
 

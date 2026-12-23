@@ -140,7 +140,8 @@ LLAMA_DATA = _constants("entities.hpp", "llama")            # ...and of a llama:
 HORSE_DATA = _constants("entities.hpp", "abstract_horse")   # ...of a horse of any kind: HORSE_DATA["kIdFlags"] (2 tame, 8 bred, 16 it grazes)
 COAT_DATA = _constants("entities.hpp", "horse")           # ...of a horse: COAT_DATA["kIdTypeVariant"] (its coat, and its markings << 8)
 CAT_DATA = _constants("entities.hpp", "cat")              # ...of a cat: its variant, its sound variant
-VILLAGER_DATA = _constants("entities.hpp", "villager")    # ...of a villager: VILLAGER_DATA["kVillagerData"] (its kind, its trade, its level)
+VILLAGER_DATA = {**_constants("entities.hpp", "abstract_villager"), **_constants("entities.hpp", "villager")}  # ...of a villager:
+                                                               # its kind, its trade, its level (["kVillagerData"]), how long its head shakes
 ZOMBIE_VILLAGER_DATA = _constants("entities.hpp", "zombie_villager")    # ...the same of a zombie villager
 ZOMBIE_NAUTILUS_DATA = _constants("entities.hpp", "zombie_nautilus")    # ...of a zombie nautilus: its variant
 CAMEL_DATA = _constants("entities.hpp", "camel")          # ...of a camel: CAMEL_DATA["kLastPoseChangeTick"] (less than nothing: it lies since)

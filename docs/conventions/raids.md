@@ -75,8 +75,8 @@ captain) is `loot::Who::raider`.
 Drunk of a bottle, a **bad omen** does nothing until its holder - a player, no spectator, not in peace - stands in a village that has no raid
 about it whose omen is at its most (5). Then it is a **raid omen** of thirty seconds (`apply_effect_tick`), and the place is remembered
 (`Player::raid_omen_at`: `raid_omen_position`, kept, and taken along to another dimension - where the raid then is; not by who comes back from the
-dead or the end). In its last tick that is `create_or_extend_raid`: no raid in the nether, nor where the rule `raids` says no. The bad omen is there for
-a tick more than the raid omen that came of it: the walk over the effects ends where one of them is new (`tick_effects`).
+dead or the end). In its last tick that is `create_or_extend_raid`: no raid in the nether, nor where the rule `raids` says no. The bad omen is still
+there in the tick the raid omen comes in, and goes in the next: the walk over the effects ends where one of them is new (`tick_effects`).
 
 ## An illager that casts spells
 

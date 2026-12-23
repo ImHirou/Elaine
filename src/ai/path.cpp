@@ -203,16 +203,20 @@ namespace {
 // Mth.sqrt(float): the double's root, as a float.
 ALWAYS_INLINE float mth_sqrt(float v) { return static_cast<float>(std::sqrt(static_cast<double>(v))); }
 
-// Node.distanceTo(Node) and (BlockPos): floats, squared and added as floats.
+// Node.distanceTo(Node) and (BlockPos): floats, squared and added as floats - of the differences of ints, which wrap: the place a
+// way is asked to may be one that a tag says, which is any.
 ALWAYS_INLINE float distance(i32 ax, i32 ay, i32 az, i32 bx, i32 by, i32 bz) {
-    const float xd = static_cast<float>(bx - ax), yd = static_cast<float>(by - ay), zd = static_cast<float>(bz - az);
+    const float xd = static_cast<float>(java_sub(bx, ax)), yd = static_cast<float>(java_sub(by, ay)),
+                zd = static_cast<float>(java_sub(bz, az));
     return mth_sqrt(xd * xd + yd * yd + zd * zd);
 }
 // Node.distanceManhattan
 ALWAYS_INLINE float manhattan(i32 ax, i32 ay, i32 az, i32 bx, i32 by, i32 bz) {
-    const float xd = static_cast<float>(std::abs(bx - ax)), yd = static_cast<float>(std::abs(by - ay)),
-                zd = static_cast<float>(std::abs(bz - az));
-    return xd + yd + zd;
+    const auto apart = [](i32 a, i32 b) {
+        const i32 d = java_sub(b, a);
+        return static_cast<float>(d < 0 ? java_sub(0, d) : d);
+    };
+    return apart(ax, bx) + apart(ay, by) + apart(az, bz);
 }
 
 // Target: a node of its own (not the map's) at a target's cell, the nearest node the search came by

@@ -12,7 +12,7 @@ HANGS = ',attributes:[{id:"minecraft:flying_speed",base:0d}]'
 NO_SPEED = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
 HARNESS = ',equipment:{body:{id:"minecraft:red_harness",count:1}}'
 GHAST, HAPPY = mc._constants("entities.hpp", "ghast"), mc._constants("entities.hpp", "happy_ghast")
-BABY = mc.AGEABLE_DATA["kBaby"]
+BABY, HEALTH = mc.AGEABLE_DATA["kBaby"], mc.DATA["kHealth"]
 WARNS, SHOOTS = 1015, 1016
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
@@ -134,7 +134,8 @@ def record(p) -> dict:
             lock.console(f'summon minecraft:fireball {x + 0.5!r} {y + 0.2!r} {z + 0.5!r} {{Tags:["mp"],Motion:[1d,0d,0d],acceleration_power:0d,ExplosionPower:0b{sent}}}')
             lock.sync()
             step(8)
-            out.append((f"a fireball, {name}", {"health": p.of_tag(tag, "Health"), "events": [event for who, event in a.events if who == eid],
+            # (As A was told it: nobody finds by a selector who is dying. One that has all its health need not be told of it.)
+            out.append((f"a fireball, {name}", {"health": a.data.get(eid, {}).get(HEALTH, 10.0), "events": [event for who, event in a.events if who == eid],
                                                 "discs": p.items_of(known).count("kMusicDiscTears"), "fireballs": len(p.new_of("kFireball", known))}))
         return out
 

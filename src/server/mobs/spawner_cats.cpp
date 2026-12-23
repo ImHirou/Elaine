@@ -9,7 +9,6 @@
 #include "server/mobs/spawning.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
-#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_SPAWNING_HPP
 
 namespace server {
@@ -22,8 +21,6 @@ namespace entity_type = proto::gen::entity_type;
 namespace {
 
 constexpr i32 kEvery = 1200;  // TICK_DELAY
-// A cat without a mind would stand where it was put for ever: none comes before it thinks.
-constexpr bool kCatsThink = gen::mobs::kMobOf[entity_type::kCat] != gen::mobs::kNoMob;
 // The hut's pieces are what a chunk keeps the boxes of.
 static_assert(sp::kOverrides[sp::kOverrideOf[sp::kSwampHut]][sp::kMonster].box == sp::kPieceBox);
 
@@ -33,7 +30,6 @@ void Game::tick_cat_spawner(bool) {
     CatSpawner& s = custom_spawners_.cats;
     if (LIKELY(--s.next_tick > 0)) return;
     s.next_tick = kEvery;
-    if (!kCatsThink) return;
     // ServerLevel.getRandomPlayer: of those who live, a spectator too
     u32 alive_ones = 0;
     const u32 np = static_cast<u32>(players_.size());

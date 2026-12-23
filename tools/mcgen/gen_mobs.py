@@ -302,7 +302,7 @@ GOALS = {
     "OfferFlowerGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                         "digest": {"OfferFlowerGoal": "2260af1fe14e"}},
     # DefendVillageTargetGoal (mob_iron_golem.cpp): a player of whom a villager about it thinks a hundred worse than nothing -
-    # by what that one has made of the blows it took, and what a tag says it has heard (Game::villager_reputation).
+    # by what that one has made of the blows it took, and has heard of others (Villagers::reputation).
     "DefendVillageTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                 "digest": {"target.DefendVillageTargetGoal": "f6c2e00b778d", "target.TargetGoal": "49958e882dbb"}},
     # ---- a zombie at a door (goals_doors.cpp; DoorInteractGoal is the class of it). A row that comes and goes: `late`.
@@ -807,8 +807,8 @@ PORTED_MOBS = {
         },
     },
     # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
-    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (The game rule mob_griefing, which
-    # its aiStep asks before it lays snow: as it is made, on - there are no rules of griefing here yet.)
+    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (Its aiStep asks
+    # the game rule mob_griefing before it lays snow.)
     "SnowGolem": {
         "class": ENTITY + "animal.golem.SnowGolem",
         "ambient": "entity.snow_golem.ambient", "water_sensitive": True,
@@ -2904,6 +2904,8 @@ inline constexpr unsigned char kFloor[] = {
         own = chain[:chain.index("Mob")]
         if not own or any(c not in PORTED_MOBS for c in own):
             continue
+        if any("left_out" in gen_brains.BRAINS.get(c, {}) for c in own):
+            continue    # (its class is here and its brain is not yet: it does not think - gen_brains.brains_here)
         facts = dict(MOB_DEFAULTS)
         for cls in reversed(own):           # (the class nearest the type's own says last)
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})

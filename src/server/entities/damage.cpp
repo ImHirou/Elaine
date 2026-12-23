@@ -482,8 +482,12 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (dead_or_dying(row)) return false;
     // "if (source.is(DamageTypeTags.IS_FIRE) && hasEffect(MobEffects.FIRE_RESISTANCE)) return false"
     if (UNLIKELY(ents_.effects.has(ents_.slot[row], fx::kFireResistance)) && source.is(dmg::kTagIsFire)) return false;
-    if (UNLIKELY(player && sleeping(row))) stop_sleep_in_bed(row, true, true);  // "if (isSleeping()) stopSleeping()"
-    if (!player) mind_hurt(row);                                                // "noActionTime = 0"
+    if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
+        const u32 its = ents_.slot[row];
+        get_up(row);
+        if ((row = ents_.by_slot(its)) == kNone) return false;
+    }
+    if (!player) mind_hurt(row);  // "noActionTime = 0"
     if (damage < 0.0f) damage = 0.0f;
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
@@ -579,7 +583,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
                 die(row, source);
         }
     } else if (full) {
-        make_sound(row, hurt_sound(row, source, false));  // playHurtSound
+        // playHurtSound: Mob's, "resetAmbientSoundTime()", and LivingEntity's behind it
+        if (ai::Mind* const mind = mind_of(slot)) reset_ambient_sound(row, *mind);
+        make_sound(row, hurt_sound(row, source, false));
     }
     // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
     if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
@@ -863,6 +869,11 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
+        const entity::Handle dies = ents_.handle(row);
+        get_up(row);
+        if ((row = ents_.resolve(dies)) == kNone) return;
+    }
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
         if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
@@ -1174,7 +1185,7 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if (burned && !strike(dmg::kOnFire, 1.0f)) return false;
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
-        // ("isInWall": LivingEntity's, "!isSleeping() && super.isInWall()" - of a player that sleeps the bed says so.)
+        // (LivingEntity.isInWall: "!isSleeping() && super.isInWall()". Of a player that sleeps the bed says so.)
         if ((hurts & phys::kHurtInWall) && LIKELY(!sleeping(row)) && !strike(dmg::kInWall, 1.0f)) return false;
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }

@@ -125,20 +125,16 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: a villager is a body that stands where it was
+mind to be made: one without is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
 of stays in the chunk and is asked about again when it next begins to tick; a chunk that has nothing left costs nothing.
 
-**Who has no mind to walk out of a block by is put beside it** (`Game::watch_room`, `make_room`), which is not vanilla's. Some of a
-village's people come to stand on a bed that they are over by a fiftieth, with their eyes in the ceiling: in vanilla the first hurt
-sends them off, by their brain; here they would stand there and be dead in ten seconds. So a mob that has no mind here (nor `NoAI`), and
-that a block smothers when it has come to stand, is put once at the nearest place within a block where it has room; if there is none it
-stays. It is asked from when its structure makes it, or its chunk brings it back, until it first rests: whom a command puts into a wall
-stays in it, a mob with a mind is left to it, and `in_wall` hurts as ever. **Not as it is made**: a third of a snowy village's villagers
-have their box in a block then, most by a fiftieth of a side wall or under a ceiling that they fall out of, and stand where vanilla has
-them. **A type leaves this with its mind, and when none is left both functions go.**
+**Who comes to stand in a block walks out of it by itself**, as in vanilla: some of a village's people come to stand on a bed that they
+are over by a fiftieth, with their eyes in the ceiling, and the first hurt sends them off, by their brain. A third of a snowy village's
+villagers have their box in a block as they are made, most by a fiftieth of a side wall or under a ceiling that they fall out of, and
+stand where vanilla has them. Nobody is moved (there was a time when those without a mind were, and that is over).
 
 **Then its herds.** `ChunkStatus.SPAWN`: `spawnMobsForChunkGeneration` puts animals where the light lets them be, and a chunk is lit in
 the world - so a generated chunk is marked (`Chunk::spawn_pending`, kept in its file's flags) and the game makes its
@@ -249,7 +245,7 @@ the three strategies, the class's own rules, and the mob made, finished and hear
 `sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
 
 **Cats** (`CatSpawner`): once in 1200 ticks, by one of the players, in a village with over four beds held or in a witch's hut (whose pieces' boxes a
-chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`VillageSiege`): rolled for at the clock's marker
+chunk has: `kSwampHut`). **A siege** (`VillageSiege`): rolled for at the clock's marker
 `roll_village_siege` (`at_marker`), twenty zombies about a player who is in a village (`villages.md`).
 
 ## What a mob costs, and how long somebody lived there
@@ -289,7 +285,7 @@ before that, the first too, and a frog is drawn like any other and never young f
 of a group are young, and each is one of two variants that the first drew (`SpawnGroup::pair`). Null for a mob that is made alone
 (`/summon`, an egg).
 
-**What a villager and a zombie villager are** is settled ahead of the rest - a villager, which has no mind yet, is finished too -
+**What a villager and a zombie villager are** is settled ahead of the rest
 (`finalize_villager_kind`, `VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
 said it, or they were ever saved (`Cold::villager_settled`). Until then one is what its class makes it: of the plains, a zombie
 villager with a trade of its own drawing, and nobody is told. Whoever changes what one is does it by `Cold::be_villager`, which knows
@@ -302,7 +298,7 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **Of the custom spawners** those whose file is empty ("The custom spawners").
+- **Of the custom spawners** the patrols': `spawner_patrols.cpp` is empty.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
@@ -341,8 +337,6 @@ what a client is not told.
   peaceful game does not make. `who_a_chunk_came_with_is_made_by_the_rules`: tags written into a chunk's file by hand - a player's, of
   which nobody is made, a rider's and its mount's, in peace and not. What `finalizeSpawn` makes of each kind: `StructureMobs.*` (`tests/unit/structure_mobs_test.cpp`). On both
   servers: `tools/vanilla/structure_probe.py people <exe>`.
-- `who_cannot_walk_out_of_a_block_is_put_beside_it`: a villager under a ceiling and over the edge of a slab, made and come back; and
-  who is left to it - one with `NoAI`, one that a command put there, one walled in on all sides.
 - `a_villager_is_of_its_biomes_kind`, in a flat desert: a villager and a zombie villager of an egg, of a bare `/summon`, of a tag that
   says nothing of it, killed and cured. `a_zombie_villager_and_a_drowned_are_made_as_any_zombie`: two hundred and forty of each by eggs, on
   hard in an old world - what is drawn of them, and what the egg's tag says over it.

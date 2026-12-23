@@ -128,15 +128,15 @@ struct ClassCode<Warden> {
         return (up - g.random_float()) * 0.2f + 1.0f;
     }
     // getActiveAnger: at whom it is after, or, after nobody, at whom it is angriest at; getAngerLevel.
-    static i32 active_anger(const Game& g, const ai::Mind& m) { return own_of(m).anger.active(g.brain_target(m)); }
-    static AngerLevel level_of(const Game& g, const ai::Mind& m) { return anger_level(active_anger(g, m)); }
+    static i32 active_anger(const Game& g, u32 row, const ai::Mind& m) { return own_of(m).anger.active(target(g, row, m)); }
+    static AngerLevel level_of(const Game& g, u32 row, const ai::Mind& m) { return anger_level(active_anger(g, row, m)); }
     static void show_anger(Game& g, u32 row, const ai::Mind& m) {  // syncClientAngerLevel
-        g.ents_.set_shown(row, ed::warden::kClientAngerLevel, active_anger(g, m));
+        g.ents_.set_shown(row, ed::warden::kClientAngerLevel, active_anger(g, row, m));
     }
     static void listening_sound(Game& g, u32 row, const ai::Mind& m) {  // playListeningSound
         if (pose_of(g, row) == pose::kRoaring) return;
-        const u32 sound =
-            level_of(g, m) == AngerLevel::kCalm ? gen::sound::kEntityWardenListening : gen::sound::kEntityWardenListeningAngry;
+        const u32 sound = level_of(g, row, m) == AngerLevel::kCalm ? gen::sound::kEntityWardenListening
+                                                                   : gen::sound::kEntityWardenListeningAngry;
         g.mob_play_sound(row, sound, 10.0f, voice(g));
     }
 
@@ -156,18 +156,47 @@ struct ClassCode<Warden> {
     }
     // The life of a player that a suspect is about (WardenAnger::Suspect::life): the tick it came back in from the last one.
     static u64 life_of(const Game& g, u32 who) { return who < g.players_.size() ? g.players_[who].back_tick : 0; }
-    // AngerManagement.getActiveEntity: the first of its suspects - whom it is angriest at - that it may be after.
-    static u32 active_entity(const Game& g, u32 row, const ai::Mind& m) {
+    // canTargetEntity, of one that may be gone. It asks isDeadOrDying(), and not isRemoved(): who has left the game, or this
+    // level - with its chunk or through a portal, or for it is another mob now -, is one it may be after all the same, until
+    // AngerManagement.tick looks (but a player in another dimension: there its ServerPlayer is). Known is that of whom it is
+    // after or roars at alone, for it sees them in every tick, and to die takes twenty.
+    static bool may_be_after(const Game& g, u32 row, const ai::Mind& m, u64 whom, u64 life) {
+        const u32 who = g.ents_.resolve(whom);
+        if (LIKELY(who != kNone)) return can_target(g, row, who) && life_of(g, who) == life;
+        const WardenOwn& o = own_of(m);
+        return whom == o.seen.who && !o.seen_dies && !(o.seen.player && g.others_.who(o.seen.id));
+    }
+    // getTarget: "asValidTarget(getMemory(ATTACK_TARGET).orElse(null))", which is nobody where it may not be after that one. 0:
+    // nobody.
+    static u64 target(const Game& g, u32 row, const ai::Mind& m) {
+        const ai::Memory* it = memory(m, mobs::kMemoryAttackTarget);
+        return it && may_be_after(g, row, m, it->v.entity, own_of(m).seen.life) ? it->v.entity : 0;
+    }
+    // Who that is and where, for when they are gone.
+    static void see(const Game& g, ai::Mind& m, u32 who) {
+        WardenOwn& o = own_of(m);
+        o.seen = {g.ents_.handle(who), g.ents_.uuid[who], life_of(g, who), 0, who < g.players_.size()};
+        see_again(g, m, who);
+    }
+    static void see_again(const Game& g, ai::Mind& m, u32 who) {
+        WardenOwn& o = own_of(m);
+        const BlockPos at = block_of(g, who);
+        o.seen_at[0] = at.x, o.seen_at[1] = at.y, o.seen_at[2] = at.z;
+        // (Creeper.explodeCreeper: "this.dead = true; level.explode(..); .. this.discard()", in one tick. A player that has died
+        // and is back is another ServerPlayer.)
+        o.seen_dies = g.dead_or_dying(who) || g.ents_.type[who] == entity_type::kCreeper || life_of(g, who) != o.seen.life;
+    }
+    // AngerManagement.getActiveEntity: the first of its suspects - whom it is angriest at - that it may be after. 0: there is
+    // none.
+    static u64 active_entity(const Game& g, u32 row, const ai::Mind& m) {
         const WardenAnger& anger = own_of(m).anger;
         for (u32 i = 0; i < anger.here; ++i)
-            if (const u32 who = g.ents_.resolve(anger.list[i].who);
-                can_target(g, row, who) && life_of(g, who) == anger.list[i].life)
-                return who;
-        return kNone;
+            if (may_be_after(g, row, m, anger.list[i].who, anger.list[i].life)) return anger.list[i].who;
+        return 0;
     }
     // getEntityAngryAt: that one, if it is angry.
-    static u32 angry_at(const Game& g, u32 row, const ai::Mind& m) {
-        return level_of(g, m) == AngerLevel::kAngry ? active_entity(g, row, m) : kNone;
+    static u64 angry_at(const Game& g, u32 row, const ai::Mind& m) {
+        return level_of(g, row, m) == AngerLevel::kAngry ? active_entity(g, row, m) : 0;
     }
     // WardenAi.setDigCooldown: another minute until it digs itself in - unless it is about to.
     static void dig_later(ai::Mind& m) {
@@ -177,17 +206,15 @@ struct ClassCode<Warden> {
     static void increase_anger(Game& g, u32 row, ai::Mind& m, u32 who, i32 by = kDefaultAnger, bool heard = true) {
         if (g.no_ai(row) || !can_target(g, row, who)) return;
         dig_later(m);
-        const u32 np = static_cast<u32>(g.players_.size());
-        const bool player = who < np;
-        const u32 after = remembered(g, m, mobs::kMemoryAttackTarget);
-        const bool switches = after == kNone || after >= np;  // "!(getTarget() instanceof Player)"
+        const bool player = who < g.players_.size();
+        const bool switches = !(target(g, row, m) != 0 && own_of(m).seen.player);  // "!(getTarget() instanceof Player)"
         const i32 now = own_of(m).anger.increase(g.ents_.handle(who), g.ents_.uuid[who], player, life_of(g, who), by);
         if (player && switches && anger_level(now) == AngerLevel::kAngry) forget(m, mobs::kMemoryAttackTarget);
         if (heard) listening_sound(g, row, m);
     }
     // WardenAi.setDisturbanceLocation: something was there. It goes and looks - unless it is angry, or after somebody.
     static void disturb(Game& g, u32 row, ai::Mind& m, BlockPos at) {
-        if (angry_at(g, row, m) != kNone || has(m, mobs::kMemoryAttackTarget)) return;
+        if (angry_at(g, row, m) != 0 || has(m, mobs::kMemoryAttackTarget)) return;
         dig_later(m);
         remember(m, mobs::kMemorySniffCooldown, kDisturbedFor);
         if (ai::Memory* look = remember(m, mobs::kMemoryLookTarget, kDisturbedFor))
@@ -198,7 +225,7 @@ struct ClassCode<Warden> {
     static BlockPos block_of(const Game& g, u32 row) {
         return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
     }
-    // setAttackTarget
+    // setAttackTarget, of one it has seen (`see`)
     static void attack_target(ai::Mind& m, u64 whom) {
         forget(m, mobs::kMemoryRoarTarget);
         remember_entity(m, mobs::kMemoryAttackTarget, whom);
@@ -208,12 +235,14 @@ struct ClassCode<Warden> {
 
     // AngerManagement.tick. Of who is gone it is known where they went only so far: a player that is on the server and not here
     // is in another dimension - its ServerPlayer goes on, in a level that is not this one, and is no suspect -, one that is not
-    // has left, and may come back. Whatever else is gone is taken for unloaded, or in another dimension: what died was found dead
-    // by this before it went. (So of what vanishes some other way - a mob nobody is near to - the tag names the UUID until the
-    // anger has run out, which vanilla's does not.)
+    // has left, and may come back. Whatever else is gone is taken for unloaded, or in another dimension: what dies lies there for
+    // twenty ticks, and in one of those this looks. (So of what vanishes some other way - for the mob it became, for nobody is
+    // near it -, and of what died and went in the very tick of a look, the tag names the UUID until the anger has run out, which
+    // vanilla's does not.)
     static void anger_tick(Game& g, u32 row, ai::Mind& m) {
         using Suspect = WardenAnger::Suspect;
         using Found = WardenAnger::Found;
+        const Suspect& seen = own_of(m).seen;
         own_of(m).anger.tick(
             [&](Suspect& s) {
                 const u32 who = g.entity_with(s.id);
@@ -223,7 +252,10 @@ struct ClassCode<Warden> {
             },
             [&](const Suspect& s) {
                 const u32 who = g.ents_.resolve(s.who);
-                if (UNLIKELY(who == kNone)) return s.player && g.others_.who(s.id) ? Found::kInvalid : Found::kAway;
+                if (UNLIKELY(who == kNone))
+                    return (s.who == seen.who ? !may_be_after(g, row, m, s.who, s.life) : s.player && g.others_.who(s.id))
+                               ? Found::kInvalid
+                               : Found::kAway;
                 return can_target(g, row, who) && life_of(g, who) == s.life ? Found::kValid : Found::kInvalid;
             });
         show_anger(g, row, m);
@@ -239,7 +271,8 @@ struct ClassCode<Warden> {
         return what.who == kNone || !g.living(what.who) || can_target(g, row, what.who);
     }
     // onReceiveVibration: it is angrier at who did it; of a shot at whose it was - a little for the first, and for the next as at
-    // anybody, for by then it knows where that one stands.
+    // anybody, for by then it knows where that one stands. (Who has left since is nobody here; vanilla's VibrationInfo has them
+    // still.)
     static void heard(Game& g, u32 row, ai::Mind& m, const Heard& what) {
         if (g.dead_or_dying(row)) return;
         remember(m, mobs::kMemoryVibrationCooldown, kVibrationCooldown);
@@ -259,9 +292,10 @@ struct ClassCode<Warden> {
         } else {
             increase_anger(g, row, m, what.who);
         }
-        if (level_of(g, m) == AngerLevel::kAngry) return;
-        const u32 active = active_entity(g, row, m);
-        if (what.owner != kNone || active == kNone || active == what.who) disturb(g, row, m, suspicious);
+        if (level_of(g, row, m) == AngerLevel::kAngry) return;
+        const u64 active = active_entity(g, row, m);
+        if (what.owner != kNone || active == 0 || (what.who != kNone && active == g.ents_.handle(what.who)))
+            disturb(g, row, m, suspicious);
     }
 
     // ---- its tick
@@ -368,22 +402,26 @@ struct ClassCode<Warden> {
     // ---- it roars, and looks at whoever it is about to be after
 
     static bool roar_target_trigger(T& t, const Row&, void*) {  // SetRoarTarget.create(Warden::getEntityAngryAt)
-        const u32 who = angry_at(t.g, t.row, t.mind);
-        if (LIKELY(who == kNone)) return false;
-        remember_entity(t.mind, mobs::kMemoryRoarTarget, t.g.ents_.handle(who));
-        const BlockPos at = block_of(t.g, who);
-        i32(&seen)[3] = own_of(t.mind).roars_at;
-        seen[0] = at.x, seen[1] = at.y, seen[2] = at.z;
+        const u64 whom = angry_at(t.g, t.row, t.mind);
+        if (LIKELY(whom == 0)) return false;
+        remember_entity(t.mind, mobs::kMemoryRoarTarget, whom);
+        if (const u32 who = t.g.ents_.resolve(whom); LIKELY(who != kNone))
+            see(t.g, t.mind, who);  // (else it was the last it saw)
         forget(t.mind, mobs::kMemoryCantReachWalkTargetSince);
         return true;
     }
     static void roar_start(T& t, const Row&, void*) {
         remember(t.mind, mobs::kMemoryRoarSoundDelay, kSilentRoar);
         forget(t.mind, mobs::kMemoryWalkTarget);
-        const u32 who = remembered(t.g, t.mind, mobs::kMemoryRoarTarget);
-        if (who != kNone) Behaviors::set_look_target(t, Behaviors::entity_tracker(t.g, who, true));  // BehaviorUtils.lookAtEntity
         Behaviors::set_pose(t, pose::kRoaring);
-        increase_anger(t.g, t.row, t.mind, who, kRoarAnger, false);
+        const WardenAnger::Suspect& whom = own_of(t.mind).seen;  // (its ROAR_TARGET)
+        const u32 who = t.g.ents_.resolve(whom.who);
+        // BehaviorUtils.lookAtEntity. (Who is gone it looks at where they were: SetWardenLookTarget.)
+        if (LIKELY(who != kNone)) Behaviors::set_look_target(t, Behaviors::entity_tracker(t.g, who, true));
+        if (!may_be_after(t.g, t.row, t.mind, whom.who, whom.life)) return;
+        if (LIKELY(who != kNone)) return increase_anger(t.g, t.row, t.mind, who, kRoarAnger, false);
+        dig_later(t.mind);
+        own_of(t.mind).anger.increase(whom.who, whom.id, whom.player, whom.life, kRoarAnger);
     }
     static void roar_tick(T& t, const Row&, void*) {
         if (has(t.mind, mobs::kMemoryRoarSoundDelay) || has(t.mind, mobs::kMemoryRoarSoundCooldown)) return;
@@ -399,11 +437,9 @@ struct ClassCode<Warden> {
     static bool look_target_trigger(T& t, const Row&, void*) {
         BlockPos at;
         if (has(t.mind, mobs::kMemoryRoarTarget)) {
-            i32(&seen)[3] = own_of(t.mind).roars_at;
-            if (const u32 who = remembered(t.g, t.mind, mobs::kMemoryRoarTarget); who != kNone) {
-                const BlockPos now = block_of(t.g, who);
-                seen[0] = now.x, seen[1] = now.y, seen[2] = now.z;
-            }
+            if (const u32 who = remembered(t.g, t.mind, mobs::kMemoryRoarTarget); LIKELY(who != kNone))
+                see_again(t.g, t.mind, who);
+            const i32(&seen)[3] = own_of(t.mind).seen_at;
             at = {seen[0], seen[1], seen[2]};
         } else if (const ai::Memory* place = memory(t.mind, mobs::kMemoryDisturbanceLocation)) {
             at = place->v.pos;
@@ -421,11 +457,17 @@ struct ClassCode<Warden> {
         return true;
     }
     // StopAttackingIfTargetInvalid, as WardenAi makes it: whom it may not be after - by its class, for it has a canAttack of its
-    // own - or is not angry at any more it lets be, and of the former it is not angry at all from then on (onTargetInvalid).
+    // own -, who is gone ("isAlive()") and at whom it is not angry any more it lets be, and of the first it is not angry at all
+    // from then on (onTargetInvalid). Who is gone and may come back is none of those: it is as angry as it was, and with its next
+    // tick it roars at them, where they were (may_be_after).
     static bool lets_be_trigger(T& t, const Row&, void*) {
         const u64 whom = memory(t.mind, mobs::kMemoryAttackTarget)->v.entity;
-        const bool may = can_target(t.g, t.row, t.g.ents_.resolve(whom));
-        if (LIKELY(may && level_of(t.g, t.mind) == AngerLevel::kAngry)) return true;
+        const u32 who = t.g.ents_.resolve(whom);
+        const bool may = may_be_after(t.g, t.row, t.mind, whom, own_of(t.mind).seen.life);
+        if (LIKELY(may && who != kNone && level_of(t.g, t.row, t.mind) == AngerLevel::kAngry)) {
+            see_again(t.g, t.mind, who);
+            return true;
+        }
         if (!may) own_of(t.mind).anger.clear(whom);
         dig_later(t.mind);
         forget(t.mind, mobs::kMemoryAttackTarget);
@@ -525,7 +567,7 @@ struct ClassCode<Warden> {
     // getAmbientSound: AngerLevel's; nothing while it roars, digs or comes up.
     static u32 ambient(Game& g, u32 row, const ai::Mind& m, u32) {
         if (pose_of(g, row) == pose::kRoaring || digs_or_emerges(g, row)) return mobs::kNoSound;
-        switch (level_of(g, m)) {
+        switch (level_of(g, row, m)) {
             case AngerLevel::kAngry: return gen::sound::kEntityWardenAngry;
             case AngerLevel::kAgitated: return kEntityWardenAgitated;
             default: return gen::sound::kEntityWardenAmbient;
@@ -554,7 +596,7 @@ struct ClassCode<Warden> {
         increase_anger(g, row, *m, attacker, kHurtAnger, false);
         if (attacker == kNone || !g.living(attacker) || has(*m, mobs::kMemoryAttackTarget)) return was_hurt;
         if (source.cause == source.direct || closer_than(g.ents_, row, attacker, 5.0))
-            attack_target(*m, g.ents_.handle(attacker));
+            see(g, *m, attacker), attack_target(*m, g.ents_.handle(attacker));
         return was_hurt;
     }
     static Answer pushable(const Game& g, u32 row) { return digs_or_emerges(g, row) ? Answer::kNo : Answer::kSuper; }
@@ -571,8 +613,8 @@ struct ClassCode<Warden> {
     // ---- its tag
 
     // readAdditionalSaveData: `anger` {suspects: [{uuid, anger}]} - a list of which one entry is none is none at all
-    // (lenientOptionalFieldOf) - and `listener`. (LivingEntity's has made its brain anew by then, with the FOLLOW_RANGE the tag
-    // gave it.)
+    // (lenientOptionalFieldOf) - and `listener`. (LivingEntity's has made its brain anew by then, if the tag has a Brain: with
+    // the FOLLOW_RANGE the tag gave it.)
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
         WardenOwn& o = own_of(m);
         o.anger.forget_all();
@@ -596,7 +638,8 @@ struct ClassCode<Warden> {
         }
         show_anger(g, row, m);
         o.ear.heard = Game::read_listener(tag);
-        o.looks_within = static_cast<float>(g.ents_.attrs.value(m.slot, attr::kFollowRange));
+        if (tag.get("Brain").type == nbt::kCompound)
+            o.looks_within = static_cast<float>(g.ents_.attrs.value(m.slot, attr::kFollowRange));
     }
     static void write(const Game&, u32, const ai::Mind& m, nbt::Writer& w, bool all) {
         const WardenOwn& o = own_of(m);
