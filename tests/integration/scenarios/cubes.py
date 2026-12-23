@@ -503,7 +503,7 @@ def slimes_come_in_a_swamp_by_the_moon():
             run_command(a, "gamerule spawn_mobs true")
             run_command(a, "difficulty hard")       # (whether monsters come is asked of the rule as this is set)
             slimes, others = {}, set()
-            for _ in range(4):      # (seventy is the most there may be: whoever is no slime makes room)
+            for go in range(24):    # (seventy is the most there may be: whoever is no slime makes room)
                 step_game(a, 50)
                 for e in a.entities.values():
                     px, _, pz = e.spawned[0]
@@ -516,6 +516,8 @@ def slimes_come_in_a_swamp_by_the_moon():
                         others.add(where)
                 run_command(a, "kill @e[type=!player,type=!slime]")
                 step_game(a, 20)
+                if go >= 3 and others == {50, 51, 69, 70} and (moon == "new" or set(slimes.values()) >= {51, 69}):
+                    break           # (by the full moon they may take their time to come to both floors; by the new one none ever does)
             assert others == {50, 51, 69, 70}, (moon, others)
             assert set(slimes.values()) == ({51, 69} if moon == "full" else set()), (moon, slimes)
             run_command(a, "gamerule spawn_mobs false")
