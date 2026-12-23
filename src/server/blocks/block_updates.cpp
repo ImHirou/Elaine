@@ -34,7 +34,7 @@
 // What is NOT here:
 //   * comparators (Level.updateNeighbourForOutputSignal, affectNeighborsAfterRemoval of the
 //     containers), redstone wire's updateIndirectNeighbourShapes: there are none;
-//   * game rules: random-tick-speed is a setting, blocks and entities always drop.
+//   * the game rule spread_vines.
 #include "base/log.hpp"
 #include "server/game.hpp"
 
@@ -253,6 +253,7 @@ void Game::spawn_destroy_particles(BlockPos pos, BlockState state) {
 
 // Block.popResource: near the middle of the block, tossed up.
 void Game::pop_resource(BlockPos pos, ItemStack stack) {
+    if (!block_drops_) return;
     const double x = pos.x + 0.5 + (random_double() * 0.5 - 0.25);
     const double y = pos.y + 0.5 + (random_double() * 0.5 - 0.25) - 0.125;
     const double z = pos.z + 0.5 + (random_double() * 0.5 - 0.25);
@@ -262,6 +263,7 @@ void Game::pop_resource(BlockPos pos, ItemStack stack) {
 // Block.popResourceFromFace: out of a face of the block, and away from it - half an item beyond the
 // face, anywhere along the other two axes. (An item is a quarter of a block each way.)
 void Game::pop_resource_from_face(BlockPos pos, u32 face, ItemStack stack) {
+    if (!block_drops_) return;
     const i32 sx = world::kStepX[face], sy = world::kStepY[face], sz = world::kStepZ[face];
     const auto between = [&](double lo, double hi) { return lo + random_double() * (hi - lo); };  // Mth.nextDouble
     const double x = pos.x + 0.5 + (sx == 0 ? between(-0.25, 0.25) : sx * (0.5 + 0.125));
@@ -451,8 +453,7 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kTnt:  // TntBlock: a signal beside it sets it off
             if (has_neighbour_signal(pos)) {
-                prime_tnt(pos, 80, true);
-                remove_block(pos);
+                if (prime_tnt(pos, 80, true)) remove_block(pos);
             }
             break;
         case block_kind::kLamp: {  // RedstoneLampBlock: on at once, off four ticks after the signal went
@@ -651,8 +652,7 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kTnt:  // TntBlock: next to a redstone signal it goes off at once
             if (world::block_of(old) != world::block_of(state) && has_neighbour_signal(pos)) {
-                prime_tnt(pos, 80, true);
-                remove_block(pos);
+                if (prime_tnt(pos, 80, true)) remove_block(pos);
             }
             break;
         case block_kind::kFalling:

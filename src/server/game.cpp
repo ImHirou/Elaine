@@ -170,8 +170,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       dim_(kDimensions[dimension]),
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
-      box_(mail.box(owner_of(dimension))),
-      owner_(owner_of(dimension)),
+      box_(mail.box(owner_of_dimension(dimension))),
+      owner_(owner_of_dimension(dimension)),
       others_(s.max_players),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's

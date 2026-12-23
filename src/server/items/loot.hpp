@@ -60,6 +60,8 @@ struct Context {
     // ADDITIONAL_COST_COMPONENT_ALLOWED: a merchant asks, and what an enchantment makes a thing dearer by is said
     // (Drop::extra_cost).
     bool priced = false;
+    // EXPLOSION_RADIUS: of an explosion whose drops decay; null: there is none, and all of it survives.
+    const float* explosion_radius = nullptr;
 };
 
 // What a table made: so many of an item - not yet split into stacks, and nothing where the count

@@ -530,7 +530,7 @@ bool Goals::flee_sun_can_use(T& t, const Row&, void* state) {
         const i32 dx = static_cast<i32>(t.next_int(20)) - 10, dy = static_cast<i32>(t.next_int(6)) - 3;
         const i32 dz = static_cast<i32>(t.next_int(20)) - 10;
         const BlockPos pos{at.x + dx, at.y + dy, at.z + dz};
-        if (g.sees_sky(pos) || !(g.walk_target_value(t.type.walk_value, pos) < 0.0f)) continue;
+        if (g.sees_sky(pos) || !(walk_value(&t, pos) < 0.0f)) continue;
         s.wanted[0] = static_cast<double>(pos.x) + 0.5, s.wanted[1] = static_cast<double>(pos.y);
         s.wanted[2] = static_cast<double>(pos.z) + 0.5;
         return true;
