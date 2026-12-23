@@ -190,7 +190,7 @@ def allay_dances_and_is_doubled(srv: Server):
     box = (8, -60, 13)
     near = _mob(a, "kAllay", f'summon allay 8.5 -58.5 11 {{{ALLAY_STILL},Tags:["near"]}}')
     far = _mob(a, "kAllay", f'summon allay 8.5 -58.5 24.6 {{{ALLAY_STILL},Tags:["far"]}}')
-    calm = _mob(a, "kAllay", f'summon allay 6.5 -58.5 24.6 {{{ALLAY_STILL},Tags:["calm"],DuplicationCooldown:3L}}')
+    calm = _mob(a, "kAllay", f'summon allay 6 -58.5 8.5 {{{ALLAY_STILL},Tags:["calm"],DuplicationCooldown:3L}}')
     step_game(a, 1)
     assert _allay_can_duplicate(near) and not _allay_can_duplicate(calm)
     step_game(a, 2)
