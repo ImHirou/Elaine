@@ -134,70 +134,73 @@ def block_entities(blocks: list, game: dict, placeable: dict[str, bool]) -> list
 # ---------------------------------------------------------------------------------------------------- mobs
 
 # Every entity type that is a Mob, by its category. A mob is done when it does everything vanilla's does - walks,
-# fights, spawns, breeds, answers a click - and then it is entered in MOBS_DONE. None is yet. One that thinks and
-# is not done (gen_mobs.PORTED_MOBS: something of its classes is left out) is in MOBS_PART, with what it does
-# and what it does not (docs/conventions/mob-ai.md).
+# fights, spawns, breeds, answers a click - and then it is entered in MOBS_DONE: no method of its classes has the word
+# "left out" (gen_mobs.PORTED_MOBS and mobs/; the comment under gen::mobs::kMobOf names those "in part"), or none that
+# anybody could notice (a stack made of a mob: no path asks for one). One that thinks and is not done is in MOBS_PART,
+# with what it does and what it does not (docs/conventions/mob-ai.md). One that is in neither does not think yet.
 MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Water", {"water_creature", "water_ambient", "underground_water_creature"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
-MOBS_DONE: set[str] = set()
+MOBS_DONE: set[str] = {
+    "allay", "armadillo", "axolotl", "bat", "bee", "blaze", "bogged", "breeze", "cat", "cave_spider", "chicken", "cod",
+    "copper_golem", "cow", "creaking", "creeper", "dolphin", "drowned", "elder_guardian", "enderman", "endermite",
+    "fox", "frog", "ghast", "giant", "glow_squid", "goat", "guardian", "happy_ghast", "hoglin", "husk", "mooshroom",
+    "nautilus", "ocelot", "panda", "parched", "phantom", "pig", "piglin_brute", "polar_bear", "pufferfish", "salmon",
+    "sheep", "silverfish", "skeleton", "sniffer", "snow_golem", "spider", "squid", "stray", "strider", "tadpole",
+    "tropical_fish", "turtle", "vex", "warden", "wither", "wither_skeleton", "wolf", "zoglin", "zombie",
+    "zombie_nautilus", "zombie_villager", "zombified_piglin",
+}
 MOBS_PART = {
-    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows.",
-    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning turns it from red to brown and back.",
-    "pig": "Walks, strolls, follows a carrot, breeds; lightning makes a zombified piglin of it. With a saddle it is ridden, and a carrot on a stick steers it and has it run.",
-    "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours.",
-    "chicken": "Walks, flutters down, breeds and lays eggs. Now and then a young zombie comes riding on one.",
-    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast; it may come in armour or with an iron weapon, and picks up what is better. On hard some break down doors, and a hurt one may call another. Tramples turtle eggs. A young one may come on a chicken. Does not drown into a drowned yet.",
-    "husk": "Hunts as a zombie does - doors, calls for help and turtle eggs included - and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. Some come on a camel husk, a parched behind them - which stands until camel husks have a mind.",
-    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it; a charged one's blast takes the head off what it kills, and lightning charges it. The game rule mob_griefing is not there yet.",
-    "spider": "Hunts by night, climbs walls and leaps; one in a hundred carries a skeleton.",
-    "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard.",
-    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bow, as the world grows older and harder sometimes enchanted and in armour, and picks up a bow or better armour that lies about.",
-    "stray": "Shoots as a skeleton does, and its arrows slow. Spawns dressed as a skeleton.",
-    "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns dressed as a skeleton.",
-    "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns dressed as a skeleton.",
-    "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Comes by itself in nether fortresses.",
-    "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near.",
-    "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. A hoglin outside the nether becomes one.",
-    "endermite": "Bites, calls its kind when hit, climbs out of powder snow, and is gone after two minutes; endermen hunt it.",
-    "blaze": "Burns, shoots three small fireballs and rests; hits what comes close; rises to whom it is after and falls slowly. Comes by itself in nether fortresses, and out of their spawners.",
-    "silverfish": "Bites and calls its kind; hurt, it wakes what is infested about it, and with nothing to do it goes into stone.",
-    "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open; solid to whatever moves, and its lid lifts whoever stands on it. End cities have them. It defends no team yet.",
-    "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
-                        "forty seconds; carries a golden sword. Now and then one comes out of a nether portal in the overworld. Does not use its spear yet.",
-    "polar_bear": "Leaves you alone unless you hit it or come near its cub - then it stands up, growls and swipes; "
-                  "a hurt cub runs and calls the grown ones; hunts foxes.",
-    "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies.",
-    "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. The game rule mob_griefing does not stop its snow.",
-    "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever hurts "
-                  "it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; strolls about. "
-                  "Villages have one, which does not guard them yet; gives no poppy to a copper golem.",
-    "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is called "
-                  "Johnny. Woodland mansions have them. There are no raids or patrols yet.",
-    "camel": "Strolls, lies down and gets up by itself, follows a cactus and is bred with one; hurt or in water it is up at "
-             "once; carries two and dashes. A desert village has one.",
-    "hoglin": "Attacks players and throws what it hits, calls its kind when hurt, keeps away from piglins and flees when there "
-              "are more of them; warped fungus drives it off, crimson fungus breeds it; outside the nether it becomes a "
-              "zoglin. Bastion remnants have them. No piglin hunts it yet.",
-    "sniffer": "Sniffs out a place to dig, digs up torchflower seeds and pitcher pods, follows torchflower seeds; two that are "
-               "fed leave an egg.",
-    "goat": "Rams whoever it sees and throws them, loses a horn on a log or a stone, jumps far, gives milk, follows wheat and "
-            "breeds; one in fifty screams.",
-    "frog": "Croaks, strolls, swims and comes ashore, leaps onto lily pads and big dripleaves, follows slime balls; catches "
-            "small slimes and magma cubes with its tongue - a magma cube leaves a froglight of the frog's colour -, and two "
-            "that are fed lay frogspawn on the water. No tadpole grows into one yet.",
-    "strider": "Walks on lava, shivers off it, follows a warped fungus and breeds; ridden with a warped fungus on a stick. Some come "
-               "with a rider.",
-    "horse": "Runs with whoever sits on it until it takes to them, eats, rears, breeds; wears a saddle and an armour, and jumps as high "
-             "as its rider asks.",
-    "donkey": "As a horse, without the armour, and carries a chest; with a horse it has a mule.",
-    "mule": "What a horse and a donkey have; carries a chest.",
-    "skeleton_horse": "In a thunderstorm one that is a trap waits, and is four horsemen once you are near; a tame one is ridden.",
-    "zombie_horse": "Comes by night with a zombie on it, whose spear it does not use yet; a tame one is ridden.",
-    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Llamas walk in a row behind the one you lead.",
-    "trader_llama": "As a llama. Comes only by an egg or a command: there is no wandering trader yet.",
-    "creaking": "Comes for whoever looked at it from near, and stands still while anybody looks. One that a creaking heart made is "
-                "hurt by nobody - its heart grows resin for the blow -, stays near it and falls to pieces with it.",
+    "iron_golem": "Hunts monsters (never creepers), hits hard and throws what it hits into the air, turns on whoever "
+                  "hurts it - unless a player built it -, cracks as it is hurt and is mended with iron ingots; goes "
+                  "back to its village and strolls about in it, and gives a copper golem a poppy. Heeds no villager who"
+                  " wants a golem until they think.",
+    "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target "
+               "floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet "
+               "hits it open; solid to whatever moves, and its lid lifts whoever stands on it. End cities have them. It"
+               " defends no team: there are none yet.",
+    "vindicator": "Hunts players, villagers and iron golems with its iron axe - and everything that lives, once it is "
+                  "called Johnny. Woodland mansions have them. There are no raids or patrols yet.",
+    "evoker": "Casts spells: fangs out of the ground, in a line to whom it is after or in two rings about itself; three"
+              " vexes, the likelier the fewer there are; and, with nobody to fight, a blue sheep is made a red one. "
+              "Keeps away from players, lives in mansions, leaves a totem of undying. There are no raids yet.",
+    "illusioner": "By a command alone (it has no egg): vanishes for a minute, blinds whom it is after where the game is"
+                  " hard, and shoots a bow. There are no raids yet.",
+    "witch": "Throws slowness, poison, weakness and harming at players; drinks what she needs - on fire, under water, "
+             "hurt, after somebody far off. Magic hardly hurts her. There are no raids yet, whose raiders she heals.",
+    "ravager": "Charges at players, grown villagers and iron golems, breaks leaves and crops on its way; a shield may "
+               "stun it, and then it roars. There are no raids yet, in which it carries raiders.",
+    "pillager": "Keeps its distance and shoots a crossbow at players, villagers and iron golems; lives about outposts. "
+                "There are no raids or patrols yet.",
+    "piglin": "Attacks who wears no gold, takes a gold ingot out of your hand or off the ground, admires it and gives "
+              "something for it; is angry when you open a chest near it or break its gold. Hunts hoglins and sometimes "
+              "dances when one is dead, flees when hoglins are more, from zombified piglins and from soul fire; picks "
+              "up gold, eats pork, wears what is better; shoots a crossbow or runs at you with a spear. A young one "
+              "steals gold, rides young hoglins and hurts nobody. Outside the nether it becomes a zombified piglin. "
+              "There is no /item yet to reach what it carries.",
+    "wandering_trader": "Comes now and then with two llamas, sells nine things for emeralds or gives some for yours, "
+                        "stays about for two days; drinks itself invisible by night and flees zombies. There is no "
+                        "/item yet to reach what it carries.",
+    "camel": "Strolls, lies down and gets up by itself, follows a cactus and is bred with one; hurt or in water it is "
+             "up at once; carries two and dashes. A desert village has one. There is no /item yet to reach what it "
+             "wears.",
+    "camel_husk": "Comes by itself under a husk with a spear, which steers it - at four times its pace when they "
+                  "charge. Left alone it strolls, lies down and swims as a camel does, follows a rabbit's foot and is "
+                  "mended by it; a hand gets on it, and it stays for good then. It has no young. There is no /item yet "
+                  "to reach what it wears.",
+    "horse": "Runs with whoever sits on it until it takes to them, eats, rears, breeds; wears a saddle and an armour, "
+             "and jumps as high as its rider asks. There is no /item yet to reach what it wears.",
+    "donkey": "As a horse, without the armour, and carries a chest; with a horse it has a mule. There is no /item yet "
+              "to reach what it carries.",
+    "mule": "What a horse and a donkey have; carries a chest. There is no /item yet to reach what it carries.",
+    "skeleton_horse": "In a thunderstorm one that is a trap waits, and is four horsemen once you are near; a tame one "
+                      "is ridden. There is no /item yet to reach what it wears.",
+    "zombie_horse": "Comes by night with a zombie on it, which runs you down with its spear; a tame one is ridden. "
+                    "There is no /item yet to reach what it wears.",
+    "llama": "Carries as much as it is strong, wears a carpet and spits once at who hits it. Llamas walk in a row "
+             "behind the one you lead. There is no /item yet to reach what it carries.",
+    "trader_llama": "As a llama. Two come with a wandering trader, on its lead, leave with it, and spit at whoever "
+                    "hurts it. There is no /item yet to reach what it carries.",
     "ender_dragon": "Circles the island, spits fireballs, lands to breathe and roar, charges, throws you with its wings; healed by "
                     "its crystals; its head takes a hit whole, the rest of it a quarter. Ten seconds of dying, and 12000 experience "
                     "the first time. A spectator cannot look through one of its parts.",
@@ -241,7 +244,7 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
     # spawnOffspringFromSpawnEgg makes the
-    # young of a mob whose class is not ported (a drowned's, a piglin's); EntityType.spawn: "mob.playAmbientSound()",
+    # young of a mob whose class is not ported (a rabbit's, a villager's); EntityType.spawn: "mob.playAmbientSound()",
     # of a mob that has no mind (its sound is not known).
     "SpawnEggItem": ("part", "Makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
     "MinecartItem": ("done", ""),
@@ -279,8 +282,10 @@ ITEM_COMPONENTS = {
 # What an animal wears and an animal here can be given, by how the item's name ends.
 WORN_BY_ANIMALS = [
     ("_horse_armor", ("done", "")),
-    ("saddle", ("part", "A nautilus wears none yet.")),
-    ("_harness", ("part", "Goes on a happy ghast, which nobody gets on yet.")),
+    ("_nautilus_armor", ("done", "")),
+    ("wolf_armor", ("done", "")),
+    ("saddle", ("done", "")),
+    ("_harness", ("done", "")),
 ]
 # What an item is made for and nothing else: the block, and what is missing while it cannot be placed. By component,
 # by class or by item.
@@ -454,26 +459,6 @@ def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
 # [(name, "done" | "part" | "todo", note)])]. Written from docs/status.md and docs/conventions/ - keep them in step.
 # (A Done area has no page: the roadmap says it is done.)
 AREAS: list = [
-    ("projectiles", "Projectiles",
-     "Arrows, snowballs, eggs, ender pearls and fireworks fly bit for bit as on a vanilla server; bows, crossbows and dispensers shoot them, tridents and wind charges are thrown, and blocks react to hits.",
-     [("", [
-         ("Arrows", "done", ""),
-         ("Tipped and spectral arrows", "done", ""),
-         ("Bow with power, punch, flame, infinity", "done", ""),
-         ("Snowballs", "done", ""),
-         ("Eggs that hatch chicks", "done", ""),
-         ("Ender pearls", "done", ""),
-         ("Dispensers shooting projectiles", "done", ""),
-         ("Blocks that react to hits", "done", ""),
-         ("Crossbow with multishot, piercing, quick charge", "done", ""),
-         ("Trident with loyalty, riptide, channeling, impaling", "done", ""),
-         ("Splash and lingering potions", "done", ""),
-         ("Fireballs and wind charges", "part", "A blaze's fireball burns, a ghast's blows up and the dragon's leaves its breath; wind charges throw whoever is near, open doors and can be hit back. The breeze and the ghast do not shoot yet, and the wither's skulls do not fly."),
-         ("Fireworks", "done", ""),
-         ("Bottle o' enchanting", "done", ""),
-         ("Fishing rod", "done", ""),
-         ("Eyes of ender", "done", ""),
-     ])]),
     ("vehicles", "Vehicles",
      "What can be sat on: who gets on, who steers, and where one gets off are vanilla's. What a player rides comes back with the player, and goes along to another dimension.",
      [("", [
@@ -487,9 +472,10 @@ AREAS: list = [
          ("Minecarts", "done", ""),
          ("Minecarts with a chest, a hopper, a furnace, TNT, a command block, a spawner", "done", ""),
          ("Leads, for boats too", "done", ""),
-         ("Mobs that ride mobs", "part", "Skeletons on spiders, young zombies on chickens, husks on camel husks, horsemen; no piglin rides a hoglin and no raider a ravager yet."),
+         ("Mobs that ride mobs", "part", "Skeletons on spiders, young zombies on chickens, husks on camel husks, young piglins on young hoglins, drowned on zombie nautiluses, horsemen; no raider rides a ravager yet."),
          ("/ride, and stacks of anything on anything", "done", ""),
-         ("Happy ghasts and nautiluses", "todo", "Nobody gets on one yet."),
+         ("Happy ghasts, for four", "done", ""),
+         ("Nautiluses, under water", "done", ""),
      ])]),
 ]
 
@@ -528,12 +514,13 @@ DONE_AREAS = [
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
     "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
     "Blocks", "Item frames, paintings & armor stands", "Enchantments", "Weather", "Fishing",
+    "Projectiles",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
 IN_PROGRESS = [
     ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
-    ("Projectiles", "projectiles"), ("Vehicles", "vehicles"), ("Mobs", "mobs"),
+    ("Vehicles", "vehicles"), ("Mobs", "mobs"),
 ]
 NEXT = ["Villagers & trading", "World border"]
 LATER = [
@@ -543,12 +530,47 @@ LATER = [
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
     "Movement checks": "Who moves too quickly is put back; who goes through a wall, or flies, is not yet.",
-    "Villagers & trading": "Villagers stand in their villages; that they think and trade is what is left.",
+    "Villagers & trading": "Points of interest, the trading screen and the wandering trader are there; that villagers think, work and trade is what is left.",
     "500 players in online mode": "Encryption moves off the tick threads.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-23", "Mobs", "Wolves are tamed with bones, wear armour and a dyed collar, and fight for you; cats are won"
+     " with fish, sit on the chest you want to open and bring you something in the morning. Ocelots stalk chickens, "
+     "foxes creep up and pounce and carry off what you drop, and every panda is one of a kind.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Piglins barter: give one a gold ingot, or drop it, and it looks at it for six seconds and "
+     "throws you something for it. Wear a piece of gold, or they are after you - and leave their chests and their gold"
+     " alone. Brutes are not to be bought.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "The seas are full: fish in schools, squids that ink, dolphins that leap, race you and lead "
+     "to a wreck for a fish, axolotls that fight beside you, turtles that go home to lay their eggs, guardians with "
+     "their beam - and drowned that come ashore by night, some with a trident.", "area.html?a=mobs"),
+    ("2026-12-23", "Vehicles", "Happy ghasts fly you about, four at a time: raise one from a dried ghast in water and "
+     "put a harness on it. And nautiluses are tamed with a pufferfish and ridden under water, where they dash and let "
+     "you breathe.", "area.html?a=vehicles"),
+    ("2026-12-23", "Mobs", "Withers are built and fight: they gather their strength, blow up, and shoot black and blue "
+     "skulls with three heads. And a shrieker that has warned you three times calls a warden: it is blind, listens, "
+     "sniffs, and shrieks through walls.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "A wandering trader comes by with two llamas on a lead - to the bell of a village, or to you"
+     " - and sells nine things for emeralds. By night it drinks a potion and cannot be seen; after two days it is "
+     "gone.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Bees gather nectar, fill their hive with honey and sting whoever robs them without a "
+     "campfire. Allays bring you more of what you gave them, and copper golems sort what is in a copper chest into "
+     "your others, until they are green and stand still.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Evokers call fangs and vexes, witches throw potions and drink their own, pillagers guard "
+     "their outposts with crossbows and ravagers trample your crops. Breezes leap about you in trial chambers and send"
+     " back every arrow, and ghasts shoot fireballs that you can hit back.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Stay awake for three nights and the phantoms come - but not where a cat is. Bats hang in "
+     "the caves, a zombie that stays under water becomes a drowned, and zombies, husks and piglins run at you with "
+     "spears, some of them riding.", "area.html?a=mobs"),
+    ("2026-12-23", "Mobs", "Villages are places now: iron golems return to theirs, zombies walk through one from bed to"
+     " bed at night, one night in ten twenty of them besiege it, and cats come to live there - all where somebody has "
+     "a bed.", "area.html?a=mobs"),
+    ("2026-12-23", "Commands", "/locate poi finds the nearest bed, bell, lodestone or any other point of interest. And "
+     "/gamerule has the rules mobs go by - mob_griefing, universal_anger, mob_drops, max_entity_cramming and more -, "
+     "which the world keeps.", "commands.html"),
+    ("2026-12-23", "Blocks", "What a creeper, a bed or a respawn anchor blows up loses some of its drops, as in "
+     "vanilla.", ""),
     ("2026-12-22", "The End", "The ender dragon: it circles its island, spits, lands to breathe at you, is healed by its crystals, "
      "and dies in ten seconds of light, for 12000 experience. Then the way home opens, with the egg on it, and a gateway to the "
      "outer islands - and four crystals call the dragon back. An eye of ender that is thrown shows the way to a stronghold.", ""),
@@ -571,10 +593,10 @@ RECENT = [
      "pigs into zombified piglins. Snow settles where it is cold, and water freezes over from its edges.", ""),
     ("2026-12-22", "Projectiles", "Tridents: thrown and picked up again, coming back with loyalty, taking whoever holds one along "
      "through water and rain with riptide, and with channeling calling lightning down on whom they hit in a thunderstorm.",
-     "area.html?a=projectiles"),
+     ""),
     ("2026-12-22", "Projectiles", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
      "and crossbows, bursting with all their stars - and a boost for who glides. An elytra wears now, and a wall flown into "
-     "hurts.", "area.html?a=projectiles"),
+     "hurts.", ""),
     ("2026-12-22", "Item frames, paintings & armor stands", "Item frames hang: put a thing in one, turn it, take it out. Maps hang wall "
      "after wall, and the elytra waits in its frame in the end ship, in worlds that are there already too. Paintings, armor stands "
      "that are dressed by hand, and cushions to sit on.", "items.html"),
@@ -584,7 +606,7 @@ RECENT = [
     ("2026-12-22", "Mobs", "The creaking: it comes while nobody looks, and stands still while you do. Its heart wakes at night "
      "between two pale oak logs and grows resin when the creaking is hit; break it to be rid of both.", "area.html?a=mobs"),
     ("2026-12-22", "Projectiles", "Wind charges: throw one at your feet to leap, and the fall back costs nothing. They swing doors, "
-     "ring bells, and can be hit back.", "area.html?a=projectiles"),
+     "ring bells, and can be hit back.", ""),
     ("2026-12-22", "Mobs", "Pigs are ridden, steered by a carrot on a stick, which makes them run. Striders walk the nether's lava, and "
      "carry you across with a warped fungus on a stick. Camels carry two and dash.", "area.html?a=mobs"),
     ("2026-12-22", "Mobs", "Leads: put a cow on one and it follows, is pulled along when you run, and comes off when you are too far away. "
@@ -597,10 +619,10 @@ RECENT = [
     ("2026-12-22", "Enchantments", "Frost Walker freezes the water under your feet, and Soul Speed makes you fast on soul sand.", ""),
     ("2026-12-22", "Blocks", "Rain waters your fields, a torch melts ice, and shears stop kelp and vines from growing.", ""),
     ("2026-12-22", "Projectiles", "An ender pearl keeps its chunks loaded: it lands however far away you are. Pistons push arrows out of "
-     "blocks.", "area.html?a=projectiles"),
+     "blocks.", ""),
     ("2026-12-22", "Projectiles", "Splash and lingering potions and bottles o' enchanting are thrown and dispensed: water puts out "
      "fires and sends endermen away. Glass bottles take water from a lake and the dragon's breath, and a bottle of water makes "
-     "mud out of dirt.", "area.html?a=projectiles"),
+     "mud out of dirt.", ""),
     ("2026-12-22", "Commands", "/bossbar: bars at the top of the screen, with a name, a colour, notches and how full they are - "
      "for whom you say, in whichever dimension they are, and there again after a restart.", "commands.html"),
     ("2026-12-22", "Mobs", "Structures have who lives in them: villagers, cats, animals and an iron golem in a village - and a "
@@ -687,7 +709,7 @@ RECENT = [
      "obsidian spikes, chorus plants and end cities - ships and elytra included.", ""),
     ("2026-12-20", "Projectiles", "An ender pearl brings its thrower to where it lands from any dimension, spectators "
      "follow what they look through into the nether and the end, and a map shows its picture wherever it is "
-     "carried.", "area.html?a=projectiles"),
+     "carried.", ""),
     ("2026-12-20", "Commands", "Commands reach into every dimension: /give, /effect, /kill, /msg and the rest find "
      "players and entities in the nether and the end from anywhere, and /execute in <dimension> run works for every "
      "command.", "commands.html"),

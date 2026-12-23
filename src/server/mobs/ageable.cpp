@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a villager, which a village has children of, and a sulfur cube, which a bucket may hold young.
+// (gen::mobs: a `baby` size), and a sulfur cube, which a bucket may hold young.
 // Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
@@ -43,12 +43,11 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
 }  // namespace
 
-// The kinds whose young there are: every animal that thinks - its class says how large one is -, what a village's templates
-// have, and what a bucket may hold.
+// The kinds whose young there are: whatever thinks and has any - its class says how large one is -, and what a bucket may hold.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kVillager || type == entity_type::kSulfurCube;
+    return type == entity_type::kSulfurCube;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -76,6 +75,8 @@ PoseSize Game::long_jump_size(u32 row) const {
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
+    // LivingEntity.getDimensions: "pose == Pose.SLEEPING ? SLEEPING_DIMENSIONS : ..." - whatever it is, and at any age.
+    if (UNLIKELY(ents_.pose[row] == gen::pose::kSleeping)) return pose_size(gen::pose::kSleeping);
     if (const auto fn = hooks_of(ents_.type[row]).size; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (UNLIKELY(ents_.type[row] == entity_type::kAreaEffectCloud)) {
         // AreaEffectCloud.getDimensions: "EntityDimensions.scalable(getRadius() * 2.0f, 0.5f)" - whose eyes are at 0.85 of that.
@@ -107,8 +108,6 @@ PoseSize Game::young_size(u32 type) {
     // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
-    if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
     // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
     if (type == entity_type::kSulfurCube) return {info.width, info.height, info.eye_height};
     return {info.width * 0.5f, info.height * 0.5f, info.eye_height * 0.5f};  // LivingEntity.getDimensions: getAgeScale, a half

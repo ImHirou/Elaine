@@ -37,9 +37,8 @@ namespace of = mobs::piglins;
 namespace {
 
 constexpr u32 kNone = entity::kNone;
-constexpr i32 kTimeBetweenHunts[2] = {600, 2400};  // PiglinAi.TIME_BETWEEN_HUNTS
-constexpr float kChanceOfDance = 0.1f;             // PiglinAi.PROBABILITY_OF_CELEBRATION_DANCE
-constexpr double kCloseEnoughToRide = 1.0;         // Mount.CLOSE_ENOUGH_TO_START_RIDING_DIST
+constexpr float kChanceOfDance = 0.1f;      // PiglinAi.PROBABILITY_OF_CELEBRATION_DANCE
+constexpr double kCloseEnoughToRide = 1.0;  // Mount.CLOSE_ENOUGH_TO_START_RIDING_DIST
 
 // Entity.distanceToSqr(entity), of the mob whose tick it is
 double distance_sqr(const Game::MobTick& t, const entity::Store& e, u32 other) {
@@ -197,7 +196,7 @@ bool ClassCode<Piglin>::stop_admiring_tired(T& t, const Row& row, void*) {
         ai::erase_memory(b, d, mobs::kMemoryTimeTryingToReachAdmireItem);
         ai::set_flag(b, d, mobs::kMemoryDisableWalkToAdmireItem, true, row.n[1]);
     } else {
-        ai::set_number(b, d, mobs::kMemoryTimeTryingToReachAdmireItem, java_add(tried->v.number, 1));  // (a tag's number is any)
+        ai::set_number(b, d, mobs::kMemoryTimeTryingToReachAdmireItem, tried->v.number + 1);
     }
     return true;
 }
@@ -227,7 +226,7 @@ bool ClassCode<Piglin>::start_hunting(T& t, const Row&, void*) {
     for (u32 i = 0; i < others; ++i) {  // "nearestPiglins.forEach(PiglinAi::dontKillAnyMoreHoglinsForAWhile)"
         ai::Brain* b;
         const ai::BrainDef* d;
-        if (brain_of_one(i, b, d)) ai::set_flag(*b, *d, mobs::kMemoryHuntedRecently, true, between(t, kTimeBetweenHunts));
+        if (brain_of_one(i, b, d)) dont_hunt_for_a_while(t, *b, *d);
     }
     return true;
 }

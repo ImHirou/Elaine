@@ -39,6 +39,7 @@ def record(p) -> dict:
         p.clear_plot()
         for lo, hi, block in build:
             lock.console(f"fill {at(lo)} {at(hi)} minecraft:{block}")
+        lock.console("difficulty normal")       # (in peace there is no drowned, and no zoglin)
         lock.console("time set 18000")
         lock.console(f"gamemode {mode} {p.name_b}")
         lock.console(f"clear {p.name_b}")
@@ -104,11 +105,18 @@ def record(p) -> dict:
     new = "@e[type=axolotl,tag=!mp,limit=1]"
     out.append(("an axolotl with no tag", {"a common one": p.query(new, "Variant") in ("0", "1", "2", "3"), "Age": p.query(new, "Age")}))
 
-    # ---- after a cod: once it is, and looks at it, it is let go; its way tick by tick, its bites, and what it is at then
+    # ---- after a cod: once it is, and looks at it, it is let go; its way tick by tick, its bites, and what it is at then. (Where it
+    # was off to before is drawn, and how fast: MoveToTargetSink takes a new walk target, and its speed, when that is over two blocks
+    # from the last. So the cod is put elsewhere twice, further than that from wherever it was.)
     begin(*TANK)
     eid, tag = axolotl((3, 1, 8))
-    other("cod", (9, 1, 8))
+    other("cod", (8, 1, 4))
     after = wait(lambda: memories(eid).get("attack_target") == "the cod", 60)
+    for where in ((8, 1, 12), (9, 1, 8)):
+        x, y, z = w(where)
+        lock.console(f"tp @e[tag=cod] {x + 0.5!r} {y} {z + 0.5!r}")
+        lock.sync()
+        step(3)
     step(20)
     facts = {"after it within 60": after is not None, "activities": dump(eid).get("activities"), "memories": memories(eid)}
     out.append(("an axolotl and a cod", facts))
@@ -184,14 +192,18 @@ def record(p) -> dict:
     for name, how in (("by itself", "minecraft:generic"), ("by B", f"minecraft:player_attack by {p.name_b}"), ("by B again", f"minecraft:player_attack by {p.name_b}")):
         lock.console(f"effect give {p.name_b} minecraft:mining_fatigue infinite")
         other("drowned", (8, 1, 8))
-        # (So that what is left of the first is the same at the second: always sixty ticks.)
-        found = [tick for tick in range(1, 61) if (step(), memories(eid).get("attack_target") == "the drowned")[1]]
+        found = wait(lambda: memories(eid).get("attack_target") == "the drowned", 60)
         lock.console(f"damage @e[tag=drowned,limit=1] 100 {how}")
         step(2)
-        facts = {"after it": bool(found), "B has": p.query(p.name_b, "active_effects"), "is after": memories(eid).get("attack_target")}
+        # (A player's effects run on while the game stands still: how much of the hundred ticks is gone is this probe's own pace. The
+        # first is over long before the second.)
+        left = p.query(p.name_b, "active_effects") or ""
+        spans = [int(v) for v in re.findall(r"duration: (\d+)", left)]
+        facts = {"after it": found is not None, "B has": re.findall(r'id: "([^"]+)"', left), "of its hundred ticks": bool(spans) and 60 <= spans[0] <= 100,
+                 "is after": memories(eid).get("attack_target")}
         out.append((f"what an axolotl is after dies {name}", facts))
         lock.console("tp @e[tag=other] %d -300 %d" % (p.ox, p.oz))
-        step(3)
+        step(30)
 
     # ---- on land, and water five blocks off: where it goes, asked in its first tick
     for name, pond in (("five blocks off", ((9, -1, 6), (12, -1, 10), "water")), ("seven blocks off", ((11, -1, 6), (14, -1, 10), "water"))):
@@ -213,9 +225,14 @@ def record(p) -> dict:
     b.c.send("interact", mc.interact(eid))
     lock.sync()
     step()
-    out.append(("an axolotl that has hunted goes into a bucket", {"B has": p.query(p.name_b, "Inventory")}))
+    # (Sorted: in which order a HashMap has them is by how it came to be as large as it is.)
+    out.append(("an axolotl that has hunted goes into a bucket",
+                {"B has": sorted(re.findall(r'[\w:"/]+: [^,{}\[\]]+', p.query(p.name_b, "Inventory") or ""))}))
     for says in ("{HuntingCooldown:700L}", "{HuntingCooldown:-5L}", "{Age:-600}"):
+        lock.console("kill @e[type=minecraft:axolotl]")     # (the last one has no tag to tell it from this one by)
         begin()
+        step(25)
+        del a.sounds[:]
         x, y, z = (4, 0, 8)
         lock.console(f'setblock {at((x - 1, y, z))} minecraft:dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:axolotl_bucket",count:1,'
                      f'components:{{"minecraft:bucket_entity_data":{says}}}}}]}}')
@@ -245,7 +262,8 @@ def record(p) -> dict:
     facts["young within 200"] = wait(lambda: bool(p.new_of("kAxolotl", known)), 200) is not None
     young = "@e[type=axolotl,tag=!mp,limit=1]"
     facts["young"] = {"of theirs": p.query(young, "Variant") in ("1", "3", "4"), "Age": p.query(young, "Age"), "stays": p.query(young, "PersistenceRequired")}
-    facts["theirs"] = [p.of_tag(tag, "Age") for _, tag in pair]
+    # (Which of the two it was that had it, and so whose tick was over, is drawn.)
+    facts["theirs"] = [p.of_tag(tag, "Age") in ("5999", "6000") for _, tag in pair]
     out.append(("two axolotls that are fed", facts))
     begin()
     return {"axolotl": out}

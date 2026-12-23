@@ -327,6 +327,16 @@ bool Game::ticketed(i32 cx, i32 cz, bool its_own) const {
     return false;
 }
 
+// ServerChunkCache.hasChunk - "getTicketLevel() <= ChunkLevel.byStatus(FULL)": whether anybody holds the chunk, which is over
+// with the last of them -, by what this server has chunks for: a player's view and what is about it, a ticket, the end's arena.
+// One that nobody has is in the world for some hundred ticks more (tend_chunks), and forever in a world that is not kept: whoever
+// goes on for as long as somebody is there asks this. (chunk_held asks what a vanilla server would have, whatever the views are.)
+bool Game::somebody_has(i32 cx, i32 cz) const {
+    return world_.find(cx, cz) != nullptr &&
+           (any_in_view(pcx_.data(), pcz_.data(), pview_.data(), static_cast<u32>(players_.size()), cx, cz, kLoadMargin) ||
+            (UNLIKELY(!tickets_.empty()) && ticketed(cx, cz, true)) || arena_holds(cx, cz));
+}
+
 // A chunk that has just entered the world: the players that have it within their simulation distance, and the tickets. (All of
 // them, whatever has been counted so far: one that was waited for - Dimension::load - was there, and seen by a ticket that was
 // placed or a player who moved, before this is asked.)

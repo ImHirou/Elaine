@@ -142,11 +142,10 @@ bool Behaviors::nearest_repellent(const world::Dimension& blocks, BlockPos origi
 void Game::zoglin_step(MobTick& t) {
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    const u8 old = ai::active_non_core(b);
+    const bool fought = ai::is_active(b, mobs::kActivityFight);
     // "brain.setActiveActivityToFirstValid(ImmutableList.of(Activity.FIGHT, Activity.IDLE))"
     ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-    if (ai::active_non_core(b) == mobs::kActivityFight && old != mobs::kActivityFight)
-        make_sound(t.row, gen::sound::kEntityZoglinAngry);  // playAngrySound
+    if (!fought && ai::is_active(b, mobs::kActivityFight)) make_sound(t.row, gen::sound::kEntityZoglinAngry);  // playAngrySound
     set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
 }
 
@@ -272,10 +271,11 @@ u32 Game::hoglin_sound(u32 row, const ai::Mind& mind) const {
 void Game::hoglin_step(MobTick& t) {
     ai::Brain& b = *t.brain;
     const ai::BrainDef& d = *t.def;
-    const u8 old = ai::active_non_core(b);
+    // (getActiveNonCoreActivity, before and behind: one is active beside the core ones, which always are.)
+    const u32 old = b.active;
     // "brain.setActiveActivityToFirstValid(ImmutableList.of(Activity.FIGHT, Activity.AVOID, Activity.IDLE))"
     ai::set_active_to_first_valid(b, d, {d.type->update, d.type->update_count});
-    if (ai::active_non_core(b) != old)
+    if (b.active != old)
         if (const u32 sound = hoglin_sound(t.row, t.mind); sound != mobs::kNoSound) make_sound(t.row, sound);
     set_aggressive(t.row, ai::has_memory(b, d, mobs::kMemoryAttackTarget));
     HoglinOwn& h = own<HoglinOwn>(t.mind, mobs::kClassHoglin);

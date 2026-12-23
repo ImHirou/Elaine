@@ -29,7 +29,7 @@ enum class RaidStatus : u8 { kOngoing = 0, kVictory = 1, kLoss = 2, kStopped = 3
 struct KeptRaid {
     i32 id = 0;
     bool started = false;  // a wave has come, or was about to
-    bool active = true;    // the chunk of its centre is here: what is not is not asked anything, and joined by nobody
+    bool active = true;    // somebody has the chunk of its centre: what is not is not asked anything, and joined by nobody
     RaidStatus status = RaidStatus::kOngoing;
     i64 ticks_active = 0;
     i32 omen_level = 0;       // raidOmenLevel, 0..5

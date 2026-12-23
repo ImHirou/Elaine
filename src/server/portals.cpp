@@ -150,7 +150,7 @@ u32 Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
             take_spectators(ents_.handle(row), dimension, a);
             continue;
         }
-        a.rides = true, a.carries = player == kNone, a.beside = false;
+        a.rides = true, a.carries = player == kNone, a.beside = false, a.place = static_cast<u32>(i);
         a.mount = mounts[i];
         if (mark_leaving(row, dimension, a) && player == kNone) player = riders[i];
     }
@@ -434,34 +434,18 @@ Game::Coming Game::coming(const Arrival& a, bool player, const Player::Respawn* 
     return who;
 }
 
-// ...and those in what is kept of a tag as it said it, for nobody reads it yet (entity::Cold::unread): a villager's, of when it
-// last worked at its restocking and its gossip last faded (Villager: "LastRestock", "LastGossipDecay"; nought is never), and of
-// what its Brain remembers the three that are times. (What else is kept so is flags and counts.)
-void rebase_unread(std::vector<u8>& unread, i64 ahead) {
+// ...and those among the keys the classes of a mob read for themselves (their entries' "times": a villager's `LastRestock` and
+// `LastGossipDecay`; nought is never). (What is kept for who has no mind yet - entity::Cold::unread - is flags and counts.)
+void rebase_saved(std::vector<u8>& saved, i64 ahead) {
     nbt::Doc doc;
-    if (LIKELY(unread.empty()) || doc.parse(unread, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    if (LIKELY(saved.empty()) || doc.parse(saved, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
     base::ByteBuf times;
     nbt::Writer w(times);
     w.root(nbt::kCompound);
     const auto moved = [&](nbt::Tag at, std::string_view key) {
         if (at.numeric() && at.as_long() > 0) w.put_long(key, rebased(at.as_long(), ahead, 1));
     };
-    for (const std::string_view key : {"LastRestock", "LastGossipDecay"}) moved(doc.root().get(key), key);
-    for (const std::string_view key : proto::gen::mobs::kSavedTimes)
-        moved(doc.root().get(key), key);  // (of the hooked classes: "times")
-    if (const nbt::Tag memories = doc.root().get("Brain").get("memories")) {
-        w.begin_compound("Brain");
-        w.begin_compound("memories");
-        for (const std::string_view key : {"minecraft:last_slept", "minecraft:last_woken", "minecraft:last_worked_at_poi"}) {
-            if (const nbt::Tag memory = memories.get(key)) {  // (ExpirableValue: {value, ttl})
-                w.begin_compound(key);
-                moved(memory.get("value"), "value");
-                w.end_compound();
-            }
-        }
-        w.end_compound();
-        w.end_compound();
-    }
+    for (const std::string_view key : proto::gen::mobs::kSavedTimes) moved(doc.root().get(key), key);
     // ...and in which tick a mob that listens heard what it takes next (VibrationSelector: an allay, a warden): one that is still
     // to come would leave it deaf until then.
     if (const nbt::Tag tick = doc.root().get("listener").get("selector").get("tick"); tick.numeric() && tick.as_long() > 0) {
@@ -477,15 +461,18 @@ void rebase_unread(std::vector<u8>& unread, i64 ahead) {
     base::ByteBuf merged;
     nbt::Writer(merged).root(nbt::kCompound);
     nbt::merge(doc.root(), over.root(), merged);
-    unread.assign(merged.data, merged.data + merged.len);
+    saved.assign(merged.data, merged.data + merged.len);
 }
 
 // The game times in what a record says of its entity, moved to this game's clock, which is `ahead` of the one of the game
 // that wrote it. Every dimension counts its own, where vanilla's levels read one number; what such a time means is how
 // long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood.)
 void Game::rebase(EntityTag& tag, i64 ahead) {
-    rebase_unread(tag.cold.unread, ahead);
-    rebase_unread(tag.own_keys, ahead);
+    rebase_saved(tag.own_keys, ahead);
+    // What its Brain remembers of when (LAST_SLEPT, LAST_WOKEN: a villager's).
+    for (SavedMemory& m : tag.memories)
+        if (proto::gen::mobs::kMemoryValue[m.memory] == proto::gen::mobs::kValueTime && m.value > 0)
+            m.value = rebased(m.value, ahead, 1);
     // Camel's "LastPoseTick": since when it stands or - below nought - lies. Nought is one that has stood since the world
     // began, and it has here too; one that has lain for longer than this game has run lies since its first tick.
     if (const i64 last = tag.cold.last_pose_tick; last > 0)

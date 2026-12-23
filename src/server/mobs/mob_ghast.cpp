@@ -117,7 +117,7 @@ void push_on(ai::Mind& m, const ai::Self& self, const phys::World& w, const phys
     double way[3] = {m.wanted[0] - self.x, m.wanted[1] - self.y, m.wanted[2] - self.z};
     // (Its goal wants another place than one that is further away than this, and says so when it next looks: until then it
     // stays, where vanilla looks at every block between - of one that was put a thousand blocks from where it was.)
-    if (way[0] * way[0] + way[1] * way[1] + way[2] * way[2] > kFarthest || !phys::way_is_free(w, body, from, way, how)) {
+    if (!(way[0] * way[0] + way[1] * way[1] + way[2] * way[2] <= kFarthest) || !phys::way_is_free(w, body, from, way, how)) {
         m.move_op = ai::kMoveWait;
         return;
     }
