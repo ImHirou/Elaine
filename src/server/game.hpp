@@ -133,6 +133,9 @@ constexpr bool numbered(u32 kind) {
 // ItemStack.getHoverName: the stack's custom name, or its item's (server/commands/commands.cpp). `custom_name`: it is the
 // stack's CUSTOM_NAME.
 text::Text item_hover_name(const ItemStack& stack, bool* custom_name = nullptr);
+// What somebody decides the size of - a name, what goes before one, what a stack is - may be in a line for everybody: is it no
+// more than `most` bytes, and nested no deeper than a client reads (server/commands/commands.cpp)?
+bool fits_a_line(std::span<const u8> tag, usize most);
 // AnvilBlock.damage: the state of an anvil that is the worse for a fall or for its use - Section::kNoState: none
 // (server/blocks/anvil.cpp).
 world::BlockState damaged_anvil(world::BlockState state);
@@ -213,6 +216,7 @@ class Game {
     struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
+    struct Teams;     // who joins a team and leaves it, and /team (server/records/teams.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -2502,9 +2506,12 @@ class Game {
     void push_by(u32 who, u32 by);
     void push_apart(u32 who, u32 by);  // ...of no class's own: what a boat's comes to, once it is that
     void stands_push(u32 slot);        // ArmorStand.pushEntities, of a cart that has had its tick
-    // Level.getEntities(but, box, EntitySelector.pushableBy(but)): whoever touches the box and can be pushed, but `but` itself -
-    // slots, put behind `out`. (A boat takes them in, a cart too; what a boat and a cart move into is stopped by them: walls_in.)
+    // Level.getEntities(but, box, NO_SPECTATORS.and(Entity::isPushable)): whoever touches the box and can be pushed, but `but`
+    // itself - slots, put behind `out`. (What a boat and a cart move into is stopped by them: walls_in.) pushables_by:
+    // EntitySelector.pushableBy(<who is in the slot>), of those whom its team and theirs let it push. (A boat takes them in, a
+    // cart too.)
     void pushables_in(const world::Aabb& box, u32 but, std::vector<u32>& out) const;
+    void pushables_by(u32 slot, const world::Aabb& box, std::vector<u32>& out) const;
     // Who got off something a moment ago, and until which of its own ticks (tick_count) it gets on nothing
     // (Entity.boardingCooldown).
     struct Boarding {
@@ -2682,11 +2689,13 @@ class Game {
     entity::Ref owner_ref(u32 row) const;  // getOwnerReference
     u32 owner_of(u32 row);
     bool owned_by(u32 row, u32 who) const;
-    bool owner_elsewhere(u32 row) const;
+    const Roster::Row* owner_elsewhere(u32 row) const;
     u32 root_owner(u32 row);              // getRootOwner
     bool same_owner(u32 row, u32 other);  // "a.getOwner() == b.getOwner()": nobody's are the same, too
-    bool allied(u32 row, u32 other);      // Entity.isAlliedTo, with no teams
+    bool allied(u32 row, u32 other);      // Entity.isAlliedTo
     bool considers_ally(u32 row, u32 other);
+    // ...by its team, and an illager by what the other is: Entity.considersEntityAsAlly and AbstractIllager's
+    bool sides_with(u32 row, u32 other) const;
     bool wants_to_attack(u32 row, u32 target, u32 owner);
     // ...how it keeps with them: unableToMoveToOwner, shouldTryTeleportToOwner, tryToTeleportToOwner
     bool kept_from_owner(u32 row);
@@ -3338,6 +3347,31 @@ class Game {
     void score_add(u32 pi, criterion::Id of, i32 n);
     void score_set(u32 pi, criterion::Id of, i32 n);
 
+    // ---- teams (server/records/teams.cpp; docs/conventions/records.md, "Teams"): whose team somebody is of, asked by row -
+    // where there is no team at all, at the cost of one test. Whoever has written of the teams calls follow_teams, and what it
+    // reads from there on is what it wrote.
+    void follow_teams();  // the snapshot of the teams is replaced, if there is a newer one: once a loop, and behind a write
+    // Entity.getTeam - TamableAnimal's: its own, or else its owner's -, as a number of teams_->teams; 0: it is of none.
+    u32 team_of(u32 row) const { return LIKELY(ents_.teams.none()) ? 0 : team_among(row); }
+    bool same_team(u32 row, u32 other) const {  // "isAlliedTo(other.getTeam())"
+        if (LIKELY(ents_.teams.none())) return false;
+        const u32 team = team_among(row);
+        return team != 0 && team == team_among(other);
+    }
+    const Team* team_at(u32 number) const { return number == 0 ? nullptr : &teams_->teams[number]; }
+    // "getTeam() == null ? "" : getTeam().getName()"
+    std::string_view team_name(u32 number) const { return number == 0 ? std::string_view() : teams_->teams[number].name; }
+    u32 team_of_player(const std::string& name) const { return ents_.teams.none() ? 0 : teams_->of(name); }  // (wherever it is)
+    // "!doTeamsAllowDamage(other)": the two are of one team, which does not let its own be hurt.
+    bool teams_spare(u32 row, u32 other) const { return UNLIKELY(teams_spare_) && spared_by_team(row, other); }
+    // ServerPlayer.canHarmPlayer: the game rule pvp, and their teams.
+    bool can_harm_player(u32 row, u32 other) const { return LIKELY(pvp_) && !teams_spare(row, other); }
+    // What EntitySelector.pushableBy asks of the teams of the two, and nothing else.
+    bool teams_let_push(u32 row, u32 other) const { return LIKELY(!teams_hold_) || pushes_by_team(row, other); }
+    u32 team_among(u32 row) const;
+    bool spared_by_team(u32 row, u32 other) const;
+    bool pushes_by_team(u32 row, u32 other) const;
+
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
     // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.
     using DamageSource = entity::DamageSource;
@@ -3819,12 +3853,13 @@ class Game {
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
     bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
-    text::Text display_name(u32 row) const;
+    text::Text entity_name(u32 row) const;   // Entity.getName: what it is called, and by nobody's team
+    text::Text display_name(u32 row) const;  // Entity.getDisplayName: ...as its team shows it, with what a click on it does
     bool has_custom_name(u32 row) const {  // Entity.hasCustomName
         const entity::Cold* c = ents_.cold(row);
         return c && !c->name.empty();
     }
-    static text::Text player_display_name(const std::string& name, const Uuid& uuid);
+    text::Text player_display_name(const std::string& name, const Uuid& uuid) const;
     // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
     // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
@@ -3892,6 +3927,7 @@ class Game {
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
         i32 lifetime = 0;                  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
+        std::optional<std::string> team;   // Entity's `Team`: the one it joins as it is read
         std::optional<entity::Lead> lead;  // Mob's `leash`: whose it is, not looked for yet
         std::optional<entity::Home> home;  // ...its `home_radius` and `home_pos`
         RaiderTag raider;                  // a vindicator's
@@ -5727,6 +5763,8 @@ class Game {
     }
     // ---- what everyone hears (server/everyone.hpp)
     void tell_everyone(Tell::Audience audience);  // the framed packet in scratch_, to the other games' players
+    // ...or `what` - a frame, or the tail of a chat message -, to those of them that are of the team, or are not (TeamTell).
+    void tell_team(Tell::Audience audience, std::string_view team, const Uuid& but, std::span<const u8> what);
     void hear_tell(std::span<const u8> record);
     void hear_chat(std::span<const u8> tail);
     void hear_roster(std::span<const u8> record);
@@ -5849,6 +5887,17 @@ class Game {
     std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
     Roster others_;                           // the roster's rows of the players that are in other games
+    // The teams as this game sees them (follow_teams): [0] is none. Whether any of them holds its own or others off, whether any
+    // lets its own not be hurt: what a push and a hit ask first.
+    std::shared_ptr<const TeamView> teams_ = [] {
+        auto none = std::make_shared<TeamView>();
+        none->teams.resize(1);
+        return none;
+    }();
+    u64 teams_logged_ = ~0ull;  // Scoreboard::logged() as it was when that was made
+    u32 teams_seen_ = 0;        // how many snapshots there were: for whoever keeps what was made of one
+    bool teams_hold_ = false, teams_spare_ = false;
+    std::vector<u16> teams_had_;              // follow_teams': the numbers before
     u32 latencies_told_ = 0;                  // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)
     u64 keepalives_ns_ = 0;                   // when keepalives() last looked
     u32 clock_changes_[kClocks] = {};         // how many changes of each clock the hub has passed on (ClockSync)

@@ -224,7 +224,14 @@ constexpr TypeName kTypes[] = {
     {"dimension", Type::kDimension},
     {"slot_source", Type::kSlotSource},
     {"loot_modifier", Type::kLootModifier},
+    {"team", Type::kTeam},
+    {"team_color", Type::kTeamColor},
 };
+
+// TeamColor, by id.
+constexpr std::string_view kTeamColors[] = {"black", "dark_blue",    "dark_green", "dark_aqua", "dark_red", "dark_purple",
+                                            "gold",  "gray",         "dark_gray",  "blue",      "green",    "aqua",
+                                            "red",   "light_purple", "yellow",     "white"};
 
 // The types that take bounds: the numbers, and a time its least.
 bool numeric(Type t) { return t == Type::kInt || t == Type::kFloat || t == Type::kDouble || t == Type::kTime; }
@@ -755,6 +762,17 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(mode);
             break;
         }
+        case Type::kTeam: out.text = read_unquoted(r); break;  // TeamArgument.parse
+        case Type::kTeamColor: {                               // TeamColorArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const u32 id = static_cast<u32>(std::find(std::begin(kTeamColors), std::end(kTeamColors), out.text) - kTeamColors);
+            if (id == std::size(kTeamColors)) {
+                err = error_at(r, Text::translatable("argument.color.invalid").arg(out.text));
+                return false;
+            }
+            out.integer = static_cast<i32>(id);
+            break;
+        }
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
             const std::string_view name = read_unquoted(r);
             namespace sa = proto::gen::swing_animation;
@@ -1039,6 +1057,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
                 case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
                 case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
+                case Type::kTeam: p = put_varint(p, argument::kTeam); break;
+                case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
@@ -1153,6 +1173,14 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kMobEffect) {
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
+        } else if (n.type == Type::kTeam) {  // TeamArgument.listSuggestions: getAllTeams (a client knows them, and does not ask)
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed}, asked);
+            for (const std::string& name : asked)
+                if (matches_sub_str(typed, lower(name))) offer(start, name);
+        } else if (n.type == Type::kTeamColor) {  // TeamColorArgument.listSuggestions
+            for (const std::string_view name : kTeamColors)
+                if (matches_sub_str(typed, name)) offer(start, name);
         }
     }
     out = {};

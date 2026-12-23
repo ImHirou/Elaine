@@ -320,7 +320,7 @@ world::Aabb Game::boat_reach(u32 row) const { return world::inflated(box_of(row)
 bool Game::boat_meets(u32 slot) {
     u32 row = ents_.by_slot(slot);
     boat_near_.clear();
-    pushables_in(boat_reach(row), slot, boat_near_);
+    pushables_by(slot, boat_reach(row), boat_near_);
     if (LIKELY(boat_near_.empty())) return false;
     const bool takes_in = driver_of(row) == kNone;
     const u32 room = gr::kRows[ents_.type[row]].room;
@@ -345,7 +345,7 @@ bool Game::boat_stirs(u32 slot) {
     if (UNLIKELY(ents_.mounted(row))) return true;
     if (const entity::Hull* h = ents_.hulls.find(slot); UNLIKELY(h != nullptr) && (h->hurt > 0 || h->damage > 0.0f)) return true;
     boat_near_.clear();
-    pushables_in(boat_reach(row), slot, boat_near_);
+    pushables_by(slot, boat_reach(row), boat_near_);
     return !boat_near_.empty();
 }
 

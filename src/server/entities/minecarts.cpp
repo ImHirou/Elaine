@@ -289,10 +289,12 @@ void Game::cart_takes_in(u32 slot, bool moved) {
     const world::Aabb box = world::inflated(box_of(row), kBeside, 0.0, kBeside);
     std::vector<u32>& met = cart_scratch_;
     met.clear();
-    pushables_in(box, slot, met);
-    if (LIKELY(met.empty())) return;
     const bool takes =
         ents_.type[row] == entity_type::kMinecart && ents_.vx[row] * ents_.vx[row] + ents_.vz[row] * ents_.vz[row] >= 0.01;
+    // "getEntities(minecart, hitbox, EntitySelector.pushableBy(minecart))" - and of one that takes nobody in every cart beside
+    // it, whatever their teams ("getEntities(minecart, hitbox)").
+    takes ? pushables_by(slot, box, met) : pushables_in(box, slot, met);
+    if (LIKELY(met.empty())) return;
     std::vector<u32> all = std::exchange(met, {});  // (who gets in may be a vehicle itself, whose ride asks for this list)
     for (const u32 other : all) {
         const u32 who = ents_.by_slot(other);

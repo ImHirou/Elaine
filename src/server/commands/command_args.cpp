@@ -7,7 +7,6 @@
 // "expected ...":
 //   * a block's `{...}`, and the `[...]` of an item predicate (an item's own is read);
 //   * the selector options that ask what does not exist here: scores, advancements, predicate.
-// A selector's `tag` and `team` are read and compared with what every entity has: none.
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>

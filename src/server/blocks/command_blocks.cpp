@@ -386,7 +386,7 @@ bool Game::command_cart_perform(u32 slot) {
             const u32 row = ents_.by_slot(slot);
             source.x = ents_.x[row], source.y = ents_.y[row], source.z = ents_.z[row];
             source.yaw = ents_.yaw[row], source.pitch = ents_.pitch[row];
-            source.name = display_name(row).plain();
+            source.name = entity_name(row).plain();  // (getPlainTextName)
             source.block = slot, source.cart = true, source.entity = self;
         });
 }

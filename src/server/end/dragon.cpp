@@ -252,7 +252,8 @@ void Game::dragon_mends(u32 row, Dragon& d) {
 
 // knockBack (`wings`), and hurt, of whoever lives and is in `area` - but who may do as they like, and who watches
 // (EntitySelector.NO_CREATIVE_OR_SPECTATOR). Its wings throw everybody away from its middle, and hurt by five whom nothing that
-// lives has hurt in the last two ticks - while it does not sit -, its head and its neck by ten. (There are no teams.)
+// lives has hurt in the last two ticks - while it does not sit -, its head and its neck by ten. Nobody of its team, where that
+// lets its own not be hurt ("doTeamsAllowDamage(target)").
 void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool wings) {
     std::vector<entity::Handle>& struck = dragon_struck_;
     living_in(area, struck);
@@ -283,6 +284,7 @@ void Game::dragon_strikes(entity::Handle self, const world::Aabb& area, bool win
             push(row, xd / dd * 4.0, 0.20000000298023224, zd / dd * 4.0);
             if (dragon_of(by).sits() || hurt_just_now(row)) continue;
         }
+        if (teams_spare(by, row)) continue;
         DamageSource source;
         source.type = dmg::kMobAttack;
         source.cause = source.direct = ents_.slot[by];

@@ -123,6 +123,8 @@ enum class Type : u8 {
     // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
     // `modifier`.
     kLootModifier,
+    kTeam,  // team: the name of a team, up to the next space (TeamArgument): whether there is one is asked when the line runs
+    kTeamColor,  // team_color: one of TeamColor's sixteen, by its name in `text`, its id in `integer` (TeamColorArgument)
 };
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the

@@ -16,7 +16,7 @@
 // What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - only TargetGoal.canAttack
 // asks it, which of the goals ported here only HurtByTargetGoal.canUse calls (OwnerHurtByTargetGoal.canUse and
 // OwnerHurtTargetGoal.canUse do too), and no HurtByTargetGoal is made with it (a polar bear's two
-// NearestAttackableTargetGoals are: they never ask); teams.
+// NearestAttackableTargetGoals are: they never ask).
 #include <cmath>
 
 #include "server/mobs/goals.hpp"
@@ -29,6 +29,8 @@ namespace attr = entity::attr;
 namespace {
 
 constexpr u32 kNone = entity::kNone;
+
+constexpr u8 kAxisOfFace[] = {1, 1, 2, 2, 0, 0};  // Direction.getAxis: down and up, north and south, west and east
 
 // TargetGoal.getFollowDistance: FOLLOW_RANGE - of PolarBearAttackPlayersGoal "super.getFollowDistance() * 0.5", of
 // LlamaAttackWolfGoal "* 0.25".
@@ -51,7 +53,7 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     if (target == kNone) target = s.target_mob ? g.ents_.resolve(s.target_mob) : kNone;
     if (target == kNone) return false;
     if (!g.can_attack(t.row, target)) return false;
-    // (The mob's team and its target's: nobody is of one.)
+    if (UNLIKELY(g.same_team(t.row, target))) return false;  // "mobTeam != null && target.getTeam() == mobTeam"
     const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
@@ -121,7 +123,13 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
         // "getEntitiesOfClass(targetType, getTargetSearchArea(getFollowDistance()), e -> true)": its box, wider by the
         // follow range every way.
         world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
-        for (u32 a = 0; a < 3; ++a) area.min[a] -= how.range, area.max[a] += how.range;
+        for (u32 a = 0; a < 3; ++a) {
+            // (ShulkerDefenseAttackGoal's: "inflate(4.0, followDistance, followDistance)", four along the axis of the face it
+            // sits on)
+            const bool flat = UNLIKELY(row.kind == mobs::kGoalShulkerDefenseAttack) && a == kAxisOfFace[g.ents_.attach(t.row)];
+            const double wider = flat ? 4.0 : how.range;
+            area.min[a] -= wider, area.max[a] += wider;
+        }
         // kSelectGrown - a polar bear's of a fox: "!this.isBaby()", of the mob itself, the same for every one it asks of.
         if (UNLIKELY(row.opts & mobs::kSelectGrown) && g.age_of(t.row) < 0) {
             s.target = 0;
@@ -195,11 +203,11 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 
 // HurtByTargetGoal.alertOthers - and ZombifiedPiglin.alertOthers, which is the same walk: whoever of `types` is about -
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
-// (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be; what is tame is one of whose
-// it is), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther,
-// "!other.isBaby()" - a cub is not called; `only`: another class's alertOther (a panda's: "panda.isAggressive()"). Of what may be
-// tame: only who is of the same owner ("tamableAnimal.getOwner() != ((TamableAnimal) other).getOwner()": HurtByTargetGoal's;
-// ZombifiedPiglin's walk has no such test, and none is tame).
+// ("!other.isAlliedTo(mob.getLastHurtByMob())": by its team, or by whose it is), is after `whom` too ("other.setTarget(...)":
+// its class's setTarget). `grown_only`: a polar bear's alertOther, "!other.isBaby()" - a cub is not called; `only`: another
+// class's alertOther (a panda's: "panda.isAggressive()"). Of what may be tame: only who is of the same owner
+// ("tamableAnimal.getOwner() != ((TamableAnimal) other).getOwner()": HurtByTargetGoal's; ZombifiedPiglin's walk has no such test,
+// and none is tame).
 void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only,
                         bool (*only)(const Game& g, u32 other)) {
     if (count_of_types(types) <= 1) return;
@@ -221,7 +229,8 @@ void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 w
                             if (target_of(other, *mind) != kNone) return;
                             if (grown_only && age_of(other) < 0) return;
                             if (only && !only(*this, other)) return;
-                            if (UNLIKELY(tamable) && (!same_owner(t.row, other) || allied(other, whom))) return;
+                            if (UNLIKELY(tamable) && !same_owner(t.row, other)) return;
+                            if (UNLIKELY(allied(other, whom))) return;
                             set_target(other, *mind, whom);
                         });
 }

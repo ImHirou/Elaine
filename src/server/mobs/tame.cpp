@@ -10,7 +10,7 @@
 // Whose it is, that it is tame and that it sits are the entity's (entity::Cold): shown to whoever sees it.
 //
 // What is NOT here:
-//   * teams (TamableAnimal.getTeam: its owner's); the advancement of whoever tames one (CriteriaTriggers.TAME_ANIMAL);
+//   * the advancement of whoever tames one (CriteriaTriggers.TAME_ANIMAL);
 //   * an owner that a tag names by a player's name (worlds from before 1.7.6: OldUsersConverter asks a service of Mojang's);
 //   * an owner in another dimension, of whom vanilla's getOwner knows where it is: owner_of finds nobody
 //     (docs/conventions/taming.md, "An owner who is elsewhere").
@@ -164,9 +164,11 @@ bool Game::owned_by(u32 row, u32 who) const {
     return c && c->owner.some && ents_.uuid[who] == c->owner.id && living(who) && in_level(who) != kNone;
 }
 
-bool Game::owner_elsewhere(u32 row) const {
+// (Vanilla's getOwner finds a player in whichever dimension it is.) Null: whose it is is here, or is no player.
+const Roster::Row* Game::owner_elsewhere(u32 row) const {
+    if (others_.count() == 0) return nullptr;
     const entity::Ref owner = owner_ref(row);
-    return owner.some && others_.who(owner.id) != nullptr;
+    return owner.some ? others_.who(owner.id) : nullptr;
 }
 
 // Whose the one is whose it is, and so on: nobody, where that goes round. (A chain of more than thirty-two, which only tags make,
@@ -196,18 +198,32 @@ bool Game::same_owner(u32 row, u32 other) {
     return one.some == its.some && (!one.some || one.id == its.id);
 }
 
-// Entity.considersEntityAsAlly - by its team, and there are none -, and the classes that have one of their own: what is tame
-// takes its owner's side and sides with whom that one sides (TamableAnimal), an allay is with whom it likes (the hook `ally`), an
-// illager with its friends (AbstractIllager: "other.is(EntityTypeTags.ILLAGER_FRIENDS)", which are the types of its class:
-// gen_mobs holds them to that).
+// Entity.considersEntityAsAlly: "isAlliedTo(other.getTeam())" - and AbstractIllager's, behind it: "if (other.is(EntityTypeTags.
+// ILLAGER_FRIENDS)) return getTeam() == null && other.getTeam() == null". (The friends are the types of its class: gen_mobs holds
+// them to that.)
+bool Game::sides_with(u32 row, u32 other) const {
+    if (same_team(row, other)) return true;
+    return listed(mobs::kIllagers, ents_.type[row]) && listed(mobs::kIllagers, ents_.type[other]) && team_of(row) == 0 &&
+           team_of(other) == 0;
+}
+
+// ...and the classes that have one of their own: what is tame takes its owner's side and sides with whom that one sides
+// (TamableAnimal), an allay is with whom it likes, an evoker with the vexes of its side (the hook `ally`).
 bool Game::considers_ally(u32 row, u32 other) {
     if (is_tame(row)) {
         const u32 owner = root_owner(row);
         if (other == owner) return true;
-        if (owner != kNone) row = owner;
+        if (owner != kNone) {
+            row = owner;
+        } else if (UNLIKELY(!ents_.teams.none())) {  // (one who is in another dimension sides by its team: it is a player)
+            if (const Roster::Row* away = owner_elsewhere(row)) {
+                const u32 team = teams_->of(away->name);
+                return team != 0 && team == team_of(other);
+            }
+        }
     }
     if (const auto fn = hooks_of(ents_.type[row]).ally; UNLIKELY(fn != nullptr) && fn(*this, row, other)) return true;
-    return listed(mobs::kIllagers, ents_.type[row]) && listed(mobs::kIllagers, ents_.type[other]);
+    return sides_with(row, other);
 }
 
 // Entity.isAlliedTo(entity)

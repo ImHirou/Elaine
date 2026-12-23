@@ -141,6 +141,7 @@ u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, doubl
     main_hand[ei] = kMainHandRight;
     uuid[ei] = id;
     if (by_uuid_.kept()) enter_uuid(id, s);
+    if (!player) teams.enter(s, id);
     return ei;
 }
 
@@ -165,6 +166,7 @@ u32 Store::find(const Uuid& id) {
 void Store::set_uuid(u32 ei, const Uuid& id) {
     uuid[ei] = id;
     if (by_uuid_.kept()) enter_uuid(id, slot[ei]);  // (what stands there for the one it had is believed no more)
+    if (ei >= players_) teams.enter(slot[ei], id);
 }
 
 void Store::destroy(u32 ei, Moves& moved) {
@@ -187,6 +189,10 @@ void Store::destroy(u32 ei, Moves& moved) {
     leads.drop(s), homes.drop(s);  // (nobody is told: a knot stays where who was tied to it is gone, as in vanilla)
     riding.forget(s);
     hulls.drop(s);
+    if (ei < players_)
+        teams.put(s, 0);  // (a player is of its team by its name, wherever it is)
+    else
+        teams.leave(s, uuid[ei]);
     slot_gen_[s] = next_generation(slot_gen_[s]);
     if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
         resting_runs_.push_back({s, clock_ms});

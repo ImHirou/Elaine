@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -328,6 +329,7 @@ void Game::run() {
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        follow_teams();                  // (who is of which team, as any dimension has written it: records/teams.cpp)
         reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
@@ -459,6 +461,7 @@ void Game::run() {
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
+        if (UNLIKELY(!ents_.teams.gone.empty())) Teams::strike_off(*this);
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
         settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)
         tracker_.purses().next_tick();
@@ -1021,6 +1024,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
     DCHECK(ei == pi && ents_.slot[pi] == seat);
     (void)ei;
+    if (UNLIKELY(!ents_.teams.none())) ents_.teams.put(seat, teams_->of(p.name));
     if (seat < movers_.size()) movers_[seat] = {};  // (whose slot it was is gone)
     if (body) {
         enter_push_grid(seat, x, z, entity_type::kInfo[entity_type::kPlayer].width);
@@ -1856,6 +1860,7 @@ void Game::tell_one(u32 pi, const Tell& tell, std::span<const u8> frame) {
                                 floor_int(ents_.z[pi]), event[1], true});
         return;
     }
+    if (tell.audience >= Tell::kTeamShown) return Teams::hear(*this, pi, tell.audience, frame);
     out(pi).append(frame.data(), frame.size());
 }
 

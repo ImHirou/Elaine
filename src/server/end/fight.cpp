@@ -591,8 +591,8 @@ void Game::fight_sees_dragon(u32 row) {
     f.since_seen = 0;
     // "if (dragon.hasCustomName()) dragonEvent.setName(dragon.getDisplayName())" - made anew where the name is another.
     const entity::Cold* cold = ents_.cold(row);
-    if (LIKELY(!cold || cold->name.empty()) || cold->name == f.bar_for) return;
-    f.bar_for = cold->name;
+    if (LIKELY(!cold || cold->name.empty()) || (cold->name == f.bar_for && f.bar_teams == teams_seen_)) return;
+    f.bar_for = cold->name, f.bar_teams = teams_seen_;
     base::ByteBuf name;
     display_name(row).encode(name);
     bar_name(f.bar, {name.data, name.len});

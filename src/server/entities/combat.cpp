@@ -23,7 +23,7 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * teams (isAlliedTo), statistics, advancements;
+//   * statistics, advancements;
 //   * the impulse a mace leaves on a mob that came down with it (a fox): only a player's fall is asked about one.
 #include <algorithm>
 #include <cmath>
@@ -748,7 +748,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         const u32 row = ents_.resolve(h);
         if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon)) continue;  // (isPickable: its parts are, below)
         // PiercingWeapon.canHitEntity: not what nothing hurts, for good or for a while yet (isInvulnerable), not what is dying;
-        // no marker (canBeHitByProjectile: isPickable); a player only where players may hurt players.
+        // no marker (canBeHitByProjectile: isPickable); a player only where the one may hurt the other (canHarmPlayer).
         const entity::Cold* cold = ents_.cold(row);
         if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) {
             const auto proof = hooks_of(ents_.type[row]).spear_proof;  // (isInvulnerableToPiercingWeapon)
@@ -756,7 +756,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         }
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
-        if (player && row < players_.size() && !pvp_) continue;
+        if (player && row < players_.size() && !can_harm_player(pi, row)) continue;
         if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) continue;  // "!jabber.isPassengerOfSameVehicle(target)"
         if (meets(box_of(row))) hit.push_back({h});
     }

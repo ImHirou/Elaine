@@ -292,6 +292,11 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
+    if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
+        const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_;
+        for (usize t = 1; t < teams.teams.size(); ++t) out.push_back(teams.teams[t].name);
+        return;
+    }
     if (asked.type == cmd::Type::kAttributeModifier) {
         const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;

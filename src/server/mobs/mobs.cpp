@@ -18,8 +18,6 @@
 //
 // What is NOT here:
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
-//   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's and what is tame its owner's, which takes
-//     no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp), what it uses in a hand (server/mobs/item_use.cpp);
 //   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
 //

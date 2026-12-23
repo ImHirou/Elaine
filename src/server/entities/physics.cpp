@@ -41,6 +41,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/teams.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -953,7 +954,13 @@ bool Game::push_entities(u32 row, float width, float height) {
     };
     // (AbstractHorse.isPushable is "!isVehicle()": it asks neither that, nor whether the horse lives.)
     const auto anyhow = [&](u32 who) { return gp::kEntity[ents_.type[who]].pushed_anyhow; };
-    // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy).
+    // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy) - by it, as far as their teams
+    // go: asked last, and only where a team has a rule of its own (Team.CollisionRule).
+    u32 own_team = 0;
+    if (UNLIKELY(teams_hold_)) {
+        own_team = team_of(row);
+        if (teams_->teams[own_team].collision == Team::kPushNever) return false;
+    }
     usize touching = 0;
     for (const u32 slot : push_scratch_) {
         const u32 other = ents_.by_slot(slot);
@@ -982,6 +989,12 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (UNLIKELY(dead_or_dying(other)) && says == Answer::kSuper && !anyhow(other)) continue;
         if (UNLIKELY(creaking_frozen(other))) continue;  // Creaking.isPushable: "super.isPushable() && canMove()"
         if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
+        if (UNLIKELY(teams_hold_)) {
+            const u32 its_team = team_of(other);
+            if (!rules_let_push(teams_->teams[own_team].collision, teams_->teams[its_team].collision,
+                                own_team != 0 && own_team == its_team))
+                continue;
+        }
         push_scratch_[touching++] = slot;
     }
     if (touching == 0) return false;

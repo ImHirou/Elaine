@@ -10851,7 +10851,7 @@ def command_tree_and_operators(srv: Server):
     assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
-                            "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
+                            "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
                             "weather", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
@@ -12501,7 +12501,7 @@ def chat_commands(srv: Server):
     assert typed(b, "msg Carol pst", signed=False) == [[], [disguised(bob, "pst", "msg_command_outgoing", target=carol)],
                                                        [disguised(bob, "pst", "msg_command_incoming")]]
 
-    # ---- /teammsg: there are no teams to be in.
+    # ---- /teammsg: nobody is of a team. (Of whom is one: scenarios/teams.py.)
     assert typed(b, "teammsg hello")[1] == [failure(tr("commands.teammsg.failed.noteam"))]
     assert typed(b, "tm hello")[1] == [failure(tr("commands.teammsg.failed.noteam"))]
 

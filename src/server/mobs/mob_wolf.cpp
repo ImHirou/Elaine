@@ -166,8 +166,8 @@ struct ClassCode<Wolf> {
         const u32 type = g.ents_.type[target], np = static_cast<u32>(g.players_.size());
         if (type == entity_type::kCreeper || type == entity_type::kGhast || type == entity_type::kArmorStand) return false;
         if (type == entity_type::kWolf) return !g.is_tame(target) || !g.owned_by(target, owner);
-        // "target instanceof Player && owner instanceof Player && !owner.canHarmPlayer(target)": the game rule pvp
-        if (target < np && owner < np && !g.pvp_) return false;
+        // "target instanceof Player && owner instanceof Player && !owner.canHarmPlayer(target)"
+        if (target < np && owner < np && !g.can_harm_player(owner, target)) return false;
         // "horse.isTamed()" - a camel is, whatever its flag says
         if (entity::is_horse(type)) return !entity::is_camel(type) && !g.ents_.horse_flag(target, entity::horse::kTame);
         return !(entity::is_tamable(type) && g.is_tame(target));

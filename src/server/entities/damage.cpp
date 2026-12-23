@@ -44,6 +44,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/teams.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -483,9 +484,9 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (!client_loaded(p)) return false;
         if (UNLIKELY(p.changing_dimension) && source.type != dmg::kEnderPearl) return false;
         // ServerPlayer.hurtServer: "source.getEntity() instanceof Player player && !canHarmPlayer(player)" -
-        // the game rule pvp. (Teams, which may say the same of two players, there are none of.)
-        if (UNLIKELY(!pvp_) && source.cause != entity::kNoEntity) {
-            if (const u32 by = ents_.by_slot(source.cause); by != kNone && by < np) return false;
+        // the game rule pvp, and a team that does not let its own be hurt: by itself neither.
+        if (UNLIKELY(!pvp_ || teams_spare_) && source.cause != entity::kNoEntity) {
+            if (const u32 by = ents_.by_slot(source.cause); by != kNone && by < np && !can_harm_player(row, by)) return false;
         }
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
@@ -1527,7 +1528,7 @@ std::string Game::log_name(u32 row) const {
     std::snprintf(where, sizeof where, "x=%.2f, y=%.2f, z=%.2f]", ents_.x[row], ents_.y[row], ents_.z[row]);
     std::string out(gen::entity_type::kNames[ents_.type[row]]);
     out += "['";
-    out += display_name(row).plain();
+    out += entity_name(row).plain();
     out += "'/";
     out += std::to_string(ents_.net_id(row));
     out += ", l='";
@@ -1559,7 +1560,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     text_scratch_.clear();
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
-    if (show_death_messages_) broadcast_system(message);
+    if (show_death_messages_) Teams::tell_death(*this, pi, message);
     stop_using(pi);  // LivingEntity.die
     if (UNLIKELY(players_[pi].shouldered)) empty_shoulders(pi);
     if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied

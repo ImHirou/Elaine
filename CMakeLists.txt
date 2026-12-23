@@ -248,6 +248,7 @@ set(MC_GAME_SOURCES
   src/server/chunks.cpp
   src/server/commands/commands.cpp
   src/server/commands/bossbar.cpp
+  src/server/commands/team.cpp
   src/server/save/entity_tags.cpp
   src/server/end/crystals.cpp
   src/server/end/dragon.cpp

@@ -194,7 +194,7 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
                             : t.kind == Test::kGamemode ? t.id == row.mode
                             : t.kind == Test::kType     ? t.id == kPlayer
                             : t.kind == Test::kTypeTag  ? std::find(t.ids.begin(), t.ids.end(), kPlayer) != t.ids.end()
-                                                        : t.text.empty();  // kTeam: nobody is in one
+                                                        : t.text == team_name(team_of_player(row.name));  // kTeam
             if (is == t.inverted) return false;
         }
         return true;
