@@ -3110,9 +3110,11 @@ struct ClassMask {
         for (const unsigned long long word : w) any |= word;
         return any != 0;
     }
-    friend constexpr ClassMask operator&(ClassMask a, ClassMask b) {
-        for (unsigned i = 0; i < """ + str(CLASS_WORDS) + """; ++i) a.w[i] &= b.w[i];
-        return a;
+    // (By reference: of a mask that is a constant only the words that have a bit are read.)
+    friend constexpr ClassMask operator&(const ClassMask& a, const ClassMask& b) {
+        ClassMask both{};
+        for (unsigned i = 0; i < """ + str(CLASS_WORDS) + """; ++i) both.w[i] = a.w[i] & b.w[i];
+        return both;
     }
     friend constexpr ClassMask operator|(ClassMask a, ClassMask b) {
         for (unsigned i = 0; i < """ + str(CLASS_WORDS) + """; ++i) a.w[i] |= b.w[i];
@@ -3130,6 +3132,8 @@ struct Class {
         return m;
     }
     friend constexpr ClassMask operator|(Class a, Class b) { return ClassMask(a) | ClassMask(b); }
+    // Is it one of that class? One bit is looked at: every mob is asked some twenty of these in a tick.
+    friend constexpr bool operator&(const ClassMask& a, Class b) { return (a.w[b.number >> 6] >> (b.number & 63) & 1) != 0; }
 };
 """ + "".join(f"inline constexpr Class kClass{name}{{{i}}};\n" for i, name in enumerate(class_names)) + """inline constexpr unsigned kClassCount = """ + str(len(class_names)) + """;
 // What a mob sounds like, where a sound variant says (CowSoundVariant; PigSoundVariant.PigSoundSet): sound events,

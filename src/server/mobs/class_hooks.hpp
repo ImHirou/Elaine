@@ -366,10 +366,9 @@ struct TypeHooks {
     TypeHooks();
 };
 extern const TypeHooks kTypeHooks;
-ALWAYS_INLINE const ClassHooks& hooks_of(u32 type) {
-    const u32 mob = mobs::kMobOf[type];
-    return kTypeHooks.of[LIKELY(mob != mobs::kNoMob) ? mob : std::size(mobs::kMobs)];
-}
+// ...and where those of an entity type are, whatever it is: every mob is asked for a dozen of them in a tick.
+extern const std::array<const ClassHooks*, proto::gen::entity_type::kCount> kHooksOfType;
+ALWAYS_INLINE const ClassHooks& hooks_of(u32 type) { return *kHooksOfType[type]; }
 // The hooks of one class; those of none, for a class that has none.
 const ClassHooks& class_hooks(u32 cls);
 // "super.x()" from a class that has the hook to the next class above it that has it too: null where none has - then it is the

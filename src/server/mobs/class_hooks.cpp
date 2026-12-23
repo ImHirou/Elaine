@@ -41,6 +41,13 @@ TypeHooks::TypeHooks() {
     }
 }
 const TypeHooks kTypeHooks;
+// (Addresses alone, so it is there before anything runs.)
+constinit const std::array<const ClassHooks*, proto::gen::entity_type::kCount> kHooksOfType = [] {
+    std::array<const ClassHooks*, proto::gen::entity_type::kCount> of{};
+    for (u32 type = 0; type < of.size(); ++type)
+        of[type] = &kTypeHooks.of[mobs::kMobOf[type] != mobs::kNoMob ? mobs::kMobOf[type] : std::size(mobs::kMobs)];
+    return of;
+}();
 
 bool Game::sized_by_class(u32 type) { return hooks_of(type).size != nullptr; }
 float Game::scale_by_class(u32 row) const {

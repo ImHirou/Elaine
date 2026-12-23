@@ -2068,13 +2068,22 @@ class Game {
     // that jumps far, of a shulker (as far as it is open), of a cloud (as wide as it is now), of a salmon and a pufferfish? What
     // size that is, size_of says.
     bool has_own_size(u32 row, const entity::Cold& cold) const {
-        return is_small(row, cold) || ents_.pose[row] == proto::gen::pose::kSitting ||
-               ents_.pose[row] == proto::gen::pose::kSleeping ||
-               (cold.state == entity::sniffer::kDigging && ents_.type[row] == proto::gen::entity_type::kSniffer) ||
-               jumps_small(row) || ents_.type[row] == proto::gen::entity_type::kShulker ||
-               ents_.type[row] == proto::gen::entity_type::kAreaEffectCloud || sized_by_figure(ents_.type[row]) ||
-               sized_by_class(ents_.type[row]);
+        const u32 type = ents_.type[row], pose = ents_.pose[row];
+        if (is_small(row, cold) || pose == proto::gen::pose::kSitting || pose == proto::gen::pose::kSleeping) return true;
+        if (LIKELY(!kSizedApart[type])) return sized_by_class(type);
+        return (cold.state == entity::sniffer::kDigging && type == proto::gen::entity_type::kSniffer) || jumps_small(row) ||
+               type == proto::gen::entity_type::kShulker || type == proto::gen::entity_type::kAreaEffectCloud ||
+               sized_by_figure(type) || sized_by_class(type);
     }
+    // ...of a type for a reason that no other has: asked for by one look, for every mob is, some times in a tick.
+    static constexpr auto kSizedApart = [] {
+        std::array<bool, proto::gen::entity_type::kCount> of{};
+        for (const u32 type :
+             {proto::gen::entity_type::kSniffer, proto::gen::entity_type::kGoat, proto::gen::entity_type::kShulker,
+              proto::gen::entity_type::kAreaEffectCloud, proto::gen::entity_type::kSalmon, proto::gen::entity_type::kPufferfish})
+            of[type] = true;
+        return of;
+    }();
     static bool sized_by_class(u32 type);                     // ClassHooks::size
     float scale_by_class(u32 row) const;                      // ClassHooks::scale; 1 of one that has none
     static std::span<const unsigned short> touching_types();  // ...and those that have ClassHooks::touched
@@ -5270,8 +5279,8 @@ class Game {
     void stop_sleep_in_bed(u32 pi, bool forceful, bool update_list);
     void tick_sleep(u32 pi);
     // LivingEntity.isSleeping: in a bed - or as its class has it (a fox lies down where it stands: ClassHooks::sleeps).
-    bool sleeping(u32 row) const { return ents_.sleeping(row) || (UNLIKELY(row >= players_.size()) && sleeps_as_it_is(row)); }
-    bool sleeps_as_it_is(u32 row) const;  // (server/mobs/class_hooks.cpp)
+    bool sleeping(u32 row) const { return ents_.sleeping(row) || sleeps_as_it_is(row); }  // (a player's type has no such hook)
+    bool sleeps_as_it_is(u32 row) const;                                                  // (server/mobs/class_hooks.cpp)
     void resend_position(u32 pi);
     void await_answer(u32 pi);
     void send_support_blocks(u32 pi, const double from[3]);

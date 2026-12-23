@@ -732,7 +732,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         ents_.head_yaw[row] = self.head_yaw;
     }
     // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)". (Without a mind a tag alone has one asleep.)
-    if (UNLIKELY(mind ? sleeping(row) : ents_.sleeping(row))) ents_.pitch[row] = 0.0f;
+    // (Asked of who looks up or down alone: to anybody else it says nothing.)
+    if (std::bit_cast<u32>(ents_.pitch[row]) != 0 && UNLIKELY(mind ? sleeping(row) : ents_.sleeping(row)))
+        ents_.pitch[row] = 0.0f;
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
     if (UNLIKELY(first_tick))
@@ -920,8 +922,16 @@ bool Game::push_entities(u32 row, float width, float height) {
         row < players_.size() ? world::entity_box(at[0], at[1], at[2], width, height) : box_of(row, {width, height, 0.0f});
     const double reach = static_cast<double>(push_half_width_);
     push_scratch_.clear();
+    // (Nobody's box reaches further to its side than that, so who is not even so near touches nothing: a cell is four blocks
+    // wide, and in a herd most of those in it are asked no more than where they are. A hair more, for how a sum is rounded.)
+    const double near_x0 = box.min[0] - reach - 1.0E-3, near_x1 = box.max[0] + reach + 1.0E-3;
+    const double near_z0 = box.min[2] - reach - 1.0E-3, near_z1 = box.max[2] + reach + 1.0E-3;
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
-                        push_cell_of(box.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+                        push_cell_of(box.max[2] + reach), [&](u32 slot) {
+                            const u32 other = ents_.by_slot(slot);
+                            const double x = ents_.x[other], z = ents_.z[other];
+                            if ((x > near_x0) & (x < near_x1) & (z > near_z0) & (z < near_z1)) push_scratch_.push_back(slot);
+                        });
     const u32 np = static_cast<u32>(players_.size());
     const u32 self = ents_.slot[row];
     // (Nobody but itself - or not even that: a player is in the cell its client is in, and a throw may have taken it to

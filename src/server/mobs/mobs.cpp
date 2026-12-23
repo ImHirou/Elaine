@@ -627,7 +627,7 @@ bool Game::think_at_rest(u32 slot) {
         !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)) && !shulker)
         ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move: who lies down or gets up is awake of it)
     store_self(t.row, t.self);
-    if (UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
+    if (std::bit_cast<u32>(ents_.pitch[t.row]) != 0 && UNLIKELY(sleeping(t.row))) ents_.pitch[t.row] = 0.0f;
     // (The tail of Shulker.tick is run of one that rests too: it asks every tick whether it can stay. One that has
     // more to do - it is opening - is ticked in full from the next tick on.)
     if (shulker && !wakes) {
@@ -743,7 +743,8 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     }
     // "isPersistenceRequired() || requiresCustomPersistence()": one that rides, an enderman that carries a block, a raider of a
     // raid.
-    const bool persistent = this->persistent(row);
+    // (Asked where it decides something: of who stays whatever its distance - an animal - hardly ever.)
+    const auto persistent = [&] { return this->persistent(row); };
     // "getNearestPlayer(this, -1.0)": the nearest that is no spectator. Whoever is within 32 blocks is among the
     // players near its chunk; with none of those within 32, the nearest is further than that - and further than
     // 128 if none is within eight chunks. Only what may go asks how far exactly.
@@ -760,7 +761,7 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     // "!removeWhenFarAway(distSqr)"
     const bool stays =
         UNLIKELY(own_code.stays != nullptr) ? own_code.stays(*this, row, m) : type.stays && LIKELY(!chicken_jockey(row));
-    const bool may_go = !persistent && !stays;
+    const bool may_go = !stays && !persistent();
     const double safe = static_cast<double>(type.no_despawn_distance * type.no_despawn_distance);
     if (UNLIKELY(may_go) && !(nearest < safe) && near.within8) {
         const u32 np = static_cast<u32>(players_.size());
@@ -772,7 +773,7 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     }
     // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
     // that is of a raid never goes, and is persistent.)
-    if (!persistent && m.no_action_time > 600 && random_int(800) == 0 && nearest > safe && !stays &&
+    if (UNLIKELY(m.no_action_time > 600) && !persistent() && random_int(800) == 0 && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
         remove_entity(slot);
