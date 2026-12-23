@@ -303,8 +303,9 @@ void Game::seat_of(u32 vehicle, u32 row, double at[3]) const {
             break;
         }
         case gr::kSeatCube:  // AbstractCubeMob: "(double) dimensions.height() - 0.015625 * (double) getSize() * (double) scale"
-            seat[1] =
-                static_cast<double>(size_of(vehicle).height) - 0.015625 * static_cast<double>(CubeCode::size(*this, vehicle));
+            // ("getScale() * getAgeScale()": of a sulfur cube that is young a half.)
+            seat[1] = static_cast<double>(size_of(vehicle).height) -
+                      0.015625 * static_cast<double>(CubeCode::size(*this, vehicle)) * (young ? 0.5 : 1.0);
             break;
         case gr::kSeatBoat: {  // AbstractBoat
             const bool chest = v.room == 1;

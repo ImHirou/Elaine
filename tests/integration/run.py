@@ -38070,11 +38070,12 @@ def mobs_spawn_by_themselves(srv: Server):
 
     def clear() -> None:
         """Nothing spawns, and what did is gone - its death played out."""
-        assert run_command(a, rule + " false")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "false")]
-        # (A slime that is killed leaves others behind, unless it is the smallest: peace just takes it.)
+        # (A slime that is killed leaves others behind, unless it is the smallest: peace just takes it. And whether monsters come is
+        # asked of the rule as the difficulty is set - see the end -: so that first.)
         run_command(a, "difficulty peaceful")
         step_game(a, 1)
         run_command(a, "difficulty normal")
+        assert run_command(a, rule + " false")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "false")]
         run_command(a, "kill @e[type=!player]")
         step_game(a, 24)
         run_command(a, "kill @e[type=!player]")     # (what it left lying)

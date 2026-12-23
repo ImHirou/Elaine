@@ -449,7 +449,7 @@ void SulfurCubeCode::set_size(Game& g, u32 row, i32 size) {
 // finalizeSpawn: AgeableMob's - of those that come together every one behind the first is a young one on a draw in twenty -, then
 // AbstractCubeMob's: setSpawnSize - "if (isBaby()) setSize(1, true); else setSize(2, true)".
 void SulfurCubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
-    CubeCode::looks_south(g, slot, reason);
+    CubeCode::comes_by_itself(g, slot, reason);
     g.finalize_shared(slot, group, reason);
     if (const u32 row = g.ents_.by_slot(slot); row != kNone) set_size(g, row, young(g, row) ? 1 : 2);
 }

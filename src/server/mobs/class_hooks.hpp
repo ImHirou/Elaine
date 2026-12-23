@@ -268,8 +268,8 @@ struct ClassHooks {
     void (*loading)(Game& g, u32 row, const nbt::Tag& tag) = nullptr;
     // readAdditionalSaveData, of the keys its class entered (`"saves"`): once the entity is all else its tag says. The tag is
     // there whatever it says - of a plain /summon and of a chunk that has nothing to say of it, too -: a key that is missing is
-    // what getIntOr's default is. (With a tag the mob is a new one that is given all of it: what `made` showed is shown again
-    // here, or it is not.)
+    // what getIntOr's default is. (With a tag the mob is a new one that is given all of it. What `made` or `loading` showed is
+    // shown still: a class whose tag says otherwise, or says nothing, shows here what that comes to.)
     void (*loaded)(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) = nullptr;
     // addAdditionalSaveData. `all`: every key, as a vanilla server writes them (`/data get`); else only what a key that is
     // missing would not be read as.

@@ -53,6 +53,9 @@ bool valid_spawn(u16 state, u32 type);
 bool block_dangerous(u16 state, u32 type);
 // NaturalSpawner.isValidEmptySpawnBlock: a mob of the type may have its feet in it.
 bool valid_empty_spawn_block(u16 state, u32 type);
+// "WorldgenRandom.seedSlimeChunk(chunkPos.x(), chunkPos.z(), level.getSeed(), 987234911L).nextInt(10) == 0": one chunk of ten of
+// a world, by its seed, in which slimes come deep down.
+bool slime_chunk(u64 seed, i32 cx, i32 cz);
 
 // NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
 // no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.

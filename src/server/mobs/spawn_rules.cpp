@@ -71,6 +71,16 @@ bool empty_for(world::BlockState s, const sp::Type& t) { return (sp::kState[s] &
 bool block_dangerous(world::BlockState s, u32 type) { return !not_dangerous(s, sp::kTypes[type]); }
 bool valid_empty_spawn_block(world::BlockState s, u32 type) { return empty_for(s, sp::kTypes[type]); }
 
+// WorldgenRandom.seedSlimeChunk: "createThreadLocalInstance((seed + (long) (x * x * 4987142) + (long) (x * 5947611) + (long)
+// (z * z) * 4392871L + (long) (z * 389711)) ^ salt)" - java.util.Random, and every product in int but one.
+bool slime_chunk(u64 seed, i32 cx, i32 cz) {
+    const u32 x = static_cast<u32>(cx), z = static_cast<u32>(cz);
+    const auto wide = [](u32 product) { return static_cast<u64>(static_cast<i64>(static_cast<i32>(product))); };
+    const u64 mixed = seed + wide(x * x * 4987142u) + wide(x * 5947611u) + wide(z * z) * 4392871u + wide(z * 389711u);
+    worldgen::LegacyRandom chunk(static_cast<i64>(mixed ^ 987234911u));
+    return chunk.next_int(10) == 0;
+}
+
 // SpawnPlacements.isSpawnPositionOk: the type's placement - on the ground (a block below that lets it spawn,
 // room for it in the two cells over it), in water, in lava, anywhere. (The world's border is not asked: there
 // is none short of where coordinates end.)
@@ -248,18 +258,8 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
                     static_cast<i32>(raw_brightness(pos)) <= static_cast<i32>(random_int(8)))
                     return mob();
             }
-            // WorldgenRandom.seedSlimeChunk: java.util.Random of the seed and the chunk - its products in int but one
-            const i32 cx = pos.x >> 4, cz = pos.z >> 4;
-            const i32 xx = static_cast<i32>(static_cast<u32>(cx) * static_cast<u32>(cx) * 4987142u);
-            const i32 x1 = static_cast<i32>(static_cast<u32>(cx) * 5947611u);
-            const i32 zz = static_cast<i32>(static_cast<u32>(cz) * static_cast<u32>(cz));
-            const i32 z1 = static_cast<i32>(static_cast<u32>(cz) * 389711u);
-            const i64 seed = static_cast<i64>(
-                static_cast<u64>(info_.seed) + static_cast<u64>(static_cast<i64>(xx)) + static_cast<u64>(static_cast<i64>(x1)) +
-                static_cast<u64>(static_cast<i64>(zz) * 4392871ll) + static_cast<u64>(static_cast<i64>(z1)));
-            worldgen::LegacyRandom chunk(seed ^ 987234911ll);
-            const bool slime_chunk = chunk.next_int(10) == 0;
-            return random_int(10) == 0 && slime_chunk && pos.y < 40 && mob();
+            const bool in_a_slime_chunk = slime_chunk(static_cast<u64>(info_.seed), pos.x >> 4, pos.z >> 4);
+            return random_int(10) == 0 && in_a_slime_chunk && pos.y < 40 && mob();
         }
         case sp::kRuleStray: {  // up through powder snow first, then a monster's
             i32 y = pos.y + 1;

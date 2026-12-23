@@ -771,6 +771,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (A hit may have made entities - what it dropped - and moved the Movers: `mv` is not used from here on.)
     // ArmorStand.pushEntities: minecarts only.
     const bool pushed = movers_[slot].kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
+    // (Whom it touched its class may have hurt - a hot sulfur cube a boat, which is gone with that -, and the rows have moved.)
+    if ((row = ents_.by_slot(slot)) == kNone) return;
     // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
     if (UNLIKELY(movers_[slot].attr_update)) refresh_attributes(row);
     // The aiStep of its classes, behind LivingEntity's: what one of them counts down tick by tick.
