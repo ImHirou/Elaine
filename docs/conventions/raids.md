@@ -119,8 +119,18 @@ A ring (`bell_rings`, the block event's side of the server) looks who lives with
 thirty-two remember when it heard it (`HEARD_BELL_TIME`, of whatever brain has that). Five ticks later the bell hums if a raider - `#raiders`, whether it thinks or not -
 is within thirty-two, and forty ticks after that all of them within forty-eight glow for three seconds (`tick_bells`: a list of those that are swinging, empty where none does).
 
+## Where this differs from vanilla
+
+- `ObtainRaidLeaderBannerGoal` remembers eight banners it found no way to, not any number.
+- A type without a mind is sent by nobody: neither with a wave nor as a patrol.
+- The effects of a player are walked in the order they came, vanilla's in that of a hash: a raid omen may be a tick longer there.
+- Not here: the statistics `raid_trigger` and `raid_win` and the criteria (there are none of either), `/raid` (a developer's: `DEBUG_DEV_COMMANDS`), the
+  debug subscription `minecraft:raids`.
+
 ## Tests
 
 `Raids.*` (`tests/unit/raids_test.cpp`): the waves, the odds, the bar's name, where they may be, the file and what it refuses. `test_raids_*`
 (`tests/integration/scenarios/raids.py`): a village is one there by a bed whose ticket the scenario takes out of `poi.bin` (`_raid_village`), and a raid that is
-under way comes out of a `raids.bin` it writes itself. The probe: `mob_probe.py -k raids` (`tools/vanilla/mob_steps/raids.py`).
+under way comes out of a `raids.bin` it writes itself, for a village where nobody's view is until the scenario goes there: until then it stands. The probe
+(`tools/vanilla/mob_steps/raids.py`): `-k raids` a bell, a patrol, who leads, a captain; `-k a_raid` a whole raid, won and lost - of a village whose bed a
+villager takes, so of servers whose villagers think.
