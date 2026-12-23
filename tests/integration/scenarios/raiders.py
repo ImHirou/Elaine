@@ -308,3 +308,55 @@ def test_raiders_a_raider_that_rides_leaves_a_ravager_its_mind(srv: Server):
         step_game(a, 14)
         assert ("MeleeAttackGoal" in _running(a, ravager)) == goes, (rider, _running(a, ravager))
         _raiders_gone(a)
+
+
+@test()
+def test_raiders_a_pillager_shoots_its_crossbow(srv: Server):
+    """A pillager is made with a crossbow (Pillager.finalizeSpawn). One that is after a player who is in reach stands, is seen to load
+    for twenty-five ticks (IS_CHARGING_CROSSBOW), waits a second or two and shoots an arrow of its own, 1.6 blocks a tick fast -
+    and begins to load again."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    CHARGING = mc._constants("entities.hpp", "pillager")["kIsChargingCrossbow"]
+    pillager = _mob(a, "kPillager", f"summon pillager {x + 5} {y} {z}")
+    assert pillager.equipment[MAINHAND][:2] == (I["kCrossbow"], 1), pillager.equipment
+    assert [_entity_tag(a, "@e[type=pillager,limit=1]", key) for key in ("CanJoinRaid", "CanPickUpLoot", "Inventory")] == ["1b", "1b", "[]"]
+    _raiders_gone(a)
+
+    change_mode(a, "gamemode survival")
+    pillager = _mob(a, "kPillager", f"summon pillager {x + 5} {y} {z} {{{NO_SPEED},{_hurt_by('Alice')},"
+                                    'equipment:{mainhand:{id:"minecraft:crossbow"}}}')
+    loads = lambda: pillager.data.get(CHARGING, (0, False))[1]      # noqa: E731
+    _raiders_until(a, loads, 60, "it does not load")
+    assert _raiders_until(a, lambda: not loads(), 40, "it is never through") == 25
+    assert not of_type(a, "kArrow")
+    heard = len(a.sounds)
+    waited = _raiders_until(a, lambda: of_type(a, "kArrow"), 60, "it does not shoot")
+    assert 20 <= waited <= 41, waited
+    (arrow,) = of_type(a, "kArrow").values()
+    assert arrow.object_data == pillager.id and arrow.velocity[0] < 0, (arrow.object_data, arrow.velocity)
+    # (Off by up to 6 x 0.0172275 of it on each axis, normal as the game is: RangedAttackMob.rangedAttackUncertainty, 14 - 2 * 4.)
+    assert abs(math.dist(arrow.velocity, (0, 0, 0)) - 1.6) < 0.5, arrow.velocity
+    assert mc.SOUND["kItemCrossbowShoot"] in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
+    _raiders_until(a, loads, 40, "it does not load again")
+
+
+@test()
+def test_raiders_a_pillager_takes_up_a_banner_alone(srv: Server):
+    """Pillager.pickUpItem: of what lies about it - it always may take things up, once it was loaded - a banner, as any mob would, into
+    a hand that is empty, and nothing else. What it carries is what its tag says: five stacks, put together as a chest's are."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    one = "@e[type=pillager,limit=1]"
+    stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 1), ("dirt", 1), ("sand", 1), ("clay", 1)))
+    pillager = _mob(a, "kPillager", f"summon pillager {x + 6} {y} {z} {{{NO_SPEED},CanPickUpLoot:0b,Inventory:[{stacks}]}}")
+    assert _entity_tag(a, one, "CanPickUpLoot") == "1b" and MAINHAND not in pillager.equipment
+    got = [_entity_tag(a, one, f"Inventory[{i}].{key}").strip('"') for i in range(5) for key in ("id", "count")]
+    assert got == ["minecraft:arrow", "64", "minecraft:arrow", "16", "minecraft:stone", "1", "minecraft:dirt", "1", "minecraft:sand", "1"], got
+    run_command(a, f'summon item {x + 6} {y} {z} {{Item:{{id:"minecraft:diamond_sword"}}}}')
+    step_game(a, 20)
+    assert MAINHAND not in pillager.equipment and len(items_of(a, "kDiamondSword")) == 1, pillager.equipment
+    run_command(a, f'summon item {x + 6} {y} {z} {{Item:{{id:"minecraft:blue_banner"}}}}')
+    step_game(a, 20)
+    assert pillager.equipment[MAINHAND][:2] == (I["kBlueBanner"], 1), pillager.equipment
+    assert len(items_of(a, "kDiamondSword")) == 1 and not items_of(a, "kBlueBanner")

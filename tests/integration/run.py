@@ -40437,6 +40437,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
+         "pillager": {"PatrolLeader", "equipment"},
          "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
          # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
          # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
@@ -40450,7 +40451,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
 # holds: AttributeMap makes the entry with the first that asks for it.)
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
-                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed", "attack_damage"},
                  "zombie_villager": {"equipment", "movement_speed", "attack_damage"}}
 
@@ -47296,6 +47297,8 @@ OWN_KEYS = {
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b"},
     "ravager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                 "AttackTick": "3", "StunTick": "-4", "RoarTick": "5"},
+    "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                 "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and

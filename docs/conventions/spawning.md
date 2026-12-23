@@ -51,8 +51,9 @@ it weighs there). Six structures say themselves what spawns in them (`Structure.
 category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
 nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
 axolotls and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
-one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
-by night, where it was full of the plain's zombies.
+one also; only where no structure has one for the category does the biome's hold. So about an outpost come
+pillagers, one at a time (`Pillager.getMaxSpawnClusterSize`), by day too: their rule asks for no dark (`checkPatrollingMonsterSpawnRules`: no
+block's light over eight).
 
 A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
 structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates

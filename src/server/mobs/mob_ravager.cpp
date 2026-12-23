@@ -16,7 +16,6 @@
 // roar on its own client (entity event 69: applyRoarKnockbackClient), and the dizziness of one that is stunned is a client's
 // (stunEffect: its draws make a particle, which a server's level drops).
 #include <algorithm>
-#include <iterator>
 #include <vector>
 
 #include "server/mobs/class_hooks.hpp"
@@ -143,15 +142,14 @@ struct ClassCode<Ravager> {
             return kind == block_kind::kCrop || kind == block_kind::kPitcherCrop;
         };
         // (Which of them are crops is asked of all of them first: what breaks one may ask physics for something else, whose
-        // scratch the cells are in. A box of its size is in eighty at the most, on a way of less than a block.)
-        BlockPos crops[96];
-        u32 n = 0;
+        // scratch the cells are in.)
+        std::vector<BlockPos> crops;
         phys::World w = g.phys_world(slot);
         for (const auto& [x, y, z] : phys::cells_passed(w, g.kind_of(slot, g.ents_.by_slot(slot)), g.movers_[slot].body))
-            if (UNLIKELY(grows({x, y, z})) && n < std::size(crops)) crops[n++] = {x, y, z};
-        for (u32 i = 0; i < n; ++i) {
-            if (!grows(crops[i])) continue;  // (the other half of a pitcher crop went with the first)
-            g.break_block(crops[i], true, Game::kUpdateLimit, g.ents_.by_slot(slot));
+            if (UNLIKELY(grows({x, y, z}))) crops.push_back({x, y, z});
+        for (const BlockPos at : crops) {
+            if (!grows(at)) continue;  // (the other half of a pitcher crop went with the first)
+            g.break_block(at, true, Game::kUpdateLimit, g.ents_.by_slot(slot));
             if (g.ents_.by_slot(slot) == kNone) return false;
         }
         return true;

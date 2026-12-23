@@ -72,6 +72,36 @@ CLASSES = {
             "getAttackBoundingBox": "ported",
         },
     },
+    "Pillager": {
+        "class": MONSTER + "illager.Pillager", "hooks": True,
+        "ambient": "entity.pillager.ambient", "walk_value": "none", "saves": ["Inventory"],
+        "goals": RAIDER_GOALS + [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "AvoidEntityGoal", "Creaking.class, 8.0f, 1, 1.2d", {"avoid": "Creaking", "distance": 8.0, "walk": 1.0, "sprint": 1.2}),
+            ("goal", 2, "Raider$HoldGroundAttackGoal", "10.0f", {"radius": 10.0}),
+            ("goal", 3, "RangedCrossbowAttackGoal", "1, 8.0f", {"speed": 1.0, "radius": 8.0}),
+            ("goal", 8, "RandomStrollGoal", "0.6d", {"speed": 0.6}),
+            ("goal", 9, "LookAtPlayerGoal", "Player.class, 15.0f, 1", {"distance": 15.0, "probability": 1.0}),
+            ("goal", 10, "LookAtPlayerGoal", "Mob.class, 15.0f", {"distance": 15.0, "of": "Mob"}),
+            ("target", 1, "HurtByTargetGoal", "Raider.class .setAlertOthers()", {"alert": True, "ignores": "Raider"}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+            # (it need not see a villager)
+            ("target", 3, "NearestAttackableTargetGoal", "AbstractVillager.class, 0", {"target": "AbstractVillager", "must_see": False}),
+            ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported", "canUseNonMeleeWeapon": "ported",
+            "isChargingCrossbow": "client", "setChargingCrossbow": "ported", "onCrossbowAttackPerformed": "ported",
+            "getPreferredWeaponType": "ported", "addAdditionalSaveData": "ported", "getArmPose": "client",
+            "readAdditionalSaveData": "ported", "getWalkTargetValue": "engine", "getMaxSpawnClusterSize": "elsewhere",
+            "finalizeSpawn": "ported", "populateDefaultEquipmentSlots": "ported", "enchantSpawnedWeapon": "ported",
+            "getAmbientSound": "engine", "getDeathSound": "elsewhere", "getHurtSound": "elsewhere", "performRangedAttack": "ported",
+            "getInventory": "ported", "pickUpItem": "ported",
+            "wantsItem": "left out: a white banner in a raid, which is a BannerItem and has gone to super.pickUpItem by then: never asked",
+            "getSlot": "left out: /item and /loot do not reach what an entity carries",
+            "applyRaidBuffs": "ported", "getCelebrateSound": "ported",      # (raids.cpp, gen_raids.py)
+        },
+    },
 }
 
 
