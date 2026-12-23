@@ -1694,7 +1694,8 @@ class Game {
     static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
     void load_brain(u32 row, std::span<const SavedMemory> kept);
     void remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> kept);
-    void change_brain(u32 row, u32 brain);
+    void change_brain(u32 row, u32 brain);  // (of who has no MobTick of it in hand: the caller's would keep the old brain's rows)
+    void change_brain(MobTick& t, u32 brain);
     void renew_brain(MobTick& t, u32 brain);
     u32 scheduled_activity(u32 schedule) const;
     struct Sensed {  // one a sensor found, and how far off (squared)
