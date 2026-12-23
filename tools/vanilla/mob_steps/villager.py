@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The villager itself (src/server/mobs/mob_villager.cpp): what a hand on it does; what it asks of whom it thinks how of, byte by byte
 (merchant_offers); what a trade makes of it, tick by tick; whom it tells of a murder; how what it has heard fades; what it takes up;
-what is read of a tag that says too much; its young of an egg. (What it sells of its own is drawn: how many, and that is all. A villager
-that a zombie kills, and its cure, are the part `villager` of mob_probe.py itself, a bolt the part `lightning`.)"""
+what is read of a tag that says too much; its young of an egg; how one is shown that has become another; what becomes of one that has its
+eyes in the ceiling. (What it sells of its own is drawn: how many, and that is all. A villager that a zombie kills, and its cure, are the
+part `villager` of mob_probe.py itself, a bolt the part `lightning`.)"""
 import struct
 
 import mcproto as mc
@@ -195,12 +196,12 @@ def record(p) -> dict:
                      "emerald", "melon_seeds"):
             begin()
             eid, tag = comes(IDLE + data(trade) + ",Xp:1,CanPickUpLoot:1b")
-            known, seen = len(a.added), len(a.log)
+            known, seen = len(a.added), len(a.takes)
             lock.console(f'summon minecraft:item {x + 0.9!r} {y} {z + 0.5!r} {{Tags:["mp"],Item:{{id:"minecraft:{item}",count:5}}}}')
             lock.run(3)
             a.absorb()
             out.append((f"{item} beside one of the trade {trade}", {"Inventory": p.of_tag(tag, "Inventory"), "lies there": p.items_of(known),
-                                                                     "seen to go": sum(kind == "take_item_entity" for kind, _ in a.log[seen:])}))
+                                                                     "seen to go": [(who == eid, count) for _, who, count in a.takes[seen:]]}))
     for name, more in (("one with room for four", ',CanPickUpLoot:1b,Inventory:[{id:bread,count:60}' + ",{id:stick,count:64}" * 7 + "]"),
                        ("one with no room", ",CanPickUpLoot:1b,Inventory:[" + ",".join(["{id:stick,count:64}"] * 8) + "]"),
                        ("one whose tag says nothing of it", ""), ("one that a tag gave nine stacks", ",CanPickUpLoot:1b,Inventory:[" + ",".join(["{id:stick,count:64}"] * 9) + "]")):
@@ -239,5 +240,56 @@ def record(p) -> dict:
             facts[key] = p.query("@e[type=villager,tag=!mp,limit=1]", key)
     out.append(("the egg of a villager on a mason", facts))
     lock.console("kill @e[type=villager,tag=!mp]")
+
+    # ---- how one is shown that has become another: turned as who it was, and its head as it was made (Entity.copyPosition says nothing of it)
+    def shown(kind: str) -> list:
+        """Of each of a kind that was shown since the last look: its pitch, its yaw and its head's, a byte each - the head of one that nobody has turned
+        is within the first six degrees, and that is all there is to say of it: it is drawn."""
+        rows = []
+        for name, packet in a.log:
+            if name == "add_entity":
+                r = mc.Reader(bytes.fromhex(packet))
+                r.varint(), r.take(16)
+                if r.varint() == mc.ENTITY_TYPE[kind]:
+                    r.take(24), mc.read_lp_vec3(r)
+                    pitch, yaw, head = r.take(3)
+                    rows.append((pitch, yaw, "as it was made" if head < 5 else head))
+        a.absorb()
+        return rows
+
+    bolt = f"summon minecraft:lightning_bolt {x + 0.5!r} {y} {z + 0.5!r}"
+    for name, kind, more, becomes, difficulty, how in (
+            ("a villager by a bolt", "villager", "", "kWitch", "easy", bolt), ("a pig by a bolt", "pig", "", "kZombifiedPiglin", "easy", bolt),
+            ("a villager that a zombie kills", "villager", "", "kZombieVillager", "hard",
+             "damage @e[tag={tag},limit=1] 100 minecraft:mob_attack by @e[type=zombie,limit=1]"),
+            ("a zombie villager that is cured", "zombie_villager", ",ConversionTime:4", "kVillager", "easy", ""),
+            ("a tadpole that is grown", "tadpole", ",Age:23996", "kFrog", "easy", "")):
+        begin(difficulty)
+        if "zombie," in how:
+            lock.console(f'summon minecraft:zombie {x + 0.5!r} {y} {z + 3.5!r} {{Tags:["mp"],NoAI:1b}}')
+        eid, tag = p.summon_even(kind, x + 0.5, float(y), z + 0.5, ",NoAI:1b,Rotation:[90.0f,20.0f]" + more)
+        if how:
+            lock.console(how.format(tag=tag))
+        rows = []
+        for _ in range(6):
+            lock.run(1)
+            rows += shown(becomes)
+        out.append((f"how it is shown what comes of {name}", {"pitch, yaw, head": rows}))
+
+    # ---- in a room two blocks high, a fiftieth over the edge of what lies in it: its eyes are in the ceiling. What becomes of it
+    for name, block in (("a slab", "smooth_stone_slab"), ("a bed", "red_bed[facing=south]"), ("nothing", "air")):
+        begin()
+        lock.console(f"fill {x - 4} {y + 2} {z - 4} {x + 5} {y + 2} {z + 4} stone")
+        lock.console(f"setblock {x + 1} {y} {z} {block}")
+        eid, tag = p.summon_even("villager", x + 0.72, y + 1.0, z + 0.5)
+        lock.run(5)
+        stood, health = p.of_tag(tag, "Pos"), []
+        for _ in range(24):
+            health.append(p.of_tag(tag, "Health"))
+            if health[-1] is None:
+                break
+            now = p.of_tag(tag, "Pos")
+            lock.run(10)
+        out.append((f"over the edge of {name} under a ceiling", {"Pos": stood, "Health, every ten ticks": health, **({} if name == "nothing" else {"goes away": now != stood})}))
     begin()
     return {"villager_own": out}

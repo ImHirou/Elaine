@@ -321,6 +321,9 @@ struct ClassHooks {
     // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
     // `drops`')
     std::span<const item::ItemStack> (*inventory)(const Game& g, u32 row) = nullptr;
+    // getSlot(300 + i), of a class that has it: the stacks that are its slots from 300 on, where a command reads and sets them
+    // (Game::Slots)
+    std::span<item::ItemStack> (*slots)(Game& g, u32 row) = nullptr;
     // equipmentHasChanged(previous, current), of a slot: false, whoever sees it is told nothing of another stack there, and what
     // that gives its attributes it has not
     bool (*other_equipment)(const item::ItemStack& was, const item::ItemStack& now) = nullptr;

@@ -476,7 +476,8 @@ What the handlers do with the answers:
   counting it among its openers - and does nothing else; a click in a menu sends the menu back.
 - **The camera** (`Game::set_camera`, `tick_camera`: `ServerPlayer.setCamera` and the part of its
   `tick`): a spectator that clicks an entity (`spectator_action`: near enough, and one that can be
-  picked - not an item, not another spectator) is taken there and told (`set_camera`), is where
+  picked - not an item, not another spectator; of a dragon each part, never the whole: `docs/conventions/end.md`)
+  is taken there and told (`set_camera`), is where
   that entity is every tick after, and has its own eyes back when it sneaks, when the entity is
   gone, when it is teleported, and when it is a spectator no more. `teleport_to_entity` takes it
   to whom it names.
@@ -2012,9 +2013,8 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the phantoms
-come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather
-that sleep would clear and the storm one may sleep through by day.
+(section sleep) show. Not there: sleep's statistics (but the one the phantoms
+come by, `Player::since_rest`), the advancement, pistons. (A villager in one: `docs/conventions/beds-and-sleep.md`.)
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
@@ -3007,8 +3007,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   add to one value (sharpness and smite on one sword, by a command) the sum may differ in its last bit.
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
-- Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
-  hit it; `Player.deflectProjectile` (no fireball and no wind charge flies); teams; the dust a
+- Not there: teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
   landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported);
   what an entity does when it is clicked (`interact` is
@@ -3190,9 +3189,7 @@ it is gone before, and no bottle is left to the dead either way.
 An effect whose consequence needs what this server has not is kept, ticked, shown, told and
 saved all the same - the precedent is an attribute nothing reads: luck
 (no loot table here has bonus rolls: the generator stops at one), and night vision, nausea, darkness,
-which only a client makes something of. Splash and lingering potions and tipped arrows want things that fly; the
-beacon is a block entity that is not ported (the conduit is: `server/blocks/conduits.cpp`); what a mob gives its victim wants
-a brain.
+which only a client makes something of.
 
 Where a player goes its client says (see "A player's body"): its levitation, its jump and its slow
 fall are its client's, which has been told the effects and the attributes it computes them from.
@@ -5524,7 +5521,7 @@ becomes of a hole in the grass. What differs is listed here:
 
 ### Not there
 
-Weather (and what rain takes from the sky's light), everything else the timelines carry for a server - when monsters burn, when villagers work.
+What the timelines carry for a server and nothing here asks.
 (The one thing in vanilla that moves a clock without a command, a night that is slept through,
 is in "Beds, sleep and the night".)
 

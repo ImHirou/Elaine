@@ -16,8 +16,7 @@
 // Who makes one: a sculk shrieker (server/blocks/sculk_shriekers.cpp), an egg, a command.
 //
 // What is NOT here:
-//   * its heart, its tendrils, the dust it digs up: its client's (CLIENT_ANGER_LEVEL and its pose are what that goes by);
-//   * "level().getWorldBorder().isWithinBounds(..)": there is no border here.
+//   * its heart, its tendrils, the dust it digs up: its client's (CLIENT_ANGER_LEVEL and its pose are what that goes by).
 #include <cmath>
 
 #include "server/mobs/behaviors.hpp"
@@ -70,6 +69,12 @@ constexpr i64 kBoomTicks = 60, kBoomCharges = 34;  // DURATION, TICKS_BEFORE_PLA
 constexpr i64 kBoomCooldown = 40;                  // COOLDOWN
 constexpr float kBoomDamage = 10.0f;
 constexpr double kBoomAway = 2.5, kBoomUp = 0.5;  // KNOCKBACK_HORIZONTAL, KNOCKBACK_VERTICAL
+
+// WorldBorder.isWithinBounds, of which this server has the one it is made as (portals.cpp). A tag may say of any place that
+// something was there.
+constexpr double kBorder = 29999984.0;
+constexpr bool within_border(double x, double z) { return x >= -kBorder && x < kBorder && z >= -kBorder && z < kBorder; }
+constexpr bool within_border(BlockPos at) { return within_border(static_cast<double>(at.x), static_cast<double>(at.z)); }
 
 // Entity.closerThan(entity, distance), and (entity, distanceXZ, distanceY)
 bool closer_than(const entity::Store& e, u32 row, u32 other, double distance) {
@@ -152,7 +157,10 @@ struct ClassCode<Warden> {
         if (type == entity_type::kArmorStand || type == entity_type::kWarden) return false;
         const entity::Cold* c = g.ents_.cold(who);
         if (UNLIKELY(c != nullptr) && ((c->bits & entity::cold::kInvulnerable) || g.safe_for(who) > 0)) return false;
-        return !g.dead_or_dying(who) && !const_cast<Game&>(g).allied(row, who);
+        if (g.dead_or_dying(who) || const_cast<Game&>(g).allied(row, who)) return false;
+        const world::Aabb box = g.box_of(who);
+        return within_border(box.min[0], box.min[2]) &&
+               within_border(box.max[0] - 9.999999747378752E-6, box.max[2] - 9.999999747378752E-6);
     }
     // The life of a player that a suspect is about (WardenAnger::Suspect::life): the tick it came back in from the last one.
     static u64 life_of(const Game& g, u32 who) { return who < g.players_.size() ? g.players_[who].back_tick : 0; }
@@ -214,7 +222,7 @@ struct ClassCode<Warden> {
     }
     // WardenAi.setDisturbanceLocation: something was there. It goes and looks - unless it is angry, or after somebody.
     static void disturb(Game& g, u32 row, ai::Mind& m, BlockPos at) {
-        if (angry_at(g, row, m) != 0 || has(m, mobs::kMemoryAttackTarget)) return;
+        if (!within_border(at) || angry_at(g, row, m) != 0 || has(m, mobs::kMemoryAttackTarget)) return;
         dig_later(m);
         remember(m, mobs::kMemorySniffCooldown, kDisturbedFor);
         if (ai::Memory* look = remember(m, mobs::kMemoryLookTarget, kDisturbedFor))
@@ -267,7 +275,7 @@ struct ClassCode<Warden> {
     static bool can_hear(Game& g, u32 row, ai::Mind& m, const Told& what) {
         if (g.no_ai(row) || g.dead_or_dying(row) || has(m, mobs::kMemoryVibrationCooldown) || digs_or_emerges(g, row))
             return false;
-        if (what.gone) return false;  // ("!canTargetEntity(livingEntity)": of who is dead)
+        if (what.gone || !within_border(what.at)) return false;  // (gone: "!canTargetEntity(livingEntity)", of who is dead)
         return what.who == kNone || !g.living(what.who) || can_target(g, row, what.who);
     }
     // onReceiveVibration: it is angrier at who did it; of a shot at whose it was - a little for the first, and for the next as at

@@ -17,6 +17,7 @@ IDLE = ",OnGround:1b,NoAI:1b,Silent:1b"
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 POSE, SLEEPS_AT, IS = mc.DATA["kPose"], mc.DATA["kSleepingPos"], mc.VILLAGER_DATA["kVillagerData"]
 HAND = mc.EQUIPMENT_SLOT["kMainhand"]
+DROP, SWAP = 4, 7                       # ServerboundPlayerActionPacket.Action: DROP_ALL_ITEMS, SWAP_ITEM_WITH_OFFHAND
 # Every block that is a workplace (PoiTypes), and what it makes of one that has no trade.
 WORKPLACES = ("blast_furnace", "smoker", "cartography_table", "brewing_stand", "composter", "barrel", "fletching_table", "cauldron", "lectern",
               "stonecutter", "loom", "smithing_table", "grindstone")
@@ -99,6 +100,21 @@ def record(p) -> dict:
                 return text.partition(" (ttl")[0]
         return None
 
+    def told(place: tuple) -> str:
+        """A place of the plot as a brain's dump names it."""
+        return "BlockPos{x=%d, y=%d, z=%d}" % w(place)
+
+    def now() -> int:
+        """`/time query gametime`, as an operator is answered."""
+        mark = len(a.log)
+        a.c.send("chat_command", mc.mc_str("time query gametime"))
+        lock.sync()
+        for kind, data in a.log[mark:]:
+            said = mc.Reader(bytes.fromhex(data)).nbt() if kind == "system_chat" else None
+            if isinstance(said, dict) and said.get("translate") == "commands.time.query.gametime":
+                return int(said["with"][0])
+        raise SystemExit("/time query gametime was not answered")
+
     def is_(eid: int) -> int:
         return (a.data.get(eid, {}).get(IS) or (0, 0, 1))[1]
 
@@ -141,13 +157,13 @@ def record(p) -> dict:
     # ---- which block makes it what
     for block in WORKPLACES:
         begin(2500)
-        site = put((8, 0, 8), block)
+        put((8, 0, 8), block)
         eid, tag = comes(STILL, (6, 0, 8), dx=1.2)
         came = until(lambda: is_(eid) != 0, 400)
         lock.run(1)
         a.absorb()
         out.append((f"a {block} beside one without a trade", {"it took it": came is not None, "is": is_(eid), "Xp": p.of_tag(tag, "Xp"),
-                                                              "stars": sum(e == (eid, 14) for e in a.events), "at": memory(eid, "job_site") and site}))
+                                                              "stars": sum(e == (eid, 14) for e in a.events), "at": memory(eid, "job_site") == told((8, 0, 8))}))
         lock.console(f"setblock {at((8, 0, 8))} air")
         lost = until(lambda: is_(eid) == 0, 5)
         out.append((f"...and it is gone, the {block}", {"tick": lost, "is": is_(eid), "job_site": memory(eid, "job_site")}))
@@ -178,11 +194,12 @@ def record(p) -> dict:
                               ("five on pillars, and one", ((8, 4, 8), (8, 4, 7), (8, 4, 9), (7, 4, 7), (7, 4, 9), (13, 0, 8)),
                                [((x, y, z), "stone") for x, z in ((8, 8), (8, 7), (8, 9), (7, 7), (7, 9)) for y in range(4)])):
         begin(2500)
+        eid, tag = comes(STILL, (6, 0, 8))
+        lock.run(5)                     # (from where it does not stand yet no way leads anywhere, and it draws for each when it asks again)
         for place, block in more:
             put(place, block)
         for place in sites:
             put(place, "composter")
-        eid, tag = comes(STILL, (6, 0, 8))
         until(lambda: memory(eid, "potential_job_site") not in (None, "-"), 400)
         out.append((f"which of these it goes to: {name}", {"potential_job_site": memory(eid, "potential_job_site")}))
 
@@ -198,8 +215,8 @@ def record(p) -> dict:
     beds = {"south": (0, 1), "north": (0, -1), "east": (1, 0), "west": (-1, 0)}
     sides = [(dx, dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1)]
 
-    def bedded(facing: str, walls: list, more: str = "", bunk: bool = False) -> tuple:
-        """It lies in a bed with these blocks about it: its id, its tag, the two halves."""
+    def bedded(facing: str, walls: list, more: str = "", bunk: bool = False, woken: bool = False) -> tuple:
+        """It lies in a bed with these blocks about it - or will, if it was woken just now: its id, its tag, the two halves."""
         begin(18000, "easy")
         dx, dz = beds[facing]
         low, high = (8, 0, 8), (8 + dx, 0, 8 + dz)
@@ -209,7 +226,10 @@ def record(p) -> dict:
         for y in levels:
             put((low[0], y, low[2]), f"red_bed[facing={facing}]")
             put((high[0], y, high[2]), f"red_bed[facing={facing},part=head]")
-        eid, tag = comes(STILL + knows(home=w((high[0], levels[-1], high[2]))) + more, (high[0], levels[-1], high[2]), dx=1.2 if not dx else 0.5,
+        its = knows(home=w((high[0], levels[-1], high[2])))
+        if woken:
+            its = its.removesuffix("}}") + f',"minecraft:last_woken":{{value:{now()}L}}}}}}'
+        eid, tag = comes(STILL + its + more, (high[0], levels[-1], high[2]), dx=1.2 if not dx else 0.5,
                          dz=1.2 if not dz else 0.5)
         return eid, tag, [(low[0], levels[-1], low[2]), (high[0], levels[-1], high[2])]
 
@@ -254,6 +274,8 @@ def record(p) -> dict:
                 lock.sync()
                 a.absorb()
                 facts |= {"then it is": stands(tag), "still asleep": lies(eid), "the pose": a.data.get(eid, {}).get(POSE), "the bed": halves(both)}
+                if how == "the morning":        # (nobody is about it that it might have looked at as it lay there)
+                    facts["its head, in the tick it is up"] = a.heads.get(eid)
                 if how == "a hand on the bed" and name == "nothing":
                     facts["asleep again, ticks later"] = until(lambda: lies(eid), 130)
                 out.append((f"a bed to the {facing} with {name} about it, and {how}", facts))
@@ -266,10 +288,43 @@ def record(p) -> dict:
         lock.sync()
         a.absorb()
         out.append((f"the upper of two beds to the {facing}", {**facts, "then it is": stands(tag)}))
-    for name, more in (("a child", ",Age:-24000"), ("one woken a moment ago", ""), ("a nitwit", trade("nitwit", 0))):
-        eid, tag, both = bedded("south", [], more)
-        until(lambda: lies(eid), 60)
-        out.append((f"a bed and {name}", {"lies": stands(tag), "eyes": p.of_tag(tag, "Pos")}))
+    for name, more, woken in (("a child", ",Age:-24000", False), ("one woken a moment ago", "", True), ("a nitwit", trade("nitwit", 0), False)):
+        eid, tag, both = bedded("south", [], more, woken=woken)
+        lain = until(lambda: lies(eid), 130)
+        out.append((f"a bed and {name}", {"lies": stands(tag), "after": lain if woken else lain is not None}))
+    eid, tag, both = bedded("south", [], ",Age:-60")
+    until(lambda: lies(eid), 30)
+    grown = until(lambda: not lies(eid), 70)
+    out.append(("one that grows up in its bed", {"Age": p.of_tag(tag, "Age"), "it is up": grown is not None, "then it is": stands(tag),
+                                                 "asleep again, ticks later": until(lambda: lies(eid), 130)}))
+    # ...and what it has no more: a bed that somebody lies in - who is a villager, or nobody that is seen -, a workplace that another of the
+    # trade wants, one it has not got to within a minute
+    for name in ("nobody", "a villager"):
+        begin(18000)
+        put((8, 0, 8), "red_bed[facing=south]"), put((8, 0, 9), "red_bed[facing=south,part=head]")
+        eid, tag = comes(STILL, (3, 0, 8))
+        until(lambda: memory(eid, "home") not in (None, "-"), 400)
+        if name != "nobody":
+            other = comes(STILL + f",sleeping_pos:[I;{','.join(str(v) for v in w((8, 0, 9)))}]", (10, 0, 11))
+            lock.run(3)
+        put((8, 0, 9), "red_bed[facing=south,part=head,occupied=true]")
+        gone = until(lambda: memory(eid, "home") == "-", 5)
+        lock.run(50)
+        a.absorb()
+        facts = {"tick": gone, "fifty later": memory(eid, "home")}
+        if name != "nobody":
+            lock.console(f"kill @e[tag={other[1]}]")
+        put((8, 0, 9), "red_bed[facing=south,part=head]")
+        out.append((f"its bed is taken, by {name}", {**facts, "it has it again": until(lambda: memory(eid, "home") != "-", 200) is not None}))
+    begin(2500)
+    eid, tag = comes(STILL, (3, 0, 8))
+    lock.run(5)
+    put((6, 0, 8), "composter")
+    until(lambda: memory(eid, "potential_job_site") not in (None, "-"), 100)
+    farmer, _ = comes(STILL + trade("farmer"), (6, 0, 4))
+    yields = until(lambda: memory(farmer, "potential_job_site") not in (None, "-"), 60)
+    facts = {"within a look": yields is not None, "of the two": [memory(e, "potential_job_site") for e in (eid, farmer)], "job_site": memory(farmer, "job_site")}
+    out.append(("a workplace in mind, and a farmer that has none", {**facts, "given up, ticks later": until(lambda: memory(farmer, "potential_job_site") == "-", 1300)}))
     for name, place, more in (("no bed", (8, 0, 8), ""), ("a bed", (8, 0, 9), "red_bed[facing=south,part=head]"), ("a chest", (8, 0, 9), "chest")):
         begin(18000)
         if more:
@@ -382,9 +437,10 @@ def record(p) -> dict:
             ("a mason with bread and one that is full", trade("mason") + carries(("bread", 40)), carries(("bread", 60))),
             ("a mason with seeds and bone meal and a farmer", trade("mason") + carries(("bone_meal", 30), ("wheat_seeds", 64)), trade("farmer")),
             ("two farmers, one with seeds", trade("farmer") + carries(("wheat_seeds", 64)), trade("farmer"))):
+        # (None of them is of an age to have a child: that would be three loaves of each, every time it comes to it.)
         begin(1000)
-        eid, tag = comes(STILL + one, (5, 0, 8))
-        comes(STILL + other + ",Gossips:[{Type:minor_negative,Value:100,Target:[I;1,2,3,4]}]", (7, 0, 8))
+        eid, tag = comes(STILL + ",Age:24000" + one, (5, 0, 8))
+        comes(STILL + ",Age:24000" + other + ",Gossips:[{Type:minor_negative,Value:100,Target:[I;1,2,3,4]}]", (7, 0, 8))
         known = len(a.added)
         spoke = until(lambda: p.of_tag(tag, "Gossips[0]") is not None, 4000, step=20)
         lock.run(10)
@@ -417,6 +473,7 @@ def record(p) -> dict:
     offer = lambda buy, sell, more="": f'{{buy:{{id:"minecraft:{buy}",count:1}},sell:{{id:"minecraft:{sell}",count:1}},maxUses:9{more}}}'         # noqa: E731
     goods = ",Offers:{Recipes:[" + ",".join((offer("emerald", "diamond", ",uses:9"), offer("emerald", "bone"), offer("stick", "apple"),
                                              offer("coal", "book", ',buyB:{id:"minecraft:emerald",count:2}'))) + "]}"
+    hands = lambda what: b.c.send("player_action", mc.varint(what) + mc.pack_block_pos(0, 0, 0) + b"\x00" + mc.varint(0))       # noqa: E731
     begin(1000)
     x, y, z = w((6, 0, 8))
     lock.console("tp %s %r %d %r" % (p.name_b, x + 3.5, y, z + 0.5))
@@ -426,9 +483,11 @@ def record(p) -> dict:
     eid, tag = comes(STILL + trade("librarian") + goods)
     until(lambda: a.worn.get(eid, {}).get(HAND), 60)
     rows, had = [], None
-    for tick in range(170):
-        if tick in (90, 130, 150):
-            b.select({90: 1, 130: 2, 150: 0}[tick])
+    # (An empty hand is another stack than the emerald that was moved out of it, and the same as one that was dropped.)
+    does = {90: lambda: b.select(1), 130: lambda: b.select(2), 150: lambda: b.select(0), 165: lambda: hands(SWAP), 175: lambda: hands(SWAP), 185: lambda: hands(DROP)}
+    for tick in range(195):
+        if tick in does:
+            does[tick]()
             lock.sync()
         now = names.get((a.worn.get(eid, {}).get(HAND) or (0,))[0])
         if now != had:
@@ -436,7 +495,9 @@ def record(p) -> dict:
         had = now
         lock.run(1)
         a.absorb()
-    out.append(("what it shows who holds an emerald, a stick from the ninetieth tick on, nothing from the 130th, an emerald from the 150th", {"in which tick, and what": rows}))
+    out.append(("what it shows who holds an emerald, a stick from the ninetieth tick on, nothing from the 130th, an emerald from the 150th, which is in the other hand"
+                " from the 165th to the 175th and dropped in the 185th", {"in which tick, and what": rows}))
+    lock.console("kill @e[type=item]")
     for what in ("armorer", "mason", "farmer", "none", "nitwit"):
         begin(1000)
         lock.console("tp %s %r %d %r" % (p.name_b, x + 3.5, y, z + 0.5))
@@ -449,7 +510,7 @@ def record(p) -> dict:
         lock.sync()
         gave = until(lambda: p.new_of("kItem", known), 700)
         out.append((f"what a villager gives a hero, of the trade {what}", {"after": gave, "one thing": len(p.new_of("kItem", known)),
-                                                                          "turned to them": memory(eid, "interaction_target") == p.name_b}))
+                                                                          "turned to them": memory(eid, "look_target") == p.name_b}))
         lock.console(f"effect clear {p.name_b}")
     begin()
     return {"villager_brain": out}

@@ -20,6 +20,18 @@ game (`Game::remote`): it is answered through `Invocation` / `command_success` a
 `players_` and `others_` (`/list`, `/op`).
 `/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
+`/item ... from` reads more of whom it names than a `cmd::Named` says, and gives it to others: what lies in their slots comes with the
+answer (`Named::stacks`), the game that has the line puts it together - a block's too, and through the modifier - and sends it with the
+line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
+once. Where "nobody was counted" is two failures (nobody has the slot, nobody took it), the second sum of `feedback` tells them apart
+(`amount`, `none`).
+
+**A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
+is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
+(`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
+names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
+or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
+new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part.
 Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
 last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). One thing a selector does not name:

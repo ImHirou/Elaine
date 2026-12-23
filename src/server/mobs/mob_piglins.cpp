@@ -19,8 +19,7 @@
 //   * PiglinArmPose, and that one shakes while it converts: its client works both out of what it is shown (Piglin.getArmPose:
 //     that it dances, draws its crossbow, is aggressive, what is in its hands; the renderer: that it is not immune, and where it
 //     is);
-//   * getSlot, its eight slots by number (from 300 on): for /item, which no command here is, and for a predicate on an entity's
-//   slots;
+//   * a predicate on an entity's slots, which knows hands and what is worn (/item reaches its eight, from 300 on: `slots`);
 //   * the world's own sequence for what it gives (the table's "random_sequence": what the first, the second ingot of a world
 //   gives goes
 //     by its seed): Game::mob_loot draws all that a mob gives by the game's source. The odds are the same;
@@ -864,6 +863,11 @@ std::span<const ItemStack> ClassCode<Piglin>::inventory(const Game& g, u32 row) 
     const ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
     return m ? std::span<const ItemStack>{state(*m).inventory} : std::span<const ItemStack>{};
 }
+// getSlot
+std::span<ItemStack> ClassCode<Piglin>::slots(Game& g, u32 row) {
+    ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+    return m ? std::span<ItemStack>{state(*m).inventory} : std::span<ItemStack>{};
+}
 
 // performRangedAttack: "performCrossbowAttack(this, 1.6f)"
 void ClassCode<Piglin>::ranged(T& t, u32, float) { t.g.perform_crossbow_attack(t, kCrossbowPower); }
@@ -894,7 +898,8 @@ constinit const ClassHooks kHooksPiglin = {.step = ClassCode<Piglin>::step,
                                            .wants = ClassCode<Piglin>::wants,
                                            .preferred_weapon = ClassCode<Piglin>::preferred_weapon,
                                            .pick_up = ClassCode<Piglin>::pick_up,
-                                           .inventory = ClassCode<Piglin>::inventory};
+                                           .inventory = ClassCode<Piglin>::inventory,
+                                           .slots = ClassCode<Piglin>::slots};
 
 // ---------------------------------------------------------------------------- PiglinBrute
 

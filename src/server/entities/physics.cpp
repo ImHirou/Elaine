@@ -494,6 +494,7 @@ void Game::moving_effects(u32 slot, phys::Body& b, bool ticked) const {
 // pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
 // moves: think_at_rest) - what is left is the body's.
 void Game::tick_living(u32 slot, u32 row, bool thought) {
+    if (!thought && UNLIKELY(laid_.slot == slot)) laid_.slot = kNone;  // (its tick begins here)
     if (UNLIKELY(movers_[slot].boots)) {  // LivingEntity.baseTick, of enchanted boots (server/entities/boots.cpp)
         tick_boots(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -532,7 +533,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool shulker = UNLIKELY(ents_.type[row] == entity_type::kShulker);
     if (shulker) {
         if (!mvp->own_physics && !small) own = phys::living_kind(ents_.type[row]);
-        const PoseSize size = shulker_size(row);
+        const PoseSize size = size_of(row);
         phys::resize(own, size.width, size.height, size.eyes);
         ents_.vx[row] = ents_.vy[row] = ents_.vz[row] = 0.0;
     }
@@ -540,7 +541,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // (Camel.getDefaultDimensions, refuseToMove): both as they are now, and again behind a thought, which may change them.
     const bool camel = UNLIKELY(entity::is_camel(ents_.type[row]));
     const auto as_it_lies = [&] {
-        const PoseSize size = camel_size(row);
+        const PoseSize size = LIKELY(!ents_.sleeping(row)) ? camel_size(row) : size_of(row);
         phys::resize(own, size.width, size.height, size.eyes);
         mvp->body.holds_still = camel_holds_still(row);
     };
@@ -729,14 +730,19 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.x = m.pos[0], self.z = m.pos[2];
         self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
+        // (`before` goes along with who is put elsewhere for good, an enderman; who lay down or got up in this tick was there:
+        // Laid.)
+        const bool laid = UNLIKELY(laid_.slot == slot);
+        const double began_x = laid ? laid_.x : before[0], began_z = laid ? laid_.z : before[2];
         // (Shulker.ShulkerBodyRotationControl.clientTick: nothing - its body is turned as it was made.)
         const auto turns = own_code.turn_body;
-        if (!(UNLIKELY(turns != nullptr) && turns(*this, row, *mind, self, before[0], before[2])) &&
+        if (!(UNLIKELY(turns != nullptr) && turns(*this, row, *mind, self, began_x, began_z)) &&
             !(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)) && LIKELY(!kind.never_moves))
-            ai::body_rotation(*mind, self, before[0], before[2], UNLIKELY(ents_.mounted(row)) && carries_mob(row));
+            ai::body_rotation(*mind, self, began_x, began_z, UNLIKELY(ents_.mounted(row)) && carries_mob(row));
         ents_.head_yaw[row] = self.head_yaw;
-        if (UNLIKELY(sleeping(row))) ents_.pitch[row] = 0.0f;  // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)"
     }
+    // LivingEntity.tick: "if (isSleeping()) setXRot(0.0f)". (Without a mind a tag alone has one asleep.)
+    if (UNLIKELY(mind ? sleeping(row) : ents_.sleeping(row))) ents_.pitch[row] = 0.0f;
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
     if (UNLIKELY(first_tick))

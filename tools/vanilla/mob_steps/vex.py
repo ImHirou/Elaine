@@ -117,9 +117,9 @@ def record(p) -> dict:
                                      + _ints(a.uuids[cow_id]) + ",ticks_since_last_hurt_by_mob:1")
         eid, _ = p.summon_even("vex", x, float(y + 2), z, f",owner:{_ints(a.uuids[zombie_id])}" if whose == "its" else "")
         # (Which of its goals for a target runs is not told: VexChargeAttackGoal is, of one that has a target - by a draw of one in
-        # four every other tick that it is not on its way somewhere: hardly ever none in two hundred ticks.)
+        # four every other tick that it is not on its way somewhere, which it is for fifty ticks or so.)
         charges = False
-        for _ in range(100):
+        for _ in range(450 if whose == "its" else 100):
             lock.run(2)
             a.absorb()
             charges = "VexChargeAttackGoal" in p.running(eid)

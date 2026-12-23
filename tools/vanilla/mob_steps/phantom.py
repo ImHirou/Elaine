@@ -48,16 +48,18 @@ def record(p) -> dict:
     lock.run(3)
     out.append(("a phantom with no AI that was moving", {"where": p.asked(tag)}))
 
-    # ---- nobody to go after: it circles
+    # ---- nobody to go after: it circles over the place its tag names. (One that is made of a tag without it has the block it is in
+    # for that, and one in ten of those comes down to the ground. Of fifteen hundred that were worked out from the jar's expressions,
+    # with this one, none came under four blocks and a half, or was over twenty-two off.)
     begin()
-    eid, tag = p.summon_even("phantom", x + 0.5, y + 8.0, z + 0.5)
+    eid, tag = p.summon_even("phantom", x + 0.5, y + 8.0, z + 0.5, f",anchor_pos:[I;{x},{y + 13},{z}]")
     heard, runs, near = len(a.sounds), set(), True
     for _ in range(60):
         lock.run(5)
         a.absorb()
         runs.update(p.running(eid))
         at = p.asked(tag)
-        near = near and at is not None and math.hypot(at["pos"][0] - x, at["pos"][2] - z) < 48 and at["pos"][1] > y + 1
+        near = near and at is not None and math.hypot(at["pos"][0] - x, at["pos"][2] - z) < 32 and at["pos"][1] > y + 3
     out.append(("a phantom with nobody to go after", {"runs": sorted(runs), "stays about": near, "swoops": SWOOP in a.sounds[heard:]}))
 
     # ---- somebody to go after: B, in survival, in the middle of the plot - and with a cat over it

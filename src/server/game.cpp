@@ -561,7 +561,9 @@ void Game::prepare_tracker() {
     if (UNLIKELY(elsewhere)) {
         camera_rows_.resize(players_.size());
         for (u32 pi = 0; pi < players_.size(); ++pi)
-            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi) : ents_.resolve(players_[pi].camera);
+            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi)
+                               : players_[pi].camera_part               ? kNone  // (a part has no attributes to be told of)
+                                                                        : ents_.resolve(players_[pi].camera);
     }
     tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr, (elsewhere & entity::flag::kCameraAway) != 0);
 }
@@ -686,6 +688,7 @@ void Game::stop_with_the_hub() {
     // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
     // here (it has left the other world, and nobody writes it but this one).
     if (!came_across_.empty()) place_crossers(true);
+    run_notes(true);
 }
 
 void Game::drain(u32 ri) {

@@ -674,7 +674,8 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     step_game(a, 45)
     assert adult() == "-", _memories(a, young)
     run_command(a, f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
-    assert _until(a, lambda: adult() != "-", 21) is not None, _memories(a, young)
+    # (Two sensors, each with a turn every twenty ticks: this one goes through whom the other saw.)
+    assert _until(a, lambda: adult() != "-", 41) is not None, _memories(a, young)
     # (To within two blocks of where its walk leads, the cow's eyes: "followRange.minInclusive() - 1".)
     assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 400, 5), (young.pos, _brain(a, young))
     assert "panic" not in _brain(a, young)["activities"]
@@ -682,3 +683,26 @@ def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
     # (HurtBySensor looks every twenty ticks; a panic is a hundred to a hundred and twenty long.)
     assert _until(a, lambda: "panic" in _brain(a, young)["activities"], 21) is not None, _brain(a, young)
     assert _until_by(a, lambda: "panic" not in _brain(a, young)["activities"], 130, 5), _brain(a, young)
+
+
+@test()
+def ghasts_happy_one_is_heard_seldom_while_it_is_ridden_or_hurt(srv: Server):
+    """Mob.baseTick: a draw in a thousand against a count that goes up from minus its class's interval - 120 of a happy ghast, six times that while
+    somebody sits on it (getAmbientSoundInterval). And it begins anew with every hurt (Mob.playHurtSound): one that is hurt every hundred ticks is heard for
+    that alone."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    AMBIENT, HURT = (mc.SOUND_IDS[f"entity.happy_ghast.{what}"] for what in ("ambient", "hurt"))
+    ghasts = {}
+    for tag, dx, more in (("alone", 6, ""), ("ridden", 12, f",Passengers:[{_one('chicken')}]"), ("hurt", 18, "")):
+        ghasts[tag] = _mob(a, "kHappyGhast", f'summon happy_ghast {x + dx} {y} {z} {{{GHAST_HANGS},Tags:["{tag}"]{more}}}')
+    del a.sounds[:], a.ambient_sounds[:]
+    for _ in range(8):
+        run_command(a, "damage @e[tag=hurt,limit=1] 1 minecraft:generic")
+        step_game(a, 100)
+    heard = lambda sound: {tag: sum(s[0] == sound and abs(s[2][0] - e.pos[0]) < 1.0 for s in a.sounds + a.ambient_sounds)       # noqa: E731
+                           for tag, e in ghasts.items()}
+    assert heard(HURT) == {"alone": 0, "ridden": 0, "hurt": 8}, heard(HURT)
+    # (Two are never closer together than the interval; forty ticks more it takes as a rule. In eight hundred: five, or one, or two.)
+    found = heard(AMBIENT)
+    assert found["hurt"] == 0 and 1 <= found["ridden"] <= 2 and 3 <= found["alone"] <= 7, found

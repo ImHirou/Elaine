@@ -208,6 +208,7 @@ class Game {
 
   private:
     struct Commands;  // the server's own commands (server/commands/commands.cpp)
+    struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     friend struct cmd::Invocation;
 
@@ -299,6 +300,10 @@ class Game {
         // ServerPlayer.camera: the entity it looks through, as a spectator; kNoCamera: itself.
         static constexpr entity::Handle kNoCamera = ~0ull;
         entity::Handle camera = kNoCamera;
+        // ...or a part of the dragon that `camera` is (an EnderDragonPart is an entity to it): which, and one; 0: none. And where
+        // that part was when it was last there: it stays where the dragon left it.
+        u8 camera_part = 0;
+        double camera_at[3] = {0, 0, 0};
         Abilities abilities() const { return abilities_of(mode, flying); }
         bool instabuild() const { return mode == GameType::kCreative; }  // hasInfiniteMaterials, preventsBlockDrops
         bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
@@ -760,7 +765,7 @@ class Game {
     void drop_camera(u32 pi);
     // What another game says that is no command's (server/note.hpp): this loop's, run behind the errands.
     void send_note(const Note& note, std::span<const u8> tail);
-    void run_notes();
+    void run_notes(bool stopping = false);
     void on_pull(Note note);
     void owner_died(Uuid who);
     void map_watched(const Note& note, std::span<const u8> tail);
@@ -992,7 +997,7 @@ class Game {
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
-    void set_camera(u32 pi, u32 row, bool move = true);
+    void set_camera(u32 pi, u32 row, bool move = true, u32 part = kNone);
     void tick_camera(u32 pi);
     bool within_entity_reach(u32 pi, const world::Aabb& box, double buffer) const;
     bool within_entity_reach(u32 pi, u32 row, double buffer) const { return within_entity_reach(pi, box_of(row), buffer); }
@@ -1532,6 +1537,7 @@ class Game {
     void age_up(u32 row, i32 seconds, bool forced);
     bool can_age_up(u32 row) const;
     void grow_up_due();
+    bool growing_up_ = false;  // ...is making somebody grown up, whose tick that ends is still to come
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
@@ -2765,6 +2771,7 @@ class Game {
     // new ones made.
     void update_trades(u32 row);
     void add_offers(u32 row, u32 set);
+    void miss_due_offers(u32 row, i32 times);  // updateDemand, of what of them is still to come
     void set_offers(u32 row, item::Offers offers);
     void drop_offers(u32 row);
     // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade: the screen of who traded is shut by the next
@@ -3666,6 +3673,8 @@ class Game {
         bool about = false;
         // It reads no more of them than who they are, and what the roster knows of who is between two games does (name_listed).
         bool listed = false;
+        // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
+        const SlotSource* from = nullptr;
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
     struct Share {
@@ -3674,6 +3683,7 @@ class Game {
         u8 voice = 0, counts = 0;
         u8 from = 0;
         u32 id = 0;
+        const std::vector<u8>* stacks = nullptr;  // Errand::stacks
     };
     // A line whose selectors are asked of other games, until every one has answered (kFound).
     struct Held {
@@ -3694,8 +3704,9 @@ class Game {
         u64 since_ms = 0;
         text::Text single, multiple;  // (multiple: with text::Text::kHole where the count goes)
         std::vector<u8> one;          // what another game would say of the one it counted
-        bool has_failed = false;
+        bool has_failed = false, has_none = false;
         text::Text failed;  // what is said when nobody was counted, if that is a failure
+        text::Text none;    // ...and where what is summed is nought too, if that is another
     };
     bool remote(const cmd::Source& source) const { return source.home != cmd::Source::kHere && source.home != dimension_; }
     bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
@@ -3707,6 +3718,11 @@ class Game {
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
+    bool brings_stacks(const cmd::Parsed& parsed, usize first) const;
+    bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
+    cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
+                               const std::vector<LineSelector>& selectors, const Share* share);
     void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const;
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
@@ -3714,7 +3730,8 @@ class Game {
     void on_errand(Errand& e);
     void run_found(Held& held);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
-    void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount);
+    void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
+                 const text::Text* none = nullptr);
     void relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
                     const text::Text* target);
     void say_report(Report& report);
@@ -5256,9 +5273,17 @@ class Game {
     bool lie_down(u32 row, proto::BlockPos bed);
     void get_up(u32 row);
     void tick_lying(u32 slot, bool first_tick);
+    // Who was put into its bed or out of it since its last tick began, and where it was then. setPos leaves where a tick began
+    // (`xo`, `zo`), and what is put elsewhere in a tick of its own has moved, to its body and its head (BodyRotationControl).
+    struct Laid {
+        u32 slot = kNone;
+        double x = 0, z = 0;
+    };
+    Laid laid_;
+    void was_here(u32 row);
     u32 villager_in_bed(proto::BlockPos bed) const;
-    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, const PoseSize& size, double out[3]) const;
-    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, const PoseSize& size, double out[3]) const;
+    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, u32 type, double out[3]) const;
+    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, u32 type, double out[3]) const;
     void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
                               u32 dimension = kNone);
     bool respawn_chunks_ready(proto::BlockPos pos);

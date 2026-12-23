@@ -17,9 +17,15 @@ class Game;
 struct Merchant {
     static constexpr u32 kInventory = 8;  // "new SimpleContainer(8)"
 
-    bool has_offers = false;     // "offers != null": it was asked for them once, or a tag had some
-    item::Offers offers;         // ...as far as they are made
-    std::vector<u8> due;         // trade sets that are still to be drawn from, in their order: the first waits for a map's place
+    bool has_offers = false;  // "offers != null": it was asked for them once, or a tag had some
+    item::Offers offers;      // ...as far as they are made
+    // A trade set that is still to be drawn from. In vanilla its offers are there already: what asks less for them meanwhile is
+    // counted, and taken off as they are drawn (Game::miss_due_offers). (Not saved: who is loaded so begins at nought.)
+    struct Due {
+        u8 set = 0;
+        i32 missed = 0;
+    };
+    std::vector<Due> due;        // ...in their order: the first waits for a map's place
     entity::Handle trading = 0;  // tradingPlayer
     item::ItemStack inventory[kInventory];
 
@@ -68,7 +74,7 @@ struct MerchantClass {
 struct MerchantTag {
     bool has_offers = false;
     item::Offers offers;
-    std::vector<u8> due;
+    std::vector<Merchant::Due> due;
     item::ItemStack inventory[Merchant::kInventory];
     bool any() const;
 };

@@ -26,7 +26,6 @@
 //   * AbstractHorse.followMommy: of a young one whose tag says Bred - nothing else does - it makes a path to its mother, and
 //     nobody follows it;
 //   * an `Owner` that a tag gives by name (EntityReference.readWithOldOwnerConversion: files older than 1.16);
-//   * AbstractHorse.getSlot: /item and /loot ask it, and neither command is here;
 //   * the criterion of who tames one (CriteriaTriggers.TAME_ANIMAL), and what is a client's: the tail, the mouth, the head that
 //     goes down to the grass, the particles of taming.
 #include "server/mobs/horses.hpp"

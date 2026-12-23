@@ -9,7 +9,8 @@
 // late wave of a raid gives it (Game::apply_raid_buffs), who leads (Game::finalize_raider).
 //
 // Nothing it does puts a stack into what it carries: pickUpItem takes a white banner in a raid ("wantsItem"), and whatever is a
-// banner has gone to "super.pickUpItem" by then. So a pillager carries what a tag says, and nothing of it falls when it dies.
+// banner has gone to "super.pickUpItem" by then. So a pillager carries what a tag or a command says (getSlot: its five, from 300
+// on), and nothing of it falls when it dies.
 #include <algorithm>
 #include <span>
 
@@ -40,6 +41,10 @@ struct Pillager;
 template <>
 struct ClassCode<Pillager> {
     static PillagerOwn& of(ai::Mind& m) { return own<PillagerOwn>(m, mobs::kClassPillager); }
+    static std::span<ItemStack> slots(Game& g, u32 row) {  // getSlot
+        ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
+        return m ? std::span<ItemStack>{of(*m).inventory} : std::span<ItemStack>{};
+    }
 
     // populateDefaultEquipmentSlots: "setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW))"
     static bool equip(Game& g, u32 slot, float) {
@@ -115,6 +120,7 @@ constinit const ClassHooks kHooksPillager = {
     .write = ClassCode<Pillager>::write,
     .preferred_weapon = ClassCode<Pillager>::preferred_weapon,
     .pick_up = ClassCode<Pillager>::pick_up,
+    .slots = ClassCode<Pillager>::slots,
 };
 
 }  // namespace server

@@ -4,10 +4,10 @@
 //
 // Every value may be any int that is more than nought - a tag says them (`Gossips`: POSITIVE_INT), and nothing holds one to
 // GossipType.max before the next of its kind is added. What is summed up of them wraps as Java's ints do. And there may be any
-// number of them: an egg out of a creative player's hand may name a hundred thousand.
+// number of them: an egg out of a creative player's hand may name five thousand, a chunk's file a hundred thousand.
 //
 // Vanilla keeps them in hash maps. Which of two comes first there is seen where they are told and saved; here it goes by whose
-// they are, and one is found among a hundred thousand - an iron golem asks after a player in every tick - as among ten.
+// they are, and one is found among a hundred thousand - an iron golem asks after a player in every other tick - as among ten.
 #pragma once
 
 #include <algorithm>
@@ -78,8 +78,8 @@ class Gossips {
         struct Topic {
             u32 entry;
             u8 kind;
-            i32 end;  // ranges[i] + 1
             bool drawn;
+            i32 last;  // "ranges[i] = rangesEnd - 1"
         };
         std::vector<Topic> all;
         i32 end = 0;
@@ -88,18 +88,28 @@ class Gossips {
                 const i32 weighs = java_mul(source.heard_[i].value[k], kind(k).weight);
                 if (source.heard_[i].value[k] == 0) continue;
                 end = java_add(end, weighs < 0 ? java_sub(0, weighs) : weighs);
-                all.push_back({i, static_cast<u8>(k), end, false});
+                all.push_back({i, static_cast<u8>(k), false, java_sub(end, 1)});
             }
         // ("random.nextInt(rangesEnd)" throws of a bound that is none: values as large as only a tag has them, and a villager
         // that would stop a vanilla server. It tells nothing here.)
-        if (all.empty() || end <= 0 || std::ranges::any_of(all, [](const Topic& t) { return t.end <= 0; })) return 0;
+        if (all.empty() || end <= 0) return 0;
         u32 drawn = 0;
         for (u32 n = 0; n < most; ++n) {
             const i32 choice = static_cast<i32>(next_int(static_cast<u32>(end)));
-            // (Arrays.binarySearch over the ends: the first that is not below it.)
-            Topic& t = *std::ranges::lower_bound(all, choice, {}, [](const Topic& of) { return of.end - 1; });
-            drawn += !t.drawn;
-            t.drawn = true;
+            // Arrays.binarySearch(ranges, choice), step for step: where the sum went round on the way the ranges are in no order,
+            // and which one it comes upon goes by its steps. (Never beyond the last, which is over every choice.)
+            usize low = 0, high = all.size();
+            while (low < high) {
+                const usize mid = (low + high - 1) / 2;
+                if (all[mid].last == choice)
+                    low = high = mid;
+                else if (all[mid].last < choice)
+                    low = mid + 1;
+                else
+                    high = mid;
+            }
+            drawn += !all[low].drawn;
+            all[low].drawn = true;
         }
         for (const Topic& t : all) {
             if (!t.drawn) continue;

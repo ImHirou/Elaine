@@ -931,6 +931,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
                         carried = safe_insert(slot, std::move(carried), put, cx);
                     } else if (carried.count() <= max_for(slot, carried)) {  // trade places
                         ItemStack was = clicked;
+                        moved_whole(clicked);
                         set_by_player(slot, std::move(carried), cx);
                         carried = std::move(was);
                     }
@@ -958,24 +959,29 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
         if (source.empty()) {
             if (!may_pickup(slot, cx)) return true;
             ItemStack taken = target;
+            moved_whole(target);
             set_by_player(slot, {}, cx);
             source = std::move(taken);
             on_take(slot, cx, &source);
         } else if (target.empty()) {
             if (!may_place(slot, source)) return true;
             const u32 max = max_for(slot, source);
-            if (source.count() > max)
+            if (source.count() > max) {
                 set_by_player(slot, source.split(max), cx);
-            else
+            } else {
+                moved_whole(source);
                 set_by_player(slot, source.take(), cx);
+            }
         } else if (may_pickup(slot, cx) && may_place(slot, source)) {
             const u32 max = max_for(slot, source);
             ItemStack was = target;
+            moved_whole(target);
             if (source.count() > max) {
                 set_by_player(slot, source.split(max), cx);
                 on_take(slot, cx);
                 if (!inv.add(-1, was, cx.creative)) cx.fx.push_back(Effect::drop(std::move(was), true, true));
             } else {
+                moved_whole(source);
                 set_by_player(slot, source.take(), cx);
                 source = std::move(was);
                 on_take(slot, cx, &source);
@@ -1167,6 +1173,7 @@ void Menu::set_creative(i32 slot, ItemStack stack, const Ctx& cx) {
     const Kind was = kind_;
     kind_ = Kind::kInventory;
     remote_is(slot, stack);
+    moved_whole(at(slot));
     set_by_player(slot, std::move(stack), cx);
     kind_ = was;
 }
@@ -1280,6 +1287,7 @@ void Menu::swap_hands(const Ctx& cx) {
     // setItemInHand twice: LivingEntity.setItemSlot runs the equip hook for each hand it fills.
     ItemStack off = std::move(inv.items[inv::kOffhand]);
     ItemStack main = std::move(inv.selected_item());
+    ++inv.hand_moved;
     equip_hook(equip::kOffhand, off, main, cx);
     equip_hook(equip::kMainhand, main, off, cx);
     inv.items[inv::kOffhand] = std::move(main);
