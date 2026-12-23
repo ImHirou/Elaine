@@ -538,6 +538,73 @@ const mobs::BehaviorRow kNested[] = {
 };
 constexpr u32 kNestedRows = std::size(kNested);
 
+// registerBrainGoals: a brain that is just made is at what its schedule has for it, as far as what it remembers allows - and one
+// without a schedule is not asked. (Without begin_schedule all three are IDLE, and nobody was asked.)
+TEST(Brain, OneThatIsMadeIsAtItsScheduleBeforeItsFirstTick) {
+    Fixture f;
+    Host host;
+    u32 asked = 0;
+    const auto panics = [&] { return ++asked, u32{mobs::kActivityPanic}; };
+    ai::Brain& b = f.brain();
+    ai::brain_init(b, f.def, 0, host);
+    ai::set_flag(b, f.def, kFlag, true);
+    ai::begin_schedule(b, f.def, 0, panics);
+    EXPECT_EQ(asked, 0u);
+    EXPECT_FALSE(ai::is_active(b, mobs::kActivityPanic));
+
+    f.type.schedule = mobs::kScheduleVillager;
+    ai::begin_schedule(b, f.def, 0, panics);  // (in the very first tick of a world, too: lastScheduleUpdate is -9999)
+    EXPECT_EQ(asked, 1u);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityPanic));
+    EXPECT_EQ(b.schedule_at, 0);
+
+    ai::brain_init(b, f.def, 0, host);  // one that lacks what the activity asks for: its default
+    ai::begin_schedule(b, f.def, 700, panics);
+    EXPECT_EQ(asked, 2u);
+    EXPECT_TRUE(ai::is_active(b, mobs::kActivityIdle));
+    EXPECT_FALSE(ai::is_active(b, mobs::kActivityPanic));
+    // ...and it is asked again after twenty-one ticks, not in its first.
+    ai::update_activity_from_schedule(b, f.def, 720, panics);
+    EXPECT_EQ(asked, 2u);
+    ai::update_activity_from_schedule(b, f.def, 721, panics);
+    EXPECT_EQ(asked, 3u);
+}
+
+// data/minecraft/timeline/villager_schedule.json, by the tick of the day - of a clock that was set below nought, too.
+TEST(Brain, AScheduleHasAnActivityForEveryTick) {
+    struct {
+        i64 ticks;
+        u32 grown, young;
+    } const days[] = {
+        {0, mobs::kActivityRest, mobs::kActivityRest},      {9, mobs::kActivityRest, mobs::kActivityRest},
+        {10, mobs::kActivityIdle, mobs::kActivityIdle},     {1999, mobs::kActivityIdle, mobs::kActivityIdle},
+        {2000, mobs::kActivityWork, mobs::kActivityIdle},   {3000, mobs::kActivityWork, mobs::kActivityPlay},
+        {10000, mobs::kActivityMeet, mobs::kActivityPlay},  {11999, mobs::kActivityIdle, mobs::kActivityPlay},
+        {12000, mobs::kActivityRest, mobs::kActivityRest},  {23999, mobs::kActivityRest, mobs::kActivityRest},
+        {24010, mobs::kActivityIdle, mobs::kActivityIdle},  {-1, mobs::kActivityRest, mobs::kActivityRest},
+        {-14000, mobs::kActivityMeet, mobs::kActivityPlay}, {-24000, mobs::kActivityRest, mobs::kActivityRest},
+    };
+    for (const auto& d : days) {
+        EXPECT_EQ(ai::activity_at(mobs::kScheduleVillagerActivityFrames, d.ticks), d.grown) << d.ticks;
+        EXPECT_EQ(ai::activity_at(mobs::kScheduleBabyVillagerActivityFrames, d.ticks), d.young) << d.ticks;
+    }
+    EXPECT_EQ(ai::activity_at({}, 3000), u32{mobs::kActivityIdle});
+    constexpr mobs::ScheduleFrame kLate[] = {{100, mobs::kActivityWork}, {200, mobs::kActivityMeet}};
+    EXPECT_EQ(ai::activity_at(kLate, 50), u32{mobs::kActivityMeet});  // what the day before ended with
+}
+
+// A set of places that a tag lists twice is there once; a sniffer's list is what it says.
+TEST(Brain, ASetOutOfATagHoldsAPlaceOnce) {
+    const ai::Place here{{1, 2, 3}, 0}, nether{{1, 2, 3}, 1};
+    const ai::Place taken[] = {here};
+    for (const u32 set : {u32{mobs::kMemoryVisitedBlockPositions}, u32{mobs::kMemoryUnreachableTransportBlockPositions}}) {
+        EXPECT_TRUE(ai::in_set_already(taken, here, set));
+        EXPECT_FALSE(ai::in_set_already(taken, nether, set));
+        EXPECT_FALSE(ai::in_set_already({}, here, set));
+    }
+    EXPECT_FALSE(ai::in_set_already(taken, here, mobs::kMemorySnifferExploredPositions));
+}
+
 struct NestedHost : Host {
     bool pre(u32 r) { return kNested[r].pre == mobs::kPreBaby ? baby : !baby; }
     bool trigger(u32 r) { return log.push_back("trigger " + std::to_string(r)), r != 8; }

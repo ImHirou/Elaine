@@ -204,7 +204,7 @@ bool Game::boat_burnt(u32 slot, const Burnt& burnt) {
     if (LIKELY(!burnt.any() && !cacti && !stepped && !melted && !freezes && !ignited)) return true;
     // (`body` is not touched again: what follows may make entities, and the Movers move.)
     if (stepped) stepped_on(ents_.by_slot(slot), stepped_at, false);
-    if (melted) melt(melt_at);  // it burns in powder snow, or in a cauldron
+    if (melted) melt(melt_at, ents_.by_slot(slot));  // it burns in powder snow, or in a cauldron
     // InsideBlockEffectType.FREEZE, once a step: "setTicksFrozen(Math.min(getTicksRequiredToFreeze(), getTicksFrozen() + 1))" -
     // and nothing thaws it but a fire (Entity.igniteForTicks: clearFreeze): only what lives thaws by itself
     // (LivingEntity.aiStep).

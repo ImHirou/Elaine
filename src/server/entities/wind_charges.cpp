@@ -25,11 +25,7 @@
 //   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the
 //     way it looks there; here a game reads its own alone, and the charge goes on as it went - and is that one's all the same
 //     (shot_redirects);
-//   * the statistic of a charge thrown, and what a client makes of a charge by itself;
-//   * two game rules are as they are made: mob_griefing, by which a breeze's burst leaves the blocks alone
-//     (ServerExplosion.canTriggerBlocks) and a fireball breaks and burns none, and mob_explosion_drop_decay, which lets one in
-//     `radius` of a block's drops be - and drops do not decay by any blast here (nor by a creeper's:
-//     server/mobs/mob_monsters.cpp).
+//   * the statistic of a charge thrown, and what a client makes of a charge by itself.
 #include <cmath>
 
 #include "item/food.hpp"
@@ -177,7 +173,7 @@ void Game::wind_bursts(u32 slot, double x, double y, double z) {
 // LargeFireball.onHitEntity: whom it hits is hurt by six points, by whoever it is of - its shooter, or who hit it back -, or by
 // itself where that is nobody (DamageSources.fireball), and what they wear answers it, hurt or not. Then (onHit), of whatever it
 // hit, it blows up as a mob's blast does, with fire behind it ("explode(this, getX(), getY(), getZ(), (float) explosionPower,
-// grief, ExplosionInteraction.MOB)": `grief` is the game rule mob_griefing, as it is made), and is gone.
+// grief, ExplosionInteraction.MOB)": `grief` is the game rule mob_griefing), and is gone.
 void Game::large_fireball_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block) {
     if (const u32 hit = ents_.resolve(victim); hit != kNone) {
         const u32 owner = shot_owner(slot), part = shots_[slot].met_part;
@@ -195,7 +191,8 @@ void Game::large_fireball_hit(u32 slot, entity::Handle victim, const double at[3
         shot_landed(slot, shot_source(slot), at[0], at[1], at[2]);
     const u32 row = ents_.by_slot(slot);
     Blast blast = tnt_blast();
-    blast.fire = true;
+    blast.fire = mob_griefing_;
+    blast.interaction = Blast::kMob;
     if (const u32 owner = shot_owner(slot); owner != kNone && living(owner)) blast.cause = ents_.slot[owner];
     explode(ents_.x[row], ents_.y[row], ents_.z[row], static_cast<float>(shots_[slot].explosion_power), slot, &blast);
     if (is_shot(slot)) remove_shot(slot);
