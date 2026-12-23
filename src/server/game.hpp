@@ -60,6 +60,7 @@
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/horses.hpp"
+#include "server/mobs/merchants.hpp"
 #include "server/mobs/mounts.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
@@ -2471,6 +2472,49 @@ class Game {
     void set_trap(u32 row, bool on);
     void spring_trap(u32 slot);
     u32 trap_rider(double x, double y, double z, float special);
+    // ---- merchants (server/mobs/merchants.cpp, docs/conventions/trading.md): AbstractVillager, of a villager and a wandering
+    // trader. merchant_class: null, of what is none. offers_of: getOffers - the first who asks has them made (updateTrades).
+    // What it gives back is good until anything is made or anybody is asked for theirs. A map among them has to be looked for
+    // first, some ticks: offers_due says that something is still to come, and offers_ready of a click whether to go on with it -
+    // if not, the same click is done again when all is there.
+    entity::BySlot<Merchant> merchants_;
+    static const MerchantClass* merchant_class(u32 type);
+    item::Offers* offers_of(u32 row);
+    bool offers_due(u32 row) const;
+    bool offers_ready(u32 pi, u32 row, u32 hand);
+    // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
+    // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
+    // new ones made.
+    void update_trades(u32 row);
+    void add_offers(u32 row, u32 set);
+    void set_offers(u32 row, item::Offers offers);
+    void drop_offers(u32 row);
+    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade, which its class hears of (trading_stopped);
+    // the screen of who traded is shut by the next look at it (AbstractVillager.stillValid).
+    u32 trading_player(u32 row) const;
+    bool is_trading(u32 row) const { return trading_player(row) != kNone; }
+    void set_trading_player(u32 row, u32 pi);
+    // openTradingScreen(player, getDisplayName(), level), of whom setTradingPlayer was said to. show_offers: they are other than
+    // its trading player was told - the result is made anew (MerchantMenu.updateSellItem) and all of them are sent again.
+    void open_trading_screen(u32 pi, u32 row);
+    void show_offers(u32 row);
+    void send_offers(u32 pi, u32 row);
+    void merchant_containers(const Player& p, Containers& c);
+    bool merchant_menu_valid(u32 pi) const;
+    void merchant_menu_closed(entity::Handle of, u32 pi);
+    void on_select_trade(u32 pi, i32 selection);
+    void merchant_traded(u32 pi, u32 offer);  // notifyTrade, of what the menu sold
+    void merchant_heard(u32 pi, bool valid);  // notifyTradeUpdated
+    i32 unhappy_counter(u32 row) const;       // getUnhappyCounter, and setUnhappyCounter: its head shakes for so long
+    void set_unhappy_counter(u32 row, i32 ticks);
+    ItemStack* merchant_inventory(u32 row);  // getInventory: its eight
+    void draw_due_offers(u32 slot);
+    u32 draw_offers(u32 row, u32 set);
+    struct MapWork;  // (a search for where a map leads: below, with the maps)
+    void merchant_map_found(MapWork& work);
+    void take_merchant_tag(u32 row, MerchantTag&& tag);
+    void write_merchant_tag(u32 row, nbt::Writer& w) const;
+    void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
@@ -4910,7 +4954,6 @@ class Game {
     // ---- maps (server/items/maps.cpp)
     // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
     // one after the other on a worker, and then LootTable.fill with what they found.
-    struct MapWork;
     struct MapWorkList {
         MapWorkList();
         ~MapWorkList();
@@ -4918,6 +4961,9 @@ class Game {
     };
     MapWork* find_map_work(proto::BlockPos pos);
     MapWork* begin_map_work(proto::BlockPos pos, std::string_view table, i64 seed, std::vector<u32>&& rows);
+    void begin_merchant_map(entity::Handle merchant, proto::BlockPos at, u32 row);  // ...the one map of an offer (merchants.cpp)
+    void end_merchant_map(entity::Handle merchant);
+    ItemStack found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery);
     static bool same_loot(const MapWork& work, std::string_view table, i64 seed);
     static bool map_work_done(const MapWork& work);
     static void spill_map_work(MapWork& work);

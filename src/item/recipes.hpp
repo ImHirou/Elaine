@@ -18,6 +18,7 @@
 // A thread with a patch store only (results with components hold patches of its item::patches()).
 #pragma once
 
+#include <span>
 #include <string_view>
 
 #include "item/stack.hpp"
@@ -100,5 +101,8 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* 
 // BookCloningRecipe's the book that was copied. kNoRecipe: a copy of every cell, as ResultSlot.getRemainingItems
 // has it where the grid makes nothing.
 void remaining(const ItemStack* grid, u32 width, u32 height, u32 recipe, ItemStack* out);
+
+// DyedItemColor.applyDyes(stack, dyes): one of it, in its colour mixed with those of the dyes (DyeColor ids).
+ItemStack with_dyes(const ItemStack& stack, std::span<const u8> dyes);
 
 }  // namespace item

@@ -159,6 +159,7 @@ i32 Menu::inventory_base() const {
         case Kind::kFurnace: return static_cast<i32>(Furnace::kSlots);
         case Kind::kAnvil: return 3;  // ItemCombinerMenu.getInventorySlotStart: behind the result slot
         case Kind::kStonecutter: return 2;
+        case Kind::kMerchant:  // MerchantMenu.INV_SLOT_START
         case Kind::kGrindstone:
         case Kind::kCartography: return 3;
         case Kind::kLoom:
@@ -193,6 +194,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (kind_ == Kind::kBeacon) return SlotKind::kPayment;
     if (kind_ == Kind::kEnchantment) return slot == 0 ? SlotKind::kEnchantItem : SlotKind::kLapis;
     if (kind_ == Kind::kMount) return slot < 2 ? SlotKind::kGear : SlotKind::kPlain;
+    if (kind_ == Kind::kMerchant) return slot < 2 ? SlotKind::kTradeIn : SlotKind::kTradeOut;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -258,6 +260,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kShown:
         case SlotKind::kCombined:
         case SlotKind::kStationOut:
+        case SlotKind::kTradeOut:
         case SlotKind::kOutput: return false;
         case SlotKind::kStationIn:
             switch (kind_) {
@@ -290,6 +293,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
 
 bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
     if (kind_of(slot) == SlotKind::kShown) return false;
+    if (kind_of(slot) == SlotKind::kTradeOut) return trade_pays();
     // AnvilMenu.mayPickup: "(player.hasInfiniteMaterials() || player.experienceLevel >= cost) && cost > 0"
     if (kind_of(slot) == SlotKind::kCombined) return (cx.creative || cx.level >= anvil_cost_) && anvil_cost_ > 0;
     if ((kind_of(slot) != SlotKind::kArmor && kind_of(slot) != SlotKind::kGear) || cx.creative) return true;
@@ -347,6 +351,13 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
             at(slot) = std::move(s);
             enchant_changed(cx);
             break;
+        // MerchantContainer.setItem, and Slot.set's "container.setChanged()" behind it: of a payment both work the result out,
+        // which comes to the same; of the result that is put there the second does, which makes it what it was.
+        case SlotKind::kTradeIn:
+        case SlotKind::kTradeOut:
+            at(slot) = std::move(s);
+            trade_changed(cx);
+            break;
         case SlotKind::kStationOut:
             at(slot) = std::move(s);
             // Slot.set ends in container.setChanged(), and two result containers tell their menus: a smithing
@@ -378,12 +389,15 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     const SlotKind kind = kind_of(slot);
     if (kind == SlotKind::kShown) return {};
     // ResultContainer.removeItem: all of it, whatever was asked. (A loom's is a SimpleContainer, of results of one.)
-    if (kind == SlotKind::kResult || kind == SlotKind::kCombined || kind == SlotKind::kStationOut) return in.take();
+    // (MerchantContainer.removeItem: "if (slot == 2 && !itemStack.isEmpty()) removeItem(itemStacks, slot, itemStack.getCount())")
+    if (kind == SlotKind::kResult || kind == SlotKind::kCombined || kind == SlotKind::kStationOut || kind == SlotKind::kTradeOut)
+        return in.take();
     ItemStack taken = in.split(amount);
     if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);         // TransientCraftingContainer.removeItem
     if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);      // SimpleContainer.removeItem: setChanged
     if (kind == SlotKind::kStationIn && !taken.empty()) station_changed(cx);  // ...of a station's inputs as well
     if ((kind == SlotKind::kEnchantItem || kind == SlotKind::kLapis) && !taken.empty()) enchant_changed(cx);
+    if (kind == SlotKind::kTradeIn && !taken.empty()) trade_changed(cx);
     if (kind == SlotKind::kGear && !taken.empty()) cx.fx.push_back(Effect::mount_gear(gear_slot(slot), Effect::kGearOther));
     return taken;
 }
@@ -444,6 +458,7 @@ void Menu::own_grid_changed(const Ctx& cx) {
 void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     if (kind_of(slot) == SlotKind::kOutput) cx.fx.push_back(Effect::furnace_taken());
     if (kind_of(slot) == SlotKind::kCombined) return anvil_taken(cx);  // ItemCombinerMenu's result slot: its menu's onTake
+    if (kind_of(slot) == SlotKind::kTradeOut) return trade_taken(cx, taken);
     if (kind_of(slot) == SlotKind::kStationOut) {
         // One of an input: Slot.remove(1), whose container says that it changed.
         const auto use = [&](u32 k) {
@@ -706,6 +721,19 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             if (at(slot).empty()) set(slot, {}, cx);  // "slot.setByPlayer(ItemStack.EMPTY)": a gear slot hears of it
             return clicked;                           // (whatever is left of it: "return clicked")
         }
+        case Kind::kMerchant:
+            // MerchantMenu.quickMoveStack: what is bought into the inventory from its far end, what is paid with from its near
+            // one; of the inventory to its other half - nothing goes onto the counter by itself. (playTradeSound is a
+            // Level.playLocalSound, which on a server does nothing.)
+            if (slot == 2)
+                moved = move_to(stack, base, end, true, cx);
+            else if (slot < 2)
+                moved = move_to(stack, base, end, false, cx);
+            else if (slot < hotbar)
+                moved = move_to(stack, hotbar, end, false, cx);
+            else
+                moved = move_to(stack, base, hotbar, false, cx);
+            break;
         case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
             if (slot == 2)
                 moved = move_to(stack, base, end, true, cx);
@@ -780,6 +808,9 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
         station_changed(cx);  // "slot.setChanged()"
     } else if (kind_of(slot) == SlotKind::kEnchantItem || kind_of(slot) == SlotKind::kLapis) {
         enchant_changed(cx);
+    } else if (kind_of(slot) == SlotKind::kTradeIn || kind_of(slot) == SlotKind::kTradeOut) {
+        // (Of what is bought and does not all fit: the rest is gone, for the result is made anew over it - as in vanilla.)
+        trade_changed(cx);
     }
     if (kind_ == Kind::kChest) return clicked;
     if (left == clicked.count()) return {};
@@ -982,6 +1013,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
                 const ItemStack& target = at(i);
                 // canTakeItemForPickAll: not out of a crafting result - nor a stonecutter's, a smithing table's, a
                 // cartography table's (a loom's and a grindstone's menus do not say so).
+                if (kind_ == Kind::kMerchant) break;  // MerchantMenu.canTakeItemForPickAll: "return false", of every slot
                 if (target.empty() || !quick_replace(i, carried) || !may_pickup(i, cx) || kind_of(i) == SlotKind::kResult ||
                     (kind_of(i) == SlotKind::kStationOut && kind_ != Kind::kLoom && kind_ != Kind::kGrindstone))
                     continue;
@@ -1157,6 +1189,7 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     anvil_name_.clear();
     open_ = Sync{};
     data_ = 0;
+    trade_hint_ = 0, trade_active_ = -1;
     station_item_ = 0;
     pattern_count_ = 0;
 }
@@ -1179,9 +1212,13 @@ void Menu::close(const Ctx& cx) {
         for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
         anvil_result_ = {};
     }
-    // EnchantmentMenu.removed: clearContainer(enchantSlots) - the item and the lapis back into the inventory.
-    if (kind_ == Kind::kEnchantment)
+    // EnchantmentMenu.removed: clearContainer(enchantSlots) - the item and the lapis back into the inventory. MerchantMenu.
+    // removed: "placeItemBackInInventory(tradeContainer.removeItemNoUpdate(i))" of the two - and what would be bought is
+    // nobody's.
+    if (kind_ == Kind::kEnchantment || kind_ == Kind::kMerchant) {
         for (u32 k = 0; k < 2; ++k) inv.place_back(table_[k].take(), cx.creative, cx.fx);
+        table_result_ = {};
+    }
     // BeaconMenu.removed: "player.drop(paymentSlot.remove(...), false)" - the payment is thrown out, not put back.
     if (kind_ == Kind::kBeacon && !table_[0].empty()) cx.fx.push_back(Effect::drop(table_[0].take(), false, false));
     // inventoryMenu.transferState(containerMenu): both menus show the inventory's 36 slots, and
@@ -1226,7 +1263,7 @@ void Menu::leave(Effects& fx) {
         anvil_result_ = {};
     }
     if (kind_ == Kind::kBeacon) drop(table_[0]);
-    if (kind_ == Kind::kEnchantment) drop(table_[0]), drop(table_[1]);
+    if (kind_ == Kind::kEnchantment || kind_ == Kind::kMerchant) drop(table_[0]), drop(table_[1]), table_result_ = {};
     kind_ = Kind::kInventory;
     open_ = Sync{};
 }
@@ -1310,6 +1347,9 @@ u32 Menu::at_work(i32 slot, const Containers& c) {
     if (kind_ == Kind::kAnvil) return bytes_in(anvil_, 2) + item::patch_bytes(carried);
     if (kind_ == Kind::kCrafting || station(kind_)) return bytes_in(table_, 9) + item::patch_bytes(carried);
     if (crafter() && c.chest[0]) return bytes_in(c.chest[0], 9) + item::patch_bytes(carried);
+    // (A merchant's result is a stack that is there already; what costs is asking all it sells, which a tag may say any number
+    // of.)
+    if (kind_ == Kind::kMerchant && c.offers) return static_cast<u32>(c.offers->size()) * kOfferAsked;
     return 0;  // (the rest hold what they are given)
 }
 

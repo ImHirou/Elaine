@@ -37,6 +37,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   trials.hpp          the configs a trial spawner may name (gen_trials.py)
+  trades.hpp          what merchants sell, by set (gen_trades.py, by way of gen_mining's LootCompiler)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
@@ -3971,7 +3972,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                                         "minecraft:entity_type"), gen_physics.cdouble)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
-                                  placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))
+                                  placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)

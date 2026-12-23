@@ -1599,6 +1599,24 @@ struct MountScreenOpen {
     usize bound() const { return 5 + 5 + 4; }
     u8* encode(u8* p) const { return put_be32(put_varint(put_varint(p, container_id), columns), static_cast<u32>(entity_id)); }
 };
+// merchant_offers (ClientboundMerchantOffersPacket): behind open_screen, what the menu of that id sells - MerchantOffers.
+// STREAM_CODEC, ready-made (item::offers_to_wire): of each its first cost (an item's id, a count, exact components), what it
+// gives (a stack), a bool and its second cost, whether it is sold out, and six fours of bytes: uses, maxUses, xp,
+// specialPriceDiff, priceMultiplier (a float), demand - then how far the merchant is in its trade and its experience, two
+// VarInts, whether that is shown, and whether what is sold out comes again.
+struct MerchantOffers {
+    static constexpr u32 kId = ids::play::cb::kMerchantOffers;
+    u32 container_id;
+    std::span<const u8> offers;
+    i32 level, xp;
+    bool show_progress, can_restock;
+    usize bound() const { return 5 + offers.size() + 5 + 5 + 2; }
+    u8* encode(u8* p) const {
+        p = put_bytes(put_varint(p, container_id), offers.data(), offers.size());
+        p = put_varint(put_varint(p, static_cast<u32>(level)), static_cast<u32>(xp));
+        return put_u8(put_u8(p, show_progress ? 1 : 0), can_restock ? 1 : 0);
+    }
+};
 // boss_event (ClientboundBossEventPacket): the bar's UUID, which of the six operations (OperationType's ordinal, a VarInt), and
 // what that one says - AddOperation all of a bar: the name, the progress, the colour, the overlay, the properties. The name is
 // a component's tag (ComponentSerialization.TRUSTED_STREAM_CODEC), the colour and the overlay are their enums' ordinals
@@ -2652,6 +2670,12 @@ struct SetBeacon {
         if (p.has_secondary) p.secondary = r.varint();
         return p;
     }
+};
+
+// ServerboundSelectTradePacket: which of the offers its client has picked - any VarInt.
+struct SelectTrade {
+    i32 item = 0;
+    static SelectTrade decode(Reader& r) { return {static_cast<i32>(r.varint())}; }
 };
 
 }  // namespace sb

@@ -1534,8 +1534,10 @@ void Game::remove_player(u32 pi) {
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
     if (UNLIKELY(p.fishing != 0)) let_go_of_hook(pi);
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
+    const entity::Handle merchant = p.menu.kind() == Menu::Kind::kMerchant ? p.open_entity : entity::Handle{0};
     p.menu.leave(effects_);
     apply_effects(pi);
+    if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
     if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);
@@ -2214,6 +2216,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetBeacon: {  // (an effect that is no registry's: the packet does not decode)
             const auto b = sb::SetBeacon::decode(rd);
             if (rd.done()) on_set_beacon(pi, b);
+            break;
+        }
+        case sbid::kSelectTrade: {
+            const auto t = sb::SelectTrade::decode(rd);
+            if (rd.done()) on_select_trade(pi, t.item);
             break;
         }
         case sbid::kRenameItem: {

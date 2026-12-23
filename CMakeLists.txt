@@ -325,6 +325,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_strider.cpp
   src/server/mobs/mob_horse.cpp
   src/server/mobs/mob_llama.cpp
+  src/server/mobs/merchants.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
@@ -345,6 +346,8 @@ set(MC_GAME_SOURCES
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
+  src/server/items/merchant_menu.cpp
+  src/server/items/trades.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -436,6 +439,7 @@ add_library(core STATIC
   src/item/food.cpp
   src/item/combat.cpp
   src/item/ammo.cpp
+  src/item/trading.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
   src/server/entities/attributes.cpp
