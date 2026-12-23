@@ -194,17 +194,18 @@ def record(p) -> dict:
             step(2)
             out.append((f"a {kind} in the wheat, mob_griefing {griefs}",
                         {"gone": blocks((5, 0, 5), (11, 0, 11)), "wheat": p.items_of(known).count("wheat") > 0}))
-        # (Where it stands against stone with somebody to go for on the other side it jumps, again and again.)
-        begin("survival", 2)
-        lock.console(f"fill {at((6, 0, 6))} {at((10, 3, 10))} minecraft:stone")
-        lock.console(f"fill {at((7, 0, 7))} {at((9, 3, 9))} minecraft:air")
-        eid, tag = summon("ravager", 0, HURT + ",Motion:[-0.8d,0.0d,0.0d]")
-        high = []
-        for _ in range(6):
-            step(1)
-            state = p.asked(tag)
-            high.append(state and (state["pos"][:2], state["vel"][1]))
-        out.append(("a ravager thrown at a wall", {"goes": high}))
+        # (It is at the wall in its second tick, the first in which it stands on something: it jumps, if it may break what is there.)
+        for griefs in ("true", "false"):
+            begin()
+            lock.console(f"gamerule minecraft:mob_griefing {griefs}")
+            lock.console(f"fill {at((5, 0, 4))} {at((5, 3, 12))} minecraft:stone")
+            eid, tag = summon("ravager", 0, ",Motion:[-1.2d,0.0d,0.0d]")
+            way = []
+            for _ in range(8):
+                step(1)
+                state = p.asked(tag)
+                way.append(state and (state["pos"][:2], state["vel"][1]))
+            out.append((f"a ravager thrown at a wall, mob_griefing {griefs}", {"goes": way}))
 
         # ---- who rides it, and whether it goes for B
         for rider in ("vindicator", "pillager", "witch", "zombie", "villager"):
@@ -236,7 +237,7 @@ def record(p) -> dict:
 
         # ---- what it carries, and what it takes up
         begin()
-        stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 1), ("dirt", 1), ("sand", 1), ("clay", 1)))
+        stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 99), ("dirt", 1), ("sand", 1), ("clay", 1)))
         eid, tag = summon("pillager", 0, STILL + f",CanPickUpLoot:0b,Inventory:[{stacks}]")
         out.append(("a pillager with six stacks in its tag", {key: p.of_tag(tag, key) for key in ("Inventory", "CanPickUpLoot")}))
         for held in ("", CROSSBOW):
