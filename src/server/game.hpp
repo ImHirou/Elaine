@@ -767,6 +767,14 @@ class Game {
     void tell_hub(Setting setting, std::span<const u8> value, Uuid key = {});
     void hear_setting(std::span<const u8> record);
     void hear_number(Setting setting, i64 value);
+    // The game rules by their rows (server/game_rules.hpp): for /gamerule and the hub's word. Whoever goes by one reads its field.
+    struct RuleField {
+        bool Game::* flag = nullptr;
+        i32 Game::* number = nullptr;
+    };
+    static const RuleField kRuleFields[];
+    i32 game_rule(u32 rule) const;
+    void put_game_rule(u32 rule, i32 value);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
@@ -5397,7 +5405,7 @@ class Game {
     // it tick by tick (take_monsters).
     bool turned_peaceful_ = false;
     bool natural_regeneration_ = true;  // the game rule natural_health_regeneration: the setting, /gamerule
-    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    bool pvp_ = true;                   // the game rule pvp (ServerLevel.isPvpAllowed): the setting, /gamerule
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
     i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
@@ -5413,6 +5421,16 @@ class Game {
     bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
     bool spawner_blocks_work_ = true;
     bool spawn_wardens_ = true;
+    // The game rules mobs go by, each by its name (server/game_rules.hpp; /gamerule, kept by the world).
+    bool mob_griefing_ = true;
+    bool universal_anger_ = false, forgive_dead_players_ = true;
+    i32 max_entity_cramming_ = 24;  // 0: any number
+    bool mob_drops_ = true, block_drops_ = true, entity_drops_ = true;
+    bool block_explosion_drop_decay_ = true, mob_explosion_drop_decay_ = true, tnt_explosion_drop_decay_ = false;
+    bool tnt_explodes_ = true, projectiles_can_break_blocks_ = true;
+    bool show_death_messages_ = true;
+    bool raids_allowed_ = true;  // the rule `raids`
+    bool spawn_patrols_ = true, spawn_phantoms_ = true, spawn_wandering_traders_ = true;
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;

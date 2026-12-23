@@ -679,7 +679,14 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
             conducting_ = pace.frozen || pace.scheduled_sprint_ticks > 0;
             break;
         }
-        default: break;  // a number: the games have it, and the hub has no use of its own for it
+        default:  // a number: the games have it, and the hub keeps the game rules among them for world.json
+            if (const u32 rule = game_rule_of(h.setting); rule != kGameRuleCount) {
+                i64 number;
+                if (value.size() != sizeof number) break;
+                std::memcpy(&number, value.data(), sizeof number);
+                kept_.rules.set(rule, static_cast<i32>(number));
+            }
+            break;
     }
     h.from = static_cast<u8>(from);
     std::vector<u8> word(record.begin(), record.end());
