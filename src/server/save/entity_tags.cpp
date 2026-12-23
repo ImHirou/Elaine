@@ -198,9 +198,12 @@ void keep_saved(u32 type, nbt::Tag tag, std::vector<u8>& out) {
 
 // ClassHooks::write, of a mob whose classes have it.
 void Game::write_own_tag(u32 row, nbt::Writer& w, bool all) const {
-    const auto fn = hooks_of(ents_.type[row]).write;
-    if (LIKELY(fn == nullptr)) return;
-    if (const ai::Mind* m = mind_of(ents_.slot[row])) fn(*this, row, *m, w, all);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if (LIKELY(own_code.write == nullptr && own_code.neutral == nullptr)) return;
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m) return;
+    if (own_code.write) own_code.write(*this, row, *m, w, all);
+    if (own_code.neutral) write_anger_tag(*m, w, all);
 }
 
 // Everything a tag can say of an entity of `type`, read: false and `why` where it asks for what
@@ -491,6 +494,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.lifetime = number(tag, "Lifetime", 0);
         }
     }
+    if (hooks_of(type).neutral) read_anger(tag, out);  // (whoever says by a hook that it is a NeutralMob)
     // PatrollingMonster, Raider and Vindicator.readAdditionalSaveData (server/mobs/mob_vindicator.cpp).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassRaider))
         out.raider = read_raider_tag(tag);
@@ -791,6 +795,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
         if (classes & mobs::kClassHoglin) hoglin_loaded(ents_.by_slot(slot), time_in_overworld, cannot_be_hunted);
+        if (hooks_of(m->type).neutral) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
         if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) {
             nbt::Doc doc;  // (what was kept of the tag for it: keep_saved)
             const bool some = !own_keys.empty() && doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;

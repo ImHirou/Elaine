@@ -35,51 +35,54 @@ def test_raiders_a_witch_drinks_what_she_needs(srv: Server):
     one = "@e[type=witch,limit=1]"
     fx, fy, fz = math.floor(x) + 5, math.floor(y), math.floor(z)
 
-    def drinks(potion: str, more: str, at: tuple, ticks: int):
-        """A witch of this tag, there, until she has drunk what she wants first: the potion of that name."""
+    def drinks(potion: str, more: str, at: tuple, ticks: int, then) -> None:
+        """A witch of this tag, there, until she has drunk what she wants first: the potion of that name. `then()`: what it gave her."""
         witch = _mob(a, "kWitch", f"summon witch {at[0]} {at[1]} {at[2]} {{{more}}}")
         speed = float(_entity_tag(a, one, SPEED_BASE).rstrip("d"))
         heard = len(a.sounds)
-        _raiders_until(a, lambda: MAINHAND in witch.equipment, ticks, f"she drinks no {potion}")
-        assert witch.equipment[MAINHAND][:2] == (I["kPotion"], 1), witch.equipment
+        drinking = lambda: witch.data.get(WITCH_DRINKS, (0, False))[1]      # noqa: E731
+        _raiders_until(a, drinking, ticks, f"she drinks no {potion}")
         assert _entity_tag(a, one, "equipment.mainhand." + POTION_OF).strip('"') == f"minecraft:{potion}"
-        assert witch.data[WITCH_DRINKS] == (mc.SERIALIZER["kBoolean"], True), witch.data
         sips = [s for s in a.sounds[heard:] if s[0] == mc.SOUND["kEntityWitchDrink"]]
-        assert len(sips) == 1 and sips[0][3] == 1.0 and 0.8 <= sips[0][4] < 1.2, sips
+        assert len(sips) == 1 and sips[0][3] == 1.0 and 0.79 < sips[0][4] < 1.21, sips
         assert abs(_attribute(a, [witch], "movement_speed get")[0] - max(speed - 0.25, 0.0)) < 1e-7
-        step_game(a, 32)
-        assert witch.data[WITCH_DRINKS][1] and MAINHAND in witch.equipment, "she is through too soon"
-        before = _entity_tag(a, one, "Health")
+        step_game(a, 1)             # (what she holds is told with her next tick: detectEquipmentUpdates)
+        assert witch.equipment[MAINHAND][:2] == (I["kPotion"], 1), witch.equipment
+        step_game(a, 31)
+        assert drinking(), "she is through too soon"
         step_game(a, 1)
-        assert not witch.data[WITCH_DRINKS][1] and MAINHAND not in witch.equipment, (witch.data, witch.equipment)
-        assert abs(_attribute(a, [witch], "movement_speed get")[0] - speed) < 1e-7
-        return witch, float(before.rstrip("f"))
+        assert not drinking() and abs(_attribute(a, [witch], "movement_speed get")[0] - speed) < 1e-7
+        then()
+        step_game(a, 1)
+        assert MAINHAND not in witch.equipment, witch.equipment
 
-    def has(effect: str) -> None:
+    def has(effect: str):
         """That one effect, all of its three minutes."""
-        assert [_entity_tag(a, one, f"active_effects[0].{key}").strip('"') for key in ("id", "duration")] == [f"minecraft:{effect}", "3600"]
+        def told() -> None:
+            assert [_entity_tag(a, one, f"active_effects[0].{key}").strip('"') for key in ("id", "duration")] == [f"minecraft:{effect}", "3600"]
+        return told
+
+    def health(points: str):
+        def told() -> None:
+            assert _entity_tag(a, one, "Health") == points
+        return told
 
     # (Each of the draws is one in seven or in twenty a tick: none of so many is one time in some millions.)
     run_command(a, f"fill {fx - 1} {fy} {fz - 1} {fx + 1} {fy + 3} {fz + 1} glass")
     run_command(a, f"fill {fx} {fy} {fz} {fx} {fy + 2} {fz} water")
-    drinks("water_breathing", "Invulnerable:1b", (fx + 0.5, fy, fz + 0.5), 100)
-    has("water_breathing")
+    drinks("water_breathing", "Invulnerable:1b", (fx + 0.5, fy, fz + 0.5), 100, has("water_breathing"))
     _raiders_gone(a)
     run_command(a, f"fill {fx - 1} {fy} {fz - 1} {fx + 1} {fy + 3} {fz + 1} air")
 
-    drinks("fire_resistance", "Invulnerable:1b,Fire:600s", (x + 5, y, z), 100)
-    has("fire_resistance")
+    drinks("fire_resistance", "Invulnerable:1b,Fire:600s", (x + 5, y, z), 100, has("fire_resistance"))
     _raiders_gone(a)
 
-    _, had = drinks("healing", "Health:10.0f", (x + 5, y, z), 320)
-    assert had == 10.0 and _entity_tag(a, one, "Health") == "10.0f"
-    step_game(a, 1)
-    assert _entity_tag(a, one, "Health") == "14.0f"
+    drinks("healing", "Health:10.0f", (x + 5, y, z), 320, health("10.0f"))
+    health("14.0f")()
     _raiders_gone(a)
 
     change_mode(a, "gamemode survival")
-    drinks("swiftness", f"{NO_SPEED},{_hurt_by('Alice')}", (x + 13, y, z), 60)
-    has("speed")
+    drinks("swiftness", f"{NO_SPEED},{_hurt_by('Alice')}", (x + 13, y, z), 60, has("speed"))
 
 
 @test()

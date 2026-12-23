@@ -17,8 +17,9 @@
 
 #include "item/codec.hpp"
 #include "item/container.hpp"
+#include "server/items/loot.hpp"
+#include "server/mobs/pickup.hpp"
 
-#include PROTO_GEN_ENCHANTMENTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -73,7 +74,7 @@ struct ClassCode<Pillager> {
 
     // pickUpItem: "itemStack.getItem() instanceof BannerItem" - as a raider does, and any mob.
     static bool pick_up(Game& g, u32 slot, u32 lies) {
-        if (g.ents_.item[g.ents_.by_slot(lies)].info().kind != gen::item_kind::kBanner) return false;
+        if (!item::is_banner(g.ents_.item[g.ents_.by_slot(lies)])) return false;
         return g.raider_takes_banner(slot, lies) || g.mob_picks_up(slot, lies, g.pickup_bases(slot));
     }
 

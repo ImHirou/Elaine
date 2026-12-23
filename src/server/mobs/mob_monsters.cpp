@@ -33,9 +33,6 @@
 //   * the reinforcements a zombie calls when it is hurt (server/mobs/reinforcements.cpp), and the doors it breaks
 //     (server/mobs/goals_doors.cpp);
 //   * what a mob picks up (server/mobs/pickup.cpp; what it is made holding and wearing is server/mobs/equipment.cpp);
-//   * the decay of what a creeper's blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
-//     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
-//   * the game rules mob_griefing and universal_anger: as they are made.
 #include <algorithm>
 #include <cmath>
 
@@ -554,6 +551,7 @@ void Game::explode_creeper(u32 slot) {
     vitals_of(row).dead = true;  // "this.dead = true": nothing of its own blast is done to it
     Blast blast = tnt_blast();
     blast.by_source = true;
+    blast.interaction = Blast::kMob;
     explode(ents_.x[row], ents_.y[row], ents_.z[row], radius, slot, &blast);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     creeper_cloud(row);  // spawnLingeringCloud (server/entities/clouds.cpp)
@@ -568,8 +566,7 @@ void Game::explode_creeper(u32 slot) {
 // && isPowered() && !droppedSkulls) entity.dropFromLootTable(level, source,
 // false, BuiltInLootTables.CHARGED_CREEPER, itemStack -> { entity.spawnAtLocation(level, itemStack); droppedSkulls =
 // true; })" - a charged creeper's blast gives the head of the first it kills whose type the table names, and no
-// other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)" - and mob_drops is
-// as it is made here.)
+// other. (Its shouldDropLoot is Monster's: "return level.getGameRules().get(GameRules.MOB_DROPS)".)
 bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (source.cause == entity::kNoEntity) return true;
     const u32 killer = ents_.by_slot(source.cause);
@@ -579,7 +576,8 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (const auto fn = hooks_of(ents_.type[killer]).killed; UNLIKELY(fn != nullptr)) return fn(*this, killer, row, source);
     const ai::Mind* m = mind_of(source.cause);
     if (LIKELY(!m || !is_a(*m, mobs::kClassCreeper))) return true;
-    if (!ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls) return true;
+    if (!mob_drops_ || !ents_.monster(killer, cold::kPowered) || own<CreeperOwn>(*m, mobs::kClassCreeper).dropped_skulls)
+        return true;
     if (drop_from_loot_table(row, source, false, gen::loot::kChargedCreeper) == 0) return true;
     if (ai::Mind* now = mind_of(source.cause); now && is_a(*now, mobs::kClassCreeper))  // (the stacks are entities)
         own<CreeperOwn>(*now, mobs::kClassCreeper).dropped_skulls = true;
