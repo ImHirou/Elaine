@@ -13,7 +13,7 @@
 //
 // Its arms, and the sparks over them, are its client's (getArmPose, tick), by the spell it is shown to cast.
 //
-// What is NOT here: teams (a vex joins its evoker's); the rule mob_griefing, which is as it is made - on: it dyes sheep.
+// What is NOT here: teams (a vex joins its evoker's).
 #include <cmath>
 
 #include "ai/control.hpp"
@@ -253,6 +253,7 @@ struct ClassCode<Evoker> {
     static bool wololo_can_use(T& t, const Row&, void* state) {
         Game& g = t.g;
         if (g.target_of(t.row, t.mind) != kNone || !Spellcaster::ready(t, *static_cast<const SpellState*>(state))) return false;
+        if (UNLIKELY(!g.mob_griefing_)) return false;  // "level.getGameRules().get(GameRules.MOB_GRIEFING)"
         Game::Targeting how;
         how.range = 16.0;
         const world::Aabb area = around(t, 16.0, 4.0, 16.0);

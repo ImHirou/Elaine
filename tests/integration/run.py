@@ -47293,13 +47293,16 @@ OWN_KEYS = {
     "zoglin": {"IsBaby": "1b"},
     "skeleton": {"StrayConversionTime": "6000"},
     "bogged": {"sheared": "1b"},
-    # PatrollingMonster's, Raider's, Vindicator's
+    # PatrollingMonster's, Raider's, Vindicator's; SpellcasterIllager's; and of what an evoker calls
     "vindicator": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                    "Johnny": "1b"},
+    **{kind: {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "SpellTicks": "5"}
+       for kind in ("evoker", "illusioner")},
+    "vex": {"bound_pos": "[I; 1, -2, 3]", "life_ticks": "500", "owner": "[I; 5, 6, 7, 8]"},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; ZombieVillager's and Zombie's; Drowned's (Zombie's);
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's, Raider's and SpellcasterIllager's; and a witch's.
+    # Piglin's; PatrollingMonster's and Raider's, of a witch.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47320,8 +47323,6 @@ OWN_KEYS = {
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
     "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
-    "evoker": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4",
-               "SpellTicks": "5"},
     "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, a zombie's own tracker counts nothing, and how
