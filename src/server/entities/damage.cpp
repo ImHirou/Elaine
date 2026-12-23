@@ -642,11 +642,14 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
-        if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
+        const bool fully = kept_off >= damage;
+        if (const auto fn = hooks_of(ents_.type[direct]).blocked_by_item; UNLIKELY(fn != nullptr)) {
+            fn(*this, direct, pi, source, damage, fully);
+        } else if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
             if (!baby_zombie(direct)) hoglin_throw(direct, pi);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
             if (age_of(direct) >= 0) hoglin_throw(direct, pi);
-        } else if (!(kept_off >= damage)) {
+        } else if (!fully) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.

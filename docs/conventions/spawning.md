@@ -39,7 +39,7 @@ lives in the water the rules, the places and the obstruction are entered already
 for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
 `TropicalFish.isMaxGroupSizeReached`.)
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
 before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
@@ -51,8 +51,9 @@ it weighs there). Six structures say themselves what spawns in them (`Structure.
 category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
 nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
 axolotls, and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
-one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
-by night, where it was full of the plain's zombies.
+one also; only where no structure has one for the category does the biome's hold. So about an outpost come
+pillagers, one at a time (`Pillager.getMaxSpawnClusterSize`), by day too: their rule asks for no dark (`checkPatrollingMonsterSpawnRules`: no
+block's light over eight).
 
 A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
 structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates
@@ -117,7 +118,7 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: a villager or a witch is a body that stands where it was
+mind to be made: a villager is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made

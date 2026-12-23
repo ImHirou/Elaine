@@ -56,6 +56,7 @@
 
 #include <array>
 #include <limits>
+#include <span>
 
 #include "world/collide.hpp"
 
@@ -489,6 +490,7 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {
     const world::Dimension& blocks;
@@ -550,6 +552,14 @@ world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
+// The cells that are not air and that its box was in on its way of this tick, once each and in the order applyEffectsFromBlocks
+// asks them (BlockState.entityInside) - for a block that minds what is of one class and is told of nobody else (a crop, of a
+// ravager): that class's code asks, behind the tick, when Body::last is final.
+// (In the scratch: good until physics is next asked for something.)
+std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall):
+// m.vel[1] and Body::needs_sync.
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 

@@ -38021,7 +38021,7 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager")      # (...ten, five and five of the plain's 515: one, some nights)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager", "kWitch")      # (...ten and three times five of the plain's 515: one, some nights)
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
@@ -38031,7 +38031,7 @@ def mobs_spawn_by_themselves(srv: Server):
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
     reaches it may overshoot by a pack or two; by day none does, and on one tick in four
     hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
-    entered: the slimes and witches of the list are drawn and make nothing. The game rules spawn_mobs
+    entered: the slimes of the list are drawn and make nothing. The game rules spawn_mobs
     and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
     a = srv.client()
     join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
@@ -40456,6 +40456,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "evoker": {"PatrolLeader"},
+         "pillager": {"PatrolLeader", "equipment"},
          "drowned": {"IsBaby", "spawn_reinforcements"}, "zombie_villager": {"IsBaby", "spawn_reinforcements", "VillagerData"},
          # AbstractHorse.randomizeAttributes, by class. (Of those whose health is drawn, it is what every horse is made with, 53, until its
          # first tick holds it to its most: LivingEntity.onAttributeUpdated. An egg's was saved and loaded: setHealth.)
@@ -40469,7 +40470,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
-                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"},
+                 "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
 
@@ -47330,10 +47331,15 @@ OWN_KEYS = {
     **{kind: {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "SpellTicks": "5"}
        for kind in ("evoker", "illusioner")},
     "vex": {"bound_pos": "[I; 1, -2, 3]", "life_ticks": "500", "owner": "[I; 5, 6, 7, 8]"},
+    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b"},
+    "ravager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                "AttackTick": "3", "StunTick": "-4", "RoarTick": "5"},
+    "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
+                 "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
     # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
     # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's; PatrollingMonster's and Raider's, of a witch.
+    # Piglin's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47349,7 +47355,6 @@ OWN_KEYS = {
                "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
     "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
                      "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
-    "witch": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b", "RaidId": "4"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in
 # powder snow, is -1 of one that is not.

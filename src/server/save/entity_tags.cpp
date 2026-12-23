@@ -151,7 +151,6 @@ constexpr struct {
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kTadpole, kBrainKeys},
     {entity_type::kVillager, kVillagerKeys},
-    {entity_type::kWitch, kRaiderKeys},
     {entity_type::kZombieNautilus, kNautilusKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
