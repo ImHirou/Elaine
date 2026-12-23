@@ -25913,6 +25913,7 @@ def several_who_sit_on_each_other_are_sent_across_at_once(srv: Server):
         assert reaches(a, "kill @e[type=!player]", (b, c)) == [tr("commands.kill.success.multiple", 3)]
         step_game(a, 22)
         pass_ticks((b,), lambda _: not any(of_type(b, kind) for kind in kinds))
+        reaches(a, "kill @e[type=item]", (b, c))        # (what they left would be sent, and counted, with the next three)
 
     for sort, together in (("nearest", True), ("furthest", False)):
         uuids = stack()
