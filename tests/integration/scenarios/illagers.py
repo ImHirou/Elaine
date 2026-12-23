@@ -192,7 +192,7 @@ def test_illagers_an_evoker_calls_three_vexes(srv: Server):
 @test()
 def test_illagers_an_evoker_dyes_a_blue_sheep(srv: Server):
     """EvokerWololoSpellGoal, of one that is after nobody: a blue sheep that it sees is red forty ticks after it began; one of another
-    colour, or that a wall hides, stays as it is."""
+    colour, or that a wall hides, stays as it is, and so does every one where the rule mob_griefing is off."""
     a = monster_start(srv)
     x, y, z = SPAWN
     evoker = _mob(a, "kEvoker", f"summon evoker {x + 6} {y} {z} {{{NO_SPEED}}}")
@@ -202,7 +202,11 @@ def test_illagers_an_evoker_dyes_a_blue_sheep(srv: Server):
     step_game(a, 30)
     assert _illagers_spell(evoker) == 0, _illagers_spell(evoker)
     heard = len(a.sounds)
+    run_command(a, "gamerule minecraft:mob_griefing false")
     blue = _mob(a, "kSheep", f"summon sheep {x + 6} {y} {z + 5} {{NoAI:1b,Color:11b}}")
+    step_game(a, 30)
+    assert _illagers_spell(evoker) == 0, "it dyes though mobs may change nothing"
+    run_command(a, "gamerule minecraft:mob_griefing true")
     _illagers_until(a, 3, lambda: _illagers_spell(evoker) == SPELL_WOLOLO, "it does not see the sheep")
     assert mc.SOUND["kEntityEvokerPrepareWololo"] in [s[0] for s in a.sounds[heard:]]
     wool = lambda e: e.data[mc.SHEEP_DATA["kWool"]][1]
