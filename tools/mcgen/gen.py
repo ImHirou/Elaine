@@ -45,6 +45,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   leashes.hpp         who can be put on a lead, and how it is led (gen_leashes.py)
   poi.hpp             points of interest: their types, sets of them, which a block state is (state_poi.bin) (gen_poi.py)
   stats.hpp           the statistics there are; triggers.hpp: the triggers of advancements (gen_stats.py)
+  advancements.hpp    how many advancements there are; advancement_tables.hpp: what each is; advancements.bin: each as
+                      update_advancements carries it (gen_advancements.py)
   criteria.hpp        what each criterion of an advancement asks, and what it is found by (gen_criteria.py)
   riding.hpp          who can sit on whom, and where: attachments, room, who steers, where one gets off (gen_riding.py)
   state_physics.bin   its per-state byte
@@ -70,6 +72,7 @@ from pathlib import Path
 
 import gamedata
 import worldgen
+import gen_advancements
 import gen_attributes
 import gen_combat
 import gen_damage
@@ -4069,6 +4072,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["steps.hpp"] = gen_steps.emit(hdr, version, game, {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()},
                                          flatten_tags(data.tags("block"), block_ids, "minecraft:block"), cfloat32, data)
     tables.update(gen_stats.emit(hdr, static_regs))
+    tables.update(gen_advancements.emit(hdr, version, static_regs, item_ids, comp_ids, synced["banner_pattern"], varint, mc_str, nbt_of_json))
     damage_ids = {n: i for i, n in enumerate(data.entries("damage_type"))}
     tables["criteria.hpp"] = gen_criteria.emit(hdr, version, data, static_regs, synced, blocks,
                                                sorted(flatten_tags(data.tags("damage_type"), damage_ids, "minecraft:damage_type")),

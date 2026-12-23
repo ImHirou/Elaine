@@ -45,6 +45,7 @@ constinit const Game::RuleField Game::kRuleFields[kGameRuleCount] = {
     {&Game::spawn_phantoms_},
     {&Game::spawn_wandering_traders_},
     {&Game::limited_crafting_},
+    {&Game::show_advancement_messages_},
 };
 
 i32 Game::game_rule(u32 rule) const {

@@ -2,8 +2,9 @@
 """mcgen: the advancements of the vanilla data pack, numbered - what every table about them goes by (docs/conventions/records.md).
 
   an advancement   its number is its place in load(): those that are shown (`display`) first, then the rest, each half by id.
-                   The rest are the recipes' - nobody is ever sent one (a client is told of no advancement without a display) -,
-                   so what is kept of an advancement only because a client reads it, is kept of the numbers below `shown`.
+                   The rest are the recipes'. A client draws nothing of those, but it is sent them all the same, once they are done
+                   (AdvancementVisibilityEvaluator: whatever is done is visible, with a display or without) - and their root
+                   with the first of them, whose one criterion nobody can meet.
   a criterion      its number is its place among the criteria of all advancements, taken in the order of their numbers and, of
                    one, in the order its file has them: so an advancement's criteria are a range, and the shown ones' come first.
   a recipe         its number is its place among the ids of all recipes, sorted (recipe_numbers): of every type, special or not.

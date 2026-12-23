@@ -733,7 +733,6 @@ constexpr struct {
                      {"players_nether_portal_default_delay", 80},
                      {"reduced_debug_info", 0},
                      {"respawn_radius", 10},
-                     {"show_advancement_messages", 1},
                      {"spectators_generate_chunks", 1},
                      {"spread_vines", 1},
                      {"water_source_conversion", 1}};

@@ -410,6 +410,9 @@ void Game::run() {
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
+        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): whatever triggers
+        // and tracks something there - TICK, LEVITATION, from where it fell - stands ahead of this.
+        if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
@@ -2300,6 +2303,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kRenameItem: {
             const auto typed = sb::RenameItem::decode(rd);
             if (rd.done()) on_rename_item(pi, typed.name);
+            break;
+        }
+        case sbid::kSeenAdvancements: {
+            const auto s = sb::SeenAdvancements::decode(rd);
+            if (rd.done()) on_seen_advancements(pi, s);
             break;
         }
         // The recipe book: server/records/recipe_book.cpp.
