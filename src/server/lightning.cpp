@@ -286,7 +286,7 @@ void Game::struck_by_lightning(u32 row, u32 bolt) {
     // Entity.thunderHit: "setRemainingFireTicks(remainingFireTicks + 1); if (remainingFireTicks == 0) igniteForSeconds(8.0f)" - a
     // tick of fire for whoever has none, for that is nought already; and a player's rest at -20.
     const bool burns_on = slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || row < players_.size());
-    // (What has no tick here - a cod, a guardian - has nobody to count its fire down: it is as its tag said again behind the
+    // (What has no tick here - a cod - has nobody to count its fire down: it is as its tag said again behind the
     // blow, which is where vanilla's next tick has it. What it dies of finds it alight: a cod is cooked.)
     const bool alight = !burns_on && living(row);
     i16 kept_fire = 0;
