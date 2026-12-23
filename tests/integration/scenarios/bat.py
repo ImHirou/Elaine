@@ -76,8 +76,7 @@ def bat_lets_go_of_what_is_no_whole_block(srv: Server):
 
 @test()
 def bat_flies_about(srv: Server):
-    """One that flies goes where it draws, a few blocks at a time, looks the way it goes, never lies on the ground and is not hurt by
-    coming down. (Of one that /summon makes a tag says nothing, so it does not hang: Bat.readAdditionalSaveData.)"""
+    """One that flies goes where it draws, a few blocks at a time, and is not hurt by coming down. (Of one that /summon makes a tag says nothing, so it does not hang: Bat.readAdditionalSaveData.)"""
     a = wet_start(srv)
     x, y, z = SPAWN
     e = _mob(a, "kBat", f"summon bat {x + 6} {y + 6} {z}")
@@ -90,3 +89,28 @@ def bat_flies_about(srv: Server):
     assert all(math.dist(p, q) < 5 * 1.2 for p, q in zip(places, places[1:])), places
     assert _entity_tag(a, "@e[type=bat,limit=1]", "Health") == "6.0f"
     assert _entity_tag(a, "@e[type=bat,limit=1]", "fall_distance") == "0.0d"
+
+
+@test(spawn_mobs="true")
+def bat_comes_by_itself_in_the_dark(srv: Server):
+    """Bat.checkBatSpawnRules: on stone, under the top of its column, where it is darker than a draw of four - in a room of stone with no
+    light in it, and not in the same room with a ceiling that shines. (No monster comes: the rule spawn_monsters.)"""
+    a = srv.client()
+    join(a, "Alice", view=10)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    run_command(a, "tick rate 1000")
+    run_command(a, "gamerule spawn_monsters false")
+    # A chunk of its own, over 24 blocks from her: "level.getNearestPlayer(..)", 24.0 * 24.0.
+    run_command(a, "fill 48 -61 0 63 -56 15 stone hollow")
+    run_command(a, "fill 49 -57 1 62 -57 14 glowstone")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 300)
+    assert not of_type(a, "kBat"), "in the light"
+    run_command(a, "fill 49 -57 1 62 -57 14 air")
+    assert _until(a, lambda: of_type(a, "kBat"), 300), "nor in the dark"
+    for e in of_type(a, "kBat").values():
+        px, py, pz = e.spawned[0]
+        assert 49 <= px <= 63 and -60 <= py < -56 and 1 <= pz <= 15, e.spawned

@@ -442,6 +442,11 @@ TEST(Combat, ACrossbowHoldsWhatItIsLoadedWith) {
     EXPECT_FALSE(item::intangible(arrow));
     EXPECT_TRUE(item::intangible(free));
     EXPECT_EQ(item::with_intangible(free).patch(), free.patch());
+    // "remove(DataComponents.INTANGIBLE_PROJECTILE)" - AbstractArrow's constructor, of the stack it is handed -: all else stays.
+    EXPECT_EQ(item::without_intangible(free).patch(), arrow.patch());
+    EXPECT_EQ(item::without_intangible(arrow).patch(), arrow.patch());
+    const ItemStack worn = item::with_damage(ItemStack(it::kTrident, 1), 7);
+    EXPECT_EQ(item::without_intangible(item::with_intangible(worn)).patch(), worn.patch());
     const ItemStack shots[] = {arrow, free, ItemStack{}, ItemStack(it::kSpectralArrow, 1)};
     ASSERT_TRUE(item::load(bow, shots));
     EXPECT_TRUE(item::charged(bow));

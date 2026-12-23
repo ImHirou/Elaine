@@ -213,8 +213,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const bool blocklike = !breezes && !players_charge && (mob_griefing_ || (kind.breaks && !kind.keeps_blocks));
     // ServerExplosion.canTriggerBlocks: of a breeze's charge, the rule's to say.
     const bool triggers = mob_griefing_ || !breezes;
-    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)"
-    const bool spares_hulls = spared_by_rule(blast);
+    // VehicleEntity.ignoreExplosion: "explosion.getIndirectSourceEntity() instanceof Mob && !getGameRules().get(MOB_GRIEFING)" -
+    // which is of what blew up, and not of its damage (Explosion.getIndirectSourceEntity): itself, if it lives; a shot's owner;
+    // of an end crystal and a cart of TNT nobody, whoever set it off. (Of a TNT who lit it, which is not kept here.)
+    const bool spares_hulls = blew_up != kNone && spared_by_rule(living(blew_up)   ? blew_up
+                                                                 : is_shot(source) ? shot_owner(source)
+                                                                                   : kNone);
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).
     auto& struck = blast_struck_;

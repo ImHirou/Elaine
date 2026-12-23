@@ -73,6 +73,37 @@ def test_drowned_throws_its_trident(srv: Server):
 
 
 @test()
+def test_drowned_is_brought_no_trident_back(srv: Server):
+    """A trident with loyalty that a drowned threw comes back to it as to a player, and is gone where it arrives (ThrownTrident.tick: "if
+    (!(currentOwner instanceof Player) && position().distanceTo(currentOwner.getEyePosition()) < currentOwner.getBbWidth() + 1) discard()"):
+    nothing lies about, and the drowned has what it had. One that is intangible is so once: the first that is thrown is theirs who have
+    everything, and takes that off the stack in the hand (AbstractArrow's constructor); the second is nobody's."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    held = 'equipment:{{mainhand:{{id:"minecraft:trident",count:1,components:{{{}}}}}}}'
+    _drowned(a, x + 8, y, z, NO_SPEED, held.format('"minecraft:enchantments":{"minecraft:loyalty":3}'), _hurt_by("Alice"), 'Tags:["d"]')
+    assert _until(a, lambda: of_type(a, "kTrident"), 60) == 41
+    # (Nine blocks there at 1.6 a tick, or five ticks in a block; and back ever faster, by 0.15 a tick: before the next is thrown.)
+    back = _until(a, lambda: not of_type(a, "kTrident"), 39)
+    assert back is not None and back > 6 and not of_type(a, "kItem"), back
+    assert "loyalty" in _entity_tag(a, "@e[tag=d,limit=1]", "equipment.mainhand")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    _drowned(a, x + 8, y, z, NO_SPEED, held.format('"minecraft:intangible_projectile":{}'), _hurt_by("Alice"), 'Tags:["e"]')
+    pickups = []
+    for _ in range(2):
+        before = set(of_type(a, "kTrident"))
+        assert _until(a, lambda: set(of_type(a, "kTrident")) - before, 60) is not None      # noqa: B023
+        (made,) = set(of_type(a, "kTrident")) - before
+        pickups.append(_entity_tag(a, _dashed(a.entities[made]), "pickup"))
+    assert pickups == ["2b", "0b"], pickups
+    assert "intangible" not in _entity_tag(a, "@e[tag=e,limit=1]", "equipment.mainhand")
+
+
+@test()
 def test_drowned_minds_who_is_on_land_by_night_alone(srv: Server):
     """Drowned.okTarget: by day it goes for nobody who is not in water, whoever hurt it; for who is it does. By night it goes for
     anybody."""
@@ -80,7 +111,8 @@ def test_drowned_minds_who_is_on_land_by_night_alone(srv: Server):
     x, y, z = SPAWN
     change_mode(a, "gamemode survival")
     run_command(a, "effect give @s resistance 1000 4 true")
-    one = _drowned(a, x + 5, y, z, NO_SPEED, HAT, _hurt_by("Alice"))
+    # (Nineteen blocks off: DrownedGoToWaterGoal, which would go before it, looks no further than ten, and what is put there flows seven.)
+    one = _drowned(a, x + 19, y, z, NO_SPEED, HAT, _hurt_by("Alice"))
     ran = _ran(a, one, 80)
     assert "DrownedAttackGoal" not in ran, ran
     setblock(a, tuple(math.floor(v) for v in SPAWN), "water")
@@ -125,8 +157,10 @@ def test_drowned_is_in_water_by_day_and_ashore_by_night(srv: Server):
 
 @test()
 def test_drowned_swims_up_by_night(srv: Server):
-    """DrownedSwimUpGoal: where no day is, one that is more than two blocks under the level of the sea - the nether's is 32 - swims
-    up, from place to place (getPosTowards), and is seen to swim (Drowned.updateSwimming: the shared flag). A zombie beside it stands on
+    """DrownedSwimUpGoal: where no day is, one that is more than two blocks under the level of the sea - the nether's is 32 - swims from
+    place to place, lifted a little all the while (DrownedMoveControl: 0.002 a tick), and is seen to swim (Drowned.updateSwimming: the shared
+    flag). The places are drawn eight below it as well as eight above (getPosTowards goes by the way across alone): each of four rises and
+    sinks by blocks, and that none has been twelve up within twelve hundred ticks is one time in thousands. A zombie beside them stands on
     the ground."""
     a = monster_start(srv)
     cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 12 8.5")
@@ -135,17 +169,19 @@ def test_drowned_swims_up_by_night(srv: Server):
     run_command(a, "fill 13 10 4 19 29 12 water")
     a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
     settle(a)
-    one = _drowned(a, 16.5, 10, 8.5)
     zombie = _mob(a, "kZombie", f"summon zombie 14.5 10 6.5 {{{NO_SPEED}}}")
-    swam = []
+    shoal = [_drowned(a, 16.5, 10 + 3 * (i % 2), 6.5 + 4 * (i // 2)) for i in range(4)]
+    seen = lambda e: bool(e.data.get(D_FLAGS, (0, 0))[1] & SWIMMING_FLAG)       # noqa: E731
+    swam, ran = set(), set()
 
     def is_up() -> bool:
-        swam.append(bool(one.data.get(D_FLAGS, (0, 0))[1] & SWIMMING_FLAG))
-        return one.pos[1] > 22.0
+        swam.update(i for i, e in enumerate(shoal) if seen(e))
+        ran.update(*(_running(a, e) for e in shoal))
+        return any(e.pos[1] > 22.0 for e in shoal)
 
-    ran = _ran(a, one, 600, is_up)
-    assert one.pos[1] > 22.0 and "DrownedSwimUpGoal" in ran and any(swam), (one.pos, ran, any(swam))
-    assert zombie.pos[1] < 10.1 and not zombie.data.get(D_FLAGS, (0, 0))[1] & SWIMMING_FLAG, (zombie.pos, zombie.data)
+    assert _until(a, is_up, 1200) is not None, [e.pos for e in shoal]
+    assert "DrownedSwimUpGoal" in ran and swam == {0, 1, 2, 3}, (ran, swam)
+    assert zombie.pos[1] < 10.1 and not seen(zombie), (zombie.pos, zombie.data)
 
 
 @test()
@@ -208,16 +244,16 @@ def test_drowned_keeps_its_shell_and_would_have_a_trident(srv: Server):
 
 @test()
 def test_drowned_comes_by_itself_in_a_river():
-    """Drowned.checkDrownedSpawnRules: by night in the water of a river, with water under it - and nobody else comes there. (Five chunks, in
+    """Drowned.checkDrownedSpawnRules: by night in the water of a river, with water under it - and nobody else comes there. (Nine chunks, in
     each three tries a tick: one column in two is of the river, one height in five is in it over water, one draw of the biome's list in six
-    is a drowned, a fifteenth of those come, in a dark that is dark enough three times in ten: once in two hundred ticks, and never none in
-    four thousand.)"""
+    is a drowned, a fifteenth of those come, in a dark that is dark enough three times in ten: once in a hundred ticks or so, and never none
+    in four thousand.) None of a river comes riding: there are many of them (finalizeSpawn: MORE_FREQUENT_DROWNED_SPAWNS)."""
     world = flat_world_of("river")
     srv = None
     try:
-        srv = Server(EXE, world=world, spawn_mobs="true", view_distance=2, difficulty="normal")
+        srv = Server(EXE, world=world, spawn_mobs="true", view_distance=4, difficulty="normal")
         a = srv.client()
-        join(a, "Alice", view=2)
+        join(a, "Alice", view=4)        # (who is shown a mob as far off as she sees: sixty-four blocks)
         a.send("player_loaded")
         settle(a)
         make_op(srv, a, "Alice")
@@ -226,19 +262,98 @@ def test_drowned_comes_by_itself_in_a_river():
         run_command(a, "kill @e[type=!player]")
         step_game(a, 24)
         run_command(a, "time set 18000")
-        # Glass, on which nobody comes, and in the last ring of the view a river two deep.
-        run_command(a, "fill -32 -61 -32 47 -61 47 glass")
-        run_command(a, "fill 40 -62 -32 47 -61 47 water")
+        # Glass, on which nobody comes, and in it a river two deep.
+        assert run_command(a, "fill -64 -61 -64 79 -61 79 glass")["said"] == [tr("commands.fill.success", 144 * 144)]
+        assert run_command(a, "fill 40 -62 -64 47 -61 79 water")["said"] == [tr("commands.fill.success", 8 * 2 * 144)]
         run_command(a, "gamerule spawn_mobs true")
         assert _until_by(a, lambda: of_type(a, "kDrowned"), 4000, 20), "no drowned in four thousand ticks"
         names = {v: k for k, v in mc.ENTITY_TYPE.items()}
-        monsters = {names[e.type] for e in a.entities.values()} & {*MONSTERS_THAT_SPAWN, "kDrowned", "kWitch", "kSlime"}
+        monsters = {names[e.type] for e in a.entities.values()} & {*MONSTERS_THAT_SPAWN, "kDrowned", "kWitch", "kSlime", "kZombieNautilus"}
         assert monsters == {"kDrowned"}, monsters
         for e in of_type(a, "kDrowned").values():
             assert 39.0 < e.spawned[0][0] < 49.0 and -62.1 < e.spawned[0][1] < -60.0, e.spawned
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+def _in_biome(name: str):
+    """What `rewrite_chunk` makes of a chunk: the same, all of it of this biome (world/chunk_io.hpp: behind the blocks of each section a
+    u16, and how many more there are of it)."""
+    biome = mc.load_registry("worldgen_biome").index(f"minecraft:{name}")
+
+    def change(raw: bytes) -> bytes:
+        out, at = bytearray(raw[:12]), 12
+        for _ in range(raw[10]):
+            bits = raw[at]
+            blocks = 3 if bits == 0 else 1 + 8192 if bits == 16 else 3 + 2 * struct.unpack_from("<H", raw, at + 1)[0] + 512 * bits
+            more = raw[at + blocks + 2]
+            out += raw[at:at + blocks] + struct.pack("<HB", biome, 0)
+            at += blocks + 3 + (2 * more + 64 if more else 0)
+        return bytes(out) + raw[at:]
+    return change
+
+
+@test()
+def test_drowned_comes_riding():
+    """Drowned.finalizeSpawn: one that comes by itself with a trident sits one time in two on a zombie nautilus - where drowned are few, and
+    grown. (Where they are few they come deep down alone, and more often than one in a hundred only in caves of dripstone: so a nether of
+    nothing, whose sea is at 32, is given that biome while the server is away, and a floor of glass with water on it. Of seventy-four chunks,
+    half the heights and every darkness: one in some three ticks, and one in thirty-two of them rides. None in three thousand: never.)"""
+    world = tempfile.mkdtemp(prefix="world-riders-")
+    srv = None
+    try:
+        def opened(**settings) -> Client:
+            nonlocal srv
+            srv = Server(EXE, world=world, difficulty="normal", view_distance=4, **settings)
+            c = srv.client()
+            join(c, "Alice", view=4)
+            c.send("player_loaded")
+            settle(c)
+            make_op(srv, c, "Alice")
+            assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+            return c
+
+        def closed() -> None:
+            nonlocal srv
+            assert srv.stop() == 0, srv.read_log()
+            os.unlink(srv.log.name)
+            srv = None
+
+        a = opened()
+        cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 8 8.5", view=4)
+        for y in range(5):          # (a basin: nothing of it flows)
+            assert run_command(a, f"fill -64 {y} -64 79 {y} 79 glass")["said"] == [tr("commands.fill.success", 144 * 144)]
+            if y:
+                assert run_command(a, f"fill -63 {y} -63 78 {y} 78 water")["said"] == [tr("commands.fill.success", 142 * 142)]
+        closed()
+        for cx in range(-4, 5):
+            for cz in range(-4, 5):
+                rewrite_chunk(world, cx, cz, _in_biome("dripstone_caves"), dimension="the_nether")
+
+        a = opened(spawn_mobs="true")
+        came = {}
+        for _ in range(30):
+            step_game(a, 100)
+            for e in of_type(a, "kDrowned").values():
+                came[e.uuid] = e
+            if mounts := [e for e in of_type(a, "kZombieNautilus").values() if e.passengers]:
+                break
+            run_command(a, "kill @e[type=!player]")     # (seventy is the most there may be)
+            step_game(a, 22)
+            run_command(a, "kill @e[type=!player]")
+        assert mounts, f"none of {len(came)} came riding"
+        for e in mounts:
+            (rider,) = (a.entities[i] for i in e.passengers)
+            assert rider.type == mc.ENTITY_TYPE["kDrowned"] and rider.equipment[MAINHAND][0] == I["kTrident"], (rider.type, rider.equipment)
+            assert mc.ZOMBIE_DATA["kBaby"] not in rider.data, rider.data
+        sit = {i for e in mounts for i in e.passengers}
+        assert any(e.id not in sit for e in came.values()), "they all ride"
+        closed()
     finally:
         if srv:
             srv.stop()
@@ -299,3 +414,24 @@ def test_drowned_zombie_villager_waits_for_its_cure(srv: Server):
     assert _entity_tag(a, "@e[tag=c,limit=1]", "Inventory[0].id") == '"minecraft:iron_helmet"'
     (boots,) = of_type(a, "kItem").values()
     assert boots.data[mc.ITEM_DATA["kItem"]][1][0] == I["kIronBoots"], boots.data
+
+
+@test()
+def test_drowned_zombie_villager_is_cured_faster_among_bars(srv: Server):
+    """ZombieVillager.getConversionProgress: one tick in a hundred is worth more by the iron bars and beds within four blocks, each by a
+    draw. (Of twelve hundred ticks that is none one time in a hundred and fifty thousand.) One with nothing about it counts them one by
+    one - and a young one is heard twice as high as a grown one (getVoicePitch), where any other young one is by half."""
+    a = monster_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    run_command(a, f"fill {x + 4} {y} {z - 1} {x + 6} {y + 2} {z - 1} iron_bars")
+    run_command(a, f"fill {x + 4} {y} {z + 1} {x + 6} {y + 2} {z + 1} iron_bars")
+    for tag, dx, more in (("among", 5.5, ""), ("alone", 13.5, ",IsBaby:1b")):
+        _mob(a, "kZombieVillager", f'summon zombie_villager {x + dx} {y} {z + 0.5} {{NoAI:1b,Tags:["{tag}"],ConversionTime:5000{more}}}')
+    step_game(a, 1200)
+    left = {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "ConversionTime")) for tag in ("among", "alone")}
+    assert left["alone"] == 3800 and 3000 < left["among"] < 3800, left
+    for tag, middle in (("among", 1.0), ("alone", 2.0)):
+        a.sounds.clear()
+        run_command(a, f"damage @e[tag={tag},limit=1] 1 minecraft:generic")
+        ((_, pitch),) = _hears_of(a, "kEntityZombieVillagerHurt")
+        assert middle - 0.2 <= pitch <= middle + 0.2, (tag, pitch)
