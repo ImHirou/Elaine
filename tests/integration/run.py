@@ -34808,7 +34808,7 @@ def a_copper_golem_statue_weathers(srv: Server):
 def a_dried_ghast_soaks(srv: Server):
     """The dried ghast is heard to be placed - in water otherwise than out of it - and turned to its placer; in
     water it is a level wetter every five thousand ticks or so, and at the fourth a small happy ghast, which is
-    heard; out of water it dries again."""
+    heard, and flies from where it lay, not far; out of water it dries again."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     look(a, 0.0, 0.0)       # south
@@ -34833,7 +34833,9 @@ def a_dried_ghast_soaks(srv: Server):
     assert changes.get((10, -60, 11)) == B["kWater"] and changes.get((12, -60, 11)) == ghast, changes
     assert [s[0] for s in a.sounds].count(S["kBlockDriedGhastTransition"]) == 3, a.sounds
     (ghastling,) = of_type(a, "kHappyGhast").items()
-    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].pos == (10.5, -60.0, 11.5), ghastling[1].pos
+    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].spawned[0] == (10.5, -60.0, 11.5), ghastling[1].spawned
+    # (It keeps within 32 blocks of where it is at home - which is there, as long as it is no 48 from it: HappyGhast.checkRestriction.)
+    assert 0.0 < math.dist(ghastling[1].pos, (10.5, -60.0, 11.5)) < 48.0, ghastling[1].pos
     assert [(s[0], s[2]) for s in a.entity_sounds] == [(S["kEntityGhastlingSpawn"], ghastling[0])], a.entity_sounds
 
 
@@ -38419,7 +38421,7 @@ def mobs_spawn_in_the_nether(srv: Server):
     assert not a.entities, {e.type for e in a.entities.values()}
     # A floor a chunk wide, all of it within twelve blocks of 8 2 8: a third of the heights drawn in its columns is on it.
     run_command(a, "fill 0 1 0 15 1 15 netherrack")
-    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman")        # (of nether_wastes.json's, those that have a mind)
+    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman", "kGhast")      # (of nether_wastes.json's, those that have a mind)
     came = lambda: [e for kind in KINDS for e in of_type(a, kind).values()]     # noqa: E731
     pass_ticks((a,), lambda _: came(), ticks=400)
     for e in came():
@@ -40281,7 +40283,7 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Of the monsters the first five have no mind here: gen_mobs.PORTED_MOBS.)
+    # (Of the monsters some have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
