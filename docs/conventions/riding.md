@@ -34,6 +34,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
 - Where one gets off is `dismount_location`, by `kRows[type].exit`: the places in vanilla's order, each asked for a floor (`floor_height`)
   and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
   horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
+- **A class that does something as somebody gets on or off** (`addPassenger`, `removePassenger`) has `ClassHooks::boarded` and `got_off`,
+  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.
@@ -69,13 +71,15 @@ water for sixty ticks: `eject_passengers`). It moves itself; the core moves who 
 ## Who steers
 
 `controlling_passenger(row)`: by `kRows[type].driver` - nobody (a cart), the player in front of a boat, the player in front of what is
-saddled (or holds the item on a stick), else a mob that rides in front of a mob. `driver_of(row)`: that, if it is a player.
+saddled (or holds the item on a stick) or wears its harness and is not kept where it is (a happy ghast), else a mob that rides in front of a
+mob. `driver_of(row)`: that, if it is a player.
 
 - **A player steers**: its client moves the vehicle (`Entity.isClientAuthoritative`) and says where it is (`move_vehicle`). Here the
   vehicle has no velocity and does not travel; a mob has no thought (`isEffectiveAi`), and `mount_ridden` / `horse_ridden` run in
   place of it (`LivingEntity.tickRidden`: how it is turned, its boost). Everything else of its tick goes on: blocks, fire, health,
   who it pushes.
-- How a ridden mob is turned is `turn_ridden(row, yaw, pitch)` ("`yRotO = yBodyRot = yHeadRot = getYRot()`"); what its rider presses is
+- How a ridden mob is turned is `turn_ridden(row, yaw, pitch)` ("`yRotO = yBodyRot = yHeadRot = getYRot()`"), of a class that has a
+  `tickRidden` of its own by its hook (`ClassHooks::ridden`: a happy ghast turns by eight hundredths of the way a tick); what its rider presses is
   `players_[driver].input`.
 - What the client reads to move it has to be told: attributes (`movement_speed`, `jump_strength`, `step_height`), the boost time, the
   saddle (its equipment), the horse's flags.
@@ -119,7 +123,7 @@ slot: whoever calls one of these asks for the row again.
 - Every caller of `startRiding` in the jar and where it is here: `ServerPlayer`, `Piglin`, `Shulker` (of themselves: `start_riding`); `RideCommand`,
   `EntityType.loadEntityRecursive`, `AbstractBoat`, the carts, the hands on a horse, a pig, a camel, a strider, a cushion (their own files); `Zombie`, `Spider`, `Husk`,
   `Drowned`, `ZombieHorse`, `ConversionType` (above). `SkeletonTrapGoal` is a skeleton horse's
-  (`mob_horse.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none), `HappyGhast` and
+  (`mob_horse.cpp`), `HappyGhast` a happy ghast's (`mob_happy_ghast.cpp`). In nobody: `Mount` (a piglin that hunts), `Raid` (none),
   `AbstractNautilus` (no mind), a leash.
 
 ## What a client says
@@ -272,16 +276,21 @@ one, a dispenser) and `physics_probe` (the run).
   player who does not steer, they do - and `RandomStrollGoal` asks `hasControllingPassenger` (`Goals::steered`), `LookAtPlayerGoal` and
   `SetEntityLookTarget` leave out who sits on it, a camel's look control and `RandomSitting` who steers it.
 - **Water** bears a horse and a camel that carry somebody (`phys::Kind::floats_ridden`), if nobody steers it: else it is its client's to float.
-- **Happy ghasts and nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. A happy ghast is not moved
-  (`gen_physics.OWN_MOVEMENT`: it flies), a nautilus sinks for want of a mind; neither class is ported, so a harness (which a click
-  puts on, `put_on_others.cpp`) is of no use to the one, and neither has its taming, the still flight and the four seats of the one, the dash and the breath of the other.
+- **Nautiluses** are in `gen_riding`'s rows and nowhere else: nobody gets on one. It sinks for want of a mind; its class is not ported, and
+  it has neither its taming nor its dash and its breath.
+- **A happy ghast** (`server/mobs/mob_happy_ghast.cpp`): a hand puts its harness on (`put_on_others.cpp`), a hand without anything it takes gets
+  on a harnessed one, four sit on it, and the first of them flies it - its client does, and `on_move_vehicle` takes its word as of any other
+  mount. **It stays where it is** (`still_timeout`, shown as `STAYS_STILL`) for as long as a player stands on it - who sits on another happy
+  ghast does not count -, for ten ticks behind that, and for ten when somebody gets off: then nobody steers it, whoever sits on it, every
+  update says where it is and not how far it went (`flag::kPrecise`), and it is a wall (`physics.md`, "Who is a wall"). As that begins
+  `set_still` says at once where it is, ahead of the tick's own update. `getRiddenInput`, `getRiddenSpeed` and `isFlyingVehicle` are not here: the first two
+  are the client's reckoning, and nobody is thrown out for floating on something.
 - Compared by `mount_probe.py` (`-k pig|stick|strider|camel|dash|husk`). What carries a player has a tick with every loop, in a frozen game too:
   what comes of a step is asked once it has come to rest, and what is counted is counted when nobody sits on it.
 
 ## Not here
 
-Who rides a happy ghast by its harness; a wolf's armor under its owner's shears, a nautilus that is tame; `NewMinecartBehavior`
-(an experiment that is off).
+A wolf's armor under its owner's shears, a nautilus that is tame; `NewMinecartBehavior` (an experiment that is off).
 
 ## A boat
 

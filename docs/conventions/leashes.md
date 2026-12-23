@@ -41,6 +41,11 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in
   a pen, with its holder outside, looks at all it can reach: what would find the same again is not looked for.
+- **What either end makes of it** is a hook of its class (`ClassHooks`), called by `when_leashed_to` (`whenLeashedTo`: in every tick of who is
+  led, whatever the distance) and by a pull: `leads`, of who holds the lead - a happy ghast is shown for five ticks more as one that four
+  leads hang from (`IS_LEASH_HOLDER`), where what it leads is something four leads hold -, and `pulled`, of who is on it - a happy ghast wants
+  to go nowhere any more. It does not walk after its holder (`shouldStayCloseToLeashHolder`: its row has no `kStaysClose`), and keeps no
+  home of its own while it is led.
 - **A lead that snaps stops the goals that move** (`Mind::disabled`, `Mob.leashTooFarBehaviour`) until the mob's next fifth tick
   (`updateControlFlags`), or until it is led again.
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of
@@ -65,7 +70,6 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 ## What is not there
 
 - A wandering trader's llamas, which it leads from the start: there is no trader. (A llama's caravan is `mob_llama.cpp`'s: it asks `Game::leashed`.)
-- **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
 - A bee that is let go of as it goes into its hive.
 
 ## Tests
