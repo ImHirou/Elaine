@@ -414,8 +414,8 @@ void Game::run() {
         move_ns += base::now_ns() - t_entities;
         tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
-        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): whatever triggers
-        // and tracks something there - TICK, LEVITATION, from where it fell - stands ahead of this.
+        // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
+        // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
