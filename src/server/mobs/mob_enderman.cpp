@@ -135,6 +135,12 @@ bool Game::angry_at(u32 row, const ai::Mind& m, u32 target) const {
 // the time is taken from it: no sum wraps).
 bool Game::angry(const NeutralOwn& n) const { return n.anger_end > 0 && n.anger_end - static_cast<i64>(time_) > 0; }
 
+// NeutralMob.setPersistentAngerEndTime - which is a value that others are shown, of some (a wolf's, a bee's).
+void Game::set_anger_end(u32 row, NeutralOwn& n, i64 end) {
+    n.anger_end = end;
+    if (const auto fn = hooks_of(ents_.type[row]).anger_ends; UNLIKELY(fn != nullptr)) fn(*this, row, end);
+}
+
 // NeutralMob.stopBeingAngry: "setLastHurtByMob(null); setPersistentAngerTarget(null); setTarget(null);
 // setPersistentAngerEndTime(-1)".
 void Game::stop_being_angry(u32 row, ai::Mind& m) {
@@ -147,7 +153,7 @@ void Game::stop_being_angry(u32 row, ai::Mind& m) {
     }
     n->has_angry_at = false, n->angry_row = 0;
     set_target(row, m, kNone);
-    n->anger_end = -1;
+    set_anger_end(row, *n, -1);
 }
 
 // NeutralMob.updatePersistentAnger(level, stayAngryIfTargetPresent), at the head of its class's aiStep: whom it is
@@ -173,7 +179,7 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
         if (another) n.angry_at = ents_.uuid[target], n.angry_row = ents_.handle(target), n.has_angry_at = true;
         // startPersistentAngerTimer: "setTimeToRemainAngry(PERSISTENT_ANGER_TIME.sample(random))" - the class's own,
         // and both classes' is TimeUtil.rangeOfSeconds(20, 39): UniformInt.of(400, 780), Mth.randomBetweenInclusive.
-        if (another || stay_angry) n.anger_end = static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381));
+        if (another || stay_angry) set_anger_end(row, n, static_cast<i64>(time_) + 400 + static_cast<i64>(random_int(381)));
     }
     const auto valid_player = [&](u32 who) {  // NeutralMob.isValidPlayerTarget
         return who < players_.size() && !players_[who].instabuild() && !players_[who].spectator() &&
@@ -196,8 +202,13 @@ void Game::update_persistent_anger(u32 row, ai::Mind& m, bool stay_angry) {
 // mob.playerDied(level, this))" - and playerDied, while the rule forgive_dead_players is on (as it is made): what was
 // angry at that player is angry no more.
 void Game::forgive_dead_player(u32 pi) {
-    static constexpr unsigned short kNeutral[] = {entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
-                                                  entity_type::kIronGolem};
+    static const std::vector<unsigned short> kNeutral = [] {
+        std::vector<unsigned short> types{entity_type::kEnderman, entity_type::kZombifiedPiglin, entity_type::kPolarBear,
+                                          entity_type::kIronGolem};
+        for (u32 type = 0; type < entity_type::kCount; ++type)
+            if (hooks_of(type).neutral) types.push_back(static_cast<unsigned short>(type));
+        return types;
+    }();
     if (LIKELY(count_of_types(kNeutral) == 0)) return;
     const double bx = std::floor(ents_.x[pi]), by = std::floor(ents_.y[pi]), bz = std::floor(ents_.z[pi]);
     const world::Aabb area{{bx - 32.0, by - 10.0, bz - 32.0}, {bx + 1.0 + 32.0, by + 1.0 + 10.0, bz + 1.0 + 32.0}};
@@ -677,9 +688,10 @@ void Game::enderman_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
 // that one, and is after nobody. (Its class's setTarget is asked: a zombified piglin's draws.)
 void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
     NeutralOwn& n = *neutral_of(m);
-    n.anger_end = tag.has_anger_end    ? tag.anger_end
+    set_anger_end(row, n,
+                  tag.has_anger_end    ? tag.anger_end
                   : tag.has_anger_time ? static_cast<i64>(time_) + static_cast<i64>(tag.anger_time)
-                                       : -1;
+                                       : -1);
     n.has_angry_at = tag.has_angry_at, n.angry_at = tag.angry_at, n.angry_row = 0;
     u32 whom = tag.has_angry_at ? entity_with(tag.angry_at) : kNone;
     if (whom == row || whom >= read_from_ || !living(whom)) whom = kNone;  // (kNone is no less than any)
@@ -699,8 +711,9 @@ void Game::loaded_without_tag(u32 slot) {
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     ai::Mind* m = mind_of(slot);
-    if (row == kNone || !m || !neutral_of(*m)) return;
-    anger_loaded(row, *m, MonsterTag{});
+    if (row == kNone || !m) return;
+    if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});
+    if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) fn(*this, row, *m, nbt::Tag{});
 }
 
 }  // namespace server

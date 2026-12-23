@@ -95,7 +95,7 @@ bool Behaviors::wants_to_pick_up(T& t, u32 item) {
     if (stack.empty()) return false;
     const auto fn = hooks_of(t.mind.type).wants;
     const Answer says = fn ? fn(t.g, t.row, stack) : Answer::kSuper;
-    return says == Answer::kSuper ? pickup::wants(t.type.classes, stack) : says == Answer::kYes;
+    return says == Answer::kSuper ? pickup::wants(t.type.classes, stack) && t.g.may_hold(t.row, stack) : says == Answer::kYes;
 }
 
 // Mob.canPickUpLoot: "return canPickUpLoot" - and what is a class's own.

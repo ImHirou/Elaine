@@ -1747,7 +1747,7 @@ PORTED_MOBS = {
         },
     },
     # server/mobs/tame.cpp: an animal that may be somebody's - a wolf, a cat, a parrot, a nautilus (docs/conventions/taming.md).
-    # What a class below it says otherwise is its server::TameClass.
+    # What a class below it says otherwise is a hook of its own.
     "TamableAnimal": {
         "class": ENTITY + "TamableAnimal",
         "declares": {

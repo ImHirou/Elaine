@@ -230,7 +230,7 @@ void Behaviors::ram_hit(T& t, const Row& row, const RamState& s, u32 target) {
                             g.apply_item_blocking(target, source, damage) > 0.0f;
         const float force = is_baby(g, t.row) ? row.f[1] : row.f[2];  // getKnockbackForce
         g.knockback(target, static_cast<double>((shield ? 0.5f : 1.0f) * factor) * static_cast<double>(force), s.direction[0],
-                    s.direction[1]);
+                    s.direction[1], {&source, damage});
     }
     ram_finish(t);
     g.entity_sound(t.slot, g.screams(t.row) ? gen::sound::kEntityGoatScreamingRamImpact : gen::sound::kEntityGoatRamImpact,

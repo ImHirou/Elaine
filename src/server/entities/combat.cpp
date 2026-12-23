@@ -357,7 +357,7 @@ void Game::attack(u32 pi, u32 row, u32 part) {
             const float back = item::enchanted_knockback(
                                    weapon, who, static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
                                2.0f;
-            extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back + (knock ? 0.5f : 0.0f), old);
+            extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back + (knock ? 0.5f : 0.0f), old, {&source, total, true});
             // (The dragon itself is among those about its part - "nearby == entity" is asked of the part.)
             if (sweep) sweep_attack(pi, whole ? target : 0, box, base, source, scale);
             attack_effects(pi, target_id, crit, sweep, full, false, magic);
@@ -384,13 +384,13 @@ void Game::attack(u32 pi, u32 row, u32 part) {
 // Player.causeExtraKnockback: what is hit is thrown the way its attacker looks - what lives by
 // LivingEntity.knockback, anything else by a push - and the attacker stops sprinting. A player
 // that was hit is told its velocity at once, and has what it had before again: its client goes by it, its body here does not.
-void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3]) {
+void Game::extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by) {
     if (amount > 0.0f) {
         const double yaw = radians(ents_.yaw[pi]);
         if (row != kNone) {
             if (living(row))
                 knockback(row, static_cast<double>(amount), static_cast<double>(phys::mth_sin(yaw)),
-                          static_cast<double>(-phys::mth_cos(yaw)));
+                          static_cast<double>(-phys::mth_cos(yaw)), by);
             else
                 push(row, static_cast<double>(-phys::mth_sin(yaw) * amount), 0.1,
                      static_cast<double>(phys::mth_cos(yaw) * amount));
@@ -463,7 +463,8 @@ void Game::sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target
         const float damage = item::enchanted_damage(weapon, who, sweep_damage) * scale;
         if (!hurt(row, source, damage)) continue;
         if ((row = ents_.resolve(h)) != kNone)
-            knockback(row, kDefaultKnockback, static_cast<double>(phys::mth_sin(yaw)), static_cast<double>(-phys::mth_cos(yaw)));
+            knockback(row, kDefaultKnockback, static_cast<double>(phys::mth_sin(yaw)), static_cast<double>(-phys::mth_cos(yaw)),
+                      {&source, damage});
         // EnchantmentHelper.doPostAttackEffects(level, nearby, source): with the attacker's weapon
         post_attack_effects(h, source, &weapon_item(pi));
     }
@@ -775,12 +776,12 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const i32 target_id = ents_.net_id(row) + (whole ? 0 : static_cast<i32>(touched.part) + 1);
     const bool was_hurt = deals_damage && hurt_part(row, touched.part, source, total);
     if (deals_knockback) {
-        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, 0.4f, old);
+        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, 0.4f, old, {&source, total});
         const float back =
             item::enchanted_knockback(players_[pi].menu.inv.selected_item(), who,
                                       static_cast<float>(ents_.attrs.value(ents_.slot[pi], attr::kAttackKnockback))) /
             2.0f;
-        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back, old);
+        extra_knockback(pi, whole ? ents_.resolve(target) : kNone, back, old, {&source, total, true});
     }
     bool dismounted = false;
     if (dismounts)

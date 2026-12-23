@@ -1853,6 +1853,7 @@ class Game {
     void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     void shear_mooshroom(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
     Used mob_interact(u32 pi, u32 row, u32 hand);
+    Used mob_interact_shared(u32 pi, u32 row, u32 hand);  // ...behind a class's own of it: "super."
     void set_egg_time(u32 row, i32 ticks);
     i32 egg_time(u32 row) const;
     void age_changed(u32 row, bool was_baby);
@@ -2149,6 +2150,7 @@ class Game {
     const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
     bool angry_at(u32 row, const ai::Mind& mind, u32 target) const;
     bool angry(const struct NeutralOwn& anger) const;
+    void set_anger_end(u32 row, struct NeutralOwn& n, i64 end);
     void stop_being_angry(u32 row, ai::Mind& mind);
     void update_persistent_anger(u32 row, ai::Mind& mind, bool stay_angry);
     void forgive_dead_player(u32 pi);
@@ -3127,6 +3129,7 @@ class Game {
     i32 safe_for(u32 row) const;
     void keep_safe(u32 row, i32 ticks);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
+    bool invulnerable_to(u32 row, const DamageSource& source) const;  // ...LivingEntity's, with its class's own
     bool scales_with_difficulty(const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
@@ -3175,7 +3178,14 @@ class Game {
     void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void play_block_fall_sound(u32 row, u32 but);
-    void knockback(u32 row, double power, double xd, double zd);
+    // LivingEntity.knockback(power, xd, zd, source, damage, comesFromEffect): what it is thrown for, which a class of its own
+    // asks (ClassHooks::knockback).
+    struct Thrown {
+        const DamageSource* source = nullptr;
+        float damage = 0.0f;
+        bool from_effect = false;
+    };
+    void knockback(u32 row, double power, double xd, double zd, const Thrown& by);
     void mark_hurt(u32 row);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
@@ -3211,7 +3221,7 @@ class Game {
     DamageSource attack_source(u32 pi, const ItemStack& weapon) const;
     bool can_crit(u32 pi, u32 row) const;
     void attack(u32 pi, u32 row, u32 part = kNone);
-    void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
+    void extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,

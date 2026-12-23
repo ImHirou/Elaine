@@ -235,13 +235,17 @@ void Game::equip_in_world(u32 row, u32 slot, ItemStack stack) {
 
 // ---------------------------------------------------------------------------- what lies by a mob
 
-// Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`, the caller's to ask): every item whose box touches its
-// own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1)), that may be picked up by now, is one it
+// Mob.aiStep, "looting", of a mob that may (`canPickUpLoot()`: its flag, the caller's to ask, or its class, asked here): every
+// item whose box touches its own, grown by a block sideways (getPickupReach: ITEM_PICKUP_REACH, (1, 0, 1), or its class's), that
+// may be picked up by now, is one it
 // wants or does not. NoAI does not stop it. True: it took something.
 bool Game::pick_up_loot(u32 slot) {
     if (LIKELY(item_slot_.empty())) return false;
     u32 row = ents_.by_slot(slot);
-    const world::Aabb area = world::inflated(box_of(row), 1.0, 0.0, 1.0);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if (UNLIKELY(own_code.picks_up != nullptr) && !own_code.picks_up(*this, row)) return false;
+    const double up = LIKELY(own_code.pickup_reach == nullptr) ? 0.0 : own_code.pickup_reach(*this, row);
+    const world::Aabb area = world::inflated(box_of(row), 1.0, up, 1.0);
     // (The cells are by where an item stands; its box reaches half its width further: EntityTypes.ITEM, 0.25.)
     constexpr double kHalf = 0.125;
     item_scratch_.clear();
@@ -254,7 +258,6 @@ bool Game::pick_up_loot(u32 slot) {
     // that lie in two sections.
     std::sort(item_scratch_.begin(), item_scratch_.end(), [&](u32 a, u32 b) { return movers_[a].order < movers_[b].order; });
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[ents_.type[row]]];
-    const ClassHooks& own_code = hooks_of(ents_.type[row]);
     const pickup::Bases bases = pickup_bases(slot);  // (nothing it puts on changes one)
     const bool young_rider = UNLIKELY(is_passenger(row)) && baby_zombie(row);
     bool took = false;
