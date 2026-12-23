@@ -8874,6 +8874,16 @@ def conduit():
         step_game(a, 40)
         amplifier, duration, flags = a.effects[ja["login"]["entity_id"]][mc.EFFECT["kConduitPower"]]
         assert amplifier == 0 and 200 < duration <= 260 and flags == 1 | 2 | 4, (amplifier, duration, flags)
+        # (Beside the tank, dry, she has nothing of it; in the rain she has: "player.isInWaterOrRain()".)
+        powered = lambda: mc.EFFECT["kConduitPower"] in a.effects.get(ja["login"]["entity_id"], {})     # noqa: E731
+        run_command(a, "effect clear @s")
+        assert len(run_command(a, "tp 16.5 -60 24.5", ticks=6)["teleports"]) == 1
+        step_game(a, 80)
+        assert not powered()
+        said("weather rain 1d")
+        step_game(a, 80)
+        assert powered()
+        said("weather clear 1d")
         health = lambda: tag_numbers(shown(said("data get entity @e[type=zombie,limit=1] Health")["with"][-1]))[0]
         assert health() == 20.0
         assert "Target" not in shown(said("data get block 16 -54 16")["with"][-1])
