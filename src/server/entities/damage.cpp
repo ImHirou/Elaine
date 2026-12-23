@@ -142,15 +142,10 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
-        const PoseSize size = size_of(row);
-        if (e.flags & dmg::kWetByEyes) {  // isUnderWater(): its eyes
-            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row] + static_cast<double>(size.eyes),
-                                      ents_.z[row])
-                      .eyes;
-        } else if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
+        if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
             wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
         } else {
-            wet = world::water_around(world_, box_of(row, size), ents_.x[row], ents_.y[row], ents_.z[row]).in;
+            wet = world::water_around(world_, box_of(row), ents_.x[row], ents_.y[row], ents_.z[row]).in;
         }
     }
     const u32 sound = death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
@@ -509,12 +504,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         actually_hurt(row, source, taken.amount);
     if (UNLIKELY(type == entity_type::kArmadillo)) armadillo_hurt(row, source);  // Armadillo.actuallyHurt, behind it
     hurt_by_mob(row, source);                                                    // resolveMobResponsibleForDamage
-    // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
-    if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
-        entity::Vitals& v = vitals_of(row);
-        v.by_player = refer_to(by);
-        v.by_player_time = entity::kPlayerMemory;
-    }
+    hurt_by_player(row, source);
     const bool full = taken.hit == entity::Hit::kFull;
     if (full) {
         if (blocked && shield) {
@@ -591,6 +581,24 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     // Hoglin.hurtServer: likewise (HoglinAi.wasHurtBy).
     if (UNLIKELY(success && type == entity_type::kHoglin) && (row = ents_.by_slot(slot)) != kNone) hoglin_hurt(row, source);
     return success;
+}
+
+// LivingEntity.resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks - and the bite of a wolf that
+// is somebody's is that one's, here or not ("setLastHurtByPlayer(wolf.getOwnerReference().getUUID(), 100)"); one that is tame and
+// nobody's makes it forget whose the last hit was.
+void Game::hurt_by_player(u32 row, const DamageSource& source) {
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    if (by == kNone) return;
+    entity::Ref who;
+    if (by < players_.size())
+        who = refer_to(by);
+    else if (UNLIKELY(ents_.type[by] == entity_type::kWolf) && is_tame(by))
+        who = owner_ref(by);
+    else
+        return;
+    entity::Vitals& v = vitals_of(row);
+    v.by_player = who;
+    v.by_player_time = who.some ? entity::kPlayerMemory : 0;
 }
 
 // LivingEntity.applyItemBlocking, of a player (nothing else uses an item): how much of a hit what
@@ -702,10 +710,9 @@ bool Game::immune_to(u32 row, const DamageSource& source) const {
 
 // LivingEntity.doHurtEquipment(source, damage, slots): what a hit wears off what is worn - a
 // quarter of it, a point at least, off every piece in `first .. last` that is worn to be worn
-// down (Equippable.damageOnHurt) and that this kind of damage can touch. Player.hurtArmor and
-// hurtHelmet: a player's alone - nothing wears a mob's armor.
+// down (Equippable.damageOnHurt) and that this kind of damage can touch. (Whose armor wears at all: after_armor.)
 void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last) {
-    if (row >= players_.size() || !(damage > 0.0f)) return;
+    if (!(damage > 0.0f)) return;
     const i32 by = hit::armor_wear(damage);
     for (u32 slot = first; slot <= last; ++slot) {
         const ItemStack& worn = equipment(row, slot);
@@ -724,7 +731,11 @@ void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32
 // of the stack in the main hand of what hit (DamageSource.getWeaponItem; breach).
 float Game::after_armor(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagBypassesArmor)) return damage;
-    hurt_equipment(row, source, damage, item::equip::kFeet, item::equip::kHead);  // hurtArmor
+    // hurtArmor: Player's; and Wolf's and Horse's, of what is on its body - nothing wears any other mob's armor.
+    if (row < players_.size())
+        hurt_equipment(row, source, damage, item::equip::kFeet, item::equip::kHead);
+    else if (const u32 type = ents_.type[row]; UNLIKELY(type == entity_type::kWolf || type == entity_type::kHorse))
+        hurt_equipment(row, source, damage, item::equip::kBody, item::equip::kBody);
     const u32 slot = ents_.slot[row];
     const float armor = static_cast<float>(floor_int(ents_.attrs.value(slot, attr::kArmor)));  // getArmorValue
     const float toughness = static_cast<float>(ents_.attrs.value(slot, attr::kArmorToughness));
@@ -787,7 +798,10 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
         set_absorption(row, absorption - (original - damage));
     }
     if (damage == 0.0f) return;
-    if (player) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
+    if (player)
+        record_damage(row, source, damage);
+    else if (UNLIKELY(entity::is_tamable(ents_.type[row])))
+        record_fight(row, source, damage);  // (any other mob's CombatTracker is read by nobody)
     set_health(row, health(row) - damage);
     // LivingEntity's own - not Player's, which is written without it - takes what got through off
     // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none
@@ -831,6 +845,7 @@ void Game::die(u32 row, const DamageSource& source) {
         fn(*this, row, source);
         if ((row = ents_.resolve(dies)) == kNone) return;
     }
+    if (UNLIKELY(entity::is_tamable(ents_.type[row]))) tell_owner_of_death(row);  // TamableAnimal.die (server/mobs/tame.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
     if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
@@ -853,6 +868,10 @@ void Game::die(u32 row, const DamageSource& source) {
     game_event_of(gen::game_event::kEntityDie, row);
     if ((row = ents_.resolve(self)) == kNone) return;
     const bool consumed = vitals_of(row).experience_taken;
+    if (const auto fn = hooks_of(ents_.type[row]).drops_first; UNLIKELY(fn != nullptr)) {
+        fn(*this, row, source);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
     if (UNLIKELY(entity::is_horse(ents_.type[row]))) {  // AbstractHorse.dropEquipment: what it carries (mob_horse.cpp)
@@ -1144,7 +1163,8 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if (burned && !strike(dmg::kOnFire, 1.0f)) return false;
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
-        if ((hurts & phys::kHurtInWall) && !strike(dmg::kInWall, 1.0f)) return false;
+        // ("isInWall": LivingEntity's, "!isSleeping() && super.isInWall()" - of a player that sleeps the bed says so.)
+        if ((hurts & phys::kHurtInWall) && LIKELY(!sleeping(row)) && !strike(dmg::kInWall, 1.0f)) return false;
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
     if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
@@ -1294,20 +1314,30 @@ void Game::tick_untickable_vitals() {
 
 // ---------------------------------------------------------------------------- a player's death
 
-// CombatTracker.recordDamage.
+// CombatTracker.recordDamage: the entry of a hit that `row` took.
+Game::Player::CombatEntry Game::combat_entry(u32 row, const DamageSource& source, float damage) const {
+    const auto handle = [&](u32 slot) -> entity::Handle {
+        const u32 who = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
+        return who == kNone ? 0 : ents_.handle(who);
+    };
+    // FallLocation.getCurrentFallLocation: what it last climbed, or else the water it is in.
+    // (Of a mob what it climbed is not known: it is in the water, or nowhere to speak of.)
+    const phys::Body& body = movers_[ents_.slot[row]].body;
+    const u8 climbed = row < players_.size() ? players_[row].climbed : u8{0};
+    return {source.type,
+            handle(source.cause),
+            handle(source.direct),
+            damage,
+            static_cast<float>(body.fall_distance),
+            climbed         ? climbed
+            : body.in_water ? kFallWater
+                            : u8{0}};
+}
+
 void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
     recheck_combat(pi);
     Player& p = players_[pi];
-    const auto handle = [&](u32 slot) -> entity::Handle {
-        const u32 row = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
-        return row == kNone ? 0 : ents_.handle(row);
-    };
-    // FallLocation.getCurrentFallLocation: what it last climbed, or else the water it is in.
-    const phys::Body& body = movers_[ents_.slot[pi]].body;
-    p.combat.push_back({source.type, handle(source.cause), handle(source.direct), damage, static_cast<float>(body.fall_distance),
-                        p.climbed       ? p.climbed
-                        : body.in_water ? kFallWater
-                                        : u8{0}});
+    p.combat.push_back(combat_entry(pi, source, damage));
     p.last_damage_tick = tick_count(pi);
     p.taking_damage = true;
     // shouldEnterCombat: something alive did it.
@@ -1317,6 +1347,18 @@ void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
         p.combat_start_tick = p.combat_end_tick = p.last_damage_tick;
         send(pi, cb::PlayerCombatEnter{});
     }
+}
+
+// ...of what may be somebody's. (recheckStatus, which LivingEntity.tick asks with every twentieth tick, is asked here alone: what
+// was over by then is over now, and nobody reads the hits but its death, which comes of one.)
+void Game::record_fight(u32 row, const DamageSource& source, float damage) {
+    Fight& f = fights_.make(ents_.slot[row]);
+    const i32 now = tick_count(row);
+    if (!f.hits.empty() && java_sub(now, f.last_damage_tick) > (f.in_combat ? 300 : 100)) f.hits.clear(), f.in_combat = false;
+    f.hits.push_back(combat_entry(row, source, damage));
+    f.last_damage_tick = now;
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    f.in_combat |= alive(row) && by != kNone && living(by);  // shouldEnterCombat
 }
 
 // CombatTracker.recheckStatus: a fight is over a while after the last hit - or with a death. In its own ticks (tickCount),
@@ -1333,26 +1375,28 @@ void Game::recheck_combat(u32 pi) {
     p.combat.clear();
 }
 
-// CombatTracker.getDeathMessage.
-Text Game::death_message(u32 pi) {
-    const Player& p = players_[pi];
-    const Text victim = display_name(pi);
-    if (p.combat.empty()) return tr("death.attack.generic").arg(victim);
+// CombatTracker.getDeathMessage, of a player or of what may be somebody's.
+Text Game::death_message(u32 row) {
+    static const std::vector<Player::CombatEntry> kUnhurt;
+    const Fight* const fight = row < players_.size() ? nullptr : fights_.find(ents_.slot[row]);
+    const std::vector<Player::CombatEntry>& combat = row < players_.size() ? players_[row].combat : fight ? fight->hits : kUnhurt;
+    const Text victim = display_name(row);
+    if (combat.empty()) return tr("death.attack.generic").arg(victim);
     using Entry = Player::CombatEntry;
     const auto tagged = [](const Entry& e, u64 tag) { return (dmg::kTypes[e.type].tags & tag) != 0; };
     const auto row_of = [&](entity::Handle h) { return h ? ents_.resolve(h) : kNone; };
     // What the entity that is named holds in its hand, if that has a name of its own.
-    const auto named_item = [&](u32 row, ItemStack& held) {
-        if (row == kNone || !living(row)) return false;
-        if (row < players_.size()) {
-            held = players_[row].menu.inv.selected_item();
-        } else if (const entity::Cold* c = ents_.cold(row)) {
+    const auto named_item = [&](u32 who, ItemStack& held) {
+        if (who == kNone || !living(who)) return false;
+        if (who < players_.size()) {
+            held = players_[who].menu.inv.selected_item();
+        } else if (const entity::Cold* c = ents_.cold(who)) {
             held = c->worn[item::equip::kMainhand];
         }
         return !held.empty() && held.patch() &&
                item::patches().find(held.patch(), item::component::kCustomName).state == item::Patches::State::kSet;
     };
-    const Entry& killing = p.combat.back();
+    const Entry& killing = combat.back();
     const dmg::Type& type = dmg::kTypes[killing.type];
     // getMostSignificantFall: the hit before the furthest fall - or, where none was far enough,
     // the hardest hit taken in water.
@@ -1360,12 +1404,12 @@ Text Game::death_message(u32 pi) {
     {
         const Entry *result = nullptr, *alternative = nullptr;
         float alt_damage = 0.0f, best_fall = 0.0f;
-        for (usize i = 0; i < p.combat.size(); ++i) {
-            const Entry& entry = p.combat[i];
+        for (usize i = 0; i < combat.size(); ++i) {
+            const Entry& entry = combat[i];
             const bool fake_fall = tagged(entry, dmg::kTagAlwaysMostSignificantFall);
             const float fall = fake_fall ? std::numeric_limits<float>::max() : entry.fall_distance;
             if ((tagged(entry, dmg::kTagIsFall) || fake_fall) && fall > 0.0f && (result == nullptr || fall > best_fall)) {
-                result = i > 0 ? &p.combat[i - 1] : &entry;
+                result = i > 0 ? &combat[i - 1] : &entry;
                 best_fall = fall;
             }
             if (entry.location && (alternative == nullptr || entry.damage > alt_damage)) {
@@ -1415,12 +1459,12 @@ Text Game::death_message(u32 pi) {
     }
     // getKillCredit: the player whose hit it remembers - in whichever dimension that one is by now, and nobody else if that
     // one is nowhere -, or else what hurt it last.
-    if (entity::Ref& hitter = movers_[ents_.slot[pi]].vitals.by_player; hitter.some) {
+    if (entity::Ref& hitter = movers_[ents_.slot[row]].vitals.by_player; hitter.some) {
         if (const u32 credit = referred(hitter); credit < players_.size())
             return tr(key + ".player").arg(victim).arg(display_name(credit));
         if (const Roster::Row* away = others_.who(hitter.id))
             return tr(key + ".player").arg(victim).arg(player_display_name(away->name, away->uuid));
-    } else if (const u32 credit = last_hurt_by_mob(pi); credit != kNone) {
+    } else if (const u32 credit = last_hurt_by_mob(row); credit != kNone) {
         return tr(key + ".player").arg(victim).arg(display_name(credit));
     }
     return tr(key).arg(victim);

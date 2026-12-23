@@ -3557,15 +3557,12 @@ SHOWN_BY_HAND = {
                      "frog", "tamable_animal", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
                      "salmon", "tropical_fish", "tadpole"], "all"),
     "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kVillagerData"], "villager": ["kVillagerData"],
-    "cat": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
+    "cat": ["kVariant", "kSoundVariant"], "wolf": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
 }
 # How a serializer's value is written, of those a mob has; and what a default is that is no number in the text of defineSynchedData.
 SHOWN_AS = {"BYTE": "kByte", "BOOLEAN": "kBool", "INT": "kVarint", "LONG": "kLong", "OPTIONAL_LIVING_ENTITY_REFERENCE": "kUuid",
-            "WOLF_VARIANT": "kVarint", "WOLF_SOUND_VARIANT": "kVarint", "COPPER_GOLEM_STATE": "kVarint", "WEATHERING_COPPER_STATE": "kVarint"}
+            "COPPER_GOLEM_STATE": "kVarint", "WEATHERING_COPPER_STATE": "kVarint"}
 SHOWN_DEFAULT = {
-    # (a registry's id, by its name) VariantUtils.getDefaultOrAny(registryAccess(), WolfVariants.DEFAULT): PALE; the classic sounds
-    "VariantUtils.getDefaultOrAny(this.registryAccess(), WolfVariants.DEFAULT)": ("wolf_variant", "pale"),
-    "wolfSoundVariants.get(WolfSoundVariants.CLASSIC).or(&Registry.getAny[wolfSoundVariants]).orElseThrow()": ("wolf_sound_variant", "classic"),
     # (constants of the enums, by id) Wolf's collar: DyeColor.RED; Cat's too
     "Integer.valueOf(DEFAULT_COLLAR_COLOR.getId())": 14,
     "Integer.valueOf(Fox$Variant.DEFAULT.getId())": 0, "Integer.valueOf(Parrot$Variant.DEFAULT.id)": 0, "Integer.valueOf(Rabbit$Variant.DEFAULT.id)": 0,
