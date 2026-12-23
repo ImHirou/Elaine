@@ -29,7 +29,8 @@ holds still on the ground whatever pushes it (`Body::holds_still`), a horse and 
 (`Kind::floats_ridden`: `floatInLiquidWhileRidden`, of `#can_float_while_ridden` - `gen::riding::kFloatsRidden`), who is in the middle of a long jump is slowed by nothing
 (`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`). A body of another
 size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
-(`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in). How a type
+(`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in; to a breeze it is shallow up to its eyes,
+`Kind::shallow_to_eyes`). What a mob's thought asks of it is `MobTick::jump_threshold`, the same function. How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
 (`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;
@@ -120,14 +121,14 @@ long as the server runs. An entity that comes to be wider than its type - a slim
 of the grid (`kAsleepBoat`, `Game::boat_stirs`).
 
 **Whoever looks for who lives in a box** - a blast, a sweep, a smash, an anvil that comes down, a bed - asks both grids
-(`gather_near`; `living_in` for the ones that touch it): an elder guardian or an allay is hurt like anybody. It is not thrown:
+(`gather_near`; `living_in` for the ones that touch it): an allay is hurt like anybody. It is not thrown:
 `push`, `knockback` and `add_delta_movement` give no velocity to what nothing here moves (`stays_put`), which would keep it for good.
 
 One at rest does not push, so whoever comes to touch it wakes it: a player before the entities tick (`wake_at_players`), what
 was put there (`wake_touching`: a summon, a teleport, a piston), and what walks there by pushing it (`Game::push`). A shulker
 is not pushed by anybody, and who is in its open lid is pushed by its own tick alone: `push_entities` wakes one at rest that
 it touches - but not for another shulker, or two that touch would never rest. A body without a mind that the sun burns (a zombie
-villager, a drowned: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
+nautilus, a phantom: `gen::mobs::kBurnsInDaylight`) rests as any other, with a bit of its own in `tick_order_` (`kAsleepBurns`):
 by day the pass asks the sun about it and nothing else (`burn_at_rest`), by night it goes by. Those of a structure stay for good,
 and there are more of them the further somebody has walked. Where a chunk stops ticking whoever rests in it is woken too
 (`tend_chunks`), and is passed by with the others there; and nobody there is pushed (`LivingEntity.isPushable`: `push_entities` asks
@@ -247,7 +248,7 @@ its classes say of how it goes in water is a row by then, each held to the lines
 (`class_hooks.hpp`) and changes it there - a guardian that is moving sets `b.keeps_up`, a turtle on its way home `b.has_berth` and
 `b.berth` (`false` again once it is not): whether it is within twenty blocks of there is asked where its move ends. A drowned's `wantsToSwim` is the
 hook `wants_to_swim`, asked twice a tick: as it begins (`updateSwimming`, which is also what its viewers see, and by which a current carries it or not
-from the next tick on) and as it moves.
+from the next tick on; of one at rest `think_at_rest` asks, ahead of its thought, and wakes it where the answer is another) and as it moves.
 
 **Its controls** (`src/ai/control.hpp`), from its constructor: `"smooth_swim"` and `"smooth_look"` in its entry are the numbers of a
 `SmoothSwimmingMoveControl` and a `SmoothSwimmingLookControl`, and `Game::think` ticks them; `AbstractFish.FishMoveControl` is
@@ -260,9 +261,14 @@ and its class, and its hooks call `ai::smooth_swim_control`, `ai::smooth_look_co
 **A goal that moves its mob itself** (`BreathAirGoal.tick`: `moveRelative`, then `move`) does so by `Game::stroke`: two moves in a tick,
 and the blocks are asked about both ways. (A thought that puts its mob elsewhere, as an enderman's does, is `snap_mob`.)
 
-What is still a class's own, and no row: a squid's velocity (the tail of its `aiStep`: the hook `after`), a dolphin's leap,
-its moistness and its full breath with `NoAI`, a fish's flop, a guardian's on land. None of this is recorded: it is held by
-`tests/unit/swim_test.cpp`, and by the probe's steps of each of these mobs once they think.
+**A squid's velocity is its class's** (the tail of its `aiStep`: the hook `after`, `server/mobs/mob_squid.cpp`): `travel` takes it where the last
+tick left it, and then its stroke says what it has for the next - the arithmetic is `ai/squid.hpp`. In water it never rests: its strokes go
+on, and its clients are told of each. A dolphin's leap, its flop on land, its moistness, and that one with `NoAI` has all its air, are its
+class's too (`server/mobs/mob_dolphin.cpp`).
+
+What is still a class's own, and no row: a fish's flop, and a guardian's on land (`mob_guardians.cpp`: the head of its `aiStep`, the
+hook `acts`). None of all this is recorded: it is held by `tests/unit/swim_test.cpp` and `tests/unit/mobs/`, and by the probe's steps of
+each of these mobs (`mob_probe.py`, parts `guardians`, `squids`, `dolphin`).
 
 ## A player's velocity
 

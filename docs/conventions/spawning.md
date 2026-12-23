@@ -39,7 +39,7 @@ lives in the water the rules, the places and the obstruction are entered already
 for the fish that go in schools, of which two answers are not there: `AbstractSchoolingFish.getMaxSpawnClusterSize` and
 `TropicalFish.isMaxGroupSizeReached`.)
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
+**What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
 with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
 before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
@@ -50,9 +50,10 @@ what a group is to be, and whether the list where the walk has come to has that 
 it weighs there). Six structures say themselves what spawns in them (`Structure.spawnOverrides`: `spawning::kOverrides`, by
 category), in the box of a piece or in the one around all of a start's: in an ancient city and in the rooms of a trial chamber
 nothing at all, in a fortress its own monsters - on nether bricks anywhere in the box around it, too -, in a monument no
-axolotls and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
-one also; only where no structure has one for the category does the biome's hold. That a pillager has no mind yet leaves an outpost empty
-by night, where it was full of the plain's zombies.
+axolotls, and guardians for monsters, about an outpost pillagers, in a hut a witch and a cat. A list there is an answer, an empty
+one also; only where no structure has one for the category does the biome's hold. So about an outpost come
+pillagers, one at a time (`Pillager.getMaxSpawnClusterSize`), by day too: their rule asks for no dark (`checkPatrollingMonsterSpawnRules`: no
+block's light over eight).
 
 A chunk knows these boxes itself (`Chunk::structure_boxes`: eight bytes each, cut to the chunk, in the order of their
 structures): vanilla asks the starts the chunk refers to, which here are gone once the chunks about them are made. The worker that decorates
@@ -117,7 +118,7 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
 is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: a villager, a witch or an evoker is a body that stands where it was
+mind to be made: a villager is a body that stands where it was
 put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
 `static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
 golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
@@ -209,7 +210,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
-  one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
+  one imported from vanilla as well. Of what the chambers make, a slime has no mind here: it stands there, and can be
   beaten.
 
 ## The custom spawners (`server/mobs/custom_spawners.*`)
@@ -224,6 +225,19 @@ these two. What a spawner saves goes where the world's other files are written (
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,
 `sculk_shriekers.cpp` and `creaking_hearts.cpp`: older than this.)
 
+**Cats** (`CatSpawner`): once in 1200 ticks, by one of the players, in a village with over four beds held or in a witch's hut (whose pieces' boxes a
+chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`VillageSiege`): rolled for at the clock's marker
+`roll_village_siege` (`at_marker`), twenty zombies about a player who is in a village (`villages.md`).
+
+## What a mob costs, and how long somebody lived there
+
+- **`spawn_costs`** (`kCosts`: five rows, two biomes of the nether): behind the other questions of a place, a type that costs something there comes only
+  where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
+  weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
+- **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let
+  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: never wrong by more than that. `effective_difficulty` asks it. As
+  in vanilla it does not mark its chunk: it is written when something else does.
+
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
 
 `Zombie.hurtServer`, of whatever is a `Zombie` and thinks, on hard, where it is after somebody or somebody hurt it and its
@@ -232,8 +246,8 @@ axis, and one more of its type at the first that passes. A place is asked, in th
 
 - whether its chunk ticks (vanilla asks no such thing: "Left out");
 - `spawn_position_ok`, and `check_spawn_rules(type, kReinforcement)`, which is the type's own rule: a zombie's place is judged
-  by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all (a drowned's, once it has
-  a mind, by that light and its water, and not by the draw and the depth a natural one is let by);
+  by a monster's light, a husk's by that and the open sky, a zombified piglin's by no light at all, a drowned's by that light and
+  its water, and not by the draw and the depth a natural one is let by;
 - for a player who lives and is no spectator within seven blocks (`alive_player_within`): there is none;
 - for room: no block in the box it would have, no shulker and no boat (`spawn_box_free`), nobody and no liquid
   (`mob_may_spawn(..., rules = false)`). It is made at the block's corner, not in its middle: the box is in the three
@@ -251,10 +265,8 @@ is young or not, all of it; spiders on hard share an effect). Of a herd each beh
 before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
 (`/summon`, an egg).
 
-**A body without a mind is finished too**, where its class has something to say of it: a zombie villager and a drowned as any zombie
-is (`finalize_zombie_body`: `finalize_monster`'s draws, one for one - young, armed, a leader -; what only a mind would do is kept for
-it, `CanBreakDoors` in `Cold::unread`). What a villager and a zombie villager are is settled before that (`finalize_villager_kind`,
-`VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
+**What a villager and a zombie villager are** is settled ahead of the rest - a villager, which has no mind yet, is finished too -
+(`finalize_villager_kind`, `VillagerDataHolder`): the kind of the biome they stand in (`gen::mobs::kVillagerOf`), once - unless an egg's component or a tag has
 said it, or they were ever saved (`Cold::villager_settled`). Until then one is what its class makes it: of the plains, a zombie
 villager with a trade of its own drawing, and nobody is told. Whoever changes what one is does it by `Cold::be_villager`, which knows
 what a client is not told.
@@ -266,12 +278,9 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **`spawn_costs`** (`PotentialCalculator`): only two biomes of the nether have them; the generator stops if a
-  biome of another kind does.
 - **Of the custom spawners** those whose file is empty ("The custom spawners").
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
-- **A chunk's inhabited time**, which the difficulty of a place grows with (`Game::effective_difficulty`).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.
@@ -307,7 +316,7 @@ what a client is not told.
 - `who_cannot_walk_out_of_a_block_is_put_beside_it`: a villager under a ceiling and over the edge of a slab, made and come back; and
   who is left to it - one with `NoAI`, one that a command put there, one walled in on all sides.
 - `a_villager_is_of_its_biomes_kind`, in a flat desert: a villager and a zombie villager of an egg, of a bare `/summon`, of a tag that
-  says nothing of it, killed and cured. `a_zombie_without_a_mind_is_made_as_any_other`: two hundred and forty of each body by eggs, on
+  says nothing of it, killed and cured. `a_zombie_villager_and_a_drowned_are_made_as_any_zombie`: two hundred and forty of each by eggs, on
   hard in an old world - what is drawn of them, and what the egg's tag says over it.
 - `a_zombified_piglin_comes_out_of_a_nether_portal`: when one does, when none does, and that it does not go back in.
 - `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k

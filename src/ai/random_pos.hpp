@@ -47,6 +47,10 @@ bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const
 // `least`. (Of a `most` below nought there is none, which costs its draws all the same.)
 bool land_random_pos_away(const PosAsk& ask, double least, double most, i32 vertical, const double from[3], double out[3]);
 
+// LandRandomPos.getPosTowards(mob, horizontalDist, verticalDist, towardsPos): likewise, of places that lie towards `towards` -
+// within a quarter turn of the way from the mob to it.
+bool land_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double out[3]);
+
 // ---- of what flies. The way (dir_x, dir_z) is a direction, not a place, and `radians` how far from it a place may lie.
 
 // AirAndWaterRandomPos.getPos(mob, horizontalDist, verticalDist, flyingHeight, xDir, zDir, maxXzRadiansDifference): a place in

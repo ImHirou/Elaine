@@ -642,11 +642,14 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
         // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
-        if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
+        const bool fully = kept_off >= damage;
+        if (const auto fn = hooks_of(ents_.type[direct]).blocked_by_item; UNLIKELY(fn != nullptr)) {
+            fn(*this, direct, pi, source, damage, fully);
+        } else if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
             if (!baby_zombie(direct)) hoglin_throw(direct, pi);
         } else if (UNLIKELY(ents_.type[direct] == entity_type::kHoglin)) {  // Hoglin.blockedByItem: "if (isAdult()) ..."
             if (age_of(direct) >= 0) hoglin_throw(direct, pi);
-        } else if (!(kept_off >= damage)) {
+        } else if (!fully) {
             knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct], {&source, damage});
         }
         // Player.blockUsingItem: what the attacker's weapon says of blocking.
@@ -1019,9 +1022,12 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
         case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, and a cart of TNT goes off:
+            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
+            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
             // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row])) && !carefully)
+            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
+                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
+                !carefully)
                 cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;

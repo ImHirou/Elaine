@@ -16,8 +16,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...). A camel husk is not passed
-//     by: what its classes say of its slots is a camel's.
+//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -333,7 +332,12 @@ u32 Game::equip_if_possible(u32 slot, const ItemStack& found, const pickup::Base
         where = eq::kMainhand;
     else if (!can_use_slot(row, where) || !pickup::fits(found, ents_.type[row]))
         return 0;
-    bool replaces = pickup::can_replace(found, equipment(row, where), where, bases, pickup::preferred_weapons(classes));
+    const auto its_own = hooks_of(ents_.type[row]).preferred_weapon;
+    bool replaces = pickup::can_replace(found, equipment(row, where), where, bases,
+                                        its_own ? its_own(*this, row) : pickup::preferred_weapons(classes));
+    if (const auto fn = hooks_of(ents_.type[row]).replaces; UNLIKELY(fn != nullptr))
+        if (const Answer says = fn(*this, row, found, equipment(row, where), where); says != Answer::kSuper)
+            replaces = says == Answer::kYes;
     if (pickup::armor_slot(where) && !replaces) {
         where = eq::kMainhand;
         replaces = equipment(row, where).empty();
@@ -398,7 +402,7 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
         const u32 type = ents_.type[row];
         const bool mob = entity_type::kInfo[type].mob;
-        if (mob && mobs::kMobOf[type] == mobs::kNoMob && !entity::is_camel(type)) return false;
+        if (mob && mobs::kMobOf[type] == mobs::kNoMob) return false;
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
         if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
         if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot
@@ -406,6 +410,8 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&
             ents_.horse_flag(row, entity::horse::kTame))
             return true;
+        if (const auto fn = hooks_of(type).dispenser_slot; UNLIKELY(fn != nullptr))
+            if (const Answer says = fn(*this, row, where); says != Answer::kSuper) return says == Answer::kYes;
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

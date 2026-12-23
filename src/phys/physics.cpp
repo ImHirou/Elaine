@@ -38,13 +38,6 @@ ALWAYS_INLINE i32 ceil_i(double v) {  // Mth.ceil
     return v > static_cast<double>(i) ? i + 1 : i;
 }
 ALWAYS_INLINE bool mth_equal(double a, double b) { return std::fabs(b - a) < 9.999999747378752e-6; }  // Mth.equal
-// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
-// with a modifier of one, the friction it was given.
-ALWAYS_INLINE float modified_friction(float friction, float modifier) {
-    const float f = 1.0f - (1.0f - friction) * modifier;
-    if (f < 0.0f) return 0.0f;
-    return f <= 1.0f || f != f ? f : 1.0f;  // Math.min(f, 1): what is no number stays none
-}
 ALWAYS_INLINE const gp::Material& material(BlockState s) { return gp::kMaterials[gp::kState[s] >> gp::kMaterialShift]; }
 ALWAYS_INLINE BlockState block_at(const World& w, BlockXyz p) { return w.open ? world::kAir : w.blocks.block(p.x, p.y, p.z); }
 
@@ -864,6 +857,32 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
     return last + 1;
 }
 
+// Entity.checkInsideBlocks(movements, collector): each movement as the straight legs it is made of, axis by axis where it was one
+// that was asked for so. leg(from, to, most) -> the iterations it took and one, of no more than `most`: sixteen a movement, and
+// where they are used up, the place it ends in.
+template <class Leg>
+ALWAYS_INLINE void each_leg(const Movement* movements, u32 count, Leg&& leg) {
+    for (u32 i = 0; i < count; ++i) {
+        const Movement& mv = movements[i];
+        const double delta[3] = {mv.to[0] - mv.from[0], mv.to[1] - mv.from[1], mv.to[2] - mv.from[2]};
+        i32 left = 16;
+        if (mv.ordered && delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2] > 0) {
+            double pos[3] = {mv.from[0], mv.from[1], mv.from[2]};
+            const u32 order[3] = {1, mv.z_first ? 2u : 0u, mv.z_first ? 0u : 2u};
+            for (const u32 axis : order) {
+                if (delta[axis] == 0) continue;
+                double to[3];  // Vec3.relative(axis.getPositive(), axisMove)
+                for (u32 a = 0; a < 3; ++a) to[a] = pos[a] + delta[axis] * (a == axis ? 1.0 : 0.0);
+                left -= leg(pos, to, left);
+                pos[0] = to[0], pos[1] = to[1], pos[2] = to[2];
+            }
+        } else {
+            left -= leg(mv.from, mv.to, 16);
+        }
+        if (left <= 0) leg(mv.to, mv.to, 1);
+    }
+}
+
 // Entity.applyEffectsFromBlocks(List<Movement>), what of it the blocks do: the one it stands on, the ones it passed.
 // `old_pos`: Entity.oldPosition(), where it was when its tick began.
 void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count,
@@ -921,25 +940,9 @@ void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Move
     // (Steps are counted where a fluid is about, or a block that does something: powder snow's are effects of a step.)
     FluidEffects fx{(found & (world::Dimension::kFluids | world::Dimension::kEntityBlocks)) != 0, ceil_i(300.0 * k.burning_time)};
     fx.fire_ignite = ceil_i(160.0 * k.burning_time);  // BaseFireBlock.fireIgnite: igniteForSeconds(8.0f), likewise
-    for (u32 i = 0; i < count; ++i) {
-        const Movement& mv = movements[i];
-        const double delta[3] = {mv.to[0] - mv.from[0], mv.to[1] - mv.from[1], mv.to[2] - mv.from[2]};
-        i32 left = 16;
-        if (mv.ordered && delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2] > 0) {
-            double pos[3] = {mv.from[0], mv.from[1], mv.from[2]};
-            const u32 order[3] = {1, mv.z_first ? 2u : 0u, mv.z_first ? 0u : 2u};
-            for (const u32 axis : order) {
-                if (delta[axis] == 0) continue;
-                double to[3];  // Vec3.relative(axis.getPositive(), axisMove)
-                for (u32 a = 0; a < 3; ++a) to[a] = pos[a] + delta[axis] * (a == axis ? 1.0 : 0.0);
-                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos);
-                pos[0] = to[0], pos[1] = to[1], pos[2] = to[2];
-            }
-        } else {
-            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos);
-        }
-        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos);
-    }
+    each_leg(movements, count, [&](const double from[3], const double to[3], i32 most) {
+        return check_inside_leg(w, k, m, b, from, to, most, told, fx, old_pos);
+    });
     if (!fx.counting) return;
     flush(w, k, fx, b);  // insideEffectCollector.applyAndClear
     // A fire that went out here hisses; and one that is out, and was not lit - or counted up - in
@@ -1266,6 +1269,26 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
         }
     }
     apply_effects(w, k, m, b, b.last, b.finals, old_pos);
+}
+
+std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b) {
+    std::vector<std::array<i32, 3>>& out = w.scratch.passed;
+    out.clear();
+    w.scratch.told.clear();
+    Seen told{w.scratch.told};
+    each_leg(b.last, b.finals, [&](const double from[3], const double to[3], i32 most) {
+        const Aabb at_target =
+            world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
+        i32 last = 0;
+        blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration) {
+            if (iteration >= most) return false;
+            last = iteration;
+            if (w.blocks.block(x, y, z) != world::kAir && told.add(x, y, z)) out.push_back({x, y, z});
+            return true;
+        });
+        return last + 1;
+    });
+    return out;
 }
 
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b) {
@@ -1998,6 +2021,26 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
     return k.jump_strength * 1.0f * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
 }
 
+}  // namespace
+
+// LivingEntity.jumpFromGround: "if (!((jumpPower = getJumpPower()) <= 1.0E-5f)) setDeltaMovement(movement.x, Math.max(jumpPower,
+// movement.y), movement.z); if (isSprinting()) addDeltaMovement(new Vec3(-Mth.sin(angle) * 0.2, 0.0, Mth.cos(angle) * 0.2));
+// needsSync = true".
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw) {
+    const float power = jump_power(w, k, m, b);
+    if (!(power > 1.0e-5f)) return;
+    m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
+    if (UNLIKELY(k.sprints)) {
+        const double angle = static_cast<double>(yaw * 0.017453292f);
+        m.vel[0] = m.vel[0] + static_cast<double>(-mth_sin(angle)) * 0.2;
+        m.vel[1] = m.vel[1] + 0.0;
+        m.vel[2] = m.vel[2] + static_cast<double>(mth_cos(angle)) * 0.2;
+    }
+    b.needs_sync = true;
+}
+
+namespace {
+
 // LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
 // 0.04 a tick if its navigation floats, else by 0.3; a bee's: by 0.01), on the ground - or in water no deeper than its
 // threshold - it jumps, and not again for ten ticks.
@@ -2015,17 +2058,7 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
-        const float power = jump_power(w, k, m, b);  // jumpFromGround
-        if (power > 1.0e-5f) {
-            m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
-            if (UNLIKELY(k.sprints)) {  // "addDeltaMovement(new Vec3(-Mth.sin(angle) * 0.2, 0.0, Mth.cos(angle) * 0.2))"
-                const double angle = static_cast<double>(yaw * 0.017453292f);
-                m.vel[0] = m.vel[0] + static_cast<double>(-mth_sin(angle)) * 0.2;
-                m.vel[1] = m.vel[1] + 0.0;
-                m.vel[2] = m.vel[2] + static_cast<double>(mth_cos(angle)) * 0.2;
-            }
-            b.needs_sync = true;
-        }
+        jump_from_ground(w, k, m, b, yaw);
         // Sniffer.jumpFromGround, behind its own classes' (which may have been too weak to do anything): "if
         // (moveControl.getSpeedModifier() > 0.0 && getDeltaMovement().horizontalDistanceSqr() < 0.01) moveRelative(0.1f, new
         // Vec3(0.0, 0.0, 1.0))".
@@ -2561,6 +2594,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.water_travel = how.water_travel;
     k.water_slow_down = how.water_slow_down;
     k.jump_threshold = how.jump_threshold;
+    k.shallow_to_eyes = how.shallow_to_eyes;
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
     k.fall_kept = how.fall_kept;

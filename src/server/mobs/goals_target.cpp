@@ -60,9 +60,10 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
     const double within = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
     if (row.opts & mobs::kOptMustSee) {
-        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
-        const i32 memory = row.kind == mobs::kGoalHurtByTarget || row.kind == mobs::kGoalPolarBearHurtByTarget ||
-                                   row.kind == mobs::kGoalLlamaHurtByTarget
+        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on, and of a goal that was told so
+        // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
+        const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
+                                   row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))
@@ -174,6 +175,8 @@ bool Goals::hurt_by_can_use(T& t, const Row& row, void* state) {
     if (UNLIKELY(row.f[0] != 0.0f) && g.ents_.type[by] == g.ents_.type[t.row]) return false;
     // ...and a vindicator's is Raider's: whoever is of that class (kOptIgnoreRaiders).
     if (UNLIKELY(row.opts & mobs::kOptIgnoreRaiders) && listed(mobs::kRaiders, g.ents_.type[by])) return false;
+    // ...and of a family's own what its selector says (a dolphin's: Guardian.class).
+    if (UNLIKELY(row.select != 0) && !named_select(t, row.select, by)) return false;
     // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
     Game::Targeting how;
     how.combat = true, how.line_of_sight = false, how.test_invisible = false;

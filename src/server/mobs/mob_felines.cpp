@@ -237,11 +237,12 @@ struct ClassCode<Feline> {
     // CAT_VARIANT) .ifPresent(this::setVariant)" - of the variants whose conditions hold, one of those of the highest priority:
     // black in a witch's hut, else any, and a black one among them only while the moon is full -, and a sound variant of all
     // there are.
+    // (The one that a CatSpawner brings into a hut is made before it is put there: SpawnGroup::asks_at.)
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
         g.finalize_shared(slot, group, reason);
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone) return;
-        const BlockPos at{floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
+        const BlockPos at = group.asks_at({floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])});
         const bool bright = static_cast<double>(g.moon_brightness()) >= cats::kBrightMoon;
         const cats::Kinds& of = cats::kKinds[in_black_place(g, at)][bright];
         g.set_variant(row, of.ids[g.random_int(of.count)]);

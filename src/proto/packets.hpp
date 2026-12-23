@@ -265,6 +265,7 @@ struct GameEvent {
     static constexpr u8 kWinGame = 4;          // param 0: the client shows the credits, and asks to come back behind them
     static constexpr u8 kRainLevelChange = 7;  // param: Level.rainLevel, 0 to 1
     static constexpr u8 kThunderLevelChange = 8;
+    static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
     float param;
@@ -939,6 +940,22 @@ struct DebugBrain {
         p = put_be32(put_bool(p, wants_golem), static_cast<u32>(anger));
         p = put_list(put_list(put_list(p, activities), behaviors), memories);
         return put_varint(put_varint(put_varint(p, 0), 0), 0);  // gossips, pois, potentialPois: none
+    }
+};
+
+// ...and the value of breezes, DebugBreezeInfo: whom it is after (its id: an optional VarInt) and where it means to jump (an
+// optional block position).
+struct DebugBreeze {
+    bool has_target;
+    i32 target;
+    bool jumps;
+    BlockPos to;
+    static constexpr usize bound() { return 1 + 5 + 1 + 8; }
+    u8* encode(u8* p) const {
+        p = put_bool(p, has_target);
+        if (has_target) p = put_varint(p, static_cast<u32>(target));
+        p = put_bool(p, jumps);
+        return jumps ? put_be64(p, pack_block_pos(to.x, to.y, to.z)) : p;
     }
 };
 

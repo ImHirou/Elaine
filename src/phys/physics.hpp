@@ -56,6 +56,7 @@
 
 #include <array>
 #include <limits>
+#include <span>
 
 #include "world/collide.hpp"
 
@@ -80,7 +81,8 @@ struct Kind {
     bool drifts = false;
     // What it breathes with (gen::damage::kGills*): of what breathes water alone a tick says that it is out of it (kDry).
     u8 gills = 0;
-    double jump_threshold = 0.0;  // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    double jump_threshold = 0.0;   // Entity.getFluidJumpThreshold(): a fluid no deeper than this is shallow
+    bool shallow_to_eyes = false;  // ...as high as its eyes are (a Breeze)
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
@@ -283,6 +285,12 @@ inline constexpr Kind kCloud = [] {
     return k;
 }();
 inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
+// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp): a current pushes them no more than a cloud.
+inline constexpr Kind kFangs = [] {
+    Kind k{0.5f, 0.8f, 0.0f, 0.0, 0.500001f, false};
+    k.pushed_by_fluid = false;
+    return k;
+}();
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
@@ -309,14 +317,17 @@ Kind living_kind(u32 type, const AttributeValues& values);
 // ...and with its type's: made once, for every tick of every entity that is what its type is.
 const Kind& living_kind(u32 type);
 // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - to what has its eyes lower than that, no
-// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says, a SulfurCube's a
-// fifth of its height, which nobody asks. Neither is ever of another size than its type's here.)
-constexpr double fluid_jump_threshold(float eye_height) { return static_cast<double>(eye_height) < 0.4 ? 0.0 : 0.4; }
+// fluid is shallow. `to_eyes` (gen::physics::EntityPhysics::shallow_to_eyes): a Breeze's, "(double) getEyeHeight()". (A
+// SulfurCube's is a fifth of its height, which nobody asks: it is never of another size than its type's here.)
+constexpr double fluid_jump_threshold(float eye_height, bool to_eyes = false) {
+    const double eyes = static_cast<double>(eye_height);
+    return to_eyes ? eyes : eyes < 0.4 ? 0.0 : 0.4;
+}
 // The body of one that is of another size now than its type is - it is young, it lies, it is open (Entity.refreshDimensions):
 // its box, its eyes, and what goes by where those are.
 constexpr void resize(Kind& k, float width, float height, float eye_height) {
     k.width = width, k.height = height, k.eye_height = eye_height;
-    k.jump_threshold = fluid_jump_threshold(eye_height);
+    k.jump_threshold = fluid_jump_threshold(eye_height, k.shallow_to_eyes);
 }
 
 // Position and velocity: Entity.position and deltaMovement. Loaded from the entity table's
@@ -483,6 +494,7 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {
     const world::Dimension& blocks;
@@ -544,6 +556,14 @@ world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
+// The cells that are not air and that its box was in on its way of this tick, once each and in the order applyEffectsFromBlocks
+// asks them (BlockState.entityInside) - for a block that minds what is of one class and is told of nobody else (a crop, of a
+// ravager): that class's code asks, behind the tick, when Body::last is final.
+// (In the scratch: good until physics is next asked for something.)
+std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall):
+// m.vel[1] and Body::needs_sync - and, of one that sprints (Kind::sprints), a push the way it looks, `yaw`.
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw = 0.0f);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 
@@ -743,6 +763,13 @@ void living_drift(World& w, const Kind& k, Motion& m, Body& b);
 float lerp_rotation(float old, float now);
 // Entity.setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)".
 float clamp_pitch(float pitch);
+// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
+// with a modifier of one, the friction it was given.
+ALWAYS_INLINE float modified_friction(float friction, float modifier) {
+    const float f = 1.0f - (1.0f - friction) * modifier;
+    if (f < 0.0f) return 0.0f;
+    return f <= 1.0f || f != f ? f : 1.0f;  // Math.min(f, 1): what is no number stays none
+}
 // Projectile.getMovementToShoot + shoot: thrown along (x, y, z) at `power` blocks a tick, off by what is
 // drawn - `drawn`: six of RandomSource.nextDouble(), in order (triangle(0, 0.0172275 * uncertainty) of each
 // axis: the first less the second) - and turned that way.

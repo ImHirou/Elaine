@@ -15,6 +15,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -60,6 +61,7 @@
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
+#include "server/mobs/fangs.hpp"
 #include "server/mobs/horses.hpp"
 #include "server/mobs/merchants.hpp"
 #include "server/mobs/mounts.hpp"
@@ -283,6 +285,10 @@ class Game {
         // (vehicleLastGoodX), and the tick its client was last told where that is (vehiclePositionLastResetAt).
         entity::Handle steers = 0;
         std::array<double, 3> vehicle_first{}, vehicle_good{};
+        // Entity.computeSpeed: where it was as its last tick looked (x, z), and - of who sits on something - whether that is
+        // elsewhere than the tick before (hasMovedHorizontallyRecently). No number before its first tick: nobody moves in that.
+        std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
+        bool went_across = false;
         u32 vehicle_told = 0;
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
@@ -1284,8 +1290,10 @@ class Game {
     Used use_wind_charge(u32 pi, const ItemStack& held, u32 hand);
     void tick_wind_charge(u32 slot, u32 row);
     void wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], const world::ClipHit* block);
-    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner);
-    u32 shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty);
+    u32 make_wind_charge(const phys::Motion& m, const float rot[2], const ItemStack& stack, u32 owner,
+                         u32 type = proto::gen::entity_type::kWindCharge);
+    u32 shoot_wind_charge(const double at[3], const double way[3], const ItemStack& stack, float power, float uncertainty,
+                          u32 type = proto::gen::entity_type::kWindCharge, u32 owner = kNone);
     void wind_bursts(u32 slot, double x, double y, double z);
     // ...and what is thrown back (#redirectable_projectile), by a blow or by what else flies: a ghast's fireball besides, and
     // what that does where it hits.
@@ -1508,7 +1516,7 @@ class Game {
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a happy ghast (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1607,6 +1615,8 @@ class Game {
     static constexpr u8 kMoverEmptyItem = 0xFF;
     // A crystal of the end (server/end/crystals.cpp): it has a tick, in which it goes nowhere.
     static constexpr u8 kMoverCrystal = 0xFE;
+    // An evoker's fangs (server/mobs/evoker_fangs.cpp): likewise.
+    static constexpr u8 kMoverFangs = 0xFD;
     void start_ticking(u32 slot, u8 mover);
     phys::World phys_world(u32 mover = kNone);
     // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat - and to a boat and a cart
@@ -1851,6 +1861,7 @@ class Game {
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
     u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
     void breed(MobTick& t, u32 partner);
+    void both_bred(MobTick& t, u32 partner);
     void mob_ate(u32 row);
     void animal_hurt(u32 row);
     void set_variant(u32 row, u32 id);
@@ -2083,28 +2094,12 @@ class Game {
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
-    // ---- a villager that a zombie kills, and the way back (server/mobs/mob_zombie_villager.cpp)
-    struct Curing {
-        entity::Handle who;
-        i32 left;          // villagerConversionTime
-        bool has_starter;  // conversionStarter: the player who gave it the apple
-        Uuid starter;
-    };
-    std::vector<Curing> curing_;  // the zombie villagers that are on the way back to a villager: nearly always none
+    // ---- a villager that a zombie kills (server/mobs/mob_zombie_villager.cpp)
     bool zombie_killed(u32 zombie, u32 row);
-    Used zombie_villager_interact(u32 pi, u32 row, u32 hand);
-    void start_curing(u32 row, const Uuid* starter, i32 time);
-    i32 cure_progress(u32 row);
-    void tick_curing();
-    bool finish_curing(u32 row, const Curing& how);
-    void zombie_body_loaded(u32 row, bool baby, i32 time, const Uuid* starter);
-    void write_zombie_body_tag(u32 row, nbt::Writer& w, bool all) const;
-    void finalize_zombie_body(u32 slot, SpawnGroup& group, SpawnReason reason);
     // ...and what a villager and a zombie villager are (VillagerDataHolder)
     void draw_trade(u32 row);
     void finalize_villager_kind(u32 row);
     void settle_villager(u32 row, u32 kind);
-    void body_breaks_doors(u32 row, bool on);
     void write_villager_tag(u32 row, nbt::Writer& w) const;
     void villager_hurt(u32 row, u32 by);
     i32 villager_reputation(u32 row, const Uuid& of) const;
@@ -2334,7 +2329,7 @@ class Game {
     bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
     void set_player_created(u32 row, bool created);
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
-    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
+    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); a camel husk is one
     PoseSize camel_size(u32 row) const;
     static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
@@ -2962,6 +2957,22 @@ class Game {
     bool cloud_shrinks(u32 slot, float by, float& radius);
     void creeper_cloud(u32 row);
     void dragon_fireball_hit(u32 slot, entity::Handle victim);
+    // ---- what an evoker lets come out of the ground (server/mobs/evoker_fangs.cpp: EvokerFangs), by entity slot
+    struct Fangs : fangs::Life {
+        entity::Ref owner;  // owner: whose they are
+    };
+    struct FangsTag {  // ...and what is kept of one: `Warmup`, `Owner`
+        i32 warmup = 0;
+        entity::Ref owner;
+    };
+    entity::BySlot<Fangs> fangs_;
+    void fangs_made(u32 slot);
+    void cast_fangs(double x, double y, double z, float yaw, i32 warmup, u32 owner);
+    void tick_fangs(u32 slot, u32 row);
+    void fangs_bite(u32 slot);
+    static FangsTag read_fangs_tag(nbt::Tag tag);
+    void load_fangs(u32 slot, const FangsTag& tag);
+    void write_fangs_tag(u32 row, nbt::Writer& w) const;
     // ---- what hangs over an ominous trial spawner's players (server/entities/item_spawners.cpp: OminousItemSpawner). Its stack
     // is in its row of the entity table.
     struct ItemSpawnerTag {
@@ -3054,6 +3065,9 @@ class Game {
     void tick_patrol_spawner(bool enemies);
     void tick_cat_spawner(bool enemies);
     void tick_village_siege(bool enemies);
+    bool set_up_siege();            // tryToSetupSiege (server/mobs/village_siege.cpp)
+    bool siege_pos(double out[3]);  // findRandomSpawnPos
+    void send_siege_zombie();       // trySpawn
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
@@ -3063,10 +3077,21 @@ class Game {
         return sections <= world::poi::kMaxVillageDistance && sections_to_village(pos) <= sections;
     }
     bool is_village(proto::BlockPos pos) const { return close_to_village(pos, 1); }
+    // Villager.wantsToSpawnGolem(gameTime), of the villager in a row (server/mobs/villages.cpp).
+    bool villager_wants_golem(u32 row);
+    std::vector<u32> village_rows_;                         // whom a golem's stroll draws from, a cats' spawner counts...
+    std::vector<world::poi::SectionPos> village_sections_;  // ...and the sections a stroll draws from: kept for their room
     void load_poi();
     void save_poi();
+    void tend_poi_file();
+    void finish_poi();
     // ---- natural spawning (server/mobs/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
+    void count_inhabited();
+    double spawn_energy(proto::BlockPos pos, double charge);
+    std::vector<SpawnCharge> spawn_charges_;  // of this tick, once something that costs was tried
+    bool spawn_charges_known_ = false;
+    u32 spawn_first_new_ = 0;  // the first row of what this tick makes itself
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void spawn_pending_chunks();
     void spawn_generation_mobs(world::Chunk& c);
@@ -3121,7 +3146,11 @@ class Game {
         bool registered = false;  // LevelDebugSynchronizers.registerEntity: it is polled
         bool goals_told = false;  // lastSyncedValue is there
         bool brain_told = false;
+        bool own_told = false;
+        u64 own = 0;  // what its class registers by itself (ClassHooks::debug), as last told: a hash
     };
+    // The subscriptions a mob's class registers by itself.
+    static constexpr u32 kOwnDebug = 1u << proto::gen::debug_subscription::kBreezes | 1u << proto::gen::debug_subscription::kBees;
     std::vector<MindDebug> mind_debug_;  // by slot, while somebody is subscribed
     u32 debug_enabled_ = 0;              // ServerDebugSubscribers.enabledSubscriptions: a bit a subscription
     bool debug_asked_ = false;           // a player has asked for something (an operator or not: counted every loop)
@@ -3578,11 +3607,14 @@ class Game {
         bool stopped = false;                            // the server is closing
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
+    i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
+    using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
+    bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text player_display_name(const std::string& name, const Uuid& uuid);
@@ -3645,11 +3677,8 @@ class Game {
         bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         i8 creeper_radius = 3;
-        // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
+        // A ConversionTracker's (a zombie's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
         i32 affliction_time = 0, conversion_time = -1;
-        i32 cure_time = -1;  // ZombieVillager's `ConversionTime` and `ConversionPlayer`
-        Uuid cure_starter{};
-        bool has_cure_starter = false;
         // What is neutral: NeutralMob's `anger_end_time` (or the old `AngerTime`) and `angry_at`.
         i64 anger_end = -1;
         i32 anger_time = 0;
@@ -3711,6 +3740,7 @@ class Game {
         double bullet_steer[3] = {0, 0, 0};
         CloudTag cloud;               // an AreaEffectCloud's
         ItemSpawnerTag item_spawner;  // an OminousItemSpawner's
+        FangsTag fangs;               // an EvokerFangs's
         BoatTag boat;  // (server/entities/boats.hpp, minecarts.hpp; server/mobs/horses.hpp: each its own file's to fill)
         CartTag cart;
         HorseTag horse;

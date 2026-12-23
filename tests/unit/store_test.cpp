@@ -1566,6 +1566,7 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
         entry(9, "sections", list(10, {section, upper, above_the_world})),
         entry(9, "block_entities", list(10, {chest, furnace, named, sign, nowhere})),
         lng("InhabitedTime", 12345),
+        lng("LastUpdate", 678),
         c("Heightmaps", {}),
     }));
     const Bytes entity_file = named_root(compound({
@@ -1689,7 +1690,9 @@ TEST(Import, AVanillaChunkBecomesOneOfOurs) {
     const u32 other = load_le<u32>(ch.keep.bytes + 1);
     nbt::Doc rest;
     ASSERT_EQ(rest.parse({ch.keep.bytes + 5, other}), nbt::Error::kNone);
-    EXPECT_EQ(rest.root().get("InhabitedTime").as_long(), 12345);
+    EXPECT_EQ(rest.root().get("LastUpdate").as_long(), 678);
+    EXPECT_FALSE(rest.root().get("InhabitedTime"));  // (which is read: Chunk::inhabited)
+    EXPECT_EQ(ch.inhabited, 12345);
     EXPECT_FALSE(rest.root().get("sections"));
     EXPECT_FALSE(rest.root().get("Heightmaps"));
     const u8* at = ch.keep.bytes + 5 + other;

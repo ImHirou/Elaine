@@ -203,6 +203,7 @@ void Game::tick_by_kind(u32 slot, u32 row, u8 kind) {
         case gp::kMoverItemSpawner: return tick_item_spawner(slot, row);  // server/entities/item_spawners.cpp
         case gp::kMoverBolt: return tick_lightning(slot, row);            // server/lightning.cpp
         case kMoverCrystal: return tick_crystal(slot, row);               // server/end/crystals.cpp
+        case kMoverFangs: return tick_fangs(slot, row);                   // server/mobs/evoker_fangs.cpp
         case kMoverEmptyItem: return remove_entity(slot);                 // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
         default: DCHECK(!"a kind of entity that nothing ticks");
     }
@@ -223,7 +224,6 @@ void Game::tick_entities() {
     tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
-    if (UNLIKELY(!curing_.empty())) tick_curing();
     if (UNLIKELY(!hung_.empty())) tick_hung();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
@@ -431,13 +431,13 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
-// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a squid, an elder guardian). A velocity it was given would
-// stay with it for good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something
-// does move it: it is given none, whatever throws it. Nor is a crystal of the end, whose tick takes it nowhere.
+// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
+// good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
+// given none, whatever throws it. Nor is a crystal of the end, or an evoker's fangs, whose tick takes them nowhere.
 bool Game::stays_put(u32 row) const {
     const u32 slot = ents_.slot[row];
-    return row >= players_.size() &&
-           (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone || movers_[slot].kind == kMoverCrystal);
+    return row >= players_.size() && (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone ||
+                                      movers_[slot].kind == kMoverCrystal || movers_[slot].kind == kMoverFangs);
 }
 
 // Entity.push(x, y, z): an impulse from outside - an explosion, another entity.
@@ -654,7 +654,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 }
             }
         }
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims)) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
+        // (Of one that has thought it was asked before it did: think_at_rest.)
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
+            mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims || goes != nullptr)) {
             if (goes != nullptr && rides) mvp->body.swimming = false;  // updateSwimming: "&& !isPassenger()"
@@ -803,7 +805,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
     }
-    // ...and of a body that has no mind here - a zombie villager, a drowned -, where it is one that the sun burns. (Of one at
+    // ...and of a body that has no mind here, where it is one that the sun burns. (Of one at
     // rest too: burn_at_rest. One that has just been set alight has a tick in full before it.)
     if (UNLIKELY(sunned)) {
         if ((row = ents_.by_slot(slot)) == kNone) return;

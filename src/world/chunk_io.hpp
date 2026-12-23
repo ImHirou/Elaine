@@ -9,7 +9,8 @@
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
 //                   (an import that had only entities for it) - the generator makes them
 //                 8 spawn: the herds it is generated with are still to be made (Chunk::spawn_pending)
-//                 16 boxes: which structures' boxes it has is known (Chunk::boxes_known), and the last part follows
+//                 16 boxes: which structures' boxes it has is known (Chunk::boxes_known), and that part follows
+//                 32 inhabited: players have been near it, and for how long follows behind all the parts (Chunk::inhabited)
 //   i32 x, z
 //   u8  sections, light sections
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
@@ -31,6 +32,7 @@
 //                     without this part had them among what an import kept: load_chunk parts them
 //   u32 n + bytes     where the flag says so: its structures' boxes (StructureBox, 8 bytes each). Of a chunk without the
 //                     flag the generator that made it is asked (ChunkGenerator::find_structure_boxes)
+//   i64               where the flag says so: Chunk::inhabited
 // Little-endian. State and biome ids are this version's: a world names the data version it was
 // saved by, and another version has to convert it.
 //

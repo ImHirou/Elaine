@@ -21,6 +21,7 @@
 #include "server/game.hpp"
 
 #include PROTO_GEN_MOBS_HPP
+#include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
 
@@ -48,6 +49,10 @@ struct Game::MobTick {
     ALWAYS_INLINE ai::Mind& way() const { return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.way_of(*this) : mind; }
     ALWAYS_INLINE const ai::Self& goer() const {
         return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.goer_of(*this) : self;
+    }
+    // Entity.getFluidJumpThreshold, by where its eyes are now: no deeper than this a fluid is shallow to it.
+    ALWAYS_INLINE double jump_threshold() const {
+        return phys::fluid_jump_threshold(self.eye_height, proto::gen::physics::kEntity[mind.type].shallow_to_eyes);
     }
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }
@@ -139,6 +144,11 @@ struct TemptState {
 struct AvoidState {
     ai::Path* path;  // path: from canUse to start
     u64 to_avoid;    // toAvoid
+};
+// BreedGoal, and every class of it (goals_animals.cpp).
+struct BreedState {
+    u64 partner;    // partner: an entity handle
+    i32 love_time;  // loveTime
 };
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, one behind the other for the ported classes of its type's chain (kOwnAt). Zeroed
@@ -251,6 +261,20 @@ struct MoveToBlockState {
     i32 max_stay;        // maxStayTicks
     bool reached;        // reachedTarget
 };
+// The fields of MeleeAttackGoal and of RangedAttackGoal (goals_attack.cpp): a goal that is one begins with them.
+struct MeleeState {
+    ai::Path* path;       // path: from canUse to start
+    double pathed[3];     // pathedTargetX, Y, Z: where the target was when the way to it was last asked for
+    i64 last_can_use;     // lastCanUseCheck
+    i32 until_recalc;     // ticksUntilNextPathRecalculation
+    i32 until_attack;     // ticksUntilNextAttack
+    i32 raise_arm_ticks;  // ZombieAttackGoal.raiseArmTicks
+};
+struct RangedState {
+    u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
+    i32 attack_time1;  // attackTime + 1: -1 as it is made
+    i32 see_time;      // seeTime
+};
 struct HorseOwn {        // AbstractHorse
     i32 eating_counter;  // eatingCounter: the ticks it has grazed for (that it does is shown: Cold::horse)
     i32 stand_counter;   // standCounter: the ticks it stays on its hind legs for
@@ -360,6 +384,9 @@ template <class T>
 ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
+// What a class keeps that is more than plain data - the stacks one carries, whose components item::Patches counts the holders of -
+// ends with its mind (Game::end_mind, ~Game).
+void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
@@ -392,7 +419,7 @@ struct GoalOps {
 };
 // Whom a goal of a family takes and nobody else (its `selector`: a word of the family's SELECTORS): `bool kSelectFn<word>(t,
 // who)`, asked of a type the row names - by a NearestAttackableTargetGoal, a NonTameRandomTargetGoal, an AvoidEntityGoal, a
-// LookAtPlayerGoal.
+// LookAtPlayerGoal; and of who hurt it by a HurtByTargetGoal (toIgnoreDamage: whose hit it does not let be).
 #define MOBS_DECLARE_SELECTOR(word) bool kSelectFn##word(const Game::MobTick& t, u32 who);
 MOBS_SELECTORS(MOBS_DECLARE_SELECTOR)
 #undef MOBS_DECLARE_SELECTOR
@@ -408,6 +435,10 @@ MOBS_GOALS(MOBS_DECLARE_GOAL, MOBS_NO_GOAL)
 #undef MOBS_DECLARE_GOAL
 #undef MOBS_NO_GOAL
 
+// The fields of the first goal of a kind that a mob's goal selector has, for the class that keeps the goal in a field of its own
+// and tells it something ("this.randomStrollGoal.trigger()": a StrollState's force_trigger). Null: it has none.
+void* goal_state(ai::Mind& mind, u32 kind);
+
 // What a class of MoveToBlockGoal says of itself (goals_blocks.cpp). isValidTarget is two questions: `wanted`, of the
 // block alone - it is asked of the palettes of whole sections before a block is looked at -, and `fits`, of what is
 // about it (none: nothing more).
@@ -421,6 +452,9 @@ struct BlockGoal {
     bool itself = false;    // getMoveToTarget: the block, and not the cell above it
     i32 wait = 0;           // nextStartTick: the looks until it searches again, where they are not drawn
 };
+
+// DoorBlock.isWoodenDoor: a door a hand opens (goals_doors.cpp).
+bool wooden_door(world::BlockState state);
 
 // The goals, by family (a friend of the game: what a goal reads is the game's).
 struct Goals {
@@ -436,7 +470,8 @@ struct Goals {
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);
     static void float_made(ai::Mind& mind, const Row& row);
-    static bool look_for_water(T& t, bool wide, proto::BlockPos& found);
+    static bool look_for_water(T& t, bool wide, proto::BlockPos& found, i32 reach = 5);
+    static bool should_panic(const T& t, const Row& row);
     static bool panic_can_use(T& t, const Row& row, void* state);
     static bool panic_can_continue(T& t, const Row& row, void* state);
     static void panic_start(T& t, const Row& row, void* state);
@@ -642,6 +677,11 @@ struct Goals {
     static void heal_raider_start(T& t, const Row& row, void* state);
     static bool witch_attack_can_use(T& t, const Row& row, void* state);
     static const u16 kPatrolState, kBannerState, kToRaidState, kThroughVillageState;
+    // ---- goals_village.cpp: from place to place of a village by night (a zombie)
+    static bool move_through_village_can_use(T& t, const Row& row, void* state);
+    static bool move_through_village_can_continue(T& t, const Row& row, void* state);
+    static void move_through_village_start(T& t, const Row& row, void* state);
+    static void move_through_village_stop(T& t, const Row& row, void* state);
     // ---- mob_vindicator.cpp: a vindicator's own, of one that is called Johnny
     static bool johnny_can_use(T& t, const Row& row, void* state);
     static void johnny_start(T& t, const Row& row, void* state);

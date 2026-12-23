@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 import zipfile
 
 import mcgen
@@ -43,7 +44,7 @@ PORTED_ENTITY_HOOKS = {
     ("fallOn", "HoneyBlock"): "kFallHoney",            # a fifth of it, a sound and particles (not sent)
     ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
     ("entityInside", "CactusBlock"): "kInsideCactus",
-    ("entityInside", "PitcherCropBlock"): None,        # a ravager breaks it: no mob walks
+    ("entityInside", "PitcherCropBlock"): None,        # a ravager breaks it: its own code asks (phys::cells_passed)
     ("entityInside", "PowderSnowBlock"): "kInsidePowderSnow",   # holds, freezes, puts out (and is gone under what burns)
     ("fallOn", "PowderSnowBlock"): None,                        # no hurt, the thud alone (FALL_ON: kFallPowderSnow)
     # ...to what has fallen far it is the nine tenths of the block that hold that up (phys::check_inside_leg)
@@ -63,7 +64,7 @@ PORTED_ENTITY_HOOKS = {
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("stepOn", "SculkSensorBlock"): "kStepTold",       # it hears it (Body::stepped)
     ("stepOn", "SculkShriekerBlock"): "kStepTold",
-    ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
+    ("entityInside", "CropBlock"): None,               # ...and this (server/mobs/mob_ravager.cpp)
     ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
     ("entityInside", "TripWireBlock"): "kInsideTold",
@@ -253,6 +254,7 @@ LIVING_DECLARES = {
 #                  (kWaterGlide: no gravity, no fall)
 #   getWaterSlowDown: what a tick in water leaves of its horizontal speed (0.8 in LivingEntity)
 #   getFluidJumpThreshold: how deep "shallow" ends - 0.4, or nothing for what has its eyes lower; a breeze's eye height
+#                  (EYE_HIGH_JUMP_THRESHOLD: phys::Kind::shallow_to_eyes)
 # Drowned.isPushedByFluid and travelInWater ask whether it swims, and it swims only when its brain wants it to:
 # LivingEntity's. jumpInLiquid (Mob, MagmaCube, Bee) is what a jump does in a fluid, and nothing jumps.
 # Strider walks on lava - canStandOnFluid, a collision shape of lava that depends on who asks, and no fall while it is in it:
@@ -296,8 +298,8 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # ordinal - NEUTRAL, but what is hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant
 # nothing here is).
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
-            "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
-SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
+            "kSplashPlayer", "kSplashDolphin"]                        # entity.player.splash, entity.player.splash.high_speed; entity.dolphin.splash
+SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer", "Dolphin": "kSplashDolphin"}
 SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "SulfurCube": 6, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7,
                 "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
@@ -392,7 +394,7 @@ LAVA_WALKERS = {"Strider"}
 # input = input.multiply(0.0, 1.0, 0.0); } super.travel(input)" - one that sits, or is on its way down or up, goes
 # nowhere. phys::Body::holds_still is refuseToMove(), the game's to set (Game::camel_holds_still); the size it has while it
 # sits is its pose's (Game::size_of). A camel husk is a Camel that says nothing of its body itself, but that it is never a
-# young one (canBeABaby): it moves as one, with no mind yet. A camel's walks are in mob_probe.py walks(); how both fall
+# young one (canBeABaby): it moves as one. A camel's walks are in mob_probe.py walks(); how both fall
 # and are pushed, in its part `camel`.
 # LivingEntity.isPushable asks whether its chunk ticks, whether it lives, and whether it is on a ladder. AbstractHorse's is
 # "!isVehicle()" alone and a parrot's `true`: none of the three is asked of those, so a horse is pushed where nothing ticks.
@@ -864,13 +866,17 @@ struct Shape {
                         NOT_PUSHED_BY_FLUID | set(WATER_TRAVEL) | set(WATER_SLOW_DOWN) | EYE_HIGH_JUMP_THRESHOLD | FLUID_AS_LIVING |
                         set(SPLASH) | set(SOUND_SOURCE) | SOUND_AS_ENTITY | LAVA_WALKERS | DRIFTS):
                     die(f"{name}: {c} declares {sorted(declared[c] & fluid_methods)}, and the port has no word for it")
+                # (...and one that is in a table for something else says nothing of its splash.)
+                if "getSwimSplashSound" in declared.get(c, set()) and c not in SPLASH:
+                    die(f"{name}: {c} has a splash of its own, and SPLASH has no word for it")
         eye = t.get("eye_height")
         if not isinstance(eye, (int, float)) or not isinstance(t.get("fire_immune"), bool):
             die(f"{name}: gamedata/entities.json has no eye_height / fire_immune for it - run: mcgen.py gamedata")
         water, push, sink = next((WATER_TRAVEL[c] for c in chain if c in WATER_TRAVEL), ("kWaterDefault", None, 0.0))
         slow = next((WATER_SLOW_DOWN[c] for c in chain if c in WATER_SLOW_DOWN), 0.8)
-        # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height
-        threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
+        # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height, a float made a double
+        eyes_high = bool(set(chain) & EYE_HIGH_JUMP_THRESHOLD)
+        threshold = struct.unpack("f", struct.pack("f", eye))[0] if eyes_high else (0.4 if float(eye) >= 0.4 else 0.0)
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
         kept = (next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0),
                 next((FALL_KEPT_FIRST[c] for c in chain if c in FALL_KEPT_FIRST), 1.0))
@@ -882,7 +888,8 @@ struct Shape {
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
-                                                   bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS))
+                                                   bool(set(chain) & LAVA_WALKERS), push or 0.0, sink, bool(set(chain) & DRIFTS),
+                                                   eyes_high)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -917,6 +924,7 @@ struct Shape {
     float water_push;      // of one that glides, or swims: what its travelInWater gives moveRelative; 0: its own speed
     double water_sink;     // ...and what it sinks by, a tick, unless something keeps it up (phys::Body::keeps_up)
     bool drifts;           // a Squid: its travel is a move by its velocity, and no more
+    bool shallow_to_eyes;  // a Breeze: its getFluidJumpThreshold is as high as its eyes are, whatever size it is
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -925,11 +933,11 @@ struct Shape {
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
         (name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber, stays, anyhow,
-         on_lava, push, sink, drifts) = rows[i]
+         on_lava, push, sink, drifts, eyes_high) = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, "
-                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {splash}, {source}}},  "
+                 f"{cfloat32(push)}, {cdouble(sink)}, {'true' if drifts else 'false'}, {'true' if eyes_high else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
              "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"
