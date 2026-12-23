@@ -35530,7 +35530,8 @@ def lightning_and_a_restart():
         a, bolts = storm_start(srv)
         until(a, lambda ch: of_type(a, "kArmorStand"))      # (their chunk has come, with whom it kept)
         collect(a, ticks=5)
-        assert [e[2] for e in a.entity_log if e[0] == "add_entity"] == [(2.5, -60.0, 14.5)], a.entity_log
+        # (No bolt and no knot. The stand may be shown twice: at once, and again behind its chunk, if that could not be sent yet.)
+        assert {e[2] for e in a.entity_log if e[0] == "add_entity"} == {(2.5, -60.0, 14.5)}, a.entity_log
         run_command(a, "weather thunder 1000000")
         check_storm_on_a_rod(a, bolts, rod)
         away_until_unloaded(a, rod)
