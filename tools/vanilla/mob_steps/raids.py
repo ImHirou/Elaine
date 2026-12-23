@@ -229,7 +229,9 @@ def record(p) -> dict:
         RAIDERS = ("vindicator", "evoker", "pillager", "witch", "ravager")
 
         def bar() -> dict | None:
-            return next(iter(bars.values()), None)
+            """B's bar as it is now. (A copy: what it is told later is not what a step saw.)"""
+            one = next(iter(bars.values()), None)
+            return one and dict(one)
 
         def village() -> bool:
             """A bed in the plot, and a villager whom nothing hurts: whether it took the bed."""
