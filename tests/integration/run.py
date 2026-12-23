@@ -6114,12 +6114,14 @@ def golems_are_built(srv: Server):
     assert all(changes.get(p) == AIR for p in ((8, -60, 10), (7, -59, 10), (8, -59, 10), (9, -59, 10), (8, -58, 10))), changes
     (golem,) = golems("kIronGolem")
     assert golem.spawned[0] == (8.5, -59.95, 10.5), golem.spawned
-    # Copper, of any age and waxed or not: a copper golem, where the pumpkin was.
+    # Copper, of any age and waxed or not: a copper golem, where the pumpkin was - as green as the copper, which is a chest of it
+    # now, turned as the pumpkin was (CarvedPumpkinBlock.replaceCopperBlockWithChest).
     put((12, -60, 10), "waxed_weathered_copper")
-    changes = put((12, -59, 10), "carved_pumpkin")
-    assert changes.get((12, -60, 10)) == AIR and changes.get((12, -59, 10)) == AIR, changes
+    changes = put((12, -59, 10), "carved_pumpkin[facing=west]")
+    assert changes.get((12, -60, 10)) == mc.BLOCK["kWaxedWeatheredCopperChest"] + 2 * 6 and changes.get((12, -59, 10)) == AIR, changes
     (golem,) = golems("kCopperGolem")
     assert golem.spawned[0] == (12.5, -58.95, 10.5), golem.spawned
+    assert golem.data[mc.COPPER_GOLEM_DATA["kWeatherState"]][1] == 2, golem.data
     # Lying down: the pattern may be turned any way.
     standing = {e.id for e in golems("kSnowGolem")}
     put((4, -60, 12), "snow_block")
@@ -34768,7 +34770,7 @@ def a_copper_golem_statue(srv: Server):
     a.sounds.clear()
     assert hit(at).get(at) == AIR
     (golem,) = of_type(a, "kCopperGolem").values()
-    assert golem.pos == (8.5, -60.0, 11.5), golem.pos
+    assert golem.spawned[0] == (8.5, -60.0, 11.5), golem.spawned       # (it is off as soon as it is there)
     assert S["kEntityCopperGolemSpawn"] in [s[0] for s in a.sounds], a.sounds
     run_command(a, "kill @e[type=copper_golem]")
     # Its name is its block entity's: picked with the block and its pose, kept through wax and the axe, the golem's again.

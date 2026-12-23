@@ -698,6 +698,7 @@ class Game {
     nbt::Tag kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const;
     // BaseContainerBlockEntity.canOpen: does what the player holds open the lock, if there is one?
     bool unlocks(u32 keep, const ItemStack& held) const;
+    bool has_lock(u32 keep) const;
     // The entry of opaque_ beside a block entity whose block is of this kind (kNone: none), and how many bytes that is.
     u32 kept_of(const world::BlockEntityRef& ref, u32 kind) const;
     u32 kept_bytes(const world::BlockEntityRef& ref, u32 kind) const;
@@ -1360,6 +1361,7 @@ class Game {
     // in the slot `bolt`.
     u32 strike_lightning(double x, double y, double z, u32 cause = kNone, bool visual = false);
     void struck_by_lightning(u32 row, u32 bolt);
+    void thunder_hit(u32 row);  // Entity.thunderHit, of anybody ("super.")
     void tick_lightning(u32 slot, u32 row);
     struct Bolt {
         u32 slot = 0;
@@ -2328,6 +2330,7 @@ class Game {
     bool shear_somebody(proto::BlockPos at, const ItemStack& tool);
     bool shears_ready(u32 row) const;
     void shear_copper_golem(u32 row, u32 source);
+    void golem_built(u32 row, u32 weather);  // CopperGolem.spawn (mob_copper_golem.cpp)
     void shear_sulfur_cube(u32 row);
     bool sulfur_cube_swallows(u32 row, const ItemStack& stack);
     bool feed_sulfur_cube(proto::BlockPos at, const ItemStack& stack);
@@ -3958,6 +3961,7 @@ class Game {
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     Used use_statue(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     static u32 statue_output_signal(world::BlockState state, const world::BlockInfo& info);
+    bool golem_stands_still(u32 row, proto::BlockPos pos, u32 pose);
     ItemStack statue_item(proto::BlockPos pos, world::BlockState state);
     world::BlockState dried_ghast_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     void dried_ghast_placed_by(proto::BlockPos pos, world::BlockState state);
@@ -5067,6 +5071,7 @@ class Game {
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
+    bool chest_blocked(proto::BlockPos at) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;
@@ -5265,13 +5270,18 @@ class Game {
     world::BlockState sign_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                          proto::BlockPos at, bool replacing_clicked) const;
     world::BlockState chest_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at, u32 face) const;
+    world::BlockState copper_chest_at(const world::BlockInfo& block, u32 facing, proto::BlockPos at) const;
     void open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots = 0,
                    bool crafter = false, bool shulker = false);
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
-    void chest_opened(u32 chest, u32 by);
+    void chest_opened(u32 chest, u32 by);  // (`by`: a row - a player's, or a copper golem's)
     void chest_closed(u32 chest, u32 by);
+    u32 chest_users(proto::BlockPos pos, u32 chest);
+    // ...of whom the copper golems: those that say they stand at one with its lid up (server/mobs/mob_copper_golem.cpp).
+    u32 golems_at_chest(proto::BlockPos pos);
+    std::vector<entity::Handle> chest_golems_;
     void lid_moved(u32 chest, bool open, u32 by);
     void trapped_chest_count_changed(proto::BlockPos pos);
     void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);

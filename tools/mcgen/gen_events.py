@@ -78,7 +78,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "MushroomCow.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "AbstractHorse.handleEating": ("EAT", "server/mobs/mob_horse.cpp"),
     "Fox$FoxEatBerriesGoal.pickSweetBerries": ("BLOCK_CHANGE", "server/mobs/mob_fox.cpp"),
-    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/shearing.cpp"),
+    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/mob_copper_golem.cpp"),
     "SnowGolem.aiStep": ("BLOCK_PLACE", "server/mobs/mob_snow_golem.cpp"),
     "SnowGolem.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "server/mobs/mob_nautilus.cpp"),

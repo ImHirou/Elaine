@@ -44,7 +44,7 @@ SOUND_BY_HAND = {
     ("getHurtSound", "Wolf"): ("variant", "wolf_sound_variant", "hurt_sound"),      # (its armor's, where that took the hit: server/mobs/mob_wolf.cpp)
     ("getDeathSound", "Wolf"): ("variant", "wolf_sound_variant", "death_sound"),
     ("getHurtSound", "Armadillo"): "ARMADILLO_HURT",                # not scared: that is a brain's
-    ("getHurtSound", "CopperGolem"): "COPPER_GOLEM_HURT",           # WeatherState.UNAFFECTED: nothing weathers a golem here
+    ("getHurtSound", "CopperGolem"): "COPPER_GOLEM_HURT",           # WeatherState.UNAFFECTED; one that has weathered: its hook
     ("getDeathSound", "CopperGolem"): "COPPER_GOLEM_DEATH",
     ("getHurtSound", "Creaking"): None,                             # not bound to a heart: Monster's
     ("getHurtSound", "Drowned"): ("water", "DROWNED_HURT_WATER", "DROWNED_HURT"),

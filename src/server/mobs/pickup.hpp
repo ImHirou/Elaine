@@ -5,6 +5,7 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows.
 #pragma once
 
+#include <cmath>
 #include <span>
 
 #include "base/types.hpp"
@@ -42,5 +43,16 @@ inline constexpr float kGuaranteedDrop = 2.0f;
 inline bool armor_slot(u32 slot) { return slot >= item::equip::kFeet && slot <= item::equip::kBody; }
 // EquipmentSlot.limit: "countLimit > 0 ? stack.split(countLimit) : stack" - a hand holds the whole stack, what is worn is one.
 inline u32 taken_of(u32 slot, u32 count) { return slot <= item::equip::kOffhand || count == 0 ? count : 1; }
+
+// BehaviorUtils.throwItem: "targetPos.subtract(thrower.position()).normalize().multiply(throwVelocity)" - how fast what somebody
+// at `from` throws at `to` flies.
+inline void throw_velocity(const double (&from)[3], const double (&to)[3], const double (&speed)[3], double (&out)[3]) {
+    const double x = to[0] - from[0], y = to[1] - from[1], z = to[2] - from[2];
+    const double length = std::sqrt(x * x + y * y + z * z);
+    const bool none = length < 9.999999747378752E-6;  // Vec3.normalize: "dist < 1.0E-5F ? Vec3.ZERO"
+    out[0] = (none ? 0.0 : x / length) * speed[0];
+    out[1] = (none ? 0.0 : y / length) * speed[1];
+    out[2] = (none ? 0.0 : z / length) * speed[2];
+}
 
 }  // namespace server::pickup

@@ -148,7 +148,7 @@ struct ClassHooks {
     // remove(reason), before anything of it is gone. `leaves`: it is not destroyed (it goes to another dimension, its chunk is
     // unloaded).
     void (*removed)(Game& g, u32 slot, bool leaves) = nullptr;
-    // thunderHit. True: that is all - nothing of Entity's.
+    // thunderHit. True: that is all - nothing of Entity's, which is Game::thunder_hit where a class has something behind it.
     bool (*struck)(Game& g, u32 row, u32 bolt) = nullptr;
 
     // ---- where it is, and who is about it
