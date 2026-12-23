@@ -58,6 +58,8 @@ def record(p) -> dict:
         begin((x - 7, y - 2, z))
         for lo, hi, block in build:
             lock.console(f"fill {at(lo)} {at(hi)} minecraft:{block}")
+            if block == "water":
+                lock.run(80)        # (It runs as far as it goes first: when the vex sets out is drawn, and what pushes it is not to be.)
         eid, tag = p.summon_even("vex", x, float(y), z, hurt + ",NoGravity:1b" + more)
         for _ in range(12):
             lock.run(1)
