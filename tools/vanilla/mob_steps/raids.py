@@ -312,8 +312,8 @@ def record(p) -> dict:
 
             # (When its chunk is nobody's any more is not a tick that is known: a server lets go of it beside its ticks. So: a few, of a hundred.)
             def all_go(dx: int) -> None:
-                for name in (p.name_a, p.name_b):
-                    lock.console(f"execute as {name} at {name} run tp @s ~{dx} ~ ~")
+                for bot in (a, b):
+                    lock.console(f"tp {bot.name} {bot.pos[0] + dx!r} {bot.pos[1]!r} {bot.pos[2]!r}")
                 lock.sync()
                 for bot in (a, b):
                     lock.chunks(bot)
@@ -340,7 +340,8 @@ def record(p) -> dict:
             step(1)
             facts = comes(1, {"pillager": 4})
             # All of them are out of its reach: it looks for them once a second, and as it finds nobody the next wave comes, there and then.
-            lock.console("execute as @e[type=#minecraft:raiders] at @s run tp @s ~200 ~ ~")
+            x, y, z = w((8, 0, 8))
+            lock.console(f"tp @e[type=#minecraft:raiders] {x + 200.5!r} {y} {z + 0.5!r}")
             lock.sync()
             facts = {"wave": facts["comes in tick"], "the next": wait(lambda: count("#minecraft:raiders", "{Wave:2,CanJoinRaid:1b}") > 0, 40), "bar": bar()}
             out.append(("a wave is out of reach", facts))
@@ -352,8 +353,10 @@ def record(p) -> dict:
             facts["bar"] = bar()
             celebrate = lambda: [bool(a.data.get(eid, {}).get(CELEBRATES)) for eid in (e for e, (kind, _) in a.mobs.items()     # noqa: E731
                                  if kind == mc.ENTITY_TYPE["kPillager"])]
-            facts["they celebrate"] = all(celebrate())
-            facts["bar goes after"] = wait(lambda: not bars, 620)
+            # (Who was on its way to a bed goes there first.)
+            took = wait(lambda: bool(celebrate()) and all(celebrate()), 300)
+            facts["they celebrate"] = took is not None
+            facts["bar goes after"] = (took or 300) + (wait(lambda: not bars, 620) or 0)
             step(4)
             facts["they celebrate then"] = any(celebrate())
             facts["of a raid"] = p.query("@e[type=pillager,limit=1]", "RaidId")
