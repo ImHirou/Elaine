@@ -39,7 +39,7 @@ struct Chest {
     static constexpr u32 kSlots = 27;
     ItemStack items[kSlots];
     i32 x = 0, y = 0, z = 0;
-    u16 open = 0;        // ContainerOpenersCounter.openCount: players that have it open
+    u16 open = 0;        // ContainerOpenersCounter.openCount: who has it open - players, copper golems
     bool alive = false;  // false: a free entry of the store
     bool waits = false;  // an entry of Game::loot_waits_
     // Of a hopper (which holds five of the stacks): HopperBlockEntity.cooldownTime and tickedGameTime.

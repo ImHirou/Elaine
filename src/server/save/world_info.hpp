@@ -75,8 +75,8 @@ struct WorldKept {
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
     CustomBars bars;      // CustomBossEvents: the bars of /bossbar
-    KeptRules rules;      // GameRuleMap: the game rules somebody has set
     TraderVisits trader;  // WanderingTraderData: when the next trader may come
+    KeptRules rules;      // GameRuleMap: the game rules somebody has set
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];

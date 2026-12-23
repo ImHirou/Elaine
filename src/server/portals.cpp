@@ -446,6 +446,15 @@ void rebase_saved(std::vector<u8>& saved, i64 ahead) {
         if (at.numeric() && at.as_long() > 0) w.put_long(key, rebased(at.as_long(), ahead, 1));
     };
     for (const std::string_view key : proto::gen::mobs::kSavedTimes) moved(doc.root().get(key), key);
+    // ...and in which tick a mob that listens heard what it takes next (VibrationSelector: an allay, a warden): one that is still
+    // to come would leave it deaf until then.
+    if (const nbt::Tag tick = doc.root().get("listener").get("selector").get("tick"); tick.numeric() && tick.as_long() > 0) {
+        w.begin_compound("listener");
+        w.begin_compound("selector");
+        moved(tick, "tick");
+        w.end_compound();
+        w.end_compound();
+    }
     w.end_compound();
     nbt::Doc over;
     if (over.parse({times.data, times.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;

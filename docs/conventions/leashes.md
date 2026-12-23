@@ -8,7 +8,7 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 | Where | What |
 |---|---|
 | `tools/mcgen/gen_leashes.py` -> `leashes.hpp` | a row an entity type: whether a lead may hold it and by what (`kCan*`), how long the lead is before it pulls and before it snaps, how fast it follows, four leads or one. Every class of the jar that says something of its own about a lead is a word of its tables, held to the class's code |
-| `src/entity/leads.hpp`, `Store::leads`, `Store::homes` | the record of each that is on a lead, and of each that has a home, by slot (`BySlot`): nobody else pays more than `none()` |
+| `src/entity/leads.hpp`, `Store::leads`, `Store::homes` | the record of each that is on a lead, and of each that has a home, by slot (`BySlot`): nobody else pays more than `none()`. A home is made and dropped by `Game::set_home`, `clear_home` |
 | `src/phys/leash.hpp` | the pull: where a lead is made fast to either, the spring, the turning. Pure; `phys::angular_friction` is what is left of the turning a tick later |
 | `src/server/entities/leashes.cpp` | everything else |
 
@@ -34,9 +34,12 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   player rows is turned by a pull and no more: its velocity is nought on the server, and its client knows of no pull. It snaps as any.
 - **A dispenser's shears** cut the leads of the first in the block that has any, of what does not live too (`living_in_block(...,
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
-- **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
-  yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
-- **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
+- **What a class says of itself is a row**, not a test of a type in `leashes.cpp` - and where that row is `kCanUnlessAngry`, who has an
+  anger is not led while it lasts (`neutral_of`, `angry`: a wolf's "!isAngry()"), and its hook `can_be_leashed` is asked (the
+  nautiluses: not while one is after somebody). A class with neither is led always.
+- **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
+  holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's, in its
+  `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in

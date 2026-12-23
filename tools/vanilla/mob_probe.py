@@ -283,6 +283,9 @@ MOBS = {
     "frog": {"lure": "kSlimeBall", "floats": False, "brain": True,
              "tag": ',Brain:{memories:{"minecraft:long_jump_cooling_down":{value:100000}}}'
                     ',attributes:[{id:"minecraft:movement_speed",base:0d}]'},
+    # (#axolotl_food. On land with water within six blocks it would be off to that: TryFindLiquid.)
+    "axolotl": {"lure": "kTropicalFishBucket", "floats": False, "brain": True,
+                "tag": ',attributes:[{id:"minecraft:movement_speed",base:0d}]'},
 }
 # Who asks for a path, by the goal that runs when it is there: the reach it asks with, and whether the mob has
 # a target then (Mob.getMaxFallDistance: with one it takes falls it would not take without).
@@ -660,6 +663,16 @@ def scenarios() -> list[dict]:
         start=(2, -2, 8), goal=(10, -2, 8), wet=True)
     add("a frog in a pit of water, the lure behind a wall: the search runs out", pool(1, 5), ((6, -3, -1), (6, 3, SIZE), "stone"),
         mob="frog", start=(2, -3, 8), goal=(9, 0, 8), wet=True)
+    # An axolotl: AmphibiousNodeEvaluator as it is, with none of a frog's own of it.
+    add("an axolotl, flat", mob="axolotl")
+    add("an axolotl in deep water", pool(1, 13), mob="axolotl", start=(2, -3, 8), goal=(10, -1, 8), wet=True)
+    add("an axolotl in water and a wall to swim over", pool(1, 13), ((6, -3, -1), (6, -2, SIZE), "stone"), mob="axolotl", start=(2, -3, 8),
+        goal=(10, -3, 8), wet=True)
+    add("an axolotl in water and a wall to dive under", pool(1, 13), ((6, -2, -1), (6, 1, SIZE), "stone"), mob="axolotl", start=(2, -1, 8),
+        goal=(10, -1, 8), wet=True)
+    add("an axolotl in water comes ashore", pool(1, 6), mob="axolotl", start=(2, -2, 8), wet=True)
+    add("an axolotl in water among pillars", pool(1, 13), ((4, -3, 8), (4, -1, 8), "stone"), ((6, -3, 6), (6, -1, 7), "stone"),
+        ((7, -3, 9), (7, -1, 10), "stone"), ((8, -2, 8), "stone"), mob="axolotl", start=(2, -2, 8), goal=(10, -2, 8), wet=True)
     return out
 
 
@@ -7728,7 +7741,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         bucketed("tropical_fish", ",Variant:918529", KEPT % "" + ',"minecraft:tropical_fish/pattern":"betty","minecraft:tropical_fish/base_color":"red",'
                  '"minecraft:tropical_fish/pattern_color":"white"', "FromBucket", "Variant")
         bucketed("pufferfish", ",PuffState:2", KEPT % "", "FromBucket")
-        # (One that is kept young: any other is older by the ticks that ran - there, and not here, where a tadpole does not grow yet.)
+        # (One that is kept young: any other is older by the ticks that ran.)
         bucketed("tadpole", ",Age:1234,AgeLocked:1b", KEPT % ",Age:77,AgeLocked:1b", "FromBucket", "Age", "AgeLocked")
         bucketed("axolotl", ",Variant:4,Age:-600,AgeLocked:1b", KEPT % ",Age:-600,AgeLocked:1b" + ',"minecraft:axolotl/variant":"blue"',
                  "FromBucket", "Variant", "Age", "AgeLocked")

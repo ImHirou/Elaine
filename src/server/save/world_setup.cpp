@@ -316,6 +316,9 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
     yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
     yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
+    yyjson_mut_val* trader = yyjson_mut_obj_add_obj(doc, root, "wandering_trader");
+    yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
+    yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
     if (std::ranges::find(kept.rules.has, true) != std::end(kept.rules.has)) {
         yyjson_mut_val* rules = yyjson_mut_obj_add_obj(doc, root, "game_rules");
         for (u32 i = 0; i < kGameRuleCount; ++i) {
@@ -326,9 +329,6 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
                                                   : yyjson_mut_sint(doc, kept.rules.value[i]));
         }
     }
-    yyjson_mut_val* trader = yyjson_mut_obj_add_obj(doc, root, "wandering_trader");
-    yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
-    yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
     if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)
         yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
         for (const RandomSequence& s : kept.sequences) {

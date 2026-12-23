@@ -55,8 +55,8 @@ timer, then `reward_trade_xp`. `kTradeUpdated` is `notifyTradeUpdated`: yes or n
 are the `Game::villager_*`, which hand on to `Villagers`. Its Brain is another file's (`mob-brains.md`), and calls the same functions.
 
 - **It sells what its trade has for its level** (`update_trades`), two offers a level, made as it is first asked for them: one that a tag
-  makes a master of begins with the fifth level's alone. Another trade is no offers (`Villagers::set_profession`). Of no trade, of a nitwit
-  and of a child nobody is shown anything: it shakes its head (`set_unhappy`).
+  makes a master of begins with the fifth level's alone. When it changes its trade they are gone (`Villagers::set_profession`). One with
+  no trade, a nitwit and a child show nobody anything: they shake their head (`set_unhappy`).
 - **It rises with the trade itself** (`reward_trade_xp`): what the offer says is its experience, and with 10, 70, 150 and 250 of it it is
   of the next level - one level a trade, whatever it has -, with that level's offers behind those it has and regeneration for ten seconds.
 - **What it asks is of who looks** (`update_special_prices`): all it has heard of them times the offer's multiplier, floored, off the

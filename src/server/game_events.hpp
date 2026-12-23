@@ -25,6 +25,7 @@ struct EventSource {
     bool there = false;         // (else null: nobody did it)
     bool has_owner = false;     // VibrationInfo.projectileOwnerUuid: whose shot it is
     bool has_player = false;    // SculkShriekerBlockEntity.tryGetPlayer of it: it, or whose shot or whose item it is
+    bool living = false;        // it is a LivingEntity (of one read from a tag: not known, and asked of whoever has its uuid)
     entity::Handle entity = 0;  // 0: read from a tag, and looked up by its uuid
     Uuid uuid{}, owner{}, player{};
 };
@@ -72,6 +73,38 @@ struct Ear {
     Vibrations heard;
 };
 
+// What a mob that listens keeps behind its mind (ClassHooks::ear): its VibrationSystem.Data - and where its listener is on
+// record.
+struct MobEar {
+    Vibrations heard;
+    // DynamicGameEventListener.lastSection, by its height: the section its ears were in as the mob last came into another
+    // (ServerLevel.EntityCallbacks.onSectionChange), and which that was. Ears that a step up has taken over the next border stay
+    // where they are on record: what is told no nearer than that border is not told to them.
+    static constexpr i32 kNowhere = INT32_MIN;
+    i32 feet = kNowhere, listed = kNowhere;
+    void goes(i32 feet_now, i32 ears_now) {
+        if (UNLIKELY(feet_now != feet)) feet = feet_now, listed = ears_now;
+    }
+};
+
+// What a mob that listens is told of (ClassHooks::can_hear, told): the event, where it was, and GameEvent.Context's entity - who
+// is a row, or kNone: nobody, or somebody who is gone by now (`gone`: who lived - dead, as good as always).
+struct Told {
+    u32 event;
+    double x, y, z;
+    proto::BlockPos at;  // BlockPos.containing(sourcePosition)
+    u32 who;
+    bool gone;
+};
+// What has come to one (ClassHooks::heard): VibrationSystem.User.onReceiveVibration(level, pos, event, sourceEntity,
+// projectileOwner, receivingDistance). Who is not here is kNone.
+struct Heard {
+    u32 event;
+    proto::BlockPos at;
+    u32 who, owner;
+    float distance;
+};
+
 // Who listens, by where they are (EuclideanGameEventListenerRegistry: a list a section). Asked with every step anybody takes,
 // and by a hand's click in the middle of as many as a /fill sets, so what is asked of all of them is little:
 //   * a list for each kind of them - an event is looked for among those that could hear it, and if there are none it is over;
@@ -80,9 +113,14 @@ struct Ear {
 //     already in this tick; or -1: it is busy, and hears nothing before it is through). Sixteen are asked at once.
 // So one that is busy costs a sixteenth of a comparison, and one that is not is asked once for all - what it hears makes it busy.
 // The order within a section is nobody's to see: each hears for itself (and catalysts are told in the order of `came`).
+//
+// Those that go about with a mob (DynamicGameEventListener) are kinds of their own in the same map of columns, and listed by
+// their column alone: where in it its ears are, and whether they are busy, the mob is asked - they are few, and elsewhere every
+// tick.
 class Listeners {
   public:
-    enum Kind : u8 { kSensors, kShriekers, kCatalysts, kKinds };
+    enum Kind : u8 { kSensors, kShriekers, kCatalysts, kWardens, kAllays, kKinds };
+    static constexpr Kind kFirstMob = kWardens;
     static constexpr u32 kSide = 64;
     static constexpr u32 kLanes = 16;
 
@@ -96,7 +134,7 @@ class Listeners {
         std::vector<u64> came;
     };
 
-    bool any() const { return count_[kSensors] + count_[kShriekers] + count_[kCatalysts] != 0; }
+    bool any() const { return total_ != 0; }
     u32 count(Kind kind) const { return count_[kind]; }
 
     // `radius`: GameEventListener.getListenerRadius (of this version's 8 or 16; sixteen bits of a square bear 181).
@@ -123,7 +161,7 @@ class Listeners {
         if (gadget >= place_.size()) place_.resize(gadget + 1);
         place_[gadget] = i;
         f.rows[static_cast<u32>(cz) % kSide] |= 1ull << static_cast<u32>(cx) % kSide;
-        ++count_[kind];
+        ++count_[kind], ++total_;
     }
     void remove(Kind kind, u32 gadget, i32 x, i32 y, i32 z) {
         const u32 cell_at = cell_of(x >> 4, z >> 4);
@@ -137,7 +175,7 @@ class Listeners {
             place_[s->gadget[i]] = i;
         }
         s->reach[last] = -1;
-        --count_[kind];
+        --count_[kind], --total_;
         if (s->n != 0) return;
         std::vector<Section>& cell = fields_[kind].cells[cell_at];
         if (s != &cell.back()) *s = std::move(cell.back());
@@ -151,6 +189,38 @@ class Listeners {
     i32 reach(Kind kind, u32 gadget, i32 x, i32 y, i32 z) {
         const Section* s = find(kind, gadget, x, y, z);
         return s ? s->reach[place_[gadget]] : -1;
+    }
+
+    // One of a mob's kind, by the column of chunks its mob is in: its place among those of the column's cell, which it is taken
+    // out by - and whoever has that place then (a slot; ~0: nobody) is told so.
+    u32 add_mob(Kind kind, u32 slot, i32 cx, i32 cz) {
+        std::vector<std::vector<Mob>>& cells = mobs_[kind - kFirstMob];
+        if (cells.empty()) cells.resize(kSide * kSide);
+        std::vector<Mob>& cell = cells[cell_of(cx, cz)];
+        cell.push_back({slot, cx, cz});
+        fields_[kind].rows[static_cast<u32>(cz) % kSide] |= 1ull << static_cast<u32>(cx) % kSide;
+        ++count_[kind], ++total_;
+        return static_cast<u32>(cell.size()) - 1;
+    }
+    u32 remove_mob(Kind kind, i32 cx, i32 cz, u32 place) {
+        std::vector<Mob>& cell = mobs_[kind - kFirstMob][cell_of(cx, cz)];
+        u32 filler = ~0u;
+        if (place + 1 != cell.size()) cell[place] = cell.back(), filler = cell[place].slot;
+        cell.pop_back();
+        if (cell.empty()) fields_[kind].rows[static_cast<u32>(cz) % kSide] &= ~(1ull << static_cast<u32>(cx) % kSide);
+        --count_[kind], --total_;
+        return filler;
+    }
+    // Every mob of this kind in the columns that something at a block may reach, being told `r` blocks about: f(slot), until one
+    // of them says false.
+    template <class F>
+    void mobs(Kind kind, i32 x, i32 z, i32 r, F&& f) const {
+        if (!about_block(kind, x, z, r)) return;
+        const i32 cx0 = java_sub(x, r) >> 4, cz0 = java_sub(z, r) >> 4, cx1 = java_add(x, r) >> 4, cz1 = java_add(z, r) >> 4;
+        for (i32 cx = cx0; cx <= cx1; ++cx)
+            for (i32 cz = cz0; cz <= cz1; ++cz)
+                for (const Mob& m : mobs_[kind - kFirstMob][cell_of(cx, cz)])
+                    if (m.cx == cx && m.cz == cz && !f(m.slot)) return;
     }
 
     // May anybody of this kind listen in these columns of chunks (no more than 64 either way)?
@@ -211,7 +281,11 @@ class Listeners {
   private:
     struct Field {
         u64 rows[kSide] = {};
-        std::vector<std::vector<Section>> cells;  // (none before the first listener)
+        std::vector<std::vector<Section>> cells;  // (none before the first listener; none at all of a mob's kind)
+    };
+    struct Mob {
+        u32 slot;
+        i32 cx, cz;
     };
     static u32 cell_of(i32 cx, i32 cz) { return static_cast<u32>(cz) % kSide * kSide + static_cast<u32>(cx) % kSide; }
     static Section* section(std::vector<Section>& cell, i32 cx, i32 sy, i32 cz) {
@@ -225,10 +299,33 @@ class Listeners {
         return s && place_[gadget] < s->n && s->gadget[place_[gadget]] == gadget ? s : nullptr;
     }
 
-    u32 count_[kKinds] = {};
+    u32 count_[kKinds] = {}, total_ = 0;
     u64 came_ = 0;
     Field fields_[kKinds];
     std::vector<u32> place_;  // of a listener's gadget: which of its section's it is
+    std::vector<std::vector<Mob>> mobs_[kKinds - kFirstMob];  // (none before the first of its kind)
 };
+
+// The mobs that listen, in the order of their kinds: whose, how far about (GameEventListener.getListenerRadius: of its
+// vibrations; of what its class is told at once, 0 where it is told of nothing so), from where up its feet
+// (EntityPositionSource.yOffset: the eyes it was made with).
+struct MobListener {
+    u16 type;
+    i32 radius, told_radius;
+    float up;
+};
+inline constexpr MobListener kMobListeners[] = {
+    // Warden.VibrationUser
+    {proto::gen::entity_type::kWarden, 16, 0, proto::gen::entity_type::kInfo[proto::gen::entity_type::kWarden].eye_height},
+    // Allay.VibrationUser; Allay.JukeboxListener: "GameEvent.JUKEBOX_PLAY.value().notificationRadius()"
+    {proto::gen::entity_type::kAllay, 16, 10, proto::gen::entity_type::kInfo[proto::gen::entity_type::kAllay].eye_height},
+};
+static_assert(std::size(kMobListeners) == Listeners::kKinds - Listeners::kFirstMob);
+// Which of them a type is of; kKinds: it does not listen.
+constexpr Listeners::Kind mob_listener(u32 type) {
+    for (u32 i = 0; i < std::size(kMobListeners); ++i)
+        if (kMobListeners[i].type == type) return static_cast<Listeners::Kind>(Listeners::kFirstMob + i);
+    return Listeners::kKinds;
+}
 
 }  // namespace server

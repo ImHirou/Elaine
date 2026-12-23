@@ -1418,11 +1418,13 @@ struct LevelParticles {
     };
     const Trail* trail = nullptr;
     // VibrationParticleOption (VIBRATION), in the same place: where it goes - a PositionSource: its type in
-    // minecraft:position_source_type, `block` (0) or `entity`, and that type's own, a block's position as a long - and in how
-    // many ticks it is there (a VarInt).
+    // minecraft:position_source_type, `block` (0) or `entity` (1), and that type's own, a block's position as a long, an entity's
+    // id (a VarInt) and how far over its feet (a float) - and in how many ticks it is there (a VarInt).
     struct Vibration {
         i32 x, y, z;
         u32 ticks;
+        i32 entity = -1;  // EntityPositionSource: of whom - then the block is not told; -1: a BlockPositionSource
+        float up = 0;     // ...yOffset
     };
     const Vibration* vibration = nullptr;
     // SpellParticleOption (EFFECT, INSTANT_EFFECT), in the same place: its colour (an int, -1: white) and its power (a float).
@@ -1431,7 +1433,7 @@ struct LevelParticles {
         float power;
     };
     const Spell* spell = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 8 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
     u8* encode(u8* p) const {
         p = put_varint(p, particle);
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
@@ -1439,9 +1441,13 @@ struct LevelParticles {
         if (trail)
             p = put_varint(put_be32(put_f64(put_f64(put_f64(p, trail->x), trail->y), trail->z), static_cast<u32>(trail->color)),
                            trail->duration);
-        if (vibration)
-            p = put_varint(put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z)),
-                           vibration->ticks);
+        if (vibration) {
+            if (vibration->entity >= 0)
+                p = put_f32(put_varint(put_varint(p, 1), static_cast<u32>(vibration->entity)), vibration->up);
+            else
+                p = put_be64(put_varint(p, 0), pack_block_pos(vibration->x, vibration->y, vibration->z));
+            p = put_varint(p, vibration->ticks);
+        }
         if (spell) p = put_f32(put_be32(p, static_cast<u32>(spell->color)), spell->power);
         p = put_bool(put_bool(p, override_limiter), always_show);
         p = put_f64(put_f64(put_f64(p, x), y), z);

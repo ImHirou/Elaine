@@ -20,7 +20,7 @@
 //   * the skeletons that a bolt of lightning leaves on their horses (SkeletonTrapGoal, a skeleton horse's:
 //     server/mobs/mob_horse.cpp);
 //   * a strider's, which are its class's (mob_strider.cpp, where that is);
-//   * a drowned's draw of a structure's (worldgen/mobs.cpp makes both there), and what a zombie nautilus remembers.
+//   * a drowned's draw of a structure's (worldgen/mobs.cpp makes both there).
 #include "server/mobs/jockeys.hpp"
 
 #include <algorithm>
