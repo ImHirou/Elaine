@@ -79,12 +79,15 @@ struct ClassCode<Pillager> {
     }
 
     // readAdditionalSaveData: "readInventoryFromTag(input); setCanPickUpLoot(true)" - whatever its tag says of that.
+    // (InventoryCarrier: a tag without the list leaves what it carries as it is; the stacks of one go in as
+    // SimpleContainer.addItem puts them, and what there is no room for is gone.)
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
-        std::span<ItemStack> carried = of(m).inventory;
-        for (ItemStack& s : carried) s = {};
-        if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList)
+        if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList) {
+            std::span<ItemStack> carried = of(m).inventory;
+            for (ItemStack& s : carried) s = {};
             for (const nbt::Tag e : list.elements())
                 if (ItemStack s; item::stack_from_nbt(e, s, true) == item::Verdict::kOk) item::add_to(carried, std::move(s));
+        }
         g.ents_.make_cold(row).bits |= entity::cold::kPickUpLoot;
     }
     // writeInventoryToTag: those that are there, in their order.

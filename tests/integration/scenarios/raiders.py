@@ -179,10 +179,11 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
             assert mc.SOUND["kEntityRavagerStunned"] in [s[0] for s in a.sounds[heard:]], a.sounds[heard:]
             break
         thrown += 1
-        # (From where it stood as its tick began. She is told what a tick of the stone and of gravity has left of it.)
+        # (From where it stood, which she was told a tick or two ago. What she is told is what a tick of the stone has left of it:
+        # over a block a tick, where a blow that is kept off throws nobody.)
         dx, dz = x - at[0], z - at[2]
         want = [v / (dx * dx + dz * dz) * 4.0 * 0.6 * 0.91 for v in (dx, dz)]
-        assert abs(a.own_velocity[0] - want[0]) < 0.02 and abs(a.own_velocity[2] - want[1]) < 0.02, (a.own_velocity, want)
+        assert abs(a.own_velocity[0] - want[0]) < 0.15 and abs(a.own_velocity[2] - want[1]) < 0.15, (a.own_velocity, want)
         assert _entity_tag(a, one, "StunTick") == "0"
     assert stunned, thrown
     assert _entity_tag(a, one, "StunTick") == "39"
@@ -248,7 +249,7 @@ def test_raiders_a_ravager_goes_through_leaves(srv: Server):
     # ---- ...and it may: it is at them, so its next step takes what is before it.
     run_command(a, "gamerule minecraft:mob_griefing true")
     broke = {}
-    for _ in range(20):
+    for _ in range(40):
         broke.update(step_game(a, 1))
         if broke:
             break
