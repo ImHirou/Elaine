@@ -4844,16 +4844,17 @@ class Game {
     void bell_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // One that was rung (BellBlockEntity's fields): while it swings or hums, and as long as it does not look about it again.
     struct RingingBell {
-        proto::BlockPos pos{};
+        u32 gadget = ~0u;                     // its Gadget, whose number is this entry and one; ~0: it is gone
         i64 searched = 0;                     // lastRingTimestamp: when it last looked who is about it (`looked`: it has)
         i32 ticks = 0, resonation_ticks = 0;  // ticks, resonationTicks
         bool looked = false, shaking = false, resonating = false;
         std::vector<entity::Handle> near;  // nearbyEntities, of whom anything is asked
     };
     std::vector<RingingBell> bells_;
-    RingingBell& ringing_bell(proto::BlockPos pos);
+    RingingBell& ringing_bell(u32 gadget);
+    void bell_freed(u32 gadget);
     u32 hears_bell(const RingingBell& bell, entity::Handle who, double distance) const;
-    void bell_rings(proto::BlockPos pos);
+    bool bell_rings(proto::BlockPos pos);
     void tick_bells();
     // ---- the beacon (server/blocks/beacons.cpp): a Gadget, and an entry of beacons_
     Beacon* beacon_of(u32 gadget);
