@@ -633,10 +633,9 @@ void import_poi_chunk(nbt::Tag root, i32 cx, i32 cz, std::vector<world::poi::Rec
             const poi::Types type = poi::types_named(text(r.get("type")), false);
             if (!type || !pos.collection() || pos.size() != 3 || !three_ints(pos, at)) continue;
             if (at[0] >> 4 != cx || at[2] >> 4 != cz) continue;
-            // "Codec.INT.optionalFieldOf("free_tickets", 0)": any int
+            // ("free_tickets" is not read: whoever holds the others is not in this world - import.hpp.)
             const u32 id = static_cast<u32>(std::countr_zero(type));
-            const i32 free = std::clamp<i32>(num(r.get("free_tickets")), 0, poi::kMaxTickets[id]);
-            out.push_back({{at[0], at[1], at[2]}, static_cast<u8>(id), static_cast<u8>(free)});
+            out.push_back({{at[0], at[1], at[2]}, static_cast<u8>(id), poi::kMaxTickets[id]});
         }
     }
 }
@@ -677,8 +676,8 @@ void poi_done(base::Task& t) {
     auto* job = static_cast<PoiJob*>(t.data);
     for (const world::poi::Record& r : job->found) job->index->put(r);
     if (job->unread)
-        LOG_WARN("%s: the points of interest of %u chunk(s) cannot be read: nobody holds any of them", job->mca.c_str(),
-                 job->unread);
+        LOG_WARN("%s: the points of interest of %u chunk(s) cannot be read: they are known when the chunks come",
+                 job->mca.c_str(), job->unread);
     delete job;
 }
 
@@ -779,6 +778,14 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             for (const nbt::Tag bar : bars.entries())
                 if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
                     LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
+    // When a trader comes (data/minecraft/wandering_trader.dat: WanderingTraderData's saved data).
+    std::vector<u8> trader_bytes;
+    nbt::Doc trader_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/wandering_trader.dat", trader_bytes, trader_doc)) {
+        const nbt::Tag said = trader_doc.root().get("data");
+        if (const nbt::Tag v = said.get("spawn_delay"); v.numeric()) info.kept.trader.spawn_delay = v.as_int();
+        if (const nbt::Tag v = said.get("spawn_chance"); v.numeric()) info.kept.trader.spawn_chance = v.as_int();
+    }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
     // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
     // of this one.)
@@ -892,7 +899,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         err = "import failed: " + shared.err;
         return false;
     }
-    // Who holds what of the points of interest: a file a dimension, of those that have any.
+    // The points of interest: a file a dimension, of those that have any.
     for (u32 d = 0; d < kDimensionCount; ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16);

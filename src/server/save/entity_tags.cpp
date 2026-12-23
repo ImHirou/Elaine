@@ -131,24 +131,14 @@ void read_anger(nbt::Tag tag, Tag& out) {
 constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       "FoodLevel",     "Gossips", "Xp",
                                               "LastRestock", "LastGossipDecay", "RestocksToday", "Brain"};
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
-constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
-constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
-constexpr std::string_view kPiglinKeys[] = {
-    "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
-constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
-                                            "CanJoinRaid",   "RaidId",       "SpellTicks"};
 constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
     std::span<const std::string_view> keys;
 } kUnread[] = {
-    {entity_type::kAllay, kAllayKeys},
     {entity_type::kCat, kCatKeys},
-    {entity_type::kPiglin, kPiglinKeys},
-    {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kVillager, kVillagerKeys},
-    {entity_type::kZombieNautilus, kNautilusKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
                           [](const auto& e) { return mobs::kMobOf[e.type] == mobs::kNoMob; }),
@@ -464,7 +454,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
             out.conversion_time = number(tag, "StrayConversionTime", -1);
-        } else if (classes & mobs::kClassZoglin) {  // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)"
+        } else if (classes & (mobs::kClassZoglin | mobs::kClassPiglin)) {
+            // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)" - and Piglin's, whose other keys its hook reads: how
+            // large it is, is asked before it is there (size_to_be).
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
         } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
             if (flag(tag, "sheared")) c.monster |= cold::kSheared;
@@ -704,9 +696,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     else
         ents_.leads.drop(slot);
     if (UNLIKELY(t.home.has_value()))
-        ents_.homes.make(slot) = *t.home;
+        set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
     else
-        ents_.homes.drop(slot);
+        clear_home(slot);
     if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
         const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
         set_beam_target(row, t.has_beam ? &beam : nullptr);

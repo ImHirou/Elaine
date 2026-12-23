@@ -1,19 +1,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Villages (docs/conventions/villages.md): what a vanilla world says of who holds its beds, who goes about in a village and who
-# attacks one, the cats that come to one, `/locate poi`, and how long players were near a chunk. Run in the names of run.py.
+# Villages (docs/conventions/villages.md): who goes about in a village and who attacks one, the cats that come to one, `/locate poi`, what an
+# import takes of vanilla's points of interest, how long players were near a chunk and what a mob costs. Run in the names of run.py.
 #
-# A place is a village by a bed that somebody *holds*, and only a villager's mind takes one: these worlds are vanilla's, written out
-# by hand (anvil_world), whose files say that somebody does.
+# A place is a village by a bed that somebody *holds*, and only a villager's mind takes one. So these worlds are vanilla's, written out by
+# hand (anvil_world), and beside them lies a `poi.bin` of ours, by hand as well, that says that somebody does.
 
 import contextlib
 
 VILLAGE_BED = {"id": "minecraft:red_bed", "properties": {"facing": "north", "occupied": "false"}}
 
 
-def _village_world(path: str, held: list, free: list = (), nothing_spawns: bool = False) -> None:
+def _poi_file(records: dict) -> bytes:
+    """`poi.bin` (world/poi.cpp, Index::write): u8 1, VarInt chunks, of each i32 x, i32 z and u8 sections - one here, the lowest: u8 which,
+    VarInt records, each in three bytes, the least first: its place (y << 8 | z << 4 | x), its type << 12, the tickets that are free << 17.
+    `records`: {(chunk x, chunk z): [(x, z, free), ...]}, beds that stand on the ground, sorted by nothing: whoever reads it does."""
+    home = int(re.search(r"kHome = (\d+);", (mc._gen_dir() / "poi.hpp").read_text()).group(1))
+    out = b"\x01" + mc.varint(len(records))
+    for (cx, cz), beds in records.items():
+        out += struct.pack(">iiBB", cx, cz, 1, 0) + mc.varint(len(beds))
+        for x, z, free in beds:
+            out += struct.pack("<I", 4 << 8 | (z & 15) << 4 | x & 15 | home << 12 | free << 17)[:3]
+    return out
+
+
+def _village_world(path: str, held: list, free: list = (), nothing_spawns: bool = False, inhabited: int = 0, vanillas: bool = False) -> None:
     """A vanilla world of nine chunks from the origin on, flat, by night, with beds: each at (x, z) of its head, its foot south of it. Those
-    of `held` have no ticket left (PoiRecord.Packed: "free_tickets", which a bed has one of). `nothing_spawns`: of the biome in which no
-    list has anything (minecraft:the_void)."""
+    of `held` have no ticket left, as our file says that is there already - which an import of a world without a `poi/` leaves
+    alone. `vanillas`: as vanilla's own says ("free_tickets", which a bed has one of), and there is none of ours. `nothing_spawns`: of the
+    biome in which no list has anything (minecraft:the_void). `inhabited`: how long players were near each chunk."""
     import gzip
     anvil_world(path)
     version = mc.META["world_version"]
@@ -24,16 +38,23 @@ def _village_world(path: str, held: list, free: list = (), nothing_spawns: bool 
             for south, part in ((0, "head"), (1, "foot")):
                 state = {"id": VILLAGE_BED["id"], "properties": {**VILLAGE_BED["properties"], "part": part}}
                 blocks.setdefault((x >> 4, (z + south) >> 4), {})[(x & 15, 4, (z + south) & 15)] = state
-            records.setdefault((x >> 4, z >> 4), []).append(
-                {"pos": mc.IntArray([x, -60, z]), "type": "minecraft:home", "free_tickets": tickets})
+            records.setdefault((x >> 4, z >> 4), []).append((x, z, tickets))
     overworld = os.path.join(path, "dimensions", "minecraft", "overworld")
     shutil.rmtree(os.path.join(overworld, "entities"))
     os.unlink(os.path.join(overworld, "region", "r.-1.-1.mca"))
     anvil_region(os.path.join(overworld, "region", "r.0.0.mca"), {
-        (x, z): anvil_chunk(x, z, blocks.get((x, z)), biomes={y: {"palette": [biome]} for y in range(-4, 20)})
+        (x, z): {**anvil_chunk(x, z, blocks.get((x, z)), biomes={y: {"palette": [biome]} for y in range(-4, 20)}),
+                 "InhabitedTime": mc.Long(inhabited)}
         for x in range(3) for z in range(3)})
-    anvil_region(os.path.join(overworld, "poi", "r.0.0.mca"), {
-        at: {"DataVersion": version, "Sections": {"-4": {"Valid": mc.Byte(1), "Records": of}}} for at, of in records.items()})
+    if vanillas:
+        anvil_region(os.path.join(overworld, "poi", "r.0.0.mca"), {
+            at: {"DataVersion": version, "Sections": {"-4": {"Valid": mc.Byte(1), "Records": [
+                {"pos": mc.IntArray([x, -60, z]), "type": "minecraft:home", "free_tickets": tickets} for x, z, tickets in of]}}}
+            for at, of in records.items()})
+    else:
+        os.makedirs(os.path.join(path, "chunks", "minecraft", "overworld"))
+        with open(os.path.join(path, "chunks", "minecraft", "overworld", "poi.bin"), "wb") as f:
+            f.write(_poi_file(records))
     data = os.path.join(path, "data", "minecraft")
     with open(os.path.join(data, "world_clocks.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"minecraft:overworld": {"total_ticks": mc.Long(17000)}}})))
@@ -45,12 +66,12 @@ def _village_world(path: str, held: list, free: list = (), nothing_spawns: bool 
 
 
 @contextlib.contextmanager
-def _village(held: list, free: list = (), nothing_spawns: bool = False, **settings):
+def _village(held: list, free: list = (), nothing_spawns: bool = False, inhabited: int = 0, vanillas: bool = False, **settings):
     """...and a server that runs it."""
     world = tempfile.mkdtemp(prefix="world-village-")
     srv = None
     try:
-        _village_world(world, held, free, nothing_spawns)
+        _village_world(world, held, free, nothing_spawns, inhabited, vanillas)
         srv = Server(EXE, world=world, start_timeout=30, **settings)
         yield srv
         assert srv.stop() == 0, srv.read_log()
@@ -63,7 +84,8 @@ def _village(held: list, free: list = (), nothing_spawns: bool = False, **settin
 
 
 def _village_aim(a: Client, e) -> tuple | None:
-    """Where the way leads that a mob goes, as an operator is told it."""
+    """Where the way leads that a mob goes, as an operator is told it. (GroundPathNavigation.findSurfacePosition: a target that is solid, as a
+    bed and a door are, is the first block over it that is not.)"""
     path = a.debug_values.get((e.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"]))
     return path["target"] if path else None
 
@@ -85,7 +107,7 @@ def test_village_a_zombie_goes_through_one_by_night():
                 aims.add(_village_aim(a, zombie))
             if len(aims - {None}) == 2 and zombie.pos[0] > 22.0:
                 break
-        assert aims - {None} == {(12, -60, 8), (28, -60, 8)}, (aims, zombie.pos)
+        assert aims - {None} == {(12, -59, 8), (28, -59, 8)}, (aims, zombie.pos)
         assert math.hypot(zombie.pos[0] - 28.5, zombie.pos[2] - 8.5) < 8.0, zombie.pos
 
         def never_goes(ticks: int) -> None:
@@ -107,8 +129,10 @@ def test_village_a_zombie_goes_through_one_by_night():
 
 @test()
 def test_village_a_zombie_breaks_its_way_in():
-    """...and through a door, where it may break one (Zombie.canBreakDoors): its way ends at the first wooden door on it, "createPath(doorPos,
-    0)", and there BreakDoorGoal has it."""
+    """...and through a door, where it may break one (Zombie.canBreakDoors): its way ends at the first wooden door on it - "createPath(doorPos,
+    0)", of which the target is the first block over the wall that the door is in -, and there BreakDoorGoal has it. (The leaf is on the
+    zombie's side of the doorway, where it runs against it with the end of its way still ahead: one that is on the far side
+    is not touched before the way is over, and then nothing begins.)"""
     with _village(held=[(28, 8)]) as srv:
         a = monster_start(srv)
         run_command(a, "difficulty hard")
@@ -118,7 +142,7 @@ def test_village_a_zombie_breaks_its_way_in():
             run_command(a, f"fill {box} stone")
         run_command(a, "fill 19 -60 8 19 -59 8 air")
         for y, half in ((-60, "lower"), (-59, "upper")):
-            run_command(a, f"setblock 19 {y} 8 oak_door[facing=west,half={half}]")
+            run_command(a, f"setblock 19 {y} 8 oak_door[facing=east,half={half}]")
         zombie = _mob(a, "kZombie", "summon zombie 14.5 -60 8.5 {CanBreakDoors:1b}")
         aims = set()
         for _ in range(400):
@@ -127,7 +151,7 @@ def test_village_a_zombie_breaks_its_way_in():
                 aims.add(_village_aim(a, zombie))
             if a.crack_log:
                 break
-        assert (19, -60, 8) in aims, (aims, zombie.pos)
+        assert (19, -56, 8) in aims, (aims, zombie.pos)
         assert a.crack_log and a.crack_log[0][:2] == (zombie.id, (19, -59, 8)), (a.crack_log, zombie.pos)
 
 
@@ -181,9 +205,8 @@ def test_village_stays_one():
     try:
         _village_world(world, held=[(12, 8)])
         srv = Server(EXE, world=world, start_timeout=30, chunk_unload_seconds=1)
-        assert os.path.exists(kept), "the import left no poi.bin"
         a = monster_start(srv)
-        assert goes(a), "nobody holds the bed of the vanilla world"
+        assert goes(a), "nobody holds the bed"
         got = run_command(a, "setblock 12 -60 8 red_bed[facing=north,part=head,occupied=true]")["blocks"]
         assert (12, -60, 8) in got, got
         assert goes(a), "the bed is slept in, and is nobody's"
@@ -220,7 +243,8 @@ def test_village_is_besieged():
     twenty zombies come, one in three ticks, each where of ten places within eight blocks of the same one a monster may stand in the
     village: by night one place in four (17 draws of 32 let one stand under the open sky, and 4 of 8 in the light the night leaves of it),
     so of twenty that are sent nineteen come. When they are through it is over. Where no bed is held none ever comes. (Thirty midnights
-    without one, where there is a village: 0.9 ** 30, one run in twenty-three - that half proves little by itself, and never fails.)"""
+    without one, where there is a village: 0.9 ** 30 - a siege that asked for none would be seen here in twenty-three runs of
+    twenty-four.)"""
     beds = [(8, 8), (40, 8), (8, 40), (40, 40)]         # (the village reaches from -16 to 64: whatever is within 40 blocks of her)
     with _village(held=beds, nothing_spawns=True, spawn_mobs="true") as srv:
         a = wet_start(srv)
@@ -229,11 +253,14 @@ def test_village_is_besieged():
         step_game(a, 5)
 
         def midnight() -> None:
+            """...of another day: "isBrightOutside()" is what ends a siege, and lets the next be set up."""
+            run_command(a, "time set 1000")
+            step_game(a, 2)
             run_command(a, "time set 17998")
             step_game(a, 6)
 
         came = {}           # its id -> the tick it was there in, from the first on
-        for _ in range(170):        # (0.9 ** 170: one run in sixty million)
+        for _ in range(120):        # (0.9 ** 120: one run in three hundred thousand)
             midnight()
             if of_type(a, "kZombie"):
                 break
@@ -323,6 +350,86 @@ def test_village_has_its_cats():
 
 
 @test()
+def test_village_of_an_import_is_nobodys():
+    """An import takes from vanilla's `poi/` what there is and where - also of a chunk that nobody has been to, which `/locate poi` finds -, and
+    not who holds it: the villagers stay behind as tags, and a bed that is held for one who never comes is nobody else's either. So the
+    bed that was slept in there makes no village: no zombie goes by it at night."""
+    with _village(held=[(12, 8), (300, 8)], vanillas=True) as srv:      # (the second in a chunk that vanilla never saved the blocks of)
+        since = len(srv.read_log())
+        srv.console("execute positioned 320 -60 8 run locate poi home")
+        srv.wait_log("The nearest minecraft:home is at [300, ~, 8] (20 blocks away)", since=since)
+        a = monster_start(srv)
+        assert run_command(a, "execute positioned 12 -60 12 run locate poi home")["said"][0]["with"][2] == 4
+        zombie = _mob(a, "kZombie", "summon zombie 4.5 -60 8.5")
+        for _ in range(60):
+            step_game(a, 2)
+            assert "MoveThroughVillageGoal" not in _running(a, zombie), zombie.pos
+
+
+@test()
+def test_village_long_lived_in_is_harder():
+    """DifficultyInstance: a place where players have been for fifty hours (3 600 000 ticks) is harder - by three quarters, and on hard by one,
+    of what the difficulty's number is multiplied with, which is three quarters in a young world. A husk's blow tells: with nothing
+    in its hand it makes hungry for seven seconds a whole step of it (Husk.doHurtTarget: "140 * (int) effectiveDifficulty"). On normal
+    2 x (0.75 + 0.75) = 3 and on hard 3 x (0.75 + 1) = 5.25 - where nobody has been, 1.5 and 2.25: 140 and 280."""
+    for inhabited, normal, hard in ((3_600_000, 420, 700), (0, 140, 280)):
+        with _village(held=[], inhabited=inhabited) as srv:
+            a = monster_start(srv)
+            run_command(a, "tp @s 24.5 -60 24.5")
+            change_mode(a, "gamemode survival")
+            for difficulty, ticks in (("normal", normal), ("hard", hard)):
+                run_command(a, f"difficulty {difficulty}")
+                run_command(a, "effect clear @s")
+                mark, had = len(a.effect_log), a.health
+                _mob(a, "kHusk", f"summon husk 29.5 -60 24.5 {{{_hurt_by('Alice')}}}")
+                for _ in range(60):
+                    step_game(a, 1)
+                    if a.health < had:
+                        break
+                hungry = [e[3:5] for e in a.effect_log[mark:] if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kHunger"]]
+                assert hungry == [(0, ticks)], (inhabited, difficulty, hungry, a.health)
+                run_command(a, "kill @e[type=husk]")
+                step_game(a, 22)
+
+
+@test()
+def test_village_endermen_cost_their_neighbours():
+    """NaturalSpawner.SpawnState.canSpawn: in a warped forest an enderman has a charge of 1, and one more comes only where the others' - each
+    over how far off it is - are 0.12 at the most together. So of a pack that comes at once no two are within eight blocks and a third, and
+    on forty-eight blocks by forty-eight, where no two are farther apart than 66.5, there are never more than nine: the tenth
+    would find 9 / 66.5 = 0.135. (Without that there would be seventy, their category's cap.)"""
+    world = tempfile.mkdtemp(prefix="world-village-")
+    srv = None
+    try:
+        anvil_world(world, spawn=("minecraft:the_nether", (4, 4, 4)))
+        forest = {y: {"palette": ["minecraft:warped_forest"]} for y in range(16)}
+        anvil_region(os.path.join(world, "dimensions", "minecraft", "the_nether", "region", "r.0.0.mca"), {
+            (x, z): anvil_chunk(x, z, ground="minecraft:netherrack", biomes=forest, bottom=0, count=16) for x in range(3) for z in range(3)})
+        srv = Server(EXE, world=world, start_timeout=30)
+        a = wet_start(srv)
+        run_command(a, "gamerule minecraft:spawn_mobs true")
+        run_command(a, "difficulty hard")
+        for _ in range(400):
+            step_game(a, 1)
+            if of_type(a, "kEnderman"):
+                break
+        pack = [e.spawned[0] for e in of_type(a, "kEnderman").values()]
+        assert pack, "no enderman came to a warped forest"
+        for one, other in itertools.combinations(pack, 2):
+            assert math.dist(one, other) >= 1 / 0.12 - 0.3, pack      # (a tick old, as they are shown)
+        for _ in range(30):
+            step_game(a, 20)
+            assert 1 <= len(of_type(a, "kEnderman")) <= 9, len(of_type(a, "kEnderman"))
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def test_village_poi_is_located():
     """`/locate poi` (LocateCommand.locatePoi): the nearest of a type or a tag within 256 blocks, held or not, in the words of the other two -
     of a tag with what was found behind it -, and how far off over the ground. What is asked for need not be in a chunk that is there: the
@@ -389,7 +496,7 @@ def test_village_poi_is_located():
 def test_village_time_players_were_near_a_chunk_is_kept():
     """ChunkAccess.inhabitedTime: a chunk that ticks with a player near it is a tick older with each - here sixty-four older with every
     sixty-fourth, whether mobs may spawn or not -, counted on from what the file says, and written with the chunk when that is. (What
-    asks for it, how hard a place is, no client is told.)"""
+    comes of it: test_village_long_lived_in_is_harder.)"""
     world = tempfile.mkdtemp(prefix="world-village-")
     srv = None
 

@@ -34,7 +34,7 @@ CAN = {
     "Hoglin": ("kCanAlways", "return 1;"),
     "Zoglin": ("kCanAlways", "return 1;"),
     "Wolf": ("kCanUnlessAngry", "this.isAngry()"),
-    "Nautilus": ("kCanUnlessAngry", "this.isAggravated()"),
+    "Nautilus": ("kCanUnlessAngry", "this.isAggravated()"),             # (ClassHooks::can_be_leashed, of both)
     "ZombieNautilus": ("kCanUnlessAngry", "this.isAggravated()"),       # ...nor while a mob rides it (isMobControlled)
     "CamelHusk": ("kCanUnlessMobRides", "this.isMobControlled()"),
     "ZombieHorse": ("kCanUnlessMobRides", "this.isMobControlled()"),    # ...but one that is tamed always

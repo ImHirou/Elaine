@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Who sells: AbstractVillager (26.3) - a villager and the wandering trader. What it offers, who trades with it now, the eight
-// stacks it carries, how long it shakes its head. docs/conventions/trading.md; server/mobs/merchants.cpp.
+// stacks it carries. docs/conventions/trading.md; server/mobs/merchants.cpp.
 #pragma once
 
 #include <vector>
@@ -21,13 +21,13 @@ struct Merchant {
     item::Offers offers;         // ...as far as they are made
     std::vector<u8> due;         // trade sets that are still to be drawn from, in their order: the first waits for a map's place
     entity::Handle trading = 0;  // tradingPlayer
-    i32 unhappy = 0;             // DATA_UNHAPPY_COUNTER
     item::ItemStack inventory[kInventory];
 
     // Who clicked while there was nothing to show it: it is as if it clicked again when there is (Game::offers_ready).
     entity::Handle asker = 0;
     u8 asker_hand = 0;
-    entity::Handle payer = 0;  // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
+    item::ItemStack asker_held;  // ...and what was in that hand
+    entity::Handle payer = 0;    // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
     // Where the maps lead that were looked for so far, by the row of gen::loot::kMaps, for as long as sets are due.
     struct Found {
         u32 map = 0;

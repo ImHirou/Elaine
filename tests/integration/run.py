@@ -6114,12 +6114,14 @@ def golems_are_built(srv: Server):
     assert all(changes.get(p) == AIR for p in ((8, -60, 10), (7, -59, 10), (8, -59, 10), (9, -59, 10), (8, -58, 10))), changes
     (golem,) = golems("kIronGolem")
     assert golem.spawned[0] == (8.5, -59.95, 10.5), golem.spawned
-    # Copper, of any age and waxed or not: a copper golem, where the pumpkin was.
+    # Copper, of any age and waxed or not: a copper golem, where the pumpkin was - as green as the copper, which is a chest of it
+    # now, turned as the pumpkin was (CarvedPumpkinBlock.replaceCopperBlockWithChest).
     put((12, -60, 10), "waxed_weathered_copper")
-    changes = put((12, -59, 10), "carved_pumpkin")
-    assert changes.get((12, -60, 10)) == AIR and changes.get((12, -59, 10)) == AIR, changes
+    changes = put((12, -59, 10), "carved_pumpkin[facing=west]")
+    assert changes.get((12, -60, 10)) == mc.BLOCK["kWaxedWeatheredCopperChest"] + 2 * 6 and changes.get((12, -59, 10)) == AIR, changes
     (golem,) = golems("kCopperGolem")
     assert golem.spawned[0] == (12.5, -58.95, 10.5), golem.spawned
+    assert golem.data[mc.COPPER_GOLEM_DATA["kWeatherState"]][1] == 2, golem.data
     # Lying down: the pattern may be turned any way.
     standing = {e.id for e in golems("kSnowGolem")}
     put((4, -60, 12), "snow_block")
@@ -10620,16 +10622,17 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown).
-    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle
-    grown with its twenty-fifth, the calf with its thirtieth."""
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a happy ghast.
+    Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle and
+    the ghast grown with their twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
     BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
     # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
     counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
-              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28)}
+              "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28),
+              "ghast": ("happy_ghast", "Age", -25)}
     for i, (tag, (kind, key, value)) in enumerate(counts.items()):
-        run_command(a, f'summon {kind} {81.5 + 2.5 * i} -60 8.5 {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
+        run_command(a, f'summon {kind} {81.5 + 2.5 * (i % 6)} -60 {8.5 + 5 * (i // 6)} {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
 
     def told() -> dict:
         return {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", key)) for tag, (_, key, _) in counts.items()}
@@ -10641,19 +10644,21 @@ def an_age_waits_for_its_chunk(srv: Server):
 
     run_command(a, "tp @s 72.5 -60 8.5")
     a.sync_chunks(2, (4, 0))    # (as above: who is seen before that is taken away again, and what she knew of them is out of date)
-    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle"), ticks=1000)
-    (turtle,), (calf,) = of_type(a, "kTurtle").values(), [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
-    assert turtle.data[BABY] == YES, turtle.data
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kHappyGhast"),
+          ticks=1000)
+    (turtle,), (ghast,) = of_type(a, "kTurtle").values(), of_type(a, "kHappyGhast").values()
+    (calf,) = [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
+    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES, (turtle.data, ghast.data)
     step_game(a, 19)
-    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9}, told()
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "ghast": -6}, told()
     assert not of_type(a, "kItem")
     step_game(a, 1)
     (egg,) = of_type(a, "kItem").values()
     assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
     step_game(a, 4)
-    assert turtle.data[BABY] == YES and told()["turtle"] == -1, told()
+    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES and told()["turtle"] == told()["ghast"] == -1, told()
     step_game(a, 1)
-    assert turtle.data[BABY] == NO and told()["turtle"] == 0, told()
+    assert turtle.data[BABY] == NO and ghast.data[BABY] == NO and told()["turtle"] == told()["ghast"] == 0, told()
     step_game(a, 4)
     assert calf.data[BABY] == YES and told()["calf"] == -1, told()
     step_game(a, 1)
@@ -10686,7 +10691,7 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
 
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What has no mind and rests - a panda - is come by by no pass over the entities; one that rested in a chunk that ticks
+    """What rests - a panda that goes nowhere - is come by by no pass over the entities that move; one that rested in a chunk that ticks
     no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
     very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
@@ -10697,7 +10702,7 @@ def an_age_waits_once_a_pass(srv: Server):
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000}")
+    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000," + NO_SPEED + "}")
     until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
@@ -20648,7 +20653,7 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon panda 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
+        got = run_command(a, "summon parrot 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
         assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
@@ -21227,7 +21232,7 @@ def spawn_eggs(srv: Server):
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
     # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:fox",Age:-100}]'):
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]'):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -34768,7 +34773,7 @@ def a_copper_golem_statue(srv: Server):
     a.sounds.clear()
     assert hit(at).get(at) == AIR
     (golem,) = of_type(a, "kCopperGolem").values()
-    assert golem.pos == (8.5, -60.0, 11.5), golem.pos
+    assert golem.spawned[0] == (8.5, -60.0, 11.5), golem.spawned       # (it is off as soon as it is there)
     assert S["kEntityCopperGolemSpawn"] in [s[0] for s in a.sounds], a.sounds
     run_command(a, "kill @e[type=copper_golem]")
     # Its name is its block entity's: picked with the block and its pose, kept through wax and the axe, the golem's again.
@@ -38997,9 +39002,8 @@ def a_blast_finds_what_there_is_of_a_mob(srv: Server):
 
 @test()
 def what_nothing_moves_is_hurt_like_the_others(srv: Server):
-    """What nothing here moves yet - an allay, who an outpost comes with - is found by whatever
-    looks for who lives about a place: a creeper's blast (ServerExplosion.hurtEntities), of which one allay dies and one that is
-    hardy loses what two blocks leave of it; a sweep beside the pig that is hit (Player.doSweepAttack), a point; and an anvil that
+    """What nothing here moves yet - a mannequin - is found by whatever looks for who lives about a place: a creeper's blast
+    (ServerExplosion.hurtEntities), of which one mannequin dies and one that is hardy loses what two blocks leave of it; a sweep beside the pig that is hit (Player.doSweepAttack), a point; and an anvil that
     comes down on it (FallingBlockEntity.causeFallDamage). But nothing throws it, where it would never come down: it is told no
     velocity but that it has none (hurtMarked), and stands where it stood - and the pig beside it is thrown."""
     a = monster_start(srv)
@@ -39015,10 +39019,10 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
         assert mob.pos == at, mob.pos
 
     # A creeper lit by hand whose fuse is a tick long. Its power, three, reaches six blocks: two off, with nothing between, an
-    # entity loses ((1 - 2 / 6) ** 2 + (1 - 2 / 6)) / 2 * 7 * 6 + 1 of its points - and an allay has twenty.
+    # entity loses ((1 - 2 / 6) ** 2 + (1 - 2 / 6)) / 2 * 7 * 6 + 1 of its points - and a mannequin has twenty.
     cx, cz, mark = x + 8, z + 4, len(a.entity_log)
-    frail = _mob(a, "kAllay", f'summon allay {cx + 2} {y} {cz} {{Tags:["frail"]}}')
-    firm = _mob(a, "kAllay", f'summon allay {cx - 2} {y} {cz} {{Tags:["firm"],{hardy}}}')
+    frail = _mob(a, "kMannequin", f'summon mannequin {cx + 2} {y} {cz} {{Tags:["frail"]}}')
+    firm = _mob(a, "kMannequin", f'summon mannequin {cx - 2} {y} {cz} {{Tags:["firm"],{hardy}}}')
     run_command(a, f"summon creeper {cx} {y} {cz} {{Fuse:1s,ignited:1b,{NO_SPEED}}}")
     step_game(a, 2)
     assert len(a.explosions) == 1 and abs(100.0 - left("firm") - 24.3333) < 1e-3, (a.explosions, left("firm"))
@@ -39026,12 +39030,12 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
     stands("firm", firm, (cx - 2, y, cz), mark)
     step_game(a, 20)
     assert frail.id not in a.entities and firm.id in a.entities
-    # A rested sword in the hand of one who stands, at a pig two blocks off; the allay is a block beside that.
+    # A rested sword in the hand of one who stands, at a pig two blocks off; the mannequin is a block beside that.
     give(a, 36, mc.ITEM["kIronSword"])
     hold(a, 0)
     a.send("move_player_status_only", b"\x01")
     pig = _mob(a, "kPig", f'summon pig {x + 2} {y} {z} {{Tags:["pig"],{hardy}}}')
-    beside = _mob(a, "kAllay", f'summon allay {x + 2} {y} {z + 1} {{Tags:["beside"],{hardy}}}')
+    beside = _mob(a, "kMannequin", f'summon mannequin {x + 2} {y} {z + 1} {{Tags:["beside"],{hardy}}}')
     settle(a, ticks=30)
     mark = len(a.entity_log)
     a.send_together(("attack", varint(pig.id)), ("punch",))
@@ -39041,7 +39045,7 @@ def what_nothing_moves_is_hurt_like_the_others(srv: Server):
     assert any(thrown(a, pig.id, mark)), a.entity_log[mark:]
     stands("beside", beside, (x + 2, y, z + 1), mark)
     # An anvil that is set six blocks over one falls on it.
-    under = _mob(a, "kAllay", f'summon allay {x - 5} {y} {z} {{Tags:["under"],{hardy}}}')
+    under = _mob(a, "kMannequin", f'summon mannequin {x - 5} {y} {z} {{Tags:["under"],{hardy}}}')
     mark, hits, had = len(a.entity_log), len(a.damage_events), left("under")
     setblock(a, (math.floor(x) - 5, math.floor(y) + 6, math.floor(z)), "anvil")
     step_game(a, 40)
@@ -40514,7 +40518,12 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "llama": {"max_health", "Health", "Strength", "Variant"}, "trader_llama": {"max_health", "Health", "Strength", "Variant"},
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
-         "turtle": {"home_pos"}, "phantom": {"anchor_pos"}}      # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+         "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
+         "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+         # (NautilusAi.initMemories: how long a pufferfish is let be)
+         "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"},
+         # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
+         "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
 NO_ANGER_AS_MADE = {"bee"}
@@ -40522,9 +40531,11 @@ NO_ANGER_AS_MADE = {"bee"}
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
+                 "fox": {"equipment"},
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
-                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"}}
+                 "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
+                 "piglin": {"equipment", "attack_damage", "armor", "armor_toughness"}}      # (a sword or a crossbow; one piece in ten of its armour)
 
 
 def _as_made(kind: str, entries: dict) -> dict:
@@ -40552,7 +40563,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian), whether a dolphin, which is made to, picks things up, and whether a bat hangs."""
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, which is made to, picks things up, and whether a bat
+    hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40582,7 +40594,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
         if "anger_end_time" in one:
             fresh = "-1L" if kind in NO_ANGER_AS_MADE else "0L"
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
-        if kind == "elder_guardian":
+        if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
         if kind == "dolphin":
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
@@ -40666,7 +40678,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
     sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
-    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young panda, makes
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young parrot, makes
     nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
@@ -40737,7 +40749,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kPanda", {"Age": -100}))):
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kParrot", {"Age": -100}))):
         assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
@@ -43970,8 +43982,9 @@ def a_helmet_that_wears_stops_no_bow(srv: Server):
     skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{worn},{_hurt_by('Alice')}}}")
     heard, told = len(a.sounds), len(a.entity_log)
     shots = lambda: [snd[0] for snd in a.sounds[heard:]].count(mc.SOUND["kEntitySkeletonShoot"])
-    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were.)
-    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id]
+    # (A helmet that wore is shown with the skeleton's next tick, where its goals were looked at again when they were; and what it
+    # begins to draw is shown by itself, each time: LivingEntity.startUsingItem.)
+    wears = lambda: [what[HEAD] for name, eid, what in a.entity_log[told:] if name == "set_equipment" and eid == skeleton.id and HEAD in what]
     # The first arrow with its twenty-first tick, another every sixty: three at the least, and on to the first after the sun
     # wore the helmet - what a wear does to the drawing, the next arrow tells. The sun asks one tick in twenty-five
     # (30 * nextFloat() under twice what the light, one, has over 0.4) and wears it one time in two: not once in the 681
@@ -47360,12 +47373,19 @@ OWN_KEYS = {
     "llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "2", "Strength": "4"},
     "trader_llama": {**HORSES_KEYS, "ChestedHorse": "1b", "Variant": "3", "Strength": "5", "DespawnDelay": "1234"},
     "hoglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "CannotBeHunted": "1b"},
+    # AbstractPiglin's - who picks things up unless its tag says that it does not -, Piglin's
+    "piglin": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b",
+               "Inventory": '[{count: 3, id: "minecraft:gold_nugget"}]', "Brain": '{memories: {"minecraft:hunted_recently": {value: 1b, ttl: 900L}}}'},
+    "piglin_brute": {"CanPickUpLoot": "0b", "IsImmuneToZombification": "1b", "TimeInOverworld": "123",
+                     "Brain": '{memories: {"minecraft:home": {value: {pos: [I; 1, 70, 3], dimension: "minecraft:the_nether"}}}}'},
     "goat": {"IsScreamingGoat": "1b", "HasLeftHorn": "0b", "HasRightHorn": "0b"},
     "frog": {"variant": '"minecraft:cold"'},
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
     "axolotl": {"Variant": "3", "FromBucket": "1b",
                 "Brain": '{memories: {"minecraft:has_hunting_cooldown": {value: 1b, ttl: 900L}}}'},
     "tadpole": {"Age": "1234", "AgeLocked": "1b"},
+    "fox": {"Trusted": "[[I; 1, 2, 3, 4], [I; 5, 6, 7, 8]]", "Sleeping": "1b", "Type": '"snow"', "Sitting": "1b", "Crouching": "1b"},
+    "panda": {"MainGene": '"playful"', "HiddenGene": '"weak"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
     "turtle": {"home_pos": "[I; 1, -60, 3]", "has_egg": "1b"},
     "glow_squid": {"DarkTicksRemaining": "77"},
@@ -47375,6 +47395,10 @@ OWN_KEYS = {
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
     "snow_golem": {"Pumpkin": "0b"},
+    # TamableAnimal's and, of the second, ZombieNautilus's
+    "nautilus": {"Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b", "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
+    "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+                        "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
     "endermite": {"Lifetime": "100"},
@@ -47404,9 +47428,7 @@ OWN_KEYS = {
     "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                  "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's;
-    # TamableAnimal's and Cat's; AbstractNautilus's and ZombieNautilus's; Allay's; AbstractPiglin's and
-    # Piglin's.
+    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; TamableAnimal's and Cat's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
@@ -47414,14 +47436,10 @@ OWN_KEYS = {
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
     "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
             "CollarColor": "4b"},
-    "zombie_nautilus": {"variant": '"minecraft:warm"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
-                        "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
-    "allay": {"Inventory": "[]", "listener": "{event_delay: 0}", "DuplicationCooldown": "99L",
+    "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
+              "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
+                          'game_event: "minecraft:note_block_play"}}',
               "Brain": '{memories: {"minecraft:liked_noteblock_cooldown_ticks": {value: 33}}}'},
-    "piglin": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123", "IsBaby": "1b", "CannotHunt": "1b", "Inventory": "[]",
-               "Brain": '{memories: {"minecraft:hunted_recently": {ttl: 900L}}}'},
-    "piglin_brute": {"IsImmuneToZombification": "1b", "TimeInOverworld": "123",
-                     "Brain": '{memories: {"minecraft:home": {value: {dimension: "minecraft:the_nether"}}}}'},
     "wither": {"Invul": "200"},
 }
 # ...and what is shown of them that no tag changes here: a camel is always tame, and how long one has been under water, or in

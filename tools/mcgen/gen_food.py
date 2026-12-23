@@ -8,6 +8,9 @@ Emitted file:
              the blocks a random teleport lands on (TeleportRandomlyConsumeEffect); the items of #candles
              (CakeBlock.useItemOn).
 
+             kUneaten: the items that are food and are not consumed - a fish in a bucket -, and what they feed: what
+             is given one mends by that (TamableAnimal.feed).
+
              kConsumed: the ConsumeEffects of every item's consumable (on_consume_effects) and of its
              death_protection (death_effects), in their order - mob effects given with a probability, taken or
              all cleared, a sound - with the effect instances they give in kConsumeInstances; kDeathProtection:
@@ -111,6 +114,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     rows: list[tuple] = [(0.0, 0.0, 0, 0, no_item, 0, 0, 0, 0, 0, "not consumed")]
     row_of = [0] * len(item_ids)
     cooldowns: list[tuple] = []
+    uneaten: list[tuple] = []
     seen_unported = set()
     for name in sorted(item_ids, key=item_ids.get):
         components = components_of(name)
@@ -130,6 +134,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 if set(wait) - {"seconds"}:                            # (cooldown_group: the item's own id)
                     die(f"{name}: a use_cooldown the table has no column for: {wait}")
                 cooldowns.append((item_ids[name], int(f32(f32(wait["seconds"]) * 20.0)), name))
+            if (food := components.get("minecraft:food")) is not None:
+                if not 0 <= food.get("nutrition", 0) <= 255:
+                    die(f"{name}: nutrition {food.get('nutrition')}")
+                uneaten.append((item_ids[name], food.get("nutrition", 0), name))
             continue
         food = components.get("minecraft:food")
         if name in UNPORTED_CONSUMABLES:
@@ -351,6 +359,12 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
     for item, ticks, name in cooldowns:
         o.append(f"    {{{item}, {ticks}}},  // {name.split(':', 1)[1]}\n")
     o.append(f"}};\ninline constexpr unsigned kUseCooldownCount = {len(cooldowns)};\n")
+    o.append("// FoodProperties.nutrition of the items that are food and have no consumable: nobody eats one, and an animal is fed with it.\n"
+             "struct Uneaten {\n    unsigned short item;\n    unsigned char nutrition;\n};\n"
+             f"inline constexpr Uneaten kUneaten[{max(len(uneaten), 1)}] = {{\n")
+    for item, nutrition, name in uneaten:
+        o.append(f"    {{{item}, {nutrition}}},  // {name.split(':', 1)[1]}\n")
+    o.append("};\n")
     o.append(f"\n// #entities_can_teleport_to, a bit a block: what a random teleport lands on.\n"
              f"inline constexpr unsigned kBlockWords = {words};\n"
              f"inline constexpr unsigned long long kTeleportsOnto[kBlockWords] = {{\n")
