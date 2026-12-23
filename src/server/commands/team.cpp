@@ -12,7 +12,7 @@
 #include <algorithm>
 
 #include "server/commands/command.hpp"
-#include "server/records/score_holders.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "text/text.hpp"
 
@@ -67,7 +67,7 @@ u8 place_of(const std::string_view (&names)[N], std::string_view word) {
 bool Game::Teams::named(Invocation& in, std::string_view argument, Team& out) {
     const std::string& name = in.value(argument)->text;
     {
-        const Scoreboard::Held held(in.game.shared_.scoreboard());
+        const Scoreboard::Held held(in.game.scoreboard());
         if (const Team* team = held.team(name)) {
             out = *team;
             return true;
@@ -98,14 +98,13 @@ Text Game::Teams::called(const Game& g, const std::string& name, const Text& sho
 
 i32 Game::Teams::command(Invocation& in, u32 self) {
     Game& g = in.game;
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     const std::string_view what = in.steps[1].name;
-    // ComponentArgument.getResolvedComponent. False: it is no text of a team here - more than kMostTeamText bytes, or nested
-    // deeper than a client reads -, and the source has been told. (What in it stands for a score is the scoreboard's to put in
-    // its place: Scores::resolved, server/records/scores.hpp.)
+    // ComponentArgument.getResolvedComponent. False: the source has been told why not - it is no text of a team here, where it is
+    // more than kMostTeamText bytes or nested deeper than a client reads.
     const auto text_of = [&](std::string_view argument, std::vector<u8>& out) {
-        out = in.value(argument)->tag;
-        return fits_a_line(out, kMostTeamText) || in.fail(Text::literal("That text is too large for this server"));
+        return Scores::resolved(in, argument, out) &&
+               (fits_a_line(out, kMostTeamText) || in.fail(Text::literal("That text is too large for this server")));
     };
     const auto teams = [&] {  // getPlayerTeams().size()
         i32 n = 0;
@@ -150,7 +149,7 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
         return teams();
     }
     if (what == "list" && !in.value("team")) {  // listTeams
-        std::vector<Team> all;  // (what is made of them is made when nobody waits for the scoreboard any more)
+        std::vector<Team> all;                  // (what is made of them is made when nobody waits for the scoreboard any more)
         Scoreboard::Held(board).each_team([&](const Team& team) { all.push_back(team); });
         std::vector<Text> names;
         names.reserve(all.size());
@@ -196,7 +195,7 @@ i32 Game::Teams::command(Invocation& in, u32 self) {
             if (!score_holders(in, "members", true, members)) return 0;
         } else {
             const u32 row = g.ents_.by_slot(self);
-            members.push_back({holder(g, row), g.display_name(row)});
+            members.push_back({Scores::name_of(g, row), g.display_name(row)});
         }
         i32 joined = 0;
         const ScoreHolder* only = nullptr;

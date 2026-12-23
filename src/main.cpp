@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     server::Shared shared(world.seed, world.kept);
+    server::load_scoreboard(world.dir, shared.scoreboard());
     std::vector<server::Op> ops;
     server::load_ops(s.ops_file, ops);
 

@@ -27,6 +27,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -207,7 +208,8 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
 }
 
 // Entity.discard.
-void Game::remove_shot(u32 slot) {
+void Game::remove_shot(u32 slot, bool told) {
+    if (!told) Scores::gone(*this, ents_.by_slot(slot));
     unride(ents_.by_slot(slot));
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);

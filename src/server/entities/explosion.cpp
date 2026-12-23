@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -120,7 +121,9 @@ void Game::tick_tnt(u32 slot, u32 row) {
     const double x = m.pos[0], z = m.pos[2];
     const double y = m.pos[1] + static_cast<double>(entity_type::kInfo[entity_type::kTnt].height) * 0.0625;
     // (Here the other way round: what it hurts is told what blew up, which is this entity still.
-    // It is no part of its own explosion either way - Level.getEntities(source, ...).)
+    // It is no part of its own explosion either way - Level.getEntities(source, ...). But of its team it is no more, and spares
+    // nobody of it: Scoreboard.entityRemoved.)
+    Scores::gone(*this, row);
     if (tnt_explodes_) explode(x, y, z, kPower, slot);
     remove_entity(slot);
 }

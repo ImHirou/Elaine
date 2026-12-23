@@ -14,6 +14,7 @@
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
@@ -328,9 +329,9 @@ void Game::run() {
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
+        follow_teams();   // (who is of which team, as any dimension has written it: records/teams.cpp)
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
-        follow_teams();                  // (who is of which team, as any dimension has written it: records/teams.cpp)
         reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
@@ -459,10 +460,10 @@ void Game::run() {
             for (u32 pi = 0; pi < players_.size(); ++pi) send_commands(pi);
             commands_sent_ = commands_.version();
         }
+        tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
-        if (UNLIKELY(!ents_.teams.gone.empty())) Teams::strike_off(*this);
         mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
         settle_debts();   // (before the chunks: who is sent one has what its block entities show with it)
         tracker_.purses().next_tick();
@@ -1025,7 +1026,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
     DCHECK(ei == pi && ents_.slot[pi] == seat);
     (void)ei;
-    if (UNLIKELY(!ents_.teams.none())) ents_.teams.put(seat, teams_->of(p.name));
+    ents_.teams.put(seat, static_cast<u16>(team_of_player(p.name)));
     if (seat < movers_.size()) movers_[seat] = {};  // (whose slot it was is gone)
     if (body) {
         enter_push_grid(seat, x, z, entity_type::kInfo[entity_type::kPlayer].width);
@@ -1456,6 +1457,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.shouldered_at = 0;  // (who sits on it, it keeps: setShoulderEntityLeft(oldPlayer.getShoulderEntityLeft()), and the right)
     p.sent_food = -1;     // lastSentFood
+    p.recorded = {};      // (restoreFrom takes none of the lastRecorded...: the new player's are told anew)
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;
@@ -1588,7 +1590,7 @@ void Game::remove_player(u32 pi) {
     if (UNLIKELY(!shot_slots_.empty())) {
         for (usize i = shot_slots_.size(); i-- > 0;) {
             const Shot& s = shots_[shot_slots_[i]];
-            if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == uuid) remove_shot(shot_slots_[i]);
+            if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == uuid) remove_shot(shot_slots_[i], true);
         }
     }
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)

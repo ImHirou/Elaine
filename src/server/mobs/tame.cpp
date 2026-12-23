@@ -220,7 +220,7 @@ bool Game::considers_ally(u32 row, u32 other) {
             row = owner;
         } else if (UNLIKELY(!ents_.teams.none())) {  // (one who is in another dimension sides by its team: it is a player)
             if (const Roster::Row* away = owner_elsewhere(row)) {
-                const u32 team = teams_->of(away->name);
+                const u32 team = team_by_name(away->name);
                 return team != 0 && team == team_of(other);
             }
         }

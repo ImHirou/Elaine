@@ -189,10 +189,7 @@ void Store::destroy(u32 ei, Moves& moved) {
     leads.drop(s), homes.drop(s);  // (nobody is told: a knot stays where who was tied to it is gone, as in vanilla)
     riding.forget(s);
     hulls.drop(s);
-    if (ei < players_)
-        teams.put(s, 0);  // (a player is of its team by its name, wherever it is)
-    else
-        teams.leave(s, uuid[ei]);
+    teams.put(s, 0);  // (whether it is of its team no more is the scoreboard's: Game::Scores::gone)
     slot_gen_[s] = next_generation(slot_gen_[s]);
     if (UNLIKELY(type[ei] == proto::gen::entity_type::kEnderDragon)) {
         resting_runs_.push_back({s, clock_ms});

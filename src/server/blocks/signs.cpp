@@ -18,8 +18,8 @@
 // keeps the style it had; what a client sends is plain text.
 //
 // Where this is not vanilla's: Mth.atan2 is a table there and the library's here, so a player
-// standing exactly beside a sign may be on the other side of it; a text with a selector or a
-// score is not read at all (text/component.hpp), so `allow_op_features` never resolves one.
+// standing exactly beside a sign may be on the other side of it; a text with a selector is not
+// read at all (text/component.hpp), so of what `allow_op_features` resolves there is a score alone.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -28,6 +28,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 
@@ -95,6 +96,23 @@ nbt::Tag root_of(const std::vector<u8>& tag, nbt::Doc& doc) {
     return doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ? doc.root() : nbt::Tag{};
 }
 
+}  // namespace
+
+// SignBlockEntity.resolveLine, of each of them: a line of which that goes wrong stays as it is.
+void Game::Scores::resolve_sign(Game& g, base::ByteBuf& text, BlockPos pos) {
+    if (LIKELY(!text::holds_score({text.data, text.len}))) return;
+    Side side = read_side({text.data, text.len});
+    const cmd::Source as = source_at(g, pos, "Sign");
+    for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr);
+    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr);
+    std::vector<u8> out;
+    write_side(side, out);
+    text.clear();
+    text.append(out.data(), out.size());
+}
+
+namespace {
+
 // SignText.hasEditableText: every line is plain text (PlainTextContents) - a literal, styled or
 // not; not a translation, a keybind, whatever else a text can be.
 bool editable(const Side& s) {
@@ -112,7 +130,9 @@ bool has_message(const Side& s) {
         const nbt::Tag t = root_of(line, doc);
         if (t.type == nbt::kString) return !t.str().empty();
         const nbt::Tag text = t.get("text");
-        return t.type == nbt::kCompound && (!text || !text.str().empty() || t.get("extra"));
+        // (A score that nobody resolved reads as nothing: ScoreContents has no text of its own.)
+        const bool nothing = text ? text.str().empty() : static_cast<bool>(t.get("score"));
+        return t.type == nbt::kCompound && (!nothing || t.get("extra"));
     });
 }
 

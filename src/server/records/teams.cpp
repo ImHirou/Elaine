@@ -2,11 +2,12 @@
 // Teams, and what follows from being of one (docs/conventions/records.md, "Teams"). By class and method (26.3):
 //   PlayerTeam (formatNameForTeam, getFormattedName, getFormattedDisplayName), Team.isAlliedTo;
 //   Entity (getTeam, doTeamsAllowDamage, considersEntityAsAlly, getScoreboardName), TamableAnimal.getTeam,
-//   EntitySelector.pushableBy; Scoreboard (addPlayerToTeam, entityRemoved), ConversionType.convertCommon;
+//   EntitySelector.pushableBy; Scoreboard.addPlayerToTeam, ConversionType.convertCommon;
 //   ServerPlayer.die, PlayerList (broadcastSystemToTeam, broadcastSystemToAllExceptTeam), TeamMsgCommand.sendMessage.
 //
 // The teams themselves are the server's one scoreboard's (server/records/scoreboard.hpp). A game reads a snapshot of them that
-// never changes, and has a number by entity slot: whose team who stands there is of (entity/teams.hpp).
+// never changes, and who has joined and left since; and it has a number by entity slot: whose team who stands there is of
+// (entity/teams.hpp).
 //
 // What a client does by itself with what it is told of the teams, and nothing here asks: who is seen though invisible
 // (Entity.isInvisibleTo has no caller but a client), whose name is over its head (nameTagVisibility), the colour of who glows,
@@ -15,6 +16,7 @@
 
 #include "base/log.hpp"
 #include "server/commands/command.hpp"
+#include "server/records/scores.hpp"
 
 namespace server {
 
@@ -50,67 +52,75 @@ Text team_shown(const Team& team) {
     return coloured(team, Text::translatable("chat.square_brackets").arg(std::move(name)));
 }
 
-bool uuid_of_holder(std::string_view name, Uuid& id) {
-    if (name.size() != 36) return false;
-    u64 half[2] = {0, 0};
-    u32 digits = 0;
-    for (usize i = 0; i < name.size(); ++i) {
-        const char c = name[i];
-        if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (c != '-') return false;
-            continue;
-        }
-        const u32 v = c >= '0' && c <= '9'   ? static_cast<u32>(c - '0')
-                      : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a') + 10
-                                             : 16;
-        if (v == 16) return false;
-        half[digits / 16] = half[digits / 16] << 4 | v;
-        ++digits;
-    }
-    id = {half[0], half[1]};
-    return true;
-}
-
 // ---------------------------------------------------------------------------- whose team somebody is of
 
-// Whether anything of the scoreboard changed since this game looked last is one load; a score that did is one look more, at
-// whether the teams are what they were.
+// Whether anything of the teams changed since this game looked last is one load. What did is taken in at the least cost there is:
+// a team that is another is another - its members' numbers are what they were -, somebody who joined or left is one name in a
+// table, and only where there is one team more or less, or as many have joined as there are, is everybody counted anew.
 void Game::follow_teams() {
     Scoreboard& board = shared_.scoreboard();
-    const u64 logged = board.logged();
-    if (LIKELY(logged == teams_logged_)) return;
-    teams_logged_ = logged;  // (read first: what is written while this looks is looked at with the next loop)
-    std::shared_ptr<const TeamView> now = board.teams();
-    if (now == teams_) return;
-    const usize count = std::min<usize>(now->teams.size(), 0x10000);  // (a number of one is sixteen bits: TeamView::of)
-    std::vector<std::pair<Uuid, u16>> named;
-    if (count > 1) {
-        const Scoreboard::Held held(board);
-        for (usize t = 1; t < count; ++t)
-            for (const std::string& who : held.members(now->teams[t].name))
-                if (Uuid id; uuid_of_holder(who, id)) named.emplace_back(id, static_cast<u16>(t));
-    }
-    const std::shared_ptr<const TeamView> was = std::exchange(teams_, std::move(now));
+    if (LIKELY(board.teams_changed() == teams_.changed)) return;
+    const std::shared_ptr<const TeamView> was = teams_.view;
+    board.teams(teams_);
+    const TeamView& now = *teams_.view;
     ++teams_seen_;
-    ents_.teams.begin(count <= 1, std::move(named), teams_had_);
-    teams_hold_ = teams_spare_ = false;
-    for (usize t = 1; t < count; ++t) {
-        teams_hold_ |= teams_->teams[t].collision != Team::kPushAlways;
-        teams_spare_ |= !teams_->teams[t].friendly_fire;
-    }
     const u32 np = static_cast<u32>(players_.size());
-    if (count > 1)
-        for (u32 pi = 0; pi < np; ++pi) ents_.teams.put(ents_.slot[pi], teams_->of(players_[pi].name));
-    for (const auto& [id, team] : ents_.teams.named())
-        if (const u32 row = ents_.find(id); row != kNone && row >= np) ents_.teams.put(ents_.slot[row], team);
-    // Two that stand in one another and were held apart push each other from here on, and the other way about: who rests has to
-    // be asked again (docs/conventions/physics.md).
-    for (u32 slot = 0, n = ents_.slot_count(); slot < n; ++slot) {
-        const u16 before = slot < teams_had_.size() ? teams_had_[slot] : u16{0}, after = ents_.teams.of(slot);
-        if (LIKELY((before | after) == 0)) continue;
-        const Team &old = was->teams[before], &its = teams_->teams[after];
-        if (old.collision != its.collision || old.name != its.name) wake(slot);
+    const bool held = teams_hold_, counted = was->roll != now.roll;
+    if (counted) {
+        ents_.teams.begin(now.teams.size() <= 1, now.roll->uuids, teams_had_);
+        teams_since_.clear();
+        if (now.teams.size() > 1)
+            for (u32 pi = 0; pi < np; ++pi) ents_.teams.put(ents_.slot[pi], now.roll->of(players_[pi].name));
+        if (ents_.teams.named() < ents_.size()) {
+            ents_.teams.each_named([&](const Uuid& id) {
+                if (const u32 row = ents_.find(id); row != kNone && row >= np) ents_.teams.enter(ents_.slot[row], id);
+            });
+        } else {
+            for (u32 row = np; row < ents_.size(); ++row) ents_.teams.enter(ents_.slot[row], ents_.uuid[row]);
+        }
     }
+    if (was != teams_.view) {
+        teams_hold_ = teams_spare_ = false;
+        for (usize t = 1; t < now.teams.size(); ++t) {
+            teams_hold_ |= now.teams[t].collision != Team::kPushAlways;
+            teams_spare_ |= !now.teams[t].friendly_fire;
+        }
+    }
+    bool players = false;  // (somebody by a name joined or left: whoever is theirs did with them, wherever they are)
+    for (const TeamChange& news : teams_.news) {
+        teams_since_[news.member] = news.team;
+        if (Uuid id; uuid_of_holder(news.member, id)) {
+            ents_.teams.name(id, news.team);
+            if (const u32 row = ents_.find(id); row != kNone && row >= np) {
+                ents_.teams.put(ents_.slot[row], news.team);
+                if (UNLIKELY(teams_hold_)) wake(ents_.slot[row]);
+            }
+            continue;
+        }
+        players = true;
+        for (u32 pi = 0; pi < np; ++pi)
+            if (players_[pi].name == news.member) ents_.teams.put(ents_.slot[pi], news.team);
+    }
+    if (UNLIKELY(teams_hold_ || held) && (players || was != teams_.view)) teams_wake(was == teams_.view);
+}
+
+// Two that stand in one another and were held apart push each other from here on, and the other way about: who rests is asked
+// again (docs/conventions/physics.md). Whoever is of a team, or was; and whoever is tame, whose team is its owner's: that one may
+// be anywhere. `tame_alone`: no team is another, and who joined or left has been woken. (An owner that is no player, which only a
+// tag makes, wakes nobody.)
+void Game::teams_wake(bool tame_alone) {
+    for (u32 slot = 0, n = static_cast<u32>(movers_.size()); slot < n; ++slot) {
+        if (LIKELY(!movers_[slot].asleep)) continue;
+        const bool of = !tame_alone && (ents_.teams.of(slot) != 0 || (slot < teams_had_.size() && teams_had_[slot] != 0));
+        if (of || is_tame(ents_.by_slot(slot))) wake(slot);
+    }
+    teams_had_.clear();
+}
+
+u32 Game::team_by_name(const std::string& name) const {
+    if (LIKELY(teams_since_.empty())) return teams_.view->roll->of(name);
+    const auto since = teams_since_.find(name);
+    return since != teams_since_.end() ? since->second : teams_.view->roll->of(name);
 }
 
 // "PlayerTeam ownTeam = super.getTeam(); if (ownTeam != null) return ownTeam; if (isTame()) { LivingEntity owner =
@@ -121,24 +131,20 @@ u32 Game::team_among(u32 row) const {
     // (Who its owner is is written down where it was found: Game::referred.)
     if (const u32 owner = const_cast<Game*>(this)->root_owner(row); owner != kNone) return ents_.teams.of(ents_.slot[owner]);
     const Roster::Row* away = owner_elsewhere(row);
-    return away ? teams_->of(away->name) : 0;
+    return away ? team_by_name(away->name) : 0;
 }
 
 bool Game::spared_by_team(u32 row, u32 other) const {
     const u32 team = team_among(row);
-    return team != 0 && !teams_->teams[team].friendly_fire && team == team_among(other);
+    return team != 0 && !teams_.view->teams[team].friendly_fire && team == team_among(other);
 }
 
 bool Game::pushes_by_team(u32 row, u32 other) const {
     const u32 own = team_among(row), theirs = team_among(other);
-    return rules_let_push(teams_->teams[own].collision, teams_->teams[theirs].collision, own != 0 && own == theirs);
+    return rules_let_push(teams_.view->teams[own].collision, teams_.view->teams[theirs].collision, own != 0 && own == theirs);
 }
 
 // ---------------------------------------------------------------------------- who joins one, and who leaves
-
-std::string Game::Teams::holder(const Game& g, u32 row) {
-    return row < g.players_.size() ? g.players_[row].name : text::uuid_string(g.ents_.uuid[row]);
-}
 
 void Game::Teams::written(Game& g) {
     g.follow_teams();
@@ -146,7 +152,7 @@ void Game::Teams::written(Game& g) {
 }
 
 bool Game::Teams::join(Game& g, u32 row, std::string_view team) {
-    if (!Scoreboard::Held(g.shared_.scoreboard()).join_team(holder(g, row), team)) return false;
+    if (!Scoreboard::Held(g.scoreboard()).join_team(Scores::name_of(g, row), team)) return false;
     written(g);
     return true;
 }
@@ -158,22 +164,10 @@ void Game::Teams::hand_on(Game& g, u32 from_slot, u32 to_slot, const std::string
     const u32 from = g.ents_.by_slot(from_slot), to = g.ents_.by_slot(to_slot);
     if (from == kNone || to == kNone) return;
     {
-        const std::string made = holder(g, to), old = holder(g, from);
-        Scoreboard::Held held(g.shared_.scoreboard());
+        const std::string made = Scores::name_of(g, to), old = Scores::name_of(g, from);
+        Scoreboard::Held held(g.scoreboard());
         if (!held.join_team(made, team)) return;  // (it was taken away in this very moment, in another dimension)
         if (held.team_of(old) == team) held.leave_team(old);
-    }
-    written(g);
-}
-
-// "if (!(entity instanceof Player) && !entity.isAlive()) { resetAllPlayerScores(entity); removePlayerFromTeam(entity.
-// getScoreboardName()) }", of what was removed for good (EntityCallbacks.onDestroyed): a loop's worth at once, before the loop
-// ends.
-void Game::Teams::strike_off(Game& g) {
-    const std::vector<Uuid> gone = std::exchange(g.ents_.teams.gone, {});
-    {
-        Scoreboard::Held held(g.shared_.scoreboard());
-        for (const Uuid& id : gone) held.leave_team(text::uuid_string(id));
     }
     written(g);
 }
@@ -196,6 +190,7 @@ void Game::tell_team(Tell::Audience audience, std::string_view team, const Uuid&
 }
 
 void Game::Teams::hear(Game& g, u32 pi, u8 audience, std::span<const u8> rest) {
+    g.follow_teams();  // (whoever says it to them may have joined them to the team in the same tick)
     TeamTell whom;
     if (rest.size() < sizeof whom) return;
     std::memcpy(&whom, rest.data(), sizeof whom);
@@ -219,7 +214,7 @@ void Game::Teams::hear(Game& g, u32 pi, u8 audience, std::span<const u8> rest) {
 // broadcastSystemToAllExceptTeam(this, deathMessage)" - which neither the console hears nor, of its own team, the dead.
 void Game::Teams::tell_death(Game& g, u32 pi, const Text& message) {
     const u32 its = g.team_of(pi);
-    const u8 whom = its == 0 ? u8{Team::kAlways} : g.teams_->teams[its].death_messages;
+    const u8 whom = its == 0 ? u8{Team::kAlways} : g.teams_.view->teams[its].death_messages;
     if (LIKELY(whom == Team::kAlways)) return g.broadcast_system(message);
     if (whom == Team::kNever) return;
     g.text_scratch_.clear();
@@ -243,11 +238,11 @@ i32 Game::Teams::message(Game& g, u32 row, const ChatMessage& m, const Text& sen
     if (its == 0) return 0;
     // "getFormattedDisplayName().withStyle(SUGGEST_STYLE)"
     const Text team =
-        team_shown(g.teams_->teams[its]).hover_text(Text::translatable("chat.type.team.hover")).suggest_command("/teammsg ");
+        team_shown(g.teams_.view->teams[its]).hover_text(Text::translatable("chat.type.team.hover")).suggest_command("/teammsg ");
     i32 receivers = 0;
     for (u32 pi = 0; pi < np; ++pi) receivers += pi == row || g.team_of(pi) == its;
     i32 away = 0;
-    g.others_.each([&](const Roster::Row& other) { away += g.teams_->of(other.name) == its; });
+    g.others_.each([&](const Roster::Row& other) { away += g.team_by_name(other.name) == its; });
     if (receivers + away == 0) return 0;
     if (row < np) g.send_chat(row, m, reg::chat_type::kTeamMsgCommandOutgoing, sender, &team);
     if (receivers + away > (row < np)) {

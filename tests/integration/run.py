@@ -10843,15 +10843,16 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "list")["said"] == [tr("commands.list.players", 2, 500, {"text": "", "extra": [
         player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})]
     assert run_command(a, "help")["said"] == ["/me <action>", "/help [<command>]", "/list [uuids]", "/msg <targets> <message>",
-                                              "/tell -> msg", "/w -> msg", "/teammsg <message>", "/tm -> teammsg"]
+                                              "/tell -> msg", "/w -> msg", "/teammsg <message>", "/tm -> teammsg",
+                                              "/trigger <objective> [add|set]"]
 
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
-                            "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
+                            "op", "playsound", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
                             "weather", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.

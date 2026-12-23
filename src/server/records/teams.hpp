@@ -38,24 +38,17 @@ constexpr bool hears_of_death(u8 visibility, bool same) {
            (visibility == Team::kHideForOwnTeam && !same);
 }
 
-// Entity.getStringUUID the other way: the UUID that `name` is, written as an entity's name in the scoreboard is - small letters,
-// all thirty-six. False: it is a player's name, or anything else.
-bool uuid_of_holder(std::string_view name, Uuid& id);
-
 // The names of Team.Visibility and Team.CollisionRule, by id.
 inline constexpr std::string_view kVisibilityNames[] = {"always", "never", "hideForOtherTeams", "hideForOwnTeam"};
 inline constexpr std::string_view kCollisionNames[] = {"always", "never", "pushOtherTeams", "pushOwnTeam"};
 
 struct Game::Teams {
-    static std::string holder(const Game& g, u32 row);  // Entity.getScoreboardName: a player's name, or a UUID as text
     // Scoreboard.addPlayerToTeam(entity.getScoreboardName(), team): out of the one it was of. False: there is no such team.
     static bool join(Game& g, u32 row, std::string_view team);
     // The team it is of, by its name, to be handed on (empty: of none).
     static std::string of(const Game& g, u32 row) { return std::string(g.team_name(g.team_of(row))); }
     // ConversionType.convertCommon, of `params.team()`: who was made of another is of that one's team, and the other no more.
     static void hand_on(Game& g, u32 from_slot, u32 to_slot, const std::string& team);
-    // Scoreboard.entityRemoved, of whoever went since the last time (entity::Teams::gone).
-    static void strike_off(Game& g);
     // Something was written: this game goes by it, and its players are told, before anything else is said.
     static void written(Game& g);
 

@@ -959,7 +959,7 @@ bool Game::push_entities(u32 row, float width, float height) {
     u32 own_team = 0;
     if (UNLIKELY(teams_hold_)) {
         own_team = team_of(row);
-        if (teams_->teams[own_team].collision == Team::kPushNever) return false;
+        if (teams_.view->teams[own_team].collision == Team::kPushNever) return false;
     }
     usize touching = 0;
     for (const u32 slot : push_scratch_) {
@@ -991,7 +991,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (other >= np && UNLIKELY(!ticks_there(other)) && !anyhow(other)) continue;
         if (UNLIKELY(teams_hold_)) {
             const u32 its_team = team_of(other);
-            if (!rules_let_push(teams_->teams[own_team].collision, teams_->teams[its_team].collision,
+            if (!rules_let_push(teams_.view->teams[own_team].collision, teams_.view->teams[its_team].collision,
                                 own_team != 0 && own_team == its_team))
                 continue;
         }

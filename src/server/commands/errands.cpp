@@ -20,6 +20,7 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
+#include "server/records/scores.hpp"
 
 namespace server {
 
@@ -73,6 +74,16 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
             case cmd::Type::kMessage:
                 for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, false});
                 break;
+            // Whose scores: read, as a bar's players are. (A name is looked up where the line is run: Game::Scores::holders.)
+            case cmd::Type::kScoreHolder:
+            case cmd::Type::kScoreHolders:
+                if (s.value.selector.uses_selector || s.value.selector.by_uuid)
+                    out.push_back({&s.value.selector, false, false, false, true});
+                break;
+            // ...and those a text shows (Game::Scores::resolve).
+            case cmd::Type::kComponent:
+                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, true});
+                break;
             default: break;
         }
     }
@@ -118,6 +129,7 @@ cmd::Named Game::named(u32 row) const {
     n.uuid = ents_.uuid[row];
     n.game = static_cast<u8>(dimension_);
     n.player = row < players_.size();
+    if (n.player) n.name = players_[row].name;
     n.slot = ents_.slot[row];
     n.order = n.player ? players_[row].listed_ns : 0;
     n.type = ents_.type[row];
@@ -168,7 +180,7 @@ bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
 // PlayerList.players all the while. No game has it to say that a selector names it, but this one's roster has its row: added
 // to those `list` has already, where the selector asks for nothing that a row does not say. (For a command that reads who
 // they are and no more: where such a one stands nobody knows.)
-void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const {
+void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) {
     using Test = cmd::Selector::Test;
     constexpr u32 kPlayer = proto::entity_type::kPlayer;
     // (Who crossed between two games' answers is named by both.)
@@ -199,12 +211,27 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
         }
         return true;
     };
+    std::vector<const Roster::Row*> scored;  // `scores`: of all whom the rest of it names, at once
+    if (UNLIKELY(!sel.scores.empty())) {
+        std::vector<std::string> who;
+        others_.each([&](const Roster::Row& row) {
+            if (!there.contains(row.uuid) && names(row)) scored.push_back(&row), who.push_back(row.name);
+        });
+        std::vector<bool> fits;
+        Scores::scored(*this, sel, who, fits);
+        for (usize i = 0; i < fits.size(); ++i)
+            if (!fits[i]) scored[i] = nullptr;
+    }
+    const auto fits = [&](const Roster::Row& row) {
+        return LIKELY(sel.scores.empty()) || std::find(scored.begin(), scored.end(), &row) != scored.end();
+    };
     others_.each_seat([&](u32 seat, const Roster::Row& row) {
-        if (there.contains(row.uuid) || !names(row)) return;
+        if (there.contains(row.uuid) || !names(row) || !fits(row)) return;
         cmd::Named& n = list.all.emplace_back();
         n.uuid = row.uuid;
         n.game = row.dimension;
         n.player = true;
+        n.name = row.name;
         n.slot = seat;
         n.order = row.listed_ns;
         n.type = kPlayer;

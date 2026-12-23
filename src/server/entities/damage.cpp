@@ -46,6 +46,7 @@
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/records/tracks.hpp"
 #include "world/block.hpp"
@@ -929,6 +930,8 @@ void Game::die(u32 row, const DamageSource& source) {
     if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) {
         credited = ents_.handle(killer);
         Tracks::award_kill_score(*this, killer, row, source);
+    } else {
+        Scores::kill_from_afar(*this, row);
     }
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
@@ -1629,12 +1632,15 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
+    Scores::death(*this, pi);  // "getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment)"
     // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));
     // killer.awardKillScore(this, source); createWitherRose(killer); }"
     if (const u32 killer = Tracks::kill_credit(*this, pi); killer != kNone) {
         award_stat(pi, stat::killed_by(ents_.type[killer]));
         Tracks::award_kill_score(*this, killer, pi, source);
         create_wither_rose(pi, killer);
+    } else {
+        Scores::kill_from_afar(*this, pi);
     }
     entity_event(pi, cb::EntityEvent::kDeath);
     award_stat(pi, stat::gen::kDeaths);
@@ -1723,6 +1729,7 @@ void Game::tick_player_health(u32 pi) {
         p.sent_food = p.food.level;
         p.sent_saturation_zero = empty;
     }
+    Scores::tick(*this, pi);  // ...what the scoreboard counts of it,
     // ...and its experience, when what it has in all is another number than it was told.
     if (UNLIKELY(p.xp.total != p.sent_xp)) send_experience(pi);
 }

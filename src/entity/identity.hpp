@@ -70,6 +70,11 @@ class UuidIndex {
     template <class Has>
     u32 find(const Uuid& id, Has&& has) {
         asked_ = true;
+        return look(id, has);
+    }
+    // ...of one that nobody makes anew or gives up: not a word of it is written, so any thread may.
+    template <class Has>
+    u32 look(const Uuid& id, Has&& has) const {
         const u32 h = hash(id);
         for (u32 i = h & mask_; at_[i] != 0; i = (i + 1) & mask_) {
             if (((at_[i] ^ h) >> kSlotBits) != 0) continue;

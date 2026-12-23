@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Teams, but for the store they lie in: whose team who is in a slot of the entity table is of (entity/teams.hpp), what the two
+// Teams: whose team who is in a slot of the entity table is of (entity/teams.hpp), what a game is handed of them when somebody
+// joins, leaves or a team is another (Scoreboard::teams), what the two
 // teams' rules say of a push and of a death that is told, how a team shows a name (server/records/teams.hpp), and the two types
 // of argument /team has. What is expected is the 26.3 jar's: EntitySelector.pushableBy, ServerPlayer.die, PlayerTeam; the tags
 // are written out by hand (nbt_bytes.hpp).
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "../nbt_bytes.hpp"
@@ -29,7 +32,12 @@ using Bytes = nbt_bytes::Bytes;
 using text::Text;
 namespace et = proto::gen::entity_type;
 
-using Named = std::vector<std::pair<Uuid, u16>>;
+// Whom a roll names by a UUID.
+std::shared_ptr<const entity::UuidTeams> named(std::initializer_list<std::pair<Uuid, u16>> who) {
+    auto out = std::make_shared<entity::UuidTeams>();
+    for (const auto& [id, team] : who) out->put(id, team);
+    return out;
+}
 
 // ---------------------------------------------------------------------------- whose team who is in a slot is of
 
@@ -40,10 +48,9 @@ TEST(TeamsBySlot, NobodyIsOfOneUntilSomebodyIs) {
     EXPECT_EQ(teams.of(0), 0u);
     EXPECT_EQ(teams.of(100000), 0u);  // (a slot nobody was ever of a team in)
     teams.enter(3, Uuid{0, 9});
-    teams.leave(3, Uuid{0, 9});
-    EXPECT_TRUE(teams.gone.empty());
+    EXPECT_EQ(teams.of(3), 0u);
 
-    teams.begin(false, {}, had);
+    teams.begin(false, named({}), had);
     EXPECT_FALSE(teams.none());
     teams.put(7, 2);
     EXPECT_EQ(teams.of(7), 2u);
@@ -53,15 +60,16 @@ TEST(TeamsBySlot, NobodyIsOfOneUntilSomebodyIs) {
     EXPECT_EQ(teams.of(7), 0u);
 }
 
-// The teams are others: everybody is of none until they are put anew, and what they were is handed back.
+// The teams are counted otherwise: everybody is of none until they are put anew, and what they were is handed back.
 TEST(TeamsBySlot, OtherTeamsBeginAnew) {
     entity::Teams teams;
     std::vector<u16> had;
-    teams.begin(false, Named{{Uuid{1, 1}, u16{1}}}, had);
+    teams.begin(false, named({{Uuid{1, 1}, u16{1}}}), had);
     teams.enter(4, Uuid{1, 1});
     teams.put(2, 3);
     EXPECT_EQ(teams.of(4), 1u);
-    teams.begin(false, Named{{Uuid{1, 2}, u16{5}}}, had);
+    teams.name(Uuid{1, 1}, 9);  // (what was said since is over with it, too)
+    teams.begin(false, named({{Uuid{1, 2}, u16{5}}}), had);
     ASSERT_GE(had.size(), 5u);
     EXPECT_EQ(had[2], 3u);
     EXPECT_EQ(had[4], 1u);
@@ -71,33 +79,52 @@ TEST(TeamsBySlot, OtherTeamsBeginAnew) {
     EXPECT_EQ(teams.of(4), 0u);
     teams.enter(4, Uuid{1, 2});
     EXPECT_EQ(teams.of(4), 5u);
-    teams.begin(true, {}, had);
+    teams.begin(true, named({}), had);
     EXPECT_TRUE(teams.none());
     EXPECT_EQ(teams.of(4), 0u);
 }
 
-// Many who are named, by UUIDs whose halves are as alike as the ones a tag writes ([I;0,0,0,n]): each finds its own.
-TEST(TeamsBySlot, EachIsFoundAmongMany) {
+// Who joins and leaves in between: the last word of each stands, over what the roll says - and where the roll named nobody.
+TEST(TeamsBySlot, WhoJoinsSinceIsEntered) {
     entity::Teams teams;
     std::vector<u16> had;
-    Named named;
-    for (u32 i = 0; i < 3000; ++i) named.emplace_back(Uuid{i % 3, i}, static_cast<u16>(1 + i % 700));
-    teams.begin(false, Named(named), had);
-    for (u32 i = 0; i < 3000; ++i) {
-        teams.enter(i, named[i].first);
-        ASSERT_EQ(teams.of(i), named[i].second) << i;
-    }
-    teams.enter(5, Uuid{7, 7});
-    EXPECT_EQ(teams.of(5), 0u);
+    teams.begin(false, named({}), had);
+    teams.name(Uuid{2, 1}, 3);
+    teams.enter(1, Uuid{2, 1});
+    EXPECT_EQ(teams.of(1), 3u);
+    teams.begin(false, named({{Uuid{1, 1}, u16{1}}, {Uuid{1, 2}, u16{2}}}), had);
+    teams.name(Uuid{1, 1}, 0);
+    teams.name(Uuid{1, 3}, 4);
+    teams.name(Uuid{1, 3}, 6);
+    for (u32 n = 1; n <= 4; ++n) teams.enter(n, Uuid{1, n});
+    EXPECT_EQ(teams.of(1), 0u);
+    EXPECT_EQ(teams.of(2), 2u);
+    EXPECT_EQ(teams.of(3), 6u);
+    EXPECT_EQ(teams.of(4), 0u);
+    EXPECT_EQ(teams.named(), 4u);
 }
 
-// The entity table enters who comes, by the UUID it has - the one it is given later, too (a tag's) - and says who is no more: but
-// no player, who is of its team by its name.
-TEST(TeamsBySlot, TheTableEntersAndStrikesOff) {
+// Many who are named, by UUIDs whose halves are as alike as the ones a tag writes ([I;0,0,0,n]): each finds its own.
+TEST(TeamsBySlot, EachIsFoundAmongMany) {
+    entity::UuidTeams who;
+    EXPECT_EQ(who.of(Uuid{0, 0}), entity::UuidTeams::kUnnamed);
+    const auto team_of = [](u32 i) { return static_cast<u16>(1 + i % 700); };
+    for (u32 i = 0; i < 3000; ++i) who.put(Uuid{i % 3, i}, team_of(i));
+    who.put(Uuid{0, 3}, 0);
+    for (u32 i = 0; i < 3000; ++i) ASSERT_EQ(who.of(Uuid{i % 3, i}), i == 3 ? 0u : team_of(i)) << i;
+    EXPECT_EQ(who.of(Uuid{7, 7}), entity::UuidTeams::kUnnamed);
+    EXPECT_EQ(who.all().size(), 3000u);
+    who.clear();
+    EXPECT_EQ(who.of(Uuid{0, 0}), entity::UuidTeams::kUnnamed);
+}
+
+// The entity table enters who comes, by the UUID it has - the one it is given later, too (a tag's); no player, who is of its team
+// by its name. A slot that is free is nobody's.
+TEST(TeamsBySlot, TheTableEntersWhoComes) {
     entity::Store s{2};
     entity::Store::Moves mv;
     std::vector<u16> had;
-    s.teams.begin(false, Named{{Uuid{0, 1}, u16{4}}, {Uuid{0, 2}, u16{6}}, {Uuid{0, 3}, u16{8}}}, had);
+    s.teams.begin(false, named({{Uuid{0, 1}, u16{4}}, {Uuid{0, 2}, u16{6}}, {Uuid{0, 3}, u16{8}}}), had);
     const entity::Handle pig = s.handle(s.create(et::kPig, false, Uuid{0, 1}, 0, 0, 0, 0, 0, mv));
     const entity::Handle cow = s.handle(s.create(et::kCow, false, Uuid{5, 5}, 0, 0, 0, 0, 0, mv));
     const auto of = [&](entity::Handle h) { return s.teams.of(s.slot[s.resolve(h)]); };
@@ -110,21 +137,119 @@ TEST(TeamsBySlot, TheTableEntersAndStrikesOff) {
     EXPECT_EQ(of(player), 0u);
     EXPECT_EQ(of(pig), 4u);
     EXPECT_EQ(of(cow), 6u);
-    s.teams.put(s.slot[s.resolve(player)], 4);
-    const u32 seat = s.slot[s.resolve(player)];
+    const u32 seat = s.slot[s.resolve(player)], slot = s.slot[s.resolve(cow)];
+    s.teams.put(seat, 4);
     s.destroy(s.resolve(player), mv);
-    EXPECT_EQ(s.teams.of(seat), 0u);
-    EXPECT_TRUE(s.teams.gone.empty());
-
-    const u32 slot = s.slot[s.resolve(cow)];
     s.destroy(s.resolve(cow), mv);
+    EXPECT_EQ(s.teams.of(seat), 0u);
     EXPECT_EQ(s.teams.of(slot), 0u);
-    ASSERT_EQ(s.teams.gone.size(), 1u);
-    EXPECT_EQ(s.teams.gone[0], (Uuid{0, 2}));
-    // (One that is taken off its team first - it leaves with its chunk - is nobody who is no more.)
-    s.teams.put(s.slot[s.resolve(pig)], 0);
-    s.destroy(s.resolve(pig), mv);
-    EXPECT_EQ(s.teams.gone.size(), 1u);
+}
+
+// ---------------------------------------------------------------------------- what a game is handed of the teams
+
+// A game as follow_teams is one: the roll it was handed, and by name what it was told since.
+struct Follower {
+    TeamsSeen seen;
+    std::unordered_map<std::string, u16> since;
+    u32 counted = 0;  // how often it was handed another roll
+    void follow(Scoreboard& board) {
+        if (board.teams_changed() == seen.changed) return;
+        const auto was = seen.view;
+        board.teams(seen);
+        if (was->roll != seen.view->roll) since.clear(), ++counted;
+        for (const TeamChange& c : seen.news) since[c.member] = c.team;
+    }
+    std::string team_of(const std::string& name) const {
+        const auto at = since.find(name);
+        const u16 team = at != since.end() ? at->second : seen.view->roll->of(name);
+        return team == 0 ? "" : seen.view->teams[team].name;
+    }
+};
+
+// Whatever is done to the teams, and whenever each of three games looks: it has what the store has, of every name and every team.
+TEST(TeamsFollowed, EachGameHasWhatTheStoreHas) {
+    Scoreboard board;
+    Follower games[3];
+    std::vector<std::string> names;
+    for (u32 i = 0; i < 40; ++i) {
+        char uuid[37];
+        std::snprintf(uuid, sizeof uuid, "00000000-0000-%04x-0000-%012x", i % 3, i);
+        names.push_back(i % 2 ? "player" + std::to_string(i) : uuid);
+    }
+    u32 state = 26;
+    const auto draw = [&](u32 n) { return (state = state * 1664525u + 1013904223u) / 65536u % n; };
+    const auto team = [&] { return "t" + std::to_string(draw(5)); };
+    for (u32 step = 0; step < 6000; ++step) {
+        {
+            Scoreboard::Held held(board);
+            const u32 what = draw(40);
+            if (what == 0) {
+                Team t;
+                t.name = team();
+                held.add_team(std::move(t));
+            } else if (what == 1) {
+                held.remove_team(team());
+            } else if (what < 5) {
+                held.change_team(team(), [&](Team& t) { t.color = static_cast<u8>(draw(16)); });
+            } else if (what < 28) {
+                held.join_team(names[draw(40)], team());
+            } else {
+                held.leave_team(names[draw(40)]);
+            }
+        }
+        for (Follower& game : games) {
+            if (draw(3) != 0) continue;
+            game.follow(board);
+            const Scoreboard::Held held(board);
+            for (const std::string& name : names) ASSERT_EQ(game.team_of(name), held.team_of(name)) << step << " " << name;
+            u32 there = 0;
+            held.each_team([&](const Team& t) {
+                ++there;
+                const auto& all = game.seen.view->teams;
+                const auto at = std::find_if(all.begin(), all.end(), [&](const Team& its) { return its.name == t.name; });
+                ASSERT_TRUE(at != all.end()) << step << " " << t.name;
+                ASSERT_EQ(at->color, t.color) << step << " " << t.name;
+            });
+            ASSERT_EQ(game.seen.view->teams.size(), there + 1) << step;
+        }
+    }
+}
+
+// Somebody who joins costs nobody a roll: it is made anew when as many have as there are members, or a team comes or goes.
+TEST(TeamsFollowed, AJoinIsOneNameAndNoRoll) {
+    Scoreboard board;
+    Follower game;
+    {
+        Scoreboard::Held held(board);
+        Team t;
+        t.name = "mobs";
+        held.add_team(std::move(t));
+        for (u32 i = 0; i < 1000; ++i) held.join_team("m" + std::to_string(i), "mobs");
+    }
+    game.follow(board);
+    EXPECT_EQ(game.counted, 1u);
+    for (u32 i = 0; i < 900; ++i) {
+        Scoreboard::Held(board).join_team("n" + std::to_string(i), "mobs");
+        game.follow(board);
+        ASSERT_EQ(game.seen.news.size(), 1u) << i;
+    }
+    EXPECT_EQ(game.counted, 1u);
+    EXPECT_EQ(game.team_of("n899"), "mobs");
+    // A team that is another is no other roll.
+    Scoreboard::Held(board).change_team("mobs", [](Team& t) { t.color = 3; });
+    game.follow(board);
+    EXPECT_EQ(game.counted, 1u);
+    EXPECT_EQ(game.seen.view->teams[1].color, 3u);
+    EXPECT_TRUE(game.seen.news.empty());
+    for (u32 i = 0; i < 400; ++i) {
+        Scoreboard::Held(board).leave_team("n" + std::to_string(i));
+        game.follow(board);
+    }
+    EXPECT_EQ(game.counted, 2u);
+    EXPECT_EQ(game.team_of("n0"), "");
+    EXPECT_EQ(game.team_of("n400"), "mobs");
+    // And who names nobody by a UUID is asked for none.
+    EXPECT_TRUE(game.seen.view->roll->uuids->empty());
 }
 
 // ---------------------------------------------------------------------------- the rules

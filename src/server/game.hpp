@@ -71,6 +71,7 @@
 #include "server/precipitation.hpp"
 #include "server/records/deeds.hpp"
 #include "server/records/records.hpp"
+#include "server/records/score_holders.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
@@ -219,6 +220,8 @@ class Game {
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
     struct Teams;     // who joins a team and leaves it, and /team (server/records/teams.hpp)
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
+    struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
+    friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -408,6 +411,12 @@ class Game {
         Food food;
         i32 sent_food = -99999999;
         bool sent_saturation_zero = true;
+        // ServerPlayer.lastRecordedHealthAndAbsorption, ...FoodLevel, ...: what the criteria of the scoreboard were last told of
+        // (Game::Scores::tick) - the player's in every dimension, and a new one's when it comes back from death.
+        struct Recorded {
+            float health = 1.4e-45f;  // Float.MIN_VALUE
+            i32 food = INT32_MIN, air = INT32_MIN, armor = INT32_MIN, xp = INT32_MIN, level = INT32_MIN;
+        } recorded;
         u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
         // ---- experience (server/entities/experience.hpp, server/entities/experience.cpp): what it has, and what its
         // client was last told it has in all (ServerPlayer.lastSentExp) - set_experience goes out when
@@ -1084,7 +1093,7 @@ class Game {
     void spawn_orb(double x, double y, double z, i32 value, i32 alike = 1, const double* roughly = nullptr);
     u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
                 i32 age, i32 health);
-    void remove_orb(u32 slot);
+    void remove_orb(u32 slot, bool told = false);
     void move_orb_cell(u32 slot, double old_x, double old_z);
     void unstuck_orb(u32 slot);
     u32 orb_follows(u32 slot, u32 row);
@@ -1217,7 +1226,7 @@ class Game {
     bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
     u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
                  ItemStack stack, u32 owner);
-    void remove_shot(u32 slot);
+    void remove_shot(u32 slot, bool told = false);
     u32 shot_owner(u32 slot, bool though_dead = false);
     void tick_shot(u32 slot, u32 row);
     void tick_thrown(u32 slot, u32 row);
@@ -1571,7 +1580,9 @@ class Game {
     u32 spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age = 0);
     u32 add_item(Uuid uuid, float yaw, ItemStack stack, double x, double y, double z, double vx, double vy, double vz,
                  u64 pickup_delay, u64 age, i8 health);
-    void remove_item(u32 slot);
+    // (`told`, of this and of what removes an orb, a shot, a cloud, a spawner of items: the scoreboard knows that it is no more
+    // (Scores::gone) - or it is not gone for good, and is to know nothing.)
+    void remove_item(u32 slot, bool told = false);
     void tick_item(u32 slot, u32 row);
     void rest_item(u32 slot);
     void freeze_item(u32 slot);
@@ -3067,7 +3078,7 @@ class Game {
     std::vector<entity::Handle> cloud_near_;
     bool is_cloud(u32 slot) const { return slot < cloud_of_slot_.size() && cloud_of_slot_[slot] != kNone; }
     u32 add_cloud(Uuid uuid, double x, double y, double z, float yaw, float pitch);
-    void remove_cloud(u32 slot);
+    void remove_cloud(u32 slot, bool told = false);
     void load_cloud(u32 slot, CloudTag&& tag);
     static bool read_cloud_tag(nbt::Tag tag, CloudTag& out, std::string& why);
     void write_cloud_tag(u32 slot, nbt::Writer& w) const;
@@ -3107,7 +3118,7 @@ class Game {
     bool is_item_spawner(u32 slot) const { return slot < item_spawner_of_slot_.size() && item_spawner_of_slot_[slot] != kNone; }
     u32 add_item_spawner(Uuid uuid, double x, double y, double z, float yaw, float pitch);
     void spawn_item_spawner(double x, double y, double z, const ItemStack& stack, i32 after);
-    void remove_item_spawner(u32 slot);
+    void remove_item_spawner(u32 slot, bool told = false);
     static bool read_item_spawner_tag(nbt::Tag tag, ItemSpawnerTag& out, std::string& why);
     void load_item_spawner(u32 slot, ItemSpawnerTag&& tag);
     void write_item_spawner_tag(u32 slot, nbt::Writer& w) const;
@@ -3355,29 +3366,62 @@ class Game {
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
-    // The scoreboard (server/records/scoreboard.cpp): all of it to who has just joined (PlayerList.updateEntireScoreboard); what
-    // of it changed since, in any dimension, to every player of this game - once a loop, and behind whatever here changed it.
+    // The scoreboard (server/records/scoreboard_game.cpp), for whatever of this game reads or writes it: what this loop has
+    // counted until now is in it. Nothing here reaches it by `shared_`.
+    Scoreboard& scoreboard() {
+        if (UNLIKELY(!counted_.empty())) write_counted();
+        return shared_.scoreboard();
+    }
+    // All of it to who has just joined (PlayerList.updateEntireScoreboard); what of it changed since, in any dimension, to every
+    // player of this game - as a loop ends, and behind a command that changed it.
     void send_scoreboard(u32 pi);
     void tell_scoreboard();
     // Scoreboard.forAllObjectives(criterion, player, add(n) | set(n)): nothing, and next to no time, where no objective has it.
-    void score_add(u32 pi, criterion::Id of, i32 n);
-    void score_set(u32 pi, criterion::Id of, i32 n);
+    // Else it is noted down, and written with all the rest of the loop, in this order, under one hold of the store: some
+    // statistics of every player go up in every tick. (Of whoever the row is: a mob has a score too, by its UUID.)
+    void score_add(u32 row, criterion::Id of, i32 n) {
+        if (UNLIKELY(shared_.scoreboard().wants(of))) count_score(row, of, n, false);
+    }
+    void score_set(u32 row, criterion::Id of, i32 n) {
+        if (UNLIKELY(shared_.scoreboard().wants(of))) count_score(row, of, n, true);
+    }
+    void count_score(u32 row, criterion::Id of, i32 n, bool sets);
+    void note_score(std::string_view holder, std::span<const u8> called, criterion::Id of, i32 n, bool sets);
+    void write_counted();
+    // One of them: whose it is by the name its scores are kept by, which outlives its row - it may be gone or in another
+    // dimension before the loop ends.
+    struct Counted {
+        criterion::Id of;
+        i32 n;
+        u32 at;            // in counted_names_: the name, and behind it what its holder is called (if a score shows that)
+        u32 name, called;  // how long each is
+        bool sets;
+    };
+    std::vector<Counted> counted_;
+    base::ByteBuf counted_names_;
+    bool counted_uuids_ = false;  // one of them is of somebody who is no player
+    u64 scores_told_ = 0;         // how far into the scoreboard's log this game's players have been told
+    ScoreboardSeen scores_seen_;  // ...and what they have of it by then
 
     // ---- teams (server/records/teams.cpp; docs/conventions/records.md, "Teams"): whose team somebody is of, asked by row -
     // where there is no team at all, at the cost of one test. Whoever has written of the teams calls follow_teams, and what it
     // reads from there on is what it wrote.
-    void follow_teams();  // the snapshot of the teams is replaced, if there is a newer one: once a loop, and behind a write
-    // Entity.getTeam - TamableAnimal's: its own, or else its owner's -, as a number of teams_->teams; 0: it is of none.
+    void follow_teams();  // what is new of the teams is taken in: once a loop, behind a write, ahead of what is said to a team
+    void teams_wake(bool tame_alone);  // who rests is asked again whom its team lets it push: whoever is of one, or who is tame
+    // Entity.getTeam - TamableAnimal's: its own, or else its owner's -, as a number of teams_.view->teams; 0: it is of none.
     u32 team_of(u32 row) const { return LIKELY(ents_.teams.none()) ? 0 : team_among(row); }
     bool same_team(u32 row, u32 other) const {  // "isAlliedTo(other.getTeam())"
         if (LIKELY(ents_.teams.none())) return false;
         const u32 team = team_among(row);
         return team != 0 && team == team_among(other);
     }
-    const Team* team_at(u32 number) const { return number == 0 ? nullptr : &teams_->teams[number]; }
+    const Team* team_at(u32 number) const { return number == 0 ? nullptr : &teams_.view->teams[number]; }
     // "getTeam() == null ? "" : getTeam().getName()"
-    std::string_view team_name(u32 number) const { return number == 0 ? std::string_view() : teams_->teams[number].name; }
-    u32 team_of_player(const std::string& name) const { return ents_.teams.none() ? 0 : teams_->of(name); }  // (wherever it is)
+    std::string_view team_name(u32 number) const { return number == 0 ? std::string_view() : teams_.view->teams[number].name; }
+    u32 team_of_player(const std::string& name) const {  // (wherever it is)
+        return LIKELY(ents_.teams.none()) ? 0 : team_by_name(name);
+    }
+    u32 team_by_name(const std::string& name) const;
     // "!doTeamsAllowDamage(other)": the two are of one team, which does not let its own be hurt.
     bool teams_spare(u32 row, u32 other) const { return UNLIKELY(teams_spare_) && spared_by_team(row, other); }
     // ServerPlayer.canHarmPlayer: the game rule pvp, and their teams.
@@ -3838,7 +3882,7 @@ class Game {
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
     cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
                                const std::vector<LineSelector>& selectors, const Share* share);
-    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const;
+    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
     void run_errands();
@@ -4298,7 +4342,8 @@ class Game {
     Used use_lectern(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lectern_update_below(proto::BlockPos pos, world::BlockState state);
     void lectern_reset(proto::BlockPos pos, world::BlockState state, bool has_book, u32 by);
-    void lectern_set_book(u32 chest, ItemStack book, i32 page);
+    // (`as`: whom the scores in it are asked as of; null: they stay as they are written.)
+    void lectern_set_book(u32 chest, ItemStack book, i32 page, const cmd::Source* as = nullptr);
     void lectern_set_page(u32 chest, i32 page);
     void tick_lectern(world::BlockState state, proto::BlockPos pos);
     void lectern_gone(world::BlockState old, proto::BlockPos pos);
@@ -5931,15 +5976,11 @@ class Game {
     std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
     Roster others_;                           // the roster's rows of the players that are in other games
-    // The teams as this game sees them (follow_teams): [0] is none. Whether any of them holds its own or others off, whether any
-    // lets its own not be hurt: what a push and a hit ask first.
-    std::shared_ptr<const TeamView> teams_ = [] {
-        auto none = std::make_shared<TeamView>();
-        none->teams.resize(1);
-        return none;
-    }();
-    u64 teams_logged_ = ~0ull;  // Scoreboard::logged() as it was when that was made
-    u32 teams_seen_ = 0;        // how many snapshots there were: for whoever keeps what was made of one
+    // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
+    // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
+    TeamsSeen teams_;
+    std::unordered_map<std::string, u16> teams_since_;
+    u32 teams_seen_ = 0;  // how often anything of them was new: for whoever keeps what was made of them
     bool teams_hold_ = false, teams_spare_ = false;
     std::vector<u16> teams_had_;       // follow_teams': the numbers before
     u32 latencies_told_ = 0;           // PlayerList.sendAllPlayerInfoIn: so many ticks ago (tell_latencies)

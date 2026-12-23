@@ -16,6 +16,7 @@
 // clocks of a client that fell behind catch up by.
 #include "base/java_number.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 
 namespace server {
 
@@ -105,6 +106,7 @@ void Game::clock_changed(u32 clock) {
 // server's own (server/shared.hpp) - and the maps' own files, which are this game's.
 void Game::save_time() {
     if (info_.dir.empty()) return;
+    write_counted();  // (the hub writes the scoreboard as it hears of this)
     auto state = std::make_unique<WorldState>();
     state->dimension = dimension_;
     state->game_time = static_cast<i64>(time_);
@@ -256,7 +258,13 @@ void Game::answer_suggestions() {
         // A StringRange counts chars as Java does, and from the slash.
         const u32 start = found.texts.empty() ? 0 : slash + utf16_length(line.substr(0, found.start));
         const u32 length = utf16_length(line.substr(found.start, found.length));
-        send(pi, cb::CommandSuggestions{r.id, start, length, found.texts});
+        std::vector<std::vector<u8>> tips;  // (what an option of a selector asks for, and who a selector means)
+        for (const std::string& key : found.tips) {
+            base::ByteBuf tip;
+            if (!key.empty()) text::Text::translatable(key).encode(tip);
+            tips.emplace_back(tip.data, tip.data + tip.len);
+        }
+        send(pi, cb::CommandSuggestions{r.id, start, length, found.texts, tips});
     }
     suggestion_requests_.clear();
 }
@@ -291,9 +299,14 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
         return;
     }
+    if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||
+        asked.type == cmd::Type::kScoreHolder || asked.type == cmd::Type::kScoreHolders) {
+        const AskContext& who = *static_cast<const AskContext*>(ctx);
+        return Scores::suggest(*who.game, who.player, asked, out);
+    }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
-        const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_;
+        const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;
         for (usize t = 1; t < teams.teams.size(); ++t) out.push_back(teams.teams[t].name);
         return;
     }

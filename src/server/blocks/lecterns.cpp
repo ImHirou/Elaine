@@ -21,6 +21,7 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -116,9 +117,12 @@ void Game::lectern_reset(BlockPos pos, BlockState state, bool has_book, u32 by) 
 }
 
 // LecternBlockEntity.setBook, and what loadAdditional does with a book: resolved, at its first page.
-void Game::lectern_set_book(u32 chest, ItemStack book, i32 page) {
+void Game::lectern_set_book(u32 chest, ItemStack book, i32 page, const cmd::Source* as) {
     Chest& c = chests_[chest];
-    resolve_book(book);
+    if (as)
+        resolve_book(book, [&](std::vector<u8>& text) { Scores::resolve(*this, text, *as, kNone, nullptr); });
+    else
+        resolve_book(book);
     c.items[0] = std::move(book);
     c.num[Chest::kPageCount] = page_count(c.items[0]);
     c.num[Chest::kPage] = std::min(std::max(page, 0), c.num[Chest::kPageCount] - 1);  // Mth.clamp(page, 0, pageCount - 1)
@@ -194,7 +198,8 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
             if (!ours) return of_item(Used::kSuccess);
             ItemStack book = held.with_count(1);  // "book.consumeAndReturn(1, sourceEntity)"
             consume(pi, hand);
-            lectern_set_book(ref->data, std::move(book), 0);
+            const cmd::Source as = Scores::source_at(*this, pos, "Lectern", pi);
+            lectern_set_book(ref->data, std::move(book), 0, &as);
             world_.mark_dirty(pos.x, pos.z);
             container_changed(pos);
             lectern_reset(pos, state, true, pi);
