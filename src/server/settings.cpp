@@ -86,6 +86,12 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.enforce_secure_profile);
     else if (k == "ops-file")
         s.ops_file = std::string(v);
+    else if (k == "white-list")
+        ok = parse_bool(v, s.white_list);
+    else if (k == "enforce-whitelist")
+        ok = parse_bool(v, s.enforce_whitelist);
+    else if (k == "profile-server")
+        s.profile_server = std::string(v);
     else if (k == "level-name")
         s.level_name = std::string(v);
     else if (k == "level-seed")

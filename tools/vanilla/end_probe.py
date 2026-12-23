@@ -642,7 +642,7 @@ def record_ours(exe: str, out: str, name: str, only: set) -> None:
         port = free.getsockname()[1]
     tmp = Path(tempfile.mkdtemp(prefix="end-probe-"))
     log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={port}", "--online-mode=false", "--spawn-mobs=false",
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={port}", "--online-mode=false", "--white-list=false", "--spawn-mobs=false",
                              f"--view-distance={VIEW}", "--simulation-distance=2", "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={SEED}",
                              "--level-type=minecraft:flat", "--generate-structures=false", f"--ops-file={tmp / 'ops.json'}", "--difficulty=peaceful"],
                             stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)

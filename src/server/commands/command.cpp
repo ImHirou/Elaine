@@ -1119,6 +1119,11 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         if (n.level > level) continue;
         if (n.kind == Node::kLiteral) {  // LiteralCommandNode.listSuggestions
             if (lower(n.name).starts_with(typed)) offer(start, n.name);
+        } else if (n.offers.size() == 1 && n.offers[0].starts_with('@')) {  // ...suggest(Iterable<String>): a list of the game's
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
+            for (const std::string& text : asked)
+                if (matches_sub_str(typed, lower(text))) offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);

@@ -58,6 +58,13 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # one of them is kept for what is short, so of two one generates;
                                                            # 0, the default: as many as there are processors for the server,
                                                            # a container's quota counted, two at least and sixteen at most)
+                                                           # (`white-list`: only who is on the whitelist, or an operator, comes in - off
+                                                           # unless it is set, where vanilla 26.3's default is on; `/whitelist on` and
+                                                           # `off` stand over it until it is changed (access.json); `enforce-whitelist`:
+                                                           # who is not on it is put out as well; `profile-server`: who is asked, in
+                                                           # online mode, whose a name is that a command names)
+                                                           # (`ops-file`: the operators; whitelist.json, banned-players.json,
+                                                           # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
                                                            # its stdin is the console: `op <name>` there makes the first operator
                                                            # the world is kept in ./world (--level-name=<dir>; --level-name= keeps
                                                            # nothing): a directory with a vanilla world in it is imported first

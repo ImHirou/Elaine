@@ -37,6 +37,7 @@
 #include "phys/riding.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
+#include "server/access.hpp"
 #include "server/blocks/sleep.hpp"
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
@@ -215,6 +216,7 @@ class Game {
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
+    struct Gate;      // who may come in, as commands have it (server/commands/access.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -262,6 +264,7 @@ class Game {
 
     struct Player {
         u32 reactor = 0, slot = 0, gen = 0;
+        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as its connection's cipher)
         Uuid uuid;
         std::string name;
         std::vector<u8> profile_wire;  // uuid + name + properties as sent in tab-list entries; encoded once
@@ -808,6 +811,7 @@ class Game {
     void tell_hub(Setting setting, i64 value);
     void tell_hub(Setting setting, std::span<const u8> value, Uuid key = {});
     void hear_setting(std::span<const u8> record);
+    void hear_whitelist(std::span<const u8> value);
     void hear_number(Setting setting, i64 value);
     // The game rules by their rows (server/game_rules.hpp): for /gamerule and the hub's word. Whoever goes by one reads its
     // field.
@@ -3774,6 +3778,16 @@ class Game {
         u32 waits = 0;  // a bit for each dimension that has not answered
         u64 since_ms = 0;
         std::vector<cmd::NamedList> found[kDimensionCount];
+        bool sent = false;  // the other games have been asked: what is left is run_found
+        // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
+        // first of them waits for what it asks itself, the rest behind it.
+        bool in_turn = false;
+        // It names somebody whom only Mojang knows: what it was asked (Names::ask), and of whom. Run when that is answered.
+        u64 question = 0;
+        std::string asked;
+        // Who typed it, wherever that player is by now; nobody: the console, a command block.
+        Uuid who{};
+        Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
     };
     // What the voice's handler counted, until the other games' counts are in (kActed).
     struct Report {
@@ -3793,7 +3807,8 @@ class Game {
     bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
                    bool say);
     void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
-    bool run_line(const cmd::Source& source, std::string_view line, const Share* share);
+    // `asked`: whom it names has been asked for (Held::question), and is not again.
+    bool run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked = false);
     bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
                     const std::vector<LineSelector>& selectors, const Share* share);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
@@ -3810,6 +3825,11 @@ class Game {
     void run_errands();
     void on_errand(Errand& e);
     void run_found(Held& held);
+    void carry_on(Held held);
+    // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
+    // and the log has the rest.
+    void run_last_lines();
+    void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
                  const text::Text* none = nullptr);
@@ -6229,6 +6249,10 @@ class Game {
     cmd::Registry commands_;
     bool stop_requested_ = false;  // /stop was run here
     std::vector<Op> ops_;
+    Access access_;  // this game's copy: the hub's is what holds (server/setting.hpp)
+    // whitelist.json is being read again, and access_ has the list of before: nobody is put out by it. (The hub puts out who is
+    // not on the new one, wherever that is.)
+    bool whitelist_is_old_ = false;
     // The `commands` packet per permission level, framed: built when first asked for after a
     // change of the tree, then copied to whoever has that level.
     base::ByteBuf command_frames_[cmd::kOwners + 1];
