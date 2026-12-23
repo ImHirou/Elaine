@@ -217,6 +217,8 @@ the tag by `read_hold_tag` / `take_hold_tag` / `write_hold_tag`.
   has players leave in between.
 - `tools/vanilla/ride_probe.py`: a hen on every kind that stays, every kind on a pig, to the bit; where one gets off, some 140 times; stacks, a
   player, falls, the nether, `move_vehicle`. `command_probe.py -k ride`: what `/ride` answers. A vehicle's own ways are in a probe of its own.
+  Of its steps two differ: a young piglin is made a grown one here, for its `IsBaby` is not read yet (`kUnread`, `save/entity_tags.cpp`), and
+  sits, and is sat on, as one.
 
 ## A cart
 
