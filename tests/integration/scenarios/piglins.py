@@ -982,7 +982,7 @@ def test_piglins_a_brute_is_not_bought(srv: Server):
     give(a, 8, I["kGoldenBoots"])
     give(a, 36, I["kGoldIngot"], 2)
     hold(a, 0)
-    brute, piglin = _piglin(a, x + 3, z, ',Tags:["b"]', kind="piglin_brute"), _piglin(a, x + 3, z + 4, ',Tags:["p"]')
+    brute = _piglin(a, x + 3, z, ',Tags:["b"]', kind="piglin_brute")
     step_game(a, SETTLED)
     for item in ("gold_ingot", "golden_axe"):
         run_command(a, f'summon item {x + 3} {y} {z} {{Item:{{id:"minecraft:{item}"}}}}')
@@ -990,6 +990,9 @@ def test_piglins_a_brute_is_not_bought(srv: Server):
     assert brute.equipment == {MAINHAND: plain("kGoldenAxe")} and [e.data[D_ITEM][1] for e in of_type(a, "kItem").values()] == [plain("kGoldIngot")], \
         (brute.equipment, of_type(a, "kItem"))
     run_command(a, "kill @e[type=item]")
+    # (The piglin comes now, and not before: one that saw the ingot admires it until it looks about it again, however angry.)
+    piglin = _piglin(a, x + 3, z + 4, ',Tags:["p"]')
+    step_game(a, SETTLED)
     _use_on(a, brute, None)
     step_game(a, 1)
     assert OFFHAND not in brute.equipment
