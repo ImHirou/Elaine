@@ -359,8 +359,8 @@ constinit const BehaviorOps kBehaviorOpsShowTradesToPlayer = {.can_start = Villa
                                                               .can_still_use = VillagerMind::show_can_still_use,
                                                               .tick = VillagerMind::show_tick,
                                                               .stop = VillagerMind::show_stop,
-                                                              .end = VillagerMind::show_end,
-                                                              .state_size = sizeof(ShowTradesState)};
+                                                              .state_size = sizeof(ShowTradesState),
+                                                              .end = VillagerMind::show_end};
 
 // ---------------------------------------------------------------------------- GiveGiftToHero
 

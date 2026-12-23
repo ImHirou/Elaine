@@ -182,7 +182,7 @@ bool VillagerMind::acquire(T& t, const Row& row, void* state) {
 }
 void VillagerMind::acquire_end(void* state) { static_cast<AcquireState*>(state)->tried.release(); }
 constinit const BehaviorOps kBehaviorOpsAcquirePoi = {
-    .can_start = VillagerMind::acquire, .end = VillagerMind::acquire_end, .state_size = sizeof(AcquireState)};
+    .can_start = VillagerMind::acquire, .state_size = sizeof(AcquireState), .end = VillagerMind::acquire_end};
 
 // ---------------------------------------------------------------------------- ...and is still its own
 

@@ -28,8 +28,8 @@ struct BehaviorOps {
     bool (*can_still_use)(Game::MobTick& t, const Row& row, void* state) = nullptr;
     void (*tick)(Game::MobTick& t, const Row& row, void* state) = nullptr;
     void (*stop)(Game::MobTick& t, const Row& row, void* state) = nullptr;
-    void (*end)(void* state) = nullptr;
     u16 state_size = 0;
+    void (*end)(void* state) = nullptr;
 };
 // By kind (gen::mobs::kBehavior*).
 extern const BehaviorOps kBehaviorOps[mobs::kBehaviorKinds];

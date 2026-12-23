@@ -130,7 +130,7 @@ bool VillagerMind::to_closest_home(T& t, const Row& row, void* state) {
 }
 void VillagerMind::to_closest_home_end(void* state) { static_cast<BedSearch*>(state)->looked.release(); }
 constinit const BehaviorOps kBehaviorOpsSetClosestHomeAsWalkTarget = {
-    .can_start = VillagerMind::to_closest_home, .end = VillagerMind::to_closest_home_end, .state_size = sizeof(BedSearch)};
+    .can_start = VillagerMind::to_closest_home, .state_size = sizeof(BedSearch), .end = VillagerMind::to_closest_home_end};
 
 // InsideBrownianWalk.create(speedModifier), its trigger, of one that is under a roof: to one of the 27 blocks about it, itself
 // among them, that is under one too and can be stood on.
@@ -208,7 +208,7 @@ constinit const BehaviorOps kBehaviorOpsJumpOnBed = {.can_start = VillagerMind::
                                                      .can_still_use = VillagerMind::jump_can_still_use,
                                                      .tick = VillagerMind::jump_tick,
                                                      .stop = VillagerMind::jump_stop,
-                                                     .end = VillagerMind::jump_end,
-                                                     .state_size = sizeof(JumpOnBedState)};
+                                                     .state_size = sizeof(JumpOnBedState),
+                                                     .end = VillagerMind::jump_end};
 
 }  // namespace server
