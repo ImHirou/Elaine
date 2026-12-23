@@ -238,8 +238,8 @@ def ghasts_happy_one_is_dressed_by_a_dispenser(srv: Server):
 def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     """A happy ghast that a player is on - or as good as: over it - is where it is and no further, squared up with the blocks, and
     says so at once to who sees it (STAYS_STILL, an entity_position_sync); a pig stands on it as on a block, a boat and an item too
-    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more: they fall. Of a spectator, and of who sits on another
-    happy ghast, it takes no notice."""
+    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more, and the pig and the item fall (the boat stands on it all the
+    same: walls_at_times_let_go_of_all_but_a_boat_and_a_cart). Of a spectator, and of who sits on another happy ghast, it takes no notice."""
     a = wet_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1] + 3, SPAWN[2]
     G = '@e[tag=g,limit=1]'
@@ -265,13 +265,15 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     at = _ghast_is_at(a, G)
     pig = _mob(a, "kPig", f'summon pig {at[0]} {at[1] + 7} {at[2] + 1} {{{NO_SPEED},Tags:["p"]}}')
     run_command(a, f"summon oak_boat {at[0]} {at[1] + 6} {at[2] - 1.2}")
-    run_command(a, f'summon item {at[0] + 1.5} {at[1] + 6} {at[2]} {{Item:{{id:"minecraft:stone",count:1}},Motion:[0d,0d,0d]}}')
-    high = lambda: [_ghast_is_at(a, f"@e[{who},limit=1]")[1] - at[1] for who in ("tag=p", "type=oak_boat", "type=item")]      # noqa: E731
+    # (Out of her reach: she hangs over where its middle was, half a block from there or less, and picks up what is within 1.42 of her.)
+    run_command(a, f'summon item {at[0] + 1.9} {at[1] + 6} {at[2] + 1.9} {{Item:{{id:"minecraft:stone",count:1}},PickupDelay:32767s,Motion:[0d,0d,0d]}}')
+    high = lambda *who: [_ghast_is_at(a, f"@e[{one},limit=1]")[1] - at[1] for one in who]      # noqa: E731
     step_game(a, 25)
     assert still() and _ghast_is_at(a, G) == at, (_ghast_is_at(a, G), at)
     assert float(_entity_tag(a, G, "Rotation[0]").rstrip("f")) % 90.0 == 0.0, _entity_tag(a, G, "Rotation[0]")
     assert _entity_tag(a, "@e[tag=p,limit=1]", "OnGround") == "1b", pig.pos
-    assert all(abs(h - 4.0) < 1e-9 for h in high()), high()
+    stood = high("tag=p", "type=oak_boat", "type=item")
+    assert all(abs(h - 4.0) < 1e-9 for h in stood), stood
 
     run_command(a, f"tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
     step_game(a, 9)
@@ -279,7 +281,8 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     step_game(a, 1)
     assert not still()
     step_game(a, 10)
-    assert all(h < 3.9 for h in high()), high()
+    fell = high("tag=p", "type=item")
+    assert all(h < 3.9 for h in fell), fell
 
     # ---- she sits on one, over the other.
     run_command(a, "kill @e[type=!player,type=!happy_ghast]")
