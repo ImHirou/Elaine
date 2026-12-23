@@ -123,6 +123,11 @@ enum class Type : u8 {
     // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
     // `modifier`.
     kLootModifier,
+    // advancement: the identifier of an advancement (ResourceKeyArgument over minecraft:advancement): whether there is one of
+    // that name is the command's to say, and the server suggests them, as a structure's. criterion: the rest of the line; the
+    // server suggests the criteria of the advancement the line names.
+    kAdvancement,
+    kCriterion,
 };
 
 // What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the
@@ -155,12 +160,19 @@ struct Range {
 struct Selector {
     enum Order : u8 { kArbitrary, kNearest, kFurthest, kRandom };
     struct Test {
-        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt } kind;
+        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt, kAdvancements } kind;
         bool inverted = false;
         u32 id = 0;            // kType: the entity type. kGamemode: the GameType id
         std::string text;      // kName, kTag, kTeam
         std::vector<u16> ids;  // kTypeTag: the entity types of the tag
         std::vector<u8> nbt;   // kNbt: the compound the entity's tag is to hold, in the network form
+        // kAdvancements: an advancement that is to be done or not, a criterion that is to be met or not - each by its number
+        // (server/records/advancements.hpp), advancement::kNone for one that there is not: nobody is anything with that.
+        struct Progress {
+            u32 number;
+            bool criterion, wanted;
+        };
+        std::vector<Progress> progress = {};
     };
     i32 max_results = 0;
     bool includes_entities = false;  // may name something that is not a player
@@ -506,6 +518,8 @@ bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8
 // identifier? With a ':' in it, it must begin the identifier or a part of it (after '.', '_' or
 // '/'); without one, the namespace or the path.
 bool suggests_resource(std::string_view typed, std::string_view id);
+// ...suggest(Iterable<String>, ...): to this word, which is no identifier?
+bool suggests_word(std::string_view typed, std::string_view word);
 
 // The members of a tag of the registry ("minecraft:block", "#minecraft:logs" without the '#'),
 // as the ids the client was sent (update_tags). False if there is no such tag.

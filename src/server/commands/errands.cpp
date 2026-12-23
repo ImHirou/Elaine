@@ -183,7 +183,7 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
             (sel.type != cmd::kNone && sel.type != kPlayer))
             return;
         for (const Test& t : sel.tests)
-            if (t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive) return;
+            if (t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements) return;
     }
     const auto names = [&](const Roster::Row& row) {
         if (sel.current_entity) return row.uuid == now.uuid;

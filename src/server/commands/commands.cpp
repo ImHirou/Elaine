@@ -621,6 +621,17 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                          nbt::matches(asked.root(), actual.root(), true);
                     break;
                 }
+                // "if (!(e instanceof ServerPlayer player)) return false", then every one that is named has to be as it is asked
+                // for: of one that there is not, "return false".
+                case cmd::Selector::Test::kAdvancements: {
+                    if (!is_player) return false;
+                    const Advancements& has = players_[row].records.advancements;
+                    is = std::all_of(t.progress.begin(), t.progress.end(), [&](const cmd::Selector::Test::Progress& p) {
+                        return p.number != advancement::kNone &&
+                               (p.criterion ? has.met(p.number) : has.done(p.number)) == p.wanted;
+                    });
+                    break;
+                }
             }
             if (is == t.inverted) return false;
         }
@@ -3081,6 +3092,89 @@ struct Game::Commands {
         return result;
     }
 
+    // ---- /advancement (grant|revoke) <targets> only <advancement> [<criterion>]
+    // ---- /advancement (grant|revoke) <targets> (from|until|through) <advancement>
+    // ---- /advancement (grant|revoke) <targets> everything
+    // AdvancementCommands. An advancement that changed counts for its player, and a player for whom any did is named, or counted,
+    // by what is told (CommandResponseTracker, NON_ZERO); that none did for anybody is an error, which names the one target there
+    // was or says how many (ANY).
+    static i32 advancements(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "targets", slots)) return 0;
+        const bool grant = in.has("grant");
+        std::vector<u32> which;  // getAdvancements: who stands above it, from its parent up, itself, and who stands below
+        u32 criterion = advancement::kNone;
+        const cmd::Value* const named = in.value("advancement");  // (none: everything)
+        const cmd::Value* const of_it = in.value("criterion");
+        if (named) {
+            const u32 a = advancement::find(named->text);  // ResourceKeyArgument.getAdvancement
+            if (a == advancement::kNone) return in.fail(tr("advancement.advancementNotFound").arg(named->text));
+            if (of_it && (criterion = advancement::criterion(a, of_it->text)) == advancement::kNone)
+                return in.fail(tr("commands.advancement.criterionNotFound").arg(advancement::name(a)).arg(of_it->text));
+            const bool through = in.has("through");
+            if (through || in.has("until"))
+                for (u32 above = advancement::parent(a); above != advancement::kNone; above = advancement::parent(above))
+                    which.push_back(above);
+            which.push_back(a);
+            if (through || in.has("from")) which.insert(which.end(), advancement::below(a).begin(), advancement::below(a).end());
+        } else {
+            which.assign(advancement::all().begin(), advancement::all().end());
+        }
+        Tracked t;
+        i32 total = 0;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            i32 changed = 0;
+            if (of_it) {
+                changed = grant ? g.award_criterion(pi, criterion) : g.revoke_criterion(pi, criterion);
+            } else {
+                // Of everything that is granted at once nothing slides in at the corner of the screen ("showAdvancements" is
+                // false of that alone): what was there to be told before is told first, as ever.
+                const bool quiet = grant && !named;
+                if (quiet) g.flush_advancements(pi, true);
+                for (const u32 a : which) changed += grant ? grant_advancement(g, pi, a) : revoke_advancement(g, pi, a);
+                if (quiet) g.flush_advancements(pi, false);
+            }
+            total += changed;
+            track(g, t, pi, changed != 0);
+        }
+        const bool one = which.size() == 1;
+        const std::string key = std::string("commands.advancement.") + (grant ? "grant" : "revoke") +
+                                (of_it ? ".criterion"
+                                 : one ? ".one"
+                                       : ".many");
+        const auto told = [&](const char* how, auto&& whom) {
+            Text message = tr(key + how);
+            if (of_it) message.arg(of_it->text);
+            if (one)
+                message.arg(advancement::name(which[0]));
+            else
+                message.arg(static_cast<u32>(which.size()));
+            message.arg(whom);
+            return message;
+        };
+        Text only;
+        const u32 targets = given(in, "targets", slots, &only);
+        const Text failed = targets == 1 ? told(".to.one.failure", only) : told(".to.many.failure", targets);
+        feedback(in, t.changed, told(".to.one.success", t.only), [&](u32 all) { return told(".to.many.success", all); }, &failed);
+        return in.failed ? 0 : total;
+    }
+    // Action.GRANT.perform: "if (progress.isDone()) return false", then every criterion that is left - also those that it is done
+    // without. Action.REVOKE.perform: "if (!progress.hasProgress()) return false", then every one that was met.
+    static bool grant_advancement(Game& g, u32 pi, u32 a) {
+        if (g.players_[pi].records.advancements.done(a)) return false;
+        const advancement::Range r = advancement::criteria(a);
+        for (u32 c = r.first; c < r.first + r.count; ++c) g.award_criterion(pi, c);
+        return true;
+    }
+    static bool revoke_advancement(Game& g, u32 pi, u32 a) {
+        const advancement::Range r = advancement::criteria(a);
+        bool any = false;
+        for (u32 c = r.first; c < r.first + r.count; ++c) any |= g.revoke_criterion(pi, c);
+        return any;
+    }
+
     static i32 gamemode(Invocation& in) {
         Game& g = in.game;
         const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
@@ -3318,6 +3412,13 @@ void Game::init_commands() {
     cmd::Registry& r = commands_;
     const std::string sources = "(" + std::string(kSoundSources) + ")";
 
+    // AdvancementCommands
+    for (const std::string advancement : {"advancement grant <targets:players> ", "advancement revoke <targets:players> "}) {
+        r.add(advancement + "only <advancement:advancement> [<criterion:criterion>]", cmd::kGamemasters, &C::advancements);
+        for (const std::string_view how : {"from", "until", "through"})
+            r.add(advancement + std::string(how) + " <advancement:advancement>", cmd::kGamemasters, &C::advancements);
+        r.add(advancement + "everything", cmd::kGamemasters, &C::advancements);
+    }
     // AttributeCommand.
     const std::string attribute = "attribute <target:entity> <attribute:attribute> ";
     r.add(attribute + "get [<scale:double>]", cmd::kGamemasters, &C::attribute_get);
