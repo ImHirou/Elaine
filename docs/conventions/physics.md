@@ -7,6 +7,9 @@ lockstep test of what is at rest). New behaviour - a block that acts on entities
 gets scenarios in `physics_probe.py`, a new recording (`record`, then `emit` into `tests/unit/data/`), and passes
 `Physics.ReplaysWhatAVanillaServerRecorded` before it is called done. Whatever changes what an entity at rest would
 read wakes it (`Game::wake`, `wake_near`, `wake_touching`): a tick that is skipped must be one that changes nothing.
+A changed block does so by itself; what no block tells of has to be thought of: a count that runs out in a block entity (an
+end gateway's cooldown), a game rule that a body asks (`max_entity_cramming`), and a draw that every tick makes, which is no
+rest at all (one of too many in one place). Each of the three was forgotten once, and somebody stood there for good.
 A fixture of fluid in `physics_probe.py` is the fluid as it stands when it has run out (the game ticks while it is
 recorded; `record` stops if a block of such a plot changes), and who is recorded in it is what stands still on a
 vanilla server with its speed set to nothing: a mob with a `FloatGoal` only where water is shallow, and a kind
