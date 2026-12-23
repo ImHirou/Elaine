@@ -2523,6 +2523,7 @@ def read_debug_entity_value(r: Reader) -> tuple:
       brains          DebugBrainDump: name, profession, xp (an int), health and maxHealth (floats), inventory,
                       wantsGolem, angerLevel (an int), then four lists of strings - activities, behaviors,
                       memories, gossips - and two sets of block positions (pois, potentialPois)
+      breezes         DebugBreezeInfo: attackTarget (an optional VarInt: its entity id) and jumpTarget (an optional block position)
     Of any other subscription the value is what is left of the packet, as bytes."""
     eid, sub = r.varint(), r.varint()
     if not r.bool():
@@ -2543,6 +2544,8 @@ def read_debug_entity_value(r: Reader) -> tuple:
         for part in ("pois", "potential_pois"):
             value[part] = [unpack_block_pos(r.u64()) for _ in range(r.varint())]
         return eid, sub, value
+    if sub == DEBUG_SUBSCRIPTION["kBreezes"]:
+        return eid, sub, {"target": r.varint() if r.bool() else None, "jump": unpack_block_pos(r.u64()) if r.bool() else None}
     return eid, sub, r.take(r.remaining())
 
 

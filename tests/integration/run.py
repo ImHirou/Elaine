@@ -15807,11 +15807,11 @@ def a_hook_pulls_whom_it_is_in(srv: Server):
     # ---- a breeze is hit by nothing that flies: the hook is sent back, half as fast, and is in nobody.
     run_command(a, "kill @e[type=item]")
     run_command(a, f"summon breeze {bx + 4} {by} {bz} {{NoAI:1b}}")
-    heard, wear = len(a.sounds), worn()
+    heard, wear = len(a.entity_sounds), worn()
     press()
     for _ in range(8):
         step_game(a, 1)
-        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.sounds[heard:]]:
+        if mc.SOUND["kEntityBreezeDeflect"] in [s[0] for s in a.entity_sounds[heard:]]:
             break
     else:
         raise AssertionError("it never came to the breeze")

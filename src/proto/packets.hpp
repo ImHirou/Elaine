@@ -943,6 +943,22 @@ struct DebugBrain {
     }
 };
 
+// ...and the value of breezes, DebugBreezeInfo: whom it is after (its id: an optional VarInt) and where it means to jump (an
+// optional block position).
+struct DebugBreeze {
+    bool has_target;
+    i32 target;
+    bool jumps;
+    BlockPos to;
+    static constexpr usize bound() { return 1 + 5 + 1 + 8; }
+    u8* encode(u8* p) const {
+        p = put_bool(p, has_target);
+        if (has_target) p = put_varint(p, static_cast<u32>(target));
+        p = put_bool(p, jumps);
+        return jumps ? put_be64(p, pack_block_pos(to.x, to.y, to.z)) : p;
+    }
+};
+
 struct RotateHead {
     static constexpr u32 kId = ids::play::cb::kRotateHead;
     i32 id;

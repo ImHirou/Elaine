@@ -209,7 +209,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
-  one imported from vanilla as well. Of what the chambers make, a breeze and a slime have no mind here: they stand there, and can be
+  one imported from vanilla as well. Of what the chambers make, a slime has no mind here: it stands there, and can be
   beaten.
 
 ## The custom spawners (`server/mobs/custom_spawners.*`)

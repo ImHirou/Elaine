@@ -42,6 +42,9 @@ enum class SpawnStrategy : u8 {
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).
 bool valid_spawn(u16 state, u32 type);
+// EntityType.isBlockDangerous(state): what hurts one of the type that stands on it or in it - fire, lava, magma, a campfire to
+// what burns; a wither rose, a berry bush, a cactus, powder snow - and it is not immune to.
+bool block_dangerous(u16 state, u32 type);
 
 // NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
 // no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.

@@ -2539,6 +2539,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.water_travel = how.water_travel;
     k.water_slow_down = how.water_slow_down;
     k.jump_threshold = how.jump_threshold;
+    k.shallow_to_eyes = how.shallow_to_eyes;
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
     k.fall_kept = how.fall_kept;

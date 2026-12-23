@@ -21,6 +21,7 @@
 #include "server/game.hpp"
 
 #include PROTO_GEN_MOBS_HPP
+#include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
 
@@ -48,6 +49,10 @@ struct Game::MobTick {
     ALWAYS_INLINE ai::Mind& way() const { return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.way_of(*this) : mind; }
     ALWAYS_INLINE const ai::Self& goer() const {
         return UNLIKELY(row != kNone && g.ents_.mounted(row)) ? g.goer_of(*this) : self;
+    }
+    // Entity.getFluidJumpThreshold, by where its eyes are now: no deeper than this a fluid is shallow to it.
+    ALWAYS_INLINE double jump_threshold() const {
+        return phys::fluid_jump_threshold(self.eye_height, proto::gen::physics::kEntity[mind.type].shallow_to_eyes);
     }
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }

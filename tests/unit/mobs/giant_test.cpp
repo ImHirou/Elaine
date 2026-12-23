@@ -3,6 +3,8 @@
 // tests/integration/scenarios/giant.py's.
 #include <gtest/gtest.h>
 
+#include "proto/gen/current.hpp"
+
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_MOBS_HPP
 
