@@ -2,7 +2,7 @@
 # The turtle: where it goes and why, its egg and its home, its young (server/mobs/mob_turtle.cpp, server/blocks/eggs.cpp).
 D_HAS_EGG, D_LAYING_EGG = mc.TURTLE_DATA["kHasEgg"], mc.TURTLE_DATA["kLayingEgg"]
 # A turtle on land goes a block in sixty ticks (its speed of 0.25 is held near its least, TurtleMoveControl): one of a speed of
-# one goes a tenth of a block a tick. And one of none still creeps (its least on the ground is 0.06), a block in 170.
+# one goes a tenth of a block a tick. And one of none still creeps (its least on the ground is 0.06), a block in 360.
 QUICK_TURTLE = 'attributes:[{id:"minecraft:movement_speed",base:1d}]'
 YOUNG_TURTLE = "Age:-24000"
 
@@ -142,13 +142,19 @@ def test_turtle_lays_at_home_on_sand_alone(srv: Server):
     run_command(a, f"fill {x + 1} {y - 1} {z - 6} {x + 4} {y - 1} {z + 6} sand")
     lays = _turtle(a, (x + 2.5, y, z + 0.5), NO_SPEED, HAS, here, 'Tags:["lays"]')
     away = _turtle(a, (x + 2.5, y, z + 5.5), NO_SPEED, HAS, _home(x + 60, y, z))
+    # Bred two hundred and one ticks less than five minutes ago: its last tick of that is the one it lays in, and Animal.customServerAiStep
+    # asks before it is over.
+    bred = _turtle(a, (x + 2.5, y, z - 4.5), NO_SPEED, HAS, _home(x + 2, y, z - 5), "Age:201", 'Tags:["bred"]')
     ran = _runs_within(a, [lays, away], 20, lambda: _turtle_shows(lays, D_LAYING_EGG))
     assert _turtle_shows(lays, D_LAYING_EGG) and "TurtleLayEggGoal" in ran[0], ran
+    assert _turtle_shows(bred, D_LAYING_EGG) and _entity_tag(a, "@e[tag=bred,limit=1]", "Age") == "200", bred.data
     assert "TurtleLayEggGoal" not in ran[1] and "TurtleGoHomeGoal" in ran[1], ran
     step_game(a, 200)
     assert not _turtle_shows(lays, D_HAS_EGG) and _turtle_shows(away, D_HAS_EGG) and D_LAYING_EGG not in away.data, (lays.data, away.data)
     # (Of the six hundred the tick that gives them takes one.)
     assert _entity_tag(a, "@e[tag=lays,limit=1]", "InLove") == "599"
+    assert not _turtle_shows(bred, D_HAS_EGG), bred.data
+    assert [_entity_tag(a, "@e[tag=bred,limit=1]", key) for key in ("Age", "InLove")] == ["0", "0"]
 
 
 @test()
@@ -169,10 +175,10 @@ def test_turtle_goes_home_with_its_egg(srv: Server):
     step_game(a, 22)
 
     one = _turtle(a, (x + 2.5, y, z + 0.5), QUICK_TURTLE, "has_egg:1b", _home(*home))
-    # Five blocks at a tenth of one a tick, each way within a tenth of a half turn of the straight one.
+    # Five blocks at a tenth of one a tick - half of all are there in fifty ticks -, by ways that are drawn: some go past it first.
     away = lambda: _flat_distance(one, home[0] + 0.5, home[2] + 0.5)       # noqa: E731
     assert away() == 12.0
-    (ran,) = _runs_within(a, [one], 200, lambda: away() < 6.9)
+    (ran,) = _runs_within(a, [one], 400, lambda: away() < 6.9)
     assert away() < 6.9 and {"TurtleGoHomeGoal", "TurtleLayEggGoal"} <= ran, (away(), ran)
 
 

@@ -112,14 +112,18 @@ def record(p) -> dict:
         out.append((f"a turtle led {name}", facts))
 
     # ---- to the water by itself: on which level it looks, and which of four it takes
+    # A grown one, two cells wide, that comes from the east stands on the brink and does not go in: its way ends in the cell over the
+    # water that is next to the one it is after, and it stands a cell east of the middle of each (Path.getEntityPosAtNode).
     pool = lambda lo, hi: (((9, lo, 2), (13, hi, 14), "water"),)      # noqa: E731
-    for name, build, more in (("one block deep", pool(-1, -1), ""), ("two blocks deep", pool(-2, -1), ""), ("two blocks deep, young", pool(-2, -1), YOUNG),
+    for name, build, more, *start in (("one block deep", pool(-1, -1), ""), ("two blocks deep", pool(-2, -1), ""), ("two blocks deep, young", pool(-2, -1), YOUNG),
                               ("two blocks deep, with an egg", pool(-2, -1), ",has_egg:1b" + home((4, 0, 8))),
+                              ("two blocks deep, from the east", (((3, -2, 2), (7, -1, 14), "water"),), "", (12, 0, 8)),
                               ("under a floor", (((9, -2, 2), (13, -2, 14), "water"),), ""),
                               ("on every side", tuple(((x, -2, z), (x, -1, z), "water") for x, z in ((1, 8), (7, 8), (4, 5), (4, 11))), ""),
                               ("askew", tuple(((x, -2, z), (x, -1, z), "water") for x, z in ((2, 6), (6, 10), (2, 10), (6, 6))), "")):
         begin(*build)
-        eid, tag = turtle((4, 0, 8), QUICK + (more if "home_pos" in more else more + home((4, 0, 8))))
+        start = start[0] if start else (4, 0, 8)
+        eid, tag = turtle(start, QUICK + (more if "home_pos" in more else more + home(start)))
         step(3)
         facts = {"it goes": began(eid, "TurtleGoToWaterGoal"), "to": way_to(eid) if began(eid, "TurtleGoToWaterGoal") else None}
         if name.startswith("two") and "egg" not in name:
@@ -137,8 +141,10 @@ def record(p) -> dict:
         ran = wait(lambda: began(eid, "TurtlePanicGoal"), 38)
         # (Where it runs with no water about is drawn, and may be nowhere: it looks again as long as the blow is forty ticks old.)
         facts = {"it runs": ran if off < 8 else ran is not None}
+        to = way_to(eid)
+        facts["to the water"] = to is not None and to[0] >= 3 + off
         if off < 8:
-            facts["to"] = way_to(eid)
+            facts["to"] = to
         out.append((f"a turtle is hurt, water {off} blocks off", facts))
 
     # ---- two that are fed: an egg, and what comes of it
@@ -181,6 +187,7 @@ def record(p) -> dict:
     for name, build, more in (("at home on sand", (sand,), home((4, 0, 8))), ("eight blocks from home", (sand,), home((12, 0, 8))),
                               ("ten blocks from home", (sand,), home((14, 0, 8))), ("at home on grass", (), home((4, 0, 8))),
                               ("at home on sand, young", (sand,), home((4, 0, 8)) + YOUNG),
+                              ("at home on sand, its last tick of five minutes the one it lays in", (sand,), home((4, 0, 8)) + ",Age:201"),
                               ("at home on red sand", (((1, -1, 4), (7, -1, 12), "red_sand"),), home((4, 0, 8)))):
         begin(*build)
         eid, tag = turtle((4, 0, 8), STILL + ",has_egg:1b" + more)
