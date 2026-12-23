@@ -175,36 +175,48 @@ def test_fox_creeps_up_and_pounces(srv: Server):
     a = monster_start(srv)
     x, y, z = SPAWN
     cow = _mob(a, "kCow", f"summon cow {x + 8} {y} {z - 3} {{NoAI:1b}}")
-    _fox_hunts(a, "", "minecraft:mob_attack")
+    assert _fox_hunts(a, "")[0] == "minecraft:mob_attack"
     assert cow.id in a.entities
-    _fox_hunts(a, 'equipment:{mainhand:{id:"minecraft:mace"}}', "minecraft:mace_smash")
+    # StalkPreyGoal is over when it crouches, and nothing keeps it where it is until it jumps: it may stroll, or leap (LeapAtTargetGoal), one
+    # time in twenty or so. From nearer than two blocks and a half it then bites as it goes up, and from too far off it lands short of her and
+    # bites as ever: it has not fallen, and that is no smash. So: until it comes down on her. What a blow is goes by the fall, each time.
+    for _ in range(8):
+        blow, fell = _fox_hunts(a, 'equipment:{mainhand:{id:"minecraft:mace"}}')
+        assert blow == ("minecraft:mace_smash" if fell > 1.5 else "minecraft:mob_attack"), (blow, fell)
+        if fell > 1.5:
+            break
+    assert fell > 1.5
     # (On the ground or in the air: by what was last known of her, who is not moved.)
     assert [e for e in a.level_events if e[0] == 2013]
     assert {mc.SOUND["kItemMaceSmashGround"], mc.SOUND["kItemMaceSmashAir"]} & {s[0] for s in a.heard}
 
 
-def _fox_hunts(a: Client, tag: str, blow: str) -> None:
-    """A fox and a hen, eleven blocks from it: how it comes to her, and what its first blow is."""
+def _fox_hunts(a: Client, tag: str) -> tuple:
+    """A fox and a hen, eleven blocks from it: how it comes to her. What its first blow is, and how far it had fallen then."""
     x, y, z = SPAWN
     fox = _mob(a, "kFox", f"summon fox {x + 4} {y} {z - 6} {{{tag}}}")
     hen = _mob(a, "kChicken", f"summon chicken {x + 4} {y} {z + 5} {{NoAI:1b}}")
+    blows = len(a.damage_events)        # (an id is given again: she may have that of the hen before her)
+    first = fell = None
     seen = []       # (tick, flags) as they change
     for tick in range(1, 1201):
         step_game(a, 1)
         flags = _fox_flags(a, fox) & (FOX_CROUCHES | FOX_INTERESTED | FOX_POUNCES)
         if not seen or seen[-1][1] != flags:
             seen.append((tick, flags))
+        if first is None and (first := next((e for e in a.damage_events[blows:] if e[0] == hen.id), None)):
+            # (It bites before it moves, and what it smashed holds it up: Vec3.with(Y, 0.01). So this is the fall it had.)
+            fell = float(_entity_tag(a, "@e[type=fox,limit=1]", "fall_distance").rstrip("d"))
         if hen.id not in a.entities:
             break
-    assert hen.id not in a.entities, seen
-    first = next(e for e in a.damage_events if e[0] == hen.id)
-    assert first[1:3] == (mc.DAMAGE_TYPE[blow], fox.id), first
+    assert hen.id not in a.entities and first and first[2] == fox.id, (first, seen)
     creeps = FOX_CROUCHES | FOX_INTERESTED
     pounced = [i for i, (_, flags) in enumerate(seen) if flags & FOX_POUNCES]
     assert pounced and pounced[0] > 0 and seen[pounced[0] - 1][1] == creeps, seen
     assert seen[pounced[0]][0] - seen[pounced[0] - 1][0] >= 25, seen
     run_command(a, "kill @e[type=fox]")
     step_game(a, 22)
+    return next(name for name, i in mc.DAMAGE_TYPE.items() if i == first[1]), fell
 
 
 @test()
