@@ -977,7 +977,8 @@ std::array<double, 3> Game::known_speed(u32 row) const {
     return {ents_.vx[by], (ents_.flags[by] & flag::kOnGround) ? 0.0 : ents_.vy[by], ents_.vz[by]};
 }
 
-// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more).
+// Whoever holds a spear out asks how fast everybody is, for as long as it does (and two passes more) - and who pushes a sulfur
+// cube, sitting on what they do not steer.
 void Game::ask_known_speeds() {
     if (speeds_until_ == 0 || speeds_until_ < entity_tick_) speeds_from_ = std::max<u64>(entity_tick_, 1);
     speeds_until_ = entity_tick_ + 2;

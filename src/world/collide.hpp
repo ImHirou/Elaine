@@ -255,6 +255,9 @@ enum class BlastRule : u8 {
     // MinecartTNT.getBlockExplosionResistance, shouldBlockExplode, of one that is primed: a rail and what lies under one resist
     // nothing, and stay.
     kSparesRails,
+    // PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR, of what blows up soon after it came through a portal: a nether portal resists
+    // nothing, and stays.
+    kSparesPortals,
 };
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
                      BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain);

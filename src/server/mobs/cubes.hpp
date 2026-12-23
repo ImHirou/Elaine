@@ -25,6 +25,15 @@ struct ClassCode<Cubes> {
     // it is in the level. Its slot; kNone: there is none (in peace, or where no more entities fit).
     static u32 make(Game& g, u32 type, double x, double y, double z, i32 size);
 
+    // ---- how one goes somewhere: Mob.lookAt(entity, 10.0f, 10.0f), of one whose eyes - or the middle of whose box - are (xd,
+    // yd, zd) from its own; and of its CubeMobMoveControl, or of what it steers that has one, setWantedMovement and setDirection.
+    static void look_at(ai::Self& self, double xd, double yd, double zd);
+    static void wants(T& t, double speed_modifier);
+    static void heads_for(T& t, float yaw, bool aggressive);
+    // NaturalSpawner turns what it makes, and no head: that looks south, and with it, once it is said to be of another size than
+    // the smallest, all of it (onSyncedDataUpdated) - before its finalizeSpawn.
+    static void looks_south(Game& g, u32 slot, SpawnReason reason);
+
     // ---- its tick, and what is about it: the hooks of AbstractCubeMob (each the port of the method it is named for there)
     static void made(Game& g, ai::Mind& m);
     static void body(const Game& g, u32 row, phys::Kind& k);

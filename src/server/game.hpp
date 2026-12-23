@@ -1984,6 +1984,7 @@ class Game {
     void set_aggressive(u32 row, bool on);
     void mob_swing(u32 row);
     void remove_goal(MobTick& t, u32 goal);
+    void register_goals(ai::Mind& m);
     float light_magic(proto::BlockPos pos) const;
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
@@ -2077,7 +2078,8 @@ class Game {
     void forget_stabbed(ai::Mind& mind);
     bool mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
     // Entity.lastKnownPosition and lastKnownSpeed, of whatever lives and moves by itself: how far each came in the tick before
-    // its last. By slot, and noted only while somebody holds a spear out - nothing else asks (known_speed).
+    // its last. By slot, and noted only while somebody asks (known_speed): who holds a spear out, who sits on what pushes a
+    // sulfur cube.
     struct KnownSpeed {
         double at[3];     // where it was as its last tick began
         double speed[3];  // ...less where it was as the one before that did
@@ -2293,6 +2295,7 @@ class Game {
     bool pick_up_loot(u32 slot);
     pickup::Bases pickup_bases(u32 slot) const;
     bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
+    void take_item(u32 row, u32 lies, u32 count);                       // LivingEntity.take, and what is left of it
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool may_hold(u32 row, const ItemStack& stack) const;
     bool can_use_slot(u32 row, u32 slot) const;
@@ -2310,9 +2313,6 @@ class Game {
     bool shear_somebody(proto::BlockPos at, const ItemStack& tool);
     bool shears_ready(u32 row) const;
     void shear_copper_golem(u32 row, u32 source);
-    void shear_sulfur_cube(u32 row);
-    bool sulfur_cube_swallows(u32 row, const ItemStack& stack);
-    bool feed_sulfur_cube(proto::BlockPos at, const ItemStack& stack);
     Used mindless_interact(u32 pi, u32 row, u32 hand);
     void mob_sheared(u32 slot, u32 pi);
     void write_snow_golem_tag(u32 row, nbt::Writer& w, bool all) const;
@@ -3238,6 +3238,7 @@ class Game {
         bool from_effect = false;
     };
     void knockback(u32 row, double power, double xd, double zd, const Thrown& by);
+    std::array<double, 2> default_knockback(u32 row, const DamageSource& source, float damage);
     void mark_hurt(u32 row);
     void entity_event(u32 row, u8 event);
     void make_sound(u32 row, u32 sound, float louder = 1.0f, float higher = 1.0f);
@@ -3316,6 +3317,7 @@ class Game {
         if (players_[pi].impulse_grace == 0) players_[pi].impulse = false;
     }
     bool can_freeze(u32 row) const;
+    bool breathes_water(u32 row) const;
     void tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited);
     void frost_speed(u32 row);
     phys::Kind player_kind(u32 pi) const;
@@ -3818,6 +3820,7 @@ class Game {
     i32 direct_signal_to(proto::BlockPos pos) const;
     bool has_neighbour_signal(proto::BlockPos pos) const;
     u32 best_neighbour_signal(proto::BlockPos pos) const;  // (0..15)
+    i32 own_or_neighbour_signal(proto::BlockPos pos) const;
     i32 control_input_signal(proto::BlockPos pos, u32 dir, bool only_diodes) const;
     // ---- dust (server/redstone/wire.cpp)
     bool wire_survives(proto::BlockPos pos) const;
@@ -5318,6 +5321,7 @@ class Game {
         bool keeps_blocks = false;
         bool from_centre = false;   // its damage comes from the centre (DamageSources.badRespawnPointExplosion(boomPos))
         bool spares_rails = false;  // a cart of TNT that was primed: a rail stays, and what is under it (BlastRule::kSparesRails)
+        bool spares_portals = false;  // what came through a portal just now: that stays (BlastRule::kSparesPortals)
         // Level.ExplosionInteraction, of one that breaks blocks: which rule says whether what they drop decays - and a mob's
         // breaks none where mob_griefing is off. (NONE is `keeps_blocks`, TRIGGER is not `breaks`.)
         enum Interaction : u8 { kTnt, kBlock, kMob };

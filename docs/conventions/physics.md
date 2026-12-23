@@ -27,7 +27,10 @@ hurt it, as vanilla's does -, and behind the rest of its tick lava bears it (`ph
 the state of a class says of its body the game tells it in the same way: a camel that lies, or is on its way down or up,
 holds still on the ground whatever pushes it (`Body::holds_still`), a horse and a camel that carry somebody are borne by water
 (`Kind::floats_ridden`: `floatInLiquidWhileRidden`, of `#can_float_while_ridden` - `gen::riding::kFloatsRidden`), who is in the middle of a long jump is slowed by nothing
-(`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`). A body of another
+(`Body::discard_friction`), a sniffer that jumps all but standing is pushed ahead (`Steer::pushes_off`), a sulfur cube with a block
+in it climbs nothing, goes up and down in the air as it goes sideways, and is borne by a fluid if its block floats
+(`SulfurCubeCode::body`: `Kind::max_up_step`, `all_ways` with `air_drag`, `buoyant` and `bobs`; how it bounces and slides is its
+attributes'). A body of another
 size than its type's gets it by `phys::resize`, and with its eyes what goes by them: how deep a fluid has to be to float it
 (`Entity.getFluidJumpThreshold`: a chick floats in water a hen stands in). How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that

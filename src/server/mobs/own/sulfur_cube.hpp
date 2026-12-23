@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a sulfur cube keeps (server/mobs/mob_sulfur_cube.cpp). The block in it is what it has on its body (EquipmentSlot.BODY);
+// how long its fuse was as it was lit is shown, and is the entity's (entity::Store::shown, MAX_FUSE).
+#pragma once
+
+namespace server {
+
+struct SulfurCubeOwn {        // SulfurCube
+    i32 pickup_timer;         // pickupTimer: the ticks in which it takes nothing up
+    i32 push_sound_cooldown;  // pushSoundCooldown
+    i32 fuse;                 // fuse: what is left of it - below nought: it is not lit
+    // explosionData, knockbackModifier, soundSettings, floatsInLiquids, contactDamages: what the block in it makes of it, which
+    // is a row of gen::mobs::sulfur_cube::kArchetypes. Its tick looks what block that is behind its fuse
+    // (collectEquipmentChanges): `next` is what it goes by from then on.
+    u8 archetype, next;
+    u8 wanted;  // what its MoveControl was at as it swallowed one (ai::Mind::move_op): nothing asks that until the block is out
+};
+MOBS_OWN(SulfurCube, SulfurCubeOwn)
+
+}  // namespace server

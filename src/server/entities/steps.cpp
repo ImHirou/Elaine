@@ -135,6 +135,9 @@ void Game::play_step(u32 row, phys::Body& b) {
     }
     const world::BlockInfo& block = world::block_info_of(b.step_on);
     switch (how.how) {
+        case steps::kCube:  // SulfurCube.playStepSound: "if (!hasBodyItem()) super.playStepSound(pos, blockState)"
+            if (!equipment(row, item::equip::kBody).empty()) break;
+            [[fallthrough]];
         case steps::kBlock:  // Entity.playStepSound
             play(block.step_sound, block.sound_volume * how.volume, block.sound_pitch);
             break;

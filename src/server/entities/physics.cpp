@@ -744,9 +744,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
                  mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         // (What keeps its air - an iron golem - and has all of it loses none: nothing to do.)
-        const bool holds_breath =
-            (mvp->body.hurts & phys::kEyesInWater) &&
-            !(gen::damage::kEntity[ents_.type[row]].flags & (gen::damage::kBreathesWater | gen::damage::kKeepsAir));
+        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
+                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kKeepsAir) && !breathes_water(row);
         // (A fish on land gasps in every tick - and an axolotl or a nautilus, but not one whose tag says NoAI: Game::gasp.)
         const bool gasps = (mvp->body.hurts & phys::kDry) && (kind.gills == gen::damage::kGillsWater || !no_ai(row));
         hurting = burnt.any() || (mvp->body.hurts & ~(phys::kEyesInWater | phys::kDry)) || mvp->body.landed ||

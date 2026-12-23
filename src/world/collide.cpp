@@ -1126,6 +1126,9 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                                     block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);
                             if (UNLIKELY(rule == BlastRule::kSparesRails) && left_alone(state, bx, by, bz))
                                 resistance = resistance < 0 ? kSparedAir : kSpared;
+                            else if (UNLIKELY(rule == BlastRule::kSparesPortals) &&
+                                     block_of(state) == block_of(static_cast<BlockState>(proto::gen::block::kNetherPortal)))
+                                resistance = kSparedAir;  // ("Optional.empty()", as air's)
                             if constexpr (kept) scratch.resistance[cell] = resistance;
                         }
                         if (resistance >= 0)

@@ -118,6 +118,8 @@ struct ClassHooks {
     void (*hurt_by)(Game& g, u32 row, u32 by) = nullptr;
     // knockback(power, xd, zd, source, damage, comesFromEffect), before LivingEntity's: false, that is all.
     bool (*knockback)(Game& g, u32 row, double& power, double& xd, double& zd, const Game::Thrown& by) = nullptr;
+    // isInvulnerableToPiercingWeapon, asked of one that nothing hurts (isInvulnerable): false, a spear finds it all the same.
+    bool (*spear_proof)(const Game& g, u32 row) = nullptr;
     // causeFallDamage, ahead of LivingEntity's. False: nothing of that.
     bool (*fell)(Game& g, u32 row, double distance) = nullptr;
     // die, ahead of LivingEntity's
@@ -140,6 +142,10 @@ struct ClassHooks {
     float (*walk_value)(const Game::MobTick& t, proto::BlockPos pos) = nullptr;
     // getLightLevelDependentMagicValue
     float (*brightness)(const Game& g, u32 row) = nullptr;
+    // canBreatheUnderwater, canFreeze, of a type whose tag does not say so already: true, water is air to it; false, no snow is
+    // cold to it.
+    bool (*breathes_water)(const Game& g, u32 row) = nullptr;
+    bool (*freezes)(const Game& g, u32 row) = nullptr;
     // "!removeWhenFarAway(..)": it stays however far everybody is; and requiresCustomPersistence. (Where one comes by itself the
     // table's `stays` is asked, of a type: that is what a new one of it answers.)
     bool (*stays)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
@@ -237,6 +243,9 @@ struct ClassHooks {
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
     // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
     Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
+    // collectEquipmentChanges, ahead of LivingEntity's: what it holds and wears was `before` (null: nothing yet, it has just
+    // come) and is `now`, by EquipmentSlot. It sets no equipment, makes and removes nobody.
+    void (*equipped)(Game& g, u32 row, const item::ItemStack* before, const item::ItemStack* now) = nullptr;
 };
 
 // `constinit const ClassHooks kHooks<Class>` of every class that has "hooks" (gen::mobs: MOBS_HOOKED_CLASSES).

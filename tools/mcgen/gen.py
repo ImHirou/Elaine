@@ -2155,7 +2155,6 @@ namespace block_flag {
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
                              ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing"),
-                             ("kSulfurCubeFood", "sulfur_cube_food", "SulfurCube.isFood"),
                              ("kAxolotlFood", "axolotl_food", "Axolotl.isFood"), ("kTadpoleFood", "frog_food", "Tadpole.isFood")):
         if not item_tags.get(f"minecraft:{tag}"):
             die(f"the item tag #{tag} is gone, or empty: {what} asked it - read it again")

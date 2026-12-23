@@ -162,6 +162,10 @@ struct Kind {
     bool hops = false;  // AbstractCubeMob.jumpFromGround: a jump is as fast as its power, however weak that is or fast it rose
     float hop_more = 0.0f;   // ...and MagmaCube's, which has so much on top of its power: "(float) getSize() * 0.1f"
     double lava_leap = 0.0;  // MagmaCube.jumpInLiquid, in lava: as fast as this, whatever it was - 0: as a Mob's
+    // ---- a sulfur cube with a block in it that floats (SulfurCube.travelInFluid): a fluid that is deeper than its threshold
+    // bears it, by as much as it is deeper - and bobs it up and down with its ticks ("vibeAmount").
+    bool buoyant = false;
+    float bobs = 0.0f;
 };
 // AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
 inline constexpr double kWindChargeDown = 0.15000000596046448;
@@ -309,8 +313,8 @@ Kind living_kind(u32 type, const AttributeValues& values);
 // ...and with its type's: made once, for every tick of every entity that is what its type is.
 const Kind& living_kind(u32 type);
 // Entity.getFluidJumpThreshold: "(double) getEyeHeight() < 0.4 ? 0.0 : 0.4" - to what has its eyes lower than that, no
-// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says, a SulfurCube's a
-// fifth of its height, which nobody asks. Neither is ever of another size than its type's here.)
+// fluid is shallow. (Two classes have their own: a Breeze's is its eye height, which its type's row says and which is never of
+// another size here; a SulfurCube's a fifth of its height, which its class says behind `resize`: ClassHooks::body.)
 constexpr double fluid_jump_threshold(float eye_height) { return static_cast<double>(eye_height) < 0.4 ? 0.0 : 0.4; }
 // The body of one that is of another size now than its type is - it is young, it lies, it is open (Entity.refreshDimensions):
 // its box, its eyes, and what goes by where those are.

@@ -176,14 +176,9 @@ void Game::make_mind(u32 slot) {
     if (UNLIKELY(type.nav_length != 0.0f))
         ai::nav_set_required_length(m->nav, type.nav_length, static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange)));
     if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
-    // The goals its classes add and take away are not there until one of them says so (mob_made).
-    m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
-    const auto made = [&](u32 first, u32 count) {
-        for (u32 i = first; i < first + count; ++i)
-            if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
-    };
-    made(type.goals, type.goal_count);
-    made(type.targets, type.target_count);
+    register_goals(*m);
+    for (u32 i = type.targets; i < type.targets + u32{type.target_count}; ++i)
+        if (const auto fn = kGoalOps[mobs::kRows[i].kind].made) fn(*m, mobs::kRows[i]);
     m->index = static_cast<u32>(minds_.size());
     minds_.push_back(m);
     mind_of_slot_[slot] = m;
@@ -191,6 +186,19 @@ void Game::make_mind(u32 slot) {
     mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
     if (const auto fn = hooks_of(m->type).made) fn(*this, *m);
     wake(slot);
+}
+
+// Mob.registerGoals, but for whom it is after: of a new mind - and of one whose goals were all taken away (remove_goal), which
+// has them again, each as it is made.
+void Game::register_goals(ai::Mind& m) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    // The goals its classes add and take away are not there until one of them says so (mob_made).
+    m.absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
+    for (u32 i = type.goals; i < type.goals + u32{type.goal_count}; ++i) {
+        const GoalOps& ops = kGoalOps[mobs::kRows[i].kind];
+        std::memset(m.state() + layout().offset[i], 0, ops.state_size);
+        if (ops.made) ops.made(m, mobs::kRows[i]);
+    }
 }
 
 void Game::end_mind(u32 slot) {
@@ -309,11 +317,11 @@ ai::NavEnv Game::nav_env() {
             {this, [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); }}};
 }
 
-// phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
-// there is no mind.
+// phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think - but of a sulfur cube, whose class says its
+// own behind it (ClassHooks::body): of a Breeze, whose row says another, there is no mind.
 static_assert([] {
     for (u32 type = 0; type < entity_type::kCount; ++type)
-        if (mobs::kMobOf[type] != mobs::kNoMob &&
+        if (mobs::kMobOf[type] != mobs::kNoMob && type != entity_type::kSulfurCube &&
             gp::kEntity[type].jump_threshold != phys::fluid_jump_threshold(entity_type::kInfo[type].eye_height))
             return false;
     return true;

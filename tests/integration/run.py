@@ -46533,11 +46533,12 @@ def a_dispenser_hatches_eggs_and_shoots_fire(srv: Server):
 @test()
 def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     """SulfurCube.equipItem and shear, by a dispenser and by a hand: a cube takes in one of a block it is given, gives back the one it had,
-    and takes no second of the same; TNT too, which is not lit then. Shears take it out again. CopperGolem.shear: the flower it wears."""
+    and takes no second of the same; TNT too, which is not lit then. Shears take it out again, and it takes nothing up for a while (each
+    has no AI: it stays where it is, and what it waits for never ends). CopperGolem.shear: the flower it wears."""
     a = monster_start(srv)
     gun = Gun(a)
     body, saddle = mc.EQUIPMENT_SLOT["kBody"], mc.EQUIPMENT_SLOT["kSaddle"]
-    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle}")
+    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{NoAI:1b,Size:1}}")
     events, holds, _ = gun.fire("stone", count=2)
     assert cube.equipment == {body: plain("kStone")} and events == [DISPENSED, SMOKE] and "count: 1" in holds, (cube.equipment, events, holds)
     assert not of_type(a, "kItem") and gun.heard("kEntitySulfurCubeAbsorb") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
@@ -46555,7 +46556,7 @@ def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     step_game(a, 22)
     setblock(a, gun.trigger, "air")
     x, y, z = SPAWN
-    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {x + 2} {y} {z}")
+    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {x + 2} {y} {z} {{NoAI:1b,Size:1}}")
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x - 2} {y} {z} {{NoAI:1b,equipment:{{saddle:{{id:"minecraft:poppy"}}}}}}')
     step_game(a, 1)
     _use_on(a, cube, I["kDirt"])
@@ -47309,6 +47310,7 @@ OWN_KEYS = {
     "endermite": {"Lifetime": "100"},
     "slime": {"Size": "3", "wasOnGround": "1b"},
     "magma_cube": {"Size": "3", "wasOnGround": "1b"},
+    "sulfur_cube": {"Size": "3", "wasOnGround": "1b", "pickup_timer": "7", "from_bucket": "1b", "fuse": "55"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
     "zombie": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},
     "husk": {"IsBaby": "1b", "CanBreakDoors": "1b", "DrownedConversionTime": "6000"},

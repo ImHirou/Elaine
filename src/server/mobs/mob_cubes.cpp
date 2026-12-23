@@ -12,12 +12,11 @@
 // and elsewhere, where the same of any mob is: how it jumps, on the ground and in lava (phys: Kind::hops, by `body` below), where
 // one spawns (spawn_rules.cpp: kRuleSlime, the slime chunks and the moon), what it leaves (the loot tables ask its size:
 // loot_who), who sits on it (riding.cpp: kSeatCube), that a frog eats the smallest (mob_frog.cpp), and slimes that come of an
-// effect (effects.cpp: oozing). What a sulfur cube does of its own is not here.
+// effect (effects.cpp: oozing). What a sulfur cube does of its own is in mob_sulfur_cube.cpp.
 //
 // What is NOT here:
 //   * what its client makes of it: how it is squeezed (squish, targetSquish, decreaseSquish), and the particles it comes down
-//   with -
-//     for which vanilla's tick draws from the entity's own random on the server too, and nobody is shown anything of it;
+//     with - for which vanilla's tick draws from the entity's own random on the server too, and nobody is shown anything of it;
 //   * teams (doTeamsAllowDamage, and the one its parts are entered in as it splits).
 #include "server/mobs/cubes.hpp"
 
@@ -26,6 +25,7 @@
 
 #include "ai/control.hpp"
 #include "phys/mth.hpp"
+#include "server/mobs/sulfur_cube.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -55,9 +55,12 @@ struct AttackState {
     i32 tired;  // growTiredTimer
 };
 
-// Mob.lookAt(entity, 10.0f, 10.0f), of one whose eyes the other's are (xd, yd, zd) from: it turns itself, by ten degrees at the
-// most each way.
-void look_at(ai::Self& self, double xd, double yd, double zd) {
+bool has_cube_control(Game::MobTick& t) { return is_a(t.way(), mobs::kClassAbstractCubeMob); }
+
+}  // namespace
+
+// It turns itself, by ten degrees at the most each way.
+void CubeCode::look_at(ai::Self& self, double xd, double yd, double zd) {
     const double sd = std::sqrt(xd * xd + zd * zd);
     const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
     const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
@@ -69,21 +72,18 @@ void look_at(ai::Self& self, double xd, double yd, double zd) {
 
 // getMoveControl() - its own, or that of what it steers ("getControlledVehicle() instanceof Mob riding"; a cube steers nothing:
 // #non_controlling_rider) - "instanceof CubeMobMoveControl": then CubeMobMoveControl.setWantedMovement, setDirection.
-void wants(Game::MobTick& t, double speed_modifier) {
+void CubeCode::wants(T& t, double speed_modifier) {
     ai::Mind& way = t.way();
     if (!is_a(way, mobs::kClassAbstractCubeMob)) return;
     way.speed_modifier = speed_modifier;
     way.move_op = ai::kMoveTo;
 }
-void heads_for(Game::MobTick& t, float yaw, bool aggressive) {
+void CubeCode::heads_for(T& t, float yaw, bool aggressive) {
     ai::Mind& way = t.way();
     if (!is_a(way, mobs::kClassAbstractCubeMob)) return;
     CubeOwn& o = own<CubeOwn>(way, mobs::kClassAbstractCubeMob);
     o.yaw = yaw, o.aggressive = aggressive;
 }
-bool has_cube_control(Game::MobTick& t) { return is_a(t.way(), mobs::kClassAbstractCubeMob); }
-
-}  // namespace
 
 // ---------------------------------------------------------------------------- how large one is
 
@@ -108,9 +108,8 @@ void CubeCode::set_size(Game& g, u32 row, i32 size, bool heals) {
     const i32 actual = std::clamp(size, kMinSize, kMaxSize);  // "Mth.clamp(size, 1, 127)"
     if (g.ents_.set_shown(row, kIdSize, actual)) {
         // onSyncedDataUpdated: "refreshDimensions(); setYRot(yHeadRot); yBodyRot = yHeadRot; if (isInWater() &&
-        // random.nextInt(20)
-        // == 0) doWaterSplashEffect()" - so one that spawns somewhere, whose head nobody turned, looks south unless it is the
-        // smallest.
+        // random.nextInt(20) == 0) doWaterSplashEffect()" - so one that spawns somewhere, whose head nobody turned, looks south
+        // unless it is the smallest.
         g.ents_.yaw[row] = g.ents_.head_yaw[row];
         if (ai::Mind* m = g.mind_of(slot)) m->body_yaw = g.ents_.head_yaw[row];
         if (g.tracker_.viewers(row) == 0) g.tracker_.created_turned(row);
@@ -216,7 +215,10 @@ u32 CubeCode::squish_sound(const Game& g, u32 row) {
     const bool tiny = size(g, row) <= 1;
     switch (g.ents_.type[row]) {
         case entity_type::kMagmaCube: return tiny ? snd::kEntityMagmaCubeSquishSmall : snd::kEntityMagmaCubeSquish;
-        case entity_type::kSulfurCube: return tiny ? snd::kEntitySmallSulfurCubeSquish : snd::kEntitySulfurCubeSquish;
+        case entity_type::kSulfurCube:  // "if (isTiny()) ...; if (hasBodyItem()) return SULFUR_CUBE_BOUNCE; ..."
+            return tiny                                ? snd::kEntitySmallSulfurCubeSquish
+                   : SulfurCubeCode::has_block(g, row) ? snd::kEntitySulfurCubeBounce
+                                                       : snd::kEntitySulfurCubeSquish;
         default: return tiny ? snd::kEntitySlimeSquishSmall : snd::kEntitySlimeSquish;
     }
 }
@@ -243,13 +245,7 @@ float CubeCode::volume(const Game& g, u32 row, float volume) { return volume * s
 // << sizeScale, true)".
 void CubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
     if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable, group.young = false;
-    // (NaturalSpawner turns the one it makes by "mob.snapTo(x, y, z, random.nextFloat() * 360.0f, 0.0f)", which turns no head:
-    // that looks south, and with it, unless it is the smallest, all of it - onSyncedDataUpdated, below.)
-    if (reason == SpawnReason::kNatural || reason == SpawnReason::kChunkGeneration) {
-        g.ents_.head_yaw[g.ents_.by_slot(slot)] = 0.0f;
-        if (ai::Mind* m = g.mind_of(slot)) m->body_yaw = 0.0f;
-        g.tracker_.created_turned(g.ents_.by_slot(slot));
-    }
+    looks_south(g, slot, reason);
     g.finalize_shared(slot, group, reason);
     const u32 row = g.ents_.by_slot(slot);
     if (row == kNone) return;
@@ -257,6 +253,15 @@ void CubeCode::finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason
     u32 scale = g.random_int(3);
     if (scale < 2 && g.random_float() < 0.5f * g.special_multiplier(at)) ++scale;
     set_size(g, row, 1 << scale, true);
+}
+
+// "mob.snapTo(x, y, z, random.nextFloat() * 360.0f, 0.0f)", which turns no head.
+void CubeCode::looks_south(Game& g, u32 slot, SpawnReason reason) {
+    if (reason != SpawnReason::kNatural && reason != SpawnReason::kChunkGeneration) return;
+    const u32 row = g.ents_.by_slot(slot);
+    g.ents_.head_yaw[row] = 0.0f;
+    if (ai::Mind* m = g.mind_of(slot)) m->body_yaw = 0.0f;
+    g.tracker_.created_turned(row);
 }
 
 // readAdditionalSaveData: "setSize(input.getIntOr("Size", 0) + 1, false); super.readAdditionalSaveData(input); wasOnGround =
@@ -280,7 +285,8 @@ void CubeCode::write(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, 
 
 // remove(reason), before anything of it is gone: "if (!level.isClientSide() && size > 1 && isDeadOrDying())" two to four of half
 // its size come of it, each what it was besides (Mob.convertTo: ConversionType.SPLIT_ON_DEATH) - one after the other, a quarter
-// of its width to a side. Not of one that leaves with its chunk, or for another dimension: that is setRemoved.
+// of its width to a side. Not of one that leaves with its chunk, or for another dimension: that is setRemoved. (Of a sulfur cube
+// it is two, young ones, and none of one that is lit.)
 void CubeCode::removed(Game& g, u32 slot, bool leaves) {
     const u32 row = g.ents_.by_slot(slot);
     const i32 its = size(g, row);
@@ -289,7 +295,10 @@ void CubeCode::removed(Game& g, u32 slot, bool leaves) {
     const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
     const float offset = g.size_of(row).width / 2.0f;
     const i32 half = its / 2;
-    const i32 count = 2 + static_cast<i32>(g.random_int(3));  // getSplitCount
+    const bool sulfur = type == entity_type::kSulfurCube;
+    const i32 count = !sulfur                          ? 2 + static_cast<i32>(g.random_int(3))  // getSplitCount
+                      : SulfurCubeCode::primed(g, row) ? 0
+                                                       : 2;
     for (i32 i = 0; i < count; ++i) {
         const float xd = (static_cast<float>(i % 2) - 0.5f) * offset, zd = (static_cast<float>(i / 2) - 0.5f) * offset;
         if (!g.can_spawn(type) || g.ents_.full()) return;  // ("entityType.create(level(), TRIGGERED)": null, for all of them)
@@ -303,6 +312,7 @@ void CubeCode::removed(Game& g, u32 slot, bool leaves) {
         const u32 part = g.ents_.by_slot(made);
         set_size(g, part, half, true);
         g.ents_.yaw[part] = g.random_float() * 360.0f;
+        if (sulfur) g.set_age(part, Game::baby_start_age(type));  // SulfurCube.setUpSplitCube: "cubeMob.setBaby(true)"
         g.tracker_.created_as_it_is(part);
     }
 }

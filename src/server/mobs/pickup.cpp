@@ -166,12 +166,14 @@ u32 equip_sound(u32 type, u32 slot, const ItemStack& stack) {
 
 // LivingEntity.canUseSlot: any - but ArmorStand's ("slot != BODY && slot != SADDLE && !isDisabled(slot)": a slot that its
 // DisabledSlots shut, a hand while it shows no arms), the saddle of who has a word on it (wears_saddle), what is on the body of
-// a happy ghast ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus, living or not
+// a happy ghast and of a sulfur cube ("slot != BODY ? super.canUseSlot(slot) : isAlive() && !isBaby()"), and both of a nautilus,
+// living or not
 // ("isAlive() && !isBaby() && isTame()": nobody tames one here yet).
 bool Game::can_use_slot(u32 row, u32 slot) const {
     const u32 type = ents_.type[row];
     const entity::Cold* c = ents_.cold(row);
-    if (slot == eq::kBody && type == entity_type::kHappyGhast) return !dead_or_dying(row) && !(c && is_small(row, *c));
+    if (slot == eq::kBody && (type == entity_type::kHappyGhast || type == entity_type::kSulfurCube))
+        return !dead_or_dying(row) && !(c && is_small(row, *c));
     if (slot >= eq::kBody && (type == entity_type::kNautilus || type == entity_type::kZombieNautilus)) return false;
     if (type == entity_type::kArmorStand) {
         // EquipmentSlot.getFilterBit(0): its id - 0 the main hand, 1..4 feet to head, 5 the off hand.
@@ -304,9 +306,14 @@ pickup::Bases Game::pickup_bases(u32 slot) const {
 bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     const ItemStack found = ents_.item[ents_.by_slot(lies)];
     const u32 count = equip_if_possible(slot, found, bases);
-    if (count == 0) return false;
-    // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
-    const u32 row = ents_.by_slot(slot), item_row = ents_.by_slot(lies);
+    if (count != 0) take_item(ents_.by_slot(slot), lies, count);
+    return count != 0;
+}
+
+// LivingEntity.take(entity, count), of so many of what lies there, which are the mob's now: whoever sees the item sees it go to
+// it.
+void Game::take_item(u32 row, u32 lies, u32 count) {
+    const u32 item_row = ents_.by_slot(lies);
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
     tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
@@ -314,7 +321,6 @@ bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
     // it takes that many off it by the packet)
     ents_.item[item_row].shrink(count);
     if (ents_.item[item_row].empty()) remove_item(lies);
-    return true;
 }
 
 // Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the

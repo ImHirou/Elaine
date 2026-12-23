@@ -768,8 +768,7 @@ measurement can show, and none that it can rule out.
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
 - What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
-  are read: "Combat"), what the size of a sulfur cube sets (it is of size one, with four health:
-  `gen_attributes.SMALLEST_CUBE`; a slime's and a magma cube's do). (The frost of powder snow on the speed is written:
+  are read: "Combat"). (The frost of powder snow on the speed is written:
   `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and it
   cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as there:
   "Health and damage".)
@@ -5302,7 +5301,7 @@ None of it is touched unless a command runs.
   entity saves as (`Game::save_entity`) is what `Entity`, `LivingEntity`, `Mob` and
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: what the
-  classes below those add where a type has no mind here (a sulfur cube's `Size`; a villager's `Offers` are, if a tag said them); of a player
+  classes below those add where a type has no mind here (a villager's `Offers` are, if a tag said them); of a player
   everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
   is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's

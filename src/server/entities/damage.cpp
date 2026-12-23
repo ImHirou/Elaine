@@ -216,6 +216,25 @@ void Game::knockback(u32 row, double power, double xd, double zd, const Thrown& 
     wake(ents_.slot[row]);
 }
 
+// LivingEntity.dealDefaultKnockback, but for what a player is shown of it (indicateDamage): away from where it came from - a
+// place, or what hit. From where that is, as (xd, zd).
+std::array<double, 2> Game::default_knockback(u32 row, const DamageSource& source, float damage) {
+    double xd = 0.0, zd = 0.0;
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+    // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
+    // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
+    // (FireworkRocketEntity's).)
+    if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
+        shots_[source.direct].kind != kShotRocket)
+        xd = -ents_.vx[direct], zd = -ents_.vz[direct];
+    else if (source.has_position || UNLIKELY(source.direct_gone))
+        xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
+    else if (direct != kNone)
+        xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
+    knockback(row, kDefaultKnockback, xd, zd, {&source, damage});
+    return {xd, zd};
+}
+
 // ---------------------------------------------------------------------------- a hit
 
 // ItemEntity.hurtServer: five points of health, and gone when they are. What its stack resists
@@ -537,20 +556,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
         if (!source.is(dmg::kTagNoImpact) && (!blocked || damage > 0.0f)) mark_hurt(row);
         // (A hit that was kept off whole throws nobody.)
         if (!source.is(dmg::kTagNoKnockback) && !(blocked && damage <= 0.0f)) {
-            // dealDefaultKnockback: away from where it came from - a place, or what hit
-            double xd = 0.0, zd = 0.0;
-            const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about - but a
-            // potion, away from where it broke (AbstractThrownPotion's), and a rocket, away from where it is
-            // (FireworkRocketEntity's).)
-            if (direct != kNone && is_shot(source.direct) && !potion_kind(shots_[source.direct].kind) &&
-                shots_[source.direct].kind != kShotRocket)
-                xd = -ents_.vx[direct], zd = -ents_.vz[direct];
-            else if (source.has_position || UNLIKELY(source.direct_gone))
-                xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
-            else if (direct != kNone)
-                xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
-            knockback(row, kDefaultKnockback, xd, zd, {&source, damage});
+            const auto [xd, zd] = default_knockback(row, source, damage);
             if (player && !blocked) {  // ServerPlayer.indicateDamage
                 const float dir =
                     static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875 - static_cast<double>(ents_.yaw[row]));
@@ -1040,6 +1046,13 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
     }
 }
 
+// LivingEntity.canBreatheUnderwater: its type's, or what its class has for it.
+bool Game::breathes_water(u32 row) const {
+    if (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) return true;
+    const auto fn = hooks_of(ents_.type[row]).breathes_water;
+    return UNLIKELY(fn != nullptr) && fn(*this, row);
+}
+
 // LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
 // there) what cannot breathe it loses a point of air a tick - by its oxygen_bonus, not every
 // tick - and twenty ticks after the last is gone it is hurt, and has none again; out of it, and
@@ -1059,7 +1072,7 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
     const u64 effects = ents_.effects.mask(slot);
     const bool breath = (effects >> fx::kBreathOfTheNautilus) & 1;
     const bool gills = ((effects >> fx::kWaterBreathing) | (effects >> fx::kConduitPower)) & 1;
-    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
+    if (!eyes_in_water || breathes_water(row) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
         if (UNLIKELY(eyes_in_water && breath && !gills)) return;
         // increaseAirSupply - a dolphin's: "return getMaxAirSupply()".
@@ -1211,6 +1224,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
 // and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
 bool Game::can_freeze(u32 row) const {
     if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
+    if (const auto fn = hooks_of(ents_.type[row]).freezes; UNLIKELY(fn != nullptr) && !fn(*this, row)) return false;
     const auto warm = [](const ItemStack& stack) {
         if (stack.empty()) return false;
         for (const u16 item : dmg::kFreezeImmuneWearables)

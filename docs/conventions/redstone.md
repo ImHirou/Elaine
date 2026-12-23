@@ -60,11 +60,11 @@ swallows, then an egg, then a drop. All of them:
 | `bootStrap`: an empty bucket, a glass bottle, a potion | | `dispense_from`; `server/items/bottles.cpp` |
 | `bootStrap`: bone meal, glowstone, honeycomb, a brush | | `dispense_use` -> `grow_crop`, `charge_anchor`, `wax_block`, `brush_armadillo` |
 | `ShearsDispenseItemBehavior` | shears | `dispense_use` -> `shear_hive`, `shear_somebody` |
-| `FlintAndSteelDispenseItemBehavior` | flint and steel | `dispense_from`; not: a sulfur cube with TNT in it is not lit |
+| `FlintAndSteelDispenseItemBehavior` | flint and steel | `SulfurCubeCode::light` (a cube with TNT in it), else `dispense_from` |
 | `bootStrap`: TNT; a carved pumpkin, a wither skeleton's skull | | `prime_tnt`; `Game::dispense_head` (`server/blocks/golems.cpp`), or on somebody's head |
 | `ShulkerBoxDispenseBehavior` | shulker boxes | `dispense_shulker_box` |
 | `EquipmentDispenseItemBehavior` | what is worn and has none of its own | `Game::dispense_equipment` (`server/mobs/pickup.cpp`) |
-| `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT before it is lit | `dispense_use` -> `feed_sulfur_cube` |
+| `SulfurCubeBlockDispenseItemBehavior` | `#sulfur_cube_swallowable`, and TNT before it is lit | `dispense_use` -> `SulfurCubeCode::feed` (`server/mobs/mob_sulfur_cube.cpp`) |
 | `SpawnEggItemBehavior` | an egg that names somebody | `dispense_use` -> `Game::hatch` |
 | `bootStrap`: an armor stand | | `dispense_armor_stand` (`server/entities/armor_stands.cpp`) |
 | `BoatDispenseItemBehavior`, `MinecartDispenseItemBehavior` | boats, minecarts | `Game::dispense_boat` (`server/entities/boats.cpp`), `Game::dispense_minecart` (`server/entities/minecarts.cpp`): where it can stand, or dropped |

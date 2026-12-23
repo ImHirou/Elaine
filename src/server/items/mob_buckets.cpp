@@ -9,12 +9,12 @@
 //     an animal of its kind looks like: an axolotl's and a tropical fish's variant, a salmon's size, how far a pufferfish is
 //     blown up, a tadpole's age (entity::Cold::figure, entity/bucketed.hpp) - and that it was in a bucket (Cold::from_bucket)
 //
-// None of the seven has a mind here, so what comes out of a bucket is what /summon makes: a fish, a tadpole and a cube stay where
-// they are put, an axolotl falls and is pushed. What is therefore not here: that they swim, flop, puff up, play dead, heal; that
-// a tadpole grows into a frog (its age is kept as it is, and goes into the bucket and out of it); that being out of a bucket
-// keeps one from being removed far from everybody (nothing here removes them). An axolotl's HuntingCooldown, which is its
-// brain's, is lost in a bucket. That one of those that stand still has no gravity is not known of them (they all have the flag
-// here): no bucket says so. A sulfur cube is of size one (gen_attributes.py), so a grown one comes out as small as a young one.
+// None but the sulfur cube (server/mobs/mob_sulfur_cube.cpp) has a mind here, so what comes out of a bucket is what /summon
+// makes: a fish and a tadpole stay where they are put, an axolotl falls and is pushed. What is therefore not here: that they
+// swim, flop, puff up, play dead, heal; that a tadpole grows into a frog (its age is kept as it is, and goes into the bucket
+// and out of it); that being out of a bucket keeps one from being removed far from everybody (nothing here removes them). An
+// axolotl's HuntingCooldown, which is its brain's, is lost in a bucket. That one of those that stand still has no gravity is
+// not known of them (they all have the flag here): no bucket says so.
 // Nor are here: statistics and advancements.
 #include <cmath>
 

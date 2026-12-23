@@ -1971,6 +1971,15 @@ void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer*
     travel_in_fluid(w, k, m, b, s, yaw);
     if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.03999999910593033, m.vel[2] = m.vel[2] + 0.0;
+    // SulfurCube.travelInFluid, behind it: "immersion = (getFluidHeight(isInWater() ? FluidTags.WATER : FluidTags.LAVA) -
+    // getFluidJumpThreshold()) + (double) vibeAmount; if (immersion > 0.0) setDeltaMovement(getDeltaMovement().add(0.0,
+    // Math.min(1.0, immersion) * 0.03999999910593033, 0.0))".
+    if (UNLIKELY(k.buoyant)) {
+        const double immersion = ((b.in_water ? b.water_height : b.lava_height) - k.jump_threshold) + static_cast<double>(k.bobs);
+        if (immersion > 0.0)
+            m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + std::min(1.0, immersion) * 0.03999999910593033,
+            m.vel[2] = m.vel[2] + 0.0;
+    }
 }
 
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the

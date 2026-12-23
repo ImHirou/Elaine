@@ -138,8 +138,7 @@ TEST(Attributes, TheTablesAreTheGames) {
     EXPECT_FALSE(a.living(item));
     EXPECT_FALSE(a.has(item, attr::kGravity));
     // A cube has what its supplier says until somebody says how large it is, which is as it is made (AbstractCubeMob.setSize:
-    // server/mobs/mob_cubes.cpp) - but a sulfur cube, which has no mind here yet and is of size one: "0.2f + 0.1f * (float)
-    // actualSize", "4 * actualSize".
+    // server/mobs/mob_cubes.cpp).
     const u32 slime = w.make(et::kSlime), magma = w.make(et::kMagmaCube), sulfur = w.make(et::kSulfurCube),
               frog = w.make(et::kFrog);
     for (const u32 cube : {slime, magma}) {
@@ -149,8 +148,9 @@ TEST(Attributes, TheTablesAreTheGames) {
     }
     EXPECT_EQ(a.value(slime, attr::kMovementSpeed), 0.7);
     EXPECT_EQ(a.value(magma, attr::kMovementSpeed), 0.20000000298023224);
-    EXPECT_EQ(a.value(sulfur, attr::kMovementSpeed), static_cast<double>(0.2f + 0.1f));
-    EXPECT_EQ(a.value(sulfur, attr::kMaxHealth), 4.0);
+    EXPECT_EQ(a.value(sulfur, attr::kMovementSpeed), 0.7);
+    EXPECT_EQ(a.value(sulfur, attr::kMaxHealth), 20.0);
+    EXPECT_EQ(a.value(sulfur, attr::kTemptRange), 8.0);  // createSulfurCubeAttributes
     EXPECT_FALSE(a.has(sulfur, attr::kAttackDamage));
     // Frog.createAttributes
     EXPECT_EQ(a.value(frog, attr::kMovementSpeed), 1.0);
