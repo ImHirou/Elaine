@@ -347,6 +347,9 @@ template <class T>
 ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
+// What a class keeps that is more than plain data - the stacks one carries, whose components item::Patches counts the holders of -
+// ends with its mind (Game::end_mind, ~Game).
+void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;

@@ -77,10 +77,6 @@ struct ClassCode<Witch> {
         for (const item::EffectInstance& i : given) g.add_effect(row, entity::Effect::of(i).scaled(scale));
         return true;
     }
-    // It goes: the stack is given back, for what a class keeps behind its mind is plain memory.
-    static void removed(Game& g, u32 slot, bool) {
-        if (ai::Mind* const m = g.mind_of(slot)) own<WitchOwn>(*m, mobs::kClassWitch).drunk = {};
-    }
 
     // What she would drink now: each of the four by a draw of its own, which is made before anything is asked.
     static u32 wants(Game& g, u32 row, const ai::Mind& m) {
@@ -166,9 +162,7 @@ struct ClassCode<Witch> {
     }
 };
 
-constinit const ClassHooks kHooksWitch = {.before = ClassCode<Witch>::before,
-                                          .after = ClassCode<Witch>::after,
-                                          .ranged = ClassCode<Witch>::ranged,
-                                          .removed = ClassCode<Witch>::removed};
+constinit const ClassHooks kHooksWitch = {
+    .before = ClassCode<Witch>::before, .after = ClassCode<Witch>::after, .ranged = ClassCode<Witch>::ranged};
 
 }  // namespace server

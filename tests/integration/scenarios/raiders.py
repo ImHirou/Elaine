@@ -348,15 +348,17 @@ def test_raiders_a_pillager_shoots_its_crossbow(srv: Server):
 @test()
 def test_raiders_a_pillager_takes_up_a_banner_alone(srv: Server):
     """Pillager.pickUpItem: of what lies about it - it always may take things up, once it was loaded - a banner, as any mob would, into
-    a hand that is empty, and nothing else. What it carries is what its tag says: five stacks, put together as a chest's are."""
+    a hand that is empty, and nothing else. What it carries is what its tag says: five stacks, put together as a chest's are. (One of
+    them has a name of its own: what it holds of that it gives back as the server stops, which a debug build asks.)"""
     a = monster_start(srv)
     x, y, z = SPAWN
     one = "@e[type=pillager,limit=1]"
-    stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 1), ("dirt", 1), ("sand", 1), ("clay", 1)))
+    stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("dirt", 1), ("sand", 1), ("clay", 1)))
+    stacks = '{id:"minecraft:stone",count:1,components:{"minecraft:custom_name":"Rock"}},' + stacks
     pillager = _mob(a, "kPillager", f"summon pillager {x + 6} {y} {z} {{{NO_SPEED},CanPickUpLoot:0b,Inventory:[{stacks}]}}")
     assert _entity_tag(a, one, "CanPickUpLoot") == "1b" and MAINHAND not in pillager.equipment
     got = [_entity_tag(a, one, f"Inventory[{i}].{key}").strip('"') for i in range(5) for key in ("id", "count")]
-    assert got == ["minecraft:arrow", "64", "minecraft:arrow", "16", "minecraft:stone", "1", "minecraft:dirt", "1", "minecraft:sand", "1"], got
+    assert got == ["minecraft:stone", "1", "minecraft:arrow", "64", "minecraft:arrow", "16", "minecraft:dirt", "1", "minecraft:sand", "1"], got
     run_command(a, f'summon item {x + 6} {y} {z} {{Item:{{id:"minecraft:diamond_sword"}}}}')
     step_game(a, 20)
     assert MAINHAND not in pillager.equipment and len(items_of(a, "kDiamondSword")) == 1, pillager.equipment

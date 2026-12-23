@@ -103,18 +103,12 @@ struct ClassCode<Pillager> {
             w.end_compound();
         }
     }
-    // It goes: the stacks are given back, for what a class keeps behind its mind is plain memory. (Its tag is written by then.)
-    static void removed(Game& g, u32 slot, bool) {
-        if (ai::Mind* const m = g.mind_of(slot))
-            for (ItemStack& s : of(*m).inventory) s = {};
-    }
 };
 
 constinit const ClassHooks kHooksPillager = {
     .ranged = ClassCode<Pillager>::ranged,
     .non_melee = ClassCode<Pillager>::non_melee,
     .charging = ClassCode<Pillager>::charging,
-    .removed = ClassCode<Pillager>::removed,
     .finalize = ClassCode<Pillager>::finalize,
     .equip = ClassCode<Pillager>::equip,
     .loaded = ClassCode<Pillager>::loaded,

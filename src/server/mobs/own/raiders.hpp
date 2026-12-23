@@ -9,7 +9,7 @@
 namespace server {
 
 struct WitchOwn {           // Witch
-    item::ItemStack drunk;  // what she has just drunk: what it gives is given behind her tick (given back: ClassHooks::removed)
+    item::ItemStack drunk;  // what she has just drunk: what it gives is given behind her tick (given back: end_own)
     i32 using_time;         // usingTime: the ticks until what she drinks is drunk (that she drinks is shown: witch::kUsingItem)
 };
 struct RavagerOwn {    // Ravager: any int a tag says, and counted down while it is over nought
@@ -18,7 +18,7 @@ struct RavagerOwn {    // Ravager: any int a tag says, and counted down while it
     i32 roar_tick;     // roarTick: it gathers its breath, and roars at ten
 };
 struct PillagerOwn {               // Pillager
-    item::ItemStack inventory[5];  // what it carries: a tag's (given back as it goes: ClassHooks::removed)
+    item::ItemStack inventory[5];  // what it carries: a tag's (given back with its mind: end_own)
 };
 
 MOBS_OWN(Witch, WitchOwn)
