@@ -19,8 +19,7 @@
 //
 // What is NOT here:
 //   * the crumbs of what it eats, and the drop that flies as it sneezes: the clients' own (Level.addParticle does nothing on a
-//   server);
-//   * the advancement of whoever threw what it takes up (onItemPickup).
+//   server).
 #include "server/mobs/pickup.hpp"
 
 #include <cmath>
@@ -363,6 +362,7 @@ struct ClassCode<Panda> {
         u32 row = g.ents_.by_slot(slot);
         const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
         if (!g.equipment(row, eq::kMainhand).empty() || !eats_from_ground(found)) return false;
+        g.item_picked_up(row, lies);
         g.equip_in_world(row, eq::kMainhand, found);
         row = g.ents_.by_slot(slot);
         g.ents_.make_cold(row).drop_chance[eq::kMainhand] = pickup::kGuaranteedDrop;  // setGuaranteedDrop

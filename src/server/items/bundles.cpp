@@ -12,7 +12,7 @@
 // A client foresees all of this for itself, a click as what it does over some seconds with the button held down; it is told
 // what it foresaw wrongly, as with any click. What is picked by the wheel it says in a packet of its own, and is not told.
 //
-// What is NOT here: the statistic (ITEM_USED); the event DROP_CONTENTS raises for nobody (it has none: a sound).
+// What is NOT here: the event DROP_CONTENTS raises for nobody (it has none: a sound).
 #include "item/bundle.hpp"
 
 #include "item/codec.hpp"
@@ -149,6 +149,7 @@ void Game::bundle_tick(u32 pi, u32 hand, i32 remaining) {
     pay_copy(p, (item::stacks_read - before) * item::kStackReadBytes);  // (may_use has asked for its bytes)
     if (!falls) return;
     held = bundle.write(held);
+    const u32 item = held.item();
     touch_inventory(pi);
     bundle_sound(pi, gen::sound::kItemBundleRemoveOne);
     drop(pi, std::move(one), true, true);
@@ -156,6 +157,7 @@ void Game::bundle_tick(u32 pi, u32 hand, i32 remaining) {
     // 0.4f)"
     play_sound(gen::sound::kItemBundleDropContents, cb::Sound::kSourcePlayers, floor_int(ents_.x[pi]) + 0.5,
                floor_int(ents_.y[pi]) + 0.5, floor_int(ents_.z[pi]) + 0.5, 0.8f, 0.8f + random_float() * 0.4f);
+    award_stat(pi, stat::used(item));  // dropContent: a stack at a time
 }
 
 // ---------------------------------------------------------------------------- on the ground

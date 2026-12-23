@@ -129,8 +129,8 @@ a warden notice something** calls `increase_anger` (which asks `can_target`) and
 - `kMostAsked` is one purse for a dimension, not one for a place: when a field of sensors has emptied it, whatever happens in the rest of
   that tick is heard by nobody in the whole dimension - a player far off sees a sensor that stays still for a step, a shrieker that does
   not answer it, a catalyst that does not bloom for a death. The next tick has a full one; what was missed is not made up for.
-- `/warden_spawn_tracker` is not here (`/data get entity @s warden_spawn_tracker` is), nor the advancement of who sneaks by a
-  sensor, nor the debug subscription `game_event_listeners`.
+- `/warden_spawn_tracker` is not here (`/data get entity @s warden_spawn_tracker` is), nor the debug subscription
+  `game_event_listeners`.
 - A chunk that is unloaded stops its jukebox without the event.
 - What an item was thrown by is known of a player's throw alone (`Thrower`).
 

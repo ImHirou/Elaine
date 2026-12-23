@@ -260,6 +260,7 @@ Game::Used Game::use_redstone(u32 pi, BlockPos pos, BlockState state, const Bloc
             const BlockState now = static_cast<BlockState>(n == 24 ? state - 24 * note::kNoteStride : state + note::kNoteStride);
             set_block(pos, now);
             play_note(now, pos, pi);
+            award_stat(pi, stat::gen::kTuneNoteblock);
             return Used::kSuccessServer;
         }
         default: return Used::kPass;

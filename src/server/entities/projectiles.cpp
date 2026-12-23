@@ -26,6 +26,7 @@
 #include "item/ammo.hpp"
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -302,6 +303,7 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
     play_sound(how.sound, how.source, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f, 0.4f / (random_float() * 0.4f + 0.8f));
     const u32 item = held.item();
     spawned_of(shoot_from(how.type, pi, held.with_count(1), how.y_offset, how.power, 1.0f), held);
+    award_stat(pi, stat::used(item));
     consume(pi, hand);
     if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
     return Used::kSuccess;
@@ -1150,9 +1152,18 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
                                : hit.face < world::kWest ? std::max(off(0), off(1))
                                                          : std::max(off(1), off(2));
             const i32 strength = std::max(1, static_cast<i32>(std::ceil(15.0 * std::clamp((0.5 - far) / 0.5, 0.0, 1.0))));
-            if (has_scheduled_tick(pos, state)) break;
-            set_block(pos, static_cast<BlockState>(info.first_state + static_cast<u32>(strength)));
-            schedule_tick(pos, state, arrow_kind(s.kind) ? 20 : 8);
+            const u32 owner = shot_owner(slot);
+            if (!has_scheduled_tick(pos, state)) {
+                const i32 lasts = arrow_kind(s.kind) ? 20 : 8;
+                set_block(pos, static_cast<BlockState>(info.first_state + static_cast<u32>(strength)));
+                schedule_tick(pos, state, lasts);
+            }
+            // TargetBlock.onProjectileHit, behind it: "if (owner instanceof ServerPlayer)" - of one that gives a signal already,
+            // too.
+            if (owner < players_.size()) {
+                award_stat(owner, stat::gen::kTargetHit);
+                if (is_shot(slot)) Criteria::target_hit(*this, owner, ents_.by_slot(slot), hit.at, strength);
+            }
             break;
         }
         case block_kind::kTnt: {

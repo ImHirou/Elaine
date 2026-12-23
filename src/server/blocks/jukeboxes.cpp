@@ -13,8 +13,6 @@
 // The disc is a Chest's one stack (chest_kind): what a hopper puts in and takes out, what is written with the
 // chunk. Chest::num has the ticks since the song began [kSongTicks] and the song that plays, + 1 [kSong]; a
 // jukebox ticks with the campfires (Game::tickers_), in the order they were made.
-//
-// What is NOT here: statistics.
 #include "item/food.hpp"
 #include "server/game.hpp"
 
@@ -162,12 +160,13 @@ Game::Used Game::use_jukebox(u32 pi, BlockPos pos, BlockState state, const ItemS
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     item::Song song;
     if (!has_record(state) && item::song_of(held, song)) {
-        if (!ref || (ref->data & kOpaqueBlockEntity)) return Used::kSuccess;
+        if (!ref || (ref->data & kOpaqueBlockEntity)) return of_item(Used::kSuccess);
         ItemStack inserted = held.with_count(1);  // "toInsert.consumeAndReturn(1, player)"
         consume(pi, hand);
         jukebox_set_item(ref->data, std::move(inserted));
         game_event(events::kBlockChange, pos, pi, state);
-        return Used::kSuccess;
+        award_stat(pi, stat::gen::kPlayRecord);
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand || !has_record(state) || !ref || (ref->data & kOpaqueBlockEntity))
         return Used::kPass;

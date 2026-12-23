@@ -825,7 +825,8 @@ is a game's, and a command a plugin adds is added in each.
 
 The whole list. Each is the decision's price, not a gap to be closed later.
 
-1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick.
+1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick. (A player has no
+   tick of its own in between, and none of its statistics of time, `play_time` and the like, counts one.)
 2. A portal's other side is found or built after the entity has left; where vanilla would not have let it leave,
    it comes back a loop or two later.
 3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs

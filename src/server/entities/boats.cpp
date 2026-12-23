@@ -492,6 +492,7 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
     }
     game_event(events::kEntityPlace, hit.at[0], hit.at[1], hit.at[2], pi);
     consume(pi, hand);
+    award_stat(pi, stat::used(stack.item()));
     return Used::kSuccess;
 }
 

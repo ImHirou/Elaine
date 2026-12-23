@@ -25,14 +25,14 @@
 //
 // What is NOT here:
 //   * vanilla's own sequence of draws: how loud and how high a bite sounds is drawn from the
-//     game's source, not from the entity's;
-//   * statistics, advancements.
+//     game's source, not from the entity's.
 #include <algorithm>
 #include <cmath>
 
 #include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
@@ -176,7 +176,11 @@ void Game::tick_use(u32 pi) {
         // (Of nothing - an eye of ender that was thrown and was the last - nothing is the same item.)
         if (stack.item() != p.use.item) {
             stop_using(pi);
-        } else if (stack.empty() || stack.info().kind == gen::item_kind::kEnderEye) {
+            return;
+        }
+        // ServerPlayer.updateUsingItem, ahead of LivingEntity's.
+        Criteria::using_item(*this, pi, stack);
+        if (stack.empty() || stack.info().kind == gen::item_kind::kEnderEye) {
             // EnderEyeItem.getUseDuration: "return 0" - "--useItemRemaining == 0" is never so, and the hand stays up until the
             // button is let go of.
         } else {
@@ -259,6 +263,8 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
     use_sound(pi, e, stack);
     const ItemStack used = stack;  // (the stack as it was: what its components say is read of this)
     const u32 item = stack.item();
+    award_stat(pi, stat::used(item));
+    Criteria::consume_item(*this, pi, used);
     // "stack.consume(1, user)" - taken here, before what follows: an effect may be the end of its
     // drinker, and what it carried falls then. (Vanilla takes it after, off the stack that fell:
     // the same is left on the ground, nothing.)

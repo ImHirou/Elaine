@@ -6,8 +6,6 @@
 // The block holds nothing: what its menu shows is its opener's own 27 stacks (Player::ender - kept with the
 // player, whichever chest is opened). The block's is the lid: a Chest entry that only counts who has it open
 // (chest_opened, chest_closed, recheck_chest: a chest's ways, with this block's sounds).
-//
-// What is NOT here: statistics.
 #include "server/game.hpp"
 #include "server/mobs/piglins.hpp"
 
@@ -37,6 +35,7 @@ Game::Used Game::use_ender_chest(u32 pi, BlockPos pos, u32 hand) {
     p.open_data[0] = chest;
     p.open_ender = true;
     send_menu(pi);
+    award_stat(pi, stat::gen::kOpenEnderchest);
     piglins::anger_nearby(*this, pi, true);
     return Used::kSuccess;
 }

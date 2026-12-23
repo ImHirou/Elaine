@@ -7,6 +7,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/mobs/piglins.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -95,7 +96,7 @@ Hold& Game::make_hold(u32 slot, u8 size) {
 // unpackChestVehicleLootTable: by the seed it names, or without one by the world's sequence of the table, with ORIGIN where it
 // stands. (Nobody has any luck in a chest here, whoever opens it; and a map in one leads nowhere: what a chest's leads to is
 // searched for by its block - unpack_loot.)
-void Game::unpack_hold(u32 slot, u32) {
+void Game::unpack_hold(u32 slot, u32 pi) {
     Hold* const h = holds_.find(slot);
     if (!h || LIKELY(h->keep == kNone)) return;
     nbt::Doc doc;
@@ -103,6 +104,8 @@ void Game::unpack_hold(u32 slot, u32) {
     const std::string name = table ? nbt::to_utf8(table.str()) : std::string();
     const nbt::Tag seeded = table ? doc.root().get("LootTableSeed") : nbt::Tag{};
     const i64 seed = seeded.numeric() ? seeded.as_long() : 0;
+    // "if (player != null) CriteriaTriggers.GENERATE_LOOT.trigger(player, getContainerLootTable())"
+    if (pi != kNone && !name.empty()) Criteria::player_generates_container_loot(*this, pi, name);
     drop_kept(h->keep);  // setContainerLootTable(null)
     const u32 row = ents_.by_slot(slot);
     if (!name.empty())

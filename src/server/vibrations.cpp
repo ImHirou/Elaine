@@ -17,12 +17,13 @@
 // so only those to which something is are ticked here (Ear::awake, awake_ears_), in the order the block entities were made.
 //
 // What is NOT here:
-//   * the advancement of who sneaks by a sensor or a warden (AVOID_VIBRATION);
 //   * whose the item or the shot was, of a vibration read from a tag whose entity is not there: vanilla knows no more.
+#include <bit>
 #include <cmath>
 
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
@@ -241,6 +242,36 @@ bool Game::vibration_audible(u8 flags, u32 who, BlockState state) const {
         if (dampens_vibrations(who)) return false;
     }
     return state == world::Section::kNoState || !events::in(events::kDampens, world::block_of(state));
+}
+
+// User.isValidVibration, of a player who does carefully what is not heard then: "if (canTriggerAvoidVibration() && sourceEntity
+// instanceof ServerPlayer player) CriteriaTriggers.AVOID_VIBRATION.trigger(player)" - of a sensor and of a warden (no other
+// User's is true) that are near enough and to which nothing is on its way ("data.getCurrentVibration() != null": who is busy so
+// is not asked). Whether its block or its mind would take it - a sensor that is active, a warden that digs - is asked behind
+// this, and so not here. Each of them says it in vanilla; the first is enough, for each would be answered the same.
+void Game::sneaks_by(u32 pi, BlockPos at, i32 r, bool sensors, bool wardens) {
+    bool found = false;
+    if (sensors)
+        listeners_.sections(Listeners::kSensors, at.x, at.y, at.z, r, [&](Listeners::Section& s, const i32(&from)[3]) {
+            if (!may_ask(1 + s.n / 64)) return false;
+            for (u32 i = 0; i < s.n && !found; i += Listeners::kLanes) {
+                for (u32 near = Listeners::near(s, i, from, true); near != 0 && !found; near &= near - 1) {
+                    if (!may_ask(kAskEar)) return false;
+                    const Ear* ear = ear_of(s.gadget[i + static_cast<u32>(std::countr_zero(near))]);
+                    found = ear && !ear->heard.now.any();
+                }
+            }
+            return !found;
+        });
+    if (wardens && !found) {
+        const MobListener& how = kMobListeners[Listeners::kWardens - Listeners::kFirstMob];
+        listeners_.mobs(Listeners::kWardens, at.x, at.z, r, [&](u32 slot) {
+            if (!may_ask(kAskEar)) return false;
+            found = mob_in_reach(slot, how, at, r, false) && !hooks_of(how.type).ear(*mind_of(slot))->heard.now.any();
+            return !found;
+        });
+    }
+    if (found) Criteria::avoid_vibration(*this, pi);
 }
 
 // Entity.isSteppingCarefully: isShiftKeyDown, a player's; and of a cat and an ocelot that stalk "isCrouching()".

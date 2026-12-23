@@ -11,8 +11,8 @@
 //   LivingEntity.createWitherRose     what it killed leaves a rose
 // It is built in server/blocks/golems.cpp (WitherSkullBlock.checkSpawn).
 //
-// What is NOT here: its scale (getScale: where its heads are, how wide it breaks), which nothing here has; the advancement of
-// having built one; what its client draws of it (which way its two heads look, its smoke).
+// What is NOT here: its scale (getScale: where its heads are, how wide it breaks), which nothing here has; what its client draws
+// of it (which way its two heads look, its smoke).
 #include <cmath>
 #include <memory>
 #include <vector>
