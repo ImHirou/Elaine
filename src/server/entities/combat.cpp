@@ -393,8 +393,8 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     post_piercing_attack(pi);  // (of any hit, not a stab's alone: Player.attack ends with it)
 }
 
-// Player.damageStatsAndHearts: what it took, counted - and seen as hearts that fly off, if it was more than a heart. (`type`: what
-// it was. Whoever is gone by now has no health left - but an armor stand that broke, which breaks with all it had.)
+// Player.damageStatsAndHearts: what it took, counted - and seen as hearts that fly off, if it was more than a heart. (`type`:
+// what it was. Whoever is gone by now has no health left - but an armor stand that broke, which breaks with all it had.)
 void Game::damage_stats_and_hearts(u32 pi, entity::Handle target, u32 type, float old_health, const double (&middle)[3]) {
     const u32 now = ents_.resolve(target);
     const float left = LIKELY(now != kNone) ? health(now) : type == entity_type::kArmorStand ? old_health : 0.0f;

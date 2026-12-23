@@ -201,8 +201,8 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, what
-    // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, how long it has been
-    // awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more.
+    // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, how long it has
+    // been awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more.
     ASSERT_EQ(file.back(), 0);
     file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2));
     ASSERT_EQ(file.back(), 0);
@@ -383,10 +383,10 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.impulse_grace, 37);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 17 says nothing of what it did nor of the places it keeps, one of version 16 nothing of a raid omen's place, of who sits on it and
-    // of how long it has been awake, one of version 15 nothing of what it rode, one of the version before that nothing of a
-    // warden, one of before that that nobody hurt it, and one before that neither whether it has seen the credits nor of a
-    // portal: it has not, and any portal takes it. (The first four are how far from the end each begins.)
+    // A file of version 17 says nothing of what it did nor of the places it keeps, one of version 16 nothing of a raid omen's
+    // place, of who sits on it and of how long it has been awake, one of version 15 nothing of what it rode, one of the version
+    // before that nothing of a warden, one of before that that nobody hurt it, and one before that neither whether it has seen
+    // the credits nor of a portal: it has not, and any portal takes it. (The first four are how far from the end each begins.)
     constexpr usize kAwake = 4, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
     constexpr usize kPlaces = 1 + 6 * 8 + 1;
     const usize kDid = 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(), kOmen = kSat + 1 + 3 * 4,

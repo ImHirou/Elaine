@@ -817,8 +817,8 @@ float Game::after_magic(u32 row, const DamageSource& source, float damage) {
             const i32 absorb = 25 - (resistance + 1) * 5;
             const float v = damage * static_cast<float>(absorb), before = damage;
             damage = std::max(v / 25.0f, 0.0f);
-            // "if (damageResisted > 0.0f && damageResisted < 3.4028235E37f)": counted for who resists, if that is a player, or else
-            // for the player who dealt it.
+            // "if (damageResisted > 0.0f && damageResisted < 3.4028235E37f)": counted for who resists, if that is a player, or
+            // else for the player who dealt it.
             if (const float resisted = before - damage; resisted > 0.0f && resisted < kMostCounted) {
                 if (row < players_.size())
                     award_stat(row, stat::gen::kDamageResisted, tenths(resisted));
@@ -920,8 +920,8 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
-    // LivingEntity.die: "LivingEntity killer = getKillCredit(); if (killer != null) killer.awardKillScore(this, source)" - whoever
-    // is to be credited, which need not be who dealt this hit.
+    // LivingEntity.die: "LivingEntity killer = getKillCredit(); if (killer != null) killer.awardKillScore(this, source)" -
+    // whoever is to be credited, which need not be who dealt this hit.
     if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) Tracks::award_kill_score(*this, killer, row, source);
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
