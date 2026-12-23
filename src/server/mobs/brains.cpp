@@ -196,6 +196,13 @@ void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> 
     ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
 }
 
+// "getBrain().stopAll(level, this); brain.clearMemories()", of a class that thinks with one for a part of its life.
+void Game::still_brain(MobTick& t) {
+    BrainHost host{t, *t.brain, *t.def};
+    ai::brain_stop_all(*t.brain, *t.def, host);
+    if (LIKELY(t.row != kNone)) ai::clear_memories(*t.brain, *t.def);
+}
+
 void Game::end_brain(ai::Mind& m) {
     if (ai::Brain* b = brain_of(m)) ai::free_lists(*b, brain_def(b->def));
 }
@@ -707,10 +714,10 @@ std::string Game::debug_name(u32 row) const {
 }
 
 // DebugBrainDump.takeBrainDump, as DebugBrainDump.STREAM_CODEC writes it: the name; a villager's profession and
-// experience (none); health and the most of it; what it carries; whether it wants a golem (no); a warden's
-// anger (-1); the active activities as a HashSet walks them; the behaviours that run, as Brain.getRunningBehaviors
-// walks them, each by its debugString; a line a memory type it has, sorted; a villager's gossips and the places
-// it knows (none).
+// experience (none); health and the most of it; what it carries; whether it wants a golem (no); a warden's anger, as it
+// was last told (of anybody else -1); the active activities as a HashSet walks them; the behaviours that run, as
+// Brain.getRunningBehaviors walks them, each by its debugString; a line a memory type it has, sorted; a villager's
+// gossips and the places it knows (none).
 void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     ai::Brain& b = *brain_of(const_cast<ai::Mind&>(mind));
     const ai::BrainDef& d = brain_def(b.def);
@@ -832,7 +839,9 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
                 carried +=
                     (carried.empty() ? "[" : ", ") + std::to_string(s.count()) + " " + std::string{world::item_name(s.item())};
     if (!carried.empty()) carried += "]";
-    const cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines, {}, carried};
+    cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines, {}, carried};
+    if (UNLIKELY(ents_.type[row] == entity_type::kWarden))
+        dump.anger = static_cast<i32>(ents_.shown(row, gen::entity_data::warden::kClientAngerLevel));  // getClientAngerLevel
     out.commit(dump.encode(out.reserve(dump.bound())));
 }
 

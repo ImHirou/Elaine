@@ -337,6 +337,13 @@ void Game::tell_owner_of_death(u32 row) {
         if (who < players_.size()) system_message(who, death_message(row));
         return;
     }
+    // One that left in this very loop is out of the level, and not on the others' list yet: it reads it where it arrives
+    // (Departure::after) - vanilla has it there already.
+    entity::Ref leaver = owner;
+    if (const u32 who = referred(leaver, true); who < players_.size()) {
+        if (dirty_[who] & kLeaving) system_message(who, death_message(row));
+        return;
+    }
     if (!others_.who(owner.id)) return;
     base::ByteBuf message;
     death_message(row).encode(message);

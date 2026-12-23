@@ -126,7 +126,9 @@ A class whose `createNavigation` makes a `FlyingPathNavigation` says so in its `
 
 The generator holds each to the bytecode, both ways: a class that says what its entry does not stops it. A ghastling's
 (`kNavGhastling`) is no entry's: a happy ghast makes that navigation, and a `FlyingMoveControl(this, 180, true)`, as it comes to be
-a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `Game::fly` with those two numbers.
+a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `Game::fly` with those two numbers
+(`server/mobs/mob_happy_ghast.cpp`). A grown one, and a ghast, look for no way at all: they are pushed straight to where they want to be
+(`server/mobs/ghasts.hpp`, `physics.md`).
 
 - **The search.** Every one of the twenty-six cells about a node is asked for, whatever became of those before: a `WALKABLE` one
   costs one more **each time** (`findAcceptedNode`), so what flies keeps off the ground by how often a cell was looked at, and none of
@@ -289,9 +291,11 @@ kind, a kind is a byte:
   says none (a skeleton on a spider: `riding.md`).
 - **The strider's** (`kNavStrider`) is the ground's and one method: a cell of lava is a place to stop at (`isStableDestination`). That
   it stands on lava (`Walker::stands_on_lava`: a search begins at the top of the lava it is in) goes with the navigation, for no
-  other class has either. A class with a navigation of its own (the bee's, the warden's)
+  other class has either. A class with a navigation of its own (the bee's)
   overrides a method or two: an option of its kind, entered
   in `gen_mobs.NAVIGATIONS` - a navigation class nobody entered stops the generator.
+- **The warden's** (`kNavWarden`) is the ground's with a `PathFinder` of its own, to which a step up or down is as long as one on the
+  level (`Walker::level_steps`; what is left to the target is as far as for anybody). So it goes over what others go about.
 - **A creaking's** (`kNavCreaking`) is the ground's with a node evaluator of its own, `HomeNodeEvaluator`: to one that is bound to a
   heart a cell more than thirty-two blocks from that is `BLOCKED`, unless it is nearer than the mob is itself (`Walker::bound`,
   `ai::bind_to_home`; asked before anything else of a cell, `own_type`). That it does not tick while the mob may not move is

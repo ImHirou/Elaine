@@ -37,6 +37,20 @@ def _bee_tag(a: Client, e, path: str) -> str | None:
     return shown(said[0]["with"][-1]) if said[0].get("translate") == "commands.data.entity.query" else None
 
 
+def _bee_told(a: Client, e) -> dict:
+    """What an operator who asked for `bees` was last told of it (DebugBeeInfo)."""
+    r = mc.Reader(a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kBees"])])
+    at = lambda: mc.unpack_block_pos(r.u64()) if r.bool() else None
+    out = {"hive": at(), "flower": at(), "ticks": r.varint(), "given_up": [mc.unpack_block_pos(r.u64()) for _ in range(r.varint())]}
+    r.done()
+    return out
+
+
+def _bee_asks(a: Client, *what: str) -> None:
+    a.send("debug_subscription_request", mc.debug_subscription_request(*what))
+    settle(a)
+
+
 def _bee_heard(a: Client, sound: str, since: int = 0) -> list:
     """Where a sound was heard."""
     return [s[2] for s in a.sounds[since:] if s[0] == mc.SOUND_IDS[sound]]
@@ -47,30 +61,28 @@ def bee_takes_nectar_home(srv: Server):
     """A bee over a meadow finds a flower, hovers over it for twenty seconds and has nectar then - heard at it -, goes to its hive and
     in: heard at the hive's corner, it is gone, and the hive has it as it was, for two minutes at the least, and knows its flower
     (BeePollinateGoal, BeeGoToHiveGoal, BeeEnterHiveGoal, BeehiveBlockEntity.addOccupant). An operator who asks is told of its hive
-    and its flower (DebugBeeInfo)."""
+    and its flower (DebugBeeInfo). (The hive is far from the meadow: from a flower beside it a bee is home in the tick it has its
+    nectar, and nobody ever sees it with it.)"""
     a, (x, y, z) = _bee_start(srv)
-    a.send("debug_subscription_request", mc.debug_subscription_request("kBees"))
-    run_command(a, f"fill {x + 2} {y} {z - 8} {x + 18} {y} {z + 8} poppy")
-    hive = (x + 10, y + 1, z)
+    _bee_asks(a, "kBees")
+    run_command(a, f"fill {x + 2} {y} {z - 6} {x + 12} {y} {z + 6} poppy")
+    hive = (x + 26, y + 1, z)
     setblock(a, (hive[0], y, z), "stone")
     setblock(a, hive, "beehive[facing=west]")
     e = _mob(a, "kBee", f"summon bee {x + 7.5} {y + 1.5} {z + 0.5} {{hive_pos:[I;{hive[0]},{hive[1]},{hive[2]}]}}")
     step_game(a, 2)
-    told = lambda: mc.Reader(a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kBees"])])
-    r = told()
-    assert (r.bool(), mc.unpack_block_pos(r.u64()), r.bool(), r.varint(), r.varint()) == (True, hive, False, 0, 0)
-    r.done()
-    for _ in range(100):
-        step_game(a, 20)
+    assert _bee_told(a, e) == {"hive": hive, "flower": None, "ticks": 0, "given_up": []}
+    for _ in range(200):
+        step_game(a, 10)
         if _bee_flags(e) & BEE_NECTAR:
             break
     assert _bee_flags(e) == BEE_NECTAR, "it never had its nectar"
     assert _bee_heard(a, "entity.bee.pollinate")
-    r = told()
-    assert (r.bool(), mc.unpack_block_pos(r.u64()), r.bool()) == (True, hive, True)
-    flower = mc.unpack_block_pos(r.u64())
-    assert flower[1] == y and x + 2 <= flower[0] <= x + 18 and z - 8 <= flower[2] <= z + 8, flower
+    told = _bee_told(a, e)
+    flower = told["flower"]
+    assert told["hive"] == hive and flower[1] == y and x + 2 <= flower[0] <= x + 12 and z - 6 <= flower[2] <= z + 6, told
     assert _bee_tag(a, e, "flower_pos") == "[I; %d, %d, %d]" % flower
+    run_command(a, f"tp Alice {x + 20.5} {y} {z + 6.5}")        # (a sound is heard sixteen blocks away)
     for _ in range(60):
         step_game(a, 20)
         if e.id not in a.entities:
@@ -159,15 +171,12 @@ def bee_stings_once(srv: Server):
     They are out of reach; as she comes near they roll, and each stings her: two points of its own damage type, a sting that stays in
     her, and ten seconds of poison on normal. Then it has stung, is angry no more, and goes for nobody."""
     a, (x, y, z) = _bee_start(srv)
+    change_mode(a, "gamemode survival")     # (ahead of Bob, who would be told of it)
     b = srv.client()
     join(b, "Bob")
     a.expect("player_info_update")
     b.send("player_loaded")
     settle(a, b)
-    run_command(a, f"tp Bob {x + 0.5} {y} {z + 8.5}")
-    run_command(a, f"tp Alice {x + 0.5} {y} {z + 0.5}")
-    step_game(a, 24)
-    change_mode(a, "gamemode survival")
     STINGERS, STING = mc.DATA["kStingerCount"], mc.DAMAGE_TYPE["minecraft:sting"]
     calm = _mob(a, "kBee", f"summon bee {x + 6.5} {y + 0.6} {z - 0.6} {{{BEE_STILL}}}")
     step_game(a, 22)
@@ -178,10 +187,17 @@ def bee_stings_once(srv: Server):
     assert _bee_anger_end(hurt) > 0 and _bee_anger_end(calm) > 0, (hurt.data, calm.data)
     assert _bee_flags(hurt) == _bee_flags(calm) == 0, "she is not near"
     assert _bee_tag(a, hurt, "anger_end_time") == f"{_bee_anger_end(hurt)}L"
-    # A block from both. (The second finds her hurt already, and has to try again: a second later.)
+    # A block from both. (Each asks for a way to her once a second at the most, which it did just now. The second to sting finds
+    # her hurt already, and has to try again. What the first gave her is taken from her: behind a tick of poison a sting is no
+    # blow of its own.)
     run_command(a, f"tp Alice {x + 6.5} {y} {z + 0.5}")
-    step_game(a, 2)
-    assert all(_bee_flags(e) & (BEE_ROLLS | BEE_STUNG) for e in (hurt, calm)), (hurt.data, calm.data)
+    for _ in range(45):
+        step_game(a, 1)
+        if any(_bee_flags(e) & BEE_STUNG for e in (hurt, calm)):
+            break
+    assert sorted(_bee_flags(e) for e in (hurt, calm)) == [BEE_ROLLS, BEE_STUNG], (hurt.data, calm.data)
+    assert '"minecraft:poison"' in _entity_tag(a, "Alice", "active_effects")
+    run_command(a, "effect clear Alice")
     for _ in range(12):
         step_game(a, 5)
         if all(_bee_flags(e) & BEE_STUNG for e in (hurt, calm)):
@@ -222,6 +238,192 @@ def bee_dies_of_its_sting(srv: Server):
         if stung.id not in a.entities:
             break
     assert stung.id not in a.entities and well.id in a.entities
+
+
+@test()
+def bee_that_is_hit_leaves_its_flower(srv: Server):
+    """Bee.hurtServer: "beePollinateGoal.stopPollinating()" - and its navigation, which stood still for as long as it hovered
+    (Bee$1.tick), goes on: it is off to somewhere else. It looks for no flower for ten seconds then."""
+    a, (x, y, z) = _bee_start(srv)
+    _bee_asks(a, "kGoalSelectors")
+    flower = (x + 4, y, z)
+    setblock(a, flower, "poppy")
+    # (It stays over its flower until it has seen it. From further off it may never get there: what gains less than three thousandths
+    # of a block a tick along an axis stands still along it, LivingEntity.aiStep, and a bee that hovers gains four in all.)
+    e = _mob(a, "kBee", f"summon bee {x + 4.5} {y + 1.5} {z + 0.5} {{{BEE_STILL}}}")
+    away = lambda: math.dist(e.pos, (flower[0] + 0.5, y + 0.6, z + 0.5))
+    for _ in range(20):
+        step_game(a, 5)
+        if "BeePollinateGoal" in _running(a, e):
+            break
+    for speed, value in (("movement_speed", 0.3), ("flying_speed", 0.6)):
+        run_command(a, f"attribute {_dashed(e)} minecraft:{speed} base set {value}")
+    step_game(a, 20)
+    assert "BeePollinateGoal" in _running(a, e) and away() < 1.0, (_running(a, e), e.pos)
+    run_command(a, f"damage {_dashed(e)} 1")
+    step_game(a, 3)
+    assert "BeePollinateGoal" not in _running(a, e), _running(a, e)
+    for _ in range(36):
+        step_game(a, 5)
+        assert "BeePollinateGoal" not in _running(a, e)
+        if away() > 2.5:
+            break
+    assert away() > 2.5, "it hangs where it was"
+
+
+@test()
+def bee_goes_back_to_the_flower_it_knows(srv: Server):
+    """BeeGoToKnownFlowerGoal: one that has had no nectar for thirty seconds goes to the flower it knows, further off than it looks
+    for one. ValidateFlowerGoal: what is no flower is forgotten within two seconds - but not where the world does not reach, which
+    is not loaded (Level.isLoaded: "if (isInValidBounds(pos))")."""
+    a, (x, y, z) = _bee_start(srv)
+    _bee_asks(a, "kGoalSelectors")
+    flower = (x + 18, y, z)
+    setblock(a, flower, "poppy")
+    e = _mob(a, "kBee", f"summon bee {x + 3.5} {y + 1.5} {z + 0.5} {{TicksSincePollination:700,flower_pos:[I;{x + 18},{y},{z}]}}")
+    step_game(a, 4)
+    assert "BeeGoToKnownFlowerGoal" in _running(a, e), _running(a, e)
+    for _ in range(100):
+        step_game(a, 10)
+        if "BeePollinateGoal" in _running(a, e):
+            break
+    assert "BeePollinateGoal" in _running(a, e), (e.pos, "it did not get there")
+    assert _bee_tag(a, e, "flower_pos") == "[I; %d, %d, %d]" % flower
+    run_command(a, "kill @e[type=bee]")
+
+    grass = _mob(a, "kBee", f"summon bee {x + 2.5} {y + 1} {z + 4.5} {{{BEE_STILL},flower_pos:[I;{x},{y - 1},{z}]}}")
+    under = _mob(a, "kBee", f"summon bee {x + 4.5} {y + 1} {z + 4.5} {{{BEE_STILL},flower_pos:[I;{x},-70,{z}]}}")
+    step_game(a, 60)
+    assert _bee_tag(a, grass, "flower_pos") is None
+    assert _bee_tag(a, under, "flower_pos") == f"[I; {x}, -70, {z}]"
+
+
+@test()
+def bee_gives_up_on_a_hive_it_can_not_get_to(srv: Server):
+    """BeeGoToHiveGoal: behind glass, a bee with nectar gives up on its hive with the first look for a way (dropAndBlacklistHive), and
+    ten seconds later takes the other that is there (BeeLocateHiveGoal). Once it has given up on both it forgets that, and begins
+    with the nearest again."""
+    a, (x, y, z) = _bee_start(srv)
+    _bee_asks(a, "kBees")
+    near, far = (x + 10, y + 1, z), (x + 13, y + 1, z)
+    for at in (near, far):
+        setblock(a, at, "beehive")
+    run_command(a, f"fill {x + 2} {y} {z - 2} {x + 6} {y + 4} {z + 2} glass hollow")
+    e = _mob(a, "kBee", f"summon bee {x + 4.5} {y + 1.5} {z + 0.5} {{HasNectar:1b,hive_pos:[I;{near[0]},{near[1]},{near[2]}]}}")
+    # (Two hundred ticks to the next, and the way it is on by then has to be over: it flies about in there.)
+    for given_up in ([near], [near, far], [near]):
+        for _ in range(80):
+            step_game(a, 5)
+            if _bee_told(a, e)["given_up"] == given_up:
+                break
+        told = _bee_told(a, e)
+        assert (told["hive"], told["given_up"]) == (None, given_up), told
+
+
+@test(slow=True)
+def bee_looks_past_what_it_can_not_reach(srv: Server):
+    """findNearbyFlower: a bee in a shaft of glass, with more than three hundred leaves of a cherry tree about it that it cannot get to
+    and one that it can, further than all of those: it finds that one. (Vanilla with its first look, which tries them all; this
+    server sixteen at a time, one to three seconds apart, and none twice before it has come through - the first would be tried
+    again before the last, for ever: thirty seconds are fifteen looks.)"""
+    a, (x, y, z) = _bee_start(srv)
+    bx, by, bz = x + 8, y + 8, z
+    for low, high in ((-5, -2), (2, 3)):
+        run_command(a, f"fill {bx - 5} {by + low} {bz - 5} {bx + 5} {by + high} {bz + 5} cherry_leaves[persistent=true]")
+    run_command(a, f"fill {bx - 1} {by - 1} {bz - 1} {bx + 6} {by + 1} {bz + 1} glass")
+    run_command(a, f"fill {bx + 4} {by + 1} {bz - 1} {bx + 6} {by + 5} {bz + 1} glass")
+    run_command(a, f"fill {bx} {by} {bz} {bx + 5} {by} {bz} air")
+    run_command(a, f"fill {bx + 5} {by} {bz} {bx + 5} {by + 3} {bz} air")
+    leaf = (bx + 5, by + 4, bz)
+    setblock(a, leaf, "cherry_leaves[persistent=true]")
+    nearer = sum(abs(dx) + abs(dy) + abs(dz) < 9 and not (dx >= 4 and abs(dz) <= 1 and dy > 0)
+                 for dx in range(-5, 6) for dy in (-5, -4, -3, -2, 2, 3) for dz in range(-5, 6))
+    assert nearer > 300, nearer
+    e = _mob(a, "kBee", f"summon bee {bx + 0.5} {by + 0.2} {bz + 0.5} {{{BEE_STILL}}}")
+    for _ in range(40):
+        step_game(a, 50)
+        if _bee_tag(a, e, "flower_pos") is not None:
+            break
+    assert _bee_tag(a, e, "flower_pos") == "[I; %d, %d, %d]" % leaf
+
+
+@test(slow=True)
+def bee_leaves_its_sting_for_a_while(srv: Server):
+    """LivingEntity.removeStingerTime: the sting in a cow falls out after 580 ticks (20 * (30 - 1)). One in a player goes where she
+    goes: she is the same ServerPlayer in another dimension, and who sees her come sees it."""
+    a, (x, y, z) = _bee_start(srv)
+    run_command(a, "difficulty easy")       # (no poison)
+    STINGERS, INT = mc.DATA["kStingerCount"], mc.SERIALIZER["kInt"]
+    cow = _mob(a, "kCow", f"summon cow {x + 4.5} {y} {z + 0.5} {{NoAI:1b}}")
+    e = _mob(a, "kBee", f"summon bee {x + 3.5} {y + 0.5} {z + 0.5} {{{BEE_STILL},{_hurt_by(cow)}}}")
+    for _ in range(40):
+        step_game(a, 1)
+        if _bee_flags(e) & BEE_STUNG:
+            break
+    assert cow.data.get(STINGERS) == (INT, 1), cow.data
+    step_game(a, 570)
+    assert cow.data[STINGERS] == (INT, 1), "too early"
+    step_game(a, 15)
+    assert cow.data[STINGERS] == (INT, 0), "it sticks"
+    run_command(a, "kill @e[type=!player]")
+
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    ida = a.entity_id
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 10.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    settle(a, b)
+    change_mode(a, "gamemode survival")
+    e = _mob(a, "kBee", f"summon bee {x + 1.5} {y + 0.5} {z + 0.5} {{{BEE_STILL},{_hurt_by('Alice')}}}")
+    for _ in range(40):
+        step_game(a, 1)
+        if _bee_flags(e) & BEE_STUNG:
+            break
+    assert a.own_data.get(STINGERS) == (INT, 1), a.own_data
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    pass_ticks((a, b), lambda _: ida in b.entities)
+    assert b.entities[ida].data.get(STINGERS) == (INT, 1), b.entities[ida].data
+
+
+@test()
+def bee_is_angry_at_what_blows_at_its_hive(srv: Server):
+    """BeehiveBlock.onExplosionHit: a hive that TNT blows up has the bees about it after a player who is near, whoever lit it. A burst
+    of a breeze's wind does nothing to a gate while mobs may do nothing to the world (mob_griefing; Explosion.canTriggerBlocks) - but
+    a hive does not ask that."""
+    a, (x, y, z) = _bee_start(srv)
+    change_mode(a, "gamemode survival")
+    alice = "[I; %d, %d, %d, %d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+
+    # (Eight blocks from her: as far as its blast reaches.)
+    hive = (x + 7, y, z)
+    setblock(a, hive, "beehive[facing=west]")
+    e = _mob(a, "kBee", f"summon bee {x + 12.5} {y + 1} {z + 0.5} {{{BEE_STILL},Invulnerable:1b}}")
+    step_game(a, 5)
+    assert _bee_tag(a, e, "angry_at") is None
+    run_command(a, f"summon tnt {SPAWN[0] + 8.2} {y} {z + 0.5} {{fuse:1s}}")
+    got = step_game(a, 4)
+    assert got.get(hive) == 0, got
+    assert _bee_tag(a, e, "angry_at") == alice
+    run_command(a, "kill @e[type=!player]")
+
+    run_command(a, "gamerule minecraft:mob_griefing false")
+    hive, gate = (x + 4, y, z + 3), (x + 5, y, z + 3)
+    setblock(a, (hive[0], y - 1, hive[2]), "stone")
+    setblock(a, hive, "beehive[facing=west]")
+    setblock(a, gate, "oak_fence_gate")
+    e = _mob(a, "kBee", f"summon bee {x + 7.5} {y + 1} {z + 6.5} {{{BEE_STILL}}}")
+    step_game(a, 5)
+    assert _bee_tag(a, e, "angry_at") is None
+    _charge(a, (hive[0] + 0.5, y + 2.2, hive[2] + 0.5), "0.0d,-1.0d,0.0d", kind="breeze_wind_charge")
+    got = step_game(a, 4)
+    assert hive not in got and gate not in got, got
+    assert _bee_tag(a, e, "angry_at") == alice
 
 
 @test()

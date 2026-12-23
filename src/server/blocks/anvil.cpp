@@ -123,13 +123,6 @@ i32 repair_cost(const ItemStack& s) {
 // ItemStack.setDamageValue
 void set_damage(ItemStack& s, i32 v) { set_number(s, comp::kDamage, std::clamp(v, 0, item::max_damage(s))); }
 
-// ItemStack.isValidRepairItem: the stack's REPAIRABLE - its item's, unless its patch took that away - names the
-// other's item.
-bool valid_repair_item(const ItemStack& s, const ItemStack& with) {
-    if (s.has_patch() && item::patches().find(s.patch(), comp::kRepairable).state == State::kRemoved) return false;
-    return loot::repairs(s.item(), with.item());
-}
-
 // StringUtil.isWhitespace of a code point: Character.isWhitespace or isSpaceChar - the separators of Unicode,
 // and the controls that part words (which a name never has: filterText took them out).
 bool whitespace(u32 c) {
@@ -184,7 +177,7 @@ void Menu::anvil_changed(const Ctx& cx) {
     anvil_repair_count_ = 0;
     if (!addition.empty()) {
         const bool book = item::effective(addition, comp::kStoredEnchantments).state == State::kSet;
-        if (result.damageable() && valid_repair_item(input, addition)) {
+        if (result.damageable() && loot::mends(input, addition)) {
             // What it is made of mends it, a quarter of what it can take for each piece.
             i32 repair = std::min(item::damage_value(result), item::max_damage(result) / 4);
             if (repair <= 0) return nothing();
