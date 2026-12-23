@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the website says about each area of the game: the Items page (its rows go into site/data.js), the pages of
+"""What the website says about each area of the game: the pages of
 the areas in progress (site/areas.js, drawn by site/area.js), and the roadmap - what is done, in
 progress, next and later, and what was done lately (README.md's table and site/roadmap.html). Called by roadmap.py,
 which writes all of them.
@@ -9,8 +9,9 @@ What can be read off the jar and the generator is read, not kept by hand:
                   does not emit (RECIPES_MADE) stops the script
   blocks          every block of the jar can be placed, or set by a command (Blocks is done, so it has no page either):
                   one that cannot stops the script; docs/blocks-roadmap.md lists them all
-  items           every item that is not a block, by the creative inventory's tabs; done by what its class, its
-                  components, its block and the block it is made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR)
+  items           every item that is not a block is done by what its class, its components, its block and the block it is
+                  made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR; Items is done, so it has no page): one that
+                  is not stops the script
   enchantments    every enchantment of the jar has a row below (Enchantments is done, so it has no page): a new one, or
                   one that is not done, stops the script
   mobs            every entity type that is a Mob is ported whole (Mobs is done, so it has no page), but for what
@@ -25,7 +26,6 @@ from __future__ import annotations
 import json
 import re
 
-import gen
 import gen_brains
 import gen_game
 import gen_mobs
@@ -130,8 +130,7 @@ def unfinished_mobs(game: dict) -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------- items
 
-# The Items page: every item that is no block (of its own name), each in the
-# first tab of the creative inventory that shows it, in the order the tab shows them. An item is done when everything
+# Every item that is no block (of its own name). An item is done when everything
 # vanilla does with it is done here: what its class does (the hooks of Item it overrides: use, useOn,
 # interactLivingEntity...), what its own components do (food, tool, weapon, equippable...), the block it places, and
 # the block it is made for. What is crafted of it is the recipes'; what a mob or a dispenser makes of it, the
@@ -198,69 +197,6 @@ MADE_FOR = {
 }
 
 
-def creative_tabs(version: str, lang: dict, items: set[str], colors: list[str]) -> list[tuple[str, list[str]]]:
-    """The creative inventory's tabs, each with the items it shows in its order: CreativeModeTabs.bootstrap and what
-    it hands each tab to fill it, read off the bytecode (static: nothing of the jar runs). A ColorCollection
-    (Items.DYE, Items.HARNESS...) is its sixteen items, in the order the tab walks it."""
-    bodies: dict[str, list[str]] = {}
-    method = None
-    for line in gen.pseudo_of(version, ["net.minecraft.world.item.CreativeModeTabs"], None).splitlines():
-        head = re.match(r"  \S.*?([\w$]+)\(.*\) \{$", line)
-        if head:
-            method = head.group(1)
-            bodies[method] = []
-        elif line == "  }":
-            method = None
-        elif method:
-            bodies[method].append(line)
-    if "bootstrap" not in bodies:
-        die("CreativeModeTabs has no bootstrap method any more: read the class again (site_areas.creative_tabs)")
-    bootstrap = "\n".join(bodies["bootstrap"])
-    gameplay = [c.lower() for c in re.findall(r"new DyeColor\[16\]\[\d+\] = DyeColor\.(\w+);", bootstrap)]
-    if sorted(gameplay) != sorted(colors):
-        die(f"CreativeModeTabs: the gameplay colour order is not the sixteen dye colours: {gameplay}")
-
-    def of(field: str, ordered: list[str]) -> list[str]:
-        name = "minecraft:" + field.lower()
-        if name in items:
-            return [name]
-        base = field.lower().removeprefix("dyed_")
-        group = [f"minecraft:{c}_{base}" for c in ordered]
-        # (What is neither an item nor sixteen of them is a family of copper blocks: no item of this page.)
-        return group if all(g in items for g in group) else []
-
-    token = re.compile(r"Items\.([A-Z0-9_]+)|&CreativeModeTabs\.([\w$]+)|(?<![\w.$&])([a-z][\w$]*)\(|"
-                       r"(EnchantmentHelper\.createBook)\(")
-
-    def walk(name: str, out: list[str], seen: set[str]) -> None:
-        if name in seen or name not in bodies:
-            return
-        seen.add(name)
-        for line in bodies[name]:
-            ordered = gameplay if "registerColoredItems(" in line else colors
-            for m in token.finditer(line):
-                if m.group(1):
-                    out.extend(of(m.group(1), ordered))
-                elif m.group(4):
-                    out.append("minecraft:enchanted_book")  # the books of every enchantment
-                else:
-                    walk(m.group(2) or m.group(3), out, seen)  # a lambda, or a helper of the class's own
-
-    tabs = []
-    for line in bodies["bootstrap"]:
-        title = re.search(r'\.title\(Component\.translatable\("([^"]+)"\)\)', line)
-        fill = re.search(r"\.displayItems\(&CreativeModeTabs\.([\w$]+)", line)
-        if not title or not fill or "CreativeModeTab$Type.SEARCH" in line:
-            continue
-        shown: list[str] = []
-        walk(fill.group(1), shown, set())
-        name = lang[title.group(1)]
-        tabs.append((name[:1] + name[1:].lower(), list(dict.fromkeys(shown))))
-    if len(tabs) < 8:
-        die(f"CreativeModeTabs: {len(tabs)} tabs read, where there are eleven: read the class again")
-    return tabs
-
-
 def item_state(name: str, item: dict, comps: dict, placeable: dict[str, bool]) -> tuple[int, str]:
     """What an item is here, and what it is missing: the least of what its class, components and blocks leave it."""
     parts: list[tuple[int, str]] = []
@@ -308,11 +244,8 @@ def item_state(name: str, item: dict, comps: dict, placeable: dict[str, bool]) -
     return min(s for s, _ in parts), " ".join(dict.fromkeys(n for _, n in parts))
 
 
-def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
-          components) -> tuple[list[str], list[str], list]:
-    """Group titles, notes (the first is none), and a row per item: [name, state, group, note, English name]."""
-    lang = json.loads(vanilla.zip.read("assets/minecraft/lang/en_us.json"))
-    colors = [c["serialized"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]]
+def unfinished_items(game: dict, placeable: dict[str, bool], components) -> list[str]:
+    """The items of the jar that are no block and that the server does not run whole, each with what is missing."""
     shown = [n for n in game["items"] if n not in game["blocks"]]  # (air is a block)
     own = {}
     for n in shown:
@@ -328,27 +261,12 @@ def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
     gone = sorted(k for k, (block, _) in MADE_FOR.items() if k not in known or block not in placeable)
     if gone:
         die(f"site_areas.MADE_FOR names what is no component, item class or item of the jar, or no block: {gone}")
-    tabs = creative_tabs(version, lang, set(game["items"]), colors)
-    first: dict[str, tuple[int, int]] = {}
-    for t, (_, names) in enumerate(tabs):
-        for i, n in enumerate(names):
-            first.setdefault(n, (t, i))
-    titles = [title for title, _ in tabs] + ["Not in the creative inventory"]
-    rows, notes = [], {"": 0}
+    lacking = []
     for n in shown:
-        comps = own[n]
-        state, note = item_state(n, game["items"][n], comps, placeable)
-        group, at = first.get(n, (len(tabs), 0))
-        name = lang.get(comps["minecraft:item_name"].get("translate", ""), "")
-        note = notes.setdefault(note, len(notes))
-        rows.append(((group, at, game["items"][n]["id"]), [n.split(":", 1)[1], state, group, note, name]))
-    used = sorted({g for (g, _, _), _ in rows})
-    renumber = {g: i for i, g in enumerate(used)}
-    out = []
-    for _, row in sorted(rows, key=lambda r: r[0]):
-        row[2] = renumber[row[2]]
-        out.append(row)
-    return [titles[g] for g in used], list(notes), out
+        state, note = item_state(n, game["items"][n], own[n], placeable)
+        if state != DONE:
+            lacking.append(f"{n}: {note}")
+    return lacking
 
 
 # ---------------------------------------------------------------------------------------------------- the areas
@@ -381,12 +299,12 @@ DONE_AREAS = [
     "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
     "Blocks", "Item frames, paintings & armor stands", "Enchantments", "Weather", "Fishing",
     "Projectiles", "Vehicles", "Block entities", "Villagers & trading", "Mobs", "Advancements & statistics",
-    "Scoreboards & teams", "Whitelist & bans",
+    "Scoreboards & teams", "Whitelist & bans", "Items",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
 IN_PROGRESS = [
-    ("Items", "items"), ("Commands", "commands"),
+    ("Commands", "commands"),
 ]
 NEXT = ["World border"]
 LATER = [
@@ -407,12 +325,12 @@ RECENT = [
      "crafted, used and dropped, whom you killed and what killed you.", ""),
     ("2026-12-23", "Recipes", "The recipe book works: what you pick up and make teaches you recipes, and a click lays one into the grid. With "
      "it come the knowledge book, /recipe and the rule limited_crafting.", ""),
-    ("2026-12-23", "Scoreboards & teams", "Scoreboards: /scoreboard and /trigger, in the sidebar, the player list and under the name, with "
-     "everything that can be counted - one for all three dimensions, and kept with the world.", ""),
-    ("2026-12-23", "Scoreboards & teams", "Teams: /team makes them, for mobs as well as for players - names, chat, friendly fire, pushing and "
-     "death messages go by them, and /teammsg reaches yours in every dimension.", ""),
+    ("2026-12-23", "Scoreboards & teams", "/scoreboard and /trigger count whatever can be counted, in the sidebar, the player list and under "
+     "the name; /team makes teams, of mobs too - names, chat, friendly fire, pushing and death messages go by them. All three dimensions "
+     "share them, and the world keeps them.", ""),
     ("2026-12-23", "Whitelist & bans", "A server can be closed: /whitelist, /ban, /ban-ip and their kin, in vanilla's files. Who is banned is "
      "told why, and until when - and a player who has never been here can be named too.", ""),
+    ("2026-12-23", "Items", "Every item does what it does in vanilla: the knowledge book was the last.", ""),
     ("2026-12-23", "Commands", "/item is here: put stacks into any slot of a player, a mob, a chest or a minecart, copy them "
      "from one to another, and change what lies there with a loot modifier.", "commands.html"),
     ("2026-12-23", "Villagers & trading", "Villagers live: they take up a trade where a workplace is free, work, meet "
@@ -494,10 +412,10 @@ RECENT = [
      "hurts.", ""),
     ("2026-12-22", "Item frames, paintings & armor stands", "Item frames hang: put a thing in one, turn it, take it out. Maps hang wall "
      "after wall, and the elytra waits in its frame in the end ship, in worlds that are there already too. Paintings, armor stands "
-     "that are dressed by hand, and cushions to sit on.", "items.html"),
+     "that are dressed by hand, and cushions to sit on.", ""),
     ("2026-12-22", "Items", "Bundles hold things, picked with the wheel and shaken out in the hand. Books are written, signed and "
      "read, goat horns are heard across the hills, a compass follows its lodestone, a map shows the banners it was used on, "
-     "a spyglass is seen raised - and the debug stick works.", "items.html"),
+     "a spyglass is seen raised - and the debug stick works.", ""),
     ("2026-12-22", "Mobs", "The creaking: it comes while nobody looks, and stands still while you do. Its heart wakes at night "
      "between two pale oak logs and grows resin when the creaking is hit; break it to be rid of both.", ""),
     ("2026-12-22", "Projectiles", "Wind charges: throw one at your feet to leap, and the fall back costs nothing. They swing doors, "
@@ -510,7 +428,7 @@ RECENT = [
      "on by hand, and shears take it off again. /ride puts anybody on anything.", ""),
     ("2026-12-22", "Redstone", "Dispensers use what they hold: buckets, bone meal, shears, honeycomb, glowstone, spawn eggs, fire "
      "charges, boats, minecarts.", ""),
-    ("2026-12-22", "Items", "Fish, axolotls, tadpoles and sulfur cubes go into a bucket and come out as they went in.", "items.html"),
+    ("2026-12-22", "Items", "Fish, axolotls, tadpoles and sulfur cubes go into a bucket and come out as they went in.", ""),
     ("2026-12-22", "Enchantments", "Frost Walker freezes the water under your feet, and Soul Speed makes you fast on soul sand.", ""),
     ("2026-12-22", "Blocks", "Rain waters your fields, a torch melts ice, and shears stop kelp and vines from growing.", ""),
     ("2026-12-22", "Projectiles", "An ender pearl keeps its chunks loaded: it lands however far away you are. Pistons push arrows out of "
@@ -542,7 +460,7 @@ RECENT = [
     ("2026-12-22", "Mobs", "An arrow is still its shooter's when its chunk has been away: who is hit goes for the skeleton that "
      "shot it, and a mob that was hurt remembers by whom. A mob's arrow breaks no pot.", ""),
     ("2026-12-22", "Items", "What /give drops at your feet nobody else can pick up, what has the curse of vanishing is gone when "
-     "its player dies, and a chorus fruit no longer takes you onto the nether's roof.", "items.html"),
+     "its player dies, and a chorus fruit no longer takes you onto the nether's roof.", ""),
     ("2026-12-22", "Protocol 26.3", "One client can no longer slow the server down for everybody: how much it may send, make and be "
      "shown has an end that no honest player comes to - and who says it is further than it can have got is put back, as on a "
      "vanilla server.", ""),
@@ -645,8 +563,8 @@ RECENT = [
     ("2026-12-12", "Weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
      ""),
 ]
-# The site's lists, each a page of its own (items.html...); every other count is an area page, area.html?a=<id>.
-LISTS = ("items", "commands")
+# The site's lists, each a page of its own (commands.html); every other count is an area page, area.html?a=<id>.
+LISTS = ("commands",)
 
 
 def page(key: str) -> str:

@@ -20,8 +20,8 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                                | 🚧 In progress    | 🔜 Next       | ⬜ Later                    |
 | ------------------------------------- | ---------------- | ------------ | -------------------------- |
-| Protocol 26.3                         | Items (529/529)  | World border | Movement checks            |
-| Encryption                            | Commands (56/89) |              | RCON                       |
+| Protocol 26.3                         | Commands (56/89) | World border | Movement checks            |
+| Encryption                            |                  |              | RCON                       |
 | Chunks & light                        |                  |              | Proxy support              |
 | World saving                          |                  |              | Secure chat                |
 | Anvil worldtype import                |                  |              | 500 players in online mode |
@@ -56,6 +56,7 @@ is compared with a real vanilla server before it is called done.
 | Advancements & statistics             |                  |              |                            |
 | Scoreboards & teams                   |                  |              |                            |
 | Whitelist & bans                      |                  |              |                            |
+| Items                                 |                  |              |                            |
 
 <!-- End of what roadmap.py writes. -->
 

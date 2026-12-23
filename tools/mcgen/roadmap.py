@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes docs/blocks-roadmap.md: every block of the game, by the class that gives it its
 behaviour, as a checklist of what the server simulates and what is still to be ported. And
-site/data.js: vanilla's commands with which of them the server has, and every item
-that is not a block with how far it is done, for the website's Commands and Items pages; and
+site/data.js: vanilla's commands with which of them the server has, for the website's Commands page; and
 site/areas.js, the website's pages of the areas in progress (tools/mcgen/site_areas.py). And the roadmap: README.md's table and the
 lists of site/roadmap.html, each between two markers in a file otherwise written by hand, from the
 lists of site_areas.py, with how far each area in progress is counted off the pages above.
@@ -175,9 +174,9 @@ def our_commands() -> dict[str, list[str]]:
 
 
 def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> dict:
-    """site/data.js. Commands: [name, done, level, other names]; items: [name, state (0 not yet, 1 in part, 2 done),
-    group, note, English name]. Blocks and Recipes are done and have no list: a block of the jar that cannot be placed,
-    or a recipe that the server does not make, stops the script."""
+    """site/data.js. Commands: [name, done, level, other names]. Blocks, Recipes and Items are done and have no list: a
+    block of the jar that cannot be placed, a recipe that the server does not make, or an item that lacks something,
+    stops the script."""
     report = d / "reports" / "commands.json"
     if not report.exists():
         die("reports/commands.json is missing - run: mcgen.py reports")
@@ -204,8 +203,10 @@ def site_data(v: dict, d: Path, jar, game: dict, placeable: dict[str, bool]) -> 
     if unmade:
         die("recipes of the jar whose kind the server does not make (Recipes is done in site_areas.DONE_AREAS): "
             + ", ".join(f"{kind} ({n})" for kind, n in sorted(unmade.items())))
-    item_groups, item_notes, items = site_areas.items(v["id"], jar, game, placeable, d / "reports" / "item_components")
-    return {"version": v["id"], "commands": commands, "item_groups": item_groups, "item_notes": item_notes, "items": items}
+    unfinished = site_areas.unfinished_items(game, placeable, d / "reports" / "item_components")
+    if unfinished:
+        die(f"items of the jar that are not done (Items is, in site_areas.DONE_AREAS): {unfinished}")
+    return {"version": v["id"], "commands": commands}
 
 
 def script(name: str, data: dict, source: str) -> str:
@@ -218,8 +219,7 @@ def counts(site: dict, areas: dict) -> dict[str, tuple[int, int, int]]:
     """(done, in part, of) of every list of the site and of every area page: what the roadmap says of each."""
     def tally(states: list[int]) -> tuple[int, int, int]:
         return states.count(2), states.count(1), len(states)
-    out = {"items": tally([r[1] for r in site["items"]]),
-           "commands": tally([2 * r[1] for r in site["commands"]])}
+    out = {"commands": tally([2 * r[1] for r in site["commands"]])}
     if set(out) != set(site_areas.LISTS):
         die(f"site_areas.LISTS is not the lists roadmap.py counts: {sorted(out)}")
     for area in areas["areas"]:

@@ -788,64 +788,6 @@ footer p {
     border: 2px solid var(--edge-light);
 }
 
-/* Items: the inventory's icon before the name, at the size it is drawn (32 px beside 16 px text: the game's own
-   proportion), and what is missing beside it - under it where the column is narrow. */
-
-.icons li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    column-gap: 10px;
-    padding-top: 2px;
-    padding-bottom: 2px;
-    white-space: normal;
-}
-
-.icons li::before {
-    top: 14px;
-}
-
-/* (The mark says what is not done; the name stays legible beside what is missing.) */
-.icons .off {
-    color: var(--text);
-}
-
-.icon {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    image-rendering: pixelated;
-}
-
-.icon:not([src]) {
-    visibility: hidden;
-}
-
-.icons .name {
-    flex: none;
-    max-width: calc(100% - 42px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    line-height: 32px;
-}
-
-.icons .why {
-    flex: 1 1 0;
-    min-width: 14ch;
-    padding-top: 6px;
-    color: var(--muted);
-    line-height: 1.3;
-}
-
-@media (max-width: 640px) {
-    .icons .why {
-        flex-basis: 100%;
-        margin: -6px 0 4px 42px;
-        padding-top: 0;
-    }
-}
-
 .aka {
     color: var(--muted);
 }
@@ -908,7 +850,6 @@ footer p {
 }
 
 .parts .part::before,
-.items .part::before,
 .legend .part::before {
     background: linear-gradient(90deg, var(--azure) 50%, transparent 50%);
     border: 2px solid var(--azure);
