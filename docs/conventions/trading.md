@@ -25,10 +25,12 @@ Its row in `kMerchants` (`merchants.cpp`, `MerchantClass`), each hook a method o
 
 ## What it calls
 
-- **A click** (`mobInteract`): `offers_ready(pi, row, hand)` first. False: a map has to be looked for and there is nothing to show
+- **A click** (`mobInteract`): `offers_ready(pi, row, hand, talks)` first. False: a map has to be looked for and there is nothing to show
   yet - answer as if the screen had opened; the click is done again by itself (`interact_on`) when the offers are there, if it is one
   still (`merchant_asker`: in reach, no screen open, the same in the hand, not two hundred ticks ago). Of several who click the first
-  has it. True: go on with `offers_of(row)->empty()`, then `set_trading_player(row, pi)` and `open_trading_screen(pi, row)`, in that order.
+  has it. `talks`, of either answer: this is the click that counts as a talk (`TALKED_TO_VILLAGER`) - the one that waits does, there and
+  then, and the one that is done again does not. True: go on with `offers_of(row)->empty()`, then `set_trading_player(row, pi)` and
+  `open_trading_screen(pi, row)`, in that order.
 - **Its offers**: `offers_of(row)` is `getOffers` - it makes them if there are none, never null, good until anything is made. `set_offers`
   overrides them, `drop_offers` is "offers = null"; of whoever has its screen open neither leaves a result to take that was an
   offer's before (vanilla goes on selling it) - `show_offers` shows them the others. To restock is to walk them: `Offer::update_demand`, `uses = 0`,

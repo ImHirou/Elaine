@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PhantomSpawner.tick (net.minecraft.world.level.levelgen, 26.3): every minute or two, while it is dark, the phantoms look for
-// who has not slept for three days and stands under the open sky. How long that is, is a statistic (Stats.TIME_SINCE_REST) - the
-// one this server keeps: Player::since_rest, counted in tick_player_health, nought again with a sleep and a death. What a phantom
-// does then is server/mobs/mob_phantom.cpp's.
+// who has not slept for three days and stands under the open sky. How long that is, is a statistic (Stats.TIME_SINCE_REST:
+// Game::tick_stats), which is nought again with a sleep and a death. What a phantom does then is server/mobs/mob_phantom.cpp's.
 #include <algorithm>
 
 #include "server/dimensions.hpp"
@@ -30,7 +29,8 @@ void Game::tick_phantom_spawner(bool enemies) {
         // "difficulty.isHarderThan(random.nextFloat() * 3.0f)"
         if (!(effective_difficulty(at) > random_float() * 3.0f)) continue;
         // "random.nextInt(Mth.clamp(<the statistic>, 1, Integer.MAX_VALUE)) >= 72000": the longer, the likelier.
-        if (random_int(static_cast<u32>(std::max(players_[pi].since_rest, 1))) < kSleepless) continue;
+        const i32 awake = players_[pi].records.stats.get(stat::gen::kTimeSinceRest);
+        if (random_int(static_cast<u32>(std::max(awake, 1))) < kSleepless) continue;
         BlockPos place = at;
         place.y += 20 + static_cast<i32>(random_int(15));
         place.x += -10 + static_cast<i32>(random_int(21));

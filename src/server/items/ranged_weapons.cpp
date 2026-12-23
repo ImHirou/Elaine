@@ -12,12 +12,11 @@
 // Who shoots is a row: a player, or a mob that has somebody to shoot at (shoot_crossbow's `target`: CrossbowAttackMob.
 // performCrossbowAttack - server/mobs/item_use.cpp, where what else is a mob's of it is: what it has to load it with, and when
 // it begins and lets go).
-//
-// What is NOT here: the statistics, the advancements (SHOT_CROSSBOW).
 #include <algorithm>
 
 #include "item/ammo.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -182,6 +181,9 @@ void Game::shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> proje
         // end)
         const i32 amount = item::wear_after_enchantments(fired, rocket ? 3 : 1, &Game::random_float_of, this);
         if (amount == 0) continue;
+        // applyDamage: "CriteriaTriggers.ITEM_DURABILITY_CHANGED.trigger(player, this, newDamage)", a use at a time
+        if (player && UNLIKELY(Criteria::heard(*this, row, trigger::kItemDurabilityChanged)))
+            Criteria::item_durability_changed(*this, row, item::with_damage(equipment(row, slot), worn), java_add(worn, amount));
         worn = std::clamp(java_add(worn, amount), 0, most_worn);
         broken = worn >= most_worn;
     }
@@ -217,6 +219,7 @@ void Game::release_using(u32 pi) {
 void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     Inventory& inv = players_[pi].menu.inv;
     const ItemStack& weapon = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    const u32 shot_by = weapon.item();  // (the shot may be its last)
     const i32 at = find_arrows(pi, weapon);
     if (at == kNoArrows) return;
     float pow = static_cast<float>(held_for) / 20.0f;
@@ -238,6 +241,7 @@ void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
     // "level.playSound(null, x, y, z, ARROW_SHOOT, PLAYERS, 1.0f, 1.0f / (random.nextFloat() * 0.4f + 1.2f) + pow * 0.5f)"
     play_sound(gen::sound::kEntityArrowShoot, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f,
                1.0f / (random_float() * 0.4f + 1.2f) + pow * 0.5f);
+    award_stat(pi, stat::used(shot_by));
     touch_inventory(pi);
 }
 
@@ -320,7 +324,14 @@ void Game::shoot_crossbow(u32 row, u32 hand, float power, float uncertainty, u32
         touch_inventory(row);
     else
         worn_pending_.push_back(ents_.handle(row));  // (shown with its next tick, as what wears is: Game::wear)
+    const u32 shooter = ents_.slot[row];
     shoot_projectiles(row, hand, projectiles, power, uncertainty, player, target);
+    if (!player) return;
+    // "if (shooter instanceof ServerPlayer player) { CriteriaTriggers.SHOT_CROSSBOW.trigger(player, weapon);
+    // player.awardStat(Stats.ITEM_USED.get(weapon.getItem())); }" - of the weapon as the shot leaves it: one that broke is air.
+    row = ents_.by_slot(shooter);
+    Criteria::shot_crossbow(*this, row, equipment(row, slot));
+    award_stat(row, stat::used(equipment(row, slot).item()));
 }
 
 }  // namespace server

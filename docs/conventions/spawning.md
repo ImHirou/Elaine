@@ -237,9 +237,8 @@ vanilla world's `data/minecraft/wandering_trader.dat`); the 1200 ticks are each 
 
 **The phantoms** (`PhantomSpawner`) come for a player, not for a chunk: once in one or two minutes, while the sky is dark enough
 (`sky_darken_` from five on), over whoever stands under the open sky and has not slept for three days - and by the difficulty of the
-place. How long that is, is the one statistic the server keeps, `Player::since_rest` (`Stats.TIME_SINCE_REST`): `tick_player_health`
-counts it, every tick that the player does not sleep, `start_sleeping` and `player_dies` set it to nought, a respawn and a change of
-dimension keep it, and it is in the player's file. Nothing else writes it.
+place. How long that is, is the statistic `time_since_rest` (`Stats.TIME_SINCE_REST`; `records.md`, "Statistics"): every tick that the
+player does not sleep counts it, lying down and dying set it to nought, a respawn and a change of dimension keep it.
 
 `Game::try_spawn_mob` is `SpawnUtil.trySpawnMob`, for a village's golem: a column drawn about a place, the first ground in it by one of
 the three strategies, the class's own rules, and the mob made, finished and heard. (A warden's and a creaking's are ports of their own,

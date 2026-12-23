@@ -27,6 +27,7 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/mobs/spawning.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/shapes.hpp"
 
@@ -232,7 +233,14 @@ void Game::portal_entity_inside(u32 row, const BlockInfo& info, BlockPos pos) {
         // starts comes after canUsePortal, which is set_inside_portal's: it is started there (trigger_cooldown).
         case block_kind::kEndGateway: {
             const Gateway* g = gateway_at(pos);
+            const bool pearl = ents_.type[row] == entity_type::kEnderPearl;
+            const u32 slot = ents_.slot[row];
             if (g && g->cooldown <= 0) set_inside_portal(row, PortalKind::kGateway, pos);
+            // ThrownEnderpearl.onInsideBlock: "if (state.is(Blocks.END_GATEWAY) && getOwner() instanceof ServerPlayer player)
+            // player.onInsideBlock(state)" - who threw it has been in the gateway. (A player itself: Game::tick_player_body.)
+            if (UNLIKELY(pearl) && is_shot(slot))
+                if (const u32 owner = shot_owner(slot); owner < players_.size())
+                    Criteria::enter_block(*this, owner, info.first_state);
             break;
         }
         default: break;

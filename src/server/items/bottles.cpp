@@ -4,9 +4,8 @@
 //   PotionItem.useOn: mud - of one that is thrown as well (SplashPotionItem and LingeringPotionItem have it from there)
 //   DispenseItemBehavior.bootStrap, of a glass bottle and of a potion: the same by a dispenser
 // A bottle that is held to a cauldron or a hive is the block's (server/blocks/cauldrons.cpp, hives.cpp).
-//
-// What is NOT here: statistics, the advancement of who fills one with breath.
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include "world/fluid.hpp"
 
@@ -47,6 +46,9 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
         play_sound(gen::sound::kItemBottleFillDragonbreath, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi],
                    1.0f, 1.0f);
         game_event_of(events::kFluidPickup, pi);
+        Criteria::player_interacted_with_entity(*this, pi,
+                                                equipment(pi, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand), row);
+        award_stat(pi, stat::used(gen::item::kGlassBottle));  // turnBottleIntoItem
         filled_result(pi, hand, ItemStack(gen::item::kDragonBreath, 1));
         return Used::kSuccess;
     }
@@ -55,6 +57,7 @@ Game::Used Game::use_bottle(u32 pi, u32 hand) {
     // (Its own client hears it by itself.)
     play_sound(gen::sound::kItemBottleFill, cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     game_event(events::kFluidPickup, {hit.x, hit.y, hit.z}, pi);
+    award_stat(pi, stat::used(gen::item::kGlassBottle));
     filled_result(pi, hand, item::water_bottle());
     return Used::kSuccess;
 }

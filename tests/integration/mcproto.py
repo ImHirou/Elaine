@@ -659,6 +659,8 @@ class Client:
         self.chunks_per_tick = 64.0
         self._batch = None
         self._backlog: list[tuple] = []        # packets sync_chunks() read past: recv() hands them out first
+        self._pings = 0                        # how many pings wait() has sent, and those it did not stay for the answer of
+        self._unanswered: set[bytes] = set()
         self.recipe_sets: dict[str, set] = {}  # update_recipes: property set name -> item ids
         self.permission_level = None           # entity event 24 + level about the player itself
         self.commands = None                   # the last `commands` packet, as parse_commands() returns it
@@ -745,7 +747,6 @@ class Client:
         self.scores: dict[tuple, dict] = {}
         self.teams: dict[str, dict] = {}
         self.score_packets: list[tuple] = []
-        self._awaited = None                   # wait(): the packet that recv() hands out though the model has taken it
         self._chat_read = 0                    # recv_pending_chat(): how far self.chat has been handed out
 
     def close(self) -> None:
@@ -885,16 +886,14 @@ class Client:
             name, r = self.recv_any()
             if self.state != "play":
                 return name, r
-            at = r.i
             if not self.take(name, r):
-                return name, r
-            if name == self._awaited:
-                r.i = at
                 return name, r
 
     def take(self, name: str, r: Reader) -> bool:
         """The model takes a play packet that is about something it keeps; False: it is the scenario's."""
-        if name in ENTITY_PACKETS:
+        if name == "pong_response" and r.d[r.i:r.i + 8] in self._unanswered:
+            self._unanswered.remove(r.take(8))      # (the answer to a ping of wait()'s, which had what it waited for before)
+        elif name in ENTITY_PACKETS:
             self.apply_entity_packet(name, r)
         elif name in MENU_PACKETS:
             self.apply_menu_packet(name, r)
@@ -1216,35 +1215,50 @@ class Client:
         finally:
             self._backlog = backlog + seen
 
-    def wait(self, name: str) -> Reader:
+    def wait(self, name: str, rounds: int = 600) -> Reader:
         """The next packet of that name, one that the model takes too - it has by then. Whatever else comes before it that is the
-        scenario's is kept for recv(), in order."""
-        backlog, self._backlog = self._backlog, []
-        for i, (got, r) in enumerate(backlog):
+        scenario's is kept for recv(), in order. A server that has answered so many pings, one after another, without sending it does
+        not mean to; nor does one that answers none for as long as this client waits for anything (its timeout)."""
+        import time
+        for i, (got, r) in enumerate(self._backlog):
             if got == name:
-                self._backlog = backlog[:i] + backlog[i + 1:]
+                del self._backlog[i]
                 return r
-        seen = []
-        self._awaited = name
-        try:
+        came: dict[str, int] = {}
+        for asked in range(rounds):
+            token = struct.pack(">q", 0x4A17_0000_0000 + self._pings)
+            self._pings += 1
+            self.send("ping_request", token)
+            end = time.monotonic() + (self.sock.gettimeout() or 30.0)
             while True:
-                got, r = self.recv()
-                if got == name:
-                    return r
-                if got == "keep_alive":
+                try:
+                    got, r = self.recv_any()
+                except socket.timeout:
+                    got = None
+                if got is None or time.monotonic() > end:
+                    raise AssertionError(f"waited for {name}, and the server has not answered a ping meanwhile, the {asked + 1}. of this wait; what came: {came or 'nothing'}")
+                at = r.i
+                if got == "keep_alive" != name:
                     self.send("keep_alive", r.take(8))
-                else:
-                    seen.append((got, r))
-        finally:
-            self._awaited = None
-            self._backlog = backlog + seen
+                    continue
+                taken = self.take(got, r)
+                if got == "pong_response" and r.d[at:at + 8] == token:
+                    break
+                if got == name:
+                    r.i = at
+                    self._unanswered.add(token)
+                    return r
+                came[got] = came.get(got, 0) + 1
+                if not taken:
+                    self._backlog.append((got, r))
+        raise AssertionError(f"waited for {name}: {rounds} pings were answered, and it did not come; what came: {came or 'nothing'}")
 
     # -- what players did: what a client asks and says of it
     def ask_stats(self) -> dict:
         """The statistics screen: client_command REQUEST_STATS, and what the packet holds that answers it - what has changed since
         the last (ServerStatsCounter.sendStats). All of it is in self.stats."""
         self.send("client_command", varint(1))
-        self.wait("award_stats")
+        self.wait("award_stats", rounds=40)     # (it is answered where it is read)
         return self.stat_packets[-1]
 
     def advancement_done(self, name: str) -> bool:
@@ -1917,8 +1931,9 @@ def read_chat_type(r: "Reader") -> dict:
 
 
 def is_announcement(component) -> bool:
-    """"Steve joined the game", "Steve left the game": said to everyone, whatever they are doing."""
-    return isinstance(component, dict) and str(component.get("translate", "")).startswith("multiplayer.player.")
+    """"Steve joined the game", "Steve left the game", "Steve has made the advancement ...": said to everyone, whatever they are
+    doing. (A scenario that is about one of them reads Client.chat.)"""
+    return isinstance(component, dict) and str(component.get("translate", "")).startswith(("multiplayer.player.", "chat.type.advancement."))
 
 
 def view_chunks(cx: int, cz: int, distance: int) -> set:

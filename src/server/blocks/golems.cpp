@@ -16,11 +16,10 @@
 // A pattern is looked for as vanilla looks: from the pumpkin and the 26 places beyond it, turned
 // every way a pattern can be turned - a golem may be built lying down, or on its head - and the
 // first that fits is taken, which decides where the golem stands.
-//
-// What is NOT here: the advancement.
 #include <algorithm>
 
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
@@ -132,6 +131,9 @@ void Game::try_spawn_golem(BlockPos pos) {
         // trySpawnGolem: "ironGolem.setPlayerCreated(true)" - before it is in the world: what it is shown as first.
         if (type == gen::entity_type::kIronGolem && made != kNone && ents_.by_slot(made) != kNone)
             set_player_created(ents_.by_slot(made), true);
+        // "level.getEntitiesOfClass(ServerPlayer.class, golem.getBoundingBox().inflate(5.0))"
+        if (const u32 row = made == kNone ? kNone : ents_.by_slot(made); row != kNone)
+            players_in(world::inflated(box_of(row), 5.0, 5.0, 5.0), [&](u32 pi) { Criteria::summoned_entity(*this, pi, row); });
         for (i32 x = 0; x < p.width; ++x)
             for (i32 y = 0; y < p.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
         return true;
@@ -177,7 +179,11 @@ void Game::try_spawn_wither(BlockPos pos) {
     // "match.getForwards().getAxis() == Direction.Axis.X ? 0.0f : 90.0f"
     const float yaw = m.forwards == world::kWest || m.forwards == world::kEast ? 0.0f : 90.0f;
     const u32 slot = summon(gen::entity_type::kWither, feet.x + 0.5, feet.y + 0.55, feet.z + 0.5, yaw);
-    if (const u32 row = slot == entity::kNone ? slot : ents_.by_slot(slot); row != entity::kNone) make_invulnerable(row);
+    if (const u32 row = slot == entity::kNone ? slot : ents_.by_slot(slot); row != entity::kNone) {
+        make_invulnerable(row);
+        // (Vanilla says so before it is in the level: nobody can tell.)
+        players_in(world::inflated(box_of(row), 50.0, 50.0, 50.0), [&](u32 pi) { Criteria::summoned_entity(*this, pi, row); });
+    }
     for (i32 x = 0; x < kWither.width; ++x)
         for (i32 y = 0; y < kWither.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
 }

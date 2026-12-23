@@ -4,8 +4,7 @@
 // FlowerPotBlock.POTTED_BY_CONTENT), what is in a pot its block's (BlockInfo::alt).
 //
 // What is NOT here: the trail of sparks an eyeblossom sends up as it opens or shuts
-// (EyeblossomBlock.Type.spawnTransformParticle: a particle with options, which no packet of ours writes yet);
-// statistics.
+// (EyeblossomBlock.Type.spawnTransformParticle: a particle with options, which no packet of ours writes yet).
 #include "server/game.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -27,11 +26,12 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
         for (const gen::pot::Row& row : gen::pot::kRows)
             if (row.item == held.item()) potted = &row;
     if (potted) {
-        if (!is_empty) return Used::kConsume;
+        if (!is_empty) return of_item(Used::kConsume);
         set_block(pos, static_cast<BlockState>(potted->state));
         game_event(events::kBlockChange, pos, pi);
+        award_stat(pi, stat::gen::kPotFlower);
         consume(pi, hand);
-        return Used::kSuccess;
+        return of_item(Used::kSuccess);
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;  // (TRY_WITH_EMPTY_HAND: the main hand's alone)
     if (is_empty) return Used::kConsume;

@@ -15,8 +15,7 @@
 // (tests/unit/enchanting_test.cpp). What the seed becomes after an enchantment is the player's random source's,
 // which no two servers share.
 //
-// Not here: the statistic and the advancement of an enchantment (Stats.ENCHANT_ITEM, ENCHANTED_ITEM); the book
-// that turns over the table and the letters that fly to it are the client's.
+// Not here: the book that turns over the table and the letters that fly to it are the client's.
 #include "server/blocks/enchanting.hpp"
 
 #include <algorithm>
@@ -26,6 +25,7 @@
 #include "item/components.hpp"
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "worldgen/random.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -271,6 +271,8 @@ void Game::enchant_button(u32 pi, i32 id) {
         m.enchant_slot(0) = std::move(enchanted);             // (the stack itself changes: no setItem)
         if (!infinite) lapis.shrink(static_cast<u32>(need));  // ItemStack.consume
         if (lapis.empty()) m.set_enchant_slot(1, {}, cx);
+        award_stat(pi, stat::gen::kEnchantItem);
+        Criteria::enchanted_item(*this, pi, m.enchant_slot(0), need);
         m.enchant_changed(cx);  // "enchantSlots.setChanged()"
         numbers[enchanting::kSeed] = p.enchant_seed;
         m.enchant_changed(cx);

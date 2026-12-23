@@ -2,6 +2,7 @@
 #include "server/save/player_data.hpp"
 
 #include <cmath>
+#include <utility>
 
 #include "entity/attributes.hpp"
 #include "nbt/nbt.hpp"
@@ -108,6 +109,13 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (!kept->empty()) p = proto::put_bytes(p, kept->data(), kept->size());
         out.commit(p);
     }
+    p = proto::put_u8(out.reserve(1 + 3 * 24 + 1), static_cast<u8>((d.left_for_nether.set ? record::kPlayerLeftForNether : 0) |
+                                                                   (d.thrown_at.set ? record::kPlayerThrown : 0) |
+                                                                   (d.impulse.set ? record::kPlayerImpulse : 0)));
+    for (const Deeds::Place* place : {&d.left_for_nether, &d.thrown_at, &d.impulse})
+        if (place->set)
+            for (const double v : place->at) p = proto::put_f64(p, v);
+    out.commit(proto::put_u8(p, d.impulse_grace));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -346,6 +354,24 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         const std::span<const u8> bytes_of = r.bytes(r.varint());  // (what they say is their own classes' to read)
         if (!r.ok) return false;
         kept->assign(bytes_of.begin(), bytes_of.end());
+    }
+    out.left_for_nether = out.thrown_at = out.impulse = {};
+    out.impulse_grace = 0;
+    if (version >= 18) {
+        const u8 places = r.u8v();
+        if (places & ~(record::kPlayerLeftForNether | record::kPlayerThrown | record::kPlayerImpulse)) return false;
+        const std::pair<u8, Deeds::Place*> all[] = {{record::kPlayerLeftForNether, &out.left_for_nether},
+                                                    {record::kPlayerThrown, &out.thrown_at},
+                                                    {record::kPlayerImpulse, &out.impulse}};
+        for (const auto& [bit, place] : all) {
+            if (!(places & bit)) continue;
+            const double x = r.f64(), y = r.f64(), z = r.f64();
+            // Where a player stood. (The comparisons are false for a NaN.)
+            if (!r.ok || !(std::abs(x) <= kMaxHorizontal && std::abs(z) <= kMaxHorizontal && std::abs(y) <= kMaxVertical))
+                return false;
+            place->put(x, y, z);
+        }
+        out.impulse_grace = r.u8v();
     }
     return r.done();
 }

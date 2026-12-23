@@ -23,6 +23,7 @@
 
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
 
@@ -80,6 +81,9 @@ void Game::post_game_event(u32 event, double x, double y, double z, u32 who, wor
         any |= hear[k];
     }
     if (LIKELY(!any && !shown)) return;
+    if (UNLIKELY(who < players_.size() && (how.flags & events::kIgnoredSneaking) && players_[who].shift) &&
+        !players_[who].spectator() && Criteria::heard(*this, who, trigger::kAvoidVibration))
+        sneaks_by(who, at, r, hear[Kind::kSensors], hear[Kind::kWardens]);
     if (any && !vibration_audible(how.flags, who, state)) {
         hear[Kind::kSensors] = hear[Kind::kShriekers] = hear[Kind::kWardens] = false;
         hear[Kind::kAllays] = hear[Kind::kAllays] && at_once;

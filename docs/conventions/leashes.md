@@ -72,10 +72,6 @@ and an armadillo, who do some things only when they are on no lead (`leashed`); 
 (`mob_llama.cpp`: `leashed`), and a wandering trader's two, which `spawner_trader.cpp` leads to it (`lead_to`: any mob may hold a lead) and
 which ask who holds theirs (`Game::traders_lead`). Of those the llama goes a tick before its trader, so no lead is left behind.
 
-## What is not there
-
-- The statistic and the advancement of who used a lead.
-
 ## Tests
 
 `tests/unit/leash_test.cpp` (the pull against numbers of a second program, the table, the packet, a home, the way that is looked for

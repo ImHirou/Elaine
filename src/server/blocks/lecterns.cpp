@@ -13,7 +13,7 @@
 // The book is a Chest's one stack (chest_kind), with the page and the number of pages in Chest::num. No hopper
 // reaches it: LecternBlockEntity is no Container.
 //
-// What is NOT here: statistics; a click on the menu's one slot, which is no slot of its screen
+// What is NOT here: a click on the menu's one slot, which is no slot of its screen
 // (server/items/inventory.cpp: Menu::click) - vanilla takes the book for it. A written book that is laid on it is resolved as one
 // that is opened in a hand (LecternBlockEntity.resolveBook: resolve_book, server/items/books.cpp).
 #include <cmath>
@@ -191,7 +191,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
     const bool ours = ref && !(ref->data & kOpaqueBlockEntity);
     if (!flag(state, info, lectern::kHasBookStride)) {
         if (!held.empty() && item::is_lectern_book(held.item())) {
-            if (!ours) return Used::kSuccess;
+            if (!ours) return of_item(Used::kSuccess);
             ItemStack book = held.with_count(1);  // "book.consumeAndReturn(1, sourceEntity)"
             consume(pi, hand);
             lectern_set_book(ref->data, std::move(book), 0);
@@ -199,7 +199,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
             container_changed(pos);
             lectern_reset(pos, state, true, pi);
             play_sound(gen::sound::kItemBookPut, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
-            return Used::kSuccess;
+            return of_item(Used::kSuccess);
         }
         if (hand != cb::SwingAnimation::kMainHand || held.empty()) return Used::kPass;
         return Used::kConsume;
@@ -210,6 +210,7 @@ Game::Used Game::use_lectern(u32 pi, BlockPos pos, BlockState state, const ItemS
     p.open_pos = pos;
     p.open_data[0] = ref->data;
     send_menu(pi);
+    if (!p.spectator()) award_stat(pi, stat::gen::kInteractWithLectern);  // openScreen
     return Used::kSuccess;
 }
 

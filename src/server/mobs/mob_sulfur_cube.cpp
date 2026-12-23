@@ -17,12 +17,12 @@
 // (gen_steps.py: kCube).
 //
 // What is NOT here: what its client makes of it - where a lead is tied to it (getLeashOffset), that who stands in one that holds
-// a block picks what is outside of it (canBePickedFromInside), the goo it lands in -, and an advancement
-// (PLAYER_SHEARED_EQUIPMENT).
+// a block picks what is outside of it (canBePickedFromInside), the goo it lands in.
 #include "server/mobs/sulfur_cube.hpp"
 
 #include "ai/control.hpp"
 #include "server/mobs/cubes.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -218,6 +218,7 @@ bool SulfurCubeCode::pick_up(Game& g, u32 slot, u32 lies) {
     const ai::Mind* m = g.mind_of(slot);
     const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
     if (!m || its(*m).pickup_timer > 0 || can_hold(g, row, found) != Answer::kYes) return false;
+    g.item_picked_up(row, lies);
     g.equip_in_world(row, eq::kBody, found.with_count(1));
     g.mob_play_sound(row, snd::kEntitySulfurCubeAbsorb, 1.0f, 1.0f);
     g.ents_.make_cold(row).drop_chance[eq::kBody] = kGuaranteedDrop;
@@ -637,13 +638,18 @@ bool SulfurCubeCode::interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& us
             g.hurt_and_break(pi, hand, 1);
         else
             g.consume(pi, hand);
+        // "player.awardStat(Stats.ITEM_USED.get(heldItem.getItem()))", of the stack as that has left it: of the last charge, and
+        // of flint and steel that broke, it is air that was used.
+        g.award_stat(pi, stat::used((hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]).item()));
         used = Game::Used::kSuccessServer;
         return true;
     }
     if (item == it::kShears && has_block(g, row)) {  // readyForShearing
+        const ItemStack taken = g.equipment(row, eq::kBody);
         shear(g, row);
         g.mob_sheared(slot, pi);
         g.hurt_and_break(pi, hand, 1);
+        Game::Criteria::player_sheared_equipment(g, pi, taken, g.ents_.by_slot(slot));
         used = Game::Used::kSuccess;
         return true;
     }

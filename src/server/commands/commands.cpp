@@ -1115,6 +1115,7 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (UNLIKELY(!bolts_.empty())) bolt_gone(slot);
     if (UNLIKELY(!fangs_.none())) fangs_.drop(slot);
     std::erase(tnt_, slot);
+    if (UNLIKELY(!tnt_lit_.none())) tnt_lit_.drop(slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
         std::erase(falling_slots_, slot);

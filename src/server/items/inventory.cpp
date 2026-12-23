@@ -388,6 +388,10 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     ItemStack& in = at(slot);
     const SlotKind kind = kind_of(slot);
     if (kind == SlotKind::kShown) return {};
+    // Of the slots that count what is taken: "removeCount = removeCount + Math.min(amount, getItem().getCount())" - what was
+    // asked for, however much of it comes (half of four planks, or the one that the drop key asks for: all four, of which so many
+    // are counted).
+    if (counts_taken(kind)) remove_count_ += std::min(amount, in.count());
     // ResultContainer.removeItem: all of it, whatever was asked. (A loom's is a SimpleContainer, of results of one.)
     // (MerchantContainer.removeItem: "if (slot == 2 && !itemStack.isEmpty()) removeItem(itemStacks, slot, itemStack.getCount())")
     if (kind == SlotKind::kResult || kind == SlotKind::kCombined || kind == SlotKind::kStationOut || kind == SlotKind::kTradeOut)
@@ -423,8 +427,35 @@ bool Menu::try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemS
 ItemStack Menu::safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx) {
     ItemStack taken;
     if (!try_remove(slot, amount, max_amount, cx, taken)) return {};
-    on_take(slot, cx, &taken);
+    taken_out(slot, cx, taken, &taken);
     return taken;
+}
+
+// ResultSlot.checkTakeAchievements: "if (removeCount > 0) carried.onCraftedBy(player, removeCount)" - and those of a furnace's
+// and a merchant's do not ask whether there were any.
+void Menu::check_take(SlotKind kind, const ItemStack& picked, const Ctx& cx) {
+    if (kind != SlotKind::kResult || remove_count_ > 0) cx.fx.push_back(Effect::crafted(picked.item(), remove_count_));
+    remove_count_ = 0;
+}
+
+// Slot.onTake, whole: what is counted and told of what was taken - which each of vanilla's does first - and then what becomes of
+// what it was made of (on_take). What is made is counted (ITEM_CRAFTED) where vanilla's slot says so: not of an anvil's, a
+// loom's, a grindstone's or a cartography table's.
+void Menu::taken_out(i32 slot, const Ctx& cx, const ItemStack& picked, ItemStack* taken) {
+    const SlotKind kind = kind_of(slot);
+    if (counts_taken(kind)) {
+        check_take(kind, picked, cx);
+    } else if (kind == SlotKind::kStationOut && (kind_ == Kind::kSmithing || kind_ == Kind::kStonecutter)) {
+        // SmithingMenu.onTake, StonecutterMenu$2.onTake: "carried.onCraftedBy(player, carried.getCount())" - which, of a stack
+        // that a shift-click has moved away whole by now, is none of air.
+        cx.fx.push_back(Effect::crafted(picked.item(), picked.count()));
+    } else if (kind == SlotKind::kBottle &&
+               item::effective(picked, item::component::kPotionContents).state == item::Patches::State::kSet) {
+        // "potionContents = carried.get(POTION_CONTENTS); if (potionContents != null && player instanceof ServerPlayer) ..."
+        const item::PotionFacts potion = item::potion_facts(picked);
+        cx.fx.push_back(Effect::station(Effect::kPotionTaken, potion.some ? potion.potion + 1 : 0));
+    }
+    on_take(slot, cx, taken);
 }
 
 // CraftingMenu.slotChangedCraftingGrid (InventoryMenu.slotsChanged calls the same): what the
@@ -796,6 +827,12 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
     // What is left of the stack that was clicked - counted here: a cartography table that is told its result is
     // gone makes it anew of what it still holds, where the stack lay (and vanilla goes on asking the stack).
     const u32 left = at(slot).count();
+    // "slot.onQuickCraft(stack, clicked)": "count = original.getCount() - picked.getCount(); if (count > 0)
+    // onQuickCraft(original, count)" - of the slots that count, as many more, and checkTakeAchievements(clicked).
+    if (counts_taken(kind_of(slot)) && left < clicked.count()) {
+        remove_count_ += clicked.count() - left;
+        check_take(kind_of(slot), clicked, cx);
+    }
     if (left == 0) {  // setByPlayer(EMPTY, clicked)
         if (const SlotKind kind = kind_of(slot); kind == SlotKind::kArmor)
             equip_hook(armor_slot(slot), clicked, {}, cx);
@@ -820,7 +857,10 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
     const bool result =
         kind_of(slot) == SlotKind::kResult || (kind_ == Kind::kStonecutter && kind_of(slot) == SlotKind::kStationOut);
     ItemStack rest = result ? at(slot).take() : ItemStack();
-    on_take(slot, cx, result ? &rest : nullptr);  // (a cartography table's was crafted before it moved)
+    // (BrewingStandMenu.quickMoveStack: "slot.onTake(player, clicked)" - the others' is what is left of the stack: air, mostly.
+    // A cartography table's was crafted before it moved.)
+    const ItemStack carried_off = result ? rest : clicked.with_count(kind_ == Kind::kBrewing ? clicked.count() : left);
+    taken_out(slot, cx, carried_off, result ? &rest : nullptr);
     if (result && !rest.empty()) cx.fx.push_back(Effect::drop(std::move(rest), false, true));
     return clicked;
 }
@@ -924,7 +964,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
                     ItemStack taken;
                     if (try_remove(slot, amount, kNoLimit, cx, taken)) {
                         carried = std::move(taken);
-                        on_take(slot, cx, &carried);
+                        taken_out(slot, cx, carried, &carried);
                     }
                 } else if (may_place(slot, carried)) {
                     if (same_item_same_components(clicked, carried)) {
@@ -941,7 +981,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
                     ItemStack taken;
                     if (try_remove(slot, amount, room, cx, taken)) {
                         carried.grow(taken.count());
-                        on_take(slot, cx);
+                        taken_out(slot, cx, taken);
                     }
                 }
             }
@@ -962,7 +1002,9 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             moved_whole(target);
             set_by_player(slot, {}, cx);
             source = std::move(taken);
-            on_take(slot, cx, &source);
+            if (kind_of(slot) == SlotKind::kResult)
+                remove_count_ += source.count();  // ResultSlot.onSwapCraft (no other slot's does)
+            taken_out(slot, cx, source, &source);
         } else if (target.empty()) {
             if (!may_place(slot, source)) return true;
             const u32 max = max_for(slot, source);
@@ -978,13 +1020,13 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             moved_whole(target);
             if (source.count() > max) {
                 set_by_player(slot, source.split(max), cx);
-                on_take(slot, cx);
+                taken_out(slot, cx, was);
                 if (!inv.add(-1, was, cx.creative)) cx.fx.push_back(Effect::drop(std::move(was), true, true));
             } else {
                 moved_whole(source);
                 set_by_player(slot, source.take(), cx);
                 source = std::move(was);
-                on_take(slot, cx, &source);
+                taken_out(slot, cx, source, &source);
             }
         }
         return true;
