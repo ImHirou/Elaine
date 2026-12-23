@@ -945,9 +945,10 @@ what it cannot vouch for. Read today:
   components exactly - a test of a component, `predicates`, is not read), `recipes`,
   `container_loot`, `map_decorations`, `debug_stick_state`, `intangible_projectile`. They are
   read by a port of their Codec and kept as that Codec and vanilla's tag writer put them out
-  again (`item::tag_component`: every compound in the order of its HashMap).
+  again (`item::tag_component`: every compound in the order of its HashMap);
+- and one of what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number.
 
-That is 95 of the 122. Not read: the behaviour components - what an item *does* (food,
+That is 96 of the 122. Not read: the behaviour components - what an item *does* (food,
 consumable, tool, weapon, equippable, attribute modifiers - an item's own of these, and of what a
 spear and a shield are made of, are tables the server reads, a stack's own is refused; death
 protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
