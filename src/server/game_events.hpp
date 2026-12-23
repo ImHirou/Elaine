@@ -302,7 +302,7 @@ class Listeners {
     u32 count_[kKinds] = {}, total_ = 0;
     u64 came_ = 0;
     Field fields_[kKinds];
-    std::vector<u32> place_;  // of a listener's gadget: which of its section's it is
+    std::vector<u32> place_;                                  // of a listener's gadget: which of its section's it is
     std::vector<std::vector<Mob>> mobs_[kKinds - kFirstMob];  // (none before the first of its kind)
 };
 

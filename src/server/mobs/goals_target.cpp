@@ -64,7 +64,7 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
         // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
         const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
                                    row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget ||
-                               row.kind == mobs::kGoalBeeHurtByOther || row.kind == mobs::kGoalPandaHurtByTarget
+                                   row.kind == mobs::kGoalBeeHurtByOther || row.kind == mobs::kGoalPandaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))
