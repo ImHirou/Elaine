@@ -153,6 +153,7 @@ def sites_items_what_is_crafted_is_counted_by_what_was_asked_for(srv: Server):
     menu_click(a, 0, 1, PICKUP)
     assert _items_counted(a) == {"crafted/oak_planks": 6}
     menu_click(a, 10, 0, PICKUP)
+    collect(a)                      # (that click is answered with its slot: broadcastChanges)
     assert server_menu(a)[10] == plain("kOakPlanks", 4)
     menu_click(a, 0, 0, THROW)
     assert _items_counted(a) == {"crafted/oak_planks": 7, "dropped/oak_planks": 4, "custom/drop": 1}
