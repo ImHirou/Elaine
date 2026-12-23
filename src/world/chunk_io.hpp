@@ -11,8 +11,9 @@
 //                 8 spawn: the herds it is generated with are still to be made (Chunk::spawn_pending)
 //                 16 boxes: which structures' boxes it has is known (Chunk::boxes_known), and that part follows
 //                 32 inhabited: players have been near it, and for how long follows behind all the parts (Chunk::inhabited)
-//                 64 pieces: the boxes are those of the structures an advancement asks for as well. With 16 and without this:
-//                   of the structures that say what spawns in them alone, for no others were kept then
+//                 64 pieces: the boxes are all that its generator had to say when it was asked last, the pieces of the structures
+//                   an advancement asks for among them (nothing, of one that knows no structures). With 16 and without this:
+//                   written before those were kept, or by a build from before; the generator is asked once more
 //   i32 x, z
 //   u8  sections, light sections
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of
