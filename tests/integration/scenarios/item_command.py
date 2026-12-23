@@ -69,9 +69,17 @@ def item_puts_stacks_into_a_players_slots(srv: Server):
     assert a.slots[:2] == [plain("kOakPlanks", 4), plain("kOakLog")], a.slots[:5]
     assert _item(a, "replace entity @s player.crafting.0 with air") == f"{ok} 1 Alice nothing"
     assert a.slots[:2] == [None, None], a.slots[:5]
-    # An ender chest's are the player's, seen or not.
+    # An ender chest's are the player's, seen or not - and seen, where one is open.
     assert _item(a, "replace entity @s enderchest.26 with stone 64") == f"{ok} 1 Alice stone*64"
-    assert _entity_tag(a, "@s", "EnderItems[0].count") == "64" and _entity_tag(a, "@s", "EnderItems[0].Slot") == "26b"
+    at = (int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]))
+    run_command(a, f"setblock {at[0]} {at[1]} {at[2]} ender_chest")
+    click(a, at, 1, seq=1)
+    collect(a)
+    assert a.window and a.window["slots"][:27] == [None] * 26 + [plain("kStone", 64)], a.window
+    assert _item(a, "replace entity @s enderchest.0 with dirt") == f"{ok} 1 Alice dirt"
+    assert a.window["slots"][0] == plain("kDirt"), a.window["slots"][:27]
+    close_window(a)
+    settle(a)
 
     # ---- what is wrong, each as vanilla says it
     assert _item(a, "replace entity @s container.36 with stone") == "! target.no_such_slot container.36"
