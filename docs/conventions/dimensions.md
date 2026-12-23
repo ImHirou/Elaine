@@ -461,8 +461,9 @@ is put.
 
 - **A player's network id is the server's, not a dimension's.** A client is told its own id once, in `login`,
   and keeps it through every `respawn`. The hub gives each player a **seat** (`entity::Seats`, the lowest that is
-  free; the game holds it until step 3) - a number below `max-players`, its own while it is online - and in every
-  game's `entity::Store` the player's slot is its seat: slots below `max-players` are players' in every store, and
+  free; the game holds it until step 3) - a number below `Settings::seats()` (`max-players`, and
+  those whom `ops.json` lets in past it: `access.md`), its own while it is online - and in every
+  game's `entity::Store` the player's slot is its seat: slots below that are players' in every store, and
   other entities take slots from there up (`Store::room()` is how many are left of those). So the id is the same
   in whichever dimension, and no other entity a client is shown can have it. (Other ids are a dimension's own: a
   client forgets every entity at `respawn`. What it clicked before it read that comes behind it, and names nothing
@@ -956,7 +957,7 @@ What the count is bound by:
   which is a change of one constant and of nothing that is kept on disk (a handle is never saved).
 - **The mail's rings** are one each way between any two: 12 with three games, 20 with four, 30 with five. Each
   game reads one for every other thread in every loop, which is nothing at this size.
-- **Seats**: slots below `max-players` are players' in every store, so each dimension holds that many slots of
+- **Seats**: slots below `Settings::seats()` are players' in every store, so each dimension holds that many slots of
   columns whether anyone is there.
 - **A thread each**: more games than cores gain nothing.
 

@@ -205,7 +205,7 @@ class Ours:
         shutil.rmtree(self.tmp / "world", ignore_errors=True)
 
     def start(self, log: str) -> Server:
-        return Server([str(self.exe), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false",
+        return Server([str(self.exe), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--white-list=false",
                        "--config=/nonexistent", f"--level-name={self.tmp / 'world'}", f"--level-seed={SEED}",
                        f"--ops-file={self.tmp / 'ops.json'}", "--difficulty=peaceful"],
                       self.tmp, self.tmp / log)

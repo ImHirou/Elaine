@@ -2,18 +2,25 @@
 # Who may come in (docs/conventions/access.md): the bans, the whitelist, names that are not here, and the door in every order.
 
 
+def _access_door(srv: Server) -> None:
+    """The door has heard whatever was changed up to now: two lines of the console, the second of which goes through the hub in a pass that
+    begins when the changes have been mailed - and is answered when that pass, and the door with it, is done (Hub::keep_access)."""
+    srv.typed()
+    srv.typed()
+
+
 def _access_refused(srv: Server, name: str, ip: str = "127.0.0.1") -> dict:
-    """A login that is turned away while it is one - no login_finished, no configuration: what it is told. (`ip`: whence it comes.)"""
-    for _ in range(100):
-        c = _access_from(srv, ip)
-        try:
-            c.login(name)
-        except ConnectionRefusedError as e:
-            c.expect_closed()
-            return json.loads(str(e))
-        finally:
-            c.close()
-        time.sleep(0.01)        # (what a command has just changed the hub hears first, and then the door)
+    """A login that is turned away while it is one - no login_finished, no configuration: what it is told. (`ip`: whence it comes.) Once:
+    a door that opens for a moment lets somebody in."""
+    _access_door(srv)
+    c = _access_from(srv, ip)
+    try:
+        c.login(name)
+    except ConnectionRefusedError as e:
+        c.expect_closed()
+        return json.loads(str(e))
+    finally:
+        c.close()
     raise AssertionError(f"{name} is let in")
 
 
@@ -368,7 +375,7 @@ def access_an_operator_comes_into_a_full_server():
 
 
 class _AccessMojang(MockSessionServer):
-    """...and api.mojang.com, whom only the names are asked of: it knows Carol, and the gate holds it up too."""
+    """...and api.mojang.com, whom only the names are asked of: it knows Carol, and `open` holds it up."""
 
     def __init__(self):
         super().__init__()
@@ -382,8 +389,10 @@ class _AccessMojang(MockSessionServer):
                 return session(h)
             outer.names.append(h.path[len("/users/profiles/minecraft/"):])
             outer.open.wait(20)
-            known = outer.names[-1] == "carol"
-            body = json.dumps({"id": "c" * 32, "name": "Carol"} if known else {"errorMessage": "Couldn't find any profile"}).encode()
+            who = h.path[len("/users/profiles/minecraft/"):]
+            known = who in ("carol", "mallory")     # (of whom it says that she is Alice, whoever that is)
+            body = json.dumps({"id": "c" * 32, "name": "Carol"} if who == "carol" else {"id": "d" * 32, "name": "Alice"} if known
+                              else {"errorMessage": "Couldn't find any profile"}).encode()
             h.send_response(200 if known else 404)
             h.send_header("Content-Length", str(len(body)))
             h.end_headers()
@@ -430,6 +439,12 @@ def access_a_name_is_asked_for_once():
         assert mock.names == ["carol", "nobody", "nobody"]
         assert _access_says(a, "pardon " + _access_dashed("", "c" * 32)) == [failure(tr("argument.player.unknown"))]
         assert len(mock.names) == 3
+        # An answer about somebody else is nobody's: Alice is who she was.
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str("op Mallory"))
+        pass_ticks((a,), lambda got: a.said(mark), ticks=4000)
+        assert a.said(mark) == [failure(tr("argument.player.unknown"))]
+        assert _access_says(a, "whitelist remove Alice") == [tr("commands.whitelist.remove.success", "Alice")]
     finally:
         mock.open.set()
         code = srv.stop()
@@ -477,3 +492,174 @@ def access_a_player_has_taken_another_name():
         if srv:
             srv.stop()
         shutil.rmtree(lists, ignore_errors=True)
+
+
+def _access_asked(mock: _AccessMojang, name: str) -> None:
+    deadline = time.time() + 20
+    while name not in mock.names:
+        assert time.time() < deadline, f"nobody asked who {name} is: {mock.names}"
+        time.sleep(0.01)
+
+
+def _access_online(srv: Server, *names: str) -> list:
+    out = []
+    for name in names:
+        c = srv.client()
+        join(c, name, online=True)
+        c.send("player_loaded")
+        out.append(c)
+    return out
+
+
+def _access_own(c: Client, mark: int) -> list:
+    """What was said to this player of what it did itself."""
+    return [m for m in c.said(mark) if not (isinstance(m, dict) and m.get("translate") == "chat.type.admin")]
+
+
+@test()
+def access_lines_about_a_name_keep_their_order():
+    """While Mojang is asked who somebody is, every line about who may come in waits behind that one, whoever typed it: `/op`, `/deop`, `/ban`,
+    `/pardon` of one name end as they were typed, with one question asked. Other commands do not wait. A player may have eight waiting."""
+    mock = _AccessMojang()
+    srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url)
+    try:
+        a, = _access_online(srv, "Alice")
+        _access_operator(srv, a, "Alice")
+        mock.open.clear()
+        mark = len(a.chat)
+        for line in ("op Carol", "deop Carol", "ban Carol", "pardon Carol", "whitelist add Alice", "ban-ip 127.0.0.9", "op Nobody", "banlist"):
+            a.send("chat_command", mc.mc_str(line))
+        a.send("chat_command", mc.mc_str("ban Alice"))              # the ninth
+        a.send("chat_command", mc.mc_str("time query gametime"))
+        _access_asked(mock, "carol")
+        pass_ticks((a,), lambda got: len(_access_own(a, mark)) >= 2)
+        srv.console("whitelist add Carol")
+        srv.typed()
+        _access_stays(a)
+        said = _access_own(a, mark)
+        assert said[0] == failure("Too many lines wait for Mojang to say who somebody is: this one is not done"), said
+        assert len(said) == 2 and said[1]["translate"] == "commands.time.query.gametime", said
+        assert "Added Carol to the whitelist" not in srv.read_log()
+        mock.open.set()
+        pass_ticks((a,), lambda got: len(_access_own(a, mark)) >= 11, ticks=4000)
+        assert _access_own(a, mark)[2:] == [
+            tr("commands.op.success", "Carol"), tr("commands.deop.success", "Carol"), tr("commands.ban.success", "Carol", ACCESS_NO_REASON),
+            tr("commands.pardon.success", "Carol"), tr("commands.whitelist.add.success", "Alice"), tr("commands.banip.success", "127.0.0.9", ACCESS_NO_REASON),
+            failure(tr("argument.player.unknown")), tr("commands.banlist.list", 1), tr("commands.banlist.entry", "127.0.0.9", "Alice", ACCESS_NO_REASON)
+        ], _access_own(a, mark)
+        srv.wait_log("Added Carol to the whitelist")
+        assert sorted(mock.names) == ["carol", "nobody"], mock.names
+        assert _access_says(a, "banlist players") == [tr("commands.banlist.none")]
+        assert [e["name"] for e in list_says(srv.ops_file, bool)] == ["Alice"]
+        _access_stays(a)
+    finally:
+        mock.open.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
+def access_a_line_that_waited_has_the_rights_there_are():
+    """A line that waited for Mojang is run with what rights its player has by then: who is an operator no more is told that it is no command,
+    who has been put out does nothing more."""
+    mock = _AccessMojang()
+    srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url)
+    try:
+        a, b = _access_online(srv, "Alice", "Bob")
+        for c, name in ((a, "Alice"), (b, "Bob")):
+            _access_operator(srv, c, name)
+            # (From the nether: what is typed on the console is the overworld's, and does not wait behind these.)
+            cross_over(c, "execute in minecraft:the_nether run tp @s 8.5 80 8.5")
+        mock.open.clear()
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str("op Carol"))
+        _access_asked(mock, "carol")
+        b.send("chat_command", mc.mc_str("ban Carol"))
+        _access_stays(a, b)
+        srv.console("deop Alice")
+        pass_ticks((a, b), lambda got: a.permission_level == 0)
+        srv.console("kick Bob")
+        _access_put_out(b)
+        _access_door(srv)
+        assert _access_own(a, mark) == []
+        mock.open.set()
+        pass_ticks((a,), lambda got: len(_access_own(a, mark)) >= 2, ticks=4000)
+        line = "op Carol"
+        assert _access_own(a, mark) == [failure(tr("command.unknown.command")), here(line, 0)]
+        srv.wait_log("Alice has fewer rights than when this was typed, and it is run with those: /op Carol")
+        srv.wait_log("not done, for Bob has left meanwhile: /ban Carol")
+        assert srv.stop() == 0, srv.read_log()
+        log = srv.read_log()
+        assert "Made Carol a server operator" not in log and "Banned Carol" not in log
+    finally:
+        mock.open.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
+def access_a_ban_typed_before_a_stop():
+    """`/stop` behind lines that wait for Mojang: whoever is known without it - in usercache.json, online, by an address - is banned before
+    the server ends, in the files too, and each line that could not be done is in the log, and told to who typed it."""
+    lists = _access_lists_dir(usercache=[{"uuid": _access_dashed("Dave"), "name": "Dave", "expiresOn": _access_date(time.time() + 1e6)}])
+    mock = _AccessMojang()
+    srv = Server(EXE, ops_file=os.path.join(lists, "ops.json"), online_mode="true", session_server=mock.url, profile_server=mock.url)
+    try:
+        a, = _access_online(srv, "Alice")
+        _access_operator(srv, a, "Alice")
+        mock.open.clear()
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str("op Griefer"))
+        _access_asked(mock, "griefer")
+        for line in ("ban Griefer for what he did", "ban Dave", "ban-ip 127.0.0.9", "whitelist add Alice", "stop"):
+            srv.console(line)
+        _access_put_out(a)
+        srv.proc.wait(timeout=30)
+        log = srv.read_log()
+        assert srv.proc.returncode == 0, log
+        for line in ("op Griefer", "ban Griefer for what he did"):
+            assert f"the server stops, and this is not done: /{line}" in log, log
+        assert _access_own(a, mark) == [failure("The server stops, and this is not done: /op Griefer")]
+        for name, key, want in (("banned-players", "name", ["Dave"]), ("banned-ips", "ip", ["127.0.0.9"]), ("whitelist", "name", ["Alice"])):
+            with open(os.path.join(lists, name + ".json")) as f:
+                assert [e[key] for e in json.load(f)] == want, name
+    finally:
+        mock.open.set()
+        srv.stop()
+        mock.stop()
+        shutil.rmtree(lists, ignore_errors=True)
+
+
+@test(enforce_whitelist="true")
+def access_nobody_goes_by_the_list_of_before(srv: Server):
+    """whitelist.json is written by hand and read again, and in the same breath the whitelist is switched on: who is on the new list stays,
+    though the old one had nobody."""
+    a, b = _access_join(srv, "Alice", "Bob")
+    with open(_access_lists(srv, "whitelist.json"), "w") as f:
+        json.dump([{"uuid": _access_dashed("Alice"), "name": "Alice"}], f)
+    srv.console("whitelist reload\nwhitelist on")
+    assert _access_put_out(b) == tr("multiplayer.disconnect.not_whitelisted")
+    _access_door(srv)
+    _access_stays(a)
+    assert _access_refused(srv, "Bob") == tr("multiplayer.disconnect.not_whitelisted")
+
+
+@test()
+def access_a_ban_finds_who_is_on_the_way(srv: Server):
+    """Banned in the very loop that sends it to the nether, a player is put out all the same. (One that is in the mail between two dimensions:
+    the unit suite HubAccess.) Banned between its login and the end of its configuration, one is told why and has not been here."""
+    a, b = _access_join(srv, "Alice", "Bob")
+    srv.console("execute in minecraft:the_nether run tp Bob 8.5 80 8.5\nban Bob")
+    assert _access_put_out(b) == tr("multiplayer.disconnect.banned")
+    assert _access_refused(srv, "Bob")["translate"] == "multiplayer.disconnect.banned.reason"
+    c = srv.client()
+    c.login("Carol")
+    srv.console("ban Carol")
+    _access_door(srv)
+    mark = len(a.chat)
+    c.configure(view_distance=2)
+    assert _access_put_out(c) == {"translate": "multiplayer.disconnect.banned.reason", "with": [ACCESS_NO_REASON]}
+    _access_stays(a)
+    assert not [m for m in a.said(mark) if isinstance(m, dict) and m.get("translate") == "multiplayer.player.joined"]

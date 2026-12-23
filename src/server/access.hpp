@@ -48,6 +48,8 @@ i64 wall_ms();  // System.currentTimeMillis
 std::string format_date(i64 ms);
 // ...and read (SimpleDateFormat.parse, which is lenient: the thirty-second of a month is the first of the next).
 bool parse_date(std::string_view text, i64& ms);
+// Calendar.add(MONTH, 1), where the server is: the same hour of the same day of the next month, or of its last.
+i64 month_later(i64 ms);
 // "yyyy-MM-dd 'at' HH:mm:ss z": PlayerList.BAN_DATE_FORMAT, which who is banned is told.
 std::string format_told_date(i64 ms);
 
@@ -129,6 +131,7 @@ struct Access {
     UserList<Allowed> whitelist;
     bool use_whitelist = false;      // white-list, or what `/whitelist on` and `off` made of it
     bool enforce_whitelist = false;  // enforce-whitelist: who is not on it is put out when it changes (kickUnlistedPlayers)
+    bool door_is_old = false;        // access.json is of another `white-list` than there is now: it is to be written (Hub)
     // Files that could not be read and stand as they are: put aside before they are written over (Hub::write_list).
     std::vector<std::string> unreadable;
 
@@ -218,9 +221,10 @@ std::string bans_json(const UserList<Ban>& list, bool addresses, i64 now);  // (
 std::string whitelist_json(const UserList<Allowed>& list);
 std::string ops_json(std::span<const Op> ops);
 // access.json: the word of a command stands over server.properties for as long as that says what it said then. Whoever changes
-// `white-list` there after it has the last word, as in vanilla, where both write the same line.
+// `white-list` there after it has the last word, as in vanilla, where both write the same line. `changed`: somebody has - what
+// the setting is now is to be kept, or the command would have the word again as soon as the setting is what it was.
 std::string door_json(bool use_whitelist, bool setting);
-bool parse_door(std::string_view json, bool setting, bool& use_whitelist);
+bool parse_door(std::string_view json, bool setting, bool& use_whitelist, bool& changed);
 
 // Before the server listens. False, with `err`: a list of bans is there and cannot be read - no server starts that would let in
 // whoever is on it (nor does vanilla's: DedicatedPlayerList.loadUserBanList catches no JsonParseException).
@@ -231,6 +235,8 @@ bool load_ops(const std::string& path, std::vector<Op>& out);
 
 // The whole of a small file. kBad: it is there and cannot be read (`err`).
 enum class ReadFile : u8 { kThere, kMissing, kBad };
+// Files.newReader, and Gson's: a byte order mark in front (Notepad's) is no text, and what is no UTF-8 is U+FFFD, not a mistake.
+std::string file_text(std::string_view bytes);
 ReadFile read_file(const std::string& path, std::string& out, std::string& err);
 
 }  // namespace server

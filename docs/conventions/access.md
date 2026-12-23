@@ -49,7 +49,10 @@ One function, `Game::Gate::put` / `take` (`access_.apply`, then `tell_hub`), or 
   `banned-ips.json`, `usercache.json`, beside `ops.json` (`ops-file` says where). An entry that has run out is not there, and not written.
 
 `/whitelist reload` is the hub's to do: a worker reads, what was changed meanwhile is done to what was read, and every game is given the
-list whole (`kWhitelist`; a game keeps what it has changed itself and not heard back of: `Game::hear_whitelist`).
+list whole (`kWhitelist`, always, where there is no file too; a game keeps what it has changed itself and not heard back of:
+`Game::hear_whitelist`). Between the reload and that answer **nobody is put out by the list of before**: a game leaves it to the hub
+(`Game::whitelist_is_old_`), the hub does it when it has read (`keep_access`). The hub passes the word of a reload on before it reads, so a
+list that comes behind that word is the one that was asked for.
 
 ## Files somebody has been at
 
@@ -57,6 +60,8 @@ list whole (`kWhitelist`; a game keeps what it has changed itself and not heard 
   `JsonParseException` nobody catches; one that may not be opened it warns of and goes on, which is not done here.)
 - A **whitelist** or `ops.json` that cannot be read is empty, which lets nobody in, and the log says so (`loadWhiteList`, `loadOps`). It is not
   written over: it is moved to `<name>.unreadable` first. A reload leaves what stood before the mistake, as vanilla's does.
+- A byte order mark in front is skipped, as Gson does, and a byte that is no UTF-8 is U+FFFD, as `Files.newReader` has it (`file_text`): a
+  file saved by Notepad is a list. A list of bans of no bytes at all is an empty one, as in vanilla, and the log warns of it.
 - An entry without a UUID and a name is left out; a date that is none is "for ever" where a ban ends, and now where it began.
 
 ## `/whitelist on`, and the next start
@@ -64,7 +69,10 @@ list whole (`kWhitelist`; a game keeps what it has changed itself and not heard 
 Vanilla writes `white-list` into `server.properties`. This server writes none, and a whitelist that is off again after a restart is an open
 door: so `access.json` keeps what was said last, and what the setting was then - `{"white-list": true, "over": false}`. It stands over the
 setting for as long as that is what it was. Whoever changes `white-list` in `server.properties` afterwards has the last word, as in vanilla,
-where both write one line. One that cannot be read is a whitelist that is on.
+where both write one line - **and has it for good**: a start that finds the setting changed writes the file anew (`Access::door_is_old`), or
+the command would speak again when the setting is changed back. One that cannot be read is a whitelist that is on.
+
+The default is one word, `Settings::white_list`; `run.py` and every tool that starts this server say `--white-list=false` themselves.
 
 ## Names
 
@@ -72,12 +80,30 @@ where both write one line. One that cannot be read is a whitelist that is on.
 own examples have one). `Gate::known` is asked first: the cache (whoever has joined is in it, by any case of the name), who is online.
 
 - **Online mode**: a name that is not known is Mojang's (`profile-server`, `/users/profiles/minecraft/<name>`: the name, and nothing else).
-  Vanilla's server stands still for the answer. Here the line is held (`Held::question`, `Gate::ask_who` before its selectors are looked at) and
-  run when it is there; everything else goes on, and so may a line that is typed behind it.
+  Vanilla's server stands still for the answer. Here the line is held (`Held::question`, before its selectors are looked at) and run when it
+  is there; everything else goes on. "Lines that wait", below. An answer that has another name in it than was asked for is none.
 - **Offline mode**: a name is its own profile, as it is written; one that is on a list is that entry's, by any case.
 - A test asks nobody: `run.py` gives every server a `profile-server` that refuses, and a scenario about names its own.
 
+## Lines that wait
+
+- **They keep their order.** While one of the eight commands waits in a game - for Mojang, or for whom a selector names elsewhere -, every other of
+  the eight that is typed there, by whomever, waits behind it (`Held::in_turn`, `Gate::in_turn`), one about an address or a list too; they are
+  run in the order they came. Other commands go on, `/stop` and `/kick` among them. One name is asked for once, however many lines name it.
+- **Between two dimensions there is no order**: each game has its own row, so `/op Bob` typed in the nether, which waits, and `/deop Bob`
+  typed behind it on the console (the overworld's) may end with an operator. Every copy of the lists still ends the same: as the hub heard it.
+- **Rights are asked again** when a line that waited is run (`Gate::still_may`): it has the lower of the level it was typed with and the one its
+  player has now - with none left it is no command, as if typed behind the `/deop` -, and one whose player is not online any more, or is banned,
+  is not done. The log says each. The console stays what it is; a command block's level is below all of these.
+- **A player has eight waiting at the most**, the console a thousand; the next is refused, and says so. (Mojang has ten seconds for each name and is
+  asked two at a time: what one operator types can hold up another's `/ban` for forty seconds, not for ever.)
+- **The server stops** (`Game::run_last_lines`, as a game leaves its loop, ahead of its last word to the hub): what waits, and what is in its mail,
+  is done in order if whom it names is known by then - in the cache, online, an address. Nobody waits for Mojang any more: every other line
+  is in the log, whole, as not done, and its player is told. A request that is under way is given up within a second (libcurl's; WinHTTP's is not).
+
 ## Where this differs from vanilla
+
+- A line that waits for Mojang is not done if its player leaves before the answer, and at a stop (above). Vanilla stands still, and has done it.
 
 - **An IPv6 address that is banned stays out.** `IpBanList.getIpFromAddress` cuts what `SocketAddress.toString` says at its
   first colon - "[2001:db8:0:0:0:0:0:1]:1234", as a JVM writes it since Java 14 (known of it, not run here) - and looks for "[2001". Addresses are compared as sixteen bytes here, an IPv4 one as the IPv6 one that stands for it.

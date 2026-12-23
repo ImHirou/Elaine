@@ -101,7 +101,7 @@ class Ours:
             self.port = probe.getsockname()[1]
         self.tmp = Path(tempfile.mkdtemp(prefix="redstone-perf-"))
         self.log = open(log_path, "w")
-        self.proc = subprocess.Popen([exe, "--server-ip=127.0.0.1", f"--server-port={self.port}", "--online-mode=false", "--view-distance=2",
+        self.proc = subprocess.Popen([exe, "--server-ip=127.0.0.1", f"--server-port={self.port}", "--online-mode=false", "--white-list=false", "--view-distance=2",
                                       "--simulation-distance=2", "--config=/nonexistent", "--level-name=", "--level-type=minecraft:flat",
                                       f"--ops-file={self.tmp / 'ops.json'}"],
                                      text=True, bufsize=1, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

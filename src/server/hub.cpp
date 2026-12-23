@@ -59,6 +59,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       kept_(world.kept),
       loops_(mail.owners()) {
     DCHECK(mail.owners() >= 2);
+    if (access_.door_is_old) write_ |= kDoorFile;  // (what `white-list` is now: access.json)
 }
 
 Hub::~Hub() = default;
@@ -263,7 +264,7 @@ void Hub::read_mail(u32 game) {
                 }
                 break;
             }
-            case MailKind::kKick: on_kick_returned(game, bytes); break;
+            case MailKind::kKick: on_kick_returned(bytes); break;
             case MailKind::kFor: on_for_returned(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;
             case MailKind::kQuiet: loops_[game].quiet = true; break;
@@ -562,12 +563,14 @@ void Hub::on_for_returned(u32 from, std::span<const u8> record) {
 // A game was told to put a player out and does not have it: it sent it on. The roster says who has
 // it now - the traveller was mailed before this, so the hub has read of that - and that game is told
 // the same. (Nobody: it has left the server meanwhile, which is all the kick was for.)
-void Hub::on_kick_returned(u32 from, std::span<const u8> record) {
+void Hub::on_kick_returned(std::span<const u8> record) {
     Kick k;
     if (record.size() < sizeof k) return;
     std::memcpy(&k, record.data(), sizeof k);
     for (const Online& o : roster_) {
-        if (!o.here || !(o.conn == k.conn) || o.game == from) continue;
+        if (!o.here || !(o.conn == k.conn)) continue;
+        // (That may be the game that sent it on: the player has been elsewhere and back since. Its traveller is in the mail ahead
+        // of this - and had it left the server, that game would have said so ahead of what it sent on.)
         box_.send(o.game, MailKind::kKick, record);
         return;
     }
@@ -667,7 +670,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
         case Setting::kBannedIp:
         case Setting::kWhitelisted:
         case Setting::kUseWhitelist: on_access(h, value); break;
-        case Setting::kReloadWhitelist: reload_whitelist(); break;
+        case Setting::kReloadWhitelist: break;  // (below: behind the word of it)
         case Setting::kWhitelist: return;  // (the hub's own word, and no game's)
         case Setting::kPace: {
             Pace pace;
@@ -689,6 +692,9 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     std::vector<u8> word(record.begin(), record.end());
     std::memcpy(word.data(), &h, sizeof h);
     say(from, MailKind::kSet, word, true);
+    // The list that a game reads behind this word was read after it was asked for: until then nobody is put out by the old one
+    // (Game::whitelist_is_old_).
+    if (h.setting == Setting::kReloadWhitelist) reload_whitelist();
 }
 
 // ---------------------------------------------------------------------------- who may come in
@@ -756,10 +762,11 @@ void Hub::whitelist_read(void* hub, u64, std::span<const u8> bytes, bool found) 
         for (const auto& [key, value] : self.since_reload_) self.access_.apply(Setting::kWhitelisted, key, value);
         if (!self.since_reload_.empty()) self.write_ |= kWhitelistFile;
         self.publish_ = true;
-        SetHeader h{};
-        h.setting = Setting::kWhitelist;
-        self.say(kHub, MailKind::kSet, word_with(h, whitelist_word(self.access_.whitelist)), true);
     }
+    // (Said where there is no file too: the games wait for it.)
+    SetHeader h{};
+    h.setting = Setting::kWhitelist;
+    self.say(kHub, MailKind::kSet, word_with(h, whitelist_word(self.access_.whitelist)), true);
     self.since_reload_.clear();
     self.put_out_unlisted_ = true;
 }
@@ -767,21 +774,20 @@ void Hub::whitelist_read(void* hub, u64, std::span<const u8> bytes, bool found) 
 // Once a pass, whatever was changed in it: who is not to be here is put out, the files are written - by a worker - and the door
 // has the lists as they are now.
 void Hub::keep_access(u64 now) {
-    if (UNLIKELY(put_out_unlisted_)) {
+    // (Not by a list that is being read again: whitelist_read says when. Vanilla has read it before the next line runs.)
+    if (UNLIKELY(put_out_unlisted_) && !reloading_) {
         put_out_unlisted_ = false;
         // kickUnlistedPlayers: who is on the list stays. (Not who is an operator: that lets in, and does not keep.)
         if (access_.enforce_whitelist && access_.use_whitelist)
             for (const Online& o : roster_)
                 if (o.here && !access_.whitelist.find(o.uuid)) kick(o.conn, o.game, kNotListed);
     }
-    if (UNLIKELY(write_ != 0)) {
-        write_lists();
-        publish_ = true;
-    }
-    if (UNLIKELY(publish_)) {
+    // (The door ahead of the files: who reads in one that somebody is banned finds the door shut.)
+    if (UNLIKELY(publish_ || write_ != 0)) {
         publish_ = false;
         shared_.door().set(std::make_shared<const Door::Snapshot>(Door::Snapshot{access_, ops_}));
     }
+    if (UNLIKELY(write_ != 0)) write_lists();
     // usercache.json, once a second at the most: five hundred who join at once are one file.
     if (names_written_ns_ == 0 || now - names_written_ns_ > 1'000'000'000ull) {
         std::string json;

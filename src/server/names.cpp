@@ -18,8 +18,6 @@ namespace {
 
 constexpr usize kKept = 1000;  // GAMEPROFILES_MRU_LIMIT: so many are written
 constexpr usize kHeld = 4 * kKept;
-// "calendar.add(MONTH, 1)" of now, near enough: how long a name is held to be somebody's before it is asked for again.
-constexpr i64 kMonthMs = 30ll * 24 * 60 * 60 * 1000;
 
 }  // namespace
 
@@ -43,6 +41,7 @@ void Names::open(const std::string& path, bool online, const std::string& profil
     std::string text, err;
     const ReadFile read = read_file(path, text, err);
     if (read == ReadFile::kMissing) return;
+    text = file_text(text);
     yyjson_doc* doc = read == ReadFile::kThere ? yyjson_read(text.data(), text.size(), 0) : nullptr;
     yyjson_val* root = yyjson_doc_get_root(doc);
     if (!yyjson_is_arr(root)) {  // "Failed to load profile cache {}": it is only a cache, and is made anew
@@ -80,7 +79,7 @@ void Names::put(Known known) {
 }
 
 void Names::add(const Profile& p) {
-    put({p, wall_ms() + kMonthMs, 0});
+    put({p, month_later(wall_ms()), 0});  // (how long a name is somebody's before it is asked for again)
     unsaved_.store(true, std::memory_order_relaxed);
 }
 
@@ -127,6 +126,8 @@ bool Names::offline(std::string_view name, Profile& out) {
 
 bool Names::worth_asking(std::string_view name) const {
     if (!mojang_ || name.empty() || name.size() > 16) return false;
+    // (As the last part of an address these two are no name but a way up: another question, of nobody.)
+    if (name == "." || name == "..") return false;
     return std::all_of(name.begin(), name.end(), [](char c) { return c > 32 && c < 127; });
 }
 
@@ -138,10 +139,13 @@ u64 Names::ask(std::string_view name) {
         asked_.insert(question);
     }
     // (Not under the lock: the answer takes it, and may be there before this returns.)
-    mojang_->find_profile(lower(name), [this, question](AuthResult&& got) {
+    mojang_->find_profile(lower(name), [this, question, asked = std::string(name)](AuthResult&& got) {
         if (got.unavailable) LOG_WARN("Mojang could not be asked who somebody is: %s", got.error.c_str());
+        // (An answer about somebody else is none: whoever it is of would be somebody else from here on.)
+        const bool it = got.ok && same_name(got.name, asked);
+        if (got.ok && !it) LOG_WARN("asked who '%s' is, the profile server answers with another name", asked.c_str());
         std::lock_guard<std::mutex> lock(mutex_);
-        if (got.ok) add({got.uuid, got.name});
+        if (it) add({got.uuid, got.name});
         asked_.erase(question);
     });
     return question;

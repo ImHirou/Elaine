@@ -3,6 +3,7 @@
 
 #include <yyjson.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -51,7 +52,7 @@ struct SessionAuth::Pool {
     std::condition_variable cv;
     std::deque<Job> jobs;
     u64 last = 0;  // the number of the newest
-    bool stop = false;
+    std::atomic<bool> stop{false};  // (written under the lock; read without it by a request that is under way)
     std::vector<std::thread> threads;
 };
 
@@ -115,7 +116,8 @@ void SessionAuth::Pool::worker() {
                                        : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
         int status = 0;
         std::string why;
-        if (!http::get(client, url, body, status, why)) {
+        if (!http::get(client, url, body, status, why, stop)) {
+            if (stop) break;  // (nobody is told: whoever asked ends with this)
             res.error = (lookup ? "profile server unreachable: " : "session server unreachable: ") + why;
             res.unavailable = true;
         } else if (status != 200) {

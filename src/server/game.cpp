@@ -673,6 +673,7 @@ void Game::stop_with_the_hub() {
         if (!departed_.empty()) std::this_thread::yield();
     }
     mail_crossers();  // (what left in a loop that did not end)
+    run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
     box_.flush();
@@ -1999,6 +2000,7 @@ void Game::hear_setting(std::span<const u8> record) {
         case Setting::kBannedIp:
         case Setting::kWhitelisted:
         case Setting::kUseWhitelist: access_.apply(h.setting, {h.key_hi, h.key_lo}, value); break;
+        case Setting::kReloadWhitelist: whitelist_is_old_ = true; break;
         case Setting::kWhitelist: hear_whitelist(value); break;
         case Setting::kPace: {
             Pace pace;

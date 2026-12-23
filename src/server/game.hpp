@@ -3748,8 +3748,15 @@ class Game {
         u32 waits = 0;  // a bit for each dimension that has not answered
         u64 since_ms = 0;
         std::vector<cmd::NamedList> found[kDimensionCount];
-        // The line names somebody whom only Mojang knows: what it was asked (Names::ask). It is run when that is answered.
+        bool sent = false;  // the other games have been asked: what is left is run_found
+        // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
+        // first of them waits for what it asks itself, the rest behind it.
+        bool in_turn = false;
+        // It names somebody whom only Mojang knows: what it was asked (Names::ask), and of whom. Run when that is answered.
         u64 question = 0;
+        std::string asked;
+        // Who typed it, wherever that player is by now; nobody: the console, a command block.
+        Uuid who{};
     };
     // What the voice's handler counted, until the other games' counts are in (kActed).
     struct Report {
@@ -3787,6 +3794,11 @@ class Game {
     void run_errands();
     void on_errand(Errand& e);
     void run_found(Held& held);
+    void carry_on(Held held);
+    // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
+    // and the log has the rest.
+    void run_last_lines();
+    void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
                  const text::Text* none = nullptr);
@@ -6184,6 +6196,9 @@ class Game {
     bool stop_requested_ = false;  // /stop was run here
     std::vector<Op> ops_;
     Access access_;  // this game's copy: the hub's is what holds (server/setting.hpp)
+    // whitelist.json is being read again, and access_ has the list of before: nobody is put out by it. (The hub puts out who is
+    // not on the new one, wherever that is.)
+    bool whitelist_is_old_ = false;
     // The `commands` packet per permission level, framed: built when first asked for after a
     // change of the tree, then copied to whoever has that level.
     base::ByteBuf command_frames_[cmd::kOwners + 1];

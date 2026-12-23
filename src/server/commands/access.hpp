@@ -32,12 +32,22 @@ struct Game::Gate {
     static i32 op(cmd::Invocation& in);
     static i32 deop(cmd::Invocation& in);
 
-    // The line names somebody whom only Mojang knows: it is asked, and this is the question (Names::answered). 0: it does not.
-    static u64 ask_who(Game& g, const cmd::Parsed& parsed, usize first);
+    // It is one of the lines above: those are run in the order they were typed, one that waits before those behind it.
+    static bool in_turn(const Game& g, const cmd::Parsed& parsed, usize first);
+    // Whom the line names and only Mojang knows; empty: nobody.
+    static std::string_view stranger(Game& g, const cmd::Parsed& parsed, usize first);
+    // The line's source may have no more of them wait: a player kMostWaiting. (Each may take Mojang ten seconds, and everybody's
+    // stand in one row.)
+    static bool too_many(const Game& g, const Uuid& who);
+    // A line that has waited is to be run: with no more rights than who typed it has now. False, which the log says: not at all -
+    // its player has left, has been put out, or is banned.
+    static bool still_may(Game& g, Held& held);
     // `=@list` of the lines above in Game::init_commands: its texts.
     static void suggest(Game& g, std::string_view list, std::vector<std::string>& out);
 
   private:
+    static constexpr usize kMostWaiting = 8, kMostOfConsole = 1000;  // (a script of a thousand names is one)
+
     // Somebody who is online, in whichever dimension.
     struct Online {
         u64 since = 0;  // Player::listed_ns: the order of PlayerList.players

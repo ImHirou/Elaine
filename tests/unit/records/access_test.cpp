@@ -375,19 +375,19 @@ TEST(Access, AServerDoesNotStartWithoutKnowingWhoIsBanned) {
 
 // `/whitelist on` stands over `white-list=false` with the next start - and no longer than that stays what it was.
 TEST(Access, WhatACommandSaidStandsUntilTheSettingIsChanged) {
-    bool use = false;
-    ASSERT_TRUE(parse_door(door_json(true, false), false, use));
-    EXPECT_TRUE(use);
-    use = true;
-    ASSERT_TRUE(parse_door(door_json(false, true), true, use));
-    EXPECT_FALSE(use);
+    bool use = false, changed = true;
+    ASSERT_TRUE(parse_door(door_json(true, false), false, use, changed));
+    EXPECT_TRUE(use && !changed);
+    use = changed = true;
+    ASSERT_TRUE(parse_door(door_json(false, true), true, use, changed));
+    EXPECT_FALSE(use || changed);
     // Somebody has written white-list=true since `/whitelist off`: it is on. And the other way about.
-    ASSERT_TRUE(parse_door(door_json(false, false), true, use));
-    EXPECT_TRUE(use);
-    ASSERT_TRUE(parse_door(door_json(true, true), false, use));
-    EXPECT_FALSE(use);
+    ASSERT_TRUE(parse_door(door_json(false, false), true, use, changed));
+    EXPECT_TRUE(use && changed);
+    ASSERT_TRUE(parse_door(door_json(true, true), false, use, changed));
+    EXPECT_TRUE(!use && changed);
     for (const char* no : {"", "[]", "{}", "{\"white-list\":true}", "{\"white-list\":1,\"over\":0}"})
-        EXPECT_FALSE(parse_door(no, false, use)) << no;
+        EXPECT_FALSE(parse_door(no, false, use, changed)) << no;
     // One that cannot be read closes the door.
     TempDir tmp;
     Settings s;
@@ -397,6 +397,77 @@ TEST(Access, WhatACommandSaidStandsUntilTheSettingIsChanged) {
     std::string err;
     ASSERT_TRUE(load_access(s, access, err)) << err;
     EXPECT_TRUE(access.use_whitelist);
+}
+
+// Every order of three starts, each with either setting and with either command, or none, said after it: held against vanilla's
+// one line - a start reads it, a command writes it, and whoever changes the setting in the file writes it over.
+TEST(Access, TheLastWordIsWhoeverSaidItLast) {
+    enum Said : u32 { kNothing, kOn, kOff };
+    for (u32 way = 0; way < 6 * 6 * 6; ++way) {
+        TempDir tmp;
+        Settings s;
+        s.ops_file = tmp.path + "/ops.json";
+        std::string told;
+        bool line = false, setting = false;  // vanilla's `white-list`, and what the owner's own file says here
+        u32 rest = way;
+        for (u32 start = 0; start < 3; ++start, rest /= 6) {
+            const bool wants = rest % 2;
+            const Said said = static_cast<Said>(rest % 6 / 2);
+            if (start == 0 || wants != setting) line = wants;
+            setting = s.white_list = wants;
+            told += std::string(told.empty() ? "" : ", ") + (wants ? "true" : "false") +
+                    (said == kOn    ? " + on"
+                     : said == kOff ? " + off"
+                                    : "");
+            Access access;
+            std::string err;
+            ASSERT_TRUE(load_access(s, access, err)) << err;
+            EXPECT_EQ(access.use_whitelist, line) << told;
+            if (said != kNothing) line = access.use_whitelist = said == kOn;
+            // (What the hub does: HubAccess.ASettingThatWasChangedIsWritten.)
+            if (access.door_is_old || said != kNothing)
+                put_file(tmp.path + "/access.json", door_json(access.use_whitelist, s.white_list));
+        }
+    }
+}
+
+// Files somebody has been at with an editor: a byte order mark (Gson skips it), a text in another encoding (Files.newReader puts
+// U+FFFD where it is no UTF-8). Neither is a reason not to start, nor to let nobody in.
+TEST(Access, AFileOfNotepadsIsRead) {
+    UserList<Ban> bans;
+    std::string err;
+    ASSERT_TRUE(parse_bans("\xEF\xBB\xBF[{\"uuid\":\"1-2-3-4-5\",\"name\":\"A\",\"reason\":\"tr\xE8s mal\"}]", false, bans, err))
+        << err;
+    ASSERT_EQ(bans.size(), 1u);
+    EXPECT_EQ(bans.all()[0]->reason, "tr\xEF\xBF\xBDs mal");
+    UserList<Allowed> list;
+    ASSERT_TRUE(parse_whitelist("\xEF\xBB\xBF[{\"uuid\":\"1-2-3-4-5\",\"name\":\"A\"}]", list, err)) << err;
+    EXPECT_EQ(list.size(), 1u);
+    EXPECT_FALSE(parse_whitelist("\xEF\xBB\xBF\xEF\xBB\xBF[]", list, err));  // (one is a mark, two are not)
+    bool use = false, changed = false;
+    ASSERT_TRUE(parse_door("\xEF\xBB\xBF" + door_json(true, false), false, use, changed));
+    EXPECT_TRUE(use);
+    EXPECT_EQ(file_text("\xEF\xBB\xBFx"), "x");
+    EXPECT_EQ(file_text(""), "");
+}
+
+// Calendar.add(MONTH, 1): the same day, or the last there is.
+TEST(Access, AMonthIsTheCalendars) {
+    const Zone utc("UTC0");
+    const auto later = [](const char* from) {
+        i64 ms = 0;
+        EXPECT_TRUE(parse_date(from, ms));
+        EXPECT_EQ(month_later(ms + 7) % 1000, 7);
+        return format_date(month_later(ms));
+    };
+    EXPECT_EQ(later("2026-12-23 10:20:30 +0000"), "2027-01-23 10:20:30 +0000");
+    EXPECT_EQ(later("2027-01-31 23:59:59 +0000"), "2027-02-28 23:59:59 +0000");
+    EXPECT_EQ(later("2028-01-31 00:00:00 +0000"), "2028-02-29 00:00:00 +0000");
+    EXPECT_EQ(later("2026-11-30 00:00:00 +0000"), "2026-12-30 00:00:00 +0000");
+    // Over the night the clocks are put forward: the hour of the day stays.
+    const Zone berlin("CET-1CEST,M3.5.0,M10.5.0/3");
+    EXPECT_EQ(later("2026-03-15 12:00:00 +0100"), "2026-04-15 12:00:00 +0200");
+    EXPECT_EQ(later("2026-10-15 12:00:00 +0200"), "2026-11-15 12:00:00 +0100");
 }
 
 TEST(Access, OperatorsAreReadAsBefore) {
@@ -597,7 +668,8 @@ TEST(Names, WhoCannotBeAskedForIsNobody) {
     Profile who;
     EXPECT_FALSE(names.offline("Carol", who));
     EXPECT_TRUE(names.worth_asking("Carol"));
-    for (const char* no : {"", "a name", "seventeen_letters", "Zo\xC3\xAB"}) EXPECT_FALSE(names.worth_asking(no)) << no;
+    for (const char* no : {"", ".", "..", "a name", "seventeen_letters", "Zo\xC3\xAB"})
+        EXPECT_FALSE(names.worth_asking(no)) << no;
     const u64 question = names.ask("Carol");
     for (u32 i = 0; i < 20000 && !names.answered(question); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     EXPECT_TRUE(names.answered(question));

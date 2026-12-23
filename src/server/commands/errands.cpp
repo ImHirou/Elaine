@@ -21,6 +21,7 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
+#include "server/names.hpp"
 
 namespace server {
 
@@ -291,23 +292,49 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
         send_errand(std::move(e), source);
         return false;  // (what it does is another game's to know: a command block counts no success)
     }
-    if (!asked) {
-        if (const u64 question = Gate::ask_who(*this, parsed, first); question != 0) {
-            Held& held = held_.emplace_back();
+    const bool in_turn = Gate::in_turn(*this, parsed, first);
+    Uuid who{};
+    if (UNLIKELY(in_turn) && source.player != cmd::kNone) {
+        const u32 pi = player_of(source);
+        who = pi != kNone ? players_[pi].uuid : source.uuid;
+    }
+    if (UNLIKELY(in_turn) && !asked) {
+        const bool behind = std::any_of(held_.begin(), held_.end(), [](const Held& h) { return h.in_turn; });
+        const std::string_view stranger = Gate::stranger(*this, parsed, first);
+        if (behind || !stranger.empty()) {
+            if (Gate::too_many(*this, who)) {
+                command_failure(source,
+                                Text::literal("Too many lines wait for Mojang to say who somebody is: this one is not done"));
+                return false;
+            }
+            Held held;
             held.id = ++errand_ids_;
             held.source = source;
             held.line = line;
-            held.question = question;
+            held.in_turn = true;
+            held.who = who;
+            if (!stranger.empty()) {
+                held.asked = stranger;
+                // (One question for one name, however many lines wait for it.)
+                const auto same =
+                    std::find_if(held_.begin(), held_.end(), [&](const Held& h) { return same_name(h.asked, stranger); });
+                held.question = same != held_.end() ? same->question : shared_.names().ask(stranger);
+            }
+            held_.push_back(std::move(held));
             return false;
         }
     }
     u32 ask = 0;
     for (const LineSelector& s : selectors) ask |= asks(*s.sel, now, s.players_only);
     if (ask == 0) return run_parsed(source, now, line, parsed, first, selectors, nullptr);
-    Held& held = held_.emplace_back();
+    // (A line that is run in its turn is the first of those, and stays ahead of them.)
+    Held& held = in_turn ? *held_.emplace(held_.begin()) : held_.emplace_back();
     held.id = ++errand_ids_;
     held.source = source;
     held.line = line;
+    held.in_turn = in_turn;
+    held.who = who;
+    held.sent = true;
     held.waits = ask;
     held.since_ms = tick_ms_;
     for (u32 d = 0; d < kDimensionCount; ++d) {
@@ -446,6 +473,63 @@ void Game::run_found(Held& held) {
     }
 }
 
+// A held line has what it waited for.
+void Game::carry_on(Held held) {
+    if (held.in_turn && !Gate::still_may(*this, held)) return;
+    if (held.sent)
+        run_found(held);
+    else
+        run_line(held.source, held.line, nullptr, true);
+}
+
+void Game::not_done(const cmd::Source& source, std::string_view line) {
+    LOG_WARN("the server stops, and this is not done: /%.*s", static_cast<int>(line.size()), line.data());
+    if (source.player != cmd::kNone)
+        command_failure(source, Text::literal("The server stops, and this is not done: /" + std::string(line)));
+}
+
+// Vanilla has done every line that was typed before `/stop` when it reads that: it stands still for Mojang, and has one thread.
+// Here one may be held, or be in this game's mail. A line about who may come in is done all the same - a ban that is lost is
+// somebody let in -, if whom it names is known by now: nobody answers any more. The log has every other by its whole line.
+void Game::run_last_lines() {
+    const auto last = [&](const cmd::Source& source, std::string_view line) {
+        if (line.starts_with('/')) line.remove_prefix(1);
+        cmd::Parsed parsed;
+        cmd::Source now;
+        usize first = 0;
+        if (!read_line(source, line, parsed, now, first, false)) return not_done(source, line);
+        if (first < parsed.steps.size() && commands_.node_name(parsed.steps[first].node) == "stop") return;
+        if (now.dimension == dimension_ && Gate::in_turn(*this, parsed, first))
+            run_line(source, line, nullptr);
+        else
+            not_done(source, line);
+    };
+    std::vector<std::unique_ptr<Errand>> errands;
+    errands.swap(errands_in_);
+    for (const std::unique_ptr<Errand>& e : errands)
+        if (e->kind == Errand::kRun) last(e->source, e->line);
+    std::vector<std::string> lines;
+    lines.swap(console_lines_);
+    for (const std::string& line : lines) last(console_source(), line);
+
+    std::vector<Held> held;
+    held.swap(held_);
+    for (Held& h : held) {
+        if (!h.in_turn) {
+            not_done(h.source, h.line);
+            continue;
+        }
+        if (!Gate::still_may(*this, h)) continue;
+        cmd::Parsed parsed;
+        cmd::Source now;
+        usize first = 0;
+        if (read_line(h.source, h.line, parsed, now, first, false) && !Gate::stranger(*this, parsed, first).empty())
+            not_done(h.source, h.line);
+        else
+            run_found(h);  // (whom a selector names: those that are here, and whom the list of who is online tells of)
+    }
+}
+
 // ---------------------------------------------------------------------------- what comes by mail
 
 void Game::on_errand(Errand& e) {
@@ -476,7 +560,7 @@ void Game::on_errand(Errand& e) {
                 if (held_[i].waits == 0) {
                     Held held = std::move(held_[i]);
                     held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
-                    run_found(held);
+                    carry_on(std::move(held));
                 }
                 break;
             }
@@ -545,28 +629,22 @@ void Game::run_errands() {
         for (const std::unique_ptr<Errand>& e : errands) on_errand(*e);
     }
     if (LIKELY(held_.empty() && reports_.empty())) return;
+    bool turn = true;  // no line about who may come in waits ahead of this one
     for (usize i = 0; i < held_.size();) {
         Held& h = held_[i];
-        if (h.question != 0) {
-            // (Mojang's answer: seconds at the most, each question having its time - and it is not a game that stopped.)
-            if (!shared_.names().answered(h.question)) {
-                ++i;
-                continue;
-            }
-            const Held known = std::move(h);
-            held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
-            run_line(known.source, known.line, nullptr, true);
-            continue;
-        }
         for (u32 d = 0; d < kDimensionCount; ++d)
             if ((h.waits & bit(d)) && (game_stands(d) || tick_ms_ - h.since_ms > kErrandWaitsMs)) h.waits &= ~bit(d);
-        if (h.waits != 0) {
+        // (Mojang's answer has a time of its own, ten seconds from when it is asked - behind what others ask: Gate::too_many.)
+        if (h.waits != 0 || (h.in_turn && !(turn && (h.question == 0 || shared_.names().answered(h.question))))) {
+            turn &= !h.in_turn;
             ++i;
             continue;
         }
         Held held = std::move(h);
         held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
-        run_found(held);
+        const bool in_turn = held.in_turn;
+        carry_on(std::move(held));
+        if (in_turn) i = 0, turn = true;  // (it may ask the other games now, and is the first of them again)
     }
     for (usize i = 0; i < reports_.size();) {
         if (tick_ms_ - reports_[i].since_ms <= kErrandWaitsMs) {

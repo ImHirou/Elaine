@@ -174,7 +174,7 @@ class Hub {
     void on_left(const Left& left, std::unique_ptr<Parcel>& bytes);
     u32 game_of(const Joining& j) const;
     void on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& parcel);
-    void on_kick_returned(u32 from, std::span<const u8> record);
+    void on_kick_returned(std::span<const u8> record);
     void on_for_returned(u32 from, std::span<const u8> record);
 
     // ---- what everyone hears

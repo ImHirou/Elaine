@@ -3,6 +3,8 @@
 
 #include <algorithm>
 
+#include "base/log.hpp"
+
 namespace server {
 
 using cmd::Invocation;
@@ -69,15 +71,52 @@ bool Game::Gate::known(Game& g, std::string_view name, Profile& out) {
     return false;
 }
 
-u64 Game::Gate::ask_who(Game& g, const cmd::Parsed& parsed, usize first) {
+bool Game::Gate::in_turn(const Game& g, const cmd::Parsed& parsed, usize first) {
+    if (first >= parsed.steps.size()) return false;
+    const std::string_view root = g.commands_.node_name(parsed.steps[first].node);
+    for (const std::string_view one : {"ban", "ban-ip", "banlist", "pardon", "pardon-ip", "whitelist", "op", "deop"})
+        if (root == one) return true;
+    return false;
+}
+
+std::string_view Game::Gate::stranger(Game& g, const cmd::Parsed& parsed, usize first) {
     for (usize i = first; i < parsed.steps.size(); ++i) {
         const cmd::Parsed::Step& s = parsed.steps[i];
         if (!s.has_value || s.value.type != cmd::Type::kProfile || s.value.selector.uses_selector) continue;
         const std::string_view name = s.value.selector.name;
         Profile who;
-        if (g.shared_.names().worth_asking(name) && !known(g, name, who)) return g.shared_.names().ask(name);
+        if (g.shared_.names().worth_asking(name) && !known(g, name, who)) return name;
     }
-    return 0;
+    return {};
+}
+
+bool Game::Gate::too_many(const Game& g, const Uuid& who) {
+    const auto n = std::count_if(g.held_.begin(), g.held_.end(), [&](const Held& h) { return h.in_turn && h.who == who; });
+    return static_cast<usize>(n) >= (who == Uuid{} ? kMostOfConsole : kMostWaiting);
+}
+
+// In vanilla nothing comes between a line and its running: the server waits for Mojang. Here its player may have been put out
+// meanwhile, or be no operator any more. (The console stays what it is, and so does a command block, whose level is a setting's.)
+bool Game::Gate::still_may(Game& g, Held& held) {
+    if (held.source.player == cmd::kNone) return true;
+    const auto dropped = [&](const char* why) {
+        LOG_WARN("not done, for %s %s meanwhile: /%s", held.source.name.c_str(), why, held.line.c_str());
+        return false;
+    };
+    const std::vector<Online> all = online(g);
+    const auto it = std::find_if(all.begin(), all.end(), [&](const Online& p) { return p.uuid == held.who; });
+    if (it == all.end()) return dropped("has left");
+    const i64 now = wall_ms();
+    if (g.access_.banned(held.who, now) || g.access_.banned_address(it->address, now)) return dropped("has been banned");
+    const u32 op = g.find_op(held.who);
+    const u8 level = op == kNone ? u8{0} : g.ops_[op].level;  // MinecraftServer.getProfilePermissions
+    if (level < held.source.level) {
+        // (With none left it is no command to its player, who is told so - as of one that is typed behind the `/deop`.)
+        LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", held.source.name.c_str(),
+                 held.line.c_str());
+        held.source.level = level;
+    }
+    return true;
 }
 
 // GameProfileArgument.getGameProfiles of "targets": the players a selector names (SelectorResult.getNames), or one profile by its
@@ -132,7 +171,7 @@ void Game::Gate::put_out(Game& g, const Uuid& who, std::string_view key) {
 
 // MinecraftServer.kickUnlistedPlayers. (Who is an operator and not on the list is put out too, though it may come back.)
 void Game::Gate::put_out_unlisted(Game& g) {
-    if (!g.access_.enforce_whitelist || !g.access_.use_whitelist) return;
+    if (!g.access_.enforce_whitelist || !g.access_.use_whitelist || g.whitelist_is_old_) return;
     std::vector<Uuid> out;
     for (const Player& p : g.players_)
         if (!g.access_.whitelist.find(p.uuid)) out.push_back(p.uuid);
@@ -142,6 +181,8 @@ void Game::Gate::put_out_unlisted(Game& g) {
 // The hub has read whitelist.json again: the list whole. What this game has changed and the hub has not passed back stays as it
 // is here - the hub's word of it is on its way, and is only counted when it comes (Unheard).
 void Game::hear_whitelist(std::span<const u8> value) {
+    // (One that was read before this game's own `/whitelist reload` reached the hub is not what that asked for.)
+    if (!unheard_.on_the_way(Setting::kReloadWhitelist)) whitelist_is_old_ = false;
     std::vector<Allowed> all;
     if (!read_whitelist_word(value, all)) return;
     std::vector<Allowed> mine;
@@ -330,6 +371,7 @@ i32 Game::Gate::whitelist_remove(Invocation& in) {
 // The file is the hub's to read: it is said at once, as in vanilla - whatever comes of it, vanilla too leaves to the log -, and
 // what is on it holds a loop or two later. Who is not on it is put out by the hub then (Hub::whitelist_read).
 i32 Game::Gate::whitelist_reload(Invocation& in) {
+    in.game.whitelist_is_old_ = true;
     in.game.tell_hub(Setting::kReloadWhitelist, 1);
     in.success(tr("commands.whitelist.reloaded"));
     return 1;

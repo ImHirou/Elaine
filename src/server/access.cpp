@@ -221,6 +221,20 @@ std::string format_date(i64 ms) {
     return out;
 }
 
+i64 month_later(i64 ms) {
+    std::tm t{};
+    const i64 ahead = local(ms, t);
+    i64 y = t.tm_year + 1900, m = t.tm_mon + 2;
+    if (m > 12) ++y, m = 1;
+    const i64 first = days_from_civil(y, m, 1),
+              days = (m == 12 ? days_from_civil(y + 1, 1, 1) : days_from_civil(y, m + 1, 1)) - first;
+    const i64 day = first + std::min<i64>(t.tm_mday, days) - 1;
+    const i64 there = day * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
+    // (The clocks may have been put forward or back since: what they are ahead by then.)
+    const i64 then = local((there - ahead * 60) * 1000, t);
+    return (there - then * 60) * 1000 + (ms - floor_div(ms, 1000) * 1000);
+}
+
 std::string format_told_date(i64 ms) {
     std::tm t{};
     local(ms, t);
@@ -526,6 +540,11 @@ ReadFile read_file(const std::string& path, std::string& out, std::string& err) 
     return whole ? ReadFile::kThere : ReadFile::kBad;
 }
 
+std::string file_text(std::string_view bytes) {
+    if (bytes.starts_with("\xEF\xBB\xBF")) bytes.remove_prefix(3);
+    return std::string(proto::utf16_units(bytes) < 0 ? proto::mend_utf8(bytes) : bytes);
+}
+
 namespace {
 
 // A document of yyjson's, freed with this.
@@ -537,13 +556,14 @@ struct Doc {
 // GSON.fromJson(reader, JsonArray.class) and GsonHelper.convertToJsonObject of each element, in their order. `each`: false ends
 // it. (Gson takes more than JSON; comments and a comma behind the last are what somebody leaves in a file by hand.)
 template <class F>
-bool each_entry(std::string_view json, std::string& err, F&& each) {
+bool each_entry(std::string_view bytes, std::string& err, F&& each) {
+    std::string json = file_text(bytes);
     // "if (contents == null) return": a file with nothing in it is a list with nothing in it.
-    if (json.find_first_not_of(" \t\r\n") == std::string_view::npos) return true;
+    if (json.find_first_not_of(" \t\r\n") == std::string::npos) return true;
     yyjson_read_err why{};
     Doc d;
-    d.doc = yyjson_read_opts(const_cast<char*>(json.data()), json.size(),
-                             YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS, nullptr, &why);
+    d.doc =
+        yyjson_read_opts(json.data(), json.size(), YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS, nullptr, &why);
     if (!d.doc) {
         err = std::string(why.msg ? why.msg : "it cannot be read") + " (at byte " + std::to_string(why.pos) + ")";
         return false;
@@ -752,13 +772,15 @@ std::string door_json(bool use_whitelist, bool setting) {
     return write(doc);
 }
 
-bool parse_door(std::string_view json, bool setting, bool& use_whitelist) {
+bool parse_door(std::string_view bytes, bool setting, bool& use_whitelist, bool& changed) {
+    const std::string json = file_text(bytes);
     Doc d;
     d.doc = yyjson_read(json.data(), json.size(), 0);
     yyjson_val* root = yyjson_doc_get_root(d.doc);
     yyjson_val *said = yyjson_obj_get(root, "white-list"), *over = yyjson_obj_get(root, "over");
     if (!yyjson_is_bool(said) || !yyjson_is_bool(over)) return false;
-    use_whitelist = yyjson_get_bool(over) == setting ? yyjson_get_bool(said) : setting;
+    changed = yyjson_get_bool(over) != setting;
+    use_whitelist = changed ? setting : yyjson_get_bool(said);
     return true;
 }
 
@@ -775,6 +797,8 @@ bool load_access(const Settings& s, Access& out, std::string& err) {
             err = path + " cannot be read, and who is banned is not let in unseen: " + err;
             return false;
         }
+        // (Neither server writes fewer than "[]": a machine that died while it was written may leave this.)
+        if (json.empty()) LOG_WARN("%s has nothing in it, not even a list: nobody is banned by it", path.c_str());
     }
     if (const ReadFile read = read_file(files.whitelist, json, err);
         read == ReadFile::kBad || (read == ReadFile::kThere && !parse_whitelist(json, out.whitelist, err))) {
@@ -782,7 +806,8 @@ bool load_access(const Settings& s, Access& out, std::string& err) {
         out.unreadable.push_back(files.whitelist);
     }
     if (const ReadFile read = read_file(files.door, json, err);
-        read == ReadFile::kBad || (read == ReadFile::kThere && !parse_door(json, s.white_list, out.use_whitelist))) {
+        read == ReadFile::kBad ||
+        (read == ReadFile::kThere && !parse_door(json, s.white_list, out.use_whitelist, out.door_is_old))) {
         LOG_ERROR("%s cannot be read: the whitelist is on until somebody says `/whitelist off`", files.door.c_str());
         out.use_whitelist = true;
     }
