@@ -17,6 +17,7 @@
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -1031,7 +1032,10 @@ void Game::on_riding_command(u32 pi, const sb::PlayerCommand& c) {
         const u32 vehicle = vehicle_of(pi);
         if (vehicle == kNone) return;
         if (entity::is_boat(ents_.type[vehicle])) {
-            if (open_hold(pi, vehicle)) game_event_of(events::kContainerOpen, vehicle, pi);
+            if (open_hold(pi, vehicle)) {
+                game_event_of(events::kContainerOpen, vehicle, pi);
+                piglins::anger_nearby(*this, pi, true);
+            }
         } else if (const auto fn = hooks_of(ents_.type[vehicle]).open_screen) {
             fn(*this, vehicle, pi);
         } else {

@@ -373,7 +373,7 @@ struct Cold {
     // MushroomCow.stewEffects: what the flower a brown one was fed gives its next stew - a value of the component
     // suspicious_stew_effects as a stack keeps it. Empty: null.
     std::vector<u8> stew;
-    // What its class saves of it and nothing here reads yet - a villager's trades, what a piglin remembers -: a compound, type
+    // What its class saves of it and nothing here reads yet - a villager's trades and its gossips -: a compound, type
     // and payload, of those entries of the tag it was made of (server/save/entity_tags.cpp: kUnread). Empty: none.
     std::vector<u8> unread;
     // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
