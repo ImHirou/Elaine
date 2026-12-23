@@ -183,10 +183,11 @@ def villager_brain_gives_way_to_who_is_further_in_the_trade(srv: Server):
     assert _memories(a, old)["job_site"] == _vbrain_told_place(job)
     run_command(a, "kill @e[tag=late]")
     step_game(a, 1)
-    # A place that a tag gave holds no ticket, so whoever has no trade finds it free, is two blocks from it and has it for its own - for the
-    # rest of that tick, though the other has seen it stand there for long, and its list is the one it was.
-    given = _vbrain(a, 6.5, 0.5, f",{NO_SPEED}", tag="given")
-    assert _vbrain_waits(a, lambda: _vbrain_profession(given) == mc.VILLAGER_PROFESSION["kFarmer"], 120, step=1) is not None, _brain(a, given)
+    # One that the other has seen stand there for long is given the place, by a tag: another brain. Its own knows of nobody yet, and the
+    # list of the other is the one it was.
+    given = _vbrain(a, 7.5, 0.5, f",{NO_SPEED}" + _vbrain_trade("farmer", 9), tag="given")
+    step_game(a, SETTLED)
+    run_command(a, f"data merge entity {_vbrain_one('given')} {{{knows[1:]}}}")
     assert _memories(a, given)["job_site"] == _vbrain_told_place(job), _brain(a, given)
     step_game(a, 1)
     assert _memories(a, given)["job_site"] == "-" and _memories(a, old)["job_site"] == _vbrain_told_place(job), _brain(a, given)
@@ -460,6 +461,46 @@ def villager_brain_finds_somebody_in_its_bed(srv: Server):
     lain_in(False)
     step_game(a, 130)
     assert home() == "-", _brain(a, v)
+
+
+@test()
+def villager_brain_gives_up_what_it_cannot_get_to(srv: Server):
+    """By night: a bed in another dimension is given up as it would set out for it, one that no way has led to for a minute as well
+    (SetWalkTargetFromBlockMemory). Who looks for one passes by a bed it can not get to, and looks at it again after a while, each time a
+    longer one (AcquirePoi.JitteredLinearRetry): when there is a way it has it."""
+    a = _vbrain_start(srv)
+    x, y, z = VBRAIN
+    run_command(a, f"fill {x + 5} {y} {z - 7} {x + 7} {y + 1} {z - 4} glass")
+    _, shut = _vbrain_bed(a, 6, -6)
+    place = _vbrain_told_place(shut)
+    nether = ',Brain:{memories:{"minecraft:home":{value:{dimension:"minecraft:the_nether",pos:[I;8,64,8]}}}}'
+    three = [_vbrain(a, dx, dz, f",{NO_SPEED}" + more) for dx, dz, more in ((-1.5, -5.5, nether), (1.5, -3.5, _vbrain_knows(home=shut)), (1.5, -7.5, ""))]
+    homes = lambda: [_memories(a, e)["home"] for e in three]                             # noqa: E731
+    step_game(a, 3)
+    assert homes() == ["-", place, "-"], homes()
+    step_game(a, 1190)
+    assert homes() == ["-", place, "-"] and _memories(a, three[1])["cant_reach_walk_target_since"].isdigit(), [_brain(a, e) for e in three]
+    # (Since when it cannot is remembered from the first way that was looked for: it stands on the ground after two ticks.)
+    assert _vbrain_waits(a, lambda: homes() == ["-"] * 3, 30, step=1) is not None, [_brain(a, e) for e in three]
+    run_command(a, f"fill {x + 5} {y} {z - 7} {x + 5} {y + 1} {z - 4} air")
+    # (No wait is longer than four hundred ticks, and it is looked at within forty behind that. It has room for one.)
+    assert _vbrain_waits(a, lambda: place in homes(), 450, step=2) is not None, [_brain(a, e) for e in three]
+    assert sorted(homes()) == ["-", "-", place], homes()
+
+
+@test()
+def villager_brain_stays_by_a_bed_it_cannot_have(srv: Server):
+    """SetClosestHomeAsWalkTarget: one that has no bed of its own goes at night to where the nearest one is, whoever has it."""
+    a = _vbrain_start(srv)
+    _, head = _vbrain_bed(a, 5, 0)
+    has = _vbrain(a, 4.0, 1.5, f",{NO_SPEED}", tag="has")
+    assert _vbrain_waits(a, lambda: _vbrain_lies(has) == head, 250) is not None, _brain(a, has)
+    other = _vbrain(a, -8.5, 0.5, tag="other")
+    by_it = lambda: _flat_distance(other, head[0] + 0.5, head[2] + 0.5) < 3             # noqa: E731
+    assert not by_it()
+    # (It is one of four things it may do then, once in one to two seconds, and thirteen blocks are a hundred ticks' walk.)
+    assert _vbrain_waits(a, by_it, 2500, step=10) is not None, (other.pos, _brain(a, other))
+    assert _memories(a, other)["home"] == "-" and _vbrain_lies(has) == head
 
 
 @test()
@@ -883,7 +924,8 @@ def villager_brain_hides_from_a_bell(srv: Server):
 def villager_brain_lives_through_a_raid():
     """SetRaidStatus, once in twenty looks: while the next wave is waited for a villager rings the bell it is by (RingBell) - from which nobody hides
     then -; while one is there it hides by a bed within 24 blocks (LocateHidingPlace); and when the raid is won it goes out under the sky
-    (MoveToSkySeeingSpot), cheers and sends up rockets of one colour (CelebrateVillagersSurvivedRaid) until that is over. Then it is what the hour says (ResetRaidStatus)."""
+    (MoveToSkySeeingSpot), cheers and sends up rockets of one colour (CelebrateVillagersSurvivedRaid) until that is over. Then it is what
+    the hour says (ResetRaidStatus)."""
     BELL_RINGS, CHEERS = mc.SOUND["kBlockBellUse"], mc.SOUND["kEntityVillagerCelebrate"]
     # The first wave of two is over, and nobody of it left: the second comes when its three hundred ticks have gone by.
     with _raid_village([_raid(groups=2, spawned=1, cooldown=300, health=0.0)]) as v:

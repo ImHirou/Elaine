@@ -1532,6 +1532,7 @@ class Game {
     void age_up(u32 row, i32 seconds, bool forced);
     bool can_age_up(u32 row) const;
     void grow_up_due();
+    bool growing_up_ = false;  // ...is making somebody grown up, whose tick that ends is still to come
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
