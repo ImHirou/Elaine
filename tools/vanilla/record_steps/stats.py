@@ -9,7 +9,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"stat_ways", "stat_answers", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
+PARTS = {"stat_ways", "stat_jumps", "stat_answers", "stat_falls", "stat_water", "stat_wings", "stat_rides", "stat_lives", "stat_order", "stat_asked", "stat_kept", "stat_crossing"}
 
 TIMES = {"custom/minecraft:" + name for name in ("play_time", "total_world_time", "time_since_death", "time_since_rest", "sneak_time")}
 SHIFT = 0x20        # player_input: the sneak key
@@ -176,6 +176,43 @@ def record(p) -> dict:
             steps.append((f"{name}: two blocks in the air", told(a)))
             go(x + 4, y, z)
             steps.append((f"{name}: down again", told(a)))
+
+    # ---------------------------------------------------------------- a jump behind a jump
+    if wanted("stat_jumps"):
+        steps = part("stat_jumps")
+        time, jump = "custom/minecraft:play_time", "custom/minecraft:jump"
+
+        def leap() -> tuple:
+            """Up a block and down again, in one write between two questions: in which of its ticks that was, and whether it was a jump. None: over two ticks."""
+            mark = len(a.stat_packets)
+            up, down = (struct.pack(">dddB", x, y + dy, z, dy == 0.0) for dy in (1.0, 0.0))
+            before = a.stats.get(jump, 0)
+            a.send_together(("client_command", mc.varint(1)), ("move_player_pos", up), ("client_tick_end",), ("move_player_pos", down),
+                            ("client_tick_end",), ("client_command", mc.varint(1)))
+            while len(a.stat_packets) < mark + 2:
+                p.lock.mark()
+            first, second = a.stat_packets[mark:mark + 2]
+            return None if time in second else a.stats[time], a.stats.get(jump, 0) - before
+
+        # Its client is down with its next packet; the server's own body of it goes up as fast as the jump made it, tick after tick from
+        # the ground, and stands again when that is used up. Until then it has nothing to jump from.
+        told(a)
+        seen: dict[int, set] = {}
+        for i in range(200):                    # (how many ticks a mark takes is nobody's to say: until the last gap that is too short has been met, and the next)
+            if i >= 27 and any(seen[gap] == {0} and seen.get(gap + 1) == {1} for gap in seen):
+                break
+            marks = i % 9
+            rest()
+            began, one = leap()
+            for _ in range(marks):
+                p.lock.mark()
+            again, two = leap()
+            if None not in (began, again) and one == 1:
+                seen.setdefault(again - began, set()).add(two)
+        none, some = [gap for gap, what in seen.items() if 0 in what], [gap for gap, what in seen.items() if 1 in what]
+        print(f"  jumps, so many ticks apart: {dict(sorted(seen.items()))}")
+        steps.append(("a second jump", {"is none up to so many ticks behind the first": max(none, default=None),
+                                        "is one from so many on": min(some, default=None)}))
 
     # ---------------------------------------------------------------- falls
     if wanted("stat_falls"):
@@ -363,19 +400,14 @@ def record(p) -> dict:
         for line in ("objectives add played minecraft.custom:minecraft.play_time", "objectives add hearts health",
                      "objectives setdisplay sidebar played", "objectives setdisplay list hearts"):
             p.console("scoreboard " + line)
-        came: list = []
-
-        def take(name: str, r) -> bool:
-            if name in ("set_score", "set_health"):
-                came.append(name if name == "set_health" else next((o for o in ("played", "hearts") if o.encode() in r.d[r.i:]), "?"))
-            return type(a).take(a, name, r)
-
-        a.take = take
+        # Its play time is counted ahead of its health. (Both ahead of or behind set_health is not asked: this server tells the scores of a
+        # tick together, as its loop ends - Game::tell_scoreboard -, and vanilla each as it is counted.)
+        mark = len(a.score_packets)
         p.console(f"damage {a.name} 1 minecraft:generic")
         rest(2)
-        del a.take
-        at = came.index("set_health") if "set_health" in came else None
-        steps.append(("a hit, with both on display", {"around its health": came[max(at - 1, 0):at + 2] if at is not None else None}))
+        came = [(packet["owner"], packet["objective"]) for name, packet in a.score_packets[mark:] if name == "set_score"]
+        at = came.index((a.name, "hearts")) if (a.name, "hearts") in came else 0
+        steps.append(("a hit, with both on display", {"around the score of its health": came[max(at - 1, 0):at + 2]}))
         for name in ("played", "hearts"):
             p.console(f"scoreboard objectives remove {name}")
         whole()
