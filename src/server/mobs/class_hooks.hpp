@@ -77,6 +77,17 @@ struct ClassHooks {
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
 
+    // ---- what it hears (docs/conventions/game-events.md, "A mob that listens")
+    // Its VibrationSystem.Data, in what its class keeps: whoever has this listens, and has the next two; Game::tick_mob_ear(slot,
+    // row, m) is its Ticker.tick, called where its tick() has that. (It is made empty with the mind.)
+    MobEar* (*ear)(ai::Mind& m) = nullptr;
+    // VibrationSystem.User.canReceiveVibration, and onReceiveVibration.
+    bool (*can_hear)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+    void (*heard)(Game& g, u32 row, ai::Mind& m, const Heard& what) = nullptr;
+    // handleGameEvent of a GameEventListener it has beside that, which is told at once (Allay.JukeboxListener: of a jukebox that
+    // begins, or stops). It makes and removes nothing.
+    void (*told)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+
     // ---- a fight
     // canAttack. "super." is asked behind kSuper.
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;

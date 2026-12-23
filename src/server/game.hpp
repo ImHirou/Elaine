@@ -1550,6 +1550,7 @@ class Game {
         // ...and has no mind, and has not come to rest yet: is it to be put beside a block that smothers it (watch_room)?
         bool asks_room = false;
         u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
+        u32 ear = kNone;   // ...and, of one that listens (ClassHooks::ear), its place among those of its column in listeners_
         u64 retry = 0;     // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
@@ -4479,6 +4480,11 @@ class Game {
     void catalysts_hear(proto::BlockPos at, double x, double y, double z, i32 r, u32 who);
     bool somebody_near(proto::BlockPos at, i32 r);
     EventSource event_source(u32 row);
+    // ...and of those who go about with a mob (docs/conventions/game-events.md, "A mob that listens").
+    bool mob_in_reach(u32 slot, const MobListener& how, proto::BlockPos at, i32 r, bool at_once);
+    void tell_mob(u32 slot, const Told& told);
+    void enter_mob_ears(u32 slot, Listeners::Kind kind);
+    void leave_mob_ears(u32 slot, Listeners::Kind kind);
     // What a tick asks of listeners at the most (server/game_events.cpp), in units of some twenty nanoseconds: of each that is
     // near and listens; of each that would choose what it is told, for its block, a signal at its back and the writing down; and
     // where there is wool about, for the way. All of a cube of ten thousand calibrated sensors are asked for that much, with wool
@@ -4514,9 +4520,16 @@ class Game {
     void tick_vibrations(u32 gadget, proto::BlockPos pos);
     bool receive_vibration(u32 gadget, proto::BlockPos pos);
     u32 vibration_entity(const EventSource& source);
-    bool send_vibration_particle(double x, double y, double z, proto::BlockPos to, i32 ticks);
+    bool send_vibration_particle(double x, double y, double z, const proto::cb::LevelParticles::Vibration& way);
+    bool show_vibration(const Vibrations& v, const double to[3], const proto::cb::LevelParticles::Vibration& way);
     void ear_changed(proto::BlockPos pos);
     bool dampens_vibrations(u32 row) const;
+    // ...a mob that listens: what is told to it, its turn at what is on its way to it (VibrationSystem.Ticker.tick, which its
+    // class calls in its tick: false - it is gone), and what its tag says of it (VibrationSystem.Data.CODEC, `listener`).
+    void mob_hears(u32 slot, const MobListener& how, const Told& told, const EventSource& source, i8& wool);
+    bool tick_mob_ear(u32 slot, u32& row, ai::Mind& m);
+    static void write_listener(const Vibrations& v, nbt::Writer& w);
+    static Vibrations read_listener(const nbt::Tag& tag);
     static void write_ear(const Ear& ear, bool shrieker, nbt::Writer& w);
     void read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear);
     void ear_record(u32 gadget, bool shrieker, base::ByteBuf& out) const;

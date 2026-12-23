@@ -1654,8 +1654,9 @@ TEST(Packets, AttackInteractAnimateAndParticlesLayouts) {
 }
 
 // VibrationParticleOption, behind its particle's id: a PositionSource - its type in minecraft:position_source_type, 0 for
-// `block`, and a block's place - and the ticks it takes. ClientboundDebugEventPacket: a subscription's id and its value, of
-// game_events a DebugGameEventInfo: the event's id, and three doubles.
+// `block`, and a block's place, or 1 for `entity`, its id and how far over its feet - and the ticks it takes.
+// ClientboundDebugEventPacket: a subscription's id and its value, of game_events a DebugGameEventInfo: the event's id, and three
+// doubles.
 TEST(Packets, VibrationParticleAndDebugEventLayouts) {
     const cb::LevelParticles::Vibration way{-3, 70, 12, 300};
     cb::LevelParticles pkt{58, false, false, 0.5, -59.25, 8.5, 0, 0, 0, 0, 0, 0, 1, 0};
@@ -1677,6 +1678,20 @@ TEST(Packets, VibrationParticleAndDebugEventLayouts) {
     EXPECT_EQ(r.varint(), 1u);
     EXPECT_EQ(r.varint(), 0u);
     EXPECT_TRUE(r.done());
+
+    const cb::LevelParticles::Vibration to_a_warden{-3, 70, 12, 9, 0x7FFFFFFF, 2.4650002f};
+    pkt.vibration = &to_a_warden;
+    len = static_cast<usize>(pkt.encode(buf) - buf);
+    EXPECT_LE(len, pkt.bound());
+    Reader e(buf, len);
+    EXPECT_EQ(e.varint(), 58u);
+    EXPECT_EQ(e.varint(), 1u);  // PositionSourceType.ENTITY
+    EXPECT_EQ(e.varint(), 0x7FFFFFFFu);
+    EXPECT_EQ(e.f32(), 2.4650002f);
+    EXPECT_EQ(e.varint(), 9u);
+    EXPECT_FALSE(e.boolean());
+    EXPECT_FALSE(e.boolean());
+    EXPECT_EQ(e.f64(), 0.5);
 
     const cb::DebugGameEvent said{15, 200, -1.5, 64.25, 3.0};
     len = static_cast<usize>(said.encode(buf) - buf);

@@ -4,8 +4,8 @@
 Emitted file:
   game_events.hpp   per game event - its id is static_ids.hpp's - how far it is told (its notificationRadius), its frequency
                     (VibrationSystem.getGameEventFrequency) and the tags a listener asks (#vibrations,
-                    #ignore_vibrations_sneaking, #shrieker_can_listen); and the tags of blocks and items that muffle,
-                    stop and answer a vibration.
+                    #ignore_vibrations_sneaking, #shrieker_can_listen, #warden_can_listen, #allay_can_listen); and the tags of
+                    blocks and items that muffle, stop and answer a vibration.
 
 Every method of the jar that posts one is named in POSTS below, with where this server posts the same - or, after
 "left out:", why it does not. A method that is new, is gone, or posts another event stops the generator.
@@ -21,7 +21,9 @@ from mcgen import die, jar_for
 
 FLAGS = [("kVibration", 1, "vibrations", "a sculk sensor hears it"),
          ("kIgnoredSneaking", 2, "ignore_vibrations_sneaking", "nobody hears it of who sneaks"),
-         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it")]
+         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it"),
+         ("kWardenHears", 8, "warden_can_listen", "a warden hears it"),
+         ("kAllayHears", 16, "allay_can_listen", "an allay hears it, as a vibration")]
 
 # "Class.method": (its events, in the order of its code; where they are posted here). An event "*" is one the method is given.
 POSTS: dict[str, tuple[str, str]] = {

@@ -141,6 +141,81 @@ TEST(Listeners, AFieldOfThemIsAskedAsEachWouldBe) {
     }
 }
 
+namespace {
+
+// The mobs of a kind in the columns of chunks that something at a block reaches, `r` blocks about: by their slots.
+std::vector<u32> columns(const Listeners& l, Listeners::Kind kind, i32 x, i32 z, i32 r = 16) {
+    std::vector<u32> out;
+    l.mobs(kind, x, z, r, [&](u32 slot) { return out.push_back(slot), true; });
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+}  // namespace
+
+// DynamicGameEventListener: one that goes about with a mob is listed by its column, each kind for itself, taken out of one and
+// put into the next - and whoever fills its place is told of it.
+TEST(Listeners, WhoGoesAboutIsListedByItsColumn) {
+    constexpr auto kWardens = Listeners::kWardens, kAllays = Listeners::kAllays;
+    Listeners l;
+    EXPECT_EQ(columns(l, kWardens, 0, 0), Found{});  // (none was ever there)
+    const u32 a = l.add_mob(kWardens, 40, 0, 0), b = l.add_mob(kWardens, 41, 0, 0), c = l.add_mob(kWardens, 42, 0, 0);
+    const u32 d = l.add_mob(kAllays, 50, -1, 2);
+    EXPECT_TRUE(l.any());
+    EXPECT_EQ(l.count(kWardens), 3u);
+    EXPECT_EQ(l.count(kSensors), 0u);
+    EXPECT_EQ(columns(l, kWardens, 8, 8), (Found{40, 41, 42}));
+    EXPECT_EQ(columns(l, kWardens, 31, 8), (Found{40, 41, 42})) << "from the next chunk, sixteen blocks about";
+    EXPECT_EQ(columns(l, kWardens, 32, 8), Found{}) << "a block further, and nothing of theirs is within sixteen";
+    EXPECT_EQ(columns(l, kWardens, 24, 8, 8), Found{});
+    EXPECT_EQ(columns(l, kAllays, 8, 8), Found{});
+    EXPECT_EQ(columns(l, kAllays, -1, 40), Found{50});
+    // The first goes over the border: the last of them has its place now.
+    EXPECT_EQ(l.remove_mob(kWardens, 0, 0, a), 42u);
+    EXPECT_EQ(c, 2u);
+    EXPECT_EQ(l.add_mob(kWardens, 40, 1, 0), 0u);
+    EXPECT_EQ(columns(l, kWardens, -8, 8), (Found{41, 42}));
+    EXPECT_EQ(columns(l, kWardens, 8, 8), (Found{40, 41, 42}));
+    // Sixty-four chunks on it is the same cell of the map, and not the same column.
+    EXPECT_EQ(columns(l, kWardens, 64 * 16 + 8, 8), Found{});
+    const u32 far = l.add_mob(kWardens, 60, 64, 0);
+    EXPECT_EQ(columns(l, kWardens, 64 * 16 + 8, 8), Found{60});
+    EXPECT_EQ(columns(l, kWardens, 8, 8), (Found{40, 41, 42}));
+    EXPECT_EQ(l.remove_mob(kWardens, 64, 0, far), ~0u) << "it was the last of its cell";
+    // One that says no is the last that is asked.
+    u32 asked = 0;
+    l.mobs(kWardens, 8, 8, 16, [&](u32) { return ++asked, false; });
+    EXPECT_EQ(asked, 1u);
+    EXPECT_EQ(l.remove_mob(kWardens, 1, 0, 0), ~0u);
+    EXPECT_EQ(l.remove_mob(kWardens, 0, 0, b), ~0u);
+    EXPECT_EQ(l.remove_mob(kWardens, 0, 0, a), ~0u);
+    EXPECT_FALSE(l.about(kWardens, -32, -32, 31, 31));
+    EXPECT_TRUE(l.any());
+    EXPECT_EQ(l.remove_mob(kAllays, -1, 2, d), ~0u);
+    EXPECT_FALSE(l.any());
+    // A place beyond every int is near nobody.
+    l.add_mob(kWardens, 1, INT32_MAX >> 4, 0);
+    EXPECT_EQ(columns(l, kWardens, INT32_MAX, 0), Found{});
+}
+
+// EntityPositionSource, and when a listener is moved: where its ears are is looked at as its mob comes into another section -
+// what a step up does to them within one is not seen before that.
+TEST(Listeners, EarsAreOnRecordWhereTheyWereAsTheMobCameThere) {
+    MobEar ear;
+    EXPECT_FALSE(ear.heard.now.any() || ear.heard.next.any()) << "as it is made it has heard nothing";
+    ear.goes(3, 3);
+    EXPECT_EQ(ear.listed, 3);
+    ear.goes(3, 4);  // (its eyes are over the border, its feet are not)
+    EXPECT_EQ(ear.listed, 3);
+    ear.goes(4, 4);
+    EXPECT_EQ(ear.listed, 4);
+    ear.goes(3, 4);
+    EXPECT_EQ(ear.listed, 4);
+    EXPECT_EQ(mob_listener(proto::gen::entity_type::kWarden), Listeners::kWardens);
+    EXPECT_EQ(mob_listener(proto::gen::entity_type::kAllay), Listeners::kAllays);
+    EXPECT_EQ(mob_listener(proto::gen::entity_type::kCow), Listeners::kKinds);
+}
+
 // GameEvent (notificationRadius: 16 but for a few), VibrationSystem.VIBRATION_FREQUENCY_FOR_EVENT, and the tags.
 TEST(GameEvents, RowsAreTheJars) {
     const auto row = [](u32 event) -> const events::Row& { return events::kRows[event]; };
@@ -149,10 +224,18 @@ TEST(GameEvents, RowsAreTheJars) {
     EXPECT_EQ(row(events::kBlockPlace).frequency, 13);
     EXPECT_EQ(row(events::kBlockDestroy).frequency, 12);
     EXPECT_EQ(row(events::kStep).frequency, 1);
-    EXPECT_EQ(row(events::kStep).flags, events::kVibration | events::kIgnoredSneaking);
-    EXPECT_EQ(row(events::kBlockPlace).flags, events::kVibration);
+    EXPECT_EQ(row(events::kStep).flags, events::kVibration | events::kIgnoredSneaking | events::kWardenHears);
+    EXPECT_EQ(row(events::kBlockPlace).flags, events::kVibration | events::kWardenHears);
     // What a sensor's click is to a shrieker, and what a sensor does not hear: another one, a jukebox, a shriek.
-    EXPECT_EQ(row(events::kSculkSensorTendrilsClicking).flags, events::kShriekerHears);
+    EXPECT_EQ(row(events::kSculkSensorTendrilsClicking).flags, events::kShriekerHears | events::kWardenHears);
+    // What a warden hears that no sensor does, and what a sensor hears that no warden does (#warden_can_listen, #vibrations).
+    EXPECT_EQ(row(events::kShriek).flags, events::kWardenHears);
+    EXPECT_EQ(row(events::kFlap).flags, events::kVibration);
+    // An allay hears a note block as a vibration (#allay_can_listen), and nothing else so.
+    for (u32 e = 0; e < events::kCount; ++e)
+        EXPECT_EQ((row(e).flags & events::kAllayHears) != 0, e == events::kNoteBlockPlay) << events::kNames[e];
+    // Its other listener is told of a jukebox no further off than that is told at all.
+    EXPECT_EQ(kMobListeners[Listeners::kAllays - Listeners::kFirstMob].told_radius, row(events::kJukeboxPlay).radius);
     EXPECT_EQ(row(events::kShriek).flags & events::kVibration, 0);
     EXPECT_EQ(row(events::kJukeboxPlay).flags & events::kVibration, 0);
     for (u32 f = 1; f < 16; ++f) {

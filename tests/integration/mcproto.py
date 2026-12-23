@@ -606,7 +606,8 @@ class Client:
         self.particle_blocks: list[int] = []   # of each BLOCK particle among them: the state
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
-        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        # Of each VIBRATION particle: (from where, the block it goes to - or ("entity", its id, how far over its feet) -, in how many ticks)
+        self.vibrations: list[tuple] = []
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
@@ -2486,9 +2487,11 @@ def read_debug_event(r: Reader) -> tuple:
 
 def read_vibration(r: Reader) -> tuple:
     """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
-    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
-    assert r.varint() == 0, "a vibration on its way to no block"
-    return unpack_block_pos(r.u64()), r.varint()
+    minecraft:position_source_type, 0 for `block`, and that block, or 1 for `entity`: ("entity", its id, how far over its feet) -
+    and in how many ticks it is there."""
+    kind = r.varint()
+    assert kind in (0, 1), "a vibration on its way to neither a block nor an entity"
+    return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:
