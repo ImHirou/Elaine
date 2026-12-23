@@ -1379,6 +1379,9 @@ void Tracker::write_bundle(u32 e, u32 owed) {
         // owner it does not know, or is no player: recreateFromPacket.)
         const u32 owner = s_.resolve(s_.shot_owner(e));
         data = static_cast<u32>(s_.net_id(owner != kNone && !(s_.flags[owner] & flag::kGone) ? owner : e));
+    } else if (UNLIKELY(s_.type[e] == entity_type::kWarden)) {
+        // (Warden.getAddEntityPacket: "hasPose(Pose.EMERGING) ? 1 : 0" - its client has it come up from the first.)
+        data = s_.pose[e] == pose::kEmerging ? 1 : 0;
     }
     double at[3] = {t.bx, t.by, t.bz};
     if (UNLIKELY(hangs(s_.type[e]))) {

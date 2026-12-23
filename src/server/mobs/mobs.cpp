@@ -198,6 +198,7 @@ void Game::end_mind(u32 slot) {
     ai::nav_stop(m->nav, path_pool_);
     forget_stabbed(*m);
     end_brain(*m);
+    if (const auto fn = hooks_of(m->type).ended; UNLIKELY(fn != nullptr)) fn(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
     minds_.pop_back();

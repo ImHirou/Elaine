@@ -4639,8 +4639,7 @@ class Game {
     void shrieker_gone(u32 gadget, world::BlockState state, proto::BlockPos pos);
     void shrieker_respond(proto::BlockPos pos, world::BlockState state, i32 level);
     void apply_darkness_around(double x, double y, double z, double radius);
-    static constexpr bool kWardenThinks = false;  // (the one word to change when it has a mind)
-    bool summon_warden(proto::BlockPos start);    // the one place that makes one, and plays its tries: SpawnUtil.trySpawnMob
+    bool summon_warden(proto::BlockPos start);  // SpawnUtil.trySpawnMob, whose tries are heard. False: there was room nowhere.
     static void tick_warnings(Warnings& w);
     bool try_warn(proto::BlockPos pos, u32 trigger, i32& level);
     // ---- the sculk catalyst (server/blocks/sculk.cpp)

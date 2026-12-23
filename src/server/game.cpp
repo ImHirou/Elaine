@@ -12,6 +12,7 @@
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -276,6 +277,7 @@ Game::~Game() {
     for (ai::Mind* m : minds_) {
         ai::nav_stop(m->nav, path_pool_);
         end_brain(*m);  // (what its lists hold is the heap's)
+        if (const auto fn = hooks_of(m->type).ended) fn(*m);
     }
     for (u8* block : mind_blocks_) base::aligned_delete(block);
 }

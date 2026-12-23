@@ -260,7 +260,8 @@ Walker walker_of(const Self& self, const Nav& nav) {
     w.swims = water_bound(nav), w.breaches = nav.kind == mobs::kNavBreaching;  // "new SwimNodeEvaluator(allowBreaching)"
     // WalkNodeEvaluator.getStart asks the mob itself (canStandOnFluid): only a strider says yes, and only it has this navigation.
     w.stands_on_lava = nav.kind == mobs::kNavStrider;
-    w.flies = flying(nav);                                                                      // "new FlyNodeEvaluator()"
+    w.level_steps = nav.kind == mobs::kNavWarden;  // Warden.createNavigation's PathFinder
+    w.flies = flying(nav);                         // "new FlyNodeEvaluator()"
     if (UNLIKELY(self.has_home) && nav.kind == mobs::kNavCreaking) bind_to_home(w, self.home);  // "new HomeNodeEvaluator(this)"
     return w;
 }

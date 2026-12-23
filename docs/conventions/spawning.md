@@ -41,9 +41,8 @@ for the fish that go in schools, of which two answers are not there: `AbstractSc
 
 **What a biome lists and is not made is drawn all the same**, with its weight (a witch, a slime): the
 group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
-with the types there are. **A warden**, which no biome lists, is a sculk shrieker's to call, and is held to the same: none comes
-before it has a mind (`Game::kWardenThinks`, `game-events.md`). A category none of whose types is made (the bats, the fish) is not tried at all: it would
-try in every chunk on every tick and never fill.
+with the types there are. (A warden, which no biome lists, is a sculk shrieker's to call: `game-events.md`.) A category none of whose types is
+made (the bats, the fish) is not tried at all: it would try in every chunk on every tick and never fill.
 
 **Which list holds at a place** is asked in one function, `Game::spawns_at` (`NaturalSpawner.mobsAt`), by both looks of a tick -
 what a group is to be, and whether the list where the walk has come to has that too (the type and how many at a time, whatever

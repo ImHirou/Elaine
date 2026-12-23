@@ -116,6 +116,10 @@ struct ClassHooks {
     void (*anger_ends)(Game& g, u32 row, i64 end) = nullptr;
     // isInvulnerableTo, beside LivingEntity's: true, nothing of this source hurts it.
     bool (*invulnerable)(const Game& g, u32 row, const entity::DamageSource& source) = nullptr;
+    // ignoreExplosion: true, a blast neither hurts it nor throws it.
+    bool (*ignores_explosion)(const Game& g, u32 row) = nullptr;
+    // getSecondsToDisableBlocking, in the place of LivingEntity's (what its weapon says): Game::disables_blocking asks.
+    float (*disables_blocking)(const Game& g, u32 row) = nullptr;
     // hurtServer, in the place of LivingEntity's: Game::hurt_living is "super." - of what extends Zombie zombie_hurt, of what
     // extends AbstractHorse horse_hurt. True: it was hurt.
     bool (*hurt)(Game& g, u32 row, const entity::DamageSource& source, float damage) = nullptr;
@@ -169,6 +173,9 @@ struct ClassHooks {
     // ---- how it is made, how large it is, its young
     // Its constructor, once its mind is made: nothing of a tag is read yet, and nobody has said what it holds.
     void (*made)(Game& g, ai::Mind& m) = nullptr;
+    // Its mind is given back - it is gone, or the game is: what its own state holds of the heap goes here, and nothing else of
+    // the mob is asked any more.
+    void (*ended)(ai::Mind& m) = nullptr;
     // finalizeSpawn, in the place of all that is shared: Game::finalize_shared is "super." - of whichever class: AgeableMob's of
     // an animal, Mob's, Zombie's.
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;

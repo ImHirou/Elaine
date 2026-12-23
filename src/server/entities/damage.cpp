@@ -672,6 +672,7 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
 // : 0.0f" - the WEAPON of what it hits with, if that is what it is using, or, using nothing, what is in its main hand. (So a
 // trident that takes somebody along puts no shield down, whatever that one has in its hand by now.)
 float Game::disables_blocking(u32 row) const {
+    if (const auto fn = hooks_of(ents_.type[row]).disables_blocking; UNLIKELY(fn != nullptr)) return fn(*this, row);
     if (row < players_.size()) {
         const Player& p = players_[row];
         const u32 held = p.menu.inv.selected, with = UNLIKELY(spinning(row)) ? p.spin.at : held;
