@@ -25,6 +25,7 @@ def record(p) -> dict:
     ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(p.name_b)))
     HURT = ",OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
     rows: dict[str, list] = {"witch": [], "ravager": [], "pillager": []}
+    asked = p.only & PARTS or PARTS        # (what -k names of these; nothing that it names: all of them)
 
     def begin(mode: str = "creative", bx: int = 3) -> None:
         p.away()
@@ -79,7 +80,7 @@ def record(p) -> dict:
         return {"tag": {key: p.query(one, key) for key in keys}, "goals": goals(eid), "holds": sorted(a.worn.get(eid, {}))}
 
     KEYS = ("CanJoinRaid", "PatrolLeader", "Patrolling", "Wave", "CanPickUpLoot", "Health", SPEED)
-    if not p.only & p.PARTS or "witch" in p.only:
+    if "witch" in asked:
         out = rows["witch"]
         out.append(("a witch is made", made("witch", KEYS)))
 
@@ -129,7 +130,7 @@ def record(p) -> dict:
             lock.sync()
             out.append((f"a witch takes ten of {kind}", {"left": p.of_tag(tag, "Health")}))
 
-    if not p.only & p.PARTS or "ravager" in p.only:
+    if "ravager" in asked:
         out = rows["ravager"]
         TIMES = ("AttackTick", "StunTick", "RoarTick", SPEED)
         out.append(("a ravager is made", made("ravager", KEYS + TIMES)))
@@ -194,17 +195,18 @@ def record(p) -> dict:
             step(2)
             out.append((f"a {kind} in the wheat, mob_griefing {griefs}",
                         {"gone": blocks((5, 0, 5), (11, 0, 11)), "wheat": p.items_of(known).count("wheat") > 0}))
-        # (Where it stands against stone with somebody to go for on the other side it jumps, again and again.)
-        begin("survival", 2)
-        lock.console(f"fill {at((6, 0, 6))} {at((10, 3, 10))} minecraft:stone")
-        lock.console(f"fill {at((7, 0, 7))} {at((9, 3, 9))} minecraft:air")
-        eid, tag = summon("ravager", 0, HURT + ",Motion:[-0.8d,0.0d,0.0d]")
-        high = []
-        for _ in range(6):
-            step(1)
-            state = p.asked(tag)
-            high.append(state and (state["pos"][:2], state["vel"][1]))
-        out.append(("a ravager thrown at a wall", {"goes": high}))
+        # (It is at the wall in its second tick, the first in which it stands on something: it jumps, if it may break what is there.)
+        for griefs in ("true", "false"):
+            begin()
+            lock.console(f"gamerule minecraft:mob_griefing {griefs}")
+            lock.console(f"fill {at((5, 0, 4))} {at((5, 3, 12))} minecraft:stone")
+            eid, tag = summon("ravager", 0, ",Motion:[-1.2d,0.0d,0.0d]")
+            way = []
+            for _ in range(8):
+                step(1)
+                state = p.asked(tag)
+                way.append(state and (state["pos"][:2], state["vel"][1]))
+            out.append((f"a ravager thrown at a wall, mob_griefing {griefs}", {"goes": way}))
 
         # ---- who rides it, and whether it goes for B
         for rider in ("vindicator", "pillager", "witch", "zombie", "villager"):
@@ -213,7 +215,7 @@ def record(p) -> dict:
             step(14)
             out.append((f"a ravager with a {rider} on it", {"goes for B": "MeleeAttackGoal" in p.running(eid)}))
 
-    if not p.only & p.PARTS or "pillager" in p.only:
+    if "pillager" in asked:
         out = rows["pillager"]
         facts = made("pillager", ("CanJoinRaid", "Patrolling", "Wave", "CanPickUpLoot", "Health", "Inventory", SPEED))
         facts["holds"] = MAINHAND in facts["holds"]         # (...and one that leads has a banner on its head)
@@ -236,7 +238,7 @@ def record(p) -> dict:
 
         # ---- what it carries, and what it takes up
         begin()
-        stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 1), ("dirt", 1), ("sand", 1), ("clay", 1)))
+        stacks = ",".join('{id:"minecraft:%s",count:%d}' % s for s in (("arrow", 40), ("arrow", 40), ("stone", 99), ("dirt", 1), ("sand", 1), ("clay", 1)))
         eid, tag = summon("pillager", 0, STILL + f",CanPickUpLoot:0b,Inventory:[{stacks}]")
         out.append(("a pillager with six stacks in its tag", {key: p.of_tag(tag, key) for key in ("Inventory", "CanPickUpLoot")}))
         for held in ("", CROSSBOW):
