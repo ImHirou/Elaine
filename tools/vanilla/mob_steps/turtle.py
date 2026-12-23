@@ -56,7 +56,10 @@ def record(p) -> dict:
         return x + 0.5, y + up, z + 0.5
 
     def turtle(place: tuple, more: str = "", up: float = 0.0) -> tuple:
-        return p.summon_even("turtle", *there(place, up), more)
+        eid, tag = p.summon_even("turtle", *there(place, up), more)
+        for key in [key for key in a.started if key[0] == eid]:     # (an id may be one that another had: what that one was about)
+            del a.started[key]
+        return eid, tag
 
     def home(place: tuple) -> str:
         return ",home_pos:[I;%d,%d,%d]" % w(place)
