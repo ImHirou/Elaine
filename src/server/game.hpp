@@ -2535,6 +2535,7 @@ class Game {
     // that is at rest?
     void tick_boat(u32 slot, u32 row);
     bool boat_burnt(u32 slot, const Burnt& burnt);
+    bool frost_of(u32 row, phys::Body& body);  // ...and of the frost of a boat and a cart
     void boat_bubbles(u32 slot);
     void boat_strokes(u32 slot);
     bool boat_meets(u32 slot);
@@ -4150,7 +4151,9 @@ class Game {
     // ---- cauldrons (server/blocks/cauldrons.cpp)
     Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lower_cauldron(world::BlockState state, proto::BlockPos pos);
-    void melt(proto::BlockPos pos, u32 by);  // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void melt(proto::BlockPos pos, u32 by);   // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void melt_all(phys::Body& body, u32 by);  // ...all that it was in, taken (`body` may be another's then: the Movers move)
+    std::vector<std::array<i32, 3>> melts_;   // (its cells, while it is at it)
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
