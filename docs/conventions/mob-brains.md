@@ -129,6 +129,9 @@ it and is entered nowhere again: a camel husk's is the camel's.
   brains (`NEAREST_VISIBLE_WANTED_ITEM` of a goat: `Behaviors::sense_items`). The generator sees whether a row of the brain
   asks for it (`mobs::Brain::seeks_items`); a class whose own code alone does says `"seeks_items": True` in its entry.
 - A sensor whose `SensorType` field is of a class above its own names that one (`typed`: a happy ghast's `AdultSensorAnyType`).
+- **A sensor has no state of its own.** The one that needs some (`NearestBedSensor`) has it in the state of the first row of the behaviour it
+  serves (`JumpOnBedState::sensor`). And a list of entities has another `stamp` each time it is made (`commit_list`): who has been through all
+  of one need not go through it again.
 - **What one mob does to another's brain** (`HoglinAi.broadcastAttackTarget`, `broadcastRetreat`) goes through
   `Behaviors::brain_at(g, row, brain, def)`, over the list its own sensor left: no search. (A piglin's by `told(g, row, mind)`, a tick of
   the other one.)

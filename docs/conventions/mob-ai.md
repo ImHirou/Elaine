@@ -537,6 +537,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `can_be_baby` beside the age, never `age < 0` alone.
 - **What a class does as it is named** (`Vindicator.setCustomName`: Johnny) is `Game::mob_named`, called where a name
   tag names. One that a tag names reads its own key behind the name, and that wins.
+- **When it is heard next** is put off by a class's interval through `Game::reset_ambient_sound` alone: what hurts it does so
+  (`Mob.playHurtSound`), what trades with it, and a creaking. The particles of an age that is locked are `Game::show_age_lock`, for whoever has
+  the count - a tadpole is no `AgeableMob`.
 - **Its sounds** are its type's (`ambient`), or - where its class takes them from a sound variant - a row of
   `gen::mobs::kSoundSets` by the variant it has and by whether it is young (`Game::sound_set`: the ambient
   sound, what it says when hurt and dying, when eating); a young one's voice is half as high again.
