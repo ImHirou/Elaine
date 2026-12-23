@@ -278,7 +278,7 @@ def test_fox_picks_berries(srv: Server):
         run_command(a, f"fill {at} glass")
     run_command(a, f"setblock {fx} {fy} {fz} sweet_berry_bush[age=3]")
     run_command(a, "gamerule minecraft:mob_griefing false")
-    fox = _mob(a, "kFox", f"summon fox {fx + 2.5} {y} {fz + 2.5}")
+    fox = _mob(a, "kFox", f"summon fox {fx + 2.5} {y} {fz + 2.5} {{}}")      # (with a tag: without one, one in five has something in its mouth)
     # MoveToBlockGoal looks once in a hundred to two hundred looks, every second tick one; then it walks some blocks. A hundred ticks
     # of the goal by the bush: it has been there for more than forty.
     there, changed = 0, {}
