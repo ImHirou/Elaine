@@ -827,6 +827,8 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    if (UNLIKELY(mob_uses(row)))  // "stopUsingItem()"
+        if (ai::Mind* const m = mind_of(ents_.slot[row])) mob_stop_using(row, *m);
     // handleKillingBlow: "this.dead = true" - and a dragon's own, which is not dead for it (server/end/dragon.cpp).
     if (UNLIKELY(ents_.type[row] == entity_type::kEnderDragon))
         dragon_dying(row);

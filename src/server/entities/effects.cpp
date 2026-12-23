@@ -365,12 +365,16 @@ void Game::drink_potion(u32 pi, const ItemStack& stack) {
     item::potion_effects(stack, given);
     const float scale = item::potion_duration_scale(stack);
     const u32 self = ents_.slot[pi];
+    // ("Player player = user instanceof Player p ? p : null": what a mob drinks is nobody's doing.)
+    const u32 by = pi < players_.size() ? self : kNone;
     for (const item::EffectInstance& i : given) {
+        const u32 row = ents_.by_slot(self);  // (one of them may be the end of a mob, and what it leaves moves rows)
+        if (row == kNone) return;
         const entity::Effect e = entity::Effect::of(i).scaled(scale);
         if (fx::kInfo[e.effect].instantaneous)
-            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self, self);
+            apply_instant_effect(row, e.effect, e.amplifier, 1.0, by, by);
         else
-            add_effect(pi, e);
+            add_effect(row, e);
     }
 }
 

@@ -1391,10 +1391,11 @@ class Game {
     ItemStack ammo_at(u32 pi, i32 at) const;
     static i32 drawn_at_once(const ItemStack& weapon, const ItemStack& ammo);
     u32 draw_ammo(u32 pi, const ItemStack& weapon, i32 at, std::vector<ItemStack>& drawn) const;
+    static u32 draw_ammo(const ItemStack& weapon, const ItemStack& ammo, bool free_of_it, std::vector<ItemStack>& drawn);
     void shoot_projectiles(u32 row, u32 hand, std::span<const ItemStack> projectiles, float power, float uncertainty,
                            bool critical, u32 target);
     void use_crossbow(u32 pi, const ItemStack& held, u32 hand);
-    void crossbow_tick(u32 pi, u32 hand, i32 remaining);
+    void crossbow_tick(u32 row, u32 hand, i32 used);
     bool load_crossbow(u32 pi, u32 hand);
     void shoot_crossbow(u32 row, u32 hand, float power, float uncertainty, u32 target);
     // CrossbowItem.startSoundPlayed, midLoadSoundPlayed: fields of the item and not of whoever loads one, so that two who do it
@@ -2035,8 +2036,48 @@ class Game {
     void perform_ranged_attack(MobTick& t, u32 target, float power);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
-    void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
-    void mob_stop_using(u32 row, ai::Mind& mind);
+    // ---- what a mob uses in a hand (server/mobs/item_use.cpp): any mob, any item
+    bool mob_uses(u32 row) const { return (ents_.living_flags[row] & entity::living_flag::kUsingItem) != 0; }  // isUsingItem
+    void mob_start_using(u32 row, ai::Mind& mind, u32 hand);           // `hand`: 0 the main one, 1 the other
+    void mob_stop_using(u32 row, ai::Mind& mind, bool spent = false);  // spent: it was the last of its stack that it used
+    void mob_release_using(u32& row, ai::Mind& mind);
+    bool mob_use_tick(u32& row, ai::Mind& mind);
+    void mob_finish_using(u32& row, ai::Mind& mind);
+    void show_used(u32 row, u32 slot);
+    // ...a crossbow (CrossbowAttackMob, Monster.getProjectile, CrossbowItem.tryLoadProjectiles)
+    bool mob_load_crossbow(u32 row, u32 hand);
+    void perform_crossbow_attack(MobTick& t, float power);
+    void set_charging_crossbow(u32 row, bool charging);
+    i32 crossbow_charge(u32 row, const ai::Mind& mind) const;  // CrossbowItem.getChargeDuration(getUseItem(), this)
+    bool holds_in_main(u32 row, u32 item) const {              // "getMainHandItem().is(item)"
+        const ItemStack& held = equipment(row, item::equip::kMainhand);
+        return !held.empty() && held.item() == item;
+    }
+    bool can_use_non_melee(u32 row, const ItemStack& stack) const;             // Mob.canUseNonMeleeWeapon
+    bool within_attack_range(const MobTick& t, u32 target, i32 margin) const;  // BehaviorUtils.isWithinAttackRange
+    // ...and a spear that is held out
+    struct Stab {  // LivingEntity.recentKineticEnemies: whom, and at which tick of the game
+        entity::Handle whom;
+        u64 at;
+        u32 next;  // of the same mob's - or of the free ones; ~0: the last
+    };
+    std::vector<Stab> stabs_;
+    u32 free_stab_ = ~0u;
+    bool recently_stabbed(ai::Mind& mind, entity::Handle whom, u64 within);
+    void forget_stabbed(ai::Mind& mind);
+    bool mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
+    // Entity.lastKnownPosition and lastKnownSpeed, of whatever lives and moves by itself: how far each came in the tick before
+    // its last. By slot, and noted only while somebody holds a spear out - nothing else asks (known_speed).
+    struct KnownSpeed {
+        double at[3];     // where it was as its last tick began
+        double speed[3];  // ...less where it was as the one before that did
+        entity::Handle who;
+        u64 pass;  // the pass over the entities that tick was in
+    };
+    std::vector<KnownSpeed> known_speeds_;
+    u64 speeds_from_ = 0, speeds_until_ = 0;  // the passes in which they are noted; both 0: none
+    void ask_known_speeds();
+    void note_known_speed(u32 slot, u32 row);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void write_own_tag(u32 row, nbt::Writer& w, bool all) const;  // (server/save/entity_tags.cpp)
     void monster_made(ai::Mind& mind);
@@ -3164,7 +3205,7 @@ class Game {
     void stop_used_before(u32 pi, const Player::Use& used);          // ...in the level it left (server/travel.cpp)
     void use_vibration(u32 row, const ItemStack& stack, u32 event);  // ItemStack.causeUseVibration
     static bool used_unheard(const ItemStack& stack);                // UseEffects.interactVibrations: no
-    void use_sound(u32 pi, const item::Edible& e);
+    void use_sound(u32 row, const item::Edible& e, const ItemStack& stack);
     void tick_use(u32 pi);
     void tick_cooldowns(u32 pi);
     void finish_using(u32 pi, const item::Edible& e);
@@ -3261,10 +3302,10 @@ class Game {
         entity::Handle who;
         u32 part = kNone;
     };
-    void entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit);
+    void entities_along(u32 row, const ItemStack& weapon, std::vector<Touched>& hit);
     bool stab_attack(u32 pi, u32 slot, Touched target, float base, bool deals_damage, bool deals_knockback, bool dismounts);
     void piercing_attack(u32 pi);
-    void kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining);
+    void kinetic_tick(u32 row, const ItemStack& stack, u32 hand, i32 used);
     void post_piercing_attack(u32 pi);
     bool can_smash(u32 pi) const;
     float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;

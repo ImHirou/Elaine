@@ -95,6 +95,10 @@ struct ClassHooks {
     bool (*attack)(Game::MobTick& t, u32 target) = nullptr;
     // performRangedAttack
     void (*ranged)(Game::MobTick& t, u32 target, float power) = nullptr;
+    // canUseNonMeleeWeapon: what it shoots or holds out, and does not hit with (Game::can_use_non_melee).
+    bool (*non_melee)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // CrossbowAttackMob.setChargingCrossbow: what it shows of it
+    void (*charging)(Game& g, u32 row, bool charging) = nullptr;
     // NeutralMob: its anger, which its own state begins with or holds. (Who has one is asked when a player dies, too:
     // forgive_dead_player.) setPersistentAngerEndTime, where others are shown it: `end` is what it is from now on.
     NeutralOwn* (*neutral)(ai::Mind& m) = nullptr;
@@ -202,6 +206,8 @@ struct ClassHooks {
     bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
     // ate: what an EatBlockGoal ends in, behind Mob's
     void (*ate)(Game& g, u32 row) = nullptr;
+    // Consumable.OverrideConsumeSound.getConsumeSound: what is heard of it as it eats or drinks this in its hand
+    u32 (*consumes)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg
     void (*named)(Game& g, u32 row) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.

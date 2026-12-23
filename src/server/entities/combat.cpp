@@ -649,21 +649,23 @@ void Game::look_of(u32 pi, float yaw, double view[3]) const {
 // a spear reaches - everything its way passes through, or passes within the weapon's margin of
 // with nothing between, from the least of its reach to the most, which is further by how fast its
 // holder comes on. A block in the way ends it there; one nearer than the least reach ends it all.
+// (AttackRange.effectiveMinRange, effectiveMaxRange: a mob's reach with it is its `mob_factor` of a player's.)
 void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>& hit) {
     hit.clear();
-    const Player& p = players_[pi];
+    const bool player = pi < players_.size();
     float least, most, margin;
     if (const combat::Range* r = item::attack_range_of(weapon)) {
-        const bool creative = p.mode == GameType::kCreative;
+        const bool creative = player && players_[pi].mode == GameType::kCreative;
         least = creative ? r->min_creative_reach : r->min_reach;
         most = creative ? r->max_creative_reach : r->max_reach;
+        if (!player) least = least * r->mob_factor, most = most * r->mob_factor;
         margin = r->hitbox_margin;
     } else {
         least = 0.0f, most = static_cast<float>(entity_reach(pi)), margin = 0.0f;
     }
     double look[3];
     look_of(pi, ents_.head_yaw[pi], look);  // getHeadLookAngle
-    const double eye[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
+    const double eye[3] = {ents_.x[pi], player ? eye_y(pi) : ents_.y[pi] + static_cast<double>(size_of(pi).eyes), ents_.z[pi]};
     const std::array<double, 3> known = known_movement(pi);
     const double coming = std::max(0.0, known[0] * look[0] + known[1] * look[1] + known[2] * look[2]);
     double from[3], to[3];
@@ -735,7 +737,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
         if (cold && ((cold->bits & entity::cold::kInvulnerable) || UNLIKELY(safe_for(row) > 0))) continue;
         if (living(row) && dead_or_dying(row)) continue;
         if (ents_.type[row] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
-        if (row < players_.size() && !pvp_) continue;
+        if (player && row < players_.size() && !pvp_) continue;
         if (UNLIKELY(ents_.mounted(row)) && same_vehicle(row, pi)) continue;  // "!jabber.isPassengerOfSameVehicle(target)"
         if (meets(box_of(row))) hit.push_back({h});
     }
@@ -831,13 +833,16 @@ void Game::piercing_attack(u32 pi) {
 // it along its look, against how fast the other goes that way: fast enough, and soon enough after
 // it was raised, it throws back; faster against the other, it hurts, by the holder's own attack
 // damage (the attribute's base: not the weapon's) and a point for each block a second of that
-// speed, times the weapon's multiplier.
-void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining) {
+// speed, times the weapon's multiplier. A mob's needs a fifth of the speeds a player's does. `used`: for how many ticks it has
+// been held out.
+void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
     const combat::Kinetic* k = item::kinetic_of(stack);
     if (!k) return;
-    i32 used = 72000 - remaining;
+    ask_known_speeds();
     if (used < static_cast<i32>(k->delay_ticks)) return;
     used -= static_cast<i32>(k->delay_ticks);
+    const u32 attacker = ents_.slot[pi];
+    const bool player = pi < players_.size();
     double look[3];
     look_of(pi, ents_.yaw[pi], look);  // getLookAngle
     const auto along = [&](const double v[3]) {
@@ -850,22 +855,32 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
     entities_along(pi, stack, hits);
     // "if (otherEntity instanceof EnderDragonPart part) otherEntity = part.parentMob": a dragon is touched once, and whole.
     for (Touched& t : hits) t.part = kNone;
-    // Condition.test, for a player (of whom all of the speeds is asked: "entityFactor" 1).
+    // Condition.test: "attackerSpeed >= minSpeed * entityFactor && relativeSpeed >= minRelativeSpeed * entityFactor", which is
+    // "livingEntity instanceof Player ? 1.0f : 0.2f".
+    const double factor = static_cast<double>(player ? 1.0f : 0.2f);
     const auto passes = [&](const combat::Condition& c, double relative) {
-        return c.max_duration_ticks >= 0 && used <= c.max_duration_ticks && coming >= static_cast<double>(c.min_speed) &&
-               relative >= static_cast<double>(c.min_relative_speed);
+        return c.max_duration_ticks >= 0 && used <= c.max_duration_ticks && coming >= static_cast<double>(c.min_speed) * factor &&
+               relative >= static_cast<double>(c.min_relative_speed) * factor;
     };
     bool affected = false;
     for (usize i = 0; i < hits.size(); ++i) {
         const entity::Handle h = hits[i].who;
-        Player& p = players_[pi];
         // wasRecentlyStabbed / rememberStabbedEntity: by the game's time, which stands while the game does.
-        auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
-        if (known != p.stabbed.end() && time_ - known->at < k->contact_cooldown_ticks) continue;
-        if (known != p.stabbed.end())
-            known->at = time_;
-        else
-            p.stabbed.push_back({h, time_});
+        if (player) {
+            Player& p = players_[pi];
+            auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
+            if (known != p.stabbed.end() && time_ - known->at < k->contact_cooldown_ticks) continue;
+            if (known != p.stabbed.end())
+                known->at = time_;
+            else
+                p.stabbed.push_back({h, time_});
+        } else {
+            // (A stab may have made or removed entities. Whoever has died of one's thorns stabs the rest all the same, and
+            // remembers nobody: "recentKineticEnemies = null", stopUsingItem.)
+            if ((pi = ents_.by_slot(attacker)) == kNone) return;
+            ai::Mind* const mind = mind_of(attacker);
+            if (mind && mob_uses(pi) && recently_stabbed(*mind, h, k->contact_cooldown_ticks)) continue;
+        }
         const u32 row = ents_.resolve(h);
         if (row == kNone) continue;
         const double relative = std::max(0.0, coming - along(known_speed(row).data()));
@@ -873,8 +888,10 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining)
         const bool deals_knockback = passes(k->knockback, relative), deals_damage = passes(k->damage, relative);
         if (!dismounts && !deals_knockback && !deals_damage) continue;
         const float damage = base + static_cast<float>(floor_int(relative * static_cast<double>(k->damage_multiplier)));
-        affected |= stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback, dismounts);
+        affected |= player ? stab_attack(pi, slot, {h}, damage, deals_damage, deals_knockback, dismounts)
+                           : mob_stab(pi, slot, h, damage, deals_damage, deals_knockback, dismounts);
     }
+    if (!player && (pi = ents_.by_slot(attacker)) == kNone) return;
     if (affected) entity_event(pi, 2);  // EntityEvent.KINETIC_HIT: its client and the others' sound the hit
 }
 

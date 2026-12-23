@@ -20,8 +20,7 @@
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
 //   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's and what is tame its owner's, which takes
 //     no team: can_target);
-//   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
-//     reaches as a fist does);
+//   * what a mob picks up (server/mobs/pickup.cpp), what it uses in a hand (server/mobs/item_use.cpp);
 //   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
 //   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
 //
@@ -196,6 +195,7 @@ void Game::end_mind(u32 slot) {
         walkers_.pop_back();
     }
     ai::nav_stop(m->nav, path_pool_);
+    forget_stabbed(*m);
     end_brain(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
@@ -545,6 +545,8 @@ bool Game::think_at_rest(u32 slot) {
         phys::resize(own, size.width, size.height, size.eyes);
     }
     ambient_sound(at, m);
+    const double vel[3] = {ents_.vx[at], ents_.vy[at], ents_.vz[at]};
+    if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
     MobTick t = tick_of(slot, at, m, *kind);
     const float yaw = t.self.yaw;
     think(t);
@@ -1161,24 +1163,33 @@ bool Game::sees(MobTick& t, u32 target) {
 }
 
 // Mob.isWithinMeleeAttackRange(target): its box - as wide as what it sits on, too (getAttackBoundingBox) -, wider all round by
-// DEFAULT_ATTACK_REACH ("Math.sqrt(2.04f) - 0.6f"), touches the target's: of one that sits on something, what of it is over
-// its seat (LivingEntity.getHitbox).
+// DEFAULT_ATTACK_REACH ("Math.sqrt(2.04f) - 0.6f") or by how far what it uses, or else holds, reaches (getActiveItem's
+// ATTACK_RANGE: a spear, a mob_factor of it), touches the target's - and not from nearer than that thing's least reach. Of one
+// that sits on something the target's is what of it is over its seat (LivingEntity.getHitbox).
 bool Game::within_melee_range(const MobTick& t, u32 target) const {
-    static const double kReach = std::sqrt(2.0399999618530273) - 0.6000000238418579;
+    static const double kFist = std::sqrt(2.0399999618530273) - 0.6000000238418579;
+    double reach = kFist, least = 0.0;
+    constexpr u8 kInOffhand = entity::living_flag::kUsingItem | entity::living_flag::kOffHand;
+    const bool off = (ents_.living_flags[t.row] & kInOffhand) == kInOffhand;
+    if (const ItemStack& active = equipment(t.row, off ? item::equip::kOffhand : item::equip::kMainhand); !active.empty())
+        if (const gen::combat::Range* r = item::attack_range_of(active)) {
+            reach = static_cast<double>(r->max_reach * r->mob_factor);
+            least = static_cast<double>(r->min_reach * r->mob_factor);
+        }
     world::Aabb own = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
     if (const u32 on = vehicle_of(t.row); UNLIKELY(on != kNone)) {
         const world::Aabb mount = box_of(on);
         for (const u32 a : {0u, 2u})
             own.min[a] = std::min(own.min[a], mount.min[a]), own.max[a] = std::max(own.max[a], mount.max[a]);
     }
-    own.min[0] -= kReach, own.max[0] += kReach, own.min[2] -= kReach, own.max[2] += kReach;
     world::Aabb its = box_of(target);
     if (const u32 on = vehicle_of(target); UNLIKELY(on != kNone)) {
         double seat[3];
         seat_of(on, target, seat);
         its.min[1] = std::max(seat[1], its.min[1]);
     }
-    return world::intersects(own, its);
+    return world::intersects(world::inflated(own, reach, 0.0, reach), its) &&
+           !(least > 0.0 && world::intersects(world::inflated(own, least, 0.0, least), its));
 }
 
 // Mob.setAggressive: the bit of DATA_MOB_FLAGS_ID a client raises its arms for.

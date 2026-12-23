@@ -14,7 +14,7 @@
 // server/blocks/portal_blocks.cpp's, the one a pig is that lightning strikes server/lightning.cpp's.
 //
 // What is NOT here:
-//   * what one made with a golden spear does with it (SpearUseGoal: a row that never runs);
+//   * what one made with a golden spear does with it (SpearUseGoal: server/mobs/goals_weapons.cpp);
 //   * Zombie's reinforcements (hurtServer: server/mobs/reinforcements.cpp). Its base chance is nought
 //     (randomizeReinforcementsChance), but a leader's bonus (Zombie.handleAttributes: "nextFloat() < special * 0.05f",
 //     leader_zombie_bonus of 0.5 to 0.75) is put on it as on a zombie (zombie_attributes): such a one calls its kind.
