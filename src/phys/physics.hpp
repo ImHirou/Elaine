@@ -436,7 +436,7 @@ struct Body {
     // swims then (kWaterSwims), and no current carries it.
     bool wants_to_swim = false;
     bool crouches = false;  // Entity.isCrouching, of a mob that has no pose for it: a fox that stalks (the game's to set)
-    bool swimming = false;            // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
+    bool swimming = false;  // Entity.isSwimming, of a mob: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
     bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
