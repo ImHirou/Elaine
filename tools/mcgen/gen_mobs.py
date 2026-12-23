@@ -424,8 +424,9 @@ def goal_id(cls: str) -> str:
 
 
 def goal_told(cls: str) -> str:
-    """Class.getSimpleName: what an operator is told a goal is - of an anonymous class, nothing."""
-    name = cls.rsplit("$", 1)[-1]
+    """Class.getSimpleName: what an operator is told a goal is - of an anonymous class, nothing. (`told`: of a kind that is a class
+    of the jar with a question of its mob's before it, which is no name of the jar's.)"""
+    name = GOALS[cls].get("told") or cls.rsplit("$", 1)[-1]
     return "" if name.isdigit() else name
 # What reads a place to go to (src/ai/random_pos.cpp), the conditions a target is held to and how a selector
 # picks (src/ai/selector.hpp, server/mobs/mobs.cpp): held to their bytecode like PORTED.
@@ -1975,7 +1976,7 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         die(f"{where}.sitting: {entry['class']} has the sizes {sitting}")
     if "baby" in entry and entry["baby"][0] == "scale":
         # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
-        # (Behind that a dolphin's has ".withAttachments(..)": where who rides one sits is gen_riding's.)
+        # (Behind that a dolphin's and a fox's have ".withAttachments(..)": where who rides one sits is gen_riding's.)
         _, scale, eye = entry["baby"]
         if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)(\.withAttachments\(.*\))?",
                                      m.group(1)):

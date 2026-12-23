@@ -32,20 +32,12 @@ namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// The goal objects' fields.
-struct PanicState {
-    double pos[3];  // posX, posY, posZ
-    bool running;   // isRunning
-};
+// The goal objects' fields (PanicState, LookAtState: goals.hpp).
 struct TemptState {
     double p[3];    // px, py, pz: where the player stood as it began
     u64 player;     // the player it follows (an entity handle)
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
-};
-struct LookAtState {
-    u64 look_at;    // lookAt: an entity handle
-    i32 look_time;  // lookTime
 };
 struct LookAroundState {
     double rel_x, rel_z;
@@ -394,8 +386,13 @@ bool Goals::golem_stroll_can_use(T& t, const Row&, void* state) {
 // (Of Player.class - or, kOptMobs, of Mob.class, or of the row's types, a strider's Strider.class: these look through the
 // entities about.)
 bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
-    LookAtState& s = *static_cast<LookAtState*>(state);
     if (t.next_float() >= row.f[1]) return false;  // probability: DEFAULT_PROBABILITY, 0.02f, where a goal is given none
+    const u32 found = whom_to_look_at(t, row);
+    static_cast<LookAtState*>(state)->look_at = found == kNone ? 0 : t.g.ents_.handle(found);
+    return found != kNone;
+}
+
+u32 Goals::whom_to_look_at(T& t, const Row& row) {
     // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest one takes its place.)
     // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
     // and nobody that sits on the mob, or on who sits on it ("EntitySelector.notRiding(mob)").
@@ -419,8 +416,7 @@ bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
             return true;
         });
     }
-    s.look_at = found == kNone ? 0 : t.g.ents_.handle(found);
-    return found != kNone;
+    return found;
 }
 
 bool Goals::look_at_player_can_continue(T& t, const Row& row, void* state) {
