@@ -163,6 +163,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if (!can_spawn(ageable ? mob.offspring : type) || ents_.full()) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
+    const u32 its = ents_.slot[row];
     u32 slot;
     if (ageable) {
         slot = spawn_offspring(mob.offspring, x, y, z, offspring_of(row, row));
@@ -187,6 +188,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         const bool loot = random_float() < 0.55f * special_multiplier(at);
         c.bits = static_cast<u16>(loot ? c.bits | entity::cold::kPickUpLoot : c.bits & ~entity::cold::kPickUpLoot);
     }
+    if (const auto fn = hooks_of(type).egg_used; UNLIKELY(fn != nullptr)) fn(*this, ents_.by_slot(its), pi, ents_.by_slot(slot));
     return Used::kSuccessServer;
 }
 
@@ -194,7 +196,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
 // "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
+// not), Fox "fox/variant", Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
 // "villager/variant", and the seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
@@ -244,6 +246,9 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
                 set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
             return;
         }
+        case entity_type::kFox:  // Fox.setVariant: red, or white
+            if (const i32 kind = value(co::kFoxVariant, 2); kind >= 0) ents_.set_shown(row, ed::fox::kType, kind);
+            return;
         case entity_type::kShulker: {
             const i32 colour = value(co::kShulkerColor, 16);
             if (colour < 0) return;

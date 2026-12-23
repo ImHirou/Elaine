@@ -699,8 +699,9 @@ void Game::loaded_without_tag(u32 slot) {
     // AbstractMinecart: "this.firstTick = input.getBooleanOr("HasTicked", false)".
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     ai::Mind* m = mind_of(slot);
-    if (row == kNone || !m || !neutral_of(*m)) return;
-    anger_loaded(row, *m, MonsterTag{});
+    if (row == kNone || !m) return;
+    if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});
+    if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) fn(*this, row, *m, nbt::Tag{});  // (every key missing)
 }
 
 }  // namespace server

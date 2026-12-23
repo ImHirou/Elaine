@@ -1831,7 +1831,7 @@ class Game {
         bool has_traits = false;
         u8 strength = 0;       // ...a llama's (Llama.getBreedOffspring)
         u32 type = ~0u;        // what it is, where that is not what the row of its parent says (gen::mobs::Mob::offspring)
-        i64 of_class[4] = {};  // what its class's hooks hand on to it (ClassHooks::offspring, born)
+        i64 of_class[6] = {};  // what its class's hooks hand on to it (ClassHooks::offspring, born)
         entity::Ref owner;     // Of what may be tame: whose it is from its birth, if anybody's (tame_offspring)
         bool tame = false;
     };
@@ -1948,7 +1948,8 @@ class Game {
     void hand_over_seats(u32 from, u32 to);
     u32 target_of(u32 row, const ai::Mind& mind) const;
     void set_target(u32 row, ai::Mind& mind, u32 target);
-    void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
+    void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false,
+                      bool (*only)(const Game& g, u32 other) = nullptr);
     bool can_attack(u32 row, u32 target) const;
     u32 last_hurt_by_mob(u32 row);
     bool back_since(u32 pi, u32 row,
@@ -2245,6 +2246,7 @@ class Game {
     bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool may_hold(u32 row, const ItemStack& stack) const;
+    u32 first_item_in(u32 slot, const world::Aabb& area, bool (*takes)(const ItemStack& stack)) const;
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
     void equip_heard(u32 row, u32 slot, const ItemStack& stack);
@@ -3151,6 +3153,11 @@ class Game {
     void finish_using(u32 pi, const item::Edible& e);
     void complete_using(u32 pi);
     void teleport_randomly(u32 pi, float diameter);
+    // ItemStack.finishUsingItem(level, this), of what a mob has in a slot: eaten or drunk, and what is left of it in its place.
+    void mob_consumes(u32 slot, u32 equip_slot);
+    bool mob_teleports_randomly(u32 slot, float diameter);
+    bool lands_at(double x, double& y, double z, float width, float height);
+    void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);
@@ -4954,7 +4961,9 @@ class Game {
     bool start_sleeping(u32 pi, proto::BlockPos head);
     void stop_sleep_in_bed(u32 pi, bool forceful, bool update_list);
     void tick_sleep(u32 pi);
-    bool sleeping(u32 row) const { return ents_.sleeping(row); }
+    // LivingEntity.isSleeping: in a bed - or as its class has it (a fox lies down where it stands: ClassHooks::sleeps).
+    bool sleeping(u32 row) const { return ents_.sleeping(row) || (UNLIKELY(row >= players_.size()) && sleeps_as_it_is(row)); }
+    bool sleeps_as_it_is(u32 row) const;  // (server/mobs/class_hooks.cpp)
     void resend_position(u32 pi);
     void await_answer(u32 pi);
     void send_support_blocks(u32 pi, const double from[3]);
@@ -5014,6 +5023,8 @@ class Game {
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_pot(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
                  u32 hand);  // (server/blocks/pots.cpp)
+    static bool has_glow_berries(world::BlockState state);
+    void pick_berries(proto::BlockPos pos, world::BlockState state, u32 who);
     Used use_grower(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
                     u32 hand);  // (server/blocks/growers.cpp)
     // ---- buckets (server/items/buckets.cpp)

@@ -11,6 +11,7 @@
 //   ServerPlayer.completeUsingItem, Consumable.onConsume, FoodProperties.onConsume,
 //   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  finish_using()
 //   ItemCooldowns                                                           ->  on_cooldown(), tick_cooldowns()
+//   ItemStack.finishUsingItem, of a mob (a fox)                             ->  mob_consumes()
 //
 // What a client is told is little: who sees the eater its hand state (LivingEntity's flags:
 // using, and which hand) and what it holds once more as it begins; the others the munching,
@@ -298,9 +299,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
 }
 
 // TeleportRandomlyConsumeEffect.apply, of a player: sixteen tries at a place within `diameter` of
-// where it stands, each LivingEntity.randomTeleport(x, y, z, true, #consumable_does_not_teleport_to -
-// a tag with nothing in it): down from there to the first block that can be stood on
-// (#entities_can_teleport_to), and there if its body fits in and is in no liquid.
+// where it stands, each LivingEntity.randomTeleport (lands_at).
 void Game::teleport_randomly(u32 pi, float diameter) {
     constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT: the particles along its way
     constexpr u32 kLevelEventTeleport = 2017;  // LevelEvent.PARTICLES_TELEPORT_TRAIL: from the block it left, by where it went
@@ -318,24 +317,7 @@ void Game::teleport_randomly(u32 pi, float diameter) {
             x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
             height = pose_size(ents_.pose[pi]).height;
         }
-        // randomTeleport. (No world border to hold it to; and where no chunk is there is air all the way down.)
-        const i32 bx = floor_int(xx), bz = floor_int(zz);
-        bool landed = false;
-        for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
-            --by;
-            if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
-            // checkPositionAndTeleport: this one, or none of this try.
-            const world::Aabb box = world::entity_box(xx, y, zz, 0.6f, height);
-            if (!no_collision(box)) break;
-            bool liquid = false;  // containsAnyLiquid: a block the box reaches into that holds a fluid
-            for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]) && !liquid; ++cy)
-                for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]) && !liquid; ++cz)
-                    for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]) && !liquid; ++cx)
-                        liquid = world::fluid_of(world_.block(cx, cy, cz)) != 0;
-            landed = !liquid;
-            break;
-        }
-        if (!landed) continue;
+        if (!lands_at(xx, y, zz, 0.6f, height)) continue;
         // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does. It does not reset where the connection
         // has it (resetPosition), as a command's does: this tick of its ends where it began (Game::go_back).
         const std::array<double, 3> began = players_[pi].first_good;
@@ -345,16 +327,117 @@ void Game::teleport_randomly(u32 pi, float diameter) {
         game_event(events::kTeleport, x0, y0, z0, pi);
         entity_event(pi, kEventTeleport);
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
-        // BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127)
-        const BlockPos origin{floor_int(x0), floor_int(y0), floor_int(z0)};
-        const auto packed = [](i32 from, i32 to) { return (std::clamp(to - from, -127, 127) + 127) & 255; };
-        level_event(
-            kLevelEventTeleport, origin,
-            packed(origin.x, floor_int(xx)) << 16 | packed(origin.y, floor_int(y)) << 8 | packed(origin.z, floor_int(zz)));
+        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
+                       {floor_int(xx), floor_int(y), floor_int(zz)});
         movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
         reset_impulse(pi);                               // resetCurrentImpulseContext
         return;
     }
+}
+
+// ItemStack.finishUsingItem(level, this) -> Consumable.onConsume, of what a mob has in a slot - a fox, what is in its mouth: heard as
+// a player's bite is, and what it gives given; one of it is gone. Where that was the last, what is left of it (UseRemainder: a bowl)
+// is put in its place, as its class does ("if (!remainingFood.isEmpty()) setItemSlot(slot, remainingFood)") - of more than one
+// nothing comes of that (LivingEntity.handleExtraItemsCreatedOnUse is a player's). A stack that is not consumed stays as it is.
+void Game::mob_consumes(u32 slot, u32 equip_slot) {
+    u32 row = ents_.by_slot(slot);
+    if (row == kNone) return;
+    const ItemStack used = equipment(row, equip_slot);  // (the stack as it was: what its components say is read of this)
+    const item::Edible e = item::edible_of(used);
+    if (!e.consumed()) return;
+    // emitParticlesAndSounds: "user.playSound(consumeSound, volume, pitch)". (The crumbs are the clients' own.)
+    const float eat_volume = (random() >> 63) ? 0.5f : 1.0f;
+    const float eat_pitch = 1.0f + 0.2f * (random_float() - random_float());
+    const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;
+    mob_play_sound(row, e.sound, e.drink ? 0.5f : eat_volume, e.drink ? drink_pitch : eat_pitch);
+    // "stack.consume(1, user)": taken here, before what follows, as a player's is (finish_using).
+    ents_.make_cold(row).worn[equip_slot].shrink(1);
+    worn_pending_.push_back(ents_.handle(row));
+    namespace component = gen::component;
+    const auto others = [&](bool of_the_patch) {
+        if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(row, used);
+        if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
+            std::vector<item::EffectInstance> given;
+            item::stew_effects(used, given);
+            for (const item::EffectInstance& i : given) add_effect(row, entity::Effect::of(i));
+        }
+        if (UNLIKELY(e.ominous) && item::patch_sets(used, component::kOminousBottleAmplifier) == of_the_patch)
+            add_effect(row, {120000, static_cast<u8>(gen::effect::kBadOmen), static_cast<u8>(item::ominous_amplifier(used)),
+                             entity::Effect::kShowIcon});
+        row = ents_.by_slot(slot);  // (a potion may have been its end)
+    };
+    others(true);
+    if (row != kNone && e.food)  // FoodProperties.onConsume: the bite once more, for everyone
+        play_sound(e.sound, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                   1.0f + 0.4f * (random_float() - random_float()));
+    if (row != kNone) others(false);
+    if (row != kNone && !e.effects.empty()) consume_effects(row, e.effects);
+    if (e.teleport > 0.0f && ents_.by_slot(slot) != kNone) mob_teleports_randomly(slot, e.teleport);
+    if ((row = ents_.by_slot(slot)) == kNone) return;
+    game_event_of(e.drink ? events::kDrink : events::kEat, row);
+    if (used.count() == 1 && e.remainder != item::kNoRemainder && (row = ents_.by_slot(slot)) != kNone)
+        equip_in_world(row, equip_slot, ItemStack(e.remainder, 1));
+}
+
+// TeleportRandomlyConsumeEffect.apply, of a mob: as teleport_randomly's of a player, by how large it is - it is simply there
+// (LivingEntity.randomTeleport: "teleportTo(xx, y, zz)", and its navigation stops).
+bool Game::mob_teleports_randomly(u32 slot, float diameter) {
+    constexpr u8 kEventTeleport = 46;
+    constexpr u32 kLevelEventTeleport = 2017;
+    for (u32 attempt = 0; attempt < 16; ++attempt) {
+        u32 row = ents_.by_slot(slot);
+        const double xx = ents_.x[row] + (random_double() - 0.5) * static_cast<double>(diameter);
+        const double drawn = ents_.y[row] + (random_double() - 0.5) * static_cast<double>(diameter);
+        const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
+        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
+        const double zz = ents_.z[row] + (random_double() - 0.5) * static_cast<double>(diameter);
+        if (UNLIKELY(is_passenger(row))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
+            stop_riding(row);
+            if ((row = ents_.by_slot(slot)) == kNone) return false;
+        }
+        const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
+        const PoseSize size = size_of(row);
+        if (!lands_at(xx, y, zz, size.width, size.height)) continue;
+        snap_mob(row, xx, y, zz);
+        position_passengers(row);
+        entity_event(row, kEventTeleport);
+        if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);
+        game_event(events::kTeleport, x0, y0, z0, row);
+        // "if (user instanceof Fox) { FOX_TELEPORT, NEUTRAL } else { CHORUS_FRUIT_TELEPORT, PLAYERS }"
+        const bool fox = ents_.type[row] == gen::entity_type::kFox;
+        play_sound(fox ? gen::sound::kEntityFoxTeleport : gen::sound::kItemChorusFruitTeleport,
+                   fox ? cb::Sound::kSourceNeutral : cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
+        teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)}, {floor_int(xx), floor_int(y), floor_int(zz)});
+        movers_[slot].body.fall_distance = 0;  // resetFallDistance (resetCurrentImpulseContext: a player's)
+        return true;
+    }
+    return false;
+}
+
+// LivingEntity.randomTeleport(x, y, z, .., #consumable_does_not_teleport_to - a tag with nothing in it): down from there to the
+// first block that can be stood on (#entities_can_teleport_to), and there if a body so large fits in and is in no liquid. `y`:
+// where that is. (No world border to hold it to; and where no chunk is there is air all the way down.)
+bool Game::lands_at(double x, double& y, double z, float width, float height) {
+    const i32 bx = floor_int(x), bz = floor_int(z);
+    for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
+        --by;
+        if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
+        // checkPositionAndTeleport: this one, or none of this try.
+        const world::Aabb box = world::entity_box(x, y, z, width, height);
+        if (!no_collision(box)) return false;
+        for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]); ++cy)  // containsAnyLiquid
+            for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
+                for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx)
+                    if (world::fluid_of(world_.block(cx, cy, cz)) != 0) return false;
+        return true;
+    }
+    return false;
+}
+
+// "level.levelEvent(type, origin, BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127))"
+void Game::teleport_trail(u32 type, BlockPos origin, BlockPos target) {
+    const auto packed = [](i32 from, i32 to) { return (std::clamp(to - from, -127, 127) + 127) & 255; };
+    level_event(type, origin, packed(origin.x, target.x) << 16 | packed(origin.y, target.y) << 8 | packed(origin.z, target.z));
 }
 
 }  // namespace server

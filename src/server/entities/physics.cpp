@@ -1018,7 +1018,8 @@ bool Game::push_entities(u32 row, float width, float height) {
         }
         // Entity.push(Entity): "if (!entity.noPhysics && !this.noPhysics)" - nobody pushes a dragon, nor it anybody.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverDragon)) continue;
-        if (other < np && (row < np || UNLIKELY(sleeping(other)))) continue;       // (and no player by another: see above)
+        if (row < np && other < np) continue;                                      // (and no player by another: see above)
+        if (UNLIKELY(sleeping(other))) continue;                                   // LivingEntity.push: "if (!isSleeping())"
         if (UNLIKELY(ents_.mounted(other)) && same_vehicle(other, row)) continue;  // "if (!isPassengerOfSameVehicle(entity))"
         const double from[3] = {ents_.x[other], ents_.y[other], ents_.z[other]};
         double xa, za;

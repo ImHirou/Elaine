@@ -42,21 +42,9 @@ constexpr u32 kNone = entity::kNone;
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 
-// The goal objects' fields.
-struct MeleeState {
-    ai::Path* path;       // path: from canUse to start
-    double pathed[3];     // pathedTargetX, Y, Z: where the target was when the way to it was last asked for
-    i64 last_can_use;     // lastCanUseCheck
-    i32 until_recalc;     // ticksUntilNextPathRecalculation
-    i32 until_attack;     // ticksUntilNextAttack
-    i32 raise_arm_ticks;  // ZombieAttackGoal.raiseArmTicks
-};
+// The goal objects' fields (MeleeState, AvoidState, FleeSunState: goals.hpp).
 struct SwellState {
     u64 target;  // target: whom it was after as it began (an entity handle)
-};
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid
 };
 struct LeapState {
     u64 target;
@@ -72,9 +60,6 @@ struct RangedState {
     u64 target;        // target: whom canUse last found it after (an entity handle), kept while its way is walked
     i32 attack_time1;  // attackTime + 1: -1 as it is made
     i32 see_time;      // seeTime
-};
-struct FleeSunState {
-    double wanted[3];
 };
 struct MoveTowardsState {
     u64 target;        // target: whom it was after as canUse last asked (an entity handle)
@@ -93,19 +78,17 @@ ALWAYS_INLINE BlockPos block_of(const entity::Store& e, u32 row) {
     return {floor_i(e.x[row]), floor_i(e.y[row]), floor_i(e.z[row])};
 }
 
-// Mob.lookAt(entity, 30.0f, 30.0f), of one whose eyes the target's are (xd, yd, zd) from: it turns itself, by thirty degrees at
-// the most each way.
-void look_at(double xd, double yd, double zd, float& its_yaw, float& its_pitch) {
+}  // namespace
+
+void Goals::look_at(double xd, double yd, double zd, float max, float& its_yaw, float& its_pitch) {
     const double sd = std::sqrt(xd * xd + zd * zd);
     const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f;
     const float pitch_wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875));
-    const float pitch = its_pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - its_pitch), -30.0f, 30.0f);
+    const float pitch = its_pitch + ai::clamp_f(ai::wrap_degrees(pitch_wanted - its_pitch), -max, max);
     if (std::isfinite(pitch)) its_pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
-    const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -30.0f, 30.0f);
+    const float yaw = its_yaw + ai::clamp_f(ai::wrap_degrees(yaw_wanted - its_yaw), -max, max);
     if (std::isfinite(yaw)) its_yaw = yaw;  // Entity.setYRot
 }
-
-}  // namespace
 
 const u16 Goals::kMeleeState = sizeof(MeleeState);
 const u16 Goals::kSwellState = sizeof(SwellState);
@@ -184,12 +167,11 @@ void Goals::melee_stop(T& t, const Row& row, void*) {
     ai::nav_stop(t.way().nav, t.env.pool);
 }
 
-void Goals::melee_tick(T& t, const Row& row, void* state) {
+bool Goals::melee_chase(T& t, const Row& row, void* state, u32& target) {
     MeleeState& s = *static_cast<MeleeState*>(state);
     Game& g = t.g;
-    u32 target = g.target_of(t.row, t.mind);
-    if (target == kNone) return;
-    const entity::Handle whom = g.ents_.handle(target);
+    target = g.target_of(t.row, t.mind);
+    if (target == kNone) return false;
     const double tx = g.ents_.x[target], ty = g.ents_.y[target], tz = g.ents_.z[target];
     // "mob.getLookControl().setLookAt(target, 30.0f, 30.0f)": at its eyes.
     ai::set_look_at(t.mind, tx, ty + static_cast<double>(g.size_of(target).eyes), tz, 30.0f, 30.0f);
@@ -212,6 +194,15 @@ void Goals::melee_tick(T& t, const Row& row, void* state) {
         // (adjustedTickDelay: of a goal that asks for every tick, the count itself.)
     }
     s.until_attack = std::max(s.until_attack - 1, 0);
+    return true;
+}
+
+void Goals::melee_tick(T& t, const Row& row, void* state) {
+    MeleeState& s = *static_cast<MeleeState*>(state);
+    Game& g = t.g;
+    u32 target;
+    if (!melee_chase(t, row, state, target)) return;
+    const entity::Handle whom = g.ents_.handle(target);
     if (row.kind == mobs::kGoalPolarBearMeleeAttack) {
         polar_bear_attack(t, s.until_attack, target);
         return;
@@ -410,8 +401,8 @@ void Goals::bow_tick(T& t, const Row& row, void* state) {
         if (UNLIKELY(g.is_passenger(t.row)))
             if (const u32 on = g.controlled_vehicle(t.row); on != kNone && entity_type::kInfo[g.ents_.type[on]].mob)
                 look_at(tx - g.ents_.x[on], eyes - (g.ents_.y[on] + static_cast<double>(g.size_of(on).eyes)), tz - g.ents_.z[on],
-                        g.ents_.yaw[on], g.ents_.pitch[on]);
-        look_at(tx - t.self.x, eyes - t.self.eye_y(), tz - t.self.z, t.self.yaw, t.self.pitch);
+                        30.0f, g.ents_.yaw[on], g.ents_.pitch[on]);
+        look_at(tx - t.self.x, eyes - t.self.eye_y(), tz - t.self.z, 30.0f, t.self.yaw, t.self.pitch);
     } else {
         ai::set_look_at(t.mind, tx, eyes, tz, 30.0f, 30.0f);
     }
@@ -521,9 +512,14 @@ bool Goals::flee_sun_can_use(T& t, const Row&, void* state) {
     if (!g.bright_outside()) return false;
     const phys::Body& body = g.movers_[t.slot].body;
     if (!(body.fire_ticks > 0 && !body.fire_immune)) return false;  // isOnFire
-    const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
-    if (!g.sees_sky(at)) return false;
+    if (!g.sees_sky({floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)})) return false;
     if (!g.equipment(t.row, item::equip::kHead).empty()) return false;
+    return set_wanted_pos(t, s);
+}
+
+bool Goals::set_wanted_pos(T& t, FleeSunState& s) {
+    Game& g = t.g;
+    const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
     // getHidePos: ten tries at a place within ten blocks - three up or down - that the sky is not over and that
     // it likes ("mob.getWalkTargetValue(randomPos) < 0": in the light).
     for (u32 i = 0; i < 10; ++i) {

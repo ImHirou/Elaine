@@ -826,6 +826,10 @@ void Game::die(u32 row, const DamageSource& source) {
     game_event_of(gen::game_event::kEntityDie, row);
     if ((row = ents_.resolve(self)) == kNone) return;
     const bool consumed = vitals_of(row).experience_taken;
+    if (const auto fn = hooks_of(ents_.type[row]).drops_first; UNLIKELY(fn != nullptr)) {
+        fn(*this, row, source);
+        if ((row = ents_.resolve(self)) == kNone) return;
+    }
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
     if (UNLIKELY(entity::is_horse(ents_.type[row]))) {  // AbstractHorse.dropEquipment: what it carries (mob_horse.cpp)
@@ -1100,7 +1104,8 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if (burned && !strike(dmg::kOnFire, 1.0f)) return false;
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
-        if ((hurts & phys::kHurtInWall) && !strike(dmg::kInWall, 1.0f)) return false;
+        // ("isInWall": LivingEntity's, "!isSleeping() && super.isInWall()" - of a player that sleeps the bed says so.)
+        if ((hurts & phys::kHurtInWall) && LIKELY(!sleeping(row)) && !strike(dmg::kInWall, 1.0f)) return false;
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
     if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
