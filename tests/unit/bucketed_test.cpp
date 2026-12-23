@@ -51,12 +51,16 @@ TEST(Bucketed, ATropicalFishInOneInt) {
 TEST(Bucketed, WhichTropicalFishIsDrawn) {
     // Nine in ten are one of the 22 common ones: the fifth of them is a blue sunstreak with grey stripes.
     u32 asked = 0;
-    const i32 common = entity::tropical_fish_drawn([] { return 0.89f; }, [&](u32 bound) { return asked = bound, 4u; });
+    bool is_common = false;
+    const i32 common = entity::tropical_fish_drawn([] { return 0.89f; }, [&](u32 bound) { return asked = bound, 4u; }, is_common);
     EXPECT_EQ(asked, 22u);
+    EXPECT_TRUE(is_common);
     EXPECT_EQ(common, entity::pack_tropical_fish(256, 11, 7));
     // ...the others whatever there is: a pattern, a colour, a colour.
     u32 bounds[3] = {}, n = 0;
-    const i32 any = entity::tropical_fish_drawn([] { return 0.91f; }, [&](u32 bound) { return bounds[n++] = bound, bound - 1; });
+    const i32 any =
+        entity::tropical_fish_drawn([] { return 0.91f; }, [&](u32 bound) { return bounds[n++] = bound, bound - 1; }, is_common);
+    EXPECT_FALSE(is_common);
     EXPECT_EQ(n, 3u);
     EXPECT_EQ(bounds[0], 12u);
     EXPECT_EQ(bounds[1], 16u);

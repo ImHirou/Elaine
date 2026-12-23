@@ -289,20 +289,17 @@ i32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
             return c ? c->success : 0;  // "commandBlockEntity.getCommandBlock().getSuccessCount()": as many as there are
         }
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
-                                    // is blocked
+                                    // is blocked (server/blocks/block_entities.cpp: chest_blocked)
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
             if (!ref || (ref->data & kOpaqueBlockEntity)) return 0;
-            const auto blocked = [&](BlockPos at) {
-                return (st::kFlags[world_.block(at.x, at.y + 1, at.z)] & st::kRedstoneConductor) != 0;
-            };
             const ItemStack* halves[2] = {chests_[ref->data].items, nullptr};
             u32 count = 1;
-            if (blocked(pos)) return 0;
+            if (chest_blocked(pos)) return 0;
             if (has_loot_table(ref->data) && !unpack_loot(ref->data)) return 0;
             BlockPos other;
             if (chest_other_half(state, pos, other)) {
                 const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
-                if (!second || (second->data & kOpaqueBlockEntity) || blocked(other)) return 0;
+                if (!second || (second->data & kOpaqueBlockEntity) || chest_blocked(other)) return 0;
                 if (has_loot_table(second->data) && !unpack_loot(second->data)) return 0;
                 // (DoubleBlockCombiner: the first is the one whose `type` is right - the left half as one looks at it.)
                 const bool first_is_this = (off / props::chest::kTypeStride % 3) == 2;

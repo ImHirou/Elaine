@@ -389,6 +389,7 @@ u32 Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, BeeR
     const double delta = blocked ? 0.0 : 0.55 + static_cast<double>(size.width / 2.0f);
     snap_mob(row, x + delta * world::kStepX[facing], y - static_cast<double>(size.height / 2.0f),
              z + delta * world::kStepZ[facing]);
+    tracker_.created_as_it_is(row);  // (it is added to its level there: nobody is shown one in the middle of its hive)
     play_sound(gen::sound::kBlockBeehiveExit, cb::Sound::kSourceBlocks, x, y, z, 1.0f, 1.0f);
     game_event(events::kBlockChange, pos, row, world_.block(pos.x, pos.y, pos.z));
     return slot;

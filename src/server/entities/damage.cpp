@@ -161,16 +161,20 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
     const entity::Cold* cold = ents_.cold(row);
-    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch: a baby's is half as high again; a bat's is 0.95 of it
+    // LivingEntity.getVoicePitch: a baby's is half as high again - a zombie villager's twice as high -; a bat's is 0.95 of it
+    if (e.pitch != dmg::kPitchOne) {
         const bool baby = UNLIKELY(cold != nullptr) && is_small(row, *cold);  // LivingEntity.isBaby, and a zombie's
-        pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
+        const float young = UNLIKELY(e.pitch == dmg::kPitchYoungTwo) ? 2.0f : 1.5f;
+        pitch = (random_float() - random_float()) * 0.2f + (baby ? young : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
     if (const auto fn = hooks_of(type).pitch; UNLIKELY(fn != nullptr)) pitch = fn(*this, row, pitch);
     pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
-    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume * louder, pitch,
+    float volume = e.volume;
+    if (const auto fn = hooks_of(type).volume; UNLIKELY(fn != nullptr)) volume = fn(*this, row, volume);
+    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch,
                player ? row : kNone);
 }
 
@@ -357,9 +361,11 @@ i32 Game::safe_for(u32 row) const {
 // Entity.isInvulnerableToBase.
 // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)", and its class's.
 bool Game::invulnerable_to(u32 row, const DamageSource& source) const {
-    if (invulnerable_to_base(row, source) || immune_to(row, source)) return true;
-    const auto fn = hooks_of(ents_.type[row]).invulnerable;
-    return UNLIKELY(fn != nullptr) && fn(*this, row, source);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if ((invulnerable_to_base(row, source) || immune_to(row, source)) &&
+        !(UNLIKELY(own_code.vulnerable != nullptr) && own_code.vulnerable(*this, row, source)))
+        return true;
+    return UNLIKELY(own_code.invulnerable != nullptr) && own_code.invulnerable(*this, row, source);
 }
 
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
@@ -485,7 +491,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
     // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
     if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
-        hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet
+        if (player) hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet: Player's alone
         damage *= 0.75f;
     }
     damage = entity::finite_damage(damage);
@@ -709,7 +715,8 @@ bool Game::immune_to(u32 row, const DamageSource& source) const {
 
 // LivingEntity.doHurtEquipment(source, damage, slots): what a hit wears off what is worn - a
 // quarter of it, a point at least, off every piece in `first .. last` that is worn to be worn
-// down (Equippable.damageOnHurt) and that this kind of damage can touch. (Whose armor wears at all: after_armor.)
+// down (Equippable.damageOnHurt) and that this kind of damage can touch. Whose armor wears at all is the caller's to ask:
+// nobody's but a player's, and what is on the body of a wolf and of a horse.
 void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last) {
     if (!(damage > 0.0f)) return;
     const i32 by = hit::armor_wear(damage);
@@ -800,7 +807,7 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (player)
         record_damage(row, source, damage);
     else if (UNLIKELY(entity::is_tamable(ents_.type[row])))
-        record_fight(row, source, damage);  // (any other mob's CombatTracker is read by nobody)
+        record_fight(row, source, damage);  // (any other mob's CombatTracker is read for the log alone, if it has a name)
     set_health(row, health(row) - damage);
     // LivingEntity's own - not Player's, which is written without it - takes what got through off
     // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none
@@ -1050,14 +1057,10 @@ void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distanc
             entity_event(row, kEventHoneyFall);
             cause_fall_damage(row, distance, 0.2f, dmg::kFall);
             break;
-        case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
-            // (...but a horse is heard to land all the same - AbstractHorse.causeFallDamage -, a creeper's fuse is shorter for
-            // it, whatever a class does ahead of the hurt it does - a breeze is heard -, and a cart of TNT goes off:
-            // MinecartTNT.causeFallDamage asks how far it fell and nothing else.)
-            if (UNLIKELY(entity::is_horse(ents_.type[row]) || entity::is_cart(ents_.type[row]) ||
-                         ents_.type[row] == entity_type::kCreeper || hooks_of(ents_.type[row]).fell) &&
-                !carefully)
-                cause_fall_damage(row, distance, 0.0f, dmg::kFall);
+        case gp::kFallSlime:  // "if (!entity.isSuppressingBounce()) entity.causeFallDamage(fallDistance, 0.0f, fall())"
+            // (Of everybody: it hurts nobody, but a horse and a breeze are heard to land, a creeper's fuse is shorter for it, a
+            // cart of TNT goes off - and who rides falls as far.)
+            if (!carefully) cause_fall_damage(row, distance, 0.0f, dmg::kFall);
             break;
         case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
         case gp::kFallPowderSnow: {  // no hurt: the thud alone
@@ -1186,14 +1189,20 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const double landed_distance = body.landed_distance;
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
-    const bool stepped = body.stepped, melted = body.melted;
+    const bool stepped = body.stepped;
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
-    const BlockPos melt_at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
     body.stepped = false;
     body.hurts = 0, body.landed = false;
-    body.freezes = 0, body.ignited = body.melted = false;
-    // (`body` is not touched again: what melts may drop what lay on it, and a hit may make entities - which moves the Movers.)
-    if (UNLIKELY(melted)) melt(melt_at, row);  // powder snow, a cauldron: what burns in it melts it, takes a level of it
+    body.freezes = 0, body.ignited = false;
+    // (Once its blocks have had their turn `body` is not touched again: what melts may drop what lay on it, and a hit may make
+    // entities - which moves the Movers.) Powder snow, a cauldron: what burns in it melts it, takes a level of it - while it
+    // lives (Entity.checkInsideBlocks: "if (!this.isAlive()) return false").
+    if (UNLIKELY(body.melted)) {
+        if (alive(row))
+            melt_all(body, row);
+        else
+            body.melted = 0;
+    }
     const entity::Handle self = ents_.handle(row);
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);
@@ -1214,7 +1223,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     }
     // Entity.move ends with its step (applyMovementEmissionAndPlaySound): behind the fall, before the blocks' effects.
     if (phys::Body& now = movers_[ents_.slot[row]].body; now.heard) play_step(row, now);
-    if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully);
+    if (UNLIKELY(stepped)) stepped_on(row, stepped_at, carefully || steps_carefully(row));
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
     if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
     if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;

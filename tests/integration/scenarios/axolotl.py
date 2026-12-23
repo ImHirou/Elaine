@@ -50,8 +50,9 @@ def test_axolotl_hunts_what_swims_and_then_nobody_for_two_minutes(srv: Server):
     assert "Cod" in memory["visible_mobs"] and "Pig" in memory["visible_mobs"], memory
     assert (memory["nearest_attackable"], memory["attack_target"], memory["has_hunting_cooldown"]) == ("-", "-", "-"), memory
 
-    # The cod in the water: it is after it with its sensors' next turns - and here it may go there.
-    run_command(a, "tp @e[tag=cod,limit=1] 16.5 -59.5 8.5")
+    # The cod in the water: it is after it with its sensors' next turns - and here it may go there. (On the bottom, as it is itself: it
+    # reaches 0.83 of a block to every side, and neither up nor down.)
+    run_command(a, "tp @e[tag=cod,limit=1] 16.5 -60 8.5")
     run_command(a, "attribute @e[tag=lotl,limit=1] movement_speed base set 1")
     del a.sounds[:]
     assert _until(a, lambda: _memories(a, lotl)["attack_target"] == "Cod", 45) is not None, _brain(a, lotl)
@@ -68,7 +69,7 @@ def test_axolotl_hunts_what_swims_and_then_nobody_for_two_minutes(srv: Server):
     assert cod.id not in a.entities
 
     # Another beside it: not for a while. And a drowned, which it is after whatever it has eaten.
-    run_command(a, 'summon cod 16.5 -59.5 8.5 {NoAI:1b,CustomName:"Other"}')
+    run_command(a, 'summon cod 16.5 -60 8.5 {NoAI:1b,CustomName:"Other"}')
     run_command(a, "attribute @e[tag=lotl,limit=1] movement_speed base set 0")
     step_game(a, 45)
     memory = _memories(a, lotl)
@@ -82,29 +83,31 @@ def test_axolotl_plays_dead_when_it_is_hurt_in_water(srv: Server):
     """Hurt by somebody in the water, one time in three it plays dead (Axolotl.hurtServer: here with less than half its health, so
     that the draw of the damage does not matter) - for two hundred ticks, which its viewers are told. It lies where it is, mends by a
     regeneration of its own (PlayDead: a point every fifty ticks), and whoever would be after it is not (canBeSeenAsEnemy). Hurt by
-    nobody, or on land, none does."""
+    nobody, or on land, none does; nor does one with NoAI, whose tag would say so."""
     a = brain_start(srv)
     _axolotl_pool(a, 11, 5, 20, 12)
     places = [(x + 0.5, z + 0.5) for x in range(11, 21, 2) for z in range(5, 13, 2)]
     wet = [_axolotl(a, x, z, 'Health:6f,Silent:1b,Tags:["wet"],CustomName:"Lotl",' + NO_SPEED) for x, z in places]
+    still = _axolotl(a, 12.5, 6.5, "Health:6f,Silent:1b,NoAI:1b")
     dry = [_axolotl(a, 24.5 + i % 5, 5.5 + i // 5, 'Health:6f,Silent:1b,Tags:["dry"],' + NO_SPEED) for i in range(20)]
     step_game(a, 2)
     # (That none of either twenty did in three hits, if one time in three they might, is one time in 37 billion.)
+    hits = lambda whom, how: _ask_all(a, [f"damage {_dashed(e)} 1 minecraft:{how}" for e in whom])      # noqa: E731
     for _ in range(3):
-        run_command(a, "execute as @e[tag=wet] run damage @s 1 minecraft:generic")
-        run_command(a, "execute as @e[tag=dry] run damage @s 1 minecraft:mob_attack by @a[limit=1]")
+        hits(wet, "generic")
+        hits(dry, "mob_attack by @s")
     # (...and a hit counts again: for ten ticks one that is worth no more hurts nobody, and nobody is remembered for it.)
     step_game(a, 12)
     assert not any(map(_axolotl_plays_dead, wet + dry))
     # Two hits each: that none does is one time in eleven million ((4/9)^20), that all do one in 127000 ((5/9)^20).
     for _ in range(2):
-        run_command(a, "execute as @e[tag=wet] run damage @s 1 minecraft:mob_attack by @a[limit=1]")
+        hits(wet + 10 * [still], "mob_attack by @s")
     step_game(a, 1)
     lying = [e for e in wet if _axolotl_plays_dead(e)]
     assert 0 < len(lying) < len(wet), len(lying)
+    assert "play_dead_ticks" not in _entity_tag(a, _dashed(still), "Brain")       # (twenty hits: one time in 3300 it would have none)
     lotl = lying[0]
-    run_command(a, f"tag {_by_uuid(lotl)} add lotl")
-    run_command(a, "kill @e[type=axolotl,tag=!lotl]")
+    _ask_all(a, [f"kill {_dashed(e)}" for e in wet + dry + [still] if e is not lotl])
     told = _brain(a, lotl)
     assert told["activities"] == ["core", "play_dead"] and _memories(a, lotl)["play_dead_ticks"] == "199", told
     # Whoever hurt it is remembered with its sensor's next turn, of twenty ticks, and then it mends (PlayDead asks for both). There
@@ -112,7 +115,7 @@ def test_axolotl_plays_dead_when_it_is_hurt_in_water(srv: Server):
     assert _until(a, lambda: _does(a, lotl, "PlayDead"), 20) is not None, _brain(a, lotl)
     memory = _memories(a, lotl)
     assert (memory["hurt_by_entity"], memory["walk_target"], memory["look_target"]) == ("Alice", "-", "-"), memory
-    assert "regeneration" in _entity_tag(a, "@e[tag=lotl,limit=1]", "active_effects")
+    assert "regeneration" in _entity_tag(a, _dashed(lotl), "active_effects")
     left = int(memory["play_dead_ticks"])
     assert 178 <= left <= 198, memory
     # A zoglin, which is after anything alive, sees it and lets it be.
@@ -129,28 +132,30 @@ def test_axolotl_plays_dead_when_it_is_hurt_in_water(srv: Server):
     assert _brain(a, lotl)["activities"] == ["core", "idle"] and (memory["play_dead_ticks"], memory["hurt_by_entity"]) == ("-", "-"), memory
     assert _until(a, lambda: _memories(a, zoglin)["attack_target"] == "Lotl", 45) is not None, _memories(a, zoglin)
     # (Six points, less two, and four more: at 200, 150, 100 and 50 ticks of the effect.)
-    assert _entity_tag(a, "@e[tag=lotl,limit=1]", "Health") == "8.0f"
+    assert _entity_tag(a, _dashed(lotl), "Health") == "8.0f"
 
 
 @test()
 def test_axolotl_helps_who_kills_what_it_is_after(srv: Server):
     """Axolotl.onStopAttacking, applySupportingEffects: whom it is after dies, a player killed it and is within twenty blocks - that
-    player has five seconds of regeneration, and mining fatigue no more; the next time so much longer. What dies by itself, or while
-    the player is further away, brings nobody anything."""
+    player has five seconds of regeneration, and mining fatigue no more; who has some has so much more of it, unless that is two
+    minutes or longer. What dies by itself, or while the player is further away, brings nobody anything."""
     a = brain_start(srv)
     E = mc.EFFECT
     _axolotl_pool(a, 11, 5, 18, 11)
     lotl = _axolotl(a, 13.5, 8.5, NO_SPEED + ',Tags:["lotl"]')
     run_command(a, "effect give @s mining_fatigue infinite")
 
-    def fought(how: str) -> None:
-        """A drowned that it is after dies so."""
+    def fought(how: str) -> int:
+        """A drowned that it is after dies so: how much of her first effect she had left just before."""
         run_command(a, 'summon drowned 16.5 -60 8.5 {NoAI:1b,Silent:1b,CustomName:"Prey",Tags:["prey"]}')
         assert _until(a, lambda: _memories(a, lotl)["attack_target"] == "Prey", 45) is not None, _brain(a, lotl)
+        had = int(_entity_tag(a, "@s", "active_effects[0].duration"))
         run_command(a, f"damage @e[tag=prey,limit=1] 100 {how}")
         step_game(a, 2)
         assert _memories(a, lotl)["attack_target"] == "-", _brain(a, lotl)
         settle(a)
+        return had
 
     mine = a.effects[a.entity_id]
     fought("minecraft:generic")
@@ -158,14 +163,16 @@ def test_axolotl_helps_who_kills_what_it_is_after(srv: Server):
     step_game(a, 22)
     fought("minecraft:player_attack by @s")
     assert set(mine) == {E["kRegeneration"]}, mine
-    amplifier, first, _ = mine[E["kRegeneration"]]
-    assert amplifier == 0 and 98 <= first <= 100, mine
+    assert mine[E["kRegeneration"]][:2] == (0, 100), mine
+    # (A player's effects run on while the game stands still, some loops to a command.)
     step_game(a, 22)
-    fought("minecraft:player_attack by @s")
-    # (What is left of the first - 22 ticks and one to 45 more have gone by, and two or so in which the drowned was hit - and a
-    # hundred.)
-    amplifier, second, _ = mine[E["kRegeneration"]]
-    assert amplifier == 0 and 125 <= second <= 180, mine
+    run_command(a, "effect give @s regeneration 100")
+    had = fought("minecraft:player_attack by @s")
+    amplifier, more, _ = mine[E["kRegeneration"]]
+    assert amplifier == 0 and had < 2000 and had + 60 <= more <= had + 100, (had, mine)
+    step_game(a, 22)
+    run_command(a, "effect give @s regeneration 600")
+    assert fought("minecraft:player_attack by @s") > 2399 and mine[E["kRegeneration"]][:2] == (0, 12000), mine
 
     # Twenty-five blocks from it: nothing.
     run_command(a, "effect clear @s")
@@ -231,18 +238,17 @@ def test_axolotl_stays_if_it_was_in_a_bucket_and_hunts_no_sooner_for_it(srv: Ser
     assert full[0] == I["kAxolotlBucket"] and full[2]["kBucketEntityData"]["HuntingCooldown"] == 1000, full
 
     def let_out(tag: str, holds: str) -> None:
+        """Out of a bucket with this tag, and heard."""
         run_command(a, "clear @s")
-        run_command(a, f"give @s axolotl_bucket{holds}")
+        run_command(a, f'give @s axolotl_bucket[entity_data={{id:"minecraft:axolotl",Tags:["{tag}"]}}{holds}]')
         hold(a, 0)
         del a.sounds[:]
         use(a, 1, -90.0, 60.0)
-        settle(a)
-        run_command(a, f"tag @e[type=axolotl,tag=!known,limit=1] add {tag}")
-        run_command(a, f"tag @e[tag={tag}] add known")
+        collect(a)
         assert mc.SOUND["kEntityAxolotlIdleAir"] in [s[0] for s in a.sounds], a.sounds      # (it has not looked yet where it is)
         setblock(a, (9, -60, 8), "air")
 
-    let_out("sated", "[bucket_entity_data={HuntingCooldown:700L}]")
+    let_out("sated", ",bucket_entity_data={HuntingCooldown:700L}")
     assert _axolotl_cooldown(a, "sated") == 700
     step_game(a, 10)
     assert _axolotl_cooldown(a, "sated") == 690
@@ -255,8 +261,7 @@ def test_axolotl_stays_if_it_was_in_a_bucket_and_hunts_no_sooner_for_it(srv: Ser
     for tag, more in (("plain", ""), ("caught", ",FromBucket:1b"), ("named", ',CustomName:"Lotl"')):
         run_command(a, f'summon axolotl {x} {y} {z} {{NoAI:1b,Tags:["{tag}"]{more}}}')
     step_game(a, 5)
-    there = lambda: [tag for tag in ("plain", "caught", "named")     # noqa: E731
-                     if run_command(a, f"tag @e[tag={tag}] list")["said"][0] != failure(tr("argument.entity.notfound.entity"))]
+    there = lambda: [tag for tag in ("plain", "caught", "named") if not _no_tag(a, f"@e[tag={tag},limit=1]", "UUID")]    # noqa: E731
     assert there() == ["plain", "caught", "named"]
     run_command(a, f"tp @s {x + 135} {y} {z}")
     step_game(a, 5)
@@ -266,15 +271,65 @@ def test_axolotl_stays_if_it_was_in_a_bucket_and_hunts_no_sooner_for_it(srv: Ser
 @test()
 def test_axolotl_out_of_the_water_goes_back_to_it(srv: Server):
     """On land it looks for water within six blocks (TryFindLiquid, of #axolotl_tries_to_find) and is in it before long; where there
-    is none it does not know where to. In the water it does not look."""
+    is none it does not know where to."""
     a = brain_start(srv)
     run_command(a, "fill 14 -61 6 17 -61 10 water")
     lotl = _axolotl(a, 11.5, 8.5, 'Tags:["lotl"]')
     lost = _axolotl(a, 11.5, 30.5, 'Tags:["lost"],' + NO_SPEED)
     wet = lambda e: 14 <= e.pos[0] <= 18 and 6 <= e.pos[2] <= 11 and e.pos[1] < -60.2       # noqa: E731
-    # (It looks in its first tick, and goes three blocks by 0.165 of one a tick: 0.15 of its speed, half of that on land, over what
-    # the ground leaves of it, 1 - 0.546.)
+    # (It looks in its first tick, and goes three blocks by 0.0124 of one a tick: a speed of 0.15, half of that on land - which is its
+    # input as well as what that is multiplied by, 0.0056 - over what the ground takes of it, 1 - 0.546.)
     step_game(a, 1)
     assert re.search(r"x=14, y=-61, z=\d+", _memories(a, lotl)["walk_target"]), _memories(a, lotl)
-    assert _until(a, lambda: wet(lotl), 200) is not None, (lotl.pos, _brain(a, lotl))
+    assert _until(a, lambda: wet(lotl), 500) is not None, (lotl.pos, _brain(a, lotl))
     assert not re.search(r"y=-61", _memories(a, lost)["walk_target"]), _memories(a, lost)
+
+
+@test()
+def test_axolotl_comes_in_groups_of_two_kinds_and_their_young():
+    """Axolotl.finalizeSpawn of those that come by themselves (NaturalSpawner, in the lush caves, in water over clay): the first of a group
+    draws two of the four common kinds, and each of the group is one of the two; the first two are grown, and whoever comes behind them
+    is young. In a flat world of that biome, of clay and three blocks of water over it, twenty times."""
+    world = tempfile.mkdtemp(prefix="world-axolotls-")
+    srv = None
+    try:
+        # (What kind of world it is, the world says: one is made for its file, and begun anew with another biome and other layers.)
+        srv = Server(EXE, world=world)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            meta = json.load(f)
+        meta["generator"].update(biome="minecraft:lush_caves", layers=[{"block": "minecraft:bedrock", "height": 1}] + 20 * [
+            {"block": "minecraft:clay", "height": 1}, {"block": "minecraft:water", "height": 3}])
+        for key in ("spawn", "spawn_angle", "spawn_dimension"):
+            meta.pop(key, None)
+        shutil.rmtree(world)
+        os.mkdir(world)
+        with open(os.path.join(world, "world.json"), "w") as f:
+            json.dump(meta, f)
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=10)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "gamerule spawn_mobs true")
+        young = lambda e: e.data.get(mc.AGEABLE_DATA["kBaby"], (0, False))[1]       # noqa: E731
+        kind = lambda e: e.data.get(mc.AXOLOTL_DATA["kVariant"], (0, 0))[1]         # noqa: E731
+        came = lambda: [e for _, e in sorted(of_type(a, "kAxolotl").items())]       # noqa: E731   (a new entity's id is the next one)
+        assert _until_by(a, lambda: any(map(young, came())), 200, 1), came()
+        # Whose group is whose nobody says; but behind two grown ones each time, and no fewer, are the young of theirs.
+        order = "".join("y" if young(e) else "g" for e in came())
+        assert re.fullmatch(r"(ggy*|g)*", order), order
+        for group in re.finditer(r"ggy+", order):
+            kinds = {kind(e) for e in came()[group.start():group.end()]}
+            assert len(kinds) <= 2 and kinds <= {0, 1, 2, 3}, (order, kinds)
+        assert all(-24000 <= int(_entity_tag(a, _by_uuid(e), "Age")) < -23000 for e in came() if young(e))
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv is not None:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)

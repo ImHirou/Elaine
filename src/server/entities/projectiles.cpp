@@ -129,7 +129,7 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotExperienceBottle: return phys::kExperienceBottle;
         case kShotSmallFireball:
         case kShotWitherSkull: return phys::kHurting;  // (a blue one is slower: phys::kBlueSkull, which tick_fireball takes)
-        case kShotLargeFireball:  // (EntityTypes.FIREBALL: a block wide as well)
+        case kShotLargeFireball:                       // (EntityTypes.FIREBALL: a block wide as well)
         case kShotDragonFireball: return phys::kDragonFireball;
         case kShotWindCharge:
         case kShotBreezeWindCharge: return phys::kWindCharge;
@@ -670,9 +670,10 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
         ents_.flags[row] |= flag::kSyncVelocity;
     // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)".
     if (UNLIKELY(body.melted)) {
-        const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
-        body.melted = false;
-        if (shot_may_interact(slot)) melt(at, row);
+        if (shot_may_interact(slot))
+            melt_all(body, row);
+        else
+            body.melted = 0;
     }
     movers_[slot].body.freezes = 0, movers_[slot].body.ignited = false;
 }
