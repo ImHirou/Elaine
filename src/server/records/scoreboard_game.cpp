@@ -9,6 +9,7 @@
 #include "server/game.hpp"
 #include "server/records/score_holders.hpp"
 #include "server/records/scores.hpp"
+#include "server/records/tracks.hpp"
 #include "text/component.hpp"
 
 namespace server {
@@ -206,15 +207,15 @@ void Game::Scores::kill(Game& g, u32 victim) {
         teams = board.wants(criterion::kTeamKill + c) || board.wants(criterion::kKilledByTeam + c);
     if (LIKELY(!teams && !board.wants(criterion::kTotalKillCount) && !(player && board.wants(criterion::kPlayerKillCount))))
         return;
-    u32 row = kNone;
+    const u32 row = Tracks::kill_credit(g, victim);
     const Roster::Row* away = nullptr;
-    if (entity::Ref& by = g.vitals_of(victim).by_player; by.some) {
-        row = g.referred(by);
-        if (row >= g.players_.size()) row = kNone, away = g.others_.who(by.id);
-    } else if ((row = g.last_hurt_by_mob(victim)) >= g.players_.size()) {
+    if (row == kNone) {
+        const entity::Ref& by = g.vitals_of(victim).by_player;
+        away = by.some ? g.others_.who(by.id) : nullptr;
+        if (!away) return;
+    } else if (row >= g.players_.size() || row == victim) {  // "if (victim == this) return"
         return;
     }
-    if (row == victim || (row == kNone && !away)) return;  // "if (victim == this) return"
     const auto count = [&](criterion::Id of) {
         if (row != kNone) return g.score_add(row, of, 1);
         if (!board.wants(of)) return;

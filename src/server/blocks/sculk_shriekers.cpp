@@ -149,10 +149,11 @@ void Game::shrieker_respond(BlockPos pos, BlockState state, i32 level) {
 }
 
 // Warden.applyDarknessAround(level, position, source, radius), a shrieker's and a warden's own: "new MobEffectInstance(
-// MobEffects.DARKNESS, 260, 0, false, false)" - for who has none of it, or not ten seconds of it. (A warden is on no side.)
-void Game::apply_darkness_around(double x, double y, double z, double radius) {
+// MobEffects.DARKNESS, 260, 0, false, false)" - for who has none of it, or not ten seconds of it. (`source`: the warden
+// itself; of a shrieker "null".)
+void Game::apply_darkness_around(double x, double y, double z, double radius, u32 source) {
     const double at[3] = {x, y, z};
-    effect_on_players_around(kNone, at, radius, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0}, kDarknessKept);
+    effect_on_players_around(source, at, radius, {kDarknessTicks, static_cast<u8>(gen::effect::kDarkness), 0, 0}, kDarknessKept);
 }
 
 // trySummonWarden: SpawnUtil.trySpawnMob(WARDEN, TRIGGERED, level, pos, 20, 5, 6, ON_TOP_OF_COLLIDER, false).

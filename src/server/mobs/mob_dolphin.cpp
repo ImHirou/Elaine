@@ -16,8 +16,7 @@
 // the dolphin where it is, its goal running, until it is told: what it does then - the sparks, and that it sets off - is what
 // vanilla has it do at once.
 //
-// What is NOT here, for nobody on a server is told: its wake and the sparks of event 38 ("addParticle": a client's); and the
-// advancement of what it picked up (LivingEntity.onItemPickup).
+// What is NOT here, for nobody on a server is told: its wake and the sparks of event 38 ("addParticle": a client's).
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -172,6 +171,7 @@ struct ClassCode<Dolphin> {
         u32 row = g.ents_.by_slot(slot);
         if (!g.equipment(row, item::equip::kMainhand).empty()) return false;
         const ItemStack found = g.ents_.item[g.ents_.by_slot(item)];
+        g.item_picked_up(row, item);
         g.equip_in_world(row, item::equip::kMainhand, found);
         row = g.ents_.by_slot(slot);
         g.ents_.make_cold(row).drop_chance[item::equip::kMainhand] = pickup::kGuaranteedDrop;

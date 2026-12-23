@@ -22,8 +22,7 @@
 //   * a predicate on an entity's slots, which knows hands and what is worn (/item reaches its eight, from 300 on: `slots`);
 //   * the world's own sequence for what it gives (the table's "random_sequence": what the first, the second ingot of a world
 //   gives goes
-//     by its seed): Game::mob_loot draws all that a mob gives by the game's source. The odds are the same;
-//   * the advancements (THROWN_ITEM_PICKED_UP_BY_ENTITY, "distract_piglin" and its like).
+//     by its seed): Game::mob_loot draws all that a mob gives by the game's source. The odds are the same.
 #include "server/mobs/piglin_ai.hpp"
 
 #include <algorithm>
@@ -510,6 +509,7 @@ void ClassCode<Piglin>::throw_to(T& t, std::span<const ItemStack> stacks, const 
 // eats, once in ten seconds; what is better than what it has it wears or holds; the rest it carries.
 void ClassCode<Piglin>::pick_up_item(T& t, u32 lies) {
     Game& g = t.g;
+    g.item_picked_up(t.row, lies);
     stop_walking(t);
     const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
     const u32 count = found.item() == it::kGoldNugget ? found.count() : 1;

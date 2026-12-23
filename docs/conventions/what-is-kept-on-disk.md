@@ -29,7 +29,8 @@ same rules (a version byte, a reader that refuses, a file that is whole or new),
 
 **Whose a file is** (`dimensions.md`, "On disk"): a dimension's chunks are its game's, in a directory of their own
 (`chunks/minecraft/<dimension>/`, `WorldInfo::chunk_dir`); a map's file is the game's whose dimension it shows (the
-file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json` and `ops.json`
+file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json`, `ops.json`
+and the other lists of who may come in (`access.md`: vanilla's files, and `access.json`)
 are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written when that is, out of the one store every game
 writes (`records.md`: one that is refused is an empty scoreboard); `portals.bin`, beside a dimension's chunks, is its game's (where its nether
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing

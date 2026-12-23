@@ -859,6 +859,7 @@ Game::Used Game::use_empty_map(u32 pi, u32 hand) {
         return Used::kFail;
     }
     consume(pi, hand);
+    award_stat(pi, stat::used(gen::item::kMap));
     entity_sound(ents_.slot[pi], gen::sound::kUiCartographyTableTakeResult, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
     const u32 id = new_map(static_cast<i32>(std::floor(ents_.x[pi])), static_cast<i32>(std::floor(ents_.z[pi])), 0);
     maps_[id]->unlimited = false;

@@ -29,6 +29,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
+#include "server/records/tracks.hpp"
 
 namespace server {
 
@@ -347,6 +348,7 @@ void Game::leave(u32 pi, Departure& d) {
     row.listed_ns = p.listed_ns;
     row.seen_credits = p.seen_credits;
     row.uuid = p.uuid;
+    row.address = p.address;
     row.name = p.name;
     row.profile = p.profile_wire;
     others_.put(seat, std::move(row));
@@ -354,6 +356,7 @@ void Game::leave(u32 pi, Departure& d) {
     // ---- the Player itself, moved - and its row out of every table (whoever saw it: remove_entities).
     slot_to_player_[p.reactor][p.slot] = kNone;
     static_cast<Crossing&>(*t->session).player = std::move(p);
+    p.listens = 0;  // (its advancements went with it: whatever happens to what is left asks for none)
     drop_player_row(pi);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
     Departed& gone = departed_.emplace_back();
@@ -602,6 +605,8 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
                                exact ? a.yaw : data.yaw, exact ? a.pitch : data.pitch, c.view, c.chat_visibility, exact);
     Player& p = players_[pi];
     const u32 seat = t.seat;
+    // (What of its advancements changed over there and nobody told it: this game's to tell.)
+    if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
     chat_index_[pi] = c.chat_index;
     senders_[pi].desired = c.chunks_desired;
     senders_[pi].quota = c.chunks_quota;
@@ -738,6 +743,7 @@ void Game::arrive(Traveller& t) {
         Arrival on = a;
         on.kind = t.placed.on_kind;
         on.from = static_cast<u8>(dimension_);
+        if (on.left == Arrival::kNoOther) on.left = data.dimension;
         if (mark_leaving(pi, t.placed.on, on)) {
             Departure& d = *departure_of(pi);
             d.vehicle = std::move(t.vehicle);
@@ -773,6 +779,11 @@ void Game::arrive(Traveller& t) {
         apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
         prepare_tracker();
         tracker_.appear(pi, out_.data());
+        // "this.triggerDimensionChangeTriggers(oldLevel)" - and, a little before it, "if (lastDimension == Level.OVERWORLD &&
+        // newLevel.dimension() == Level.NETHER) enteredNetherPosition = position()": where it stood as it left, as its file has
+        // it. (One that could be placed nowhere, and is back, has changed none.)
+        const u32 old = a.left == Arrival::kNoOther ? data.dimension : a.left;
+        if (LIKELY(old != dimension_)) Tracks::changed_dimension(*this, pi, old, {data.x, data.y, data.z});
         if (UNLIKELY(c.used.item != 0)) stop_used_before(pi, c.used);  // "this.stopUsingItem()"
         send(pi, cb::PlayerAbilities{p.abilities().flags});
         send_level_info(pi);
@@ -922,7 +933,7 @@ void Game::settle(Traveller& t) {
 // same but for who came, went or changed its game mode in the loop it was on its way - in a dimension whose
 // word the other game had not read when it left: told here, to it alone, as PlayerList tells it.
 void Game::tell_tab(u32 pi, const Traveller& t) {
-    const u32 seats = static_cast<u32>(s_.max_players);
+    const u32 seats = s_.seats();
     std::vector<const Traveller::Listed*> listed(seats, nullptr);  // (once a crossing: not a tick's)
     for (const Traveller::Listed& l : t.tab)
         if (l.seat < seats) listed[l.seat] = &l;

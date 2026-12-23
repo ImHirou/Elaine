@@ -18,8 +18,6 @@
 // a menu does is server/items/inventory.cpp.
 //
 // What is NOT here:
-//   * the recipes a furnace has used are remembered for the experience they are worth, and given to nobody
-//     (the recipe book: there is none);
 //   * comparators (affectNeighborsAfterRemoval, getAnalogOutputSignal): there are none;
 //   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
 //   * what a leaving player has on a menu's cursor or in a crafting grid is not dropped: a
@@ -37,6 +35,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/piglins.hpp"
+#include "server/records/criteria.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 #include "worldgen/climate.hpp"
@@ -224,7 +223,7 @@ Game::Used Game::cannot_watch(u32 pi) {
 // A table that makes a map has to know where the map leads, and that is a search (server/items/maps.cpp):
 // which maps the table makes is found by running it dry, the searches go to a worker, and the chest
 // is filled when they are back - this answers false until then.
-bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
+bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) {
     Chest& c = chests_[chest];
     if (c.keep == kNone) return true;
     nbt::Doc doc;
@@ -239,6 +238,9 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
         erase_map_work(work);
         work = nullptr;
     }
+    // "if (player != null) CriteriaTriggers.GENERATE_LOOT.trigger(player, lootTable)": of whoever asks first, in that tick,
+    // though a chest that waits for its maps is filled later - by when it may be another's click, or the chest gone.
+    const bool asked_before = work != nullptr;
     const i32 table = loot::chest_table(name);
     // "if (!generateStructures) return null": in a world without structures a map leads nowhere, and is not asked about
     if (!work && table >= 0 && loot::makes_maps(static_cast<u32>(table)) && noise_generator_ && noise_generator_->has_starts() &&
@@ -261,6 +263,7 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by) {
             return false;
         }
     }
+    if (finder != kNone && !asked_before) Criteria::player_generates_container_loot(*this, finder, name);
     if (work && !map_work_done(*work)) {
         if (spilling) spill_map_work(*work);
         return false;
@@ -505,6 +508,7 @@ std::span<const u8> nameless(nbt::Tag entry, base::ByteBuf& scratch);
 bool Game::eat_cake(u32 pi, BlockPos pos, BlockState cake) {
     Player& p = players_[pi];
     if (!((p.abilities().flags & Abilities::kInvulnerable) || p.food.needs_food())) return false;
+    award_stat(pi, stat::gen::kEatCakeSlice);
     food_eat(p.food, 2, 0.1f);
     const u32 bites = cake - world::block_info_of(cake).first_state;  // (its one property: 0 to 6)
     game_event(events::kEat, pos, pi);
@@ -519,6 +523,12 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     // else. It needs no key (LockCode.canUnlock), and is none of a chest's openers (startOpen).
     const bool watching = p.spectator();
     const u32 block_kind_now = world::block_info_of(state).kind;
+    // "player.openMenu(...); player.awardStat(...)": counted whether it opened or was locked - but not of a spectator, whose
+    // click is the game mode's and opens the menu without asking the block. (A click that waits for what is in the block is made
+    // again once that is known, and counted then.)
+    const auto looked_into = [&](stat::gen::Custom which) {
+        if (!watching) award_stat(pi, which);
+    };
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
         block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
         block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
@@ -539,6 +549,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 hurt_and_break(pi, hand, 1);
             else
                 consume(pi, hand);
+            award_stat(pi, stat::used(held.item()));
             return Used::kSuccess;
         case block_kind::kBerryBush:
         case block_kind::kGrowHead:
@@ -568,13 +579,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                (dir - world::kNorth)));
             hurt_and_break(pi, hand, 1);
             game_event(events::kShear, pos, pi);
+            award_stat(pi, stat::used(gen::item::kShears));
             return Used::kSuccess;
         }
         case block_kind::kCake: {
             // CakeBlock.useItemOn: a candle on a whole cake makes the cake of that candle (server/blocks/candles.cpp).
             if (state == world::block_info_of(state).first_state && item::is_candle(held.item()) &&
                 candle_on_cake(pi, pos, held, hand))
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             // ...and anything else is TRY_WITH_EMPTY_HAND: useWithoutItem, which the main hand alone is asked.
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             return eat_cake(pi, pos, state) ? Used::kSuccess : Used::kPass;
@@ -622,12 +634,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             if (!watching && !unlocks(chests_[id].keep, p.menu.inv.selected_item())) {
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title) : text::Text::translatable("container.brewing"));
+                looked_into(stat::gen::kInteractWithBrewingstand);
                 return Used::kSuccess;
             }
             open_menu(pi, Menu::Kind::kBrewing, gen::menu::kBrewingStand, title, 0);
             p.open_pos = pos;
             p.open_data[0] = id;
             send_menu(pi);
+            looked_into(stat::gen::kInteractWithBrewingstand);
             return Used::kSuccess;
         }
         case block_kind::kJukebox: return use_jukebox(pi, pos, state, held, hand);  // server/blocks/jukeboxes.cpp
@@ -637,6 +651,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
             p.open_pos = pos;
+            looked_into(stat::gen::kInteractWithCraftingTable);
             return Used::kSuccess;
         case block_kind::kFurnace: {  // AbstractFurnaceBlock.useWithoutItem -> openContainer of the three
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
@@ -652,6 +667,9 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             const std::string_view key = cooker == item::Cooker::kSmoking    ? "container.smoker"
                                          : cooker == item::Cooker::kBlasting ? "container.blast_furnace"
                                                                              : "container.furnace";
+            const stat::gen::Custom counted = cooker == item::Cooker::kSmoking    ? stat::gen::kInteractWithSmoker
+                                              : cooker == item::Cooker::kBlasting ? stat::gen::kInteractWithBlastFurnace
+                                                                                  : stat::gen::kInteractWithFurnace;
             const std::span<const u8> plain = cooker == item::Cooker::kSmoking    ? std::span<const u8>(title_smoker_)
                                               : cooker == item::Cooker::kBlasting ? std::span<const u8>(title_blast_furnace_)
                                                                                   : std::span<const u8>(title_furnace_);
@@ -664,12 +682,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                          p.menu.inv.selected_item())) {  // BaseContainerBlockEntity.createMenu: canOpen, or the rattle
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title) : text::Text::translatable(key));
+                looked_into(counted);
                 return Used::kSuccess;
             }
             open_menu(pi, Menu::Kind::kFurnace, menu, title, 0);
             p.open_pos = pos;
             p.open_data[0] = data;
             send_menu(pi);
+            looked_into(counted);
             return Used::kSuccess;
         }
         case block_kind::kHopper:
@@ -683,6 +703,12 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             const u32 id = be->data;
             const bool hopper = block_kind_now == block_kind::kHopper;
             const bool crafter = block_kind_now == block_kind::kCrafter;
+            const auto counted = [&] {  // (CrafterBlock.useWithoutItem counts nothing)
+                if (crafter) return;
+                looked_into(hopper                                   ? stat::gen::kInspectHopper
+                            : block_kind_now == block_kind::kDropper ? stat::gen::kInspectDropper
+                                                                     : stat::gen::kInspectDispenser);
+            };
             const std::vector<u8>& own = hopper                                   ? title_hopper_
                                          : crafter                                ? title_crafter_
                                          : block_kind_now == block_kind::kDropper ? title_dropper_
@@ -699,9 +725,10 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                                              : crafter                                ? "container.crafter"
                                                              : block_kind_now == block_kind::kDropper ? "container.dropper"
                                                                                                       : "container.dispenser"));
+                counted();
                 return Used::kSuccess;
             }
-            if (!unpack_loot(id, false, 0, pi)) {
+            if (!unpack_loot(id, false, 0, pi, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -715,6 +742,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_pos = pos;
             p.open_data[0] = id;
             send_menu(pi);
+            counted();
             return Used::kSuccess;
         }
         case block_kind::kShulkerBox:  // ShulkerBoxBlock.useWithoutItem: a ShulkerBoxMenu, where its lid has room to go up
@@ -737,12 +765,13 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(shulker ? "container.shulkerBox" : "container.barrel"));
+                looked_into(shulker ? stat::gen::kOpenShulkerBox : stat::gen::kOpenBarrel);
                 piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
             // still being looked for opens when it is found.
-            if (!unpack_loot(barrel, false, 0, pi)) {
+            if (!unpack_loot(barrel, false, 0, pi, pi)) {
                 wait_for_loot(pos, pi, hand, face);
                 return Used::kSuccess;
             }
@@ -755,6 +784,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_pos = pos;
             p.open_data[0] = barrel;
             send_menu(pi);
+            looked_into(shulker ? stat::gen::kOpenShulkerBox : stat::gen::kOpenBarrel);
             // PiglinAi.angerNearbyPiglins(serverLevel, player, true), behind openMenu - whether it opened or was locked. (Once an
             // opening: a click that waited for what is in it is made again.)
             if (!watching) piglins::anger_nearby(*this, pi, true);
@@ -766,6 +796,10 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             if (!be || chest_blocked(pos)) return Used::kSuccess;
             u32 first = be->data, second = kNone;
             const ChestState c = chest_state(state);
+            // getOpenChestStat: ChestBlock's own, and TrappedChestBlock's.
+            const stat::gen::Custom counted = world::block_info_of(state).block_entity == be_type::kTrappedChest
+                                                  ? stat::gen::kTriggerTrappedChest
+                                                  : stat::gen::kOpenChest;
             if (c.type != kSingle) {
                 const BlockPos other = step(pos, connected_direction(c));
                 const BlockState os = world_.block(other.x, other.y, other.z);
@@ -800,6 +834,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, a.x + 0.5 + dx, a.y + 0.5, a.z + 0.5 + dz,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(second == kNone ? "container.chest" : "container.chestDouble"));
+                looked_into(counted);
                 piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
@@ -807,8 +842,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)" - and a
             // chest whose map is still being looked for opens when it is found.
             {
-                const bool first_filled = unpack_loot(first, false, 0, pi);
-                const bool second_filled = second == kNone || unpack_loot(second, false, 0, pi);
+                const bool first_filled = unpack_loot(first, false, 0, pi, pi);
+                const bool second_filled = second == kNone || unpack_loot(second, false, 0, pi, pi);
                 if (!first_filled) wait_for_loot({chests_[first].x, chests_[first].y, chests_[first].z}, pi, hand, face);
                 if (!second_filled) wait_for_loot({chests_[second].x, chests_[second].y, chests_[second].z}, pi, hand, face);
                 if (!first_filled || !second_filled) return Used::kSuccess;
@@ -825,6 +860,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_data[0] = first;
             p.open_data[1] = second;
             send_menu(pi);
+            looked_into(counted);
             if (!watching) piglins::anger_nearby(*this, pi, true);  // (likewise)
             return Used::kSuccess;
         }

@@ -32,6 +32,8 @@
 #include "server/game.hpp"
 #include "server/mobs/cubes.hpp"
 #include "server/mobs/raids.hpp"
+#include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -131,14 +133,19 @@ void Game::effect_modifiers(u32 row, u32 effect, i32 amplifier) {
     }
 }
 
-// LivingEntity.onEffectAdded (ServerPlayer's: its client is told, and shown the effect coming).
-void Game::on_effect_added(u32 row, const entity::Effect& e) {
+// LivingEntity.onEffectAdded (ServerPlayer's: its client is told, and shown the effect coming; whoever begins to levitate does so
+// from here; and EFFECTS_CHANGED, with who gave it).
+void Game::on_effect_added(u32 row, const entity::Effect& e, u32 source) {
     effects_dirty(row);
     effect_modifiers(row, e.effect, e.amplifier);
     if (row < players_.size())
         send(row, cb::UpdateMobEffect{ents_.net_id(row), e.effect, e.amplifier, e.duration, packet_flags(e, true)});
     if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, false);
     effect_moves(row, e.effect);
+    if (row < players_.size()) {
+        if (UNLIKELY(e.effect == fx::kLevitation)) Tracks::levitates(*this, row, true);
+        Criteria::effects_changed(*this, row, source);
+    }
 }
 
 // LivingEntity.sendEffectToPassengers, and onEffectsRemoved's own of the kind: a player's client is told of the effects of what
@@ -155,7 +162,7 @@ void Game::effect_to_riders(u32 row, const entity::Effect& e, bool gone) {
 }
 
 // LivingEntity.onEffectUpdated(effect, doRefreshAttributes, source).
-void Game::on_effect_updated(u32 row, const entity::Effect& e, bool refresh) {
+void Game::on_effect_updated(u32 row, const entity::Effect& e, bool refresh, u32 source) {
     effects_dirty(row);
     if (refresh) {
         effect_modifiers(row, e.effect, -1);
@@ -166,15 +173,18 @@ void Game::on_effect_updated(u32 row, const entity::Effect& e, bool refresh) {
     if (row < players_.size())
         send(row, cb::UpdateMobEffect{ents_.net_id(row), e.effect, e.amplifier, e.duration, packet_flags(e, false)});
     if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, false);
+    if (row < players_.size()) Criteria::effects_changed(*this, row, source);
 }
 
-// LivingEntity.onEffectsRemoved, of one.
+// LivingEntity.onEffectsRemoved, of one. (ServerPlayer's ends with "EFFECTS_CHANGED.trigger(this, null)", once for all that went
+// together: its callers say that.)
 void Game::on_effect_removed(u32 row, const entity::Effect& e) {
     effects_dirty(row);
     effect_modifiers(row, e.effect, -1);
     if (row < players_.size()) send(row, cb::RemoveMobEffect{ents_.net_id(row), e.effect});
     if (UNLIKELY(ents_.mounted(row))) effect_to_riders(row, e, true);
     effect_moves(row, e.effect);
+    if (UNLIKELY(e.effect == fx::kLevitation) && row < players_.size()) Tracks::levitates(*this, row, false);
 }
 
 // What moves an entity is read by its tick: one that rested has another tick to make of it.
@@ -185,20 +195,19 @@ void Game::effect_moves(u32 row, u32 effect) {
 
 // LivingEntity.addEffect(newEffect, source). True: what the entity has is another now.
 bool Game::add_effect(u32 row, entity::Effect e, u32 source_slot) {
-    (void)source_slot;  // (the advancement trigger's alone)
     if (!can_be_affected(row, e.effect)) return false;
-    const u32 slot = ents_.slot[row];
+    const u32 slot = ents_.slot[row], source = source_slot == kNone ? kNone : ents_.by_slot(source_slot);
     bool changed = false;
     if (Active* have = ents_.effects.find(slot, e.effect); have == nullptr) {
         ents_.effects.put(slot, e);
-        on_effect_added(row, e);
+        on_effect_added(row, e, source);
         changed = true;
         // MobEffectInstance.onEffectAdded -> MobEffect.onEffectAdded: the sound it comes with, for everyone.
         if (const u32 sound = fx::kInfo[e.effect].sound; sound != fx::kNone)
             play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
         queue_effects(row);
     } else if (have->update(e)) {
-        on_effect_updated(row, have->now, true);
+        on_effect_updated(row, have->now, true, source);
         changed = true;
     }
     effect_started(row, e);  // "newEffect.onEffectStarted(this)": always, and with what was given - not with what it became
@@ -248,6 +257,7 @@ bool Game::remove_effect(u32 row, u32 effect) {
     if (!ents_.effects.take(ents_.slot[row], effect, gone)) return false;
     on_effect_removed(row, gone.now);
     refresh_attributes(row);
+    if (row < players_.size()) Criteria::effects_changed(*this, row, kNone);
     return true;
 }
 
@@ -258,6 +268,7 @@ bool Game::remove_all_effects(u32 row) {
     if (gone.empty()) return false;
     for (const Active& a : gone) on_effect_removed(row, a.now);
     refresh_attributes(row);
+    if (row < players_.size()) Criteria::effects_changed(*this, row, kNone);
     return true;
 }
 
@@ -279,7 +290,9 @@ void Game::effects_of_the_dead(u32 row, bool killed) {
 // under it, given to a new player: one of absorption fills that again (AbsorptionMobEffect.onEffectStarted), and what they
 // show is told anew. (What they do to its attributes came along: assignPermanentModifiers. The packet addEffect sends has a
 // number no client knows - "player.setId(serverPlayer.getId())" comes behind this - and says nothing to anybody; what an
-// omen is heard with is heard at 0 0 0, where the new player is until snapTo: neither is here.)
+// omen is heard with is heard at 0 0 0, where the new player is until snapTo: neither is here. But a trigger hears of each of
+// them, and who levitates does so from there and from its tick nought on: ServerPlayer.onEffectAdded asks where it is - so that
+// whoever comes home from the end like that has come as high as it stands.)
 void Game::effects_come_along(u32 pi) {
     const u32 slot = ents_.slot[pi];
     if (!ents_.effects.any(slot)) return;
@@ -288,6 +301,11 @@ void Game::effects_come_along(u32 pi) {
     ents_.effects.destroy(slot);  // (...what the old one's data showed of them)
     for (const Active& a : had) {
         ents_.effects.put(slot, a.now);
+        if (UNLIKELY(a.now.effect == fx::kLevitation)) {
+            players_[pi].deeds.levitates_from.put(0.0, 0.0, 0.0);
+            players_[pi].deeds.levitates_since = 0;
+        }
+        Criteria::effects_changed(*this, pi, kNone);
         effect_started(pi, a.now);
     }
     effects_dirty(pi);
@@ -442,12 +460,16 @@ bool Game::death_protection(u32 row, const DamageSource& source) {
         }
     if (hand == item::equip::kCount) return false;
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, hand));  // (the game's own, which nothing else holds)
-    if (row < players_.size()) use_vibration(row, stack, events::kItemInteractFinish);  // protectionItem.causeUseVibration
+    const ItemStack used = stack;                                     // "protectionItem = itemStack.copy(); itemStack.shrink(1)"
     stack.shrink(1);
-    if (row < players_.size())
+    if (row < players_.size()) {
         touch_inventory(row);
-    else
+        award_stat(row, stat::used(used.item()));
+        Criteria::used_totem(*this, row, used);
+        use_vibration(row, used, events::kItemInteractFinish);  // protectionItem.causeUseVibration
+    } else {
         worn_pending_.push_back(ents_.handle(row));
+    }
     set_health(row, 1.0f);
     consume_effects(row, effects);
     entity_event(row, cb::EntityEvent::kProtectedFromDeath);
@@ -489,7 +511,7 @@ bool Game::tick_effects(u32 row) {
         if (keep) {
             a->tick_down();
             if (a->downgrade()) {  // "onEffectUpdate.run()": onEffectUpdated(effect, true, null)
-                on_effect_updated(row, a->now, true);
+                on_effect_updated(row, a->now, true, kNone);
                 a = ents_.effects.find(slot, effect);
             }
             keep = a->now.remaining();
@@ -499,9 +521,10 @@ bool Game::tick_effects(u32 row) {
             Active gone;
             ents_.effects.take(slot, effect, gone);
             on_effect_removed(row, gone.now);
+            if (row < players_.size()) Criteria::effects_changed(*this, row, kNone);
             attributes = true;
         } else if (a->now.duration % 600 == 0) {
-            on_effect_updated(row, a->now, false);
+            on_effect_updated(row, a->now, false, kNone);
         }
         if (UNLIKELY(changed)) break;
     }

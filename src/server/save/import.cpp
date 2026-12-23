@@ -726,7 +726,6 @@ constexpr struct {
                      {"immediate_respawn", 0},
                      {"keep_inventory", 0},
                      {"lava_source_conversion", 0},
-                     {"limited_crafting", 0},
                      {"locator_bar", 1},
                      {"max_block_modifications", 32768},
                      {"max_command_forks", 65536},
@@ -735,7 +734,6 @@ constexpr struct {
                      {"players_nether_portal_default_delay", 80},
                      {"reduced_debug_info", 0},
                      {"respawn_radius", 10},
-                     {"show_advancement_messages", 1},
                      {"spectators_generate_chunks", 1},
                      {"spread_vines", 1},
                      {"water_source_conversion", 1}};

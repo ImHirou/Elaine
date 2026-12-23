@@ -91,7 +91,9 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
     if (!egg.ok || !can_spawn(egg.type)) return Used::kPass;  // "!type.canSpawn(level)": FAIL
     if (world::block_info_of(world_.block(hit.x, hit.y, hit.z)).kind != gen::block_kind::kLiquid) return Used::kPass;
     // (Level.mayInteract, Player.mayUseItemAt: no spawn protection here, and everyone may build.)
-    return hatch_egg(pi, held, egg, {hit.x, hit.y, hit.z}, false, false);
+    const Used used = hatch_egg(pi, held, egg, {hit.x, hit.y, hit.z}, false, false);
+    if (used == Used::kSuccess) award_stat(pi, stat::used(held.item()));
+    return used;
 }
 
 // EntityType.create, "tryMoveDown": how high what is made in the block `at` stands. Set at its middle, one block up, it comes

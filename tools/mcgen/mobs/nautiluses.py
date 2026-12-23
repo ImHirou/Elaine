@@ -82,7 +82,7 @@ CLASSES = {
             # its variant (entity/variants.hpp), shown and kept
             "defineSynchedData": "elsewhere", "readAdditionalSaveData": "elsewhere", "addAdditionalSaveData": "elsewhere",
             "setVariant": "elsewhere", "getVariant": "elsewhere",
-            "get": "elsewhere",         # (who asks one for its variant is a predicate: no loot table does, and there are no advancements)
+            "get": "elsewhere",         # (who asks one for its variant is a predicate: no loot table does, nor an advancement)
             "applyImplicitComponents": "ported", "applyImplicitComponent": "ported",            # (Game::take_stack_components)
             "finalizeSpawn": "ported", "canBeLeashed": "ported",
         },

@@ -13,8 +13,6 @@
 // It has an item in its hand, which says what it wants, and one stack more, which is what it has found.
 //
 // What is NOT here:
-//   * the advancement of what it brings to a note block (CriteriaTriggers.ALLAY_DROP_ITEM_ON_BLOCK), and of what it was thrown
-//     (onItemPickup): there are none;
 //   * the component interact_animation of what is taken from it, which no swing of a hand here reads yet: every item's own is the
 //     default, and only a stack that was given another would be seen to be taken otherwise;
 //   * that it glows, spins as it dances and holds its item up: its client's.
@@ -32,6 +30,7 @@
 #include "server/mobs/behaviors.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -133,7 +132,15 @@ struct ClassCode<Allay> {
         if (state(t.mind).carried.empty()) state(t.mind).carried = {};
         // THROW_VELOCITY: "new Vec3(0.2f, 0.3f, 0.2f)"
         static constexpr double kSpeed[3] = {0.20000000298023224, 0.30000001192092896, 0.20000000298023224};
+        const u32 liked = liked_player(t);
+        const bool heard = liked != kNone && Game::Criteria::heard(g, liked, trigger::kAllayDropItemOnBlock);
+        const ItemStack brought = heard ? one : ItemStack();
         Behaviors::throw_item(g, t.slot, std::move(one), {target[0], target[1] + 1.0, target[2]}, kSpeed, 0.2f);
+        // "getLikedPlayer(thrower).ifPresent(player -> ALLAY_DROP_ITEM_ON_BLOCK.trigger(player,
+        // BlockPos.containing(targetPos).below(), item))"
+        if (heard)
+            Game::Criteria::allay_drop_item_on_block(
+                g, liked, {floor_int(target[0]), java_sub(floor_int(target[1]), 1), floor_int(target[2])}, brought);
         if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;
         if (t.env.game_time % 7 != 0 || !(g.random_double() < 0.9)) return;
         const float pitch = allay::kThrowPitches[t.next_int(std::size(allay::kThrowPitches))];
@@ -228,6 +235,7 @@ struct ClassCode<Allay> {
         const ItemStack found = g.ents_.item[g.ents_.by_slot(lies)];
         const u32 left = item::add_to({&state(*g.mind_of(slot)).carried, 1}, found).count();
         if (left == found.count()) return false;
+        g.item_picked_up(g.ents_.by_slot(slot), lies);
         g.take_item(g.ents_.by_slot(slot), lies, found.count() - left);
         return true;
     }

@@ -16,13 +16,14 @@
 //   * it is there for its owner alone (Game::pick_up_arrows).
 //
 // The numbers are the enchantments' own, out of their files (tools/mcgen/gen_combat.py; item/ammo.hpp). A drowned throws one too
-// (server/mobs/mob_drowned.cpp), and keeps it. What nothing here has: the statistic of an item used.
+// (server/mobs/mob_drowned.cpp), and keeps it.
 #include <cmath>
 
 #include "item/ammo.hpp"
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 
 #include PROTO_GEN_COMBAT_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -85,10 +86,14 @@ void Game::release_trident(u32 pi, u32 hand, i32 held_for) {
     if (UNLIKELY(thrown && ents_.full())) return;
     if (UNLIKELY(!may_use(pi, inv.items[at]))) return;  // (it is made anew, as worn as it is now)
     const u32 sound = item::trident_sound(inv.items[at]);
+    award_stat(pi, stat::used(inv.items[at].item()));
     if (const ItemStack& stack = inv.items[at]; stack.damageable() && !p.instabuild()) {
-        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0)
-            wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand,
-                    std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1));
+        // hurtWithoutBreaking
+        if (const i32 worn = item::wear_after_enchantments(stack, 1, &Game::random_float_of, this); worn != 0) {
+            const i32 now = std::min(java_add(item::damage_value(stack), worn), item::max_damage(stack) - 1);
+            Criteria::item_durability_changed(*this, pi, stack, now);
+            wear_to(pi, hand == 0 ? equip::kMainhand : equip::kOffhand, now);
+        }
     }
     if (thrown) {
         const ItemStack stack = inv.items[at].with_count(1);  // "itemStack.consumeAndReturn(1, player)"
@@ -142,14 +147,26 @@ const ItemStack& Game::weapon_of(u32 row) const {
     return shots_[slot].kind == kShotTrident ? ents_.item[row] : shots_[slot].weapon;
 }
 
-// ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now.
+// ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now - and wears, breaks and is told
+// of as if it did (Game::wear, wear_to).
 void Game::wear_weapon_item(u32 pi, i32 amount) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     if (LIKELY(!spinning(pi)) || p.spin.at == inv.selected) return wear(pi, equip::kMainhand, amount);
     if (p.spin.at == inv::kOffhand) return wear(pi, equip::kOffhand, amount);
-    if (weapon_item(pi).empty() || p.instabuild()) return;
-    wear_stack(inv.items[p.spin.at], amount);
+    ItemStack& stack = inv.items[p.spin.at];
+    if (weapon_item(pi).empty() || !stack.damageable() || p.instabuild()) return;
+    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount == 0) return;
+    const i32 now = java_add(item::damage_value(stack), amount), most = item::max_damage(stack);
+    Criteria::item_durability_changed(*this, pi, stack, now);
+    if (now >= most) {
+        const u32 broken = stack.item();
+        stack.shrink(1);
+        item_broke(pi, equip::kMainhand, broken);
+    } else {
+        stack = item::with_damage(stack, std::max(now, 0));
+    }
     touch_inventory(pi);
 }
 

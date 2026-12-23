@@ -16,8 +16,7 @@
 // was given from outside (a chunk read, a command, a vanilla world): Vault::parsed. What its clients are shown is its
 // shared data (getUpdateTag), sent again whenever that changes.
 //
-// What is NOT here: the particles and sounds its client makes of its own (VaultBlockEntity.Client); the statistic
-// of a key used; the advancement.
+// What is NOT here: the particles and sounds its client makes of its own (VaultBlockEntity.Client).
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
@@ -446,6 +445,7 @@ Game::Used Game::use_vault(u32 pi, BlockPos pos, BlockState state, const ItemSta
     std::vector<ItemStack> items;
     roll_table(v.loot_table, LootDraws::kSequence, &pos, items);  // resolveItemsToEject
     if (items.empty()) return Used::kSuccessServer;
+    award_stat(pi, stat::used(held.item()));
     const u32 key_count = v.key.count();
     if (!players_[pi].instabuild()) {  // ItemStack.consume(keyItem.getCount(), player)
         ItemStack& stack = hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];

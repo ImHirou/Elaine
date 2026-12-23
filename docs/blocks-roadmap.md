@@ -41,10 +41,10 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons
 - [x] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`), lightning, ice that melts
 - [x] Experience orbs: ores that are mined, a furnace's stored experience
-- [ ] The experience of ores blown up by a player's TNT (who lit it is not kept)
+- [ ] The experience of ores blown up by a player's TNT (who lit it is known: `Game::tnt_owner`)
 - [x] Item physics: dropped and spilled items fall and are pushed by explosions
 - [x] What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates
-- [ ] The recipe book (`recipe_book_add`, `place_recipe`) and recipe unlocking
+- [x] The recipe book (`recipe_book_add`, `place_recipe`) and recipe unlocking
 - [x] Special crafting recipes: dyed armour, banner and book copies, fireworks, map extending, repairing, shield decoration, tipped arrows, decorated pots
 - [x] Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)
 - [x] Comparator output of containers (`getAnalogOutputSignal`)

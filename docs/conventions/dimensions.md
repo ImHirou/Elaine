@@ -70,6 +70,8 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | A player: its body, its inventory, its connection's output, its cipher | the game it is in | know it by the roster |
 | The roster - who is online, each one's seat, name, profile, game mode, latency, permission level, dimension | the hub | a copy each of the rows of who is elsewhere (built: `server::Roster` in `everyone.hpp`, `Game::others_` - the name, the profile as the tab list sends it, the mode, the latency, the dimension; the permission level is `ops_`, a setting) |
 | Players' files, `world.json`, `ops.json` | the hub (`server::Files` is its) | hand it bytes |
+| The whitelist, the bans, whether the whitelist is asked (`access.md`) | the hub, which writes the files and puts out who is elsewhere | a copy each (`Game::access_`); the reactors read the `Door`, the lists whole as the hub had them last |
+| Whose a name is (`usercache.json`, `server::Names`) | everybody's, behind a mutex of its own: asked by a command and a join | the hub writes the file |
 | Game rules, difficulty, the default game mode, the idle timeout, the world's spawn (a dimension and a place: `RespawnData`) | the hub | a copy each - the plain fields a game reads today |
 | The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub's word is what holds (`Setting::kTickRate`, `kPace`) | a copy each, whole: a game counts its own steps - and its sprint, if it is the one that was asked - and is told when to loop while conducted |
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
@@ -460,8 +462,9 @@ is put.
 
 - **A player's network id is the server's, not a dimension's.** A client is told its own id once, in `login`,
   and keeps it through every `respawn`. The hub gives each player a **seat** (`entity::Seats`, the lowest that is
-  free; the game holds it until step 3) - a number below `max-players`, its own while it is online - and in every
-  game's `entity::Store` the player's slot is its seat: slots below `max-players` are players' in every store, and
+  free; the game holds it until step 3) - a number below `Settings::seats()` (`max-players`, and
+  those whom `ops.json` lets in past it: `access.md`), its own while it is online - and in every
+  game's `entity::Store` the player's slot is its seat: slots below that are players' in every store, and
   other entities take slots from there up (`Store::room()` is how many are left of those). So the id is the same
   in whichever dimension, and no other entity a client is shown can have it. (Other ids are a dimension's own: a
   client forgets every entity at `respawn`. What it clicked before it read that comes behind it, and names nothing
@@ -823,7 +826,8 @@ is a game's, and a command a plugin adds is added in each.
 
 The whole list. Each is the decision's price, not a gap to be closed later.
 
-1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick.
+1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick. (A player has no
+   tick of its own in between, and none of its statistics of time, `play_time` and the like, counts one.)
 2. A portal's other side is found or built after the entity has left; where vanilla would not have let it leave,
    it comes back a loop or two later.
 3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs
@@ -955,7 +959,7 @@ What the count is bound by:
   which is a change of one constant and of nothing that is kept on disk (a handle is never saved).
 - **The mail's rings** are one each way between any two: 12 with three games, 20 with four, 30 with five. Each
   game reads one for every other thread in every loop, which is nothing at this size.
-- **Seats**: slots below `max-players` are players' in every store, so each dimension holds that many slots of
+- **Seats**: slots below `Settings::seats()` are players' in every store, so each dimension holds that many slots of
   columns whether anyone is there.
 - **A thread each**: more games than cores gain nothing.
 

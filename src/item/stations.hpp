@@ -26,6 +26,8 @@ bool stonecut_accepts(const ItemStack& stack);
 u32 stonecut_count(const ItemStack& stack);
 // The result of the `index`-th of them (StonecutterRecipe.assemble); nothing for an index there is none of.
 ItemStack stonecut(const ItemStack& stack, u32 index);
+// ...and which recipe that is, as a row of the jar's (RecipeTable::kStonecutting); kNoRecipe for none.
+u32 stonecut_recipe(const ItemStack& stack, u32 index);
 
 // ---- the loom
 inline constexpr u32 kMaxLoomPatterns = 64;    // (of an item that lists its patterns one by one: the rest is not offered)
@@ -53,7 +55,8 @@ u32 grind_experience(const ItemStack& stack);
 bool smithing_slot_takes(u32 slot, const ItemStack& stack);
 // getRecipeFor(RecipeType.SMITHING, ...) and its assemble: nothing where no recipe takes the three, or where the
 // recipe makes nothing of them (a trim the armour has already).
-ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition);
+// `recipe`: which one took them (RecipeTable::kSmithing), whether it makes anything or not; else kNoRecipe.
+ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition, u32* recipe = nullptr);
 
 // ---- the cartography table
 bool is_extendable_map(const ItemStack& stack);  // #extendable_maps

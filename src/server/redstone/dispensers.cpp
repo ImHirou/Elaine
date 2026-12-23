@@ -31,6 +31,7 @@
 
 #include "server/game.hpp"
 #include "server/mobs/sulfur_cube.hpp"
+#include "server/records/criteria.hpp"
 #include "server/redstone/redstone.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -386,6 +387,8 @@ bool crafter_triggered(BlockState s, const BlockInfo& info) { return (s - info.f
 u32 crafter_front(BlockState s, const BlockInfo& info) {
     return kFrontOfOrientation[(s - info.first_state) / crafter::kOrientationStride % 12];
 }
+// The number (server/records/recipe_book.hpp) of the recipe that item::craft names by its row.
+RecipeNumber crafted_recipe(u32 row) { return recipe_number(item::RecipeTable::kCrafting, row); }
 
 }  // namespace
 
@@ -428,9 +431,10 @@ void Game::crafter_neighbor_changed(BlockState state, const BlockInfo& info, Blo
     }
 }
 
-// CrafterBlock.dispenseItem: into the container before it - one by one into a crafter - and the rest onto the ground.
-void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack) {
-    (void)id;
+// CrafterBlock.dispenseItem: into the container before it - one by one into a crafter - and the rest onto the ground, which
+// whoever is within eight blocks of it is told of: by what recipe (`recipe`: item::craft's), and what lies in its grid, of which
+// nothing is used up yet.
+void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack, u32 recipe) {
     ContainerView into;
     if (any_container_at(step(pos, front), into)) {
         if (into.kind == block_kind::kCrafter) {
@@ -450,6 +454,12 @@ void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stac
     }
     if (stack.empty()) return;
     dispenser_spawn_item(pos, front, std::move(stack));
+    // "level.getEntitiesOfClass(ServerPlayer.class, AABB.ofSize(centerPos, 17.0, 17.0, 17.0))"
+    const double x = pos.x + 0.5, y = pos.y + 0.5, z = pos.z + 0.5;
+    players_in({{x - 8.5, y - 8.5, z - 8.5}, {x + 8.5, y + 8.5, z + 8.5}}, [&](u32 pi) {
+        if (UNLIKELY(Criteria::heard(*this, pi, trigger::kCrafterRecipeCrafted)))
+            Criteria::crafter_recipe_crafted(*this, pi, crafted_recipe(recipe), {chests_[id].items, kGrid});
+    });
     level_event(kEventCraft, pos, 0);
     level_event(kEventWhiteSmoke, pos, static_cast<i32>(front));
 }
@@ -471,13 +481,13 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
               kUpdateClients);
     const u32 front = crafter_front(state, info);
     map_crafted(result);  // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
-    crafter_dispense_item(id, pos, front, std::move(result));
+    crafter_dispense_item(id, pos, front, std::move(result), recipe);
     // pickedRecipe.getRemainingItems(craftInput): what the ingredients leave, before any of them is used up (a banner
     // copied, a book copied, a bucket), out after the result
     ItemStack remainder[kGrid];
     item::remaining(chests_[id].items, 3, 3, recipe, remainder);
     for (ItemStack& left : remainder)
-        if (!left.empty()) crafter_dispense_item(id, pos, front, std::move(left));
+        if (!left.empty()) crafter_dispense_item(id, pos, front, std::move(left), recipe);
     for (u32 i = 0; i < kGrid; ++i) {
         ItemStack& in = chests_[id].items[i];
         if (in.empty()) continue;

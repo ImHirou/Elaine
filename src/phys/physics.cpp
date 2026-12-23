@@ -103,6 +103,12 @@ ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
     return {world::Who::kSnowNone, m.pos[1], true, k.carefully};
 }
 
+// Entity.resetFallDistance, of whatever may be a player's body: its keeper hears of it (Body::fall_over).
+ALWAYS_INLINE void end_fall(Body& b) {
+    b.fall_distance = 0;
+    b.fall_over |= kFallOver;
+}
+
 // Entity.checkSupportingBlock: the block it stands on - what a sliver under its feet touches,
 // nearest first; looked for where it came from if it slid off an edge this very tick. True: there is one where it is.
 bool check_supporting_block(World& w, const Kind& k, const Motion& m, Body& b, bool on_ground, const double* movement) {
@@ -220,7 +226,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     b.lava_height = height[world::fluid::kLavaFamily];
     const bool in_water = b.water_height > 0;
     if (in_water) {
-        b.fall_distance = 0;  // resetFallDistance
+        end_fall(b);  // resetFallDistance
         if (!b.in_water && !b.first_tick) {
             // doWaterSplashEffect: as loud as it is fast. (What a player steers is as loud as that player is: Game::tick_boat.)
             b.splashed = when;
@@ -633,7 +639,7 @@ ALWAYS_INLINE void bubble_column(const Kind& k, Motion& m, Body& b, bool down, B
             m.vel[1] = down ? std::max(-0.9, m.vel[1] - 0.03) : std::min(1.8, m.vel[1] + 0.1);
         } else {
             m.vel[1] = down ? std::max(-0.3, m.vel[1] - 0.03) : std::min(0.7, m.vel[1] + 0.06);
-            b.fall_distance = 0;
+            end_fall(b);
         }
     } else if (k.bubbles == kBubblesShot) {  // "setDeltaMovement(getDeltaMovement().add(0.0, yd, 0.0))"
         const double yd = open ? (down ? -0.03 : 0.1) : (down ? -0.03 : 0.06);
@@ -642,19 +648,19 @@ ALWAYS_INLINE void bubble_column(const Kind& k, Motion& m, Body& b, bool down, B
     }
 }
 
-// HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly.
-void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
+// HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly. True: it does (isSlidingDown).
+bool honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
     constexpr double kDrag = 0.9800000190734863;
     const auto old_delta_y = [](double y) { return y / kDrag + 0.08; };
     const auto new_delta_y = [](double y) { return (y - 0.08) * kDrag; };
     // isSlidingDown
-    if (b.on_ground) return;
-    if (m.pos[1] > static_cast<double>(by) + 0.9375 - 1.0e-7) return;
-    if (!(old_delta_y(m.vel[1]) < -0.08)) return;
+    if (b.on_ground) return false;
+    if (m.pos[1] > static_cast<double>(by) + 0.9375 - 1.0e-7) return false;
+    if (!(old_delta_y(m.vel[1]) < -0.08)) return false;
     const double dx = std::fabs(static_cast<double>(bx) + 0.5 - m.pos[0]),
                  dz = std::fabs(static_cast<double>(bz) + 0.5 - m.pos[2]);
     const double overlap = 0.4375 + static_cast<double>(k.width / 2.0f);
-    if (!(dx + 1.0e-7 > overlap || dz + 1.0e-7 > overlap)) return;
+    if (!(dx + 1.0e-7 > overlap || dz + 1.0e-7 > overlap)) return false;
     // doSlideMovement
     if (old_delta_y(m.vel[1]) < -0.13) {
         const double factor = -0.05 / old_delta_y(m.vel[1]);
@@ -662,7 +668,8 @@ void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
         m.vel[2] = m.vel[2] * factor;
     }
     m.vel[1] = new_delta_y(-0.05);
-    b.fall_distance = 0;
+    end_fall(b);
+    return true;
 }
 
 // InsideBlockEffectApplier.StepBasedCollector, of what the two fluids do to what is in them:
@@ -843,18 +850,20 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             if (!collided_with_box(k, from, to, lo, hi)) return true;
         }
         if (!told.add(x, y, z)) return true;
+        if (w.names_entered && std::find(w.scratch.entered.begin(), w.scratch.entered.end(), s) == w.scratch.entered.end())
+            w.scratch.entered.push_back(s);
         if (fx.counting) advance_step(w, k, fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
             if (UNLIKELY(k.wall_climber)) {
                 // Spider.makeStuckInBlock: "if (!state.is(Blocks.COBWEB)) super.makeStuckInBlock(...)" - nothing.
             } else if (UNLIKELY(k.never_held)) {
                 // (WitherBoss.makeStuckInBlock: nothing at all, here and below.)
-            } else if (b.fall_distance = 0; UNLIKELY(b.weaving))
+            } else if (end_fall(b); UNLIKELY(b.weaving))
                 b.stuck[0] = 0.5, b.stuck[1] = 0.25, b.stuck[2] = 0.5;
             else
                 b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
         } else if (inside == gp::kInsideHoney) {
-            honey_inside(k, m, b, x, y, z);
+            if (honey_inside(k, m, b, x, y, z)) w.slid = true;
         } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
             b.hurts |= kHurtCactus;
             if (b.cacti != 0xFF) ++b.cacti;
@@ -866,7 +875,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             if (LIKELY(!k.never_held) &&
                 (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
                                   gp::kInsidePowderSnow)) {
-                b.fall_distance = 0;
+                end_fall(b);
                 b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
             }
             fx.snow = true;
@@ -911,7 +920,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // server's own entities: oldPosition - position).
             if (k.living && k.pricked_by_bushes) {
                 if (LIKELY(!k.never_held)) {
-                    b.fall_distance = 0;
+                    end_fall(b);
                     b.stuck[0] = 0.800000011920929, b.stuck[1] = 0.75, b.stuck[2] = 0.800000011920929;
                 }
                 if (inside == gp::kInsideBerries) {
@@ -1164,6 +1173,7 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
         b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
     }
     b.fall_distance = 0;
+    if (LIKELY(!b.landed)) b.fall_over |= kFallOver;  // (else behind what the block makes of it: whoever takes `landed` says so)
 }
 
 // Entity.applyMovementEmissionAndPlaySound, down to where a step is due: the way it went (`mv`, `len2` its square) counts -
@@ -2507,7 +2517,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
         const double length = std::sqrt(len2);
         const double check = std::min(length, 8.0);
         const double to[3] = {from[0] + d[0] / length * check, from[1] + d[1] / length * check, from[2] + d[2] / length * check};
-        if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0;
+        if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0, b.fall_over |= kFallOverAhead;
     }
     for (u32 a = 0; a < 3; ++a) at.pos[a] = at.pos[a] + mv[a];
     // "if (movedVertically || isLocalInstanceAuthoritative()) setOnGroundWithMovement(verticalCollisionBelow, ...)": by a way
@@ -2528,8 +2538,26 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     b.on_ground = own.on_ground = on_ground;
     own.stands = check_supporting_block(w, k, at, b, on_ground, d);
     check_fall_damage(w, k, at, b, d[1]);  // doCheckFallDamage
-    if (d[1] > 0) b.fall_distance = 0;     // "if (movedUpwards) player.resetFallDistance()"
+    if (d[1] > 0 && !b.landed) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
+    return jumped;
+}
+
+bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw) {
+    w.near = world::kAskSections, w.open = false, w.wet = true;  // (it may be anywhere)
+    const double dy = m.pos[1] - from[1];
+    const bool jumped = own.on_ground && dy > 0;
+    if (UNLIKELY(jumped)) {
+        Motion at = m;
+        for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a];
+        jump_from_ground(w, k, at, b, yaw, 1.0f);
+        for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
+    }
+    if (dy != 0) b.vertical_collision_below = false;  // (Entity.move: player_moved)
+    b.on_ground = own.on_ground = own.stands = false;
+    check_supporting_block(w, k, m, b, false, nullptr);
+    check_fall_damage(w, k, m, b, dy);
+    if (dy > 0) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     return jumped;
 }
 

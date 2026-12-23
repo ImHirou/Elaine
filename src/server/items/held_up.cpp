@@ -7,11 +7,12 @@
 // That somebody holds one up is told as of whatever is used (Game::start_using: which hand, and what is in it); how it looks -
 // the horn at the mouth, the spyglass at the eye - is each client's own.
 //
-// What is NOT here: statistics (ITEM_USED); the instrument that is written out in a stack in place of its name, which no stack
-// here has (item/components.cpp).
+// What is NOT here: the instrument that is written out in a stack in place of its name, which no stack here has
+// (item/components.cpp).
 #include "item/food.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -30,11 +31,13 @@ void Game::play_instrument(u32 pi, const ItemStack& held, u32 hand) {
     entity_sound(ents_.slot[pi], instrument->sound, cb::Sound::kSourceRecords, instrument->range / 16.0f, 1.0f, pi);
     game_event_of(events::kInstrumentPlay, pi);  // "level.gameEvent(INSTRUMENT_PLAY, player.position(), Context.of(player))"
     if (instrument->ticks > 0) add_cooldown(pi, item, instrument->ticks);
+    award_stat(pi, stat::used(item));
 }
 
 // SpyglassItem.use: heard by the others (Player.playSound), and held up for a minute at the most. (CONSUME: no arm swings.)
 void Game::raise_spyglass(u32 pi, u32 hand) {
     spyglass_sound(pi, gen::sound::kItemSpyglassUse);
+    award_stat(pi, stat::used(gen::item::kSpyglass));
     start_using(pi, hand, kSpyglassTicks);
 }
 

@@ -1593,7 +1593,8 @@ ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMea
               "kEmptyMap", "kEnderEye", "kEndCrystal", "kBottle", "kPotion", "kSplashPotion", "kLingeringPotion", "kExperienceBottle",
               "kCrossbow", "kFireworkRocket", "kBundle", "kBook", "kInstrument", "kCompass", "kDebugStick", "kSpyglass",
               "kTrident", "kWindCharge", "kFishingRod", "kMobBucket",
-              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead"]
+              "kItemFrame", "kPainting", "kArmorStand", "kCushion", "kBoat", "kMinecart", "kFoodOnAStick", "kShears", "kLead",
+              "kKnowledgeBook"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/entities/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1728,6 +1729,8 @@ PORTED_ITEMS = {
     "MinecartItem": ("kMinecart", {"useOn"}),
     # use: what its holder rides and steers with it runs (server/mobs/mounts.cpp).
     "FoodOnAStickItem": ("kFoodOnAStick", {"use"}),
+    # use: the recipes its component names are learnt (server/records/recipe_book.cpp: Game::use_knowledge_book).
+    "KnowledgeBookItem": ("kKnowledgeBook", {"use"}),
 }
 assert {kind for kind, _ in PORTED_ITEMS.values()} <= set(ITEM_KINDS), "a kind of PORTED_ITEMS is not in ITEM_KINDS"
 # ProjectileDispenseBehavior: the kinds of item a dispenser shoots, and as what (gen::dispenser::kShoot*) - all there are.
@@ -2427,7 +2430,7 @@ class Recipes:
         return "".join(o)
 
     def emit(self, header: str, packets: dict) -> dict:
-        b = self.build()
+        b = self.built = self.build()   # (gen_recipe_book.py goes by its rows)
         stations = self.stations()   # (before the ingredients are written out: it makes some)
         ings = sorted(self.ingredients, key=self.ingredients.get)
         if len(ings) >= 0xFFFF:

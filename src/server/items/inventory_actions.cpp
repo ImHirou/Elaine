@@ -20,6 +20,7 @@
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/records/criteria.hpp"
 
 namespace server {
 
@@ -365,9 +366,16 @@ void Game::show_equipment(u32 pi, bool ticks) {
 
 void Game::apply_effects(u32 pi) {
     if (const u64 bytes = players_[pi].menu.worked(); UNLIKELY(bytes)) pay_copy(players_[pi], bytes / kMadeShare);
-    // By index: nothing below adds to the list, but drop() is far from here.
-    for (usize i = 0; i < effects_.size(); ++i) {
-        Effect& fx = effects_[i];
+    // The list is taken out while it is done: what is taken from a furnace may be an advancement, whose reward goes into the
+    // inventory and has effects of its own - which are done in there, or behind these, and are not to find these.
+    Effects doing;
+    for (usize i = 0;; ++i) {
+        if (i == doing.size()) {
+            doing.clear(), i = 0;
+            if (effects_.empty()) break;
+            doing.swap(effects_);
+        }
+        Effect& fx = doing[i];
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
@@ -385,10 +393,8 @@ void Game::apply_effects(u32 pi) {
                 players_[pi].menu.tell(fx.stack);
                 send(pi, cb::ContainerSetSlot{fx.slot, fx.value, 0, item::view(fx.stack)});
                 break;
-            case Effect::kFurnaceTaken:  // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience(player): where it stands
-                if (const Player& p = players_[pi]; p.menu.kind() == Menu::Kind::kFurnace && p.open_data[0] != kNone)
-                    pop_furnace_experience(furnaces_[p.open_data[0]], ents_.x[pi], ents_.y[pi], ents_.z[pi]);
-                break;
+            // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience (server/records/recipe_book.cpp)
+            case Effect::kFurnaceTaken: furnace_taken(pi); break;
             case Effect::kAnvilTaken:  // AnvilMenu.onTake: the levels, and the anvil (server/blocks/anvil.cpp)
                 if (players_[pi].menu.kind() == Menu::Kind::kAnvil) anvil_taken(pi, fx.value);
                 break;
@@ -398,10 +404,24 @@ void Game::apply_effects(u32 pi) {
             case Effect::kBundleSound: bundle_sound(pi, fx.value); break;               // server/items/bundles.cpp
             case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value); break;  // server/mobs/mob_horse.cpp
             case Effect::kTradeUpdated: merchant_heard(pi, fx.value != 0); break;       // server/mobs/merchants.cpp
-            case Effect::kTraded: merchant_traded(pi, fx.value); break;
+            case Effect::kTraded:  // "merchant.notifyTrade(offer); player.awardStat(Stats.TRADED_WITH_VILLAGER)"
+                merchant_traded(pi, fx.value);
+                award_stat(pi, stat::gen::kTradedWithVillager);
+                break;
+            case Effect::kCrafted: award_stat(pi, stat::crafted(fx.value), fx.slot); break;
+            case Effect::kRecipeUsed: {  // (server/records/recipe_book.cpp)
+                ItemStack items[9];
+                const RecipeNumber recipe = fx.value;
+                const u32 n = std::min<u32>(fx.slot, static_cast<u32>(std::size(items)));
+                for (u32 k = 0; k < n && i + 1 < doing.size(); ++k) items[k] = std::move(doing[++i].stack);
+                recipe_used(pi, recipe, {items, n});
+                break;
+            }
+            case Effect::kRecipeItem: break;  // (one behind the other's, which has taken it)
+            case Effect::kPotionTaken: Criteria::brewed_potion(*this, pi, static_cast<i32>(fx.value) - 1); break;
         }
     }
-    effects_.clear();
+    effects_.swap(doing);  // (both are empty: the list keeps its room)
 }
 
 // LivingEntity.drop(stack, thrownFromHand, prediction): the arm swings (SwingAnimation.DEFAULT,
@@ -409,14 +429,20 @@ void Game::apply_effects(u32 pi) {
 // its own arm already and is not told to.
 //
 // The item is thrown the way the player looks (createItemStackToDrop).
+//
+// ServerPlayer.drop: what is thrown from the hand is counted, by the item and once more by the throw.
 void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     if (stack.empty()) return;
+    const u32 item = stack.item(), count = stack.count();
     swing(pi, cb::SwingAnimation::kMainHand, {}, !predicted);
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
     const u32 slot = spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
-    if (thrown && slot != kNone) set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
+    if (!thrown || slot == kNone) return;
+    set_item_thrower(slot, players_[pi].uuid);  // createItemStackToDrop: "setThrower(this)"
+    award_stat(pi, stat::dropped(item), static_cast<i32>(count));
+    award_stat(pi, stat::gen::kDrop);
 }
 
 // Player.dropEquipment, of one that died: what has the curse of vanishing is gone (destroyVanishingCursedItems, before

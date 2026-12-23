@@ -13,7 +13,7 @@
 //     the composter, the anchor and the portal frame is Game::analog_output_signal, server/redstone/diodes.cpp);
 //   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS, the nether's): it blows up there too, as in
 //     the overworld and the end (mcgen stops if the overworld's changes) - where it would be a place to come back to;
-//   * experience of a redstone ore that is mined; statistics.
+//   * experience of a redstone ore that is mined.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
 
@@ -63,7 +63,10 @@ void Game::attack_block(u32 pi, BlockState state, BlockPos pos) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kDragonEgg: teleport_dragon_egg(state, pos); break;
         case block_kind::kRedstoneOre: light_redstone_ore(state, pos); break;
-        case block_kind::kNoteBlock: play_note(state, pos, pi); break;  // NoteBlock.attack
+        case block_kind::kNoteBlock:  // NoteBlock.attack: "playNote(player, state, level, pos)" - counted, heard or not
+            play_note(state, pos, pi);
+            award_stat(pi, stat::gen::kPlayNoteblock);
+            break;
         default: break;
     }
 }
@@ -129,9 +132,10 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
                 if (level < 7) {
                     const BlockState now = compost(state, pos, chance, pi);
                     level_event(kLevelEventComposterFill, pos, now != state ? 1 : 0);
+                    award_stat(pi, stat::used(held.item()));
                     consume(pi, hand);
                 }
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             }
             if (!main_hand || level != 8) return Used::kPass;
             take_compost(state, pos, pi);
@@ -143,7 +147,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             if (fuel(held) && charges < 4) {
                 charge_anchor(pos, state, pi);
                 consume(pi, hand);
-                return Used::kSuccess;
+                return of_item(Used::kSuccess);
             }
             // "PASS": the main hand leaves the click to an off hand that would charge it.
             if (!main_hand || (fuel(p.menu.inv.items[inv::kOffhand]) && charges < 4) || charges == 0) return Used::kPass;

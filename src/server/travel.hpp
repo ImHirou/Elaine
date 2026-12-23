@@ -136,6 +136,10 @@ struct Arrival {
     u8 kind = kSaved;
     u8 axis = 0;  // kNetherPortal: 0 - the portal lay along x, 1 - along z (Direction.Axis of its blocks)
     u8 from = 0;  // the dimension it comes from: where a bounce goes
+    // ...and the one it left, if it only passed through that one: its place turned out to be in a third (Game::arrive). What a
+    // trigger is told (changed_dimension).
+    static constexpr u8 kNoOther = 0xFF;
+    u8 left = kNoOther;
     double offset[3] = {0.5, 0, 0};
     // What comes by a portal: how large it is (Entity.getDimensions(getPose())) - and `yaw`, `pitch`, `vx`, `vy`,
     // `vz` below are then how it was turned and moved where it left (PositionMoveRotation.of(entity)): what the
@@ -230,6 +234,7 @@ struct Traveller final : Parcel {
     // ---- who it is: what its login said (encode_join's bytes), and what is kept of it
     // (write_player's bytes) - passed on unread by whoever does not own it.
     std::vector<u8> join;
+    std::string known_as;  // of a join: the name it was last seen under (Names::joined), its own where it was not
     bool has_file = false;
     std::vector<u8> file;
     // ---- what its connection sent on the way. `closed`: it closed before it was handed over - it

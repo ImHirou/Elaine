@@ -17,6 +17,8 @@
 //     <name:type>         an argument; types below (Type), numbers take bounds: int(1), float(0,2)
 //     <name:type=a|b>     ...that the server suggests these words for, whatever its type would
 //                         (vanilla's `.suggests(...)` over a fixed list: "tick rate" offers 20)
+//     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
+//                         is banned): it is asked for them by that name (Registry::Asked::list)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
 //     [ ... ]             optional from here on: the command also runs without what follows.
 //                         Brackets nest and close at the end of the line.
@@ -135,6 +137,14 @@ enum class Type : u8 {
     // which is how a command asks who they are). `text`, `selector`. The server suggests who is online.
     kScoreHolder,
     kScoreHolders,
+    // recipe: the id of a recipe (ResourceKeyArgument over minecraft:recipe): an identifier as it is read - whether there is one
+    // of that name that can be learnt is asked when the line runs. The server suggests them (a client has no list of recipes).
+    kRecipe,
+    // advancement: the identifier of an advancement (ResourceKeyArgument over minecraft:advancement): whether there is one of
+    // that name is the command's to say, and the server suggests them, as a structure's. criterion: the rest of the line; the
+    // server suggests the criteria of the advancement the line names.
+    kAdvancement,
+    kCriterion,
 };
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
@@ -169,12 +179,19 @@ struct Range {
 struct Selector {
     enum Order : u8 { kArbitrary, kNearest, kFurthest, kRandom };
     struct Test {
-        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt } kind;
+        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt, kAdvancements } kind;
         bool inverted = false;
         u32 id = 0;            // kType: the entity type. kGamemode: the GameType id
         std::string text;      // kName, kTag, kTeam
         std::vector<u16> ids;  // kTypeTag: the entity types of the tag
         std::vector<u8> nbt;   // kNbt: the compound the entity's tag is to hold, in the network form
+        // kAdvancements: an advancement that is to be done or not, a criterion that is to be met or not - each by its number
+        // (server/records/advancements.hpp), advancement::kNone for one that there is not: nobody is anything with that.
+        struct Progress {
+            u32 number;
+            bool criterion, wanted;
+        };
+        std::vector<Progress> progress = {};
     };
     i32 max_results = 0;
     bool includes_entities = false;  // may name something that is not a player
@@ -467,6 +484,7 @@ class Registry {
         Type type;
         const std::vector<Parsed::Step>& steps;
         std::string_view typed;
+        std::string_view list{};  // "=@banned": which list of the game's; what is typed is held against each of its texts here
     };
     // Appends the identifiers the argument offers ("minecraft:day"); of an objective, a score holder: the names there are.
     using Ask = void (*)(void* ctx, const Asked& asked, std::vector<std::string>& out);
@@ -535,6 +553,8 @@ bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8
 // identifier? With a ':' in it, it must begin the identifier or a part of it (after '.', '_' or
 // '/'); without one, the namespace or the path.
 bool suggests_resource(std::string_view typed, std::string_view id);
+// ...suggest(Iterable<String>, ...): to this word, which is no identifier?
+bool suggests_word(std::string_view typed, std::string_view word);
 
 // The members of a tag of the registry ("minecraft:block", "#minecraft:logs" without the '#'),
 // as the ids the client was sent (update_tags). False if there is no such tag.

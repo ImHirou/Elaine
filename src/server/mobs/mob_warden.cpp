@@ -315,7 +315,7 @@ struct ClassCode<Warden> {
     // customServerAiStep: "if ((tickCount + getId()) % 120 == 0) applyDarknessAround(level, position(), this, 20)"
     static void darken(T& t) {
         const i64 turn = static_cast<i64>(t.g.tick_count_in_turn(t.slot)) + t.g.ents_.net_id(t.row);
-        if (turn % kDarknessEvery == 0) t.g.apply_darkness_around(t.self.x, t.self.y, t.self.z, kDarknessRadius);
+        if (turn % kDarknessEvery == 0) t.g.apply_darkness_around(t.self.x, t.self.y, t.self.z, kDarknessRadius, t.row);
     }
     static void step(T& t) {
         darken(t);

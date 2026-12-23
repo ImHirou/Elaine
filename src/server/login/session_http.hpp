@@ -4,6 +4,7 @@
 // certificates, on Windows (session_auth_winhttp.cpp).
 #pragma once
 
+#include <atomic>
 #include <string>
 
 namespace server::http {
@@ -18,7 +19,8 @@ void close(Client* c);
 
 // `text` as it stands in a URL's query.
 std::string escape(Client* c, const std::string& text);
-// False, with `error`, when the server could not be asked. `body` is refused past a megabyte.
-bool get(Client* c, const std::string& url, std::string& body, int& status, std::string& error);
+// False, with `error`, when the server could not be asked. `body` is refused past a megabyte. `stop`: nobody waits for the answer
+// any more - within a second or so it is given up. (WinHTTP's is not: there it takes the time it has.)
+bool get(Client* c, const std::string& url, std::string& body, int& status, std::string& error, const std::atomic<bool>& stop);
 
 }  // namespace server::http

@@ -18,8 +18,7 @@
 //
 // One message goes to many: everything of player_chat but its first field - a count the server
 // keeps for each recipient - is encoded once (PlayerChatTail) and copied behind that count.
-#include <chrono>
-
+#include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
 
@@ -37,10 +36,6 @@ constexpr u32 kSpamStep = 20;  // TickThrottler(20, 20 * <chat|command>-spam-thr
 constexpr u8 kFull = sb::ClientInformation::kChatFull, kHidden = sb::ClientInformation::kChatHidden;
 
 Text tr(std::string_view key) { return Text::translatable(key); }
-
-i64 now_ms() {  // Instant.now().toEpochMilli()
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
 
 }  // namespace
 
@@ -163,7 +158,7 @@ void Game::encode_chat(const ChatMessage& m, u32 chat_type, const Text& name, co
         return;
     }
     if (m.decorated) m.shown.encode(chat_shown_);
-    const cb::PlayerChatTail tail{m.sender, m.content, now_ms(), {chat_shown_.data, chat_shown_.len}, bound};
+    const cb::PlayerChatTail tail{m.sender, m.content, base::unix_ms(), {chat_shown_.data, chat_shown_.len}, bound};
     chat_tail_.clear();
     chat_tail_.commit(tail.encode(chat_tail_.reserve(tail.bound())));
 }
