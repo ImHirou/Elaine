@@ -193,8 +193,8 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         dispensed(how != Dispensed::kFailed);
     } else if (item == it::kTnt) {  // a primed TNT at the foot of the block before it
         // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
-        const bool lit = prime_tnt(front, 80, true, kNone, events::kEntityPlace);
-        if (lit) take_one();  // ("if (!getGameRules().get(TNT_EXPLODES)) { setSuccess(false); return dispensed; }")
+        const bool lit = prime_tnt(front, 80, true, kNone, events::kEntityPlace);  // (that it may go off: dispense_use)
+        if (lit) take_one();
         dispensed(lit);
     } else if (const gen::dispenser::Shot* const shot = dispenser_shot(item)) {
         // ProjectileDispenseBehavior.execute: ProjectileItem.asProjectile - an arrow that anybody may pick up, a

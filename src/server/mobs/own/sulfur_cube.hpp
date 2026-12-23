@@ -13,7 +13,8 @@ struct SulfurCubeOwn {        // SulfurCube
     // is a row of gen::mobs::sulfur_cube::kArchetypes. Its tick looks what block that is behind its fuse
     // (collectEquipmentChanges): `next` is what it goes by from then on.
     u8 archetype, next;
-    u8 wanted;  // what its MoveControl was at as it swallowed one (ai::Mind::move_op): nothing asks that until the block is out
+    // What the MoveControl of one with a block in it was told last (ai::Mind::move_op): nothing asks that until it is out.
+    u8 wanted;
 };
 MOBS_OWN(SulfurCube, SulfurCubeOwn)
 

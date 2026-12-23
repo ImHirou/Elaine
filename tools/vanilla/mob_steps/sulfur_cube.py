@@ -174,11 +174,11 @@ def record(p) -> dict:
         for name, block in {**BLOCKS, "none": "diamond", "carved_pumpkin": "carved_pumpkin"}.items():
             begin()
             eid, tag = cube(",Size:1", block=block)
-            facts = {"as it comes": makes(tag)}
+            # (Not before it has ticked: vanilla gives nobody what he wears ahead of that, where a tag's is on at once here.)
             lock.run(3)
             a.absorb()
             there = p.asked(tag)
-            facts |= {"after three ticks": makes(tag), "its goals": sorted(n for _, _, n in a.values.get((eid, GOALS)) or [])}
+            facts = {"after three ticks": makes(tag), "its goals": sorted(n for _, _, n in a.values.get((eid, GOALS)) or [])}
             lock.run(80)
             a.absorb()
             facts["it lies there"] = p.asked(tag) == there
@@ -212,15 +212,23 @@ def record(p) -> dict:
             cube(",Size:1", block="magma_block")
             lock.run(5)
             out.append((f"a {other} in a hot one", {"Health": p.of_tag(tag, "Health")}))
+        # (Who plays ticks in a game that stands still, too: what a hit takes is told, and that another follows.)
+        lock.console("gamerule minecraft:natural_health_regeneration false")
         begin("survival")
         lock.console(f"effect give {p.name_b} minecraft:instant_health 1 9")
         lock.run(61)
         cube(",Size:1,NoAI:1b", block="magma_block")
+        b.absorb()
+        mark = len(b.healths)
         lock.console(f"tp {p.name_b} {x!r} {y} {z - 1.1!r} 0.0 0.0")
         lock.sync()
-        lock.run(3)
+        lock.run(25)
         b.absorb()
-        out.append(("B beside a hot one", {"health": b.health}))
+        told = [20.0, *b.healths[mark:]]
+        took = [was - now for was, now in zip(told, told[1:]) if now < was]
+        out.append(("B beside a hot one", {"each hit takes": sorted(set(took)), "and another follows": len(took) > 1}))
+        goes_away()
+        lock.console("gamerule minecraft:natural_health_regeneration true")
 
         # ---- breath and frost
         for block in ("stone", None):
@@ -312,11 +320,12 @@ def record(p) -> dict:
             out.append((f"{name} falls", {"way": [row and (row[1], row[4], row[6]) for row in goes(tag, 90, 1)], "heard": heard(mark)}))
 
     def sulfur_fluids(out: list) -> None:
-        # ---- how each lies in water and in lava, three blocks deep
+        # ---- how each lies in water and in lava, three blocks deep, under the open sky
         for fluid in ("water", "lava"):
             for name, block in {**BLOCKS, "none": "diamond"}.items():
                 begin()
                 lock.console(f"fill {at((6, 0, 3))} {at((10, 4, 7))} minecraft:glass")
+                lock.console(f"fill {at((7, 0, 4))} {at((9, 4, 6))} minecraft:air")
                 lock.console(f"fill {at((7, 0, 4))} {at((9, 2, 6))} minecraft:{fluid}")
                 tough = ',Health:500f,attributes:[{id:"minecraft:max_health",base:500d}]'
                 _, tag = cube(",Size:1" + tough, up=1.0, block=block)

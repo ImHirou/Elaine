@@ -384,6 +384,7 @@ class Watcher(Actor):
         self.added: list = []       # every entity that was shown, in order: its id (an id may come again, on a server that reuses them)
         self.kinds: list = []       # ...and its type
         self.health = None          # this bot's own, as it was last told (set_health)
+        self.healths: list = []     # ...and each time it was
         self.effects: list = []     # (entity id, effect, amplifier, duration): update_mob_effect
         self.level_events: list = []    # (type, (x, y, z), data): level_event
         self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
@@ -449,6 +450,7 @@ class Watcher(Actor):
                 self.takes.append((stack[0] if isinstance(stack, (tuple, list)) else None, collector, count))
             elif name == "set_health":
                 self.health = r.f32()
+                self.healths.append(self.health)
             elif name == "entity_event":
                 self.events.append((r.i32(), r.u8()))
             elif name == "set_entity_link":

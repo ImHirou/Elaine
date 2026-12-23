@@ -83,7 +83,8 @@ def record(p) -> dict:
             early = p.new_of(KINDS[kind], known)
             lock.run(1)
             a.absorb()
-            parts = p.new_of(KINDS[kind], known)
+            # (Of one that `summon_even` threw out of the world there are parts by now, too: down there.)
+            parts = [eid for eid in p.new_of(KINDS[kind], known) if a.mobs[eid][1][1] > y - 8]
             spots = {(round(a.mobs[eid][1][0] - x, 4), round(a.mobs[eid][1][1] - y, 4), round(a.mobs[eid][1][2] - z, 4)) for eid in parts}
             # (Two at the least: those are north, west and east. Of the south either, or both, or neither.)
             north = sorted(spot for spot in spots if spot[2] < 0)
@@ -93,7 +94,10 @@ def record(p) -> dict:
                 "south is the same further on": all((px, py, -pz) in north for px, py, pz in spots if pz > 0),
                 "what one of them is": named if parts else None}))
 
-    # ---- whom it hurts: B beside it, and as often as B may be hurt
+    # ---- whom it hurts: B beside it, and again as soon as B may be hurt. (Who plays ticks in a game that stands still, too, and each
+    # server comes to that as often as it does: so what a hit takes is told, and that another follows - and not when.)
+    lock.console("gamerule minecraft:natural_health_regeneration false")
+    lock.console(f"attribute {p.name_b} minecraft:max_health base set 200")
     for kind, size, more in (("slime", 4, STANDS), ("slime", 2, STANDS), ("slime", 1, STANDS), ("slime", 4, ",NoAI:1b"),
                              ("magma_cube", 1, STANDS), ("magma_cube", 3, STANDS)):
         begin("survival")
@@ -102,13 +106,15 @@ def record(p) -> dict:
         lock.sync()
         lock.run(61)
         b.absorb()
+        mark = len(b.healths)
         cube(kind, f",Size:{size - 1}{more}")
-        facts = {}
-        for ticks in (1, 2, 5, 4):
-            lock.run(ticks)
-            b.absorb()
-            facts[f"{ticks} more"] = b.health
-        out.append((f"a {kind} of size {size} beside B{more}", facts))
+        lock.run(25)
+        b.absorb()
+        told = [200.0, *b.healths[mark:]]
+        took = [was - now for was, now in zip(told, told[1:]) if now < was]
+        out.append((f"a {kind} of size {size} beside B{more}", {"each hit takes": sorted(set(took)), "and another follows": len(took) > 1}))
+    lock.console(f"attribute {p.name_b} minecraft:max_health base set 20")
+    lock.console("gamerule minecraft:natural_health_regeneration true")
 
     # ---- a golem that is in it, and a cow
     for other in ("iron_golem", "cow"):

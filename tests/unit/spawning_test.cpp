@@ -6,8 +6,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstdio>
+#include <limits>
 #include <map>
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "proto/frame.hpp"
@@ -474,6 +477,35 @@ TEST(Spawning, UnderARoofTheFirstBlockIsLookedFor) {
     EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -43);
     fill(-64, -41, world::kAir);
     EXPECT_EQ(server::under_the_roof(dim, 3, -37, 5), -64);
+}
+
+// WorldgenRandom.seedSlimeChunk, and "nextInt(10) == 0" of it: about the world's middle, and where the products leave an int -
+// the numbers by another program, of the expression in the jar. A bit is a chunk, from the west; a number a row, from the north.
+TEST(Spawning, ASlimeChunkIsTheSeedsAndItsPlaces) {
+    struct Square {
+        i64 seed;
+        i32 x, z;
+        const char* rows;
+    };
+    const Square squares[] = {
+        {20261223, -8, -8, "4000 0800 0000 08a4 0020 0800 0000 c020 0800 0400 0005 0040 0000 a000 0004 0000"},
+        {-7, -8, -8, "4000 9004 0080 0000 0000 0a00 0080 8000 0000 0000 0000 0220 0102 8000 2000 0040"},
+        {20261223, -1875000, 1874000, "0000 8000 0000 8244 8000 8100 0110 0001 0000 0001 0009 0202 1000 8024 0200 1040"},
+        {std::numeric_limits<i64>::max(), 300, -312,
+         "0012 0000 8003 0020 0400 0010 0000 9000 5440 0021 0080 8080 0000 0080 0080 0000"},
+    };
+    for (const Square& s : squares) {
+        std::string rows;
+        for (i32 z = 0; z < 16; ++z) {
+            u32 row = 0;
+            for (i32 x = 0; x < 16; ++x)
+                row |= static_cast<u32>(server::slime_chunk(static_cast<u64>(s.seed), s.x + x, s.z + z)) << x;
+            char text[12];
+            std::snprintf(text, sizeof text, "%04x", row);
+            rows += (z != 0 ? " " : "") + std::string(text);
+        }
+        EXPECT_EQ(rows, s.rows) << s.seed << ": " << s.x << ", " << s.z;
+    }
 }
 
 }  // namespace

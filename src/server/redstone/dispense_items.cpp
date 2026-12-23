@@ -92,8 +92,20 @@ Game::Dispensed Game::dispense_use(BlockPos pos, u32 facing, ItemStack& stack, I
             }
             wear_stack(stack, 16);
             return brush_failed_ ? Dispensed::kFailed : Dispensed::kDone;
-        case it::kTnt:  // "SulfurCubeBlockDispenseItemBehavior.dispenseBlock(level, target, dispensed)", before it is lit
-            return SulfurCubeCode::feed(*this, front, stack) ? used_up() : Dispensed::kNotMine;
+        case it::kTnt:
+            // "if (!getGameRules().get(TNT_EXPLODES)) { setSuccess(false); return dispensed; }", then a cube that swallows it
+            // ("dispenseBlock(level, target, dispensed)": and no word of a success), then it is lit: "setSuccess(true)". So
+            // behind one that was refused what a cube swallows clicks, too, until one has been lit again. (As with a brush.)
+            if (UNLIKELY(!tnt_explodes_)) {
+                tnt_refused_ = true;
+                return Dispensed::kFailed;
+            }
+            if (!SulfurCubeCode::feed(*this, front, stack)) {
+                tnt_refused_ = false;
+                return Dispensed::kNotMine;
+            }
+            used_up();
+            return tnt_refused_ ? Dispensed::kFailed : Dispensed::kDone;
         default: break;
     }
     if (stack.info().kind == gen::item_kind::kMobBucket) {  // (the same behaviour as a bucket of water's: "checkExtraContent")
