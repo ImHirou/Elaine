@@ -7336,8 +7336,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                  if eid in a.mobs and a.mobs[eid][0] not in (TYPE["kLightningBolt"], TYPE["kItem"]) and a.mobs[eid][1][1] > FLOOR - 8)
             # (What lies there, but for a turtle's seagrass: none, one or two.)
             facts["leaves"] = sorted(set(items_of(known)) - {ITEM_NAME[mc.ITEM["kSeagrass"]]})
-            # (What a zombified piglin holds is drawn: a sword, or a spear.)
+            # (What a zombified piglin holds is drawn: a sword, or a spear. And in which tick a witch that is hurt drinks something.)
             facts["holds"] = (of_tag(tag, "equipment.mainhand.id") or "nothing").replace("golden_spear", "golden_sword")
+            if facts["is"] == ["kWitch"]:
+                facts["holds"] = "drawn"
             return facts
 
         def struck(name: str, mob: str, more: str = "", difficulty: str = "normal", bolts: int = 1) -> None:

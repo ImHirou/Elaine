@@ -5957,8 +5957,9 @@ def shears_stop_what_grows(srv: Server):
     changed, heard_, swung, wear = snips((6, -60, 6))
     assert changed in ({}, {(6, -60, 6): B["kTwistingVines"]}) and heard_ == [] and not swung and wear == 4, (changed, heard_, swung, wear)
     # It has done with growing: at every cell's tick a tick, the ones that were cut are what they were, and one that was not goes on.
-    run_command(a, "gamerule random_tick_speed 4096")
-    seen = until(a, lambda ch: ch.get((6, -60, 6)) == B["kTwistingVinesPlant"], ticks=2000)
+    # (It may have begun by the time the rule is said to be set.)
+    began = run_command(a, "gamerule random_tick_speed 4096")["blocks"]
+    seen = began | until(a, lambda ch: (began | ch).get((6, -60, 6)) == B["kTwistingVinesPlant"], ticks=2000)
     assert not any(seen.get(pos, grown[name]) != grown[name] for name, pos in head.items() if pos != (6, -60, 6)), seen
 
 
