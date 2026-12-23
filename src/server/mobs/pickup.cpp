@@ -365,8 +365,9 @@ bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
 }
 
 // LivingEntity.onItemPickup(entity): "if (entity.getOwner() instanceof ServerPlayer serverPlayer)
-// THROWN_ITEM_PICKED_UP_BY_ENTITY.trigger(serverPlayer, entity.getItem(), this)" - its owner is whoever threw it. Each class's
-// pickUpItem says it where vanilla's does; the stack is what lies there at that moment, before what is taken of it is.
+// THROWN_ITEM_PICKED_UP_BY_ENTITY.trigger(serverPlayer, entity.getItem(), this)" - its owner is whoever threw it (one who is in
+// another dimension by now is nobody here). Each class's pickUpItem says it where vanilla's does; the stack is what lies there at
+// that moment, before what is taken of it is.
 void Game::item_picked_up(u32 row, u32 lies) {
     const u32 by = item_thrower(lies);
     if (by >= players_.size() || !Criteria::heard(*this, by, trigger::kThrownItemPickedUpByEntity)) return;

@@ -25,7 +25,7 @@
 // it is in or what bites, and floats on meanwhile where somebody else is near: here it brings nothing and is gone with its next
 // tick (a game knows nobody else's players).
 //
-// What is NOT here: the statistic of a rod that is used (ITEM_USED: FishingRodItem.use); a hook at the world border.
+// What is NOT here: a hook at the world border.
 #include "server/entities/fishing.hpp"
 
 #include <cmath>

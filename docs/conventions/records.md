@@ -93,7 +93,8 @@ Shared places first; a class says it itself where vanilla's class does.
 - **What was used may be air**: the sulfur cube counts `ITEM_USED` of the stack behind its use, which of the last fire charge is
   `used/minecraft:air`. That is kept too.
 - Boats and carts count nothing of their own: how far one rides is the player's (`checkRidingStatistics`), what a cart with a chest
-  holds is `player_generates_container_loot`. `Interaction`, the entity, is not here (nor is its `player_hurt_entity`).
+  holds is `player_generates_container_loot`. The entity `interaction` answers no hand and no blow here, so what it says of one
+  (`player_hurt_entity`) is not said.
 
 ## What is left out
 
