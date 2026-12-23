@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Vibrations: what a sculk sensor and a sculk shrieker hear of the game's events, and how it gets to them.
+// Vibrations: what a sculk sensor, a sculk shrieker and a mob that listens hear of the game's events, and how it gets to them.
 //
 // From the 26.3 jar, each function names the method it follows:
 //   VibrationSystem.Listener (handleGameEvent, forceScheduleVibration, scheduleVibration, isOccluded), its Ticker (tick,
 //   trySelectAndScheduleVibration, tryReloadVibrationParticle, receiveVibration, areAdjacentChunksTicking), its User
 //   (isValidVibration, calculateTravelTimeInTicks), its Data; VibrationSelector (addCandidate, shouldReplaceVibration,
 //   chosenCandidate); VibrationInfo; VibrationParticleOption
-//   what each User asks and does is its block's: server/blocks/sculk_sensors.cpp, server/blocks/sculk_shriekers.cpp
+//   EntityPositionSource, of a mob
+//   what each User asks and does is its block's: server/blocks/sculk_sensors.cpp, server/blocks/sculk_shriekers.cpp - or its mob
+//   class's: ClassHooks::can_hear, heard (server/mobs/class_hooks.hpp)
 //
 // An event that is heard is a candidate until the next tick, which takes the nearest; it is shown on its way (a particle that
 // knows where it goes, and in how many ticks) and is there after a tick a block. Meanwhile its listener hears nothing else.
@@ -15,11 +17,12 @@
 // so only those to which something is are ticked here (Ear::awake, awake_ears_), in the order the block entities were made.
 //
 // What is NOT here:
-//   * the advancement of who sneaks by a sensor (AVOID_VIBRATION);
+//   * the advancement of who sneaks by a sensor or a warden (AVOID_VIBRATION);
 //   * whose the item or the shot was, of a vibration read from a tag whose entity is not there: vanilla knows no more.
 #include <cmath>
 
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
@@ -121,6 +124,31 @@ bool occluded(const world::Dimension& w, BlockPos origin, BlockPos dest) {
 }
 
 i32 frequency_of(const Vibration& v) { return events::kRows[v.event].frequency; }
+
+// "(float) origin.distanceTo(dest)"
+float distance_to(double x, double y, double z, const double to[3]) {
+    const double dx = to[0] - x, dy = to[1] - y, dz = to[2] - z;
+    return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+}
+
+// VibrationSelector.addCandidate, of what Game::would_choose has said yes to.
+void add_candidate(Vibrations& v, u32 event, float distance, double x, double y, double z, const EventSource& source, i64 now) {
+    v.next.event = static_cast<u8>(event);
+    v.next.distance = distance;
+    v.next.pos[0] = x, v.next.pos[1] = y, v.next.pos[2] = z;
+    v.next.source = source;
+    v.next_tick = now;
+}
+
+// trySelectAndScheduleVibration: "chosenCandidate(level.getGameTime()).ifPresent(...)" - what an earlier tick brought sets out.
+// (Its travel: User.calculateTravelTimeInTicks.)
+bool sets_out(Vibrations& v, i64 now) {
+    if (!v.next.any() || v.next_tick >= now) return false;
+    v.now = v.next;
+    v.travel = floor_int(static_cast<double>(v.now.distance));
+    v.next = {};  // startOver
+    return true;
+}
 
 }  // namespace
 
@@ -230,8 +258,8 @@ bool Game::dampens_vibrations(u32 row) const {
 
 // "(float) origin.distanceTo(dest)": from where it was to the middle of who hears it.
 float Game::vibration_distance(const Gadget& g, double x, double y, double z) {
-    const double dx = (g.x + 0.5) - x, dy = (g.y + 0.5) - y, dz = (g.z + 0.5) - z;
-    return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+    const double to[3] = {g.x + 0.5, g.y + 0.5, g.z + 0.5};
+    return distance_to(x, y, z, to);
 }
 
 // VibrationSelector.shouldReplaceVibration
@@ -263,12 +291,7 @@ void Game::schedule_vibration(u32 gadget, u32 event, double x, double y, double 
     Ear& ear = *ear_of(gadget);
     const float distance = vibration_distance(gadgets_[gadget], x, y, z);
     if (!would_choose(ear.heard, event, distance)) return;
-    Vibration& next = ear.heard.next;
-    next.event = static_cast<u8>(event);
-    next.distance = distance;
-    next.pos[0] = x, next.pos[1] = y, next.pos[2] = z;
-    next.source = source;
-    ear.heard.next_tick = static_cast<i64>(time_);
+    add_candidate(ear.heard, event, distance, x, y, z, source, static_cast<i64>(time_));
     ear_listens(gadget);
     wake_ear(ear);
 }
@@ -330,27 +353,18 @@ void Game::tick_ears() {
 void Game::tick_vibrations(u32 gadget, BlockPos pos) {
     Vibrations* v = &ear_of(gadget)->heard;
     if (!v->now.any()) {
-        // trySelectAndScheduleVibration; VibrationSelector.chosenCandidate: what an earlier tick brought. (It is told of as
-        // it sets out, and again below if it was read from a tag.)
-        if (!v->next.any() || v->next_tick >= static_cast<i64>(time_)) return;
-        v->now = v->next;
-        v->travel = floor_int(static_cast<double>(v->now.distance));  // User.calculateTravelTimeInTicks
-        v->next = {};                                                 // startOver
+        // (It is told of as it sets out, and again below if it was read from a tag.)
+        if (!sets_out(*v, static_cast<i64>(time_))) return;
         ear_listens(gadget);
-        send_vibration_particle(v->now.pos[0], v->now.pos[1], v->now.pos[2], pos, v->travel);
+        send_vibration_particle(v->now.pos[0], v->now.pos[1], v->now.pos[2], {pos.x, pos.y, pos.z, static_cast<u32>(v->travel)});
         ear_changed(pos);
         if (!ear_at(pos)) return;  // (a comparator that heard of it may have set off anything)
         v = &ear_of(gadget)->heard;
     }
     bool changed = v->travel > 0;
-    // tryReloadVibrationParticle
     if (UNLIKELY(v->reload)) {
-        const double* origin = v->now.pos;
         const double to[3] = {pos.x + 0.5, pos.y + 0.5, pos.z + 0.5};
-        const i32 whole = floor_int(static_cast<double>(v->now.distance));
-        const double alpha = 1.0 - static_cast<double>(v->travel) / static_cast<double>(whole);
-        const auto lerp = [&](u32 a) { return origin[a] + alpha * (to[a] - origin[a]); };
-        if (send_vibration_particle(lerp(0), lerp(1), lerp(2), pos, v->travel)) v->reload = false;
+        if (show_vibration(*v, to, {pos.x, pos.y, pos.z, static_cast<u32>(v->travel)})) v->reload = false;
     }
     v->travel = std::max(0, v->travel - 1);  // decrementTravelTime
     if (v->travel <= 0) {
@@ -390,13 +404,21 @@ u32 Game::vibration_entity(const EventSource& s) {
     return ents_.find(s.uuid);
 }
 
+// tryReloadVibrationParticle, of what was read from a tag: shown from where it has come to by now, on its way to `to`. True:
+// somebody saw it.
+bool Game::show_vibration(const Vibrations& v, const double to[3], const cb::LevelParticles::Vibration& way) {
+    const double* origin = v.now.pos;
+    const i32 whole = floor_int(static_cast<double>(v.now.distance));
+    const double alpha = 1.0 - static_cast<double>(v.travel) / static_cast<double>(whole);
+    const auto lerp = [&](u32 a) { return origin[a] + alpha * (to[a] - origin[a]); };
+    return send_vibration_particle(lerp(0), lerp(1), lerp(2), way);
+}
+
 // "level.sendParticles(new VibrationParticleOption(positionSource, travelTimeInTicks), x, y, z, 1, 0, 0, 0, 0) > 0": was
-// anybody near enough to be told?
-bool Game::send_vibration_particle(double x, double y, double z, BlockPos to, i32 ticks) {
-    if (UNLIKELY(!ears_may_tell(to))) return false;
-    const cb::LevelParticles::Vibration option{to.x, to.y, to.z, static_cast<u32>(ticks)};
-    return send_particles(gen::particle::kVibration, x, y, z, 1, 0.0, 0.0, 0.0, 0.0, 0, cb::LevelParticles::kNoBlock, &option) >
-           0;
+// anybody near enough to be told? (`way`: with the block it goes to, or the one its mob is in.)
+bool Game::send_vibration_particle(double x, double y, double z, const cb::LevelParticles::Vibration& way) {
+    if (UNLIKELY(!ears_may_tell({way.x, way.y, way.z}))) return false;
+    return send_particles(gen::particle::kVibration, x, y, z, 1, 0.0, 0.0, 0.0, 0.0, 0, cb::LevelParticles::kNoBlock, &way) > 0;
 }
 
 // What is only to be seen and heard of them - where a vibration goes, a click, a shriek - is told so often in a tick and no more,
@@ -420,6 +442,70 @@ bool Game::ears_may_tell(BlockPos pos) {
 void Game::ear_changed(BlockPos pos) {
     world_.mark_dirty(pos.x, pos.z);
     container_changed(pos);
+}
+
+// ---------------------------------------------------------------------------- a mob that listens
+
+// VibrationSystem.Listener.handleGameEvent, of a mob whose ears are near enough (mob_in_reach) and that could hear this
+// (User.isValidVibration: Game::post_game_event): nothing is on its way to it, its class takes it (canReceiveVibration), no wool
+// stops it - and it would be chosen, which is asked first, for none of them tells of it.
+void Game::mob_hears(u32 slot, const MobListener& how, const Told& told, const EventSource& source, i8& wool) {
+    const u32 row = ents_.by_slot(slot);
+    ai::Mind& m = *mind_of(slot);
+    const ClassHooks& own_code = hooks_of(how.type);
+    Vibrations& v = own_code.ear(m)->heard;
+    if (v.now.any()) return;
+    const double to[3] = {ents_.x[row], ents_.y[row] + static_cast<double>(how.up), ents_.z[row]};
+    const float distance = distance_to(told.x, told.y, told.z, to);
+    if (!would_choose(v, told.event, distance) || !may_ask(kAskTaken) || !own_code.can_hear(*this, row, m, told)) return;
+    if (wool < 0) wool = wool_about(world_, told.at);
+    if (UNLIKELY(wool != 0) &&
+        (!may_ask(kAskWay) || occluded(world_, told.at, {floor_int(to[0]), floor_int(to[1]), floor_int(to[2])})))
+        return;
+    add_candidate(v, told.event, distance, told.x, told.y, told.z, source, static_cast<i64>(time_));
+}
+
+// VibrationSystem.Ticker.tick, of a mob: its class calls it where its own tick() does. (What is heard meanwhile is a candidate of
+// this tick, which none takes before the next. There is no onDataChanged of a mob, and the chunks about it need not tick:
+// requiresAdjacentChunksToBeTicking.) False: the mob is gone - then nothing of it is touched any more.
+bool Game::tick_mob_ear(u32 slot, u32& row, ai::Mind& m) {
+    const ClassHooks& own_code = hooks_of(m.type);
+    MobEar& ear = *own_code.ear(m);
+    const MobListener& how = kMobListeners[mob_listener(m.type) - Listeners::kFirstMob];
+    const double to[3] = {ents_.x[row], ents_.y[row] + static_cast<double>(how.up), ents_.z[row]};
+    ear.goes(floor_int(ents_.y[row]) >> 4, floor_int(to[1]) >> 4);
+    Vibrations& v = ear.heard;
+    if (LIKELY(!v.now.any() && !v.next.any())) return true;
+    const auto way = [&] {  // "new VibrationParticleOption(user.getPositionSource(), travelTimeInTicks)"
+        return cb::LevelParticles::Vibration{.x = floor_int(to[0]),
+                                             .y = floor_int(to[1]),
+                                             .z = floor_int(to[2]),
+                                             .ticks = static_cast<u32>(v.travel),
+                                             .entity = ents_.net_id(row),
+                                             .up = how.up};
+    };
+    if (!v.now.any()) {
+        if (!sets_out(v, static_cast<i64>(time_))) return true;
+        send_vibration_particle(v.now.pos[0], v.now.pos[1], v.now.pos[2], way());
+    }
+    if (UNLIKELY(v.reload) && show_vibration(v, to, way())) v.reload = false;
+    v.travel = std::max(0, v.travel - 1);  // decrementTravelTime
+    if (v.travel > 0) return true;
+    // receiveVibration. (Listener.distanceBetweenInBlocks(origin, destination): "(float) Math.sqrt(origin.distSqr(dest))")
+    const BlockPos at{floor_int(v.now.pos[0]), floor_int(v.now.pos[1]), floor_int(v.now.pos[2])};
+    const double dx = static_cast<double>(at.x) - floor_int(to[0]), dy = static_cast<double>(at.y) - floor_int(to[1]),
+                 dz = static_cast<double>(at.z) - floor_int(to[2]);
+    // (VibrationInfo.getProjectileOwner: whose shot it was, if that one is in this level.)
+    const EventSource& by = v.now.source;
+    const Heard heard{.event = v.now.event,
+                      .at = at,
+                      .who = vibration_entity(by),
+                      .owner = by.has_owner ? ents_.find(by.owner) : kNone,
+                      .distance = static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz))};
+    own_code.heard(*this, row, m, heard);
+    if (UNLIKELY((row = ents_.by_slot(slot)) == kNone) || mind_of(slot) != &m) return false;
+    v.now = {};  // "data.setCurrentVibration(null)", behind it: what that set off is not heard by it
+    return true;
 }
 
 // ---------------------------------------------------------------------------- kept
@@ -457,10 +543,8 @@ bool read_vibration(nbt::Tag t, Vibration& out) {
 
 }  // namespace
 
-// SculkSensorBlockEntity / SculkShriekerBlockEntity.saveAdditional: its number, and VibrationSystem.Data.CODEC as `listener`.
-void Game::write_ear(const Ear& ear, bool shrieker, nbt::Writer& w) {
-    w.put_int(shrieker ? "warning_level" : "last_vibration_frequency", ear.number);
-    const Vibrations& v = ear.heard;
+// VibrationSystem.Data.CODEC, as `listener`: a block's, a mob's.
+void Game::write_listener(const Vibrations& v, nbt::Writer& w) {
     w.begin_compound("listener");
     if (v.now.any()) write_vibration(w, "event", v.now);
     w.begin_compound("selector");
@@ -470,19 +554,15 @@ void Game::write_ear(const Ear& ear, bool shrieker, nbt::Writer& w) {
     w.put_int("event_delay", v.travel);
     w.end_compound();
 }
-
-// ...loadAdditional: "input.read("listener", VibrationSystem.Data.CODEC).orElseGet(VibrationSystem.Data::new)" - the selector
-// with its tick has to be there, and a delay that is no number, or less than nought, is none of it.
-void Game::read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear) {
-    ear.number = int_or(tag, shrieker ? "warning_level" : "last_vibration_frequency", 0);
-    ear.heard = {};
-    ear_listens(ear.gadget);
+// "input.read("listener", VibrationSystem.Data.CODEC).orElseGet(VibrationSystem.Data::new)": the selector with its tick has to be
+// there, and a delay that is no number, or less than nought, is none of it.
+Vibrations Game::read_listener(const nbt::Tag& tag) {
     const nbt::Tag listener = tag.get("listener");
-    if (listener.type != nbt::kCompound) return;
+    if (listener.type != nbt::kCompound) return {};
     const nbt::Tag selector = listener.get("selector"), delay = listener.get("event_delay");
-    if (selector.type != nbt::kCompound) return;
+    if (selector.type != nbt::kCompound) return {};
     const nbt::Tag tick = selector.get("tick");
-    if (!tick.numeric() || (delay && (!delay.numeric() || delay.as_int() < 0))) return;
+    if (!tick.numeric() || (delay && (!delay.numeric() || delay.as_int() < 0))) return {};
     Vibrations read;
     read_vibration(listener.get("event"), read.now);
     if (!read.now.any()) read.now = {};
@@ -490,7 +570,19 @@ void Game::read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear) {
     if (!read.next.any()) read.next = {};
     read.travel = delay ? delay.as_int() : 0;
     read.reload = true;
-    ear.heard = read;
+    return read;
+}
+
+// SculkSensorBlockEntity / SculkShriekerBlockEntity.saveAdditional: its number, and its listener.
+void Game::write_ear(const Ear& ear, bool shrieker, nbt::Writer& w) {
+    w.put_int(shrieker ? "warning_level" : "last_vibration_frequency", ear.number);
+    write_listener(ear.heard, w);
+}
+
+// ...loadAdditional
+void Game::read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear) {
+    ear.number = int_or(tag, shrieker ? "warning_level" : "last_vibration_frequency", 0);
+    ear.heard = read_listener(tag);
     ear_listens(ear.gadget);
     if (ear.heard.now.any() || ear.heard.next.any()) wake_ear(ear);
 }

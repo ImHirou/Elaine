@@ -325,7 +325,7 @@ struct CreakingOwn {   // Creaking
 };
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
-    bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
+    bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted, which a piglin asks)
 };
 struct TamableOwn {   // TamableAnimal (whose it is, and whether it sits, are the entity's: Cold::owner, tame)
     bool water_free;  // its FollowOwnerGoal runs: "setPathfindingMalus(PathType.WATER, 0.0f)" (Game::malus_of)
@@ -406,8 +406,8 @@ template <class T>
 ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
-// What a class keeps that is more than plain data - the stacks one carries, whose components item::Patches counts the holders of -
-// ends with its mind (Game::end_mind, ~Game).
+// What a class keeps that is more than plain data ends with its mind (Game::end_mind, ~Game): the stacks one carries, whose
+// components item::Patches counts the holders of.
 void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {

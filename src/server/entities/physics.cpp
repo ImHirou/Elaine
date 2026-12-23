@@ -432,7 +432,7 @@ void Game::store_motion(u32 row, const phys::Motion& m, phys::Body& b) {
     ents_.flags[row] = f;
 }
 
-// Whether nothing here moves it (gen::physics::kMoverNone: an allay, a bee). A velocity it was given would stay with it for
+// Whether nothing here moves it (gen::physics::kMoverNone: a mannequin). A velocity it was given would stay with it for
 // good - no tick takes it where that leads, or slows it -, be told, saved, and be there on the day something does move it: it is
 // given none, whatever throws it. Nor is a crystal of the end, or an evoker's fangs, whose tick takes them nowhere.
 bool Game::stays_put(u32 row) const {
@@ -1151,12 +1151,14 @@ void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     count_type(type, 1);
     push_half_width_ = std::max(push_half_width_, side_of(type, width));
     if (UNLIKELY(entity_type::kInfo[type].solid)) enter_wall_grid(slot), wake_at_wall(ents_.by_slot(slot));
+    if (UNLIKELY(hooks_of(type).ear != nullptr)) enter_mob_ears(slot, mob_listener(type));  // (one that listens: game_events.cpp)
 }
 
 void Game::leave_push_grid(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].in_grid) return;
     Mover& mv = movers_[slot];
     if (UNLIKELY(mv.wall != kNone)) leave_wall_grid(slot);
+    if (UNLIKELY(mv.ear != kNone)) leave_mob_ears(slot, mob_listener(ents_.type[ents_.by_slot(slot)]));
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
@@ -1169,11 +1171,16 @@ void Game::move_in_push_grid(u32 slot, double x, double z) {
     if (LIKELY(gx == mv.gx && gz == mv.gz) || !mv.in_grid) return;
     const bool wall = mv.wall != kNone;
     if (UNLIKELY(wall)) leave_wall_grid(slot);
+    // (Who listens is listed by its column of chunks: four cells of this grid.)
+    const bool listens = mv.ear != kNone && ((gx ^ mv.gx) >> 2 | (gz ^ mv.gz) >> 2) != 0;
+    const Listeners::Kind kind = UNLIKELY(listens) ? mob_listener(ents_.type[ents_.by_slot(slot)]) : Listeners::kKinds;
+    if (UNLIKELY(listens)) leave_mob_ears(slot, kind);
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.gx = gx, mv.gz = gz;
     mv.cell = push_grid_.add(gx, gz, slot);
     if (UNLIKELY(wall)) enter_wall_grid(slot);
+    if (UNLIKELY(listens)) enter_mob_ears(slot, kind);
 }
 
 // ---------------------------------------------------------------------------- who is a wall

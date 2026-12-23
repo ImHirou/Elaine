@@ -92,6 +92,17 @@ struct ClassHooks {
     // getVoicePitch: `pitch` is LivingEntity's, drawn.
     float (*pitch)(Game& g, u32 row, float pitch) = nullptr;
 
+    // ---- what it hears (docs/conventions/game-events.md, "A mob that listens")
+    // Its VibrationSystem.Data, in what its class keeps: whoever has this listens, and has the next two; Game::tick_mob_ear(slot,
+    // row, m) is its Ticker.tick, called where its tick() has that. (It is made empty with the mind.)
+    MobEar* (*ear)(ai::Mind& m) = nullptr;
+    // VibrationSystem.User.canReceiveVibration, and onReceiveVibration.
+    bool (*can_hear)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+    void (*heard)(Game& g, u32 row, ai::Mind& m, const Heard& what) = nullptr;
+    // handleGameEvent of a GameEventListener it has beside that, which is told at once (Allay.JukeboxListener: of a jukebox that
+    // begins, or stops). It makes and removes nothing.
+    void (*told)(Game& g, u32 row, ai::Mind& m, const Told& what) = nullptr;
+
     // ---- a fight
     // canAttack. "super." is asked behind kSuper.
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
@@ -192,6 +203,9 @@ struct ClassHooks {
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;
     // populateDefaultEquipmentSlots. False: the mob is gone. (Game::populate_equipment asks.)
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
+    // setBaby, of a class that is no AgeableMob and whose young there are (isBaby is Cold::monster's kBabyZombie of each): an egg
+    // of its kind, used on one, makes a young one by it (Game::egg_on_mob).
+    void (*set_baby)(Game& g, u32 row, bool baby) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     // (Said to be wider than its type: Game::grew_wider.)
@@ -264,6 +278,12 @@ struct ClassHooks {
     // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
     std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
+    // InventoryCarrier.getInventory: the stacks it carries, as its brain's dump tells them (what falls of them as it dies is
+    // `drops`')
+    std::span<const item::ItemStack> (*inventory)(const Game& g, u32 row) = nullptr;
+    // equipmentHasChanged(previous, current), of a slot: false, whoever sees it is told nothing of another stack there, and what
+    // that gives its attributes it has not
+    bool (*other_equipment)(const item::ItemStack& was, const item::ItemStack& now) = nullptr;
     // canDispenserEquipIntoSlot(slot). "super." is Mob's: canPickUpLoot().
     Answer (*dispenser_slot)(const Game& g, u32 row, u32 slot) = nullptr;
 
