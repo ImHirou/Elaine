@@ -1460,7 +1460,7 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           # (the enchanting table; the bee nest and the beehive)
           "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work",
           # (a zombified piglin - server/mobs/mob_zombified_piglin.cpp)
-          "entity.zombified_piglin.angry", "entity.zombified_piglin.ambient",
+          "entity.zombified_piglin.angry", "entity.zombified_piglin.ambient", "entity.parrot.fly",
           # (a snow golem - server/mobs/mob_snow_golem.cpp)
           "entity.snow_golem.shoot", "entity.snow_golem.shear", "entity.snow_golem.ambient",
           # (a polar bear - server/mobs/mob_polar_bear.cpp)

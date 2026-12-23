@@ -46,6 +46,11 @@ ALWAYS_INLINE bool has_malus(const PosAsk& ask, proto::BlockPos p) {
     return ask.self.malus[type] != 0.0f;
 }
 
+// "!GoalUtils.isNotStable(mob.getNavigation(), pos)"
+ALWAYS_INLINE bool stable(const PosAsk& ask, proto::BlockPos p) {
+    return nav_stable_destination(ask.nav, ask.blocks, p, ask.self.y);
+}
+
 // RandomPos.generateRandomPos: ten tries, the best of what they give - the first of two as good.
 template <class Try>
 bool best_of_ten(const PosAsk& ask, double out[3], Try&& attempt) {
@@ -69,8 +74,8 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
     const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         p = random_place(ask, horizontal, vertical);
-        return !outside_limits(ask.blocks, p.y) && !(restrict && !ask.self.within_home(p)) &&
-               nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
+        return !outside_limits(ask.blocks, p.y) && !(restrict && !ask.self.within_home(p)) && stable(ask, p) &&
+               !has_malus(ask, p);
     });
 }
 
@@ -80,15 +85,16 @@ namespace {
 // 0.0, horizontalDist, verticalDist, 0, dir.x, dir.z, radians) - an angle about the direction, a distance drawn so that
 // places are spread evenly, and none that falls outside the square (no draw of a height for it: false) - and
 // "BlockPos.containing(xt, yt, zt)", then RandomPos.generateRandomPosTowardDirection.
+// `flying_height` is how much higher than drawn.
 ALWAYS_INLINE bool place_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
-                                      proto::BlockPos& p) {
+                                      proto::BlockPos& p, i32 flying_height = 0) {
     const double most = static_cast<double>(horizontal);
     const double center = phys::mth_atan2(dir_z, dir_x) - 1.5707963705062866;
     const double angle = center + static_cast<double>(2.0f * ask.random.next_float(ask.random.rng) - 1.0f) * radians;
     const double dist = (0.0 + std::sqrt(ask.random.next_double(ask.random.rng)) * (most - 0.0)) * 1.4142135381698608;
     const double xt = -dist * std::sin(angle), zt = dist * std::cos(angle);  // Math.sin, Math.cos: HotSpot's own
     if (std::fabs(xt) > most || std::fabs(zt) > most) return false;
-    const i32 yt = static_cast<i32>(ask.random.int_below(static_cast<u32>(2 * vertical + 1))) - vertical;
+    const i32 yt = static_cast<i32>(ask.random.int_below(static_cast<u32>(2 * vertical + 1))) - vertical + flying_height;
     p = toward_direction(ask, most, floor_i(xt), yt, floor_i(zt));
     return true;
 }
@@ -99,23 +105,55 @@ bool random_pos_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, do
     const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, radians, p) && !outside_limits(ask.blocks, p.y) &&
-               !(restrict && !ask.self.within_home(p)) && nav_stable_destination(ask.nav, ask.blocks, p) && !has_malus(ask, p);
+               !(restrict && !ask.self.within_home(p)) && stable(ask, p) && !has_malus(ask, p);
     });
 }
-// LandRandomPos' two steps behind a place that was drawn: generateRandomPosTowardDirection's refusals (outside the
-// world, too far from its home, no floor to stand on), then movePosUpOutOfSolid - RandomPos.moveUpOutOfSolid(pos,
-// level.getMaxY(), GoalUtils::isSolid), and none in water, nor where the mob would rather not be.
-bool on_land(const PosAsk& ask, bool restrict, proto::BlockPos& p) {
-    if (outside_limits(ask.blocks, p.y) || (restrict && !ask.self.within_home(p)) ||
-        !nav_stable_destination(ask.nav, ask.blocks, p))
-        return false;
-    if (world::is_solid(ask.blocks.block(p.x, p.y, p.z))) {
-        const i32 max_y = ask.blocks.min_y() + static_cast<i32>(ask.blocks.sections()) * 16 - 1;
-        do {
-            ++p.y;
-        } while (p.y <= max_y && world::is_solid(ask.blocks.block(p.x, p.y, p.z)));
+ALWAYS_INLINE i32 max_y(const world::Dimension& blocks) { return blocks.min_y() + static_cast<i32>(blocks.sections()) * 16 - 1; }
+ALWAYS_INLINE bool solid_at(const PosAsk& ask, proto::BlockPos p) { return world::is_solid(ask.blocks.block(p.x, p.y, p.z)); }
+// RandomPos.moveUpOutOfSolid(pos, level.getMaxY(), GoalUtils::isSolid)
+void move_up_out_of_solid(const PosAsk& ask, proto::BlockPos& p) {
+    if (!solid_at(ask, p)) return;
+    const i32 top = max_y(ask.blocks);
+    do {
+        ++p.y;
+    } while (p.y <= top && solid_at(ask, p));
+}
+// RandomPos.moveUpToAboveSolid(pos, aboveSolidAmount, level.getMaxY(), GoalUtils::isSolid): out of what is solid, and `amount`
+// cells on, or as far as the next solid one lets it; a place that is not in anything solid stays where it is.
+void move_up_to_above_solid(const PosAsk& ask, i32 amount, proto::BlockPos& p) {
+    if (!solid_at(ask, p)) return;
+    move_up_out_of_solid(ask, p);
+    const i32 top = max_y(ask.blocks), first_free = p.y;
+    while (p.y <= top && p.y - first_free < amount) {
+        ++p.y;
+        if (solid_at(ask, p)) {
+            --p.y;
+            break;
+        }
     }
-    return !world::holds_water(ask.blocks.block(p.x, p.y, p.z)) && !has_malus(ask, p);
+}
+// LandRandomPos.generateRandomPosTowardDirection's refusals of a place that was drawn: outside the world, too far from its
+// home, none to stop at.
+ALWAYS_INLINE bool refused(const PosAsk& ask, bool restrict, proto::BlockPos p) {
+    return outside_limits(ask.blocks, p.y) || (restrict && !ask.self.within_home(p)) || !stable(ask, p);
+}
+ALWAYS_INLINE bool in_water(const PosAsk& ask, proto::BlockPos p) {  // GoalUtils.isWater
+    return world::holds_water(ask.blocks.block(p.x, p.y, p.z));
+}
+// LandRandomPos' two steps behind a place that was drawn: those, then movePosUpOutOfSolid - and none in water, nor where the
+// mob would rather not be.
+bool on_land(const PosAsk& ask, bool restrict, proto::BlockPos& p) {
+    if (refused(ask, restrict, p)) return false;
+    move_up_out_of_solid(ask, p);
+    return !in_water(ask, p) && !has_malus(ask, p);
+}
+// AirAndWaterRandomPos.generateRandomPos
+bool in_the_air(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, double dir_x, double dir_z, double radians,
+                bool restrict, proto::BlockPos& p) {
+    if (!place_in_direction(ask, horizontal, vertical, dir_x, dir_z, radians, p, flying_height)) return false;
+    if (outside_limits(ask.blocks, p.y) || (restrict && !ask.self.within_home(p))) return false;
+    move_up_out_of_solid(ask, p);
+    return !has_malus(ask, p);
 }
 
 }  // namespace
@@ -152,6 +190,38 @@ bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const
     const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         return place_in_direction(ask, horizontal, vertical, dir_x, dir_z, 1.5707963705062866, p) && on_land(ask, restrict, p);
+    });
+}
+
+bool air_and_water_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, double dir_x, double dir_z,
+                              double radians, double out[3]) {
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        return in_the_air(ask, horizontal, vertical, flying_height, dir_x, dir_z, radians, restrict, p);
+    });
+}
+
+bool air_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, const double towards[3],
+                            double radians, double out[3]) {
+    // "towardsPos.subtract(mob.getX(), mob.getY(), mob.getZ())"
+    const double dir_x = towards[0] - ask.self.x, dir_z = towards[2] - ask.self.z;
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        return in_the_air(ask, horizontal, vertical, flying_height, dir_x, dir_z, radians, restrict, p) && !in_water(ask, p);
+    });
+}
+
+bool hover_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, float radians, i32 hover_max,
+                      i32 hover_min, double out[3]) {
+    const bool restrict = ask.self.restricted(static_cast<double>(horizontal));
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        if (!place_in_direction(ask, horizontal, vertical, dir_x, dir_z, static_cast<double>(radians), p) ||
+            refused(ask, restrict, p))
+            return false;
+        // (Drawn whether the place is in anything solid or not.)
+        const i32 over = static_cast<i32>(ask.random.int_below(static_cast<u32>(hover_max - hover_min + 1))) + hover_min;
+        move_up_to_above_solid(ask, over, p);
+        return !in_water(ask, p) && !has_malus(ask, p);
     });
 }
 

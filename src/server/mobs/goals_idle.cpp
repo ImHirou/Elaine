@@ -669,6 +669,9 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
      Goals::kTargetState, nullptr},
     /* kGoalTraderLlamaDefendWanderingTrader */
     {},
+    // (flying.cpp)
+    /* kGoalWaterAvoidingRandomFlying */
+    kGoalOpsWaterAvoidingRandomFlying,
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -694,6 +697,7 @@ static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack ==
               mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
               mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
               mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
-              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalWaterAvoidingRandomFlying == 68 &&
+              mobs::kGoalKinds == 69);
 
 }  // namespace server

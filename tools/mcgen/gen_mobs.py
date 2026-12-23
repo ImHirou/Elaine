@@ -76,6 +76,13 @@ PORTED = {
     "net.minecraft.world.entity.animal.frog.Frog$FrogNodeEvaluator": "a622744a80ce",
     "net.minecraft.world.entity.animal.frog.Frog$FrogPathNavigation": "9f0343768508",
     "net.minecraft.world.entity.animal.frog.Frog$FrogLookControl": "fbf45ff0d5b8",
+    # ...of what flies (fly_nodes.cpp, navigation.cpp, control.cpp), and a bee's and a ghastling's navigation, which are that one
+    # and a line or two
+    "net.minecraft.world.level.pathfinder.FlyNodeEvaluator": "3fcda1893d20",
+    "net.minecraft.world.entity.ai.navigation.FlyingPathNavigation": "9dbb7ed9cd8e",
+    "net.minecraft.world.entity.ai.control.FlyingMoveControl": "338162d9c005",
+    "net.minecraft.world.entity.animal.bee.Bee$1": "1904db346ef5",
+    "net.minecraft.world.entity.animal.happyghast.HappyGhast$BabyFlyingPathNavigation": "738f81ae9c48",
     # ...and a strider's, to which lava is a place to stop at (navigation.cpp: nav_stable_destination, walker_of)
     "net.minecraft.world.entity.monster.Strider$StriderPathNavigation": "f93068ccc57f",
     # ...and a creaking's, each of which does nothing while it may not move (Game::creaking_frozen, server/mobs/mob_creaking.cpp),
@@ -337,6 +344,10 @@ GOALS = {
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
     "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    # ---- of what flies (server/mobs/flying.cpp): RandomStrollGoal's functions, with a getPosition of its own
+    "WaterAvoidingRandomFlyingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                      "digest": {"WaterAvoidingRandomFlyingGoal": "f1a9240d9ca8", "WaterAvoidingRandomStrollGoal": "06ecfd94d729",
+                                                 "RandomStrollGoal": "b004d4c2b2a8"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -380,6 +391,9 @@ PORTED_MIND = {
     "net.minecraft.world.entity.ai.util.DefaultRandomPos": "d7072ec8e36e",
     "net.minecraft.world.entity.ai.util.LandRandomPos": "07614ce8638d",
     "net.minecraft.world.entity.ai.util.GoalUtils": "b61e0a230ca4",
+    "net.minecraft.world.entity.ai.util.AirRandomPos": "6ae37d211095",
+    "net.minecraft.world.entity.ai.util.AirAndWaterRandomPos": "9ea6d25f877f",
+    "net.minecraft.world.entity.ai.util.HoverRandomPos": "9cdc57487207",
     "net.minecraft.world.entity.ai.targeting.TargetingConditions": "ecafc80a7a88",
     "net.minecraft.world.entity.ai.sensing.Sensing": "18ac0b1d465c",
     # ...and the anger of what is neutral - an enderman (server/mobs/mob_enderman.cpp)
@@ -1654,14 +1668,21 @@ MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 
                 "water_sensitive": False,
                 # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
                 # applyGravity), of a class that makes one; None: MoveControl.
-                "smooth_swim": None}
+                "smooth_swim": None,
+                # FlyingMoveControl(mob, maxTurn, hoversInPlace), of a class that makes one: its two numbers.
+                "fly_control": None,
+                # What its createNavigation tells the navigation it makes: {"float": True} (setCanFloat), {"path_length": 48.0}
+                # (setRequiredPathLength). (That it opens no doors is what none does that is told nothing.)
+                "nav_says": {}}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster", "silverfish", "hoglin", "strider"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation",
                "amphibious": "AmphibiousPathNavigation", "frog": "Frog$FrogPathNavigation",
-               "creaking": "Creaking$CreakingPathNavigation", "strider": "Strider$StriderPathNavigation"}
+               "creaking": "Creaking$CreakingPathNavigation", "strider": "Strider$StriderPathNavigation",
+               # (a ghastling's is made as a happy ghast comes to be a baby - createBabyNavigation -, not where it is entered)
+               "flying": "FlyingPathNavigation", "bee": "Bee$1", "ghastling": "HappyGhast$BabyFlyingPathNavigation"}
 # ...of which an inner class that is not static is handed the mob twice: it is within it.
-INNER_NAVIGATIONS = {"Creaking$CreakingPathNavigation"}
+INNER_NAVIGATIONS = {"Creaking$CreakingPathNavigation", "Bee$1"}
 # What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
 # field or the lambda that is entered beside it.
 SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared",
@@ -1851,8 +1872,23 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
     handed = "this, this, level" if nav in INNER_NAVIGATIONS else "this, level"
-    if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}({handed});"):
-        die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
+    made, says = methods.get("createNavigation", []), {}
+    if len(made) > 1 and (m := re.fullmatch(r"(\w+) = (new .*;)", made[0])) and made[-1] == f"return {m.group(1)};":
+        # (One that is told something before it is handed over.)
+        for line in made[1:-1]:
+            told = re.fullmatch(rf"{m.group(1)}\.(\w+)\(([\d.]+)f?\);", line)
+            if told and told.group(1) in ("setCanFloat", "setCanOpenDoors") and told.group(2) in "01":
+                if told.group(2) == "1":
+                    says[{"setCanFloat": "float", "setCanOpenDoors": "open_doors"}[told.group(1)]] = True
+            elif told and told.group(1) == "setRequiredPathLength":
+                says["path_length"] = float(told.group(2))
+            else:
+                die(f"{where}.nav_says: {entry['class']}.createNavigation says {line!r}")
+        made = [f"return {m.group(2)}"]
+    if ("nav" in entry) != ("createNavigation" in methods) or (nav and made != [f"return new {nav}({handed});"]):
+        die(f"{where}.nav: {entry['class']}.createNavigation reads {methods.get('createNavigation')}")
+    if says != entry.get("nav_says", {}) or "open_doors" in says:
+        die(f"{where}.nav_says: {entry['class']}.createNavigation tells its navigation {says}")
     # The control its constructor makes in the place of Mob's.
     smooth = re.search(r"^    this\.moveControl = new SmoothSwimmingMoveControl\((.*)\);$", text, re.M)
     said = None
@@ -1861,6 +1897,10 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         said = f"this, {turn_x}, {turn_y}, {wet!r}f, {dry!r}f, {int(gravity)}"
     if (smooth.group(1) if smooth else None) != said:
         die(f"{where}.smooth_swim: {entry['class']} makes a SmoothSwimmingMoveControl({smooth.group(1) if smooth else None})")
+    flies = re.search(r"^    this\.moveControl = new FlyingMoveControl\(this, (\d+), ([01])\);$", text, re.M)
+    if (flies and (int(flies.group(1)), flies.group(2) == "1")) != entry.get("fly_control") and die_at != "HappyGhast":
+        # (A happy ghast makes one as it comes to be a baby, not in its constructor: its own code's.)
+        die(f"{where}.fly_control: {entry['class']} makes a FlyingMoveControl{flies.groups() if flies else None}")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
     shots = (first("getHardAttackInterval"), first("getAttackInterval"))
@@ -2470,6 +2510,7 @@ inline constexpr unsigned char kFloor[] = {
         if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "RandomStrollGoal", "BreedGoal", "FollowParentGoal",
                    "FleeSunGoal", "RangedBowAttackGoal", "RangedAttackGoal", "MoveTowardsTargetGoal", "MoveBackToVillageGoal",
                    "GolemRandomStrollInVillageGoal", "MoveTowardsRestrictionGoal", "RunAroundLikeCrazyGoal",
+                   "WaterAvoidingRandomFlyingGoal",
                    "AbstractHorse$MountPanicGoal", "LlamaFollowCaravanGoal") or melee:
             speed = params["speed"]
         if cls == "MoveTowardsTargetGoal":
@@ -2660,6 +2701,7 @@ inline constexpr unsigned char kFloor[] = {
             arrow_effect = effect_ids["minecraft:" + facts["arrow"][0]]["protocol_id"]
             arrow_ticks = facts["arrow"][1]
         turns = facts["smooth_swim"] or (0, 0, 0.0, 0.0, False)
+        flies = facts["fly_control"] or (0, False)
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
@@ -2676,7 +2718,9 @@ inline constexpr unsigned char kFloor[] = {
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
             f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
-            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}}},  // {short}\n")
+            f"{{{turns[0]}, {turns[1]}, {'true' if turns[4] else 'false'}, {cfloat32(turns[2])}, {cfloat32(turns[3])}}}, "
+            f"{{{flies[0]}, {'true' if flies[1] else 'false'}}}, {'true' if facts['nav_says'].get('float') else 'false'}, "
+            f"{cfloat32(facts['nav_says'].get('path_length', 0.0))}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/mobs/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -2731,6 +2775,9 @@ inline constexpr unsigned char kNavAmphibious = 2;   // AmphibiousPathNavigation
 inline constexpr unsigned char kNavFrog = 3;         // ...Frog.FrogPathNavigation, with Frog.FrogNodeEvaluator
 inline constexpr unsigned char kNavCreaking = 4;     // Creaking.CreakingPathNavigation: the ground's, with Creaking.HomeNodeEvaluator
 inline constexpr unsigned char kNavStrider = 5;      // Strider.StriderPathNavigation: the ground's, to which lava is ground
+inline constexpr unsigned char kNavFlying = 6;       // FlyingPathNavigation
+inline constexpr unsigned char kNavBee = 7;          // ...a bee's: it stops over whatever is no air
+inline constexpr unsigned char kNavGhastling = 8;    // ...HappyGhast.BabyFlyingPathNavigation: a fluid is not in its way
 """ + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each in the order they are entered (a new one takes
@@ -2848,6 +2895,13 @@ struct SmoothSwim {
     float in_water, outside_water;
 };
 
+// FlyingMoveControl, as a class makes it: how far it turns up or down a tick, and whether it stays without gravity where it wants
+// to go nowhere. max_turn 0: its mob has another one.
+struct FlyControl {
+    unsigned char max_turn;
+    bool hovers;
+};
+
 struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
@@ -2885,6 +2939,9 @@ struct Mob {
     float arrow_fire;
     unsigned char brain;                     // kBrains[brain]: the Brain its class makes (makeBrain); kNoBrain
     SmoothSwim smooth;                       // its MoveControl, of a class that makes a SmoothSwimmingMoveControl
+    FlyControl fly;                          // ...of one that makes a FlyingMoveControl
+    bool nav_floats;                         // createNavigation: setCanFloat(true)
+    float nav_length;                        // ...and setRequiredPathLength; 0: it says nothing of it
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

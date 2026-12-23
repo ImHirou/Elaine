@@ -737,6 +737,7 @@ bool Game::pushable(u32 row) const {
     if (entity::is_hull(ents_.type[row])) return true;
     if (!living(row)) return false;
     if (gp::kEntity[ents_.type[row]].pushed_anyhow) return !is_vehicle(row);
+    if (gp::kFlight[ents_.type[row]].never_pushed) return false;  // Bat.isPushable
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size() || movers_[slot].body.climbs || dead_or_dying(row)) return false;
     if (row < players_.size()) return !players_[row].spectator();

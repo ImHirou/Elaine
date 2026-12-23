@@ -334,6 +334,7 @@ struct GoalOps {
 };
 // By kind (gen::mobs::kGoal*). A kind that is left out has no functions, and its rows never run.
 extern const GoalOps kGoalOps[mobs::kGoalKinds];
+extern const GoalOps kGoalOpsWaterAvoidingRandomFlying;  // (flying.cpp)
 
 // What a class of MoveToBlockGoal says of itself (goals_blocks.cpp). isValidTarget is two questions: `wanted`, of the
 // block alone - it is asked of the palettes of whole sections before a block is looked at -, and `fits`, of what is
@@ -355,6 +356,7 @@ struct Goals {
     static float walk_value(void* ctx, proto::BlockPos pos);
     static bool steered(const T& t);
     static ai::PosAsk pos_ask(T& t);
+    static void looks_along(const ai::Self& self, double out[3]);  // Entity.getViewVector(0.0f) (flying.cpp)
     // ---- goals_idle.cpp: what a mob does that is after nothing
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);

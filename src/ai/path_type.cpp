@@ -51,12 +51,17 @@ ALWAYS_INLINE bool own_type(Block&& block, i32 min_y, i32 x, i32 y, i32 z, PathT
 
 }  // namespace
 
+PathType beside(Cells& cells, i32 x, i32 y, i32 z, PathType type) {
+    if (!cells.danger_near(x, y, z)) return type;
+    const PathType found = check_neighbours([&](i32 bx, i32 by, i32 bz) { return cells.block(bx, by, bz); }, x, y, z);
+    return found == path::kWalkable ? type : found;
+}
+
 PathType cell_type(Cells& cells, i32 x, i32 y, i32 z) {
     const auto block = [&](i32 bx, i32 by, i32 bz) { return cells.block(bx, by, bz); };
     PathType t;
     if (own_type(block, cells.min_y(), x, y, z, t)) return t;
-    if (!cells.danger_near(x, y, z)) return path::kWalkable;
-    return check_neighbours(block, x, y, z);
+    return beside(cells, x, y, z, path::kWalkable);
 }
 
 bool collision_top(const world::Dimension& w, i32 x, i32 y, i32 z, world::BlockState s, double& top) {

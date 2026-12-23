@@ -1,24 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A place to go: net.minecraft.world.entity.ai.util of 26.3 - RandomPos, DefaultRandomPos, LandRandomPos,
-// GoalUtils - as pure functions with their draws handed in. Ten tries, and of the places that will do the
-// one its mob likes best (PathfinderMob.getWalkTargetValue: an animal's is grass, else the light).
+// A place to go: net.minecraft.world.entity.ai.util of 26.3 - RandomPos, DefaultRandomPos, LandRandomPos, what flies
+// asks (AirAndWaterRandomPos, AirRandomPos, HoverRandomPos), GoalUtils - as pure functions with their draws handed in. Ten tries,
+// and of the places that will do the one its mob likes best (PathfinderMob.getWalkTargetValue: an animal's is grass, else the
+// light).
 //
 // A draw is made in the form vanilla makes it and as often: every try draws three (x, y, z), whatever
 // becomes of the place.
 #pragma once
 
 #include "ai/mind.hpp"
+#include "ai/random.hpp"
 
 namespace ai {
-
-// RandomSource, as whoever owns the generator hands it in.
-struct Random {
-    void* rng;
-    u32 (*next_int)(void* rng, u32 bound);
-    float (*next_float)(void* rng);
-    double (*next_double)(void* rng);
-    u32 int_below(u32 bound) const { return next_int(rng, bound); }
-};
 
 // What a place is asked with: the blocks, the mob, its generator, and what a place is worth to it.
 struct PosAsk {
@@ -47,5 +40,22 @@ bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out
 // LandRandomPos.getPosAway(mob, horizontalDist, verticalDist, avoidPos): likewise, of places that lie away from `from` -
 // within a quarter turn of the way from it to the mob, or, of a mob that stands right in it, of a way that is drawn.
 bool land_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
+
+// ---- of what flies. The way (dir_x, dir_z) is a direction, not a place, and `radians` how far from it a place may lie.
+
+// AirAndWaterRandomPos.getPos(mob, horizontalDist, verticalDist, flyingHeight, xDir, zDir, maxXzRadiansDifference): a place in
+// the air or in water, `flying_height` higher than drawn - out of what is solid it is the first cell over it - that costs the mob
+// nothing to be in. (Whether there is anything to stand on is not asked.)
+bool air_and_water_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, double dir_x, double dir_z,
+                              double radians, double out[3]);
+// AirRandomPos.getPosTowards(mob, horizontalDist, verticalDist, flyingHeight, towardsPos, maxXzRadiansFromDir): likewise, of
+// places that lie towards `towards`, and none in water.
+bool air_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, i32 flying_height, const double towards[3],
+                            double radians, double out[3]);
+// HoverRandomPos.getPos(mob, horizontalDist, verticalDist, xDir, zDir, maxXzRadiansDifference, hoverMaxHeight, hoverMinHeight):
+// over a place that is one to stop at (of a FlyingPathNavigation: the block there is one to stand on), by so many blocks over
+// what is solid - as many as are drawn between the two, or as there is room for.
+bool hover_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, float radians, i32 hover_max,
+                      i32 hover_min, double out[3]);
 
 }  // namespace ai

@@ -552,6 +552,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         UNLIKELY(mvp->own_physics || small || shulker || camel || rides || floats) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mvp->body.first_tick;
     moving_effects(slot, mvp->body);
+    const gp::Flight& flight = gp::kFlight[ents_.type[row]];
+    if (UNLIKELY(flight.flies)) before_flight(slot, row);  // (server/mobs/flying.cpp)
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
@@ -564,7 +566,7 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     phys::World w = phys_world(slot);
     double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
-    const bool still = (mvp->body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
+    const bool still = (mvp->body.on_ground || put || UNLIKELY(mvp->body.hangs)) && m.vel[0] == 0 && m.vel[2] == 0;
     phys::Motion motion_before;
     phys::Body body_before;
     if (still) motion_before = m, body_before = mvp->body;
@@ -574,18 +576,22 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     bool wants = led;
     phys::Fate fate;
     // phys::living_begin - and of who is on a lead what that does to it, where Entity.baseTick ends
-    // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.)
+    // (server/entities/leashes.cpp). (It may make a knot, drop a lead: rows and Movers move.) And of a class whose aiStep moves
+    // it before super's has its turn (a wither's), that, in the same place.
     const auto begin = [&] {
-        if (LIKELY(!led)) return phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(!led && !flight.acts_first)) return phys::living_begin(w, kind, m, mvp->body);
         if (UNLIKELY(phys::living_base(w, kind, m, mvp->body) == phys::Fate::kGone)) return phys::Fate::kGone;
-        tick_leash(slot, w, kind, m);
-        mvp = &movers_[slot], row = ents_.by_slot(slot);
-        // (One that was found to be on a lead as it sat on something has got off, and is beside it: Leashable.setLeashedTo.)
-        if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
-            m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
-            m.pos[2] = before[2] = ents_.z[row];
+        if (led) {
+            tick_leash(slot, w, kind, m);
+            mvp = &movers_[slot], row = ents_.by_slot(slot);
+            // (One that was found to be on a lead as it sat on something has got off, and is beside it: Leashable.setLeashedTo.)
+            if (UNLIKELY(ents_.x[row] != m.pos[0] || ents_.y[row] != m.pos[1] || ents_.z[row] != m.pos[2])) {
+                m.pos[0] = before[0] = ents_.x[row], m.pos[1] = before[1] = ents_.y[row];
+                m.pos[2] = before[2] = ents_.z[row];
+            }
+            if (camel) as_it_lies();
         }
-        if (camel) as_it_lies();
+        if (UNLIKELY(flight.acts_first)) acts_first(row, m);
         phys::living_settle(w, kind, m, mvp->body);
         return phys::Fate::kStays;
     };
@@ -880,6 +886,10 @@ void Game::wake_at_players() {
 // each new velocity: a crowd that stands in itself would cost a look at the grid, a travel and a packet a viewer for every
 // one of it, and each tick.
 bool Game::push_entities(u32 row, float width, float height) {
+    // (Of what flies a bat pushes nobody - "pushEntities() {}" -, a parrot no player, and a vex nothing: it has no physics while
+    // it ticks, which Entity.push asks of both. But a crowd it is in crams it.)
+    const u8 pushes = gp::kFlight[ents_.type[row]].pushes;
+    if (UNLIKELY(pushes == gp::kPushesNobody)) return false;
     // (A player from where its own travel has just taken it: it is put back behind this.)
     double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     if (row < players_.size()) std::copy_n(players_[row].own.at, 3, at);
@@ -916,7 +926,9 @@ bool Game::push_entities(u32 row, float width, float height) {
         const u32 other = ents_.by_slot(slot);
         if (other == row) continue;
         // LivingEntity.isPushable: "... && !onClimbable()": a spider at a wall, a player on a ladder
-        if (UNLIKELY(movers_[slot].body.climbs)) continue;
+        // (- but a parrot, whose own asks nothing) - and "isPushable() { return false; }": a bat
+        if (UNLIKELY(movers_[slot].body.climbs) && !anyhow(other)) continue;
+        if (UNLIKELY(gp::kFlight[ents_.type[other]].never_pushed)) continue;
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
         } else {
@@ -959,6 +971,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
         if (other == kNone) continue;
+        if (UNLIKELY(pushes != gp::kPushesEverybody) && (pushes == gp::kPushesNothing || other < np)) continue;
         // AbstractBoat.push, AbstractMinecart.push: in ways of their own.
         if (UNLIKELY(movers_[slot].kind == gp::kMoverBoat || movers_[slot].kind == gp::kMoverMinecart)) {
             push_by(other, row);
