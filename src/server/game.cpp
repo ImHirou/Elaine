@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/scores.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -328,6 +329,7 @@ void Game::run() {
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
+        tell_scoreboard();               // what the other dimensions wrote of it since this game's last look
         reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
@@ -1445,6 +1447,7 @@ void Game::respawn(u32 pi) {
     p.take_xp_delay = 0;
     p.shouldered_at = 0;  // (who sits on it, it keeps: setShoulderEntityLeft(oldPlayer.getShoulderEntityLeft()), and the right)
     p.sent_food = -1;     // lastSentFood
+    p.recorded = {};      // (restoreFrom takes none of the lastRecorded...: the new player's are told anew)
     p.sent_saturation_zero = true;
     p.support_sent -= p.ticks;  // (the connection's, which goes on counting)
     p.ticks = 0;

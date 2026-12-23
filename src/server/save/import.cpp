@@ -13,6 +13,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "server/records/scoreboard.hpp"
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
@@ -971,6 +972,26 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         if (f && std::fclose(f) == 0 && ok) continue;
         err = "cannot write " + path;
         return false;
+    }
+    // The scoreboard (data/minecraft/scoreboard.dat: ScoreboardSaveData), written as this server keeps it
+    // (server/records/scoreboard_file.cpp).
+    std::vector<u8> board_bytes;
+    nbt::Doc board_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/scoreboard.dat", board_bytes, board_doc)) {
+        Scoreboard board;
+        base::ByteBuf out;
+        {
+            Scoreboard::Held held(board);
+            if (const u32 left = held.import(board_doc.root().get("data")); left != 0)
+                LOG_WARN("%u entries of the world's scoreboard cannot be read: they are left out", left);
+            held.write(out);
+        }
+        std::FILE* f = std::fopen(scoreboard_file(info.dir).c_str(), "wb");
+        const bool ok = f && std::fwrite(out.data, 1, out.len, f) == out.len;
+        if (!f || std::fclose(f) != 0 || !ok) {
+            err = "cannot write " + scoreboard_file(info.dir);
+            return false;
+        }
     }
     const ImportStats& st = shared.stats;
     LOG_INFO(

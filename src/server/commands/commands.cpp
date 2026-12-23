@@ -41,6 +41,8 @@
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
+#include "text/component.hpp"
 #include "text/nbt_text.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -640,7 +642,10 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     };
     if (sel.current_entity) {  // @s
         const u32 row = players ? player_of(source) : entity_of(source);
-        if (row != kNone && matches(row)) slots.push_back(ents_.slot[row]);
+        if (row == kNone || !matches(row)) return;
+        std::vector<u32> only{row};
+        if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, only);
+        if (!only.empty()) slots.push_back(ents_.slot[row]);
         return;
     }
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": a selector that looks around a place
@@ -650,7 +655,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     std::vector<u32>& rows = select_scratch_;
     rows.clear();
     // getResultLimit: an unordered search stops when it has enough.
-    const u32 limit = sel.order == cmd::Selector::kArbitrary ? static_cast<u32>(sel.max_results) : ~0u;
+    // (Whose scores are asked for is asked of all that are left at once, below: until then nobody knows who is one too many.)
+    const u32 limit = sel.order == cmd::Selector::kArbitrary && sel.scores.empty() ? static_cast<u32>(sel.max_results) : ~0u;
     // (`unsorted`: everybody it names, for a list that is shuffled as one with the other dimensions' - Game::choose.)
     if (players && !sel.world_limited && np > 1) {
         // "for (ServerPlayer player : sender.getServer().getPlayerList().getPlayers())": players that are looked for
@@ -674,6 +680,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
             if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
     }
+    if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, rows);
     // sortAndLimit
     if (unsorted) {
         for (const u32 row : rows) slots.push_back(ents_.slot[row]);
@@ -1091,6 +1098,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot, bool leaves, bool killed) {
+    if (!leaves) Scores::gone(*this, ents_.by_slot(slot));  // EntityCallbacks.onDestroyed
     if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).removed; UNLIKELY(fn != nullptr)) fn(*this, slot, leaves);
     // LivingEntity.remove, behind what its class does ahead of "super.remove(reason)": "if (reason == KILLED || reason ==
     // DISCARDED) triggerOnDeathMobEffects(level, reason)" - of one that is discarded no effect does anything -, and what these do
@@ -2625,9 +2633,12 @@ struct Game::Commands {
         Game& g = in.game;
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
-        const std::vector<u8>& message = in.value("message")->tag;
+        const std::vector<u8>& written = in.value("message")->tag;
+        std::vector<u8> message = written;
         for (const u32 slot : slots) {
             const u32 pi = g.ents_.by_slot(slot);
+            // getResolvedComponent(context, "message", player): each has a score of its own where it says "*"
+            if (UNLIKELY(text::holds_score(written)) && !Scores::resolved(in, "message", message, pi)) return 0;
             if (g.chat_visibility_[pi] != sb::ClientInformation::kChatHidden)  // ServerPlayer.sendSystemMessage
                 try_write_packet(g.out(pi), g.players_[pi].threshold,
                                  cb::SystemChatComponent{{message.data(), static_cast<u32>(message.size())}, false});
@@ -3281,6 +3292,13 @@ struct Game::Commands {
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
 
+    // ---- /scoreboard, /trigger (server/commands/scoreboard.cpp)
+    static i32 scoreboard(Invocation& in) { return Scores::scoreboard(in); }
+    static i32 trigger(Invocation& in) {
+        u32 slot;  // getPlayerOrException, before anything of the line is asked
+        return self(in, slot, true) ? Scores::trigger(in, in.game.ents_.by_slot(slot)) : 0;
+    }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3428,6 +3446,33 @@ void Game::init_commands() {
     r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
+    {  // ScoreboardCommand: addNumberFormats' three, and its own end, stand under two of them
+        const auto board = [&](const std::string& line) { r.add("scoreboard " + line, cmd::kGamemasters, &C::scoreboard); };
+        const auto formats = [&](const std::string& line) {
+            for (const char* format : {" blank", " fixed <contents:component>", " styled <style:style>", ""})
+                board(line + format);
+        };
+        board("objectives list");
+        board("objectives add <objective:word> <criteria:criteria> [<displayName:component>]");
+        board("objectives modify <objective:objective> displayname <displayName:component>");
+        board("objectives modify <objective:objective> rendertype (integer|hearts)");
+        board("objectives modify <objective:objective> displayautoupdate <value:bool>");
+        formats("objectives modify <objective:objective> numberformat");
+        board("objectives remove <objective:objective>");
+        board("objectives setdisplay <slot:display_slot> [<objective:objective>]");
+        board("players list [<target:score_holder>]");
+        board("players set <targets:score_holders> <objective:objective> <score:int>");
+        board("players get <target:score_holder> <objective:objective>");
+        board("players add <targets:score_holders> <objective:objective> <score:int(0)>");
+        board("players remove <targets:score_holders> <objective:objective> <score:int(0)>");
+        board("players reset <targets:score_holders> [<objective:objective>]");
+        board("players enable <targets:score_holders> <objective:trigger_objective>");
+        board("players display name <targets:score_holders> <objective:objective> [<name:component>]");
+        formats("players display numberformat <targets:score_holders> <objective:objective>");
+        board(
+            "players operation <targets:score_holders> <targetObjective:objective> <operation:operation> <source:score_holders> "
+            "<sourceObjective:objective>");
+    }
     r.add("seed", cmd::kGamemasters, &C::seed);        // (a dedicated server's: on a client's own world anyone may ask)
     r.add("version", cmd::kGamemasters, &C::version);  // (...as of this one)
     r.add("setblock <pos:block_pos> <block:block_state> [(destroy|keep|replace|strict)]", cmd::kGamemasters, &C::setblock);
@@ -3471,6 +3516,8 @@ void Game::init_commands() {
         r.add(at + " query <timeline:timeline> [repetition]", cmd::kGamemasters, &C::time_query_timeline);
         if (at == "time") r.add("time query gametime", cmd::kGamemasters, &C::time_query_gametime);
     }
+    r.add("trigger <objective:trigger_objective>", cmd::kAll, &C::trigger);
+    r.add("trigger <objective:trigger_objective> (add|set) <value:int>", cmd::kAll, &C::trigger);
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);

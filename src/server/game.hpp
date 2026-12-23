@@ -70,6 +70,7 @@
 #include "server/note.hpp"
 #include "server/precipitation.hpp"
 #include "server/records/records.hpp"
+#include "server/records/score_holders.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/files.hpp"
 #include "server/save/particle_tags.hpp"
@@ -213,6 +214,8 @@ class Game {
     struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
+    struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
+    friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -402,6 +405,12 @@ class Game {
         Food food;
         i32 sent_food = -99999999;
         bool sent_saturation_zero = true;
+        // ServerPlayer.lastRecordedHealthAndAbsorption, ...FoodLevel, ...: what the criteria of the scoreboard were last told of
+        // (Game::Scores::tick) - the player's in every dimension, and a new one's when it comes back from death.
+        struct Recorded {
+            float health = 1.4e-45f;  // Float.MIN_VALUE
+            i32 food = INT32_MIN, air = INT32_MIN, armor = INT32_MIN, xp = INT32_MIN, level = INT32_MIN;
+        } recorded;
         u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
         // ---- experience (server/entities/experience.hpp, server/entities/experience.cpp): what it has, and what its
         // client was last told it has in all (ServerPlayer.lastSentExp) - set_experience goes out when
@@ -3335,8 +3344,11 @@ class Game {
     void send_scoreboard(u32 pi);
     void tell_scoreboard();
     // Scoreboard.forAllObjectives(criterion, player, add(n) | set(n)): nothing, and next to no time, where no objective has it.
-    void score_add(u32 pi, criterion::Id of, i32 n);
-    void score_set(u32 pi, criterion::Id of, i32 n);
+    // (Of whoever the row is: a mob has a score too, by its UUID.)
+    void score_add(u32 row, criterion::Id of, i32 n);
+    void score_set(u32 row, criterion::Id of, i32 n);
+    u64 scores_told_ = 0;         // how far into the scoreboard's log this game's players have been told
+    ScoreboardSeen scores_seen_;  // ...and what they have of it by then
 
     // ---- health and damage (server/entities/damage.cpp). Whatever takes health off anything takes it
     // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.

@@ -44,6 +44,7 @@
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/scores.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -873,6 +874,7 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    Scores::kill(*this, row);             // "killer.awardKillScore(this, source)"
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
         get_up(row);
@@ -1570,6 +1572,8 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
+    Scores::death(*this, pi);  // ServerPlayer.die: DEATH_COUNT, then who did it: "killer.awardKillScore(this, source)"
+    Scores::kill(*this, pi);
     create_wither_rose(pi);
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
@@ -1655,6 +1659,7 @@ void Game::tick_player_health(u32 pi) {
         p.sent_food = p.food.level;
         p.sent_saturation_zero = empty;
     }
+    Scores::tick(*this, pi);  // ...what the scoreboard counts of it,
     // ...and its experience, when what it has in all is another number than it was told.
     if (UNLIKELY(p.xp.total != p.sent_xp)) send_experience(pi);
 }

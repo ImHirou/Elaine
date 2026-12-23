@@ -20,6 +20,7 @@
 #include "server/clock.hpp"
 #include "server/dimensions.hpp"
 #include "server/game_mode.hpp"
+#include "server/records/scoreboard.hpp"
 #include "text/component.hpp"
 #include "world/poi.hpp"
 
@@ -224,6 +225,14 @@ constexpr TypeName kTypes[] = {
     {"dimension", Type::kDimension},
     {"slot_source", Type::kSlotSource},
     {"loot_modifier", Type::kLootModifier},
+    {"objective", Type::kObjective},
+    {"trigger_objective", Type::kTriggerObjective},
+    {"criteria", Type::kCriteria},
+    {"operation", Type::kOperation},
+    {"display_slot", Type::kDisplaySlot},
+    {"style", Type::kStyle},
+    {"score_holder", Type::kScoreHolder},
+    {"score_holders", Type::kScoreHolders},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -667,8 +676,98 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
                 return false;
             }
             out.tag.assign(encoded.data, encoded.data + encoded.len);
+            // Whose scores are in it: of each that is written as a selector, whom it names is asked as of a message's.
+            // (ScoreContents: "Codec.either(EntitySelector.COMPILABLE_CODEC, Codec.STRING)" - one that has nothing behind it, and
+            // any other string is a name.)
+            if (UNLIKELY(text::holds_score(out.tag))) {
+                base::ByteBuf ignored;
+                text::resolve_scores(
+                    doc.root(),
+                    [&](const std::string& of, const std::string&, base::ByteBuf& instead) {
+                        static constexpr u8 kNothing[] = {nbt::kString, 0, 0};
+                        instead.append(kNothing, sizeof kNothing);
+                        MessagePart part;
+                        Error none;
+                        u32 at = 0;
+                        if (of.starts_with('@') && parse_selector(of, at, Type::kEntities, true, part.selector, none) &&
+                            at == of.size()) {
+                            part.text = of;
+                            out.parts.push_back(std::move(part));
+                        }
+                    },
+                    ignored);
+            }
             break;
         }
+        case Type::kStyle: {  // StyleArgument: a tag, then Style.Serializer.CODEC over it - as a component is read
+            const u32 start = r.at;
+            std::vector<u8> tag;
+            if (!parse_nbt(line, r.at, false, tag, err)) return false;
+            nbt::Doc doc;
+            base::ByteBuf encoded;
+            const text::Result made = doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone
+                                          ? text::Result::kInvalid
+                                          : text::transcode_style(doc.root(), encoded);
+            if (made != text::Result::kOk) {
+                r.at = start;
+                err = error_at(
+                    r, Text::translatable("argument.style.invalid")
+                           .arg(made == text::Result::kUnsupported ? "Not a style this server reads yet" : "Not a valid style"));
+                return false;
+            }
+            out.tag.assign(encoded.data, encoded.data + encoded.len);
+            break;
+        }
+        case Type::kObjective:
+        case Type::kTriggerObjective: out.text = read_unquoted(r); break;  // ObjectiveArgument.parse: "readUnquotedString"
+        case Type::kCriteria: {  // ObjectiveCriteriaArgument.parse: up to the next space
+            const u32 start = r.at;
+            while (r.can_read() && r.peek() != ' ') ++r.at;
+            out.text = line.substr(start, r.at - start);
+            criterion::Id id;
+            std::string why;
+            if (!criterion::by_name(out.text, id, &why)) {
+                if (!why.empty()) {  // (an IdentifierException, which nobody catches but ArgumentCommandNode.parse)
+                    err = error_at(r, Text::translatable("command.exception").arg(why));
+                    return false;
+                }
+                r.at = start;
+                err = error_at(r, Text::translatable("argument.criteria.invalid").arg(out.text));
+                return false;
+            }
+            out.integer = static_cast<i32>(id);
+            break;
+        }
+        case Type::kOperation: {  // OperationArgument.parse
+            if (!r.can_read()) {
+                err = error_at(r, Text::translatable("arguments.operation.invalid"));
+                return false;
+            }
+            const u32 start = r.at;
+            while (r.can_read() && r.peek() != ' ') ++r.at;
+            const auto found = std::find(std::begin(kOperations), std::end(kOperations), line.substr(start, r.at - start));
+            if (found == std::end(kOperations)) {  // (getSimpleOperation: "create()", no place)
+                err = {Text::translatable("arguments.operation.invalid"), -1};
+                return false;
+            }
+            out.integer = static_cast<i32>(found - std::begin(kOperations));
+            break;
+        }
+        case Type::kDisplaySlot: {  // ScoreboardSlotArgument.parse: the error behind the word
+            const std::string_view name = read_unquoted(r);
+            const auto found = std::find(std::begin(display_slot::kNames), std::end(display_slot::kNames), name);
+            if (found == std::end(display_slot::kNames)) {
+                err = error_at(r, Text::translatable("argument.scoreboardDisplaySlot.invalid").arg(name));
+                return false;
+            }
+            out.integer = static_cast<i32>(found - std::begin(display_slot::kNames));
+            break;
+        }
+        case Type::kScoreHolder:
+        case Type::kScoreHolders:
+            ok =
+                parse_score_holder(line, r.at, n.type == Type::kScoreHolders, level >= kGamemasters, out.text, out.selector, err);
+            break;
         case Type::kSummonable: {  // ResourceArgument.parse over minecraft:entity_type
             if (!read_identifier(r, out.text, err)) return false;
             const u32 type = world::find_entity_type(out.text);
@@ -973,7 +1072,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                                              // argument's own suggestions are a registry's the client lacks.)
                                              : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
                                                      n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
-                                                     n.type == Type::kBossBar
+                                                     n.type == Type::kBossBar || n.type == Type::kTriggerObjective ||
+                                                     n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
                                                  ? "minecraft:ask_server"  // (Registry::suggest answers)
                                                  : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
@@ -1058,6 +1158,17 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kPoiOrTag:
                     p = put_str(put_varint(p, argument::kResourceOrTag), "minecraft:point_of_interest_type");
                     break;
+                // (An objective is asked for without the tree saying so, as a structure is: a client has no list of those
+                // that are not shown.)
+                case Type::kObjective:
+                case Type::kTriggerObjective: p = put_varint(p, argument::kObjective); break;
+                case Type::kCriteria: p = put_varint(p, argument::kObjectiveCriteria); break;
+                case Type::kOperation: p = put_varint(p, argument::kOperation); break;
+                case Type::kDisplaySlot: p = put_varint(p, argument::kScoreboardSlot); break;
+                case Type::kStyle: p = put_varint(p, argument::kStyle); break;
+                // ScoreHolderArgument.Info: bit 0 any number of them
+                case Type::kScoreHolder: p = put_u8(put_varint(p, argument::kScoreHolder), 0); break;
+                case Type::kScoreHolders: p = put_u8(put_varint(p, argument::kScoreHolder), 1); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1107,11 +1218,12 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
     // One suggestion: what would stand in line[from, cursor).
     struct One {
         u32 from;
-        std::string text;
+        std::string text, tip;
     };
     std::vector<One> found;
-    const auto offer = [&](u32 from, std::string_view text) {  // SuggestionsBuilder.suggest: not what is there already
-        if (text != line.substr(from)) found.push_back({from, std::string(text)});
+    const auto offer = [&](u32 from, std::string_view text, std::string_view tip = {}) {
+        // SuggestionsBuilder.suggest: not what is there already
+        if (text != line.substr(from)) found.push_back({from, std::string(text), std::string(tip)});
     };
     std::vector<std::string> asked;
     for (const u32 c : nodes_[parent].children) {
@@ -1153,6 +1265,32 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kMobEffect) {
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
+        } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective) {  // ...suggest(Collection<String>)
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed}, asked);
+            for (const std::string& name : asked)
+                if (matches_sub_str(typed, lower(name))) offer(start, name);
+        } else if (n.type == Type::kScoreHolder || n.type == Type::kScoreHolders) {  // SUGGEST_SCORE_HOLDERS
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed}, asked);
+            suggest_selector(
+                line, start, level >= kGamemasters,
+                [&](u32 where) {
+                    const std::string word = lower(line.substr(where));
+                    for (const std::string& name : asked)
+                        if (matches_sub_str(word, lower(name))) offer(where, name);
+                },
+                offer);
+        } else if (n.type == Type::kCriteria) {  // ObjectiveCriteriaArgument.listSuggestions
+            criterion::each_name([&](const std::string& name) {
+                if (matches_sub_str(typed, lower(name))) offer(start, name);
+            });
+        } else if (n.type == Type::kOperation) {
+            for (const std::string_view op : kOperations)
+                if (matches_sub_str(typed, op)) offer(start, op);
+        } else if (n.type == Type::kDisplaySlot) {
+            for (const std::string_view slot : display_slot::kNames)
+                if (matches_sub_str(typed, slot)) offer(start, slot);
         }
     }
     out = {};
@@ -1163,13 +1301,19 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
     for (const One& s : found) from = std::min(from, s.from);
     out.start = from;
     out.length = cursor - from;
-    for (const One& s : found) out.texts.push_back(std::string(line.substr(from, s.from - from)) + s.text);
-    std::sort(out.texts.begin(), out.texts.end(), [](const std::string& a, const std::string& b) {
-        const std::string x = lower(a), y = lower(b);
-        return x != y ? x < y : a < b;
+    for (One& s : found) s.text.insert(0, line.substr(from, s.from - from));
+    std::sort(found.begin(), found.end(), [](const One& a, const One& b) {
+        const std::string x = lower(a.text), y = lower(b.text);
+        return x != y ? x < y : a.text < b.text;
     });
-    out.texts.erase(std::unique(out.texts.begin(), out.texts.end()), out.texts.end());
-    if (out.texts.size() > 1000) out.texts.resize(1000);  // ServerCommandSuggestionsProvider.MAX_COMMAND_SUGGESTIONS
+    found.erase(std::unique(found.begin(), found.end(), [](const One& a, const One& b) { return a.text == b.text; }),
+                found.end());
+    const bool tips = std::any_of(found.begin(), found.end(), [](const One& s) { return !s.tip.empty(); });
+    if (found.size() > 1000) found.resize(1000);  // ServerCommandSuggestionsProvider.MAX_COMMAND_SUGGESTIONS
+    for (One& s : found) {
+        out.texts.push_back(std::move(s.text));
+        if (tips) out.tips.push_back(std::move(s.tip));
+    }
 }
 
 // ---------------------------------------------------------------------------- usage
