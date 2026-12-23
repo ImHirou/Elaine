@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The rabbit: what it is told to be, how it hops - tick by tick, on the flat and up a block -, what makes one a killer and how that
 one leaps, and what it eats of a garden (src/server/mobs/mob_rabbit.cpp)."""
+import re
+
 import mcproto as mc
 
 PARTS = {"rabbit"}
@@ -51,6 +53,10 @@ def record(p) -> dict:
         out.append((f"RabbitType:{said}", {"tag": p.of_tag(tag, "RabbitType"), "shown": a.data.get(eid, {}).get(TYPE),
                                            "name": p.of_tag(tag, "CustomName"), "carrots": p.of_tag(tag, "MoreCarrotTicks"),
                                            "armor": p.query(f"@e[tag={tag},limit=1]", 'attributes[{id:"minecraft:armor"}].base')}))
+    for kind in (1, 99):
+        begin()
+        eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, f",NoAI:1b,RabbitType:{kind}")
+        out.append((f"what one of kind {kind} has attributes of", {"names": sorted(re.findall(r'"minecraft:(\w+)"', p.of_tag(tag, "attributes") or ""))}))
     begin()
     eid, tag = p.summon_even("rabbit", x + 0.5, float(y), z + 0.5, ',NoAI:1b,RabbitType:99,CustomName:"Toast"')
     out.append(("a killer of another name", {"name": p.of_tag(tag, "CustomName")}))
