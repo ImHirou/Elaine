@@ -81,9 +81,9 @@ def test_fox_eats_what_is_in_its_mouth(srv: Server):
     totem = _mob(a, "kFox", f'summon fox {x - 3} {y} {z} {{{NO_SPEED},Tags:["t"],equipment:{{mainhand:{{id:"minecraft:totem_of_undying"}}}}}}')
     step_game(a, 2)
     run_command(a, "damage @e[tag=t,limit=1] 100")
+    assert _entity_tag(a, "@e[tag=t,limit=1]", "Health") == "1.0f"
     step_game(a, 1)
     assert ("entity_event", totem.id, 35) in a.entity_log and _fox_mouth(a, totem) is None
-    assert _entity_tag(a, "@e[tag=t,limit=1]", "Health") == "1.0f"
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
     run_command(a, "kill @e[type=item]")
