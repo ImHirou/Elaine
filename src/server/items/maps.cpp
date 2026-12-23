@@ -1651,17 +1651,18 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity) || !chest_kind(world::block_info_of(state).kind) || !has_loot_table(ref->data))
         return erase_map_work(&work);
+    const bool has_opener = work.has_opener;
+    const Uuid opener = work.opener;
     const u32 hand = work.hand, face = work.face;
-    u32 pi = kNone;
-    for (u32 row = 0; work.has_opener && row < players_.size(); ++row)
-        if (players_[row].uuid == work.opener) pi = row;
-    // (Which takes the work with it. Whoever clicked has found what is in it, "unpackLootTable(player)", wherever they are by
-    // now: in vanilla that was in the tick of the click.)
-    unpack_loot(ref->data, false, 0, kNone, pi);
-    if (pi == kNone) return;
-    const double dx = ents_.x[pi] - (pos.x + 0.5), dy = ents_.y[pi] - (pos.y + 0.5), dz = ents_.z[pi] - (pos.z + 0.5);
-    if (!players_[pi].dead && dx * dx + dy * dy + dz * dz < 64.0)
-        use_block(pi, pos, state, players_[pi].menu.inv.selected_item(), hand, face);
+    unpack_loot(ref->data);  // (which takes the work with it)
+    if (!has_opener) return;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (!(players_[pi].uuid == opener)) continue;
+        const double dx = ents_.x[pi] - (pos.x + 0.5), dy = ents_.y[pi] - (pos.y + 0.5), dz = ents_.z[pi] - (pos.z + 0.5);
+        if (!players_[pi].dead && dx * dx + dy * dy + dz * dz < 64.0)
+            use_block(pi, pos, state, players_[pi].menu.inv.selected_item(), hand, face);
+        return;
+    }
 }
 
 // ExplorationMapFunction.run, from where the place is known: MapItem.applyNewSavedData (a new

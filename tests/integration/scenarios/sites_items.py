@@ -127,6 +127,7 @@ def sites_items_a_tool_is_used_worn_and_broken(srv: Server):
     assert _items_counted(a) == {"used/flint_and_steel": 1, "broken/flint_and_steel": 1}
     assert server_menu(a)[36] is None
 
+    run_command(a, "kill @e[type=item]")    # (the torches she dug: one may have been thrown to her feet)
     pig = _mob(a, "kPig", "summon pig 10.5 -60 8.5 {NoAI:1b,Health:10f}")
     for item, counted in (("stick", {}), ("iron_sword", {"used/iron_sword": 1})):
         run_command(a, f"item replace entity @s weapon.mainhand with minecraft:{item}")
@@ -172,7 +173,9 @@ def sites_items_what_is_crafted_is_counted_by_what_was_asked_for(srv: Server):
 @test()
 def sites_items_what_is_thrown_and_what_is_picked_up(srv: Server):
     """ServerPlayer.drop: what is thrown is counted by its stack and once by the throw - by the key, out of a menu, out of the creative
-    screen. ItemEntity.playerTouch: what is picked up by all that lay there, though only two of five found room."""
+    screen. ItemEntity.playerTouch: what is picked up is counted once all of it has gone in. Of five two find room: they are taken and
+    nothing is counted ("if (!player.getInventory().add(itemStack))": what goes in partly is none that was added); the three that are
+    left are, when there is a slot for them."""
     a, _, _ = _items_start(srv)
     give(a, 36, I["kCobblestone"], 6)
     hold(a, 0)
@@ -202,9 +205,11 @@ def sites_items_what_is_thrown_and_what_is_picked_up(srv: Server):
     run_command(a, 'summon item ~ ~ ~ {Item:{id:"minecraft:cobblestone",count:5},PickupDelay:0s}')
     step_game(a, 3)
     assert server_menu(a)[36] == plain("kCobblestone", 64)
-    assert _items_counted(a) == {"picked_up/cobblestone": 5}
+    assert _items_counted(a) == {}, "three of them lie there still"
+    run_command(a, "clear @s diamond_sword 1")
     step_game(a, 3)
-    assert _items_counted(a) == {}, "the three that are left stay where they are"
+    assert plain("kCobblestone", 3) in server_menu(a)[9:45]
+    assert _items_counted(a) == {"picked_up/cobblestone": 3}
 
 
 @test()
@@ -303,7 +308,7 @@ def sites_items_who_opens_a_chest_has_found_what_is_in_it(srv: Server):
     join(b, "Bob")
     a.expect("player_info_update")
     b.send("player_loaded")
-    b.ignore = {"player_info_update", "player_abilities", "game_event"}
+    b.ignore = {"player_info_update", "player_abilities", "game_event", "block_update", "section_blocks_update", "light_update"}
     settle(a, b)
     LOOTED, TABLE = "nether/loot_bastion", 'LootTable:"minecraft:chests/bastion_other"'
     run_command(a, "setblock 12 -61 8 hopper")
@@ -331,3 +336,60 @@ def sites_items_who_opens_a_chest_has_found_what_is_in_it(srv: Server):
     assert not _items_has(b, LOOTED), "it was not he who opened hers"
     _use_on(b, b.entities[cart.id], I["kStick"])
     assert _items_has(b, LOOTED)
+
+
+@test()
+def sites_items_whose_hook_takes_a_click(srv: Server):
+    """ServerPlayerGameMode.useItemOn: a click that a block's useItemOn takes is ITEM_USED_ON_BLOCK, one that its useWithoutItem takes
+    DEFAULT_BLOCK_USE, whatever is in the hand. Glowstone into a respawn anchor is the first (charge_respawn_anchor, of the fourth), and a
+    bottle at a hive over a fire (safely_harvest_honey), which has no other hook and takes nothing of one that is not full. A sign has both:
+    ink that makes it glow is the first (make_a_sign_glow) - the same ink on one that glows does nothing to it, and opens its editor."""
+    a, point, _ = _items_start(srv)
+    CHARGED, HONEY, GLOWS = "nether/charge_respawn_anchor", "husbandry/safely_harvest_honey", "husbandry/make_a_sign_glow"
+    anchor, hive = (10, -60, 8), (12, -60, 8)
+    run_command(a, "setblock 10 -60 8 respawn_anchor[charges=2]")
+    point("kGlowstone", anchor)
+    assert not _items_has(a, CHARGED), "three of four"
+    point("kGlowstone", anchor)
+    assert _items_has(a, CHARGED)
+
+    run_command(a, "setblock 12 -61 8 campfire")
+    run_command(a, "setblock 12 -60 8 beehive[honey_level=4]")
+    point("kGlassBottle", hive)
+    assert not _items_has(a, HONEY)
+    run_command(a, "setblock 12 -60 8 beehive[honey_level=5]")
+    point("kGlassBottle", hive)
+    assert _items_has(a, HONEY) and server_menu(a)[36] == plain("kHoneyBottle")
+
+    # (Written on both sides, for whichever she is before.)
+    written = lambda glows: '{messages:["a","","",""],has_glowing_text:%db}' % glows       # noqa: E731
+    for z, glows in ((8, 1), (10, 0)):
+        run_command(a, f"setblock 6 -60 {z} oak_sign[rotation=12]{{front_text:{written(glows)},back_text:{written(glows)}}}")
+    point("kGlowInkSac", (6, -60, 8))
+    assert not _items_has(a, GLOWS) and a.sign_editor is not None, "it glows: she may write on it"
+    point("kGlowInkSac", (6, -60, 10))
+    assert _items_has(a, GLOWS)
+
+
+@test(gamemode="survival")
+def sites_items_a_trident_breaks_in_no_hand(srv: Server):
+    """Player.getWeaponItem: a riptide trident that carries its holder is what they hit with, whatever they have scrolled to since: the
+    throw and the hit are uses of it, the hit wears it out, and it is broken as out of the main hand (ServerPlayer.onEquippedItemBroken:
+    ITEM_BROKEN, and the event everybody sees)."""
+    a, b, idb, (bx, by, bz), press, _, _ = _crossbow_range(srv)
+    run_command(a, "gamerule minecraft:show_advancement_messages false")
+    said_one(a, 'give Bob trident[enchantments={"minecraft:riptide":3},damage=248]')       # (of 250: one for the throw, one for the hit)
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
+    pig = _mob(a, "kPig", f'summon pig {bx + 1.5} {by + 1} {bz} {{NoAI:1b,NoGravity:1b,Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}}]}}')
+    settle(a, b, ticks=3)
+    assert _items_counted(b) == {}
+    hits, mark = len(a.damage_events), len(a.entity_log)
+    press()
+    settle(a, b, ticks=14)
+    b.send_together(("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0)),      # RELEASE_USE_ITEM
+                    ("set_carried_item", struct.pack(">h", 1)))
+    settle(a, b, ticks=4)
+    assert [e[0] for e in a.damage_events[hits:]] == [pig.id], a.damage_events[hits:]
+    assert _items_counted(b) == {"used/trident": 2, "broken/trident": 1}
+    assert ("entity_event", idb, 47) in [e[:3] for e in a.entity_log[mark:]], a.entity_log[mark:]
+    assert server_menu(b)[36] is None

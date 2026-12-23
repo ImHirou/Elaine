@@ -376,9 +376,9 @@ void Game::pick_up_items(u32 pi) {
         // ServerPlayer.take: ...and the menu is synchronised at once, not at the next tick.
         // (Of whatever menu is open: one on a chest shows the inventory too.)
         tell_menu(pi);
+        award_stat(pi, stat::picked_up(item), static_cast<i32>(count));  // (behind take, and by all that lay there)
         dirty_[pi] |= kEquipDirty;
         if (stack.empty()) remove_item(slot);
-        award_stat(pi, stat::picked_up(item), static_cast<i32>(count));
     }
 }
 

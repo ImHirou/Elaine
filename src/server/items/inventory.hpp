@@ -456,8 +456,9 @@ class Menu {
     bool try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemStack& taken);  // Slot.tryRemove
     ItemStack safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx);                // Slot.safeTake
     ItemStack safe_insert(i32 slot, ItemStack input, u32 amount, const Ctx& cx);             // Slot.safeInsert
-    // Slot.onTake(player, `picked`). `taken`: the same stack where it lies by now, for what is still made of it (a map).
-    void on_take(i32 slot, const Ctx& cx, const ItemStack& picked, ItemStack* taken = nullptr);
+    void on_take(i32 slot, const Ctx& cx, ItemStack* taken = nullptr);                       // Slot.onTake(player, taken)
+    // ...with what is counted of it: `picked` is what vanilla hands to onTake, `taken` the same stack where it lies by now.
+    void taken_out(i32 slot, const Ctx& cx, const ItemStack& picked, ItemStack* taken = nullptr);
     // checkTakeAchievements of the three result slots that count what is taken (ResultSlot, FurnaceResultSlot,
     // MerchantResultSlot), and which those are.
     static bool counts_taken(SlotKind k) { return k == SlotKind::kResult || k == SlotKind::kOutput || k == SlotKind::kTradeOut; }

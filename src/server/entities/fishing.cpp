@@ -25,7 +25,7 @@
 // it is in or what bites, and floats on meanwhile where somebody else is near: here it brings nothing and is gone with its next
 // tick (a game knows nobody else's players).
 //
-// What is NOT here: the statistic FISH_CAUGHT, the criterion fishing_rod_hooked; a hook at the world border.
+// What is NOT here: the statistics (ITEM_USED, FISH_CAUGHT), the criterion fishing_rod_hooked; a hook at the world border.
 #include "server/entities/fishing.hpp"
 
 #include <cmath>

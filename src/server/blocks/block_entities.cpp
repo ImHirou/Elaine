@@ -240,6 +240,9 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
         erase_map_work(work);
         work = nullptr;
     }
+    // "if (player != null) CriteriaTriggers.GENERATE_LOOT.trigger(player, lootTable)": of whoever asks first, in that tick,
+    // though a chest that waits for its maps is filled later - by when it may be another's click, or the chest gone.
+    const bool asked_before = work != nullptr;
     const i32 table = loot::chest_table(name);
     // "if (!generateStructures) return null": in a world without structures a map leads nowhere, and is not asked about
     if (!work && table >= 0 && loot::makes_maps(static_cast<u32>(table)) && noise_generator_ && noise_generator_->has_starts() &&
@@ -262,11 +265,11 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
             return false;
         }
     }
+    if (finder != kNone && !asked_before) Criteria::player_generates_container_loot(*this, finder, name);
     if (work && !map_work_done(*work)) {
         if (spilling) spill_map_work(*work);
         return false;
     }
-    if (finder != kNone) Criteria::player_generates_container_loot(*this, finder, name);
     // ---- setLootTable(null): the rest of what is kept beside it stays
     base::ByteBuf rest;
     nbt::Writer w(rest);

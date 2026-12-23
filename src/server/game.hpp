@@ -5695,6 +5695,7 @@ class Game {
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
     void wear_to(u32 row, u32 slot, i32 now);
+    void item_broke(u32 row, u32 slot, u32 item);
     void set_damage(u32 row, u32 slot, i32 value);
     void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
@@ -6065,6 +6066,10 @@ class Game {
     // ...and which of its two hooks took the click (Game::of_item): BlockState.useItemOn, else useWithoutItem. An advancement
     // asks for the one or the other (ServerPlayerGameMode.useItemOn).
     bool item_took_ = false;
+    // ...and the stack it was done with, where another lies in that hand by now: used up (a bottle that is full now), or in a
+    // shelf. Vanilla goes on asking the one it began with (CriteriaTriggers.ANY_BLOCK_USE). None: it is in the hand, whatever is
+    // left of it.
+    std::optional<ItemStack> put_out_of_hand_;
     std::vector<BlockEventData> block_events_;
     usize block_events_run_ = 0;  // while they run: how many of them have been
     // CollectingNeighborUpdater: the updates that wait (a stack), those the one that runs has

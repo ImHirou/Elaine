@@ -78,7 +78,7 @@ void Game::filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative, 
     const bool into_hand = stack.empty(), falls = !into_hand && (!inv.add(-1, made, false) || !made.empty());
     if (left) *left = made;
     if (into_hand)
-        stack = std::move(made);
+        stack = std::move(made), put_out_of_hand_.emplace();
     else if (falls)
         drop(pi, std::move(made), false, true);  // Prediction.PREDICTED
 }

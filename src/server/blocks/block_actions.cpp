@@ -309,6 +309,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             return what == Used::kSuccess || what == Used::kSuccessServer || what == Used::kConsume;
         };
         item_took_ = u.hand != 0 || only_takes_items(block.kind);  // (the off hand is asked useItemOn alone)
+        put_out_of_hand_.reset();
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
         using_ = nullptr;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
@@ -376,6 +377,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 if (held.info().kind == gen::item_kind::kSolidBucket && !p.instabuild()) {
                     (u.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]) =
                         ItemStack(gen::item::kBucket, 1);
+                    put_out_of_hand_.emplace();
                     touch_inventory(pi);
                 }
             } else {
@@ -404,12 +406,15 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 Criteria::item_used_on_block(*this, pi, pos, held);
             }
         }
-        // handleUseItemOn: "CriteriaTriggers.ANY_BLOCK_USE.trigger(player, pos, itemStack)" - of the stack as the use has left
-        // it.
+        // handleUseItemOn: "CriteriaTriggers.ANY_BLOCK_USE.trigger(player, pos, itemStack)" - of the stack it began with, as the
+        // use has left it. (An empty hand's is nothing still, though what was taken out of the block may lie there.)
         if (consumes(used) && UNLIKELY(Criteria::heard(*this, pi, trigger::kAnyBlockUse))) {
-            const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-            Criteria::any_block_use(*this, pi, pos, now.item() == held.item() ? now : ItemStack());
+            const ItemStack left = held.empty()       ? ItemStack()
+                                   : put_out_of_hand_ ? *put_out_of_hand_
+                                                      : (u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]);
+            Criteria::any_block_use(*this, pi, pos, left);
         }
+        put_out_of_hand_.reset();
         // Only a Success swings - SUCCESS, or SUCCESS_SERVER: the client did not know it would (a sign
         // whose editor opens) and is shown its own arm with everybody else. CONSUME does not.
         if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, u.hand, {}, used == Used::kSuccessServer);

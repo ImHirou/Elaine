@@ -215,9 +215,10 @@ def items_thrown(p, h: Hands) -> list:
     p.console(f"gamemode survival {p.a.name}")
     p.console(f'execute at {p.a.name} run summon item ~ ~ ~ {{Item:{{id:"minecraft:cobblestone",count:5}},PickupDelay:0s}}')
     p.run(3)
-    out.append(("five are picked up, of which two have room", h.counted()))
+    out.append(("five lie there, of which two have room", h.counted()))
+    p.console(f"clear {p.a.name} diamond_sword 1")
     p.run(3)
-    out.append(("...and the three that are left", h.counted()))
+    out.append(("...and the three that are left, once there is a slot", h.counted()))
     p.console(f"gamemode creative {p.a.name}")
     p.console("kill @e[type=!player]")
     for slot in range(9, 45):
@@ -283,7 +284,28 @@ def items_told(p, h: Hands) -> list:
     p.sync()
     offer()
     out.append(("...and of one with a sword", {**h.counted(), **h.made(ENCHANT)}))
+
+    # Which of a block's two hooks took the click: useItemOn is told as ITEM_USED_ON_BLOCK, useWithoutItem is not.
+    ANCHOR, HONEY, GLOWS = "nether/charge_respawn_anchor", "husbandry/safely_harvest_honey", "husbandry/make_a_sign_glow"
+    put("respawn_anchor[charges=2]")
+    for name in ("glowstone into an anchor of two charges", "...and once more"):
+        h.give("kGlowstone")
+        h.point(box)
+        out.append((name, h.made(ANCHOR)))
+    p.console(f"setblock {p.w(2, -1, 0)} campfire")
+    for name, honey in (("a bottle at a hive that is not full, over a fire", 4), ("...and at one that is", 5)):
+        put(f"beehive[honey_level={honey}]")
+        h.give("kGlassBottle")
+        h.point(box)
+        out.append((name, h.made(HONEY)))
+    for name, glows in (("glow ink on a sign that glows", 1), ("...and on one that does not", 0)):
+        text = '{messages:["a","","",""],has_glowing_text:%db}' % glows
+        put(f"oak_sign[rotation=4]{{front_text:{text},back_text:{text}}}")
+        h.give("kGlowInkSac")
+        h.point(box)
+        out.append((name, h.made(GLOWS)))
     put("air")
+    p.console(f"setblock {p.w(2, -1, 0)} grass_block")
     for slot in range(9, 45):
         h.give(None, slot=slot)
     p.console("kill @e[type=!player]")

@@ -147,14 +147,26 @@ const ItemStack& Game::weapon_of(u32 row) const {
     return shots_[slot].kind == kShotTrident ? ents_.item[row] : shots_[slot].weapon;
 }
 
-// ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now.
+// ItemStack.hurtAndBreak(amount, attacker, MAINHAND), of that one: it may lie in no hand by now - and wears, breaks and is told
+// of as if it did (Game::wear, wear_to).
 void Game::wear_weapon_item(u32 pi, i32 amount) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     if (LIKELY(!spinning(pi)) || p.spin.at == inv.selected) return wear(pi, equip::kMainhand, amount);
     if (p.spin.at == inv::kOffhand) return wear(pi, equip::kOffhand, amount);
-    if (weapon_item(pi).empty() || p.instabuild()) return;
-    wear_stack(inv.items[p.spin.at], amount);
+    ItemStack& stack = inv.items[p.spin.at];
+    if (weapon_item(pi).empty() || !stack.damageable() || p.instabuild()) return;
+    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount == 0) return;
+    const i32 now = java_add(item::damage_value(stack), amount), most = item::max_damage(stack);
+    Criteria::item_durability_changed(*this, pi, stack, now);
+    if (now >= most) {
+        const u32 broken = stack.item();
+        stack.shrink(1);
+        item_broke(pi, equip::kMainhand, broken);
+    } else {
+        stack = item::with_damage(stack, std::max(now, 0));
+    }
     touch_inventory(pi);
 }
 

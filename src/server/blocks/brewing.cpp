@@ -15,8 +15,6 @@
 // bottles and the fuel) and empties from below, what a comparator reads, what spills, what is written with the
 // chunk. Chest::num has the four numbers its menu shows - in the menu's order - the reagent it brews with, which
 // places held a bottle at its last tick, and the speed of its fuel.
-//
-// What is NOT here: statistics.
 #include <bit>
 #include <cmath>
 

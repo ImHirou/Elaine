@@ -12,7 +12,7 @@
 // They all think (server/mobs/mob_fish.cpp, mob_tadpole.cpp, mob_axolotl.cpp, mob_sulfur_cube.cpp): what their minds make of
 // it - that one that was in a bucket is never removed for being far from everybody, that an axolotl's bucket keeps for how long
 // it hunts nobody (ClassHooks::to_bucket, from_bucket), that a tadpole grows - is theirs. That one has no gravity is not known of
-// it as it comes out: no bucket says so. Nor is here: the advancement of whoever fills one.
+// it as it comes out: no bucket says so. Nor are here: statistics and advancements.
 #include <cmath>
 
 #include "base/log.hpp"

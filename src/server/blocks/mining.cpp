@@ -398,23 +398,28 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     wear_to(row, slot, std::clamp(now, 0, most));
 }
 
+// LivingEntity.onEquippedItemBroken, and ServerPlayer's: everyone who sees the entity is told, and a player itself - the crack,
+// and the pieces flying, an event a slot (entityEventForEquipmentBreak) -, and a player's is counted.
+void Game::item_broke(u32 row, u32 slot, u32 item) {
+    static constexpr u8 kBroke[item::equip::kCount] = {47, 48, 52, 51, 50, 49, 65, 68};
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
+    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    if (row >= players_.size()) return;
+    out(row).append(scratch_.data, scratch_.len);
+    award_stat(row, stat::broken(item));
+}
+
 // ItemStack.applyDamage, of the same stack: it is as worn as `now` says, and at its end it is gone.
 void Game::wear_to(u32 row, u32 slot, i32 now) {
     const bool player = row < players_.size();
     ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (as above)
     if (stack.empty()) return;
     if (now >= item::max_damage(stack)) {
-        // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
-        // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
-        // an event a slot (entityEventForEquipmentBreak).
-        static constexpr u8 kBroke[item::equip::kCount] = {47, 48, 52, 51, 50, 49, 65, 68};
+        // The stack is one less (of one: nothing).
         const u32 broken = stack.item();
         stack.shrink(1);
-        scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
-        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
-        if (player) out(row).append(scratch_.data, scratch_.len);
-        if (player) award_stat(row, stat::broken(broken));  // ServerPlayer.onEquippedItemBroken
+        item_broke(row, slot, broken);
         // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
         // (tick_players), a mob's the game's (show_worn).
         if (player)
