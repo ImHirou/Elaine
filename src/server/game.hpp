@@ -3339,14 +3339,40 @@ class Game {
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
-    // The scoreboard (server/records/scoreboard.cpp): all of it to who has just joined (PlayerList.updateEntireScoreboard); what
-    // of it changed since, in any dimension, to every player of this game - once a loop, and behind whatever here changed it.
+    // The scoreboard (server/records/scoreboard_game.cpp), for whatever of this game reads or writes it: what this loop has
+    // counted until now is in it. Nothing here reaches it by `shared_`.
+    Scoreboard& scoreboard() {
+        if (UNLIKELY(!counted_.empty())) write_counted();
+        return shared_.scoreboard();
+    }
+    // All of it to who has just joined (PlayerList.updateEntireScoreboard); what of it changed since, in any dimension, to every
+    // player of this game - as a loop ends, and behind a command that changed it.
     void send_scoreboard(u32 pi);
     void tell_scoreboard();
     // Scoreboard.forAllObjectives(criterion, player, add(n) | set(n)): nothing, and next to no time, where no objective has it.
-    // (Of whoever the row is: a mob has a score too, by its UUID.)
-    void score_add(u32 row, criterion::Id of, i32 n);
-    void score_set(u32 row, criterion::Id of, i32 n);
+    // Else it is noted down, and written with all the rest of the loop, in this order, under one hold of the store: some
+    // statistics of every player go up in every tick. (Of whoever the row is: a mob has a score too, by its UUID.)
+    void score_add(u32 row, criterion::Id of, i32 n) {
+        if (UNLIKELY(shared_.scoreboard().wants(of))) count_score(row, of, n, false);
+    }
+    void score_set(u32 row, criterion::Id of, i32 n) {
+        if (UNLIKELY(shared_.scoreboard().wants(of))) count_score(row, of, n, true);
+    }
+    void count_score(u32 row, criterion::Id of, i32 n, bool sets);
+    void note_score(std::string_view holder, std::span<const u8> called, criterion::Id of, i32 n, bool sets);
+    void write_counted();
+    // One of them: whose it is by the name its scores are kept by, which outlives its row - it may be gone or in another
+    // dimension before the loop ends.
+    struct Counted {
+        criterion::Id of;
+        i32 n;
+        u32 at;            // in counted_names_: the name, and behind it what its holder is called (if a score shows that)
+        u32 name, called;  // how long each is
+        bool sets;
+    };
+    std::vector<Counted> counted_;
+    base::ByteBuf counted_names_;
+    bool counted_uuids_ = false;  // one of them is of somebody who is no player
     u64 scores_told_ = 0;         // how far into the scoreboard's log this game's players have been told
     ScoreboardSeen scores_seen_;  // ...and what they have of it by then
 
@@ -3786,7 +3812,7 @@ class Game {
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
     cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
                                const std::vector<LineSelector>& selectors, const Share* share);
-    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const;
+    void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
     void run_errands();
@@ -4243,7 +4269,8 @@ class Game {
     Used use_lectern(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lectern_update_below(proto::BlockPos pos, world::BlockState state);
     void lectern_reset(proto::BlockPos pos, world::BlockState state, bool has_book, u32 by);
-    void lectern_set_book(u32 chest, ItemStack book, i32 page);
+    // (`as`: whom the scores in it are asked as of; null: they stay as they are written.)
+    void lectern_set_book(u32 chest, ItemStack book, i32 page, const cmd::Source* as = nullptr);
     void lectern_set_page(u32 chest, i32 page);
     void tick_lectern(world::BlockState state, proto::BlockPos pos);
     void lectern_gone(world::BlockState old, proto::BlockPos pos);

@@ -180,7 +180,7 @@ bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
 // PlayerList.players all the while. No game has it to say that a selector names it, but this one's roster has its row: added
 // to those `list` has already, where the selector asks for nothing that a row does not say. (For a command that reads who
 // they are and no more: where such a one stands nobody knows.)
-void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) const {
+void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) {
     using Test = cmd::Selector::Test;
     constexpr u32 kPlayer = proto::entity_type::kPlayer;
     // (Who crossed between two games' answers is named by both.)

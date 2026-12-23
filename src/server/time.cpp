@@ -106,6 +106,7 @@ void Game::clock_changed(u32 clock) {
 // server's own (server/shared.hpp) - and the maps' own files, which are this game's.
 void Game::save_time() {
     if (info_.dir.empty()) return;
+    write_counted();  // (the hub writes the scoreboard as it hears of this)
     auto state = std::make_unique<WorldState>();
     state->dimension = dimension_;
     state->game_time = static_cast<i64>(time_);

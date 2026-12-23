@@ -7,18 +7,19 @@
 // the same tick have added two). So it is behind a mutex, as server::Shared is, and rule 1's "nothing that a tick could want
 // twice" is kept by what is asked without it. What there is, who writes it and who reads it:
 //
-//   what                              written                              read
-//   objectives, holders, teams, ...   any game's thread, under mutex_      the same (Scoreboard::Held); the hub, for the file
-//   the log's bytes                   under mutex_, behind what is there   without it: what was there when the reader asked for
-//   it
-//                                                                          under mutex_ (Reading) is never written again...
-//   ...a record's `dead`              under mutex_, relaxed                without it, relaxed: a record that is passed over, or
-//                                                                          is not, is right either way (ScoreLog::Record)
-//   logged_, teams_changed_           under mutex_, released               any thread, at any time, acquired
-//   wanted_, named_, uuids_           under mutex_, relaxed                any thread, at any time, relaxed: who reads one a
-//   moment
-//                                                                          late has asked a moment early
-//   a TeamView                        once, by whoever asks for it first   by whoever was handed it: it never changes
+//   what                         written                       read
+//   objectives, holders, teams   any game, under mutex_        the same (Held); the hub, for the file
+//   the log's bytes              under mutex_, at its end      without it: what stood there when the reader asked
+//                                                              for it (Reading) is never written again...
+//   ...a record's `dead`         under mutex_, relaxed         without it, relaxed: a record that is passed over,
+//                                                              or is not, is right either way
+//   logged_, teams_changed_      under mutex_, released        any thread, at any time, acquired
+//   wanted_, named_, uuids_      under mutex_, relaxed         any thread, at any time, relaxed: who reads one a
+//                                                              moment late has asked a moment early
+//   a TeamView                   once, by who asks first       by whoever was handed it: it never changes
+//
+// What a game counts it notes down for itself and writes once a loop (Game::counted_), and how far its players were told is its
+// own too (Game::scores_told_, scores_seen_): no other thread sees those.
 //
 // The mutex is a leaf: who holds it takes no other, sends no packet, looks up no row. A thread that holds Shared's may take it.
 #pragma once
@@ -283,7 +284,10 @@ class Scoreboard {
         return (wanted_[i / 64].load(std::memory_order_relaxed) >> (i % 64) & 1) != 0;
     }
     // Whether some objective shows a score under what its holder is called: only then does who writes one say it.
-    bool wants_names() const { return named_.load(std::memory_order_relaxed) != 0; }
+    bool wants_names(criterion::Id id) const {
+        const u32 i = criterion::index_of(id);
+        return (named_[i / 64].load(std::memory_order_relaxed) >> (i % 64) & 1) != 0;
+    }
     // Whether anybody has a score, or is of a team, by a UUID: whoever is no player and goes asks this first.
     bool knows_uuids() const { return uuids_.load(std::memory_order_relaxed) != 0; }
 
@@ -399,8 +403,8 @@ class Scoreboard {
     std::unique_ptr<State> s_;  // under it: the tables and the log (server/records/scoreboard.cpp)
     // ---- written under it, read without
     std::atomic<u64> logged_{0}, teams_changed_{0};
-    std::atomic<u32> named_{0}, uuids_{0};
-    std::array<std::atomic<u64>, (criterion::kIndices + 63) / 64> wanted_{};
+    std::atomic<u32> uuids_{0};
+    std::array<std::atomic<u64>, (criterion::kIndices + 63) / 64> wanted_{}, named_{};
 };
 
 // Where a world keeps it, and the store as it was kept: read by the thread that opens the world, before there is a game.

@@ -221,11 +221,16 @@ void Scoreboard::State::criterion_changed(criterion::Id id) {
     const u32 i = criterion::index_of(id);
     const auto at = by_criterion.find(id);
     const bool some = at != by_criterion.end() && !at->second.empty();
-    const u64 bit = u64{1} << (i % 64);
-    if (some)
-        b.wanted_[i / 64].fetch_or(bit, std::memory_order_relaxed);
-    else
-        b.wanted_[i / 64].fetch_and(~bit, std::memory_order_relaxed);
+    const bool shows = some && std::ranges::any_of(at->second, [](const Kept* o) { return o->o.auto_update; });
+    const auto write = [&](std::atomic<u64>& word, bool set) {
+        const u64 bit = u64{1} << (i % 64);
+        if (set)
+            word.fetch_or(bit, std::memory_order_relaxed);
+        else
+            word.fetch_and(~bit, std::memory_order_relaxed);
+    };
+    write(b.wanted_[i / 64], some);
+    write(b.named_[i / 64], shows);
     if (!some && at != by_criterion.end()) by_criterion.erase(at);
 }
 
@@ -376,7 +381,6 @@ bool Scoreboard::Held::add_objective(Objective made) {
     if (kept->o.title.empty()) kept->o.title = plain_text(kept->name);
     s_.by_criterion[kept->o.criterion].push_back(kept.get());
     s_.criterion_changed(kept->o.criterion);
-    if (kept->o.auto_update) s_.b.named_.fetch_add(1, std::memory_order_relaxed);
     s_.objectives.put(std::move(kept));
     s_.dirty = true;  // onObjectiveAdded: nobody is told of one that is not shown
     return true;
@@ -392,7 +396,6 @@ void Scoreboard::Held::remove_objective(std::string_view name) {
     // (Whoever had a score of this one alone is a holder still: "playerScore.remove(objective)" and no more.)
     s_.holders.down([&](Holder& who) { who.drop(o->o.number); });
     if (o->tracked) s_.untrack(*o);  // onObjectiveRemoved
-    if (o->o.auto_update) s_.b.named_.fetch_sub(1, std::memory_order_relaxed);
     s_.dirty = true;
 }
 
@@ -401,9 +404,9 @@ bool Scoreboard::Held::change_objective(std::string_view name, const std::functi
     if (!o) return false;
     Objective next = o->o;
     fn(next);
-    if (next.auto_update != o->o.auto_update) s_.b.named_.fetch_add(next.auto_update ? 1u : ~0u, std::memory_order_relaxed);
     o->o.title = std::move(next.title), o->o.format = std::move(next.format);
     o->o.hearts = next.hearts, o->o.auto_update = next.auto_update;
+    s_.criterion_changed(o->o.criterion);
     if (o->tracked) s_.log(set_objective(o->o, cb::SetObjective::kChange));  // onObjectiveChanged
     s_.dirty = true;
     return true;

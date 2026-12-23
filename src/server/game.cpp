@@ -329,7 +329,6 @@ void Game::run() {
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
-        tell_scoreboard();               // what the other dimensions wrote of it since this game's last look
         reading_ = true;
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         reading_ = false;
@@ -458,6 +457,7 @@ void Game::run() {
             for (u32 pi = 0; pi < players_.size(); ++pi) send_commands(pi);
             commands_sent_ = commands_.version();
         }
+        tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();

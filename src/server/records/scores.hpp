@@ -31,8 +31,8 @@ struct Game::Scores {
 
     // ---- what is asked of it
     // The option `scores` of a selector: of these rows those who have what it asks for - all of them asked at once.
-    static void keep_scored(const Game& g, const cmd::Selector& sel, std::vector<u32>& rows);
-    static bool scored(const Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits);
+    static void keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows);
+    static bool scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits);
     static void suggest(Game& g, u32 pi, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
     // ScoreHolderArgument.Result.getNames, of an argument (`in`: of a line that brings whom its selectors name everywhere). What
     // is said where that is nobody; null: `out` has them.
@@ -45,6 +45,11 @@ struct Game::Scores {
     // selector in it names several, and `why` is what vanilla says of that.
     static bool resolve(Game& g, std::vector<u8>& text, const cmd::Source& source, u32 reader, const cmd::Invocation* in,
                         text::Text* why = nullptr);
+    // ...of a sign's side, as SignText's StreamCodec writes one (server/blocks/signs.cpp).
+    static void resolve_sign(Game& g, base::ByteBuf& text, proto::BlockPos pos);
+    // createCommandSourceStack(player, level, pos) of a sign, a lectern: the middle of the block, as a game master, unheard - and
+    // the player, if there is one.
+    static cmd::Source source_at(const Game& g, proto::BlockPos pos, std::string_view name, u32 pi = Game::kNone);
     // ComponentArgument.getResolvedComponent(context, argument, reader). False: Invocation::fail has said why not.
     static bool resolved(cmd::Invocation& in, std::string_view argument, std::vector<u8>& out, u32 reader = Game::kNone);
 

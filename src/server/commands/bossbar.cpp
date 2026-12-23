@@ -20,6 +20,7 @@
 #include "crypto/auth.hpp"
 #include "server/custom_bars.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
 #include "text/component.hpp"
 
 namespace server {
@@ -246,8 +247,9 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
         return true;
     };
     if (what == "add") {  // createBar
+        std::vector<u8> name;  // (asked before whether there is one of that id)
+        if (!Scores::resolved(in, "name", name)) return 0;
         if (bar) return in.fail(tr("commands.bossbar.create.failed").arg(id));
-        const std::vector<u8>& name = in.value("name")->tag;
         if (refused(name)) return 0;
         CustomBar made;
         made.id = id;
@@ -292,7 +294,8 @@ i32 Game::run_bossbar(cmd::Invocation& in) {
     }
     // ---- set: what is that already is an error, before anything is written
     if (of == "name") {
-        const std::vector<u8>& name = in.value("name")->tag;
+        std::vector<u8> name;
+        if (!Scores::resolved(in, "name", name)) return 0;
         if (bar->name == name) return in.fail(tr("commands.bossbar.set.name.unchanged"));
         if (refused(name)) return 0;
         bar->name = name;

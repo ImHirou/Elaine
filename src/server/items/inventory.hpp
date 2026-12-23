@@ -46,6 +46,7 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -166,8 +167,9 @@ struct Inventory {
 // "stack.getItem() instanceof BundleItem"
 inline bool is_bundle(const ItemStack& s) { return !s.empty() && s.info().kind == proto::gen::item_kind::kBundle; }
 
-// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now.
-bool resolve_book(ItemStack& book);
+// WrittenBookContent.resolveForItem (server/items/books.cpp). True: it was not resolved, and is now. `page`: what puts in the
+// places of a page's scores what they are now (Game::Scores::resolve), called for the pages that have any; without one they stay.
+bool resolve_book(ItemStack& book, const std::function<void(std::vector<u8>& component)>& page = {});
 
 // The containers behind the menu that is open - resolved by the caller for each operation,
 // never kept: a chest's stacks live in a store that grows.

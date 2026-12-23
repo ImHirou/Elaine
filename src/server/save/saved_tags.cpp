@@ -28,6 +28,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/scores.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
@@ -640,6 +641,8 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             why = "Block entities with components this server does not read";
             return Loaded::kRefused;
         }
+        if (read.allow_op)  // resolveLines - in a level: a sign that comes with its chunk is in none yet, and stays as it is
+            for (base::ByteBuf& side : read.text) Scores::resolve_sign(*this, side, pos);
         save_block_entity(pos.x, pos.y, pos.z, before);
         Sign& sign = signs_[ref->data];
         for (u32 side = 0; side < 2; ++side)
@@ -973,7 +976,10 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             for (u32 n = 0; n < Chest::kNumbers; ++n) c.num[n] = read.num[n];
             c.num[Chest::kBrewBottles] = bottles;
         }
-        if (kind == gen::block_kind::kLectern) lectern_set_book(ref->data, c.items[0].take(), read.num[Chest::kPage]);
+        if (kind == gen::block_kind::kLectern) {
+            const cmd::Source as = Scores::source_at(*this, pos, "Lectern");
+            lectern_set_book(ref->data, c.items[0].take(), read.num[Chest::kPage], &as);
+        }
         if (kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(ref->data, read.song_ticks);
     } else {
         Furnace& f = furnaces_[ref->data];

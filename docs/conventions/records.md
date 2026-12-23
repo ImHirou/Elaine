@@ -12,7 +12,8 @@ in one line, where vanilla's method says it, and knows nothing of who listens.
 | `src/server/records/criteria.hpp`, `criteria.cpp` | `Game::Criteria`: a function a trigger (`CriteriaTriggers`), what each asks |
 | `src/server/records/advancements.*` | how far a player is with each, what it is told, rewards |
 | `src/server/records/recipe_book.*` | which recipes it knows, how its client shows them, a recipe laid into a grid |
-| `src/server/records/scoreboard.*` | objectives, scores, display slots, teams: the server's one, and a game's look at it |
+| `src/server/records/scoreboard.*`, `scoreboard_state.hpp`, `scoreboard_file.cpp`, `name_table.hpp` | objectives, scores, display slots, teams: the server's one; its tables; its file, a vanilla world's; the tables' order |
+| `src/server/records/scores.hpp`, `scoreboard_game.cpp`, `score_holders.hpp` | `Game::Scores`: a game's look at it - who is told what, what is counted, whom an argument means, a score in a text |
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
 
@@ -60,12 +61,53 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
   test for everybody.
 - **A criterion nobody asks for costs a test.** Which criteria some objective has is known to a game without the mutex; `award_stat` of a
   statistic no objective counts goes no further than its own number.
+- **What a game counts is noted down and written once a loop.** `score_add` and `score_set` ask one bit without the mutex, and where an
+  objective has the criterion write a line into `Game::counted_` - criterion, number, and whose: by the name its scores are kept by, since a row
+  may be another's, or its player in another dimension, before the loop ends. The loop's end writes them all, in their order, in one hold
+  (`write_counted`). Four statistics of every player go up in every tick: 500 changes are one hold, and one packet each. Whatever of this
+  game reads or writes the store in between - a command, a selector, a text, somebody who joins - reaches it through **`Game::scoreboard()`**, which
+  writes first what was counted: a line reads what happened before it. Nobody of a game says `shared_.scoreboard()` but what asks without the mutex.
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
-  and knows how far it has read; that there is more is one atomic load a loop (`Game::tell_scoreboard`). A game that has just written
-  something tells it at once, so that its players hear of it before the answer of the command, as in vanilla; the players of the others hear it
-  with their game's next loop (difference 4 of `dimensions.md`).
-- **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it, and the game it arrives in says
-  the rest. The log keeps what the slowest game or a traveller has not read yet.
+  and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
+  something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
+  (difference 4 of `dimensions.md`).
+- **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
+  game it arrives in says the rest (`Scores::catch_up`). Vanilla says nothing of the scoreboard to who changes its dimension or comes back from
+  death, and neither does this.
+
+Who writes what and who reads it, thread by thread, is the table at the head of `scoreboard.hpp`. The mutex is a leaf: who holds it takes no other,
+sends no packet and looks up no row, so names and displays are made before it is held. It is not recursive: a function that is handed a
+`Held` never calls one that makes one.
+
+**The log.** Pieces of 64 KiB, of which the last 4 MiB are kept, whoever has read them: it knows no readers and waits for none. So a game
+that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
+everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
+and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written at its end alone, and
+is held by whoever reads it.
+
+**Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
+written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees
+fewer here (what a loop counted, a line that writes one score several times, what another dimension wrote in one loop). Nothing else is
+ever left out or moved.
+
+**Orders** that a client or a line sees are vanilla's: `NameTable` is fastutil's hash map place for place - objectives and holders at a load of
+a half, teams at three quarters -, a team's members a `HashSet`. Its `down()` is what a list is made of (`objectives list`, what a newcomer is
+told), its `up()` a stream (`*`, the file). One list has no order in vanilla either: the scores of one holder (`players list <who>`), whose map
+goes by the objects' identities.
+
+**Whom an argument means** (`score_holders.hpp`): a score holder is any name, so an argument of it is only read - one game runs the line, whomever it
+names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
+line in `Game::selectors_of`.
+
+**A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
+argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
+`allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
+component calls `Scores::resolved` instead of taking the argument's tag.
+
+**On disk**: `<level-name>/scoreboard.bin`, a version of its own, everything by its name (`scoreboard_file.cpp` has the layout). The hub writes it
+where it writes `world.json`, if anything changed; a game writes what it has counted before it hands over its last state. One that cannot be
+read is an empty scoreboard, and the log says so. A vanilla world's (`data/minecraft/scoreboard.dat`) is taken over with the world: what of it
+cannot be read is left out, where vanilla would begin with none.
 
 ## The test client and the probe
 
@@ -103,3 +145,9 @@ out by hand, without a server: run it after a change of either. What to know whe
 ## What is left out
 
 (Entered by whoever leaves it out, with why.)
+
+- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
+  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
+  `entity: this`) is refused as before. A selector in a sign or a book finds the entities of the dimension it is in, and players anywhere by their
+  name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is measured by its bytes, not by the
+  letters of its JSON.

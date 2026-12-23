@@ -30,19 +30,21 @@ i32 mth_ceil(float v) {
 
 // ---------------------------------------------------------------------------- telling
 
-// Every packet of a reading, framed once: every connection has one compression threshold.
+// Every packet of a reading, framed once - every connection has one compression threshold - and then all of them to each at once.
 void Game::Scores::tell(Game& g, Scoreboard::Reading& reading, u32 but) {
-    if (UNLIKELY(reading.lost))
+    if (UNLIKELY(reading.lost)) {
         for (u32 pi = 0; pi < g.players_.size(); ++pi)
             if (pi != but) forget(g, pi, g.scores_seen_);
-    if (UNLIKELY(reading.lost)) g.scores_seen_ = {};
+        g.scores_seen_ = {};
+    }
+    g.scratch_.clear();
     reading.each([&](std::span<const u8> body) {
         g.scores_seen_.hear(body);
-        g.scratch_.clear();
-        if (UNLIKELY(!frame_raw(g.scratch_, g.s_.compression_threshold, body))) return;
-        for (u32 pi = 0; pi < g.players_.size(); ++pi)
-            if (pi != but) g.out(pi).append(g.scratch_.data, g.scratch_.len);
+        frame_raw(g.scratch_, g.s_.compression_threshold, body);  // (one that no frame holds is none)
     });
+    if (g.scratch_.len == 0) return;
+    for (u32 pi = 0; pi < g.players_.size(); ++pi)
+        if (pi != but) g.out(pi).append(g.scratch_.data, g.scratch_.len);
 }
 
 void Game::Scores::tell_one(Game& g, u32 pi, Scoreboard::Reading& reading) {
@@ -55,11 +57,11 @@ void Game::Scores::forget(Game& g, u32 pi, const ScoreboardSeen& seen) {
         g.send(pi, cb::SetPlayerTeam{name, cb::SetPlayerTeam::kRemove, {}, {}, {}, 0, 0, cb::SetPlayerTeam::kNoColor, 0, {}});
 }
 
-// What changed since this game last looked, in any dimension, for every player here - once a loop, behind the mail, and behind
-// whatever here changed something, so that the packets stand before what a command answers. (A game nobody is in reads nothing:
-// who comes is told where it comes.)
+// What changed since this game last looked, in any dimension, for every player here: as a loop ends, and behind a command that
+// wrote something, so that the packets stand before what it answers. (A game nobody is in reads nothing: who comes is told where
+// it comes.)
 void Game::tell_scoreboard() {
-    Scoreboard& board = shared_.scoreboard();
+    Scoreboard& board = scoreboard();
     if (LIKELY(board.logged() == scores_told_)) return;
     if (players_.empty()) return;
     Scoreboard::Reading reading;
@@ -73,8 +75,9 @@ void Game::tell_scoreboard() {
 void Game::send_scoreboard(u32 pi) {
     Scoreboard::Reading others, all;
     {
-        const Scoreboard::Held held(shared_.scoreboard());
-        if (players_.size() > 1 && shared_.scoreboard().logged() != scores_told_) held.read(scores_told_, others);
+        Scoreboard& board = scoreboard();
+        const Scoreboard::Held held(board);
+        if (players_.size() > 1 && board.logged() != scores_told_) held.read(scores_told_, others);
         held.all(all);
     }
     if (others.to != 0) Scores::tell(*this, others, pi);
@@ -88,7 +91,7 @@ void Game::send_scoreboard(u32 pi) {
 
 // Who comes from another dimension was told up to `told` there: it is told the rest here, and this game's others theirs.
 void Game::Scores::catch_up(Game& g, u32 pi, u64 told, const ScoreboardSeen& seen) {
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     const bool alone = g.players_.size() == 1;
     if (board.logged() == told && (alone || g.scores_told_ == told)) {  // nothing happened meanwhile, which is as good as always
         if (alone) g.scores_told_ = told, g.scores_seen_ = seen;
@@ -123,23 +126,41 @@ std::vector<u8> Game::Scores::called(const Game& g, u32 row) {
 
 // ---------------------------------------------------------------------------- what is counted
 
-// Scoreboard.forAllObjectives(criterion, holder, ...). (Whose name a score is shown under is made only where some objective
-// shows one: displayAutoUpdate.)
-void Game::score_add(u32 row, criterion::Id of, i32 n) {
-    Scoreboard& board = shared_.scoreboard();
-    if (LIKELY(!board.wants(of))) return;
-    const std::string name = Scores::name_of(*this, row);
-    const std::vector<u8> called = board.wants_names() ? Scores::called(*this, row) : std::vector<u8>();
-    Scoreboard::Held(board).of_criterion(of, name, [&](Scoreboard::Held::Access& score) { score.add(n, called); });
-    tell_scoreboard();
+// Scoreboard.forAllObjectives(criterion, holder, ...), noted down. (What its holder is called is asked only where an objective
+// of this criterion shows its scores under that: displayAutoUpdate.)
+void Game::count_score(u32 row, criterion::Id of, i32 n, bool sets) {
+    const std::vector<u8> called = shared_.scoreboard().wants_names(of) ? Scores::called(*this, row) : std::vector<u8>();
+    if (LIKELY(row < players_.size())) return note_score(players_[row].name, called, of, n, sets);
+    counted_uuids_ = true;
+    note_score(text::uuid_string(ents_.uuid[row]), called, of, n, sets);
 }
-void Game::score_set(u32 row, criterion::Id of, i32 n) {
-    Scoreboard& board = shared_.scoreboard();
-    if (LIKELY(!board.wants(of))) return;
-    const std::string name = Scores::name_of(*this, row);
-    const std::vector<u8> called = board.wants_names() ? Scores::called(*this, row) : std::vector<u8>();
-    Scoreboard::Held(board).of_criterion(of, name, [&](Scoreboard::Held::Access& score) { score.set(n, called); });
-    tell_scoreboard();
+void Game::note_score(std::string_view holder, std::span<const u8> called, criterion::Id of, i32 n, bool sets) {
+    counted_.push_back(
+        {of, n, static_cast<u32>(counted_names_.len), static_cast<u32>(holder.size()), static_cast<u32>(called.size()), sets});
+    counted_names_.append(reinterpret_cast<const u8*>(holder.data()), holder.size());
+    counted_names_.append(called.data(), called.size());
+}
+
+// What was noted down, in its order, in one hold of the store. It is told of with the rest (tell_scoreboard): of a score that was
+// written several times since, its last value alone.
+void Game::write_counted() {
+    if (counted_.empty()) return;
+    {
+        Scoreboard::Held held(shared_.scoreboard());
+        for (const Counted& c : counted_) {
+            const u8* const at = counted_names_.data + c.at;
+            const std::string_view name(reinterpret_cast<const char*>(at), c.name);
+            held.of_criterion(c.of, name, [&](Scoreboard::Held::Access& score) {
+                if (c.sets)
+                    score.set(c.n, {at + c.name, c.called});
+                else
+                    score.add(c.n, {at + c.name, c.called});
+            });
+        }
+    }
+    counted_.clear();
+    counted_names_.clear();
+    counted_uuids_ = false;
 }
 
 // ServerPlayer.doTick, between set_health and set_experience: each of six numbers that is another than it was when an objective
@@ -175,76 +196,65 @@ void Game::Scores::death(Game& g, u32 pi) { g.score_add(pi, criterion::kDeathCou
 
 // LivingEntity.die, ServerPlayer.die: "killer.awardKillScore(this, source)", what of ServerPlayer.awardKillScore is the
 // scoreboard's. The killer is getKillCredit(): the player whose hit it remembers, in whichever dimension that one is by now -
-// whose score is written from here, by its name -, else who hurt it last, if that is a player.
+// whose score is counted here, by its name -, else who hurt it last, if that is a player.
 void Game::Scores::kill(Game& g, u32 victim) {
-    Scoreboard& board = g.shared_.scoreboard();
+    const Scoreboard& board = g.shared_.scoreboard();
     const bool player = victim < g.players_.size();
-    std::string killer;
-    std::vector<u8> called;
+    // (Nobody counts kills: nobody is looked up.)
+    bool teams = false;
+    for (u32 c = 0; c < std::size(kTeamColors) && !teams; ++c)
+        teams = board.wants(criterion::kTeamKill + c) || board.wants(criterion::kKilledByTeam + c);
+    if (LIKELY(!teams && !board.wants(criterion::kTotalKillCount) && !(player && board.wants(criterion::kPlayerKillCount))))
+        return;
     u32 row = kNone;
+    const Roster::Row* away = nullptr;
     if (entity::Ref& by = g.vitals_of(victim).by_player; by.some) {
         row = g.referred(by);
-        if (row >= g.players_.size()) {
-            const Roster::Row* const away = g.others_.who(by.id);
-            if (!away) return;
-            row = kNone, killer = away->name;
-            if (board.wants_names()) {
-                base::ByteBuf shown;
-                player_display_name(away->name, away->uuid).encode(shown);
-                called.assign(shown.data, shown.data + shown.len);
-            }
-        }
+        if (row >= g.players_.size()) row = kNone, away = g.others_.who(by.id);
     } else if ((row = g.last_hurt_by_mob(victim)) >= g.players_.size()) {
         return;
     }
-    if (row == victim) return;  // "if (victim == this) return"
-    // (No team, and nobody who counts kills: nothing is looked up.)
-    const bool all = board.wants(criterion::kTotalKillCount), players = player && board.wants(criterion::kPlayerKillCount);
-    bool teams = false;
-    for (u32 c = 0; c < 32 && !teams; ++c) teams = board.wants(criterion::kTeamKill + c);
-    if (LIKELY(!all && !players && !teams)) return;
-    if (row != kNone) {
-        killer = name_of(g, row);
-        if (board.wants_names()) called = Scores::called(g, row);
-    }
-    const std::string dead = name_of(g, victim);
-    const std::vector<u8> dead_called = board.wants_names() ? Scores::called(g, victim) : std::vector<u8>();
+    if (row == victim || (row == kNone && !away)) return;  // "if (victim == this) return"
+    const auto count = [&](criterion::Id of) {
+        if (row != kNone) return g.score_add(row, of, 1);
+        if (!board.wants(of)) return;
+        base::ByteBuf called;
+        if (board.wants_names(of)) player_display_name(away->name, away->uuid).encode(called);
+        g.note_score(away->name, {called.data, called.len}, of, 1, false);
+    };
+    count(criterion::kTotalKillCount);
+    if (player) count(criterion::kPlayerKillCount);
+    if (LIKELY(!teams)) return;
+    // handleTeamKill(source, target, ...): what counts is of the colour of the target's team
+    u8 victims, killers;
     {
-        Scoreboard::Held held(board);
-        const auto one_more = [&](criterion::Id of, const std::string& who, const std::vector<u8>& shown) {
-            held.of_criterion(of, who, [&](Scoreboard::Held::Access& score) { score.add(1, shown); });
+        const Scoreboard::Held held(g.shared_.scoreboard());
+        const auto color_of = [&](const std::string& who) {
+            const Team* const team = held.team(held.team_of(who));
+            return team ? team->color : Team::kNoColor;
         };
-        one_more(criterion::kTotalKillCount, killer, called);
-        if (player) one_more(criterion::kPlayerKillCount, killer, called);
-        // handleTeamKill(source, target, ...): what counts is of the colour of the target's team
-        const auto of_team = [&](const std::string& target, criterion::Id first, const std::string& who,
-                                 const std::vector<u8>& shown) {
-            const Team* const team = held.team(held.team_of(target));
-            if (team && team->color != Team::kNoColor) one_more(first + team->color, who, shown);
-        };
-        of_team(dead, criterion::kTeamKill, killer, called);
-        of_team(killer, criterion::kKilledByTeam, dead, dead_called);
+        victims = color_of(name_of(g, victim)), killers = color_of(away ? away->name : name_of(g, row));
     }
-    g.tell_scoreboard();
+    if (victims != Team::kNoColor) count(criterion::kTeamKill + victims);
+    if (killers != Team::kNoColor) g.score_add(victim, criterion::kKilledByTeam + killers, 1);
 }
 
 // Scoreboard.entityRemoved, of who is no player and is gone for good: nobody's scores are kept by the UUID of who is no more. A
 // server that keeps none pays a load for it.
 void Game::Scores::gone(Game& g, u32 row) {
-    Scoreboard& board = g.shared_.scoreboard();
-    if (LIKELY(!board.knows_uuids()) || row < g.players_.size()) return;
-    Scoreboard::Held(board).entity_gone(text::uuid_string(g.ents_.uuid[row]));
-    g.tell_scoreboard();
+    if (row < g.players_.size()) return;
+    if (UNLIKELY(g.counted_uuids_)) g.write_counted();  // (what it was counted for in this loop goes with it)
+    if (LIKELY(!g.shared_.scoreboard().knows_uuids())) return;
+    Scoreboard::Held(g.scoreboard()).entity_gone(text::uuid_string(g.ents_.uuid[row]));
 }
 
 // ---------------------------------------------------------------------------- what is asked
 
 // EntitySelectorOptions, "scores": every objective there is, a score of it, and within what is asked - of all of them under one
 // lock. False: nobody has what is asked for.
-bool Game::Scores::scored(const Game& g, const cmd::Selector& sel, const std::vector<std::string>& names,
-                          std::vector<bool>& fits) {
+bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits) {
     fits.assign(names.size(), true);
-    const Scoreboard::Held held(g.shared_.scoreboard());
+    const Scoreboard::Held held(g.scoreboard());
     for (const auto& [objective, range] : sel.scores)
         if (!held.objective(objective)) return fits.assign(names.size(), false), false;
     for (usize i = 0; i < names.size(); ++i) {
@@ -257,7 +267,7 @@ bool Game::Scores::scored(const Game& g, const cmd::Selector& sel, const std::ve
     }
     return true;
 }
-void Game::Scores::keep_scored(const Game& g, const cmd::Selector& sel, std::vector<u32>& rows) {
+void Game::Scores::keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows) {
     std::vector<std::string> names;
     names.reserve(rows.size());
     for (const u32 row : rows) names.push_back(name_of(g, row));
@@ -278,7 +288,7 @@ void Game::Scores::suggest(Game& g, u32 pi, const cmd::Registry::Asked& asked, s
         g.others_.each([&](const Roster::Row& row) { out.push_back(row.name); });
         return;
     }
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     if (asked.type == Type::kObjective) {
         Scoreboard::Held(board).each_objective([&](const Objective& o) { out.push_back(o.name); });
         return;
@@ -335,7 +345,7 @@ const Text* Game::Scores::holders(Game& g, const cmd::Value& v, const cmd::Sourc
     };
     if (v.text == "*") {
         if (wildcard)
-            for (std::string& name : Scoreboard::Held(g.shared_.scoreboard()).tracked()) by_name(std::move(name));
+            for (std::string& name : Scoreboard::Held(g.scoreboard()).tracked()) by_name(std::move(name));
         return out.empty() ? &kNoScores : nullptr;
     }
     const cmd::Selector& sel = v.selector;
@@ -423,7 +433,7 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
         }
         // getScore: "scoreInfo.formatValue(objective.numberFormatOrDefault(StyledFormat.NO_STYLE))"; without one, nothing
         nbt::Writer w(out);
-        const Scoreboard::Held held(g.shared_.scoreboard());
+        const Scoreboard::Held held(g.scoreboard());
         const Score* const score = several ? nullptr : held.score(name, objective);
         const Objective* const o = held.objective(objective);
         static const NumberFormat kPlain;
@@ -456,6 +466,18 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
     }
     if (made == text::Result::kOk) text.assign(out.data, out.data + out.len);
     return true;
+}
+
+cmd::Source Game::Scores::source_at(const Game& g, proto::BlockPos pos, std::string_view name, u32 pi) {
+    cmd::Source s;
+    if (pi != kNone) s = g.source_of(pi);
+    s.level = cmd::kGamemasters;
+    s.dimension = static_cast<u8>(g.dimension_);
+    s.x = pos.x + 0.5, s.y = pos.y + 0.5, s.z = pos.z + 0.5;
+    s.yaw = s.pitch = 0;
+    s.silent = true;
+    if (pi == kNone) s.name = name;
+    return s;
 }
 
 bool Game::Scores::resolved(cmd::Invocation& in, std::string_view argument, std::vector<u8>& out, u32 reader) {

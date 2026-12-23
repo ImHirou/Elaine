@@ -19,6 +19,8 @@
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"
+#include "server/records/scores.hpp"
+#include "text/component.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 
@@ -50,11 +52,45 @@ void put_count(base::ByteBuf& out, u32 v) { out.commit(put_varint(out.reserve(kV
 }  // namespace
 
 // WrittenBookContent.resolveForItem: a written book that was not resolved yet is - `resolved`, the last thing its content says.
-bool resolve_book(ItemStack& book) {
+//
+// A page is shown with what its scores were when it was: one that would be larger than a page may be (isPageTooLarge, which
+// counts the letters of its JSON - here the bytes of its tag) leaves the whole book as it was written.
+bool resolve_book(ItemStack& book, const std::function<void(std::vector<u8>&)>& page) {
     if (book.empty()) return false;
     const item::Patches::Found written = item::effective(book, comp::kWrittenBookContent);
     if (written.state != State::kSet || written.value.empty() || written.value.back() != 0) return false;
     std::vector<u8> value(written.value.begin(), written.value.end());
+    if (UNLIKELY(page && text::holds_score(value))) {
+        Reader in(value);
+        const auto skip_string = [&] { in.str(~0u); };
+        skip_string();  // title, and the title as a filter left it
+        if (in.boolean()) skip_string();
+        skip_string();  // author
+        in.varint();    // generation
+        const u32 pages = in.varint();
+        std::vector<u8> shown(value.begin(), value.begin() + (in.p - value.data()));
+        bool fits = true;
+        const auto component = [&] {
+            nbt::Doc doc;
+            if (!in.ok || doc.parse({in.p, in.remaining()}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) {
+                in.ok = false;
+                return;
+            }
+            const std::span<const u8> tag = in.bytes(doc.size());
+            std::vector<u8> text(tag.begin(), tag.end());
+            page(text);
+            fits &= text.size() <= 32767;  // PAGE_LENGTH
+            shown.insert(shown.end(), text.begin(), text.end());
+        };
+        for (u32 i = 0; i < pages && in.ok; ++i) {
+            component();
+            const bool filtered = in.boolean();
+            shown.push_back(filtered);
+            if (filtered) component();
+        }
+        shown.push_back(0);
+        if (in.ok && in.remaining() == 1 && fits) value = std::move(shown);
+    }
     value.back() = 1;
     item::PatchBuilder patch(book.patch());
     patch.set(comp::kWrittenBookContent, value);
@@ -70,7 +106,8 @@ void Game::open_book(u32 pi, u32 hand) {
     Player& p = players_[pi];
     ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     if (item::effective(held, comp::kWrittenBookContent).state != State::kSet) return;
-    if (resolve_book(held)) {
+    // "ResolutionContext.create(this.createCommandSourceStack())": whoever a selector in it names is asked as of who opens it
+    if (resolve_book(held, [&](std::vector<u8>& page) { Scores::resolve(*this, page, source_of(pi), kNone, nullptr); })) {
         dirty_[pi] |= kEquipDirty;
         tell_menu(pi);  // "containerMenu.broadcastChanges()": its client opens what it holds
     }

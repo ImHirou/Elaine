@@ -92,7 +92,7 @@ bool operate(u32 op, i32 a, i32 b, i32& out) {
 
 i32 Game::Scores::objectives(Invocation& in) {
     Game& g = in.game;
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     const std::string_view what = in.steps[2].name;
     Text why, said;
     i32 result = 0;
@@ -171,7 +171,7 @@ bool Game::Scores::number_format(Invocation& in, NumberFormat& out) {
 
 // `objectives modify <objective> ...`: what changes nothing says nothing (but a number's format, which is always written).
 i32 Game::Scores::modify(Invocation& in) {
-    Scoreboard& board = in.game.shared_.scoreboard();
+    Scoreboard& board = in.game.scoreboard();
     const std::string& name = in.value("objective")->text;
     const std::string_view what = in.steps[4].name;
     NumberFormat format;
@@ -227,7 +227,7 @@ i32 Game::Scores::modify(Invocation& in) {
 
 i32 Game::Scores::players(Invocation& in) {
     Game& g = in.game;
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     const std::string_view what = in.steps[2].name;
     if (what == "operation") return operation(in);
     Text why;
@@ -380,7 +380,7 @@ i32 Game::Scores::players(Invocation& in) {
 // a swap with what is read-only - does so in the middle: what was done until then stays done.
 i32 Game::Scores::operation(Invocation& in) {
     Game& g = in.game;
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     std::vector<ScoreHolder> targets, sources;
     Text why;
     if (!score_holders(in, "targets", true, targets)) return 0;
@@ -440,9 +440,9 @@ i32 Game::Scores::scoreboard(Invocation& in) { return in.steps[1].name == "objec
 // TriggerCommand.getScore, then add(1), add(value) or set(value): what somebody enabled for this player, once.
 i32 Game::Scores::trigger(Invocation& in, u32 pi) {
     Game& g = in.game;
-    Scoreboard& board = g.shared_.scoreboard();
+    Scoreboard& board = g.scoreboard();
     const std::string who = name_of(g, pi);
-    const std::vector<u8> shown = board.wants_names() ? called(g, pi) : std::vector<u8>();
+    const std::vector<u8> shown = board.wants_names(criterion::kTrigger) ? called(g, pi) : std::vector<u8>();
     const cmd::Value* const value = in.value("value");
     const bool sets = value && in.steps[2].name == "set";
     const i32 n = value ? value->integer : 1;
