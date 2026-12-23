@@ -995,13 +995,18 @@ bool Game::push_entities(u32 row, float width, float height) {
                                                 push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching),
                                                 [&](u32 slot) { return !is_passenger(ents_.by_slot(slot)); }));
     };
-    if (UNLIKELY(crams && touching > most) && random_int(4) == 0 && on_foot() > most) {
+    // (Each of them draws for that in every tick, and so none of them rests - though they stand in the very same place, too close
+    // for an impulse, and nothing moves any of them.)
+    const bool crowded = UNLIKELY(crams && touching > most);
+    if (UNLIKELY(crowded))
+        for (usize i = 0; i < touching; ++i) wake(push_scratch_[i]);
+    if (UNLIKELY(crowded) && random_int(4) == 0 && on_foot() > most) {
         cram_scratch_.assign(push_scratch_.begin(), push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching));
         hurt(row, entity::damage_of(gen::damage::kCramming), 6.0f);  // (which may drop things, and tick nothing)
         if ((row = ents_.by_slot(self)) == kNone) return true;
         push_scratch_.assign(cram_scratch_.begin(), cram_scratch_.end());
     }
-    bool pushed = false;
+    bool pushed = crowded;
     // (Its own tick may have taken it over the border.)
     const ClassHooks& own_code = hooks_of(ents_.type[row]);
     const Answer moves = LIKELY(own_code.pushable == nullptr) ? Answer::kSuper : own_code.pushable(*this, row);
