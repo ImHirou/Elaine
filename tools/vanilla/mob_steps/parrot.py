@@ -3,6 +3,7 @@
 them, and what takes them off in which tick (src/server/mobs/mob_parrot.cpp, src/server/mobs/shoulders.cpp)."""
 import re
 import struct
+import uuid
 
 import mcproto as mc
 
@@ -64,7 +65,7 @@ def record(p) -> dict:
             p.use_on(eid, item)
             facts[f"{len(facts)}: {item}"] = p.of_tag(tag, "Sitting")
         lock.run(2)
-        facts["runs"] = p.running(eid)
+        facts["sits"] = "SitWhenOrderedToGoal" in p.running(eid)      # (whether it looks at B besides is drawn)
         out.append((f"a hand on {whose}", facts))
     for mode in ("creative", "survival"):
         for more in ("", ",Invulnerable:1b", HERS):
@@ -89,13 +90,13 @@ def record(p) -> dict:
     def lands(more: str = "", limit: int = 110) -> tuple:
         """A parrot of B's where B stands, and the tick of its own it is gone in."""
         eid, tag = p.summon_even("parrot", x + 0.5, float(y), z + 0.5, STILL + HERS + more)
-        uuid = p.of_tag(tag, "UUID")
+        its = p.of_tag(tag, "UUID")
         for tick in range(1, limit + 1):
             lock.run(1)
             a.absorb()
             if eid not in a.mobs:
-                return tick, uuid
-        return None, uuid
+                return tick, its
+        return None, its
 
     stood = (x + 0.5, y, z + 0.5)
     begin("survival", stood)
@@ -103,7 +104,8 @@ def record(p) -> dict:
     facts = {"first sits in tick": first, "shown": shown(), "is it": kept("Left") == one, "right": kept("Right"),
              "Variant": p.query(p.name_b, "ShoulderEntityLeft.Variant"), "id": p.query(p.name_b, "ShoulderEntityLeft.id")}
     keys = p.query(p.name_b, "ShoulderEntityLeft") or ""
-    facts["keys"] = sorted(set(re.findall(r'[{,] ?"?([A-Za-z_]+)"?:', keys)))
+    # (NoGravity is there or not by whether it wanted to fly somewhere as it sat down, which is drawn: FlyingMoveControl.)
+    facts["keys"] = sorted(set(re.findall(r'[{,] ?"?([A-Za-z_]+)"?:', keys)) - {"NoGravity"})
     second, two = lands(",Variant:0")
     facts.update({"second in tick": second, "shown then": shown(), "is it the second": kept("Right") == two})
     third, _ = lands(",Variant:1", 112)
@@ -156,9 +158,10 @@ def record(p) -> dict:
             # (Of who falls: over where the server's own travel took them, which lies under where the client is, by how much goes by
             # the loops of the server the three moves came in.)
             facts["how high"] = round(high, 3) if reason != "a fall" else 0.4 + 0.3 - 1e-6 <= high < 0.4 + 0.7 - 0.078
-            facts["is it"] = p.query("@e[type=minecraft:parrot,limit=1]", "UUID") == one
-            facts["whose"] = p.query("@e[type=minecraft:parrot,limit=1]", "Owner") == p.query(p.name_b, "UUID")
-            facts["Variant"] = p.query("@e[type=minecraft:parrot,limit=1]", "Variant")
+            it = str(uuid.UUID(bytes=a.uuids[off[0]]))      # (one of an earlier step may still be falling out of the world)
+            facts["is it"] = p.query(it, "UUID") == one
+            facts["whose"] = p.query(it, "Owner") == p.query(p.name_b, "UUID")
+            facts["Variant"] = p.query(it, "Variant")
         out.append((f"taken off by {reason}", facts))
 
     # ---- after a mob that stands: whom it goes after, and from how far
