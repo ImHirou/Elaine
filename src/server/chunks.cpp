@@ -458,6 +458,7 @@ void Game::pump_chunks(u64 tick_start_ns) {
         look_at_new_chunk(*a.chunk);  // (server/precipitation.cpp)
         index_portals(*a.chunk);
         poi_.adopt(*a.chunk);  // (PoiManager.checkConsistencyWithBlocks)
+        spawn_categories_ |= natural_categories(*a.chunk);
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();
@@ -600,7 +601,7 @@ void Game::tend_chunks() {
 
 // Everything that is loaded goes to disk, and the caller waits until it is there: the server stops.
 void Game::save_world() {
-    save_time();      // (the hub writes world.json, and the players' files, which leaving has just handed it)
+    save_time();  // (the hub writes world.json, and the players' files, which leaving has just handed it)
     finish_poi();
     files_.finish();  // the maps' files, and that one
     if (!world_.persistent()) return;
