@@ -711,9 +711,9 @@ def test_piglins_run_you_down_with_a_spear(srv: Server):
 def test_piglins_brutes_go_home(srv: Server):
     """StrollToPoi, StrollAroundPoi (PiglinBruteAi.createIdleMovementBehaviors): a brute goes back to where it was made - HOME, a tag's here -
     from wherever it is. Four that start side by side, each with its home twelve blocks off to another side: all of them come to it.
-    (Two in five of what such a one may be about next. By a simulation of its strolls half of them are there after two hundred ticks
-    and one in some twenty thousand is not after three thousand; who only strolls passes by there three times in ten, and four of
-    four once in a hundred and thirty runs.)"""
+    (Two in five of what such a one may be about next. By a simulation of its strolls - not by watching one - half of them are there
+    after some two hundred ticks and three of three hundred thousand are not after three thousand; who only strolls passes by there
+    three times in ten, and four of four once in some hundred and fifty runs.)"""
     a = brain_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     homes = [(x + 14, z), (x - 14, z), (x, z + 14), (x, z - 14)]
