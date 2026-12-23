@@ -5,6 +5,7 @@ A sensor has its first turn in a tick that is drawn, so what one knows is asked 
 something new is said to be "within" so many; what is told by the tick is told from the tick it was handed something, was hurt, or
 was given its speed. What it gives for an ingot, what it is made with, how long it flees: drawn, and of those it is said that they
 are what they may be. Whether it dances is the game's time's, which is another on each server: it is said that it does as that has it."""
+import math
 import re
 import struct
 
@@ -381,6 +382,35 @@ def record(p) -> dict:
 
         out.append(("a piglin with a crossbow, three blocks off", {"backs off to 4.7 within 120": within(120, lambda: off() > 4.7)}))
 
+        # ---- a golden spear: held out, run at B with, and past B; and gold it cannot come to, by the tick
+        begin((11, 0, 8), "survival", gold=False)
+        eid, tag = summon("piglin", START, STAYS + holding("golden_spear"))
+        uses = lambda: bool((a.data.get(eid, {}).get(mc.DATA["kLivingEntityFlags"]) or 0) & 1)      # noqa: E731
+        facts, whole = {"holds it out within 70": within(70, uses)}, b.health
+        facts["hurts within 120"] = within(120, lambda: b.health is not None and whole is not None and b.health < whole)
+        bx = w((11, 0, 8))[0] + 0.5
+
+        def far() -> float:
+            st = p.asked(tag)
+            return math.hypot(st["pos"][0] - bx, st["pos"][2] - w((0, 0, 8))[2] - 0.5) if st else 0.0
+
+        facts["is on past four blocks within 80"] = within(80, lambda: far() > 4.0)
+        facts["holding it out yet"] = uses()
+        out.append(("a piglin with a golden spear", facts))
+        begin()
+        eid, tag = summon("piglin", START, STILL + STAYS)
+        step(2)
+        x, y, z = w((6, 0, 8))
+        lock.console(f'summon minecraft:item {x + 0.5!r} {y} {z + 0.5!r} {{Tags:["mp"],Item:{{id:"minecraft:gold_ingot",count:1}}}}')
+        lock.sync()
+        about_it = lambda: "admire_item" in (does(eid) or [])       # noqa: E731
+        WAY = ("admiring_item", "disable_walk_to_admire_item", "time_trying_to_reach_admire_item")
+        facts = {"is about it within 21": within(21, about_it), "gives up in": wait(lambda: not about_it(), 215), "knows": memories(eid, WAY)}
+        facts["is about it again in"] = wait(about_it, 215)
+        lock.console("kill @e[type=item]")
+        facts["lets be what is gone within 21"] = within(21, lambda: not about_it())
+        out.append(("gold a piglin does not come to", facts))
+
         # ---- what is theirs: who sees B open it, and who is told of it broken
         lock.console(f"attribute {p.name_b} minecraft:block_break_speed base set 1000")
         CHEST = (7, 0, 8)
@@ -526,6 +556,22 @@ def record(p) -> dict:
         out.append(("a brute and a player in gold", facts))
         step(5)
         out.append(("a brute comes, tick by tick", comes(tag, 90)))
+
+        # ---- it goes home, twelve blocks: half of them are there after two hundred ticks, and one in twenty thousand is not after
+        # three thousand (tests/integration/scenarios/piglins.py, test_piglins_brutes_go_home)
+        begin()
+        x, y, z = w((14, 0, 8))
+        home = f'"minecraft:home":{{value:{{dimension:"minecraft:overworld",pos:[I;{x},{y},{z}]}}}}'
+        eid, tag = summon("piglin_brute", START, STAYS + ",Brain:{memories:{%s}}" % home)
+
+        def from_home() -> float:
+            st = p.asked(tag)
+            return math.hypot(st["pos"][0] - x - 0.5, st["pos"][2] - z - 0.5) if st else 99.0
+
+        step(1)
+        facts = {"knows it": memories(eid, ("home",))}
+        facts["is there within 3000"] = any(step(10) is None and from_home() < 3.0 for _ in range(300))
+        out.append(("a brute away from home", facts))
 
         # ---- hurt: by a player, which it tells the others of; by a piglin, which is nothing to it
         for name, by in (("a player", None), ("a piglin", "piglin")):

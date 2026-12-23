@@ -114,8 +114,8 @@ def test_piglins_give_something_for_gold(srv: Server):
 def test_piglins_take_up_what_they_like(srv: Server):
     """PiglinAi.pickUpItem, wantsToPickup: of ingots that lie by it a piglin takes one into its other hand and leaves the rest while it
     has it; of nuggets all there are, into the pocket nobody sees; of pork one, which it eats, and none for ten seconds; and what is
-    of gold and can be worn it puts on once it has admired it - for good, and to be dropped whole. A stone, a soul torch, and - a
-    young one - leather it leaves."""
+    of gold and can be worn it puts on once it has admired it - for good, and to be dropped whole. For a crossbow it gives up a golden
+    sword, for an iron sword nothing. A stone, a soul torch, and - a young one - leather it leaves."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
 
@@ -129,7 +129,9 @@ def test_piglins_take_up_what_they_like(srv: Server):
         """(the item, how many) of each time it took something. (What the first gives for its ingot, Alice may take.)"""
         return [(eid, what[1]) for name, eid, what in a.entity_log[mark:] if name == "take_item_entity" and what[0] == e.id]
 
-    one, two, three = (_piglin(a, x, z + dz, f'{GOLDEN_SWORD_IN_HAND},Tags:["{tag}"]') for tag, dz in (("one", 0), ("two", 5), ("three", -5)))
+    # (What the third gives up for something better is gone: its chance is nought.)
+    one, two, three = (_piglin(a, x, z + dz, f'{GOLDEN_SWORD_IN_HAND},Tags:["{tag}"]{more}')
+                       for tag, dz, more in (("one", 0, ""), ("two", 5, ""), ("three", -5, ",drop_chances:{mainhand:0.0f}")))
     young = _piglin(a, x + 6, z, ',IsBaby:1b,Tags:["young"]')
     step_game(a, 2)
 
@@ -163,8 +165,13 @@ def test_piglins_take_up_what_they_like(srv: Server):
     assert OFFHAND not in three.equipment
     assert (of("three", "drop_chances.head"), of("three", "PersistenceRequired")) == ("2.0f", "1b")
 
+    # A crossbow it would rather have than its sword (PIGLIN_PREFERRED_WEAPONS), and an iron sword it would not.
     run_command(a, "kill @e[type=item]")
-    left = [lay("stone", 1, -5).id, lay("soul_torch", 1, -5).id]
+    crossbow = lay("crossbow", 1, -5)
+    step_game(a, 2)
+    assert three.equipment == {MAINHAND: plain("kCrossbow"), HEAD: plain("kGoldenHelmet")} and crossbow.id not in a.entities, three.equipment
+
+    left = [lay("stone", 1, -5).id, lay("soul_torch", 1, -5).id, lay("iron_sword", 1, -5).id]
     leather = _mob(a, "kItem", f'summon item {young.pos[0] + 0.8} {y} {z} {{Item:{{id:"minecraft:leather"}}}}')
     step_game(a, 10)
     assert set(of_type(a, "kItem")) == {*left, leather.id}, of_type(a, "kItem")
@@ -181,6 +188,12 @@ def test_piglins_let_be_who_wears_gold(srv: Server):
     memory = _memories(a, piglin)
     assert memory["nearest_visible_player"] == "Alice" and memory["nearest_targetable_player_not_wearing_gold"] == "-", memory
     assert _piglin_is_at(a, piglin) == {"core", "idle"} and memory["attack_target"] == "-", _brain(a, piglin)
+    # Of who holds some it is heard to be jealous. (What it says now and then it says eighty ticks behind the last at the soonest, and
+    # from there on with a chance of a thousandth more each tick: not once in two hundred is e to the minus twenty.)
+    run_command(a, "give @s gold_ingot")
+    mark = len(a.sounds)
+    assert _until(a, lambda: _heard_since(a, mark, "kEntityPiglinJealous"), 300) is not None, _brain(a, piglin)
+    run_command(a, "clear @s gold_ingot")
     mark = len(a.sounds)
     run_command(a, "clear @s golden_boots")
     assert _until(a, lambda: _memories(a, piglin)["attack_target"] != "-", 21) is not None, _brain(a, piglin)
@@ -434,6 +447,18 @@ def test_piglins_keep_away_from_some(srv: Server):
     run_command(a, "kill @e[type=zombified_piglin]")
     assert _until(a, lambda: _piglin_is_at(a, near) == {"core", "idle"}, 42) is not None, _brain(a, near)
 
+    # Nor is one that is near them after anybody, which the other is (findNearestValidAttackTarget begins with isNearZombified).
+    _piglins_gone(a)
+    _mob(a, "kZombifiedPiglin", f"summon zombified_piglin {x} {y} {z} {{NoAI:1b}}")
+    near, far = _piglin(a, x + 4, z), _piglin(a, x, z - 7)
+    change_mode(a, "gamemode survival")
+    step_game(a, SETTLED + 2)
+    for e, attacks, does in ((near, "-", "avoid"), (far, "Alice", "fight")):
+        memory = _memories(a, e)
+        assert memory["nearest_targetable_player_not_wearing_gold"] == "Alice" and memory["attack_target"] == attacks, memory
+        assert _piglin_is_at(a, e) == {"core", does}, _brain(a, e)
+    change_mode(a, "gamemode creative")
+
     _piglins_gone(a)
     _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x} {y} {z} {{NoAI:1b}}")
     grown, young = _piglin(a, x + 5, z), _piglin(a, x - 5, z, ",IsBaby:1b")
@@ -462,22 +487,24 @@ def test_piglins_flee_when_hoglins_are_more(srv: Server):
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1], SPAWN[2]
 
-    def hurt_beside(hoglins: int) -> list:
-        """Two, of whom neither hunts of its own accord, beside so many hoglins, one of which hurts the first."""
+    def hurt_beside(hoglins: int) -> tuple:
+        """Two, of whom neither hunts of its own accord, beside so many hoglins, one of which hurts the first; how many are heard to flee."""
         _piglins_gone(a)
         them = [_piglin(a, x, z + dz, f',CannotHunt:1b,Tags:["p{dz}"]') for dz in (0, 3)]
         for i in range(hoglins):
             _mob(a, "kHoglin", f'summon hoglin {x + 6} {y} {z - 3 + 3 * i} {{{SAFE},Tags:["h{i}"]}}')
         step_game(a, SETTLED)
         assert _memories(a, them[0])["visible_adult_hoglin_count"] == str(hoglins), _memories(a, them[0])
+        mark = len(a.sounds)
         run_command(a, "damage @e[tag=p0,limit=1] 1 minecraft:mob_attack by @e[tag=h0,limit=1]")
         step_game(a, 1)
-        return them
+        return them, _heard_since(a, mark, "kEntityPiglinRetreat")
 
     # Two hoglins, and two piglins: "hoglinCount > piglinCount + 1" is not so.
-    them = hurt_beside(2)
-    assert _piglin_is_at(a, them[0]) == {"core", "fight"} and _memories(a, them[0])["avoid_target"] == "-", _brain(a, them[0])
-    them = hurt_beside(3)
+    them, heard = hurt_beside(2)
+    assert _piglin_is_at(a, them[0]) == {"core", "fight"} and _memories(a, them[0])["avoid_target"] == "-" and heard == 0, _brain(a, them[0])
+    them, heard = hurt_beside(3)
+    assert heard == 2, heard
     for e in them:
         memory = _memories(a, e)
         assert _piglin_is_at(a, e) == {"core", "avoid"} and memory["avoid_target"].endswith(" (ttl)"), _brain(a, e)
@@ -609,6 +636,99 @@ def test_piglins_leave_all_they_carry(srv: Server):
         names = {v: k for k, v in I.items()}
         lie = {(names[e.data[D_ITEM][1][0]], e.data[D_ITEM][1][1]) for e in of_type(a, "kItem").values()}
         assert lie == leaves, (more, rule, lie)
+
+
+@test()
+def test_piglins_give_up_what_they_cannot_reach(srv: Server):
+    """StartAdmiringItemIfSeen, StopAdmiringIfTiredOfTryingToReachItem, StopAdmiringIfItemTooFarAway: gold a piglin sees and does not come to -
+    this one stands four blocks off - it is about for ten seconds, and then for ten more no more; and one that is gone it lets be."""
+    a = brain_start(srv)
+    x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
+    piglin = _piglin(a, x, z)
+    step_game(a, 2)
+    mark = len(a.sounds)
+    run_command(a, f'summon item {x + 4} {y} {z} {{Item:{{id:"minecraft:gold_ingot"}}}}')
+    about_it = lambda: "admire_item" in _piglin_is_at(a, piglin)        # noqa: E731
+    assert _until(a, about_it, 21) is not None, _brain(a, piglin)
+    assert _heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1 and _memories(a, piglin)["nearest_visible_wanted_item"] != "-", _memories(a, piglin)
+    # It counts from nought in the tick behind this one, and has had enough where it finds more than two hundred: in the 203rd. (That it
+    # is about it is a memory of 119 ticks, made anew in the tick it is gone in.)
+    assert _until(a, lambda: not about_it(), 210) == 203, _memories(a, piglin)
+    memory = _memories(a, piglin)
+    assert (memory["admiring_item"], memory["disable_walk_to_admire_item"], memory["time_trying_to_reach_admire_item"]) == ("-", "true (ttl)", "-"), memory
+    assert _until(a, about_it, 210) == 201, _memories(a, piglin)
+    run_command(a, "kill @e[type=item]")
+    assert _until(a, lambda: not about_it(), 21) is not None, _memories(a, piglin)
+
+
+@test()
+def test_piglins_come_through_a_door(srv: Server):
+    """AbstractPiglin.applyOpenDoorsAbility, InteractWithDoor, MeleeAttack: a piglin that a player hit comes after them, gold or no gold, by a
+    door that is shut, and hits with its golden sword: eight, five of its own and three of the sword's, of which golden boots
+    keep off a hundred and twenty-fifth (CombatRules.getDamageAfterAbsorb: of an armour of one at least a fifth counts, of 25)."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    give(a, 8, I["kGoldenBoots"])
+    change_mode(a, "gamemode survival")
+    for walls in ("12 -60 3 20 -57 3", "12 -60 13 20 -57 13", "20 -60 3 20 -57 13", "12 -60 3 12 -57 13"):
+        run_command(a, f"fill {walls} stone")
+    door = (12, -60, 8)
+    setblock(a, (12, -59, 8), "air")
+    setblock(a, door, "oak_door[half=lower,facing=west]")
+    setblock(a, (12, -59, 8), "oak_door[half=upper,facing=west]")
+    piglin = _mob(a, "kPiglin", f'summon piglin {x + 8} {y} {z} {{OnGround:1b,IsImmuneToZombification:1b,Tags:["p"]{GOLDEN_SWORD_IN_HAND}}}')
+    step_game(a, 3)
+    run_command(a, "damage @e[tag=p,limit=1] 1 minecraft:player_attack by Alice")
+    whole, moved = a.health, []
+    for _ in range(200):
+        moved += [pos for pos in step_game(a, 1) if pos == door]
+        if a.health < whole:
+            break
+    assert moved and piglin.pos[0] < door[0], (piglin.pos, _brain(a, piglin))
+    assert abs(whole - a.health - 8.0 * (1.0 - 0.2 / 25.0)) < 1e-4, (whole, a.health)
+    assert a.damage_events[-1][:4] == (a.entity_id, mc.DAMAGE_TYPE["minecraft:mob_attack"], piglin.id, piglin.id), a.damage_events[-1]
+
+
+@test()
+def test_piglins_run_you_down_with_a_spear(srv: Server):
+    """SpearApproach, SpearAttack in a piglin's brain: one with a golden spear hits nobody with it (canUseNonMeleeWeapon: what is a
+    KINETIC_WEAPON): it holds it out, runs at whom it is after and hurts them by that, and is on past them."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    piglin = _mob(a, "kPiglin", f'summon piglin {x + 9} {y} {z} {{OnGround:1b,IsImmuneToZombification:1b,'
+                  'equipment:{mainhand:{id:"minecraft:golden_spear"}}}')
+    holds_out = lambda: piglin.data.get(mc.DATA["kLivingEntityFlags"], (0, 0))[1] & 1       # noqa: E731
+    # (By the 42nd tick, if it has not strolled further than ten blocks from her in the first forty: then it comes as near first.)
+    assert _until(a, holds_out, SETTLED + 30) is not None, _brain(a, piglin)
+    whole = a.health
+    assert _until(a, lambda: a.health < whole, 120) is not None, (piglin.pos, _brain(a, piglin))
+    assert a.damage_events[-1][:4] == (a.entity_id, mc.DAMAGE_TYPE["minecraft:spear"], piglin.id, piglin.id), a.damage_events[-1]
+    assert _until(a, lambda: _flat_distance(piglin, x, z) > 4.0, 80) is not None and holds_out(), piglin.pos
+
+
+@test()
+def test_piglins_brutes_go_home(srv: Server):
+    """StrollToPoi, StrollAroundPoi (PiglinBruteAi.createIdleMovementBehaviors): a brute goes back to where it was made - HOME, a tag's here -
+    from wherever it is. Four that start side by side, each with its home twelve blocks off to another side: all of them come to it.
+    (Two in five of what such a one may be about next. By a simulation of its strolls half of them are there after two hundred ticks
+    and one in some twenty thousand is not after three thousand; who only strolls passes by there three times in ten, and four of
+    four once in a hundred and thirty runs.)"""
+    a = brain_start(srv)
+    x, y, z = (math.floor(v) for v in SPAWN)
+    homes = [(x + 14, z), (x - 14, z), (x, z + 14), (x, z - 14)]
+    brutes = []
+    for hx, hz in homes:
+        home = f'"minecraft:home":{{value:{{dimension:"minecraft:overworld",pos:[I;{hx},{y},{hz}]}}}}'
+        at = (x + 0.5 + (hx - x) / 7, y, z + 0.5 + (hz - z) / 7)
+        brutes.append(_mob(a, "kPiglinBrute", "summon piglin_brute %s %s %s {OnGround:1b,IsImmuneToZombification:1b,Brain:{memories:{%s}}}" % (*at, home)))
+    there: set = set()
+    for _ in range(300):
+        step_game(a, 10)
+        there |= {i for i, (e, (hx, hz)) in enumerate(zip(brutes, homes)) if _flat_distance(e, hx + 0.5, hz + 0.5) < 3.0}
+        if len(there) == 4:
+            break
+    assert there == {0, 1, 2, 3}, [(e.pos, home) for e, home in zip(brutes, homes)]
 
 
 @test()
