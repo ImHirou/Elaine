@@ -14,7 +14,8 @@ Beside the rows stand the ways a criterion is found by: its trigger's (kOfTrigge
 too often, by what they ask for: an item (`inventory_changed`: kOfItem), a biome (`location`: kOfBiome), a recipe
 (`recipe_unlocked`: kOfRecipe). A criterion is in one of them, or, by several items, in kOfItem more than once.
 
-PORTED holds the classes criteria.cpp and conditions.hpp are ports of to the jar: a digest a class.
+PORTED holds the classes criteria.cpp and conditions.hpp are ports of to the jar: a digest a class, or a digest of the methods that
+were read of a large one.
 """
 from __future__ import annotations
 
@@ -119,7 +120,8 @@ AXES = {"y": 0, "horizontal": 1, "absolute": 2}
 AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
 
 # The classes that server/records/criteria.cpp (the triggers: `trigger` and TriggerInstance.matches) and conditions.hpp (the rest) are
-# ports of: a digest a class, and with it of the classes inside it.
+# ports of: a digest a class, and with it of the classes inside it. `class:method,method`: of these methods alone, of a class that is
+# too large to be read again for whatever changes in it.
 _T, _P = "net.minecraft.advancements.triggers.", "net.minecraft.advancements.predicates."
 _E, _C = _P + "entity.", "net.minecraft.core.component."
 _L = "net.minecraft.world.level.storage.loot.predicates."
@@ -197,29 +199,57 @@ PORTED = {
     _C + "DataComponentExactPredicate": "66e08577048b",
     _C + "predicates.EnchantmentsPredicate": "c036363e9521",
     _C + "predicates.JukeboxPlayablePredicate": "94e1d2c87eed",
+    _L + "AllOfCondition": "b539301f97e6",
+    _L + "AnyOfCondition": "c979ea619516",
     _L + "CompositeLootItemCondition": "0ed9884f8b49",
     _L + "InvertedLootItemCondition": "099cac83b233",
     _L + "LocationCheck": "d26c16234722",
     _L + "LootItemEntityPropertyCondition": "fbd3fbb6831f",
     _L + "MatchBlock": "47de099edb17",
     _L + "MatchTool": "c2b70a8ba94c",
+    # what finds a stack in a menu (Menu::look, Criteria::look), and when a menu forgets what it saw
+    "net.minecraft.server.level.ServerPlayer$2": "658df8822864",
+    "net.minecraft.world.inventory.AbstractContainerMenu:addSlotListener,transferState,triggerSlotListeners": "afa0aff1d1ed",
+    # who is looked at, what one stands on, where there is smoke (Criteria::World)
+    "net.minecraft.world.entity.projectile.ProjectileUtil:getEntityHitResult": "fe9d240a374b",
+    "net.minecraft.world.entity.LivingEntity:hasLineOfSight": "a1ffd5a151a2",
+    "net.minecraft.world.entity.Entity:getOnPos": "2d2cecfbedbc",
+    "net.minecraft.world.level.block.CampfireBlock:isSmokeyPos": "30e200d9f434",
+    # the order in which several that are met are awarded (vanilla_order)
+    "net.minecraft.server.PlayerAdvancements$TriggerInstanceKey": "a686dd069271",
 }
 
 
-def digests(version: str, classes) -> dict[str, str]:
-    """A digest of what javap prints of each class and of those nested in it - of all of them in one run, for each starts a JVM."""
+def digests(version: str, ported) -> dict[str, str]:
+    """A digest of what javap prints of each class and of those nested in it, or of the methods that are named behind it (every one of
+    that name) - of all of them in one run, for each starts a JVM."""
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         names = sorted(n[:-6].replace("/", ".") for n in z.namelist() if n.startswith("net/minecraft/") and n.endswith(".class"))
-    of = {cls: [n for n in names if n == cls or n.startswith(cls + "$")] for cls in classes}
-    if gone := [cls for cls, found in of.items() if cls not in found]:
-        die(f"gen_criteria.PORTED: the jar has no {gone}")
+    of = {}
+    for key in ported:
+        cls, _, methods = key.partition(":")
+        of[key] = [n for n in names if n == cls or not methods and n.startswith(cls + "$")]
+        if cls not in of[key]:
+            die(f"gen_criteria.PORTED: the jar has no {cls}")
     asked = [n for found in of.values() for n in found]
     printed = re.split(r"^Compiled from .*\n", mcgen.javap(version, asked), flags=re.M)[1:]
     if len(printed) != len(asked):
         die(f"gen_criteria: javap printed {len(printed)} classes of {len(asked)}")
     text = dict(zip(asked, printed))
-    return {cls: hashlib.sha256(re.sub(r"#\d+(,\s*\d+)?", "#", "".join(text[n] for n in found)).encode()).hexdigest()[:12]
-            for cls, found in of.items()}
+
+    def read(key: str) -> str:
+        cls, _, methods = key.partition(":")
+        if not methods:
+            return "".join(text[n] for n in of[key])
+        members = text[cls].split("\n\n")          # (an empty line stands behind the code of each)
+        out = []
+        for name in methods.split(","):
+            found = [m for m in members if re.search(rf"^  \S.*\b{name}\(.*;$", m, flags=re.M)]
+            if not found:
+                die(f"gen_criteria.PORTED: {cls} has no {name}")
+            out += found
+        return "\n\n".join(out)
+    return {key: hashlib.sha256(re.sub(r"#\d+(,\s*\d+)?", "#", read(key)).encode()).hexdigest()[:12] for key in of}
 
 
 def structures_asked(version: str) -> set[str]:
