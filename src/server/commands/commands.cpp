@@ -669,8 +669,12 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         for (u32 i = 0; i < np && rows.size() < limit; ++i)
             if (matches(listed[i])) rows.push_back(listed[i]);
     } else {
+        // "level.getEntities(type, absoluteAabb, predicate, result, limit)": who is looked for in a box is looked for in the
+        // sections about it, where who is wider than four blocks may not be, though its own box meets this one. (Of players alone
+        // each is asked: getPlayers.)
+        const world::Aabb box{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
         for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
-            if (matches(row)) rows.push_back(row);
+            if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
     }
     // sortAndLimit
     if (unsorted) {
@@ -713,11 +717,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     const double xd = x - (leaving ? leaving->arrival.x : ents_.x[row]);
     const double yd = y - (leaving ? leaving->arrival.y : ents_.y[row]);
     const double zd = z - (leaving ? leaving->arrival.z : ents_.z[row]);
-    const double sd = std::sqrt(xd * xd + zd * zd);
-    // (setXRot: a pitch is kept within a quarter turn)
-    const float pitch =
-        std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
-    const float yaw = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    const auto [yaw, pitch] = phys::turned_along(xd, yd, zd);
     if (leaving) {
         leaving->arrival.pitch = pitch, leaving->arrival.yaw = yaw;
         // An entity that is no player has an id of this world's, which in the world it goes to is another

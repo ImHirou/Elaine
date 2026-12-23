@@ -307,9 +307,8 @@ def test_village_has_its_cats():
     def comes(a: Client, tries: int):
         for _ in range(tries):
             sprint(srv, a, 1200)
-            if of_type(a, "kCat"):
-                (cat,) = of_type(a, "kCat").values()
-                return cat
+            if cats := of_type(a, "kCat"):
+                return next(iter(cats.values()))
         return None
 
     try:
@@ -338,8 +337,14 @@ def test_village_has_its_cats():
             for z in range(3):
                 rewrite_chunk(world, x, z, of_a_hut)
         a = begins()
-        assert comes(a, 14), "no cat came to a hut"      # (of the places about her four in nine lie outside the nine chunks: 0.44 ** 14)
-        assert _entity_tag(a, "@e[type=cat,limit=1]", "PersistenceRequired") == "1b"
+        # (Of the places about her four in nine lie outside the nine chunks. Cats come to a hut by its own list, too, as animals do -
+        # NaturalSpawner -: they do not stay, and keep the other from coming within sixteen blocks of them. So each round begins with none.)
+        for _ in range(24):
+            if any(_entity_tag(a, _dashed(e), "PersistenceRequired") == "1b" for e in (comes(a, 1) and of_type(a, "kCat") or {}).values()):
+                break
+            run_command(a, "kill @e[type=cat]", ticks=30)
+        else:
+            raise AssertionError("no cat that stays came to a hut")
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None

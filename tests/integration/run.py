@@ -10624,15 +10624,15 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a happy ghast.
+    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a parrot.
     Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle and
-    the ghast grown with their twenty-fifth, the calf with its thirtieth."""
+    the cube grown with their twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
     BABY, YES, NO = mc.AGEABLE_DATA["kBaby"], (mc.SERIALIZER["kBoolean"], True), (mc.SERIALIZER["kBoolean"], False)
     # (Five chunks off, as above, two blocks and a half apart: nobody else is in love, and none has a speed to go to another by.)
     counts = {"calf": ("cow", "Age", -30), "bred": ("cow", "Age", 50), "loves": ("cow", "InLove", 45),
               "hen": ("chicken", "EggLayTime", 20), "turtle": ("turtle", "Age", -25), "crossed": ("pig", "PortalCooldown", 28),
-              "ghast": ("happy_ghast", "Age", -25)}
+              "cube": ("sulfur_cube", "Age", -25), "parrot": ("parrot", "Age", 60)}
     for i, (tag, (kind, key, value)) in enumerate(counts.items()):
         run_command(a, f'summon {kind} {81.5 + 2.5 * (i % 6)} -60 {8.5 + 5 * (i // 6)} {{{NO_SPEED},{key}:{value},Tags:["{tag}"]}}')
 
@@ -10646,26 +10646,26 @@ def an_age_waits_for_its_chunk(srv: Server):
 
     run_command(a, "tp @s 72.5 -60 8.5")
     a.sync_chunks(2, (4, 0))    # (as above: who is seen before that is taken away again, and what she knew of them is out of date)
-    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kHappyGhast"),
+    until(a, lambda _: len(of_type(a, "kCow")) == 3 and of_type(a, "kChicken") and of_type(a, "kTurtle") and of_type(a, "kSulfurCube"),
           ticks=1000)
-    (turtle,), (ghast,) = of_type(a, "kTurtle").values(), of_type(a, "kHappyGhast").values()
+    (turtle,), (cube,) = of_type(a, "kTurtle").values(), of_type(a, "kSulfurCube").values()
     (calf,) = [e for e in of_type(a, "kCow").values() if e.data.get(BABY) == YES]
-    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES, (turtle.data, ghast.data)
+    assert turtle.data[BABY] == YES and cube.data[BABY] == YES, (turtle.data, cube.data)
     step_game(a, 19)
-    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "ghast": -6}, told()
+    assert told() == {"calf": -11, "bred": 31, "loves": 26, "hen": 1, "turtle": -6, "crossed": 9, "cube": -6, "parrot": 41}, told()
     assert not of_type(a, "kItem")
     step_game(a, 1)
     (egg,) = of_type(a, "kItem").values()
     assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kEgg"], 1), egg.data
     step_game(a, 4)
-    assert turtle.data[BABY] == YES and ghast.data[BABY] == YES and told()["turtle"] == told()["ghast"] == -1, told()
+    assert turtle.data[BABY] == YES and cube.data[BABY] == YES and told()["turtle"] == told()["cube"] == -1, told()
     step_game(a, 1)
-    assert turtle.data[BABY] == NO and ghast.data[BABY] == NO and told()["turtle"] == told()["ghast"] == 0, told()
+    assert turtle.data[BABY] == NO and cube.data[BABY] == NO and told()["turtle"] == told()["cube"] == 0, told()
     step_game(a, 4)
     assert calf.data[BABY] == YES and told()["calf"] == -1, told()
     step_game(a, 1)
     now = told()
-    assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed")] == [0, 20, 15, 0], now
+    assert calf.data[BABY] == NO and [now[tag] for tag in ("calf", "bred", "loves", "crossed", "parrot")] == [0, 20, 15, 0, 30], now
 
 
 @test()
@@ -10691,24 +10691,30 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
     assert grown == {"once": 180, "never": 190, "twice": 200}, grown
 
 
+# A kind that has an age and no mind yet, and so no size for a young one (Game::can_be_baby): one that is young is refused, and one that
+# rests is come by by no pass over the entities. None: every kind has its mind, and neither can be seen any more.
+MINDLESS = next((kind for kind in ("Ocelot", "Cat", "Rabbit") if "k" + kind not in mc.MINDS), None)
+
+
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What rests - a panda that goes nowhere - is come by by no pass over the entities that move; one that rested in a chunk that ticks
-    no more, for a chunk beside it has left the world, waits there like anybody. And like anybody once a pass: in the
-    very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    """What has no mind and rests - MINDLESS, or a panda with no AI once there is no such kind - is come by by no pass over the entities;
+    one that rested in a chunk that ticks no more, for a chunk beside it has left the world, waits there like anybody. And like anybody
+    once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
     a = wet_start(srv)
-    panda = "@e[type=panda,limit=1]"
+    kind = MINDLESS or "Panda"
+    it = f"@e[type={kind.lower()},limit=1]"
 
     def age() -> int:
-        return int(_entity_tag(a, panda, "Age"))
+        return int(_entity_tag(a, it, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000," + NO_SPEED + "}")
-    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
+    run_command(a, f"summon {kind.lower()} 88.5 -60 8.5 {{Age:1000{'' if MINDLESS else ',NoAI:1b'}}}")
+    until(a, lambda _: of_type(a, "k" + kind), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
-    # She goes back, and a second later what is farther has left: the panda's chunk ticks no more.
+    # She goes back, and a second later what is farther has left: its chunk ticks no more.
     run_command(a, "tp @s 8.5 -60 8.5")
     for _ in range(200):
         was = age()
@@ -10722,7 +10728,7 @@ def an_age_waits_once_a_pass(srv: Server):
     assert age() == was, "...and what no pass comes by goes on ageing"
     # To it, and a tick of the game with the same write: before the chunks about it are back, so that its own ticks.
     a.send_together(("chat_command", mc.mc_str("tp @s 88.5 -60 8.5")), ("chat_command", mc.mc_str("tick step 1")))
-    said = run_command(a, f"data get entity {panda} Age", ticks=6)["said"]
+    said = run_command(a, f"data get entity {it} Age", ticks=6)["said"]
     assert shown(said[-1]["with"][-1]) == str(was), (was, said)
 
 
@@ -20655,8 +20661,9 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon parrot 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
-        assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
+        if MINDLESS:
+            got = run_command(a, f"summon {MINDLESS.lower()} 8.5 -60 14.5 {{Age:-100,{NO_SPEED}}}")
+            assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
         got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
@@ -21234,7 +21241,7 @@ def spawn_eggs(srv: Server):
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
     # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]'):
+    for line in ("pig_spawn_egg[!entity_data]",) + ((f'pig_spawn_egg[entity_data={{id:"minecraft:{MINDLESS.lower()}",Age:-100}}]',) if MINDLESS else ()):
         egg(line)
         mark = len(b.entity_log)
         assert use(a, (8, -61, 11), 1) == {}, line
@@ -34834,7 +34841,7 @@ def a_copper_golem_statue_weathers(srv: Server):
 def a_dried_ghast_soaks(srv: Server):
     """The dried ghast is heard to be placed - in water otherwise than out of it - and turned to its placer; in
     water it is a level wetter every five thousand ticks or so, and at the fourth a small happy ghast, which is
-    heard; out of water it dries again."""
+    heard, and flies from where it lay, not far; out of water it dries again."""
     a, put, hit, hold = block_start(srv)
     B, S = mc.BLOCK, mc.SOUND
     look(a, 0.0, 0.0)       # south
@@ -34859,7 +34866,9 @@ def a_dried_ghast_soaks(srv: Server):
     assert changes.get((10, -60, 11)) == B["kWater"] and changes.get((12, -60, 11)) == ghast, changes
     assert [s[0] for s in a.sounds].count(S["kBlockDriedGhastTransition"]) == 3, a.sounds
     (ghastling,) = of_type(a, "kHappyGhast").items()
-    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].pos == (10.5, -60.0, 11.5), ghastling[1].pos
+    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].spawned[0] == (10.5, -60.0, 11.5), ghastling[1].spawned
+    # (It keeps within 32 blocks of where it is at home - which is there, as long as it is no 48 from it: HappyGhast.checkRestriction.)
+    assert 0.0 < math.dist(ghastling[1].pos, (10.5, -60.0, 11.5)) < 48.0, ghastling[1].pos
     assert [(s[0], s[2]) for s in a.entity_sounds] == [(S["kEntityGhastlingSpawn"], ghastling[0])], a.entity_sounds
 
 
@@ -36835,7 +36844,7 @@ def a_mob_is_heard_to_swim(srv: Server):
 def who_breathes_water_gasps_out_of_it(srv: Server):
     """WaterAnimal.handleAirSupply, Axolotl's and Nautilus's, behind the base tick: out of water a point of the air it had before the tick is
     gone, at twenty below nought it is hurt by two and has nought again - a fish drowns, the two others dry out. These two not with
-    NoAI ("if (!isNoAi())", in their baseTick), a fish all the same. In water all of the air is back at once - and in the rain an
+    NoAI ("if (!isNoAi())", in their baseTick): four points a tick come back to them, as to anybody (increaseAirSupply). A fish all the same. In water all of the air is back at once - and in the rain an
     axolotl's (isInWaterOrRain), nobody else's."""
     a = wet_start(srv)
     x, y, z = SPAWN
@@ -36846,18 +36855,18 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
                         f'{{{NO_SPEED},{ai}Tags:["{tag}"],Air:-18s}}')
     air = lambda: {tag: int(_entity_tag(a, f"@e[tag={tag},limit=1]", "Air").rstrip("s")) for tag in who}      # noqa: E731
     health = lambda: {tag: float(_entity_tag(a, f"@e[tag={tag},limit=1]", "Health").rstrip("f")) for tag in who}      # noqa: E731
-    still = {"nautilus_still": -18, "axolotl_still": -18}
+    still = lambda ticks: {tag: -18 + 4 * ticks for tag in ("nautilus_still", "axolotl_still")}      # noqa: E731
     had, hits = health(), len(a.damage_events)
     step_game(a, 1)
-    assert air() == {tag: -19 for tag in who} | still and health() == had, (air(), health())
+    assert air() == {tag: -19 for tag in who} | still(1) and health() == had, (air(), health())
     step_game(a, 1)
-    assert air() == {tag: 0 for tag in who} | still, air()
-    assert health() == {tag: h - (0.0 if tag in still else 2.0) for tag, h in had.items()}, (had, health())
+    assert air() == {tag: 0 for tag in who} | still(2), air()
+    assert health() == {tag: h - (0.0 if tag in still(2) else 2.0) for tag, h in had.items()}, (had, health())
     DRY, DROWN = mc.DAMAGE_TYPE["minecraft:dry_out"], mc.DAMAGE_TYPE["minecraft:drown"]
     assert {(eid, kind) for eid, kind, *_ in a.damage_events[hits:]} == {
         (who["nautilus"].id, DRY), (who["axolotl"].id, DRY), (who["cod"].id, DROWN), (who["cod_still"].id, DROWN)}, a.damage_events[hits:]
     step_game(a, 1)
-    assert air() == {tag: -1 for tag in who} | still, air()
+    assert air() == {tag: -1 for tag in who} | still(3), air()
     # ---- into the water: about each of the two that dry out
     for tag in ("nautilus", "axolotl"):
         px, _, pz = (math.floor(v) for v in _lies(a, f"@e[tag={tag},limit=1]"))
@@ -36870,7 +36879,7 @@ def who_breathes_water_gasps_out_of_it(srv: Server):
     run_command(a, "weather rain 1d")
     step_game(a, 40)
     for i, kind in enumerate(("nautilus", "axolotl")):
-        run_command(a, f'summon {kind} {x - 4} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')
+        run_command(a, f'summon {kind} {x - 14} {y} {z + 4 * i} {{{NO_SPEED},Tags:["wet_{kind}"],Air:100s}}')     # (where that water has not run)
     step_game(a, 3)
     got = [_entity_tag(a, f"@e[tag=wet_{kind},limit=1]", "Air") for kind in ("nautilus", "axolotl")]
     assert got == ["97s", "6000s"], got
@@ -37995,7 +38004,8 @@ def a_mob_comes_back_looking_ahead():
 def animals_are_kept():
     """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
     shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
-    young, a chicken's egg and the tick it comes in, what a donkey carries."""
+    young, a chicken's egg and the tick it comes in, what a donkey carries, whose a cat is, which, and that it sits, that an
+    ocelot trusts."""
     world = tempfile.mkdtemp(prefix="world-animals-")
     srv = None
     try:
@@ -38014,6 +38024,9 @@ def animals_are_kept():
         run_command(a, f'summon mooshroom {x + 6} {y} {z} {{{NO_SPEED},Type:"brown",Tags:["m"]}}')
         run_command(a, f'summon donkey {x + 6} {y} {z + 3} {{{NO_SPEED},Tame:1b,ChestedHorse:1b,Items:[{{Slot:3b,id:"minecraft:stone",count:7}}],'
                        'Tags:["d"]}')
+        run_command(a, f'summon cat {x + 9} {y} {z} {{{NO_SPEED},Owner:[I;5,6,7,8],Sitting:1b,CollarColor:3b,variant:"minecraft:calico",'
+                       'sound_variant:"minecraft:royal",Tags:["k"]}')
+        run_command(a, f'summon ocelot {x + 9} {y} {z + 3} {{{NO_SPEED},Trusting:1b,Tags:["o"]}}')
         _use_on(a, cow, I["kWheat"])
         step_game(a, 10)
         assert _entity_tag(a, "@e[tag=c,limit=1]", "InLove") == "590"
@@ -38042,6 +38055,9 @@ def animals_are_kept():
         assert _entity_tag(c, "@e[tag=m,limit=1]", "Type") == '"brown"'
         assert [_entity_tag(c, "@e[tag=d,limit=1]", path) for path in ("Tame", "ChestedHorse", "Items[0].Slot", "Items[0].count")] == \
             ["1b", "1b", "3b", "7"]
+        assert [_entity_tag(c, "@e[tag=k,limit=1]", path) for path in ("Owner", "Sitting", "CollarColor", "variant", "sound_variant")] == \
+            ["[I; 5, 6, 7, 8]", "1b", "3b", '"minecraft:calico"', '"minecraft:royal"']
+        assert _entity_tag(c, "@e[tag=o,limit=1]", "Trusting") == "1b"
         (moo,) = of_type(c, "kMooshroom").values()
         assert moo.data[mc.MOOSHROOM_DATA["kType"]] == (mc.SERIALIZER["kInt"], 1), moo.data
         assert srv.stop() == 0, srv.read_log()
@@ -38495,7 +38511,7 @@ def mobs_spawn_in_the_nether(srv: Server):
     assert not a.entities, {e.type for e in a.entities.values()}
     # A floor a chunk wide, all of it within twelve blocks of 8 2 8: a third of the heights drawn in its columns is on it.
     run_command(a, "fill 0 1 0 15 1 15 netherrack")
-    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman")        # (of nether_wastes.json's, those that have a mind)
+    KINDS = ("kZombifiedPiglin", "kPiglin", "kEnderman", "kGhast")      # (of nether_wastes.json's, those that have a mind)
     came = lambda: [e for kind in KINDS for e in of_type(a, kind).values()]     # noqa: E731
     pass_ticks((a,), lambda _: came(), ticks=400)
     for e in came():
@@ -40511,8 +40527,9 @@ def _many(a: Client, kind: str, tag: str) -> int:
 
 # What of a mob is drawn as it is made, by the constructor of its class or its finalizeSpawn - on normal, in a new world, where the
 # special multiplier is nought -: keys of its tag, and names of its attributes, whose base it is.
-DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
+DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_variant", "EggLayTime", "IsChickenJockey"}, "sheep": {"Color"},
          "armadillo": {"scute_time"}, "goat": {"IsScreamingGoat", "HasLeftHorn", "HasRightHorn", "Brain"}, "frog": {"Brain"},
+         "cat": {"variant", "sound_variant"},
          "hoglin": {"Age"}, "zoglin": {"IsBaby"}, "zombie": {"IsBaby", "spawn_reinforcements"}, "husk": {"IsBaby", "spawn_reinforcements"},
          "zombified_piglin": {"IsBaby", "equipment"}, "vindicator": {"PatrolLeader", "equipment"},
          "evoker": {"PatrolLeader"},
@@ -40535,7 +40552,7 @@ DRAWN = {"cow": {"sound_variant"}, "pig": {"sound_variant"}, "chicken": {"sound_
          "piglin": {"IsBaby", "Brain"}, "piglin_brute": {"Brain"}}
 # Those of which it is said when their anger ends as they are made, and that it does not (DATA_ANGER_END_TIME's default); of the
 # others that are neutral it is nought until a tag is read (NeutralMob: a field with no initializer).
-NO_ANGER_AS_MADE = {"bee"}
+NO_ANGER_AS_MADE = {"bee", "wolf"}
 # ...and what some of them alone have by it: a zombie in a hundred its iron, one that is young the speed or the blow of the young, one
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
@@ -40553,7 +40570,10 @@ def _as_made(kind: str, entries: dict) -> dict:
     drawn = {"UUID", "Pos", "Rotation", "Motion", "LeftHanded"} | DRAWN.get(kind, set())
     told = {key: value for key, value in entries.items() if key not in ("attributes", "Passengers")}    # (nor who came on it)
     told.update({of["id"].strip('"').removeprefix("minecraft:"): of["base"] for of in map(_entries, _parts(entries["attributes"]))})
-    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in DRAWN_OF_SOME.get(kind, set())}
+    # (Who holds something of those that may has its attack damage among its attributes, for the weapon's modifier asked for it.)
+    some = DRAWN_OF_SOME.get(kind, set())
+    some = some | {"attack_damage"} if "equipment" in some else some
+    return {key: "drawn" if key in drawn else value for key, value in told.items() if key not in some}
 
 
 def by_themselves(c: Client, made: list) -> list:
@@ -40572,8 +40592,8 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, which is made to, picks things up, and whether a bat
-    hangs."""
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox and a panda, which are made to, pick things up,
+    and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     eggs = [name for name in I if name.endswith("SpawnEgg")]
@@ -40605,7 +40625,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
-        if kind == "dolphin":
+        if kind in ("dolphin", "fox", "panda"):
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
             assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
@@ -40687,7 +40707,7 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     those of the same id -, the health it was made with, though the most is twice that now, and its UUID, whatever the tag
     says that is. A camel lies whose tag says so, and stands of an egg that says nothing; a skeleton whose tag gives it a
     sword goes for its enemies with that. It is turned as its tag says, whole turns taken off, and no way that is no number;
-    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for a young parrot, makes
+    it is held to the world's edge where the tag puts it beyond. A tag that puts it nowhere, or asks for one that is young where none of its kind is, makes
     nothing: nobody is shown anything, nor hears it, and no arm swings. One that is on the ground is told of as one that is."""
     a, b = monster_start(srv), srv.client()
     join(b, "Bob")
@@ -40758,7 +40778,8 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
     # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE)), ("kParrot", {"Age": -100}))):
+    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE))) + (
+            (("k" + MINDLESS, {"Age": -100}),) if MINDLESS else ())):
         assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
@@ -41689,6 +41710,19 @@ def a_hurt_zombie_calls_another(srv: Server):
     step_game(a, 1)
     husk = call("kHusk", "h")
     assert placed(husk) and not of_type(a, "kZombie"), husk.spawned
+    # ...a zombie villager a zombie villager; and a drowned nobody on land, but a drowned where there is water with water under it (of
+    # the tries that find it there - a ninth of them - a fourth are dark enough).
+    caller("kZombieVillager", "zombie_villager", "v")
+    assert placed(call("kZombieVillager", "v"))
+    caller("kDrowned", "drowned", "d")
+    assert not hurt("kDrowned", "d"), "came up on land"
+    fx, fy, fz = (math.floor(v) for v in (x + 3, y, z))
+    pool = f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy} {fz + 40}"
+    run_command(a, f"{pool} water")         # (which does not flow: the game stands still)
+    drowned = call("kDrowned", "d")
+    assert placed(drowned) and drowned.spawned[0][0] >= fx + 7, drowned.spawned
+    run_command(a, f"{pool} air")
+    run_command(a, f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy - 1} {fz + 40} grass_block")
     clear()
 
     # ---- the room it takes. Forty-five blocks over the ground there is nothing to stand on but what is built here - forty is
@@ -45365,6 +45399,8 @@ def a_wind_charge_works_what_it_does_not_break(srv: Server):
     setblock(a, flower, "chorus_flower")
     _charge(a, (flower[0] - 0.5, y + 1.5, flower[2] + 0.5), "1.0d,0.0d,0.0d")
     assert shows(step_game(a, 1), {flower: 0})
+    settle(a)
+    assert len(items_of(a, "kChorusFlower")) == 1, of_type(a, "kItem")      # (its table asks who broke it: the charge did)
 
     # ---- "getBlockY() > level().getMaxY() + 30": 319 is the top of this world.
     for tag, height in (("low", 349.5), ("high", 350.5)):
@@ -47369,6 +47405,10 @@ OWN_KEYS = {
     "mooshroom": {"Type": '"brown"'},
     "sheep": {"Color": "11b", "Sheared": "1b"},
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
+    # TamableAnimal's and Cat's; Ocelot's
+    "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
+            "CollarColor": "4b"},
+    "ocelot": {"Trusting": "1b"},
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
     "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
@@ -47393,7 +47433,9 @@ OWN_KEYS = {
     # (What the two are, and that they were in a bucket, is of Bucketable; of a tadpole its age is its own, and counts upwards.)
     "axolotl": {"Variant": "3", "FromBucket": "1b",
                 "Brain": '{memories: {"minecraft:has_hunting_cooldown": {value: 1b, ttl: 900L}}}'},
-    "tadpole": {"Age": "1234", "AgeLocked": "1b"},
+    "tadpole": {"Age": "1234", "AgeLocked": "1b", "FromBucket": "1b"},      # (the last of every one: "fromBucket() { return true; }")
+    "cod": {"FromBucket": "1b"}, "salmon": {"type": '"large"', "FromBucket": "1b"}, "pufferfish": {"PuffState": "2", "FromBucket": "1b"},
+    "tropical_fish": {"Variant": "918529", "FromBucket": "1b"},      # (a betty, red and white)
     "fox": {"Trusted": "[[I; 1, 2, 3, 4], [I; 5, 6, 7, 8]]", "Sleeping": "1b", "Type": '"snow"', "Sitting": "1b", "Crouching": "1b"},
     "panda": {"MainGene": '"playful"', "HiddenGene": '"weak"'},
     "creaking": {"home_pos": "[I; 1, -60, 3]"},
@@ -47441,14 +47483,12 @@ OWN_KEYS = {
     "pillager": {"patrol_target": "[I; 1, -2, 3]", "PatrolLeader": "1b", "Patrolling": "1b", "Wave": "3", "CanJoinRaid": "1b",
                  "Inventory": '[{count: 3, id: "minecraft:arrow"}]'},
     # ...and, of those a structure comes with that have no mind yet, what their classes save and nothing here reads: it is kept as
-    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's; TamableAnimal's and Cat's.
+    # it was said (entity_tags.cpp, kUnread). Villager's and AbstractVillager's.
     # (What the two are is read, and what one's biome makes of it is settled as soon as a tag says what it is, or it was saved.)
     "villager": {"VillagerData": '{profession: "minecraft:mason", level: 2, type: "minecraft:desert"}', "VillagerDataFinalized": "1b",
                  "Offers": "{Recipes: []}", "Inventory": "[]",
                  "FoodLevel": "3b", "Gossips": "[]", "Xp": "9", "LastRestock": "12L", "LastGossipDecay": "13L", "RestocksToday": "2",
                  "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
-    "cat": {"variant": '"minecraft:siamese"', "sound_variant": '"minecraft:royal"', "Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b",
-            "CollarColor": "4b"},
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',

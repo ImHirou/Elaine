@@ -74,12 +74,15 @@ def record(p) -> dict:
         a.absorb()
         heard, events, runs = len(a.sounds), len(a.level_events), set()
         eid, _ = p.summon_even("phantom", x + 0.5, y + 10.0, z + 0.5)
+        # (With a cat: its first swoop, which ends in a hiss. It is after B again a little later, from wherever the draws have it by
+        # then: a swoop that begins over sixteen blocks from the cat looks for one again a second later, and may have bitten.)
+        hissed = {mc.SOUND[name] for name in HISSES}
         for _ in range(110 if cat else 400):
             lock.run(1)
             a.absorb()
             b.absorb()
             runs.update(p.running(eid))
-            if not cat and any(v[0] == BITE for v in a.level_events[events:]):
+            if any(v[0] == BITE for v in a.level_events[events:]) or hissed & set(a.sounds[heard:]):
                 break
         b.absorb()
         sounds = a.sounds[heard:]

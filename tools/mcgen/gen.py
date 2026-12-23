@@ -3588,7 +3588,7 @@ PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrys
             "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
 # Entity.canBeCollidedWith - who is a wall to whatever else moves (EntityGetter.getEntityCollisions) -, likewise. (A shulker is
 # one while it lives: the game asks. A happy ghast is one while it keeps still for somebody who stands on it, and to another
-# one while it is ridden: neither is anything it does here.)
+# one while it is ridden: Game::be_wall, which its class calls as that begins and ends - no type's.)
 SOLID = {"Entity": False, "Shulker": True, "AbstractBoat": True, "HappyGhast": False}
 # Entity.blocksBuilding - whom no block is placed into (EntityGetter.isUnobstructed) - is a field: the classes that name it, and
 # whether each sets it for every one that is made. (A FallingBlockEntity's is set by the constructor of one that fell of itself

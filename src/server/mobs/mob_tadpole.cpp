@@ -48,8 +48,8 @@ struct ClassCode<Tadpole> {
     // with its first tick.) Then whether it is kept young is seen for a while: AgeableMob.makeAgeLockedParticle.
     static bool after(Game& g, u32 slot, u32 row, ai::Mind& m) {
         const i32 was = g.figure(row);
-        const i32 age = age_locked(g, row) ? was : java_add(was, 1);
-        if (UNLIKELY(age >= kTicksToBeFrog) && grow_up(g, slot, row)) return false;
+        const i32 age = age_locked(g, row) ? was : java_add(was, 1);  // (the oldest there is wraps: it is asked before, too)
+        if (UNLIKELY(was >= kTicksToBeFrog || age >= kTicksToBeFrog) && grow_up(g, slot, row)) return false;
         if (age != was) g.set_figure(row, age);
         if (i32& left = own<TadpoleOwn>(m, mobs::kClassTadpole).age_lock_timer; UNLIKELY(left > 0)) {
             g.show_age_lock(row, left);

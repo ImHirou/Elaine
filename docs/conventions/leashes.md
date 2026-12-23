@@ -38,12 +38,17 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   anger is not led while it lasts (`neutral_of`, `angry`: a wolf's "!isAngry()"), and its hook `can_be_leashed` is asked (the
   nautiluses: not while one is after somebody). A class with neither is led always.
 - **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
-  holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's, in its
-  `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,
+  holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's and a
+  happy ghast, each in its `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in
   a pen, with its holder outside, looks at all it can reach: what would find the same again is not looked for.
+- **What either end makes of it** is a hook of its class (`ClassHooks`), called by `when_leashed_to` (`whenLeashedTo`: in every tick of who is
+  led, whatever the distance) and by a pull: `leads`, of who holds the lead - a happy ghast is shown for five ticks more as one that four
+  leads hang from (`IS_LEASH_HOLDER`), where what it leads is something four leads hold -, and `pulled`, of who is on it - a happy ghast wants
+  to go nowhere any more. It does not walk after its holder (`shouldStayCloseToLeashHolder`: its row has no `kStaysClose`), and keeps no
+  home of its own while it is led.
 - **A lead that snaps stops the goals that move** (`Mind::disabled`, `Mob.leashTooFarBehaviour`) until the mob's next fifth tick
   (`updateControlFlags`), or until it is led again.
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of
@@ -69,7 +74,7 @@ which ask who holds theirs (`Game::traders_lead`). Of those the llama goes a tic
 
 ## What is not there
 
-- **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
+- The statistic and the advancement of who used a lead.
 
 ## Tests
 

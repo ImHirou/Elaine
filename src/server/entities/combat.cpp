@@ -23,7 +23,8 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * teams (isAlliedTo), statistics, advancements.
+//   * teams (isAlliedTo), statistics, advancements;
+//   * the impulse a mace leaves on a mob that came down with it (a fox): only a player's fall is asked about one.
 #include <algorithm>
 #include <cmath>
 
@@ -223,32 +224,38 @@ entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const 
 
 // MaceItem.canSmashAttack: "attacker.fallDistance > 1.5 && !attacker.isFallFlying()" - it has
 // come down a block and a half, and not on its wings.
-bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5 && !players_[pi].own.glides; }
+// (What is no player has no wings that it opens.)
+bool Game::can_smash(u32 row) const {
+    return movers_[ents_.slot[row]].body.fall_distance > 1.5 && !(row < players_.size() && players_[row].own.glides);
+}
 
 // MaceItem.getAttackDamageBonus: what a mace adds for the fall behind it - four a block for the
 // first three, two a block up to eight, one a block from there - and what density adds a block.
-float Game::mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const {
-    if (weapon.empty() || weapon.info().kind != gen::item_kind::kMace || !can_smash(pi)) return 0.0f;
-    const double fall = movers_[ents_.slot[pi]].body.fall_distance;
+float Game::mace_bonus(u32 row, const ItemStack& weapon, const item::Hit& who) const {
+    if (LIKELY(weapon.empty()) || weapon.info().kind != gen::item_kind::kMace || !can_smash(row)) return 0.0f;
+    const double fall = movers_[ents_.slot[row]].body.fall_distance;
     return static_cast<float>(hit::smash_damage(fall) + static_cast<double>(item::enchanted_smash(weapon, who, 0.0f)) * fall);
 }
 
 // MaceItem.hurtEnemy, of a mace that came down on its victim: its holder stops falling - and
 // what is left of the fall hurts only by what lies below here (setIgnoreFallDamageFromCurrentImpulse) -
 // the blow is heard, heavier from more than five blocks, and what stands within three and a half
-// blocks of the victim is thrown away from it (MaceItem.knockback).
-void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
-    if (!can_smash(pi)) return;
-    Player& p = players_[pi];
-    const double fall = movers_[ents_.slot[pi]].body.fall_distance;
-    const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
-    ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
-    // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
-    if (p.impulse && p.impulse_y <= y)
-        begin_impulse(pi, p.impulse_x, p.impulse_y, p.impulse_z);
-    else
-        begin_impulse(pi, x, y, z);
-    send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
+// blocks of the victim is thrown away from it (MaceItem.knockback). Of a mob - a fox that pounces with one in its mouth - too,
+// but that no impulse is kept of it: should it fall on, it falls as far as it does.
+void Game::mace_hurt_enemy(u32 holder, entity::Handle target) {
+    if (!can_smash(holder)) return;
+    const double fall = movers_[ents_.slot[holder]].body.fall_distance;
+    const double x = ents_.x[holder], y = ents_.y[holder], z = ents_.z[holder];
+    ents_.vy[holder] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
+    if (holder < players_.size()) {
+        const Player& p = players_[holder];
+        // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
+        if (p.impulse && p.impulse_y <= y)
+            begin_impulse(holder, p.impulse_x, p.impulse_y, p.impulse_z);
+        else
+            begin_impulse(holder, x, y, z);
+        send(holder, cb::SetEntityMotion{ents_.net_id(holder), ents_.vx[holder], ents_.vy[holder], ents_.vz[holder]});
+    }
     const u32 row = ents_.resolve(target);
     const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
     // (On the ground it also raises the dust of its landing - ServerPlayer.setSpawnExtraParticlesOnFall -
@@ -256,7 +263,7 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
                : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
                             : gen::sound::kItemMaceSmashGround,
-               x, y, z);
+               gp::kEntity[ents_.type[holder]].sound_source, x, y, z, 1.0f, 1.0f);  // (attacker.getSoundSource())
     if (row == kNone) return;
     // "level.levelEvent(2013, entity.getOnPos(), 750)": LevelEvent.PARTICLES_SMASH_ATTACK, from the block under the victim.
     const double tx = ents_.x[row], ty = ents_.y[row], tz = ents_.z[row];
@@ -265,14 +272,14 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
     for (u32 a = 0; a < 3; ++a) box.min[a] -= 3.5, box.max[a] += 3.5;
     std::vector<entity::Handle> near;
     living_in(box, near);
-    const entity::Handle self = ents_.handle(pi);
+    const entity::Handle self = ents_.handle(holder);
     for (const entity::Handle h : near) {
         if (h == self || h == target) continue;
         const u32 n = ents_.resolve(h);
         if (n == kNone) continue;
         // knockbackPredicate: no marker, nobody who flies as a creative player - and no animal that is its holder's ("!attacker.
         // isAlliedTo(nearby)"), or that of whom it came down on ("animal.isTame() && animal.isOwnedBy(<the victim>)").
-        if (UNLIKELY(is_tame(n)) && (allied(pi, n) || owned_by(n, row))) continue;
+        if (UNLIKELY(is_tame(n)) && (allied(holder, n) || owned_by(n, row))) continue;
         const entity::Cold* cold = ents_.cold(n);
         if (ents_.type[n] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
         if (n < players_.size() && players_[n].mode == GameType::kCreative && players_[n].flying) continue;

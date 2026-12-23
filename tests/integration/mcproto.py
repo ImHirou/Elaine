@@ -168,6 +168,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS |= {SOUND[k] for k in ("kEntityCatPurreow", "kEntityCatRoyalPurreow", "kEntityBabyCatPurreow")}  # (...and one of two of a cat that is tame)
 AMBIENT_SOUNDS |= {SOUND_IDS["entity.allay.ambient_with_item"], SOUND_IDS["entity.allay.ambient_without_item"]}
 AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")

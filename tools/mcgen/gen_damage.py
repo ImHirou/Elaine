@@ -55,7 +55,7 @@ SOUND_BY_HAND = {
     ("getDeathSound", "ElderGuardian"): ("water", "ELDER_GUARDIAN_DEATH", "ELDER_GUARDIAN_DEATH_LAND"),
     ("getHurtSound", "Goat"): "GOAT_HURT",                          # not a screaming one: that is drawn as it spawns
     ("getDeathSound", "Goat"): "GOAT_DEATH",
-    ("getHurtSound", "HappyGhast"): "HAPPY_GHAST_HURT",             # grown: nothing here is a baby
+    ("getHurtSound", "HappyGhast"): "HAPPY_GHAST_HURT",             # a grown one's: of a young one its class says (ClassHooks)
     ("getDeathSound", "HappyGhast"): "HAPPY_GHAST_DEATH",
     ("getHurtSound", "Horse"): "HORSE_HURT",
     ("getDeathSound", "Horse"): "HORSE_DEATH",
@@ -78,15 +78,14 @@ SOUND_BY_HAND = {
     ("getHurtSound", "AbstractCubeMob"): None,                      # abstract
     ("getDeathSound", "AbstractCubeMob"): None,
 }
-# getSoundVolume where it is no constant: 0.4 times the size of a cube (of size 1: ClassHooks::volume has the rest), a grown happy ghast's.
+# getSoundVolume where it is no constant: 0.4 times the size of a cube, a grown happy ghast's. (A larger cube's, a young one's: ClassHooks::volume.)
 VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
-# getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5: none here). The classes
+# getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5). The classes
 # with another: a player's and a happy ghast's is 1, a bat's 0.95 of LivingEntity's, a parrot's the same draw by
-# another name (Parrot.getPitch), and the zombie villager's is
-# LivingEntity's with other numbers for a baby.
-PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchVoice",
+# another name (Parrot.getPitch), and the zombie villager's is LivingEntity's but for a baby's, which is + 2.
+PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchYoungTwo",
          "LivingEntity": "kPitchVoice"}
-PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat"]
+PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat", "kPitchYoungTwo"]
 # canBreatheUnderwater / canFreeze beside the tag: a happy ghast is Animal's once it is grown (YOUNG_BREATHE); a sulfur cube
 # without a block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
 BREATHES_AS_TAG = {"SulfurCube", "LivingEntity"}

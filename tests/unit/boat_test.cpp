@@ -136,7 +136,7 @@ void replay_boats(const std::vector<Scenario>& scenarios, const Ticking& ticking
                 const u8 over = b.over_bubbles;
                 bubble_time = over == 0 ? 0 : (bubble_time == 0 ? 60 : bubble_time) - 1;
                 if (over != 0 && bubble_time == 0) m.vel[1] = over == 2 ? m.vel[1] + -0.7 : 0.6;  // tickBubbleColumn
-                b.burned = b.extinguished = b.ignited = b.melted = b.stepped = false, b.told = 0;
+                b.burned = b.extinguished = b.ignited = b.stepped = false, b.melted = 0, b.told = 0;
                 b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0, b.fire_hurts = 0, b.soul_fire = 0;
                 b.hurts = 0, b.cacti = 0, b.over_bubbles = 0, b.freezes = 0;
                 asleep = at_rest && !gone && damage == 0.0f && bubble_time == 0 && way.status == way_before.status &&

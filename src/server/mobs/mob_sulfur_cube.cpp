@@ -168,17 +168,14 @@ void SulfurCubeCode::equipped(Game& g, u32 row, const ItemStack* before, const I
     ai::Mind* const m = g.mind_of(slot);
     if (!m) return;
     SulfurCubeOwn& o = its(*m);
-    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m->type]];
-    const u32 all = (1u << type.goal_count) - 1;
     if (!is.empty()) {
-        if (m->running[0] != 0) {
+        if (was.empty()) {  // (of one that holds another block now there are none any more)
             T t = g.tick_of(slot, row, *m, g.kind_of(slot, row));
-            for (u32 goal = 0; goal < type.goal_count; ++goal) g.remove_goal(t, goal);
+            g.remove_goals(t);
+            // (Its MoveControl does nothing while there is a block in it, and nobody tells it anything: what it was told last -
+            // by a goal that was stopped just now, it may be - it does when the block is out again, and it rests until then.)
+            o.wanted = m->move_op, m->move_op = ai::kMoveWait;
         }
-        // (Its MoveControl does nothing while there is a block in it, and nobody tells it anything: what it was told last it does
-        // when the block is out again - and it rests until then.)
-        if (m->absent != all) o.wanted = m->move_op, m->move_op = ai::kMoveWait;
-        m->absent = all;
         ai::set_speed(*m, 0.0f);
     } else {
         g.register_goals(*m);

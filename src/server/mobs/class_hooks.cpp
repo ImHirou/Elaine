@@ -96,7 +96,7 @@ void Game::touch_mobs(u32 pi) {
     std::vector<entity::Handle> near;
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if (row != kNone && hooks_of(ents_.type[row]).touched && world::intersects(box, box_of(row)))
+        if (row != kNone && hooks_of(ents_.type[row]).touched && world::intersects(box, box_of(row)) && !out_of_sections(row, box))
             near.push_back(ents_.handle(row));
     };
     const i32 x0 = push_cell_of(box.min[0] - reach), z0 = push_cell_of(box.min[2] - reach);

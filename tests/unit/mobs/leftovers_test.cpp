@@ -74,11 +74,41 @@ TEST(Blaze, IsOnFireWhileItIsCharged) {
             b.fire_immune = true;
             b.charged = charged;
             phys::living_tick(w, phys::living_kind(proto::gen::entity_type::kBlaze), m, b);
-            EXPECT_EQ(b.melted, charged && state_of(block) != world::kAir) << block << charged;
+            EXPECT_EQ(b.melted, charged && state_of(block) != world::kAir ? 1 : 0) << block << charged;
             if (b.melted) {
-                EXPECT_TRUE(b.melt_at[0] == 8 && b.melt_at[1] == -60 && b.melt_at[2] == 8) << block;
+                EXPECT_TRUE(b.melt_at[0][0] == 8 && b.melt_at[0][1] == -60 && b.melt_at[0][2] == 8) << block;
             }
             EXPECT_FALSE(b.extinguished) << block << charged;  // (what it is out of the block, it is still)
+        }
+    }
+}
+
+// "effectApplier.runBefore(InsideBlockEffectType.EXTINGUISH, ...)", once a cell: all that it is in goes before its fire is out -
+// of a horse more than the four a Body has room for -, and nothing where it does not burn.
+TEST(PowderSnow, AllOfItThatSomethingBurnsInGoes) {
+    for (const u32 type : {proto::gen::entity_type::kZombie, proto::gen::entity_type::kHorse}) {
+        for (const bool burns : {false, true}) {
+            world::FlatGenerator gen(-64, 24, world::FlatGenerator::default_layers(), 39);
+            world::Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+            dim.ticking(0, 0);
+            for (i32 x = 6; x <= 10; ++x)
+                for (i32 z = 6; z <= 10; ++z)
+                    for (i32 y = -60; y <= -57; ++y) dim.set_block(x, y, z, state_of("minecraft:powder_snow"));
+            phys::Scratch scratch;
+            phys::World w{dim, scratch};
+            phys::Motion m{{8.5, -60.0, 8.5}, {0, 0, 0}};
+            phys::Body b;
+            b.fire_ticks = burns ? 100 : 0;
+            const phys::Kind& kind = phys::living_kind(type);
+            phys::living_tick(w, kind, m, b);
+            const u32 across = kind.width > 1.0f ? 3 : 1;  // (1.4 blocks wide, in the middle of one)
+            const u32 cells = across * across * 2;         // (1.95 and 1.6 high)
+            EXPECT_EQ(b.melted, burns ? cells : 0u) << type;
+            EXPECT_LE(b.fire_ticks, 0) << type;
+            if (burns && cells > phys::Body::kMaxMelts) {
+                EXPECT_EQ(scratch.melts_of, &b);
+                EXPECT_EQ(scratch.melt_past.size(), cells - phys::Body::kMaxMelts);
+            }
         }
     }
 }

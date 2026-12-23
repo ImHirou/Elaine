@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, and a villager, which a village has children of. Ports
-// of (26.3):
+// (gen::mobs: a `baby` size) and a villager, which a village has children of. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -44,12 +43,12 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 
 }  // namespace
 
-// The kinds whose young there are: every animal that thinks - its class says how large one is -, what an
-// egg hatches, and what a village's templates have.
+// The kinds whose young there are: every animal that thinks - its class says how large one is - and what a village's templates
+// have.
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kHappyGhast || type == entity_type::kVillager;
+    return type == entity_type::kVillager;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -108,8 +107,6 @@ PoseSize Game::young_size(u32 type) {
     // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
-    if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
     if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
     return {info.width * 0.5f, info.height * 0.5f, info.eye_height * 0.5f};  // LivingEntity.getDimensions: getAgeScale, a half
@@ -207,9 +204,9 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
-// The ages that count and that no pass comes by: of what nothing moves (a happy ghast). Few, nearly always none:
-// whatever moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it
-// (passed_by) -, nor is anybody whose age is nought.
+// The ages that count and that no pass comes by: of what nothing moves (a parrot). Few, nearly always none: whatever
+// moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it (passed_by) -, nor
+// is anybody whose age is nought.
 void Game::count_apart(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size() || movers_[slot].kind != gp::kMoverNone || std::exchange(movers_[slot].ages_apart, true)) return;

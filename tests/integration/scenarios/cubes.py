@@ -59,12 +59,13 @@ def _cube_waits(up: list, down: list) -> list:
 @test()
 def cubes_are_as_large_as_their_tag_says(srv: Server):
     """AbstractCubeMob.setSize, of a tag's `Size` and one more - a Java int, held to 1 .. 127 -: whoever sees it is told, what looks
-    for it by its box finds it as far as that reaches, and its health, its speed and its blow go by it; and a magma cube's armour by
-    the number it was given, before that was held to anything."""
+    for it by its box finds it as far as that reaches - but looks only through the sections that are two blocks about its own box, so
+    the edge of the largest nobody finds (EntitySectionStorage) -, and its health, its speed and its blow go by it; and a magma cube's
+    armour by the number it was given, before that was held to anything."""
     a = monster_start(srv)
     x, y, z = SPAWN
     # (max_health is 1024 at the most: its base may be more.)
-    rows = [("", 1, 1), ("Size:0", 1, 1), ("Size:1", 2, 2), ("Size:3", 4, 4), ("Size:126", 127, 127), ("Size:127", 127, 128),
+    rows = [("", 1, 1), ("Size:0", 1, 1), ("Size:1", 2, 2), ("Size:3", 4, 4), ("Size:19", 20, 20), ("Size:126", 127, 127), ("Size:127", 127, 128),
             ("Size:-9", 1, -8), ("Size:2147483647", 1, -2147483648), ('Size:"3"', 1, 1), ("Size:2.9d", 3, 3)]
     for kind, name in CUBES:
         for i, (said, size, given) in enumerate(rows):
@@ -80,7 +81,8 @@ def cubes_are_as_large_as_their_tag_says(srv: Server):
             armor = (given * 3 + 2 ** 31) % 2 ** 32 - 2 ** 31 if name == "magma_cube" else 0
             assert _attribute(a, [e], "armor base get") == [armor], (name, said)
             half = 0.26 * size
-            for off, found in ((half - 0.1, True), (half + 0.1, False)):        # (a selector's box is a block wide: from there on)
+            for off in (half - 0.1, half + 0.1, 5.0):       # (a selector's box is a block wide: from there on)
+                found = off < half and x + 4 + off - 2.0 < 16.0         # (its middle is in the first section)
                 got = said_one(a, f"data get entity @e[tag={tag},x={x + 4 + off:.4f},y={y + 30.1:.4f},z={z},dx=0,dy=0,dz=0,limit=1] Size")
                 assert (got != failure(tr("argument.entity.notfound.entity"))) == found, (name, said, off, got)
             _cubes_gone(a)
