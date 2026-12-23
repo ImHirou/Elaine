@@ -33,11 +33,16 @@ ItemStack limited(ItemStack stack) {
 
 }  // namespace
 
-void Game::Slots::pack(const std::vector<ItemStack>& stacks, std::vector<u8>& out) {
+bool Game::Slots::pack(const std::vector<ItemStack>& stacks, std::vector<u8>& out, usize most) {
     base::ByteBuf buf;
+    out.clear();
     buf.commit(put_varint(buf.reserve(kVarIntMaxBytes), static_cast<u32>(stacks.size())));
-    for (const ItemStack& s : stacks) item::write_untrusted(buf, s);
+    for (const ItemStack& s : stacks) {
+        item::write_untrusted(buf, s);
+        if (buf.len > most) return false;
+    }
     out.assign(buf.data, buf.data + buf.len);
+    return true;
 }
 
 void Game::Slots::unpack(std::span<const u8> bytes, std::vector<ItemStack>& out) {
@@ -119,10 +124,12 @@ bool Game::Slots::OfEntity::set(i32 n, ItemStack stack) {
     if (row < g.players_.size() && !may_carry(g.players_[row], stack)) return false;
     switch (p.of) {
         case kNowhere: return false;
-        case kCraft: {  // TransientCraftingContainer.setItem: "menu.slotsChanged(this)"
+        case kCraft: {
             *stack_at(row, p) = std::move(stack);
+            // (Its result is told twice: TransientCraftingContainer.setItem says "menu.slotsChanged(this)", and the slot that was
+            // set says it again - Player$2.)
             Menu& menu = g.players_[row].menu;
-            menu.own_grid_changed(g.menu_ctx(row));
+            for (int twice = 0; twice < 2; ++twice) menu.own_grid_changed(g.menu_ctx(row));
             g.apply_effects(row);
             g.touch_inventory(row);
             return true;
@@ -178,11 +185,11 @@ bool Game::Slots::OfEntity::set(i32 n, ItemStack stack) {
     return true;
 }
 
-void Game::Slots::OfEntity::changed_within(i32 n, ItemStack stack) {
+bool Game::Slots::OfEntity::changed_within(i32 n, ItemStack stack) {
     const u32 row = g.ents_.by_slot(slot);
-    if (row == kNone) return;
+    if (row == kNone) return false;
     const bool player = row < g.players_.size();
-    if (player && !may_carry(g.players_[row], stack)) return;
+    if (player && !may_carry(g.players_[row], stack)) return false;
     const Place p = place(row, n);
     if (p.of == kEquipment && !player) {
         // (Nothing is put on: what is there is another than its viewers were told - detectEquipmentUpdates.)
@@ -191,17 +198,13 @@ void Game::Slots::OfEntity::changed_within(i32 n, ItemStack stack) {
         g.wake(slot);
     } else if (p.of == kEquipment) {
         const_cast<ItemStack&>(g.equipment(row, p.index)) = std::move(stack);  // (the player's own, in its inventory)
-    } else if (p.of == kTheItem && !(g.is_shot(slot) && arrow_kind(g.shots_[slot].kind))) {
-        if (entity::is_frame(g.ents_.type[row]))
-            g.ents_.set_framed(row, std::move(stack));
-        else if (g.ents_.type[row] == entity_type::kItem)
-            g.ents_.set_item(row, std::move(stack));
-        else
-            g.ents_.set_thrown_item(row, std::move(stack));
     } else if (ItemStack* const lies = stack_at(row, p)) {
+        // (Of what is an item, shows one or flies as one nobody is told: it is the stack in its SynchedEntityData that is
+        // changed, and only `set` marks that as news. Who sees it anew sees it as it is.)
         *lies = std::move(stack);
     }
     if (player) g.touch_inventory(row);
+    return true;
 }
 
 // ---------------------------------------------------------------------------- a block's
@@ -272,14 +275,15 @@ bool Game::Slots::OfBlock::set(i32 n, ItemStack stack) {
     return true;
 }
 
-void Game::Slots::OfBlock::changed_within(i32 n, ItemStack stack) {
+bool Game::Slots::OfBlock::changed_within(i32 n, ItemStack stack) {
     u32 kind = 0, entry = 0;
     const std::span<ItemStack> all = stacks(kind, entry);
-    if (static_cast<usize>(n) >= all.size()) return;
+    if (static_cast<usize>(n) >= all.size()) return false;
     all[static_cast<usize>(n)] = std::move(stack);
     g.world_.mark_dirty(pos.x, pos.z);
     if (kind == block_kind::kDecoratedPot) g.show_pot(pos);  // (the tag a chunk is sent with)
     if (kind == block_kind::kShelf) g.show_shelf(pos);
+    return true;
 }
 
 }  // namespace server

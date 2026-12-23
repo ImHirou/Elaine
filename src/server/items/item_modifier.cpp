@@ -144,33 +144,24 @@ bool at_least_nought(nbt::Tag in, std::string_view key, i32& out, std::string& w
 
 // ---------------------------------------------------------------------------- numbers
 
-// What a number may come to, at the least and at the most.
-struct Span {
-    i64 least, most;
-};
-Span span_of(const LootNumber& n) {
-    switch (n.kind) {
-        case LootNumber::kUniform:
-            return {span_of(n.terms[0]).least, std::max(span_of(n.terms[0]).most, span_of(n.terms[1]).most)};
-        case LootNumber::kBinomial: return {0, std::max<i64>(span_of(n.terms[0]).most, 0)};
-        default: return {n.whole, n.whole};
-    }
-}
-
 // ContextIntProviders.CODEC / ContextFloatProviders.CODEC: a bare number, or one that says its type. (The name of one a data pack
-// has is not read.)
+// has is not read.) What it may come to is put together from its terms' as they are read: a term is looked at once, however
+// deep it lies - who types a line sends it for every letter of it (command_suggestion).
 bool number_of(nbt::Tag tag, bool whole, LootNumber& out, std::string& why) {
     const auto constant = [&](nbt::Tag v) {
         out.kind = LootNumber::kConstant;
         out.whole = whole ? v.as_int() : 0;
         out.part = whole ? 0.0f : v.as_float();
+        out.least = out.most = out.whole;
         return true;
     };
     const auto terms = [&](std::string_view a, bool a_whole, std::string_view b, bool b_whole) {
         const nbt::Tag first = tag.get(a), second = tag.get(b);
         if (!first || !second) return missing(why, first ? b : a);
         out.terms.resize(2);
-        return number_of(first, a_whole, out.terms[0], why) && number_of(second, b_whole, out.terms[1], why);
+        if (!number_of(first, a_whole, out.terms[0], why) || !number_of(second, b_whole, out.terms[1], why)) return false;
+        out.rounds = out.terms[0].rounds + out.terms[1].rounds;
+        return true;
     };
     if (tag.numeric()) return constant(tag);
     if (tag.type == nbt::kString) return not_read(why, "A number by its name (" + full_name(tag) + ")");
@@ -184,14 +175,17 @@ bool number_of(nbt::Tag tag, bool whole, LootNumber& out, std::string& why) {
     if (type == "uniform") {
         out.kind = LootNumber::kUniform;
         if (!terms("min", whole, "max", whole)) return false;
+        out.least = out.terms[0].least, out.most = std::max(out.terms[0].most, out.terms[1].most);
         // ("nextInt(max - min + 1)" throws where that is no positive int, and the command ends in an unexpected error.)
-        if (const Span s = span_of(out); whole && s.most - s.least >= INT32_MAX) return no(why, "Too wide a range for a number");
+        if (out.most - out.least >= INT32_MAX) return no(why, "Too wide a range for a number");
         return true;
     }
     if (type == "binomial" && whole) {
         out.kind = LootNumber::kBinomial;
         if (!terms("n", true, "p", false)) return false;
-        return span_of(out).most <= kMostRounds || not_read(why, "A binomial number of more than 65536 rounds");
+        out.most = std::max<i64>(out.terms[0].most, 0);
+        out.rounds += out.most;
+        return out.most <= kMostRounds || not_read(why, "A binomial number of more than 65536 rounds");
     }
     return not_read(why, "The number '" + name + "'");
 }
@@ -200,26 +194,40 @@ bool number_field(nbt::Tag in, std::string_view key, bool whole, LootNumber& out
     return tag ? number_of(tag, whole, out, why) : missing(why, key);
 }
 
-float float_of(const LootNumber& n, const loot::Draws& r) {
+// ContextFloatProvider.getFloatUnsafe, and getFloat: what is no finite number is nought - asked of the whole, not of its terms.
+float raw_float(const LootNumber& n, const loot::Draws& r) {
     if (n.kind != LootNumber::kUniform) return n.part;
-    const float lo = float_of(n.terms[0], r), hi = float_of(n.terms[1], r);
+    const float lo = raw_float(n.terms[0], r), hi = raw_float(n.terms[1], r);
     return lo >= hi ? lo : r.next_float(r.user) * (hi - lo) + lo;  // Mth.nextFloat
 }
-i32 int_of(const LootNumber& n, const loot::Draws& r) {
+float float_of(const LootNumber& n, const loot::Draws& r) {
+    const float v = raw_float(n, r);
+    return std::isfinite(v) ? v : 0.0f;
+}
+// ContextIntProvider.getIntUnsafe - false: it threw (getFloatOrThrow of a `p` that is not finite) -, and getInt: nought, then.
+bool raw_int(const LootNumber& n, const loot::Draws& r, i32& out) {
     switch (n.kind) {
         case LootNumber::kUniform: {  // Mth.nextInt
-            const i32 lo = int_of(n.terms[0], r), hi = int_of(n.terms[1], r);
-            return lo >= hi ? lo : r.next_int(r.user, hi - lo + 1) + lo;
+            i32 lo, hi;
+            if (!raw_int(n.terms[0], r, lo) || !raw_int(n.terms[1], r, hi)) return false;
+            out = lo >= hi ? lo : r.next_int(r.user, hi - lo + 1) + lo;
+            return true;
         }
         case LootNumber::kBinomial: {
-            const i32 rounds = int_of(n.terms[0], r);
-            const float p = float_of(n.terms[1], r);
-            i32 hits = 0;
-            for (i32 i = 0; i < rounds; ++i) hits += r.next_float(r.user) < p;
-            return hits;
+            i32 rounds;
+            if (!raw_int(n.terms[0], r, rounds)) return false;
+            const float p = raw_float(n.terms[1], r);
+            if (!std::isfinite(p)) return false;
+            out = 0;
+            for (i32 i = 0; i < rounds; ++i) out += r.next_float(r.user) < p;
+            return true;
         }
-        default: return n.whole;
+        default: out = n.whole; return true;
     }
+}
+i32 int_of(const LootNumber& n, const loot::Draws& r) {
+    i32 v;
+    return raw_int(n, r, v) ? v : 0;
 }
 
 // ---------------------------------------------------------------------------- conditions
@@ -255,8 +263,11 @@ bool condition_of(nbt::Tag tag, LootCondition& out, std::string& why) {
         const nbt::Tag chances = tag.get("chances");
         if (!chances.collection() || chances.size() == 0) return missing(why, "chances");
         const nbt::Tag first = *chances.elements().begin();
+        if (!first.numeric()) return no(why, "Not a number");
+        // (A bare float, which is not asked whether it is finite: what is more than any draw is always, and no number is never.)
         out.kind = LootCondition::kChance;
-        return first.numeric() ? number_of(first, false, out.chance, why) : no(why, "Not a number");
+        out.chance.part = first.as_float() > 0.0f ? std::min(first.as_float(), 1.0f) : 0.0f;
+        return true;
     }
     if (type == "weather_check") {
         out.kind = LootCondition::kWeather;
@@ -453,12 +464,11 @@ void run(const ItemModifier& f, Work& w, const ModifierContext& ctx) {
             return;
         }
         case ItemModifier::kLimitCount: {  // IntLimit.clamp
-            i32 n = w.shown();
+            const i32 n = w.shown();
             usize at = 0;
             const i32 least = f.has_least ? int_of(f.bounds[at++], r) : INT32_MIN;
             const i32 most = f.has_most ? int_of(f.bounds[at], r) : INT32_MAX;
-            n = n < least ? least : std::min(n, most);  // Mth.clamp
-            w.count = n;
+            w.count = std::min(std::max(n, least), most);  // Mth.clamp: of ends that cross, the upper one
             return;
         }
         case ItemModifier::kFiltered: {
@@ -690,6 +700,8 @@ void keep_tag(nbt::Tag tag, std::vector<u8>& out) {
     out.insert(out.end(), payload.begin(), payload.end());
 }
 
+bool typed_modifier(nbt::Tag tag, ItemModifier& out, std::string& why);
+
 // The fields of the one it is, behind its `type`.
 bool fields_of(nbt::Tag in, std::string_view type, const std::string& name, ItemModifier& out, std::string& why) {
     using M = ItemModifier;
@@ -705,9 +717,9 @@ bool fields_of(nbt::Tag in, std::string_view type, const std::string& name, Item
         out.kind = M::kSequence;
         const nbt::Tag functions = in.get("functions");
         if (!functions) return missing(why, "functions");
-        if (functions.type != nbt::kList) return read_item_modifier(functions, out.terms.emplace_back(), why);
+        if (functions.type != nbt::kList) return typed_modifier(functions, out.terms.emplace_back(), why);
         for (const nbt::Tag t : functions.elements())
-            if (!read_item_modifier(t, out.terms.emplace_back(), why)) return false;
+            if (!typed_modifier(t, out.terms.emplace_back(), why)) return false;
         return true;
     }
     if (type == "set_count") {
@@ -843,7 +855,8 @@ bool fields_of(nbt::Tag in, std::string_view type, const std::string& name, Item
         if (out.mode == M::kReplaceSection || out.mode == M::kInsert)
             if (!at_least_nought(in, "offset", out.offset, why)) return false;
         if (out.mode == M::kReplaceSection && !at_least_nought(in, "size", out.size, why)) return false;
-        return out.size <= kMostLines || no(why, "Size value too large: " + std::to_string(out.size) + ", max size is 256");
+        if (out.size > kMostLines) return no(why, "Size value too large: " + std::to_string(out.size) + ", max size is 256");
+        return resolves_for_nobody(in, why);
     }
     if (type == "set_potion") {
         out.kind = M::kSetPotion;
@@ -856,7 +869,8 @@ bool fields_of(nbt::Tag in, std::string_view type, const std::string& name, Item
     if (type == "set_random_dyes") {
         out.kind = M::kSetRandomDyes;
         if (!number_field(in, "number_of_dyes", true, out.number, why)) return false;
-        return span_of(out.number).most <= kMostRounds || not_read(why, "A mixture of more than 65536 dyes");
+        out.rounds = std::max<i64>(out.number.most, 0);
+        return out.number.most <= kMostRounds || not_read(why, "A mixture of more than 65536 dyes");
     }
     if (type == "set_instrument") {
         out.kind = M::kSetInstrument;
@@ -921,6 +935,31 @@ bool fields_of(nbt::Tag in, std::string_view type, const std::string& name, Item
     return not_read(why, "The item modifier '" + name + "'");
 }
 
+// ContainerComponentManipulator: no component holds more stacks than ChargedProjectiles.MAX_SIZE.
+constexpr i64 kMostWithin = 1024;
+constexpr i64 kManyRounds = i64{1} << 40;  // (as good as any more: a sum of them stays a number)
+
+i64 rounds_of(const ItemModifier& f) {
+    i64 n = f.rounds + f.number.rounds;
+    for (const LootNumber& b : f.bounds) n += b.rounds;
+    for (const auto& [id, number] : f.each) n += number.rounds;
+    for (const ItemModifier& t : f.terms) n += t.rounds;
+    return std::min(f.kind == ItemModifier::kModifyContents ? n * kMostWithin : n, kManyRounds);
+}
+
+// LootItemFunctions.TYPED_CODEC: what a list of them holds - itself no list.
+bool typed_modifier(nbt::Tag tag, ItemModifier& out, std::string& why) {
+    if (tag.type == nbt::kString) return no(why, "Unknown item modifier '" + full_name(tag) + "'");
+    if (tag.type != nbt::kCompound) return no(why, "Not an item modifier");
+    if (!tag.get("type")) return missing(why, "type");
+    const std::string name = full_name(tag.get("type"));
+    if (const nbt::Tag condition = tag.get("condition"))
+        if (!condition_of(condition, out.condition.emplace_back(), why)) return false;
+    if (!fields_of(tag, plain_name(name), name, out, why)) return false;
+    out.rounds = rounds_of(out);
+    return true;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- the interface
@@ -975,16 +1014,11 @@ bool read_item_modifier(nbt::Tag tag, ItemModifier& out, std::string& why) {
     if (tag.type == nbt::kList) {  // SequenceFunction.INLINE_CODEC
         out.kind = ItemModifier::kSequence;
         for (const nbt::Tag t : tag.elements())
-            if (!read_item_modifier(t, out.terms.emplace_back(), why)) return false;
+            if (!typed_modifier(t, out.terms.emplace_back(), why)) return false;
+        out.rounds = rounds_of(out);
         return true;
     }
-    if (tag.type == nbt::kString) return no(why, "Unknown item modifier '" + full_name(tag) + "'");
-    if (tag.type != nbt::kCompound) return no(why, "Not an item modifier");
-    if (!tag.get("type")) return missing(why, "type");
-    const std::string name = full_name(tag.get("type"));
-    if (const nbt::Tag condition = tag.get("condition"))
-        if (!condition_of(condition, out.condition.emplace_back(), why)) return false;
-    return fields_of(tag, plain_name(name), name, out, why);
+    return typed_modifier(tag, out, why);
 }
 
 ItemStack modified(const ItemModifier& how, const ItemStack& stack, const ModifierContext& ctx) {
@@ -1031,6 +1065,7 @@ bool put_within(ItemStack& stack, u32 type, const std::vector<ItemStack>& items,
             if (!present) continue;
         }
         item::put_template(value, items[i]);
+        if (value.len > item::kMaxPatchBytes) return false;  // (each may be as large as all of them may be together)
     }
     if (item::check_value(type, {value.data, value.len}, read, item::Known::kAll) != item::Verdict::kOk) return false;
     item::PatchBuilder patch(stack.patch());
