@@ -496,6 +496,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         tick_boots(row);
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
+    if (UNLIKELY(speeds_until_ != 0)) {  // Entity.computeSpeed: a spear is held out somewhere, or was of late
+        if (speeds_until_ >= entity_tick_)
+            note_known_speed(slot, row);
+        else
+            speeds_until_ = 0;
+    }
     // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
     Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
@@ -634,6 +640,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
                 // What a thought does to its mob's velocity - a leap, a blow that throws it back - it does to the
                 // entity's: which is, for the length of the thought, what its base tick left of it.
                 ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+                // LivingEntity.updatingUsingItem, behind baseTick and before aiStep: what it uses in a hand has a tick of it.
+                if (UNLIKELY(mob_uses(row)) && !mob_use_tick(row, *mind)) return;
                 MobTick t = tick_of(slot, row, *mind, kind);
                 think(t);
                 if (UNLIKELY((row = t.row) == kNone)) return;

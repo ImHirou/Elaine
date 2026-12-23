@@ -209,7 +209,30 @@ struct Behaviors {
     static void tempt_tick(T& t, const Row& row, void* state);
     static void tempt_stop(T& t, const Row& row, void* state);
     static bool follow_adult_trigger(T& t, const Row& row, void* state);
+    // ---- behaviors_weapons.cpp: a crossbow, and a spear that is held out
+    static bool crossbow_can_start(T& t, const Row& row, void* state);
+    static void crossbow_tick(T& t, const Row& row, void* state);
+    static void crossbow_stop(T& t, const Row& row, void* state);
+    static void strafe(T& t, float forwards, float right);  // MoveControl.strafe
+    static bool able_to_stab(T& t);
+    static i32 spear_status(const T& t);
+    static bool spear_approach_can_start(T& t, const Row& row, void* state);
+    static void spear_approach_start(T& t, const Row& row, void* state);
+    static bool spear_approach_can_still_use(T& t, const Row& row, void* state);
+    static void spear_approach_tick(T& t, const Row& row, void* state);
+    static void spear_approach_stop(T& t, const Row& row, void* state);
+    static bool spear_attack_can_start(T& t, const Row& row, void* state);
+    static void spear_attack_start(T& t, const Row& row, void* state);
+    static bool spear_attack_can_still_use(T& t, const Row& row, void* state);
+    static void spear_attack_tick(T& t, const Row& row, void* state);
+    static void spear_attack_stop(T& t, const Row& row, void* state);
+    static bool spear_retreat_can_start(T& t, const Row& row, void* state);
+    static void spear_retreat_start(T& t, const Row& row, void* state);
+    static bool spear_retreat_can_still_use(T& t, const Row& row, void* state);
+    static void spear_retreat_tick(T& t, const Row& row, void* state);
+    static void spear_retreat_stop(T& t, const Row& row, void* state);
     // ---- behaviors_fight.cpp: whom it is after, and how it hits
+    static u32 attack_target(T& t);  // ATTACK_TARGET, where that is still somebody; kNone: gone
     static bool start_attacking_trigger(T& t, const Row& row, void* state);
     static bool walk_to_attack_trigger(T& t, const Row& row, void* state);
     static bool melee_trigger(T& t, const Row& row, void* state);

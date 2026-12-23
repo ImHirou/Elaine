@@ -238,7 +238,8 @@ GOALS = {
                                                     "target.TargetGoal": "49958e882dbb"}},
     # ---- rows that are there and never run
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
-    "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
+    # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
+    "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
@@ -893,7 +894,7 @@ PORTED_MOBS = {
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
-            ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
             ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
@@ -1223,7 +1224,7 @@ PORTED_MOBS = {
     },
     # server/mobs/mob_zombified_piglin.cpp: a zombie of the nether that is neutral (NeutralMob, as an enderman is), calls
     # its kind when it is after somebody, is made with a golden sword - or one time in twenty a golden spear, whose use is
-    # SpearUseGoal's (left out) - and never drowns. Its rows are Zombie.registerGoals with its own addBehaviourGoals.
+    # SpearUseGoal's (tools/mcgen/mobs/spears.py) - and never drowns. Its rows are Zombie.registerGoals with its own addBehaviourGoals.
     "ZombifiedPiglin": {
         "class": ENTITY + "monster.zombie.ZombifiedPiglin",
         "ambient": "entity.zombified_piglin.ambient", "baby": (0.49, 0.98, 0.78),
@@ -1233,7 +1234,7 @@ PORTED_MOBS = {
             ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
             # (addBehaviourGoals)
-            ("goal", 1, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 1, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 2, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
@@ -1667,6 +1668,7 @@ PORTED_MOBS = {
             ("goal", 3, "TemptGoal", "1.25d, &ZombieHorse.lambda$addBehaviourGoals$0, 0", {"speed": 1.25, "items": "#zombie_horse_food"}),
         ],
         "lambdas": {"lambda$addBehaviourGoals$0": "return i.is(ItemTags.ZOMBIE_HORSE_FOOD);"},
+        "reads": {"chargeSpeedModifier": "return 1.4f;"},      # (Goals::charge_speed: goals_weapons.cpp)
         "declares": {
             "createAttributes": "engine", "interact": "ported", "removeWhenFarAway": "engine", "isMobControlled": "ported",
             "randomizeAttributes": "ported", "generateZombieHorseJumpStrength": "ported", "generateZombieHorseSpeed": "ported",
@@ -1674,7 +1676,7 @@ PORTED_MOBS = {
             "getEatingSound": "ported", "getBreedOffspring": "engine", "canFallInLove": "ported", "addBehaviourGoals": "ported",
             "finalizeSpawn": "ported", "mobInteract": "ported", "canUseSlot": "ported", "canBeLeashed": "elsewhere",
             "isFood": "engine", "sunProtectionSlot": "ported", "getQuadLeashOffsets": "client",
-            "getDefaultDimensions": "engine", "chargeSpeedModifier": "left out: no mob uses a spear yet", "canAgeUp": "ported",
+            "getDefaultDimensions": "engine", "chargeSpeedModifier": "ported", "canAgeUp": "ported",
         },
     },
     "Llama": {      # server/mobs/mob_llama.cpp
