@@ -116,7 +116,8 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
-// ...and of the version that says at its end what it did - its statistics, its advancements, the recipes it knows -, since
+// ...and of the version that says at its end what it did - its statistics, its advancements, the recipes it knows - and which
+// places it keeps for a trigger (where it left for the nether, where a blast threw it, from where its fall counts), since
 // version 17 where its bad omen became a raid omen, who sits on its shoulders and for how long it has not slept, and since
 // version 16 what it rode - behind how often a warden's coming was told it, which stands there since version 15, who hurt it,
 // since version 14, and whether it has seen the credits and how long no portal takes it, since version 13.
@@ -200,10 +201,10 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, what
-    // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, and how long it has
-    // been awake, a number.
+    // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, how long it has been
+    // awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more.
     ASSERT_EQ(file.back(), 0);
-    file.resize(file.size() - 20);
+    file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2));
     ASSERT_EQ(file.back(), 0);
     file.pop_back();
     file[0] = 13;
@@ -282,6 +283,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.since_rest = 72001;  // it has not slept for three days
     // What it did, each of the three as its own class writes it - bytes that nobody asks about here -, and nothing of the second.
     d.stats = {1, 2, 3}, d.recipes.assign(130, 0x5A);
+    // It is in the nether, and left for it from there; and a charge of wind has just thrown it. (No other blast has.)
+    d.left_for_nether.put(-100.5, 65.0, 2402.25), d.impulse.put(1.5, 70.25, -3.0), d.impulse_grace = 37;
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -293,7 +296,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                        be64(0x2122232425262728ull) + be64(0x292A2B2C2D2E2F30ull) + be32(9) + be32(1100) + be32(3) + be32(150) +
                        Bytes{0xC8, 0x01} + Bytes(200, 0xA5) + Bytes{1} + be32(0xFFFFFFF9u) + be32(71) + be32(300) + Bytes{0} +
                        vi(static_cast<u32>(parrot.size())) + parrot + be32(72001) + Bytes{3, 1, 2, 3} + Bytes{0} +
-                       Bytes{0x82, 0x01} + Bytes(130, 0x5A);
+                       Bytes{0x82, 0x01} + Bytes(130, 0x5A) + Bytes{1 | 4} + f64(-100.5) + f64(65.0) + f64(2402.25) + f64(1.5) +
+                       f64(70.25) + f64(-3.0) + Bytes{37};
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
@@ -372,20 +376,28 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.stats, d.stats);
     EXPECT_TRUE(back.advancements.empty());
     EXPECT_EQ(back.recipes, d.recipes);
+    ASSERT_TRUE(back.left_for_nether.set && back.impulse.set);
+    EXPECT_TRUE(std::ranges::equal(back.left_for_nether.at, d.left_for_nether.at));
+    EXPECT_TRUE(std::ranges::equal(back.impulse.at, d.impulse.at));
+    EXPECT_FALSE(back.thrown_at.set);
+    EXPECT_EQ(back.impulse_grace, 37);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 17 says nothing of what it did, one of version 16 nothing of a raid omen's place, of who sits on it and
+    // A file of version 17 says nothing of what it did nor of the places it keeps, one of version 16 nothing of a raid omen's place, of who sits on it and
     // of how long it has been awake, one of version 15 nothing of what it rode, one of the version before that nothing of a
     // warden, one of before that that nobody hurt it, and one before that neither whether it has seen the credits nor of a
     // portal: it has not, and any portal takes it. (The first four are how far from the end each begins.)
     constexpr usize kAwake = 4, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
-    const usize kDid = 4 + 1 + 2 + 130, kSat = kDid + kAwake + 1 + 1 + parrot.size(), kOmen = kSat + 1 + 3 * 4,
+    constexpr usize kPlaces = 1 + 6 * 8 + 1;
+    const usize kDid = 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(), kOmen = kSat + 1 + 3 * 4,
                 kRode = kOmen + 2 + 200;
     Bytes before = expected;
     before[0] = 17;
     before.resize(before.size() - kDid);
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
     EXPECT_TRUE(back.stats.empty() && back.advancements.empty() && back.recipes.empty());
+    EXPECT_FALSE(back.left_for_nether.set || back.thrown_at.set || back.impulse.set);
+    EXPECT_EQ(back.impulse_grace, 0);
     EXPECT_EQ(back.since_rest, 72001);
     before = expected;
     before[0] = 16;
@@ -435,12 +447,12 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_TRUE(refused(kOmen, 2)) << "there is a place, or there is none";
     EXPECT_TRUE(refused(kSat + 12, 0x80)) << "a place where nobody can have stood";
     EXPECT_TRUE(refused(kSat + 4, 0x7F)) << "nor there";
-    EXPECT_TRUE(refused(kAwake + parrot.size(), 9)) << "whoever sits there is a compound";
-    EXPECT_TRUE(refused(kAwake + 1, 1)) << "...that ends";
-    EXPECT_TRUE(refused(kAwake + parrot.size() + 1, static_cast<u8>(parrot.size() + 1))) << "a byte behind it";
-    EXPECT_TRUE(refused(kAwake + parrot.size() + 1, static_cast<u8>(parrot.size() - 1))) << "fewer than it is long";
-    EXPECT_TRUE(refused(kAwake, 0x80)) << "awake for less than no time";
-    EXPECT_FALSE(refused(kAwake, 0x7F)) << "...and for as long as an int counts";
+    EXPECT_TRUE(refused(kDid + kAwake + parrot.size(), 9)) << "whoever sits there is a compound";
+    EXPECT_TRUE(refused(kDid + kAwake + 1, 1)) << "...that ends";
+    EXPECT_TRUE(refused(kDid + kAwake + parrot.size() + 1, static_cast<u8>(parrot.size() + 1))) << "a byte behind it";
+    EXPECT_TRUE(refused(kDid + kAwake + parrot.size() + 1, static_cast<u8>(parrot.size() - 1))) << "fewer than it is long";
+    EXPECT_TRUE(refused(kDid + kAwake, 0x80)) << "awake for less than no time";
+    EXPECT_FALSE(refused(kDid + kAwake, 0x7F)) << "...and for as long as an int counts";
     Bytes wrong = expected;
     wrong.pop_back();
     EXPECT_FALSE(read_player(wrong, back)) << "cut short";

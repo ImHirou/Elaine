@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/persist.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
@@ -1138,6 +1139,10 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
         p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
+        // ...entered_nether_pos and last_explosion_impact_pos (what blew up is in no file: null), and LivingEntity's impulse
+        p.deeds.left_for_nether = saved->left_for_nether, p.deeds.thrown_at = saved->thrown_at;
+        p.impulse = saved->impulse.set, p.impulse_grace = saved->impulse_grace;
+        p.impulse_x = saved->impulse.at[0], p.impulse_y = saved->impulse.at[1], p.impulse_z = saved->impulse.at[2];
         for (u32 side = 0; side < 2; ++side)  // ...ShoulderEntityLeft, ShoulderEntityRight
             if (UNLIKELY(!saved->shoulders[side].empty())) put_on_shoulder(pi, side, std::move(saved->shoulders[side]));
         p.since_rest = saved->since_rest;  // (vanilla's is in the player's stats/<uuid>.json)
@@ -1455,6 +1460,7 @@ void Game::respawn(u32 pi) {
     p.swing_tick = kNever;
     p.xp.last_level_up = 0;
     reset_impulse(pi);
+    p.deeds.next_life();  // (...what it was in the middle of; but where it left for the nether from it goes on knowing)
     // Nor do the portals let it be (portalCooldown), and it is in none (portalProcess, which restoreFrom hands on to one
     // that comes back whole).
     ents_.make_cold(pi).portal_cooldown = 0;
@@ -1528,6 +1534,9 @@ void Game::respawn(u32 pi) {
     // restartClientLoadTimerAfterRespawn: it waits no more, and nothing hurts it until its client has its level.
     p.dead = false;
     p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
+    // handleClientCommand, behind it, of one whose credits are over: "CHANGED_DIMENSION.trigger(player, Level.END,
+    // Level.OVERWORLD)" - whatever dimension it stands in now.
+    if (whole) Criteria::changed_dimension(*this, pi, kEndDimension, kOverworldDimension);
 }
 
 void Game::on_leave(u32 ri, const InHeader& h) {
@@ -1702,6 +1711,9 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
+    d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
+    if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
+    d.impulse_grace = p.impulse_grace;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = p.since_rest;
     const auto keep = [&](std::vector<u8>& into, const auto& of) {

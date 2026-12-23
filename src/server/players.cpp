@@ -24,6 +24,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/tracks.hpp"
 
 namespace server {
 
@@ -235,6 +236,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         phys::Motion goes = motion_of(pi);
         const bool jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
         keep_velocity(pi, goes);
+        Tracks::moved(*this, pi, from);
         // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
         // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
         if (UNLIKELY(jumped)) cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
@@ -271,7 +273,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         // behind it: ice may make something of what grew in the water.)
         if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
         fall_on(pi, on, at, fell, p.shift);
-        movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
+        Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
     }
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more

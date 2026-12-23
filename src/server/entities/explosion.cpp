@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/tracks.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -265,6 +266,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             begin_impulse(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
         else
             players_[pi].impulse_grace = 0;
+        Tracks::thrown(*this, pi, source);
         if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying)) hitPlayers.put(player,
         // knockback)"

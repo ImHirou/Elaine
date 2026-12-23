@@ -575,6 +575,10 @@ bool Game::killed_entity(u32 row, const DamageSource& source) {
     if (source.cause == entity::kNoEntity) return true;
     const u32 killer = ents_.by_slot(source.cause);
     if (killer == kNone) return true;
+    if (killer < players_.size()) {  // Player.killedEntity: "awardStat(Stats.ENTITY_KILLED.get(entity.getType())); return true"
+        award_stat(killer, stat::killed(ents_.type[row]));
+        return true;
+    }
     if (std::binary_search(std::begin(mobs::kZombies), std::end(mobs::kZombies), ents_.type[killer]))
         return zombie_killed(killer, row);
     const ai::Mind* m = mind_of(source.cause);

@@ -28,6 +28,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/records/tracks.hpp"
 
 namespace server {
 
@@ -735,6 +736,7 @@ void Game::arrive(Traveller& t) {
         Arrival on = a;
         on.kind = t.placed.on_kind;
         on.from = static_cast<u8>(dimension_);
+        if (on.left == Arrival::kNoOther) on.left = data.dimension;
         if (mark_leaving(pi, t.placed.on, on)) {
             Departure& d = *departure_of(pi);
             d.vehicle = std::move(t.vehicle);
@@ -770,6 +772,11 @@ void Game::arrive(Traveller& t) {
         apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
         prepare_tracker();
         tracker_.appear(pi, out_.data());
+        // "this.triggerDimensionChangeTriggers(oldLevel)" - and, a little before it, "if (lastDimension == Level.OVERWORLD &&
+        // newLevel.dimension() == Level.NETHER) enteredNetherPosition = position()": where it stood as it left, as its file has
+        // it. (One that could be placed nowhere, and is back, has changed none.)
+        const u32 old = a.left == Arrival::kNoOther ? data.dimension : a.left;
+        if (LIKELY(old != dimension_)) Tracks::changed_dimension(*this, pi, old, {data.x, data.y, data.z});
         if (UNLIKELY(c.used.item != 0)) stop_used_before(pi, c.used);  // "this.stopUsingItem()"
         send(pi, cb::PlayerAbilities{p.abilities().flags});
         send_level_info(pi);

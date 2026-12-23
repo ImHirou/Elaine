@@ -69,6 +69,7 @@
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/precipitation.hpp"
+#include "server/records/deeds.hpp"
 #include "server/records/records.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/files.hpp"
@@ -213,6 +214,7 @@ class Game {
     struct Slots;     // Entity.getSlot, Container.getSlot (server/items/slots.hpp)
     struct Sculk;     // a charge of sculk as it spreads (server/blocks/sculk.cpp)
     struct Criteria;  // the triggers of advancements (server/records/criteria.hpp)
+    struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -435,6 +437,7 @@ class Game {
         struct Stabbed {
             entity::Handle whom;
             u64 at;
+            bool lives;  // "e instanceof LivingEntity": it may be gone when they are counted (SPEAR_MOBS)
         };
         std::vector<Stabbed> stabbed;
         // ---- what it is using (server/items/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
@@ -543,6 +546,8 @@ class Game {
         i64 shouldered_at = 0;
         // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
         Records records;
+        // ...and what it is in the middle of, of which a trigger asks how far it went (Game::Tracks: server/records/tracks.hpp).
+        Deeds deeds;
         // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
         // where what listens is (server/records/advancements.cpp).
         u64 listens = 0;
@@ -1399,6 +1404,8 @@ class Game {
         i32 flashes = 0;           // ...how often it is seen again
         bool visual = false;       // visualOnly
         entity::Handle cause = 0;  // whose it is; 0: nobody's. (Vanilla asks it for one criterion alone, CHANNELED_LIGHTNING.)
+        i32 fires = 0;             // blocksSetOnFire: a criterion's to ask as well (LightningBoltPredicate)
+        std::vector<entity::Handle> hit;  // hitEntities: who is no bystander of it (LIGHTNING_STRIKE)
     };
     std::vector<Bolt> bolts_;  // (each there for a second or so)
     // Whom a bolt has changed, and which the last was that did: MushroomCow.lastLightningBoltUUID - kept while there is any bolt,
@@ -1414,10 +1421,11 @@ class Game {
     Bolt* bolt_of(u32 slot);
     u32 add_bolt(Uuid uuid, double x, double y, double z, float yaw, float pitch);
     void bolt_gone(u32 slot);
-    void bolt_lights(proto::BlockPos pos, u32 more);
+    i32 bolt_lights(proto::BlockPos pos, u32 more);  // how many
+    void bolt_seen(const Bolt& bolt, double x, double y, double z);
     void bolt_powers_rod(proto::BlockPos pos);
     void bolt_cleans_copper(proto::BlockPos struck);
-    void bolt_hits(u32 slot, double x, double y, double z);
+    void bolt_hits(Bolt& bolt, double x, double y, double z);
     bool changed_before(u32 row, u32 bolt);
     bool pig_struck(u32 row);
     // ...and where it comes from: ServerLevel.tickThunder.
@@ -1470,12 +1478,14 @@ class Game {
         entity::Handle who;
         u32 part;  // of a dragon: which
         u32 next;
+        u32 killed = kNone;  // piercedAndKilledEntities: what it was, if it died of that
     };
     std::vector<Pierced> pierced_;
     u32 pierced_free_ = kNone;
     bool has_pierced(const Shot& s, entity::Handle who, u32 part) const;
     void pierce(Shot& s, entity::Handle who, u32 part);
     void forget_pierced(Shot& s);
+    void arrow_killed(u32 slot, u32 owner, entity::Handle target, u32 type);
     void arrow_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void enter_still_grid(u32 slot, double x, double z, float width);
     void leave_still_grid(u32 slot);
@@ -3350,6 +3360,8 @@ class Game {
     void keep_untickable(u32 slot);
     bool hurt(u32 row, const DamageSource& source, float damage);
     bool hurt_living(u32 row, const DamageSource& source, float damage);
+    void tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, float kept_off);
+    u32 player_behind_hit(const DamageSource& source) const;
     bool hurt_item(u32 row, const DamageSource& source, float damage);
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
     i32 safe_for(u32 row) const;
@@ -3366,7 +3378,7 @@ class Game {
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float disables_blocking(u32 row) const;
-    float after_magic(u32 row, const DamageSource& source, float damage) const;
+    float after_magic(u32 row, const DamageSource& source, float damage);
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
@@ -3450,8 +3462,9 @@ class Game {
     void tick_player_body(u32 pi);
     // (mob effects, of what only server/entities/effects.cpp calls)
     void effect_modifiers(u32 row, u32 effect, i32 amplifier);
-    void on_effect_added(u32 row, const entity::Effect& e);
-    void on_effect_updated(u32 row, const entity::Effect& e, bool refresh);
+    // (`source`: the row of who gave it, for the trigger effects_changed; kNone: "source == null".)
+    void on_effect_added(u32 row, const entity::Effect& e, u32 source);
+    void on_effect_updated(u32 row, const entity::Effect& e, bool refresh, u32 source);
     void on_effect_removed(u32 row, const entity::Effect& e);
     void effect_to_riders(u32 row, const entity::Effect& e, bool gone);
     void effect_moves(u32 row, u32 effect);
@@ -3475,6 +3488,7 @@ class Game {
     bool can_crit(u32 pi, u32 row) const;
     void attack(u32 pi, u32 row, u32 part = kNone);
     void extra_knockback(u32 pi, u32 row, float amount, const double old[3], const Thrown& by);
+    void damage_stats_and_hearts(u32 pi, entity::Handle target, u32 type, float old_health, const double (&middle)[3]);
     void gather_near(const world::Aabb& area);
     void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
     // Level.getEntitiesOfClass, of what lives, moves or stands in a grid: `fn(row)` for whoever touches `area` - players that
@@ -4887,7 +4901,7 @@ class Game {
     void tick_shrieker(world::BlockState state, proto::BlockPos pos);
     void shrieker_gone(u32 gadget, world::BlockState state, proto::BlockPos pos);
     void shrieker_respond(proto::BlockPos pos, world::BlockState state, i32 level);
-    void apply_darkness_around(double x, double y, double z, double radius);
+    void apply_darkness_around(double x, double y, double z, double radius, u32 source = kNone);  // (`source`: a row)
     bool summon_warden(proto::BlockPos start);  // SpawnUtil.trySpawnMob, whose tries are heard. False: there was room nowhere.
     static void tick_warnings(Warnings& w);
     bool try_warn(proto::BlockPos pos, u32 trigger, i32& level);

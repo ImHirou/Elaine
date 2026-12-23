@@ -359,6 +359,9 @@ inline constexpr u8 kHeardNothing = 4;                        // ...and a step t
 inline constexpr u8 kHitGround = 1;  // GameEvent.HIT_GROUND: it had fallen, and came down (on fell_on)
 inline constexpr u8 kBounced = 2;    // GameEvent.BOUNCE
 inline constexpr u8 kFlapped = 4;    // GameEvent.FLAP
+// Body::fall_over: a fall ended with no landing - where the body is as the call returns, or, of a player's way (player_moved),
+// where that began: a fast fall looks ahead for what breaks it, before it goes there.
+inline constexpr u8 kFallOver = 1, kFallOverAhead = 2;
 // Body::hurts: what a tick found that hurts something alive, each once a tick.
 inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
 inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
@@ -409,6 +412,8 @@ struct Body {
     // stroke in water (waterSwimSound, as loud as swim_volume) - set here; whoever makes the sound takes it.
     u8 heard = 0;
     u8 happened = 0;  // k*: a game event each, set here; whoever posts them takes it
+    u8 fall_over = 0;  // Entity.resetFallDistance ran (kFallOver, kFallOverAhead) - set here, but for a fall that `landed` ends:
+                       // the keeper of a player takes it (ServerPlayer.resetFallDistance), nobody else asks
     float splash_volume = 0;
     double water_height = 0;  // getFluidHeight(FluidTags.WATER): how far over its feet water stands
     double lava_height = 0;   // ...and lava. isInLava() is "not its first tick, and this is not nothing"
