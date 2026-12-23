@@ -303,8 +303,8 @@ SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 
                 "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
-# jumpInLiquid: Mob's is phys::jump's own (whether its navigation may float), a bee's is FLIES' `liquid_jump`. A magma cube's -
-# higher in lava - is not here: nothing here has one jump, until it thinks.
+# jumpInLiquid: Mob's is phys::jump's own (whether its navigation may float), a bee's is FLIES' `liquid_jump`. A magma cube's is
+# not here (in lava its velocity up is 0.22 and a twentieth of its size, whatever it was): nothing has one jump until it thinks.
 LIQUID_JUMPERS = {"Mob", "Bee", "MagmaCube"}
 # Classes that move in a way of their own - by one of the methods above, or by writing their
 # velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop).

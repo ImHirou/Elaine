@@ -65,6 +65,7 @@ TEST(Fish, HaveTheirCodeBehindTheirHooks) {
         EXPECT_TRUE(h.acts && h.stays && h.persists && h.interact) << type;
         EXPECT_EQ(h.touched != nullptr, type == et::kPufferfish) << type;
         EXPECT_EQ(h.before != nullptr, type == et::kPufferfish) << type;
+        EXPECT_EQ(h.size != nullptr, type == et::kPufferfish) << type;  // (its tick changes how large it is)
         EXPECT_EQ(h.finalize != nullptr, type != et::kPufferfish) << type;
         EXPECT_EQ(h.made != nullptr, type != et::kPufferfish) << type;
         EXPECT_NE(h.after, nullptr) << type;
