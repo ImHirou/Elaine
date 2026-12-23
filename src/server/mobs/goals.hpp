@@ -259,6 +259,9 @@ struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
     bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
 };
+struct TamableOwn {   // TamableAnimal (whose it is, and whether it sits, are the entity's: Cold::owner, tame)
+    bool water_free;  // its FollowOwnerGoal runs: "setPathfindingMalus(PathType.WATER, 0.0f)" (Game::malus_of)
+};
 // Which class keeps which of them: by the class's number, the struct above - or one of a family's own (server/mobs/own/).
 template <u32 kNumber>
 struct OwnOf {
@@ -293,6 +296,7 @@ MOBS_OWN(Creaking, CreakingOwn)
 MOBS_OWN(SkeletonHorse, SkeletonHorseOwn)
 MOBS_OWN(Llama, LlamaOwn)
 MOBS_OWN(TraderLlama, TraderLlamaOwn)
+MOBS_OWN(TamableAnimal, TamableOwn)
 
 }  // namespace server
 
@@ -364,6 +368,14 @@ struct GoalOps {
     // What making the goal does to its mob (a FloatGoal: "mob.getNavigation().setCanFloat(true)").
     void (*made)(ai::Mind& mind, const Row& row) = nullptr;
 };
+// Whom a goal of a family takes and nobody else (its `selector`: a word of the family's SELECTORS): `bool kSelectFn<word>(t,
+// who)`, asked of a type the row names - by a NearestAttackableTargetGoal, a NonTameRandomTargetGoal, an AvoidEntityGoal, a
+// LookAtPlayerGoal.
+#define MOBS_DECLARE_SELECTOR(word) bool kSelectFn##word(const Game::MobTick& t, u32 who);
+MOBS_SELECTORS(MOBS_DECLARE_SELECTOR)
+#undef MOBS_DECLARE_SELECTOR
+bool named_select(const Game::MobTick& t, u32 select, u32 who);  // (by GoalRow::select, which is not 0)
+
 // By kind (gen::mobs::kGoal*). A kind that is left out has no functions, and its rows never run.
 extern const GoalOps kGoalOps[mobs::kGoalKinds];
 // ...and by name, which is how one is entered: `constinit const GoalOps kGoalOpsFloat = {.can_use = ..., };` in the file that has
@@ -599,6 +611,29 @@ struct Goals {
     static bool to_lava_can_continue(T& t, const Row& row, void* state);
     static void to_lava_start(T& t, const Row& row, void* state);
     static void to_lava_tick(T& t, const Row& row, void* state);
+    // ---- goals_tame.cpp: what is tame (a NonTameRandomTargetGoal is a NearestAttackableTargetGoal, a TamableAnimalPanicGoal a
+    // PanicGoal: their functions, with what is their own)
+    static bool sit_can_use(T& t, const Row& row, void* state);
+    static bool sit_can_continue(T& t, const Row& row, void* state);
+    static void sit_start(T& t, const Row& row, void* state);
+    static void sit_stop(T& t, const Row& row, void* state);
+    static bool follow_owner_can_use(T& t, const Row& row, void* state);
+    static bool follow_owner_can_continue(T& t, const Row& row, void* state);
+    static void follow_owner_start(T& t, const Row& row, void* state);
+    static void follow_owner_stop(T& t, const Row& row, void* state);
+    static void follow_owner_tick(T& t, const Row& row, void* state);
+    static void place_of(T& t, u64 who, double at[4]);
+    static void wade(T& t, bool freely);
+    static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
+    static void owner_hurt_by_start(T& t, const Row& row, void* state);
+    static bool owner_hurt_can_use(T& t, const Row& row, void* state);
+    static void owner_hurt_start(T& t, const Row& row, void* state);
+    static bool non_tame_can_use(T& t, const Row& row, void* state);
+    static bool non_tame_can_continue(T& t, const Row& row, void* state);
+    static void tame_panic_tick(T& t, const Row& row, void* state);
+    static const u16 kFollowOwnerState;
+    static bool target_selected(const T& t, const Row& row, u32 other);  // goals_target.cpp: TargetingConditions.selector
 };
 
 }  // namespace server

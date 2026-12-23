@@ -3550,7 +3550,7 @@ ENTITY_DATA_CLASSES = [
 SHOWN_BY_HAND = {
     **dict.fromkeys(["chicken", "cow", "mushroom_cow", "pig", "sheep", "polar_bear", "creeper", "spider", "skeleton", "bogged", "enderman", "shulker",
                      "blaze", "snow_golem", "iron_golem", "armadillo", "zoglin", "abstract_horse", "camel", "hoglin", "sniffer", "goat", "ender_dragon",
-                     "frog", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
+                     "frog", "tamable_animal", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
                      "salmon", "tropical_fish", "tadpole"], "all"),
     "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kConverting", "kVillagerData"], "villager": ["kVillagerData"],
     "cat": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],

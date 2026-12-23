@@ -133,8 +133,8 @@ constexpr std::string_view kVillagerKeys[] = {"Offers",      "Inventory",       
 constexpr std::string_view kZombieVillagerKeys[] = {"Offers",        "Gossips",     "Xp",
                                                     "CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
 constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "DrownedConversionTime"};
-constexpr std::string_view kCatKeys[] = {"Owner", "Sitting", "CollarColor"};
-constexpr std::string_view kNautilusKeys[] = {"Owner", "Sitting", "Brain"};
+constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
+constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
 constexpr std::string_view kPiglinKeys[] = {
     "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
@@ -264,6 +264,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     if (entity::is_boat(type)) read_boat_tag(type, tag, out);  // (each in its own file: docs/conventions/riding.md)
     if (entity::is_cart(type)) read_cart_tag(type, tag, out);
     if (entity::is_horse(type)) read_horse_tag(type, tag, out);
+    if (entity::is_tamable(type)) read_tame_tag(tag, c);  // (server/mobs/tame.cpp)
     if (out.horse.unread) {
         why = "Items with components this server does not read";
         return false;
@@ -660,7 +661,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until || c.figure ||
-        c.from_bucket || !c.unread.empty())
+        c.from_bucket || !c.unread.empty() || c.tame || c.told_to_sit || c.owner.some)
         out.has_cold = true;
     return true;
 }
@@ -778,6 +779,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (UNLIKELY(entity::is_boat(type))) take_boat_tag(slot, std::move(t.boat));
         if (UNLIKELY(entity::is_cart(type))) take_cart_tag(slot, std::move(t.cart));
         if (UNLIKELY(entity::is_horse(type))) take_horse_tag(slot, std::move(t.horse));
+        if (UNLIKELY(entity::is_tamable(type))) tame_loaded(ents_.by_slot(slot));
         if (UNLIKELY(entity::is_zombie_body(ents_.type[ents_.by_slot(slot)])))
             zombie_body_loaded(ents_.by_slot(slot), (monster.monster & cold::kBabyZombie) != 0, t.cure_time,
                                t.has_cure_starter ? &t.cure_starter : nullptr);
@@ -1186,6 +1188,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (entity::is_boat(ents_.type[row])) write_boat_tag(row, w, false);
     if (entity::is_cart(ents_.type[row])) write_cart_tag(row, w, false);
     if (entity::is_horse(ents_.type[row])) write_horse_tag(row, w, false);
+    if (entity::is_tamable(ents_.type[row])) write_tame_tag(row, w, false);
     if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     write_own_tag(row, w, false);

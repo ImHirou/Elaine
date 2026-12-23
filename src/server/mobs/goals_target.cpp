@@ -82,6 +82,30 @@ void Goals::target_stop(T& t, const Row&, void* state) {
 
 // ---------------------------------------------------------------------------- NearestAttackableTargetGoal
 
+// TargetingConditions.selector, of whom a NearestAttackableTargetGoal's row names one that asks more than a type: kSelectAngryAt
+// - a zombified piglin's "this::isAngryAt": only whom it is angry at (NeutralMob.isAngryAt) -, kSelectBabyOnLand -
+// Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()".
+bool named_select(const Game::MobTick& t, u32 select, u32 who) {
+    static constexpr bool (*kNamed[])(const Game::MobTick&, u32) = {
+#define MOBS_SELECTOR(word) kSelectFn##word,
+        MOBS_SELECTORS(MOBS_SELECTOR)
+#undef MOBS_SELECTOR
+            nullptr};
+    return kNamed[select - 1](t, who);
+}
+
+bool Goals::target_selected(const T& t, const Row& row, u32 other) {
+    Game& g = t.g;
+    if (UNLIKELY(row.select != 0) && !named_select(t, row.select, other)) return false;
+    if (row.opts & mobs::kSelectAngryAt) return g.angry_at(t.row, t.mind, other);
+    if (row.opts & mobs::kSelectBabyOnLand) {
+        const entity::Cold* c = g.ents_.cold(other);
+        const u32 slot = g.ents_.slot[other];
+        return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
+    }
+    return true;
+}
+
 bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     TargetState& s = *static_cast<TargetState*>(state);
     Game& g = t.g;
@@ -96,16 +120,13 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
     how.range = follow_distance(g.ents_.attrs.value(t.slot, attr::kFollowRange), row.kind);
     u32 found;
     if (row.opts & mobs::kOptPlayers) {
-        // kSelectAngryAt - a zombified piglin's "this::isAngryAt": only whom it is angry at (NeutralMob.isAngryAt).
-        const bool angry_at = (row.opts & mobs::kSelectAngryAt) != 0;
-        found = g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z,
-                                 [&](u32 who) { return !angry_at || g.angry_at(t.row, t.mind, who); });
+        found =
+            g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [&](u32 who) { return target_selected(t, row, who); });
     } else {
         // "getEntitiesOfClass(targetType, getTargetSearchArea(getFollowDistance()), e -> true)": its box, wider by the
         // follow range every way.
         world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
         for (u32 a = 0; a < 3; ++a) area.min[a] -= how.range, area.max[a] += how.range;
-        const bool baby_on_land = (row.opts & mobs::kSelectBabyOnLand) != 0;
         // kSelectGrown - a polar bear's of a fox: "!this.isBaby()", of the mob itself, the same for every one it asks of.
         if (UNLIKELY(row.opts & mobs::kSelectGrown) && g.age_of(t.row) < 0) {
             s.target = 0;
@@ -118,13 +139,7 @@ bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
                 t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
         } else {
             found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
-                                 [&](u32 other) {
-                                     if (!baby_on_land) return true;
-                                     // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
-                                     const entity::Cold* c = g.ents_.cold(other);
-                                     const u32 slot = g.ents_.slot[other];
-                                     return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
-                                 });
+                                 [&](u32 other) { return target_selected(t, row, other); });
         }
     }
     s.target = found == kNone ? 0 : g.ents_.handle(found);
@@ -181,10 +196,10 @@ void Goals::hurt_by_start(T& t, const Row& row, void* state) {
 
 // HurtByTargetGoal.alertOthers - and ZombifiedPiglin.alertOthers, which is the same walk: whoever of `types` is about -
 // within the follow range, ten blocks up and down - and is not this one, has no target yet and is no ally of `whom`
-// (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be), is after `whom` too
-// ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther, "!other.isBaby()" - a cub is not
-// called. (Not here: HurtByTargetGoal's test of a TamableAnimal - one whose owner is not this one's is not called -, as no
-// tamable animal thinks; ZombifiedPiglin's walk has none.)
+// (there are no teams, and an illager calls nobody against an illager: a raider's hit it lets be; what is tame is one of whose
+// it is), is after `whom` too ("other.setTarget(...)": its class's setTarget). `grown_only`: a polar bear's alertOther,
+// "!other.isBaby()" - a cub is not called. Of what may be tame: only who is of the same owner ("tamableAnimal.getOwner() !=
+// ((TamableAnimal) other).getOwner()": HurtByTargetGoal's; ZombifiedPiglin's walk has no such test, and none is tame).
 void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only) {
     if (count_of_types(types) <= 1) return;
     const double within = ents_.attrs.value(t.slot, attr::kFollowRange);
@@ -192,6 +207,7 @@ void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 w
     const world::Aabb area{{t.self.x - within, t.self.y - 10.0, t.self.z - within},
                            {t.self.x + 1.0 + within, t.self.y + 1.0 + 10.0, t.self.z + 1.0 + within}};
     const double reach = static_cast<double>(push_half_width_);
+    const bool tamable = (t.type.classes & mobs::kClassTamableAnimal) != 0;
     push_grid_.for_each(push_cell_of(area.min[0] - reach), push_cell_of(area.min[2] - reach), push_cell_of(area.max[0] + reach),
                         push_cell_of(area.max[2] + reach), [&](u32 slot) {
                             if (slot == t.slot) return;
@@ -203,6 +219,7 @@ void Game::alert_others(MobTick& t, std::span<const unsigned short> types, u32 w
                             if (!of || !world::intersects(area, box_of(other))) return;
                             if (target_of(other, *mind) != kNone) return;
                             if (grown_only && age_of(other) < 0) return;
+                            if (UNLIKELY(tamable) && (!same_owner(t.row, other) || allied(other, whom))) return;
                             set_target(other, *mind, whom);
                         });
 }

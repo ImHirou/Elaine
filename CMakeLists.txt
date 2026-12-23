@@ -600,6 +600,7 @@ if(MC_TESTS)
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/leash_test.cpp
+      tests/unit/tame_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp

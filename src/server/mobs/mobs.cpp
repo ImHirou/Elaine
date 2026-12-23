@@ -18,7 +18,8 @@
 //
 // What is NOT here:
 //   * Sensing as a set: whether a target is seen is kept for the tick of the one last asked about;
-//   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's, which takes no team: can_target);
+//   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's and what is tame its owner's, which takes
+//     no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp); a weapon's reach in a mob's hand (ATTACK_RANGE: a spear's - it
 //     reaches as a fist does);
 //   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
@@ -243,6 +244,7 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     s.in_water = mv.body.in_water;
     s.in_lava = !mv.body.first_tick && mv.body.lava_height > 0;  // Entity.isInLava
     s.malus = mobs::kMalus[mobs::kMalusRow[type]];
+    if (UNLIKELY(mob.classes & mobs::kClassTamableAnimal)) s.malus = malus_of(row, mind_of(slot));
     if (UNLIKELY(heart_bound(row))) {  // Creaking.setTransient, and what its navigation's search asks (HomeNodeEvaluator)
         s.malus = mobs::kHeartBoundMalus;
         s.has_home = true;
@@ -761,18 +763,6 @@ bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     return !how.line_of_sight || has_line_of_sight(t, target);
 }
 
-// Entity.isAlliedTo(other): "other != null && (this == other || considersEntityAsAlly(other) ||
-// other.considersEntityAsAlly(this))" - there are no teams here; an illager is another's ally without one
-// (AbstractIllager.considersEntityAsAlly: #illager_friends).
-bool Game::allied(u32 row, u32 other) const {
-    if (row == other) return true;
-    const u32 a = ents_.type[row], b = ents_.type[other];
-    if (UNLIKELY(listed(mobs::kIllagers, a)) && listed(mobs::kIllagers, b)) return true;
-    if (const auto fn = hooks_of(a).ally; UNLIKELY(fn != nullptr) && fn(*this, row, other)) return true;
-    const auto fn = hooks_of(b).ally;
-    return UNLIKELY(fn != nullptr) && fn(*this, other, row);
-}
-
 // PathfinderMob.getWalkTargetValue(pos): what a place is worth to a mob that looks for one. An Animal's: grass
 // below is ten, and else the light there ("level.getPathfindingCostFromLightLevels(pos)").
 float Game::walk_target_value(u32 kind, BlockPos pos) const {
@@ -1045,6 +1035,8 @@ void Game::tell_minds() {
 // made invulnerable, no spectator, nothing dead. IronGolem.canAttack, before it: "if (isPlayerCreated() &&
 // target.is(EntityType.PLAYER)) return false; if (target.is(EntityType.CREEPER)) return false".
 bool Game::can_attack(u32 row, u32 target) const {
+    // TamableAnimal.canAttack, before it: "if (isOwnedBy(target)) return false".
+    if (UNLIKELY(entity::is_tamable(ents_.type[row])) && owned_by(row, target)) return false;
     if (const auto fn = hooks_of(ents_.type[row]).can_attack; UNLIKELY(fn != nullptr))
         if (const Answer says = fn(*this, row, target); says != Answer::kSuper) return says == Answer::kYes;
     if (UNLIKELY(ents_.type[row] == entity_type::kIronGolem) &&
@@ -1112,6 +1104,15 @@ void Game::hurt_by_mob(u32 row, const DamageSource& source) {
     if (const auto fn = hooks_of(ents_.type[row]).hurt_by; UNLIKELY(fn != nullptr)) fn(*this, row, by);
 }
 
+// Whether `by` is a player that died and came back less than `ago` ticks of `row` ago: vanilla has another ServerPlayer of it
+// then, and what `row` remembers is the one that is dead.
+bool Game::back_since(u32 by, u32 row, i32 ago) const {
+    if (by >= players_.size() || players_[by].back_pass == kNever) return false;
+    // (By the clock its ticks are counted by: a player ticks in a game that stands still, too.)
+    const Player& p = players_[by];
+    return static_cast<i64>(row < players_.size() ? tick_ - p.back_tick : entity_tick_ - p.back_pass) < ago;
+}
+
 // LivingEntity.getLastHurtByMob: who hurt it last, for a hundred of its ticks and for as long as that lives
 // (baseTick: "if (!hurtByMob.isAlive() || tickCount - lastHurtByMobTimestamp > 100) setLastHurtByMob(null)"). One that is
 // not here is nobody until it is: vanilla keeps the reference of such a one past the hundred ticks, and drops it with the
@@ -1126,13 +1127,7 @@ u32 Game::last_hurt_by_mob(u32 row) {
     if (LIKELY(!v.by_mob.some) || ago > 100) return kNone;
     const u32 by = referred(v.by_mob, true);
     if (by == kNone || !living(by)) return kNone;  // (getLivingEntity: what a tag named and does not live is nobody)
-    bool died = !(health(by) > 0.0f);
-    if (by < players_.size() && players_[by].back_pass != kNever) {
-        // (By the clock its ticks are counted by: a player ticks in a game that stands still, too.)
-        const Player& p = players_[by];
-        died |= static_cast<i64>(row < players_.size() ? tick_ - p.back_tick : entity_tick_ - p.back_pass) < ago;
-    }
-    if (UNLIKELY(died)) {
+    if (UNLIKELY(!(health(by) > 0.0f) || back_since(by, row, ago))) {
         v.by_mob = {};
         return kNone;
     }
@@ -1241,6 +1236,7 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.
     post_attack_effects(victim, source, &weapon);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
+    hurt_somebody(t.row, ents_.resolve(victim));                         // "setLastHurtMob(target)"
     if (creaking) make_sound(t.row, gen::sound::kEntityCreakingAttack);  // Creaking.playAttackSound (Mob's own is nothing)
     // Zombie.doHurtTarget: "if (getMainHandItem().isEmpty() && isOnFire() && random.nextFloat() < difficulty * 0.3f)
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.

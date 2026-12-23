@@ -138,6 +138,8 @@ void Game::wind_charge_hit(u32 slot, entity::Handle victim, const double at[3], 
         source.cause = owner == kNone || !living(owner) ? entity::kNoEntity : ents_.slot[owner];
         if (const u32 hit = ents_.resolve(victim); hit != kNone) {
             const u32 part = shots_[slot].met_part;
+            if (source.cause != entity::kNoEntity)
+                hurt_somebody(owner, part == kNone ? hit : kNone);  // "owner.setLastHurtMob(entity)"
             // "if (entity.hurtServer(level, source, 1.0f) && entity instanceof LivingEntity mob) doPostAttackEffects(level, mob,
             // source)" (a part of a dragon is none)
             if (hurt_part(hit, part, source, 1.0f) && LIKELY(part == kNone)) post_attack_effects(victim, source, nullptr);

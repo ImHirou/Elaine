@@ -427,6 +427,8 @@ A mob is entered **by family, in files of its own**, and touches no shared file 
   text}`**: its `*_DIMENSIONS`, where its `size` hook answers.
 - **`"saves": [keys]`**: what of its tag its `loaded` reads; `"times"`: those of them that are game times (moved to the other
   clock with who crosses). `write` puts them back.
+- **`SELECTORS = {"Wolf.PREY_SELECTOR": "kSelectWolfPrey"}`**: whom a goal of it takes and nobody else (`"selector"` of the goal's
+  parameters), as `bool kSelectFnWolfPrey(const Game::MobTick& t, u32 who)` in its own file.
 - **What it shows** (`SynchedEntityData`) needs no field and no line in the tracker: `ents_.set_shown(row, ed::wolf::kInterested,
   1)`, `shown`, `set_shown_flag`, `set_shown_uuid` (`gen::shown`: every value of a mob class that no older field is for, by its
   accessor, with its default). A value that is not what it was is told to whoever sees the mob, and to whoever comes to.
