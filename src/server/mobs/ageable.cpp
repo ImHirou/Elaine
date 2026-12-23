@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, a villager, which a village has children of, and
-// an axolotl and a sulfur cube, which a bucket may hold young. Ports of (26.3):
+// (gen::mobs: a `baby` size), a happy ghast, which a dried one grows into, a villager, which a village has children of, and a
+// sulfur cube, which a bucket may hold young. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
 //   CollisionGetter.findFreePosition, ThrownEgg.onHit (the chicks)
@@ -48,8 +48,7 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kHappyGhast || type == entity_type::kVillager || type == entity_type::kAxolotl ||
-           type == entity_type::kSulfurCube;
+    return type == entity_type::kHappyGhast || type == entity_type::kVillager || type == entity_type::kSulfurCube;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -112,8 +111,6 @@ PoseSize Game::young_size(u32 type) {
     if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
     if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
-    // Axolotl.BABY_DIMENSIONS: "EntityDimensions.scalable(0.375f, 0.21f).withEyeHeight(0.09375f)".
-    if (type == entity_type::kAxolotl) return {0.375f, 0.21f, 0.09375f};
     // (A sulfur cube's is by its size alone, and a young one is of size one - as every cube is here: gen_attributes.py.)
     if (type == entity_type::kSulfurCube) return {info.width, info.height, info.eye_height};
     return {info.width * 0.5f, info.height * 0.5f, info.eye_height * 0.5f};  // LivingEntity.getDimensions: getAgeScale, a half
