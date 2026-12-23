@@ -7,8 +7,8 @@
 took) and by the probe's `fight` part. What walks and swims (2026-12-22: `AmphibiousNodeEvaluator`,
 `AmphibiousPathNavigation`, a frog's classes of both) is held by a frog's paths, seventeen of the recorded ones. What only
 swims (2026-12-23: `SwimNodeEvaluator`, `WaterBoundPathNavigation`, a turtle's class of the amphibious one) is read from the jar and
-held by `tests/unit/swim_test.cpp`; no path of a vanilla server's fish is recorded yet. What flies is not built: it comes with
-its first mob. A part that is built
+held by `tests/unit/swim_test.cpp`; what flies (the same day) by `tests/unit/fly_test.cpp`: no path of a vanilla server's fish or
+bird is recorded yet. A part that is built
 keeps its paragraph as its rule; what building it shows to be otherwise is changed here in the same commit. Who asks
 for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
 
@@ -64,8 +64,9 @@ clock - so it runs in a unit test, as `src/phys` does.
 | `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell (`cell_type`, `slow::cell_type`), the blocks a search reads (`Cells`) |
 | `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` is this one with a flag (`Walker::amphibious`: it extends it), and a frog's class of it two lines more |
 | `swim_nodes.cpp` | `SwimNodeEvaluator`: the start, the neighbours, the type of a mob's box at a cell, to what only swims (`Walker::swims`) |
-| `fly_nodes.cpp` | not there: `FlyNodeEvaluator` - with the first mob that needs it |
-| `navigation.hpp`, `navigation.cpp` | `PathNavigation`, `GroundPathNavigation`, `WallClimberNavigation`, `AmphibiousPathNavigation` (a frog's and a turtle's too) and `WaterBoundPathNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
+| `fly_nodes.cpp` | `FlyNodeEvaluator`: the start, the twenty-six neighbours, the type of a cell in the air (`Walker::flies`; it extends the walker's, whose type of a box it asks: `detail::type_of_box`) |
+| `random_pos.hpp`, `random_pos.cpp` | the places a mob draws to go to: `DefaultRandomPos`, `LandRandomPos`, and of what flies `AirAndWaterRandomPos`, `AirRandomPos`, `HoverRandomPos` |
+| `navigation.hpp`, `navigation.cpp` | `PathNavigation`, `GroundPathNavigation`, `WallClimberNavigation`, `AmphibiousPathNavigation` (a frog's and a turtle's too), `WaterBoundPathNavigation` and `FlyingPathNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
 
 The tables are `tools/mcgen/gen_mobs.py`'s (`mobs.hpp`): `path::kState` (`state_path.bin`), `path::kFloor`
 (`state_floor.bin`), `PathType`'s constants and maluses, and `mobs::kMalus` - what a path type costs each entity type.
@@ -112,6 +113,45 @@ no step, no fall. `Walker::swims` picks it in `find_path`; `swim_nodes.cpp` is t
   passes between were found.
 - **A cell that holds no fluid costs eight more, each time it is looked at**: the malus of a node grows with every node it is
   beside, as that of deep water does to what prefers the shallows.
+
+## What flies
+
+A class whose `createNavigation` makes a `FlyingPathNavigation` says so in its `gen_mobs` entry, and that is all the engine wants:
+
+| In the entry | Of the class | Then |
+|---|---|---|
+| `"nav": "flying"`, `"bee"` | `new FlyingPathNavigation(this, level)`, `Bee$1` | `Nav::kind` (`kNavFlying`, `kNavBee`), a search by `fly_nodes.cpp` |
+| `"nav_says": {"float": True, "path_length": 48.0}` | `setCanFloat(true)`, `setRequiredPathLength(48.0f)` of its `createNavigation` | `Game::make_mind` tells the navigation |
+| `"fly_control": (20, True)` | `this.moveControl = new FlyingMoveControl(this, 20, true)` | `Game::think` calls `Game::fly` in `move_control`'s place |
+
+The generator holds each to the bytecode, both ways: a class that says what its entry does not stops it. A ghastling's
+(`kNavGhastling`) is no entry's: a happy ghast makes that navigation, and a `FlyingMoveControl(this, 180, true)`, as it comes to be
+a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `Game::fly` with those two numbers.
+
+- **The search.** Every one of the twenty-six cells about a node is asked for, whatever became of those before: a `WALKABLE` one
+  costs one more **each time** (`findAcceptedNode`), so what flies keeps off the ground by how often a cell was looked at, and none of
+  the asking may be saved. A cell between two others is a neighbour where both are open to the mob; a corner, where all six are.
+- **The start** of a small mob (under a block on average) that is where it cannot be is one of ten cells it *draws*
+  (`Walker::draws`, from `NavEnv::random`): the one search that takes from the generator. A search in a test draws nothing, unless it
+  is handed something to draw from.
+- **The navigation** (`ai::flying(nav)`) can ask anywhere but on somebody's back (`canUpdatePath`; there too, in a liquid, if it
+  floats), of the very block it is given; it measures from the mob's feet, hands on the node's own height, and goes for the next node
+  as soon as it is within two blocks of one and a line to it is clear - of fluids as well, but for a ghastling. It stops at a block
+  whose top is whole (`entityCanStandOn`), a bee over whatever is no air: `nav_stable_destination` wants to know how high the mob is,
+  for scaffolding.
+- **`ai::nav_on_ground(nav)`** is `canNavigateGround()`, and `GoalUtils.hasGroundPathNavigation`: a goal that opens doors asks it. A
+  goal that asks `instanceof FlyingPathNavigation` (`FollowMobGoal`, `FollowOwnerGoal`) asks `ai::flying`.
+- **`FlyingMoveControl`** (`ai::fly_control`, by `Game::fly`) steers up and down (`Steer::yya`) at the speed it goes ahead with, by
+  `FLYING_SPEED` off the ground, and **takes the mob's gravity off it**: `NoGravity` is on from its first tick on the way, everybody is
+  shown it, and it is saved. One that does not hover has it back where it wants nothing. `Game::set_no_gravity(row, on)` is the
+  one way to write it of what moves: the flag and the body's own are two. One that rises looks straight down until its look
+  control has its turn (`rotlerp` answers 340 for -20, and `setXRot` holds that to 90); that is vanilla's, and is seen.
+- **Wandering** is `WaterAvoidingRandomFlyingGoal` (`server/mobs/flying.cpp`, a row with a `speed`): over the ground by one to three
+  blocks, else anywhere, ahead of where it looks (`Goals::looks_along`: `getViewVector(0)`). An allay's and a happy ghast's
+  `RandomStroll.fly` and `AnimalPanic` draw by `AirAndWaterRandomPos` as well: `ai::air_and_water_random_pos`.
+
+Held by `tests/unit/fly_test.cpp`, worked by hand from the jar. **No path of a flyer is recorded yet**: the first mob that thinks with
+one gets scenarios in `mob_probe.py`'s part `paths`.
 
 ## A search is a pure function
 
@@ -220,9 +260,9 @@ that cannot move a step gets the node it stands in.
 kind, a kind is a byte:
 
 - **Kinds**: ground (`GroundPathNavigation`, nearly every mob), wall climber (spiders), water bound (fish, dolphin,
-  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). All but
-  the flying one are built (`Nav::kind`, from the type's `createNavigation`: `gen_mobs` `nav`, by `NAVIGATIONS`). What goes in the
-  water has the kinds from `kNavFirstOfWater` on (`ai::in_the_water`); a new one of the ground's takes a number below it.
+  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). All are built (`Nav::kind`, from
+  the type's `createNavigation`: `gen_mobs` `nav`, by `NAVIGATIONS`). What goes in the water has the kinds from
+  `kNavFirstOfWater` on (`ai::in_the_water`); a new one of anything else takes a number below it.
 - **The amphibious one** (`ai::amphibious(nav)`) is `PathNavigation`'s own, not the ground's: it can always ask
   (`canUpdatePath`), of the very block it is given - no surface is looked for, no chunk asked about -, measures from
   the middle of the mob (`getTempMobPos`), hands the move control the node's own height (`getGroundY`), and calls a

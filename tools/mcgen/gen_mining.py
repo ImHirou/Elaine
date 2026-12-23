@@ -9,6 +9,7 @@ Emitted files:
                       bits by block id). Include through src/item/tool.hpp.
   loot.hpp            the loot table of every block, as rows: pools, entries, conditions, functions
                       (LootCompiler). server/items/loot.cpp only.
+  trades.hpp          what merchants sell (gen_trades.py), whose functions are among those
 
 Inputs: gamedata/states.json and blocks.json, items.json (`mcgen.py gamedata`), reports/item_components
 (`mcgen.py reports`), the jar's block, item and enchantment tags, its loot tables and predicates.
@@ -19,6 +20,7 @@ import json
 import struct
 
 import gen_game
+import gen_trades
 from mcgen import die
 
 # The methods of a block's class that only a player's breaking runs (ServerPlayerGameMode: attack and
@@ -137,7 +139,7 @@ FLOAT_MAX = "3.4028235e+38"
 
 
 def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placeable: set, flatten_tags, cfloat32,
-         enchantments: list) -> dict:
+         enchantments: list, version: str) -> dict:
     """`enchantments`: minecraft:enchantment in the order of the registry - a synchronized one, so the order of its files."""
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
 
@@ -434,7 +436,8 @@ namespace proto::gen::mining {
     entity_most = max(loot.most.values())
     chests = loot.chest_tables()
     equipment = loot.equipment_tables()
-    return {"mining.hpp": "".join(o),
+    trades = gen_trades.emit(hdr, version, loot, static_regs, cfloat32)      # (first: its functions are rows of loot.hpp)
+    return {"mining.hpp": "".join(o), "trades.hpp": trades,
             "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, entity_most, cfloat32, interact, chests, equipment, item_ids)}
 
 
@@ -481,7 +484,13 @@ FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCo
               "kSetName", "kFiltered", "kDiscard", "kExplorationMap",
               "kCopyComponents", "kCopyState",
               # ...and those of what a mob is made wearing
-              "kSetComponent"]
+              "kSetComponent",
+              # ...and those of what a merchant sells (gen_trades.py)
+              "kSetRandomPotion", "kSetRandomDyes"]
+# What a FilteredFunction asks of a stack - besides whether it is of one item -, by the component predicate that says so: "{}" of
+# a component that it has one, "[{}]" of enchantments that there are any (EnchantmentPredicate of any enchantment at any level).
+FILTERS = {"minecraft:map_id": ("kMapId", {}), "minecraft:dyed_color": ("kDyedColor", {}),
+           "minecraft:enchantments": ("kEnchantments", [{}]), "minecraft:stored_enchantments": ("kStoredEnchantments", [{}])}
 # SetNameFunction.Target, by the name a table says it by: the component the name becomes.
 NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:custom_name"}
 # The types a table that another names may be of, by the type of the table that names it.
@@ -939,12 +948,14 @@ class LootCompiler:
             else:
                 die(f"{self.where}: set_damage {d}")
         elif kind == "minecraft:enchant_randomly":
-            self.keys(f, {"type", "options", "only_compatible", "condition"}, kind)
-            row = ("kEnchantRandomly", "kConstant", bool(f.get("only_compatible", True)), cond, self.enchantment_list(f.get("options")), 0, 0)
+            self.keys(f, {"type", "options", "only_compatible", "include_additional_cost_component", "condition"}, kind)
+            row = ("kEnchantRandomly", "kConstant", bool(f.get("only_compatible", True)), cond, self.enchantment_list(f.get("options")),
+                   int(bool(f.get("include_additional_cost_component", False))), 0)
         elif kind == "minecraft:enchant_with_levels":
-            self.keys(f, {"type", "levels", "options", "condition"}, kind)
+            self.keys(f, {"type", "levels", "options", "include_additional_cost_component", "condition"}, kind)
             how, lo, hi = self.int_provider(f["levels"], kind)
-            row = ("kEnchantWithLevels", how, False, cond, lo, hi, self.enchantment_list(f.get("options")))
+            row = ("kEnchantWithLevels", how, bool(f.get("include_additional_cost_component", False)), cond, lo, hi,
+                   self.enchantment_list(f.get("options")))
         elif kind == "minecraft:set_enchantments":
             # SetEnchantmentsFunction walks a Map.copyOf: of more than one enchantment, in an order that is the JVM's.
             self.keys(f, {"type", "enchantments", "add", "condition"}, kind)
@@ -959,7 +970,7 @@ class LootCompiler:
             for e in f["effects"]:
                 self.keys(e, {"type", "duration"}, "a stew's effect")
                 how, lo, hi = self.int_provider(e["duration"], kind)
-                if e["type"] not in ids or how != "kUniform":
+                if e["type"] not in ids or not 0 <= lo <= hi <= 255:
                     die(f"{self.where}: a stew of {e}")
                 rows.append((ids[e["type"]], lo, hi))
             row = ("kSetStewEffect", "kConstant", False, cond, len(rows), 0, self.run(self.stews, rows))
@@ -984,13 +995,17 @@ class LootCompiler:
         elif kind == "minecraft:filtered":
             # FilteredFunction: the functions of on_pass for a stack the predicate holds for, of on_fail for another.
             self.keys(f, {"type", "item_filter", "on_pass", "on_fail", "condition"}, kind)
-            if f["item_filter"] != {"predicates": {"minecraft:map_id": {}}}:
-                die(f"{self.where}: filtered by {f['item_filter']}: 'has a map id' is what server/items/loot.cpp reads")
+            of = f["item_filter"]
+            asked = list(of.get("predicates", {}).items())
+            if set(of) - {"items", "predicates"} or len(asked) != 1 or asked[0][0] not in FILTERS or asked[0][1] != FILTERS[asked[0][0]][1] \
+                    or of.get("items", "minecraft:air") not in self.item_ids:
+                die(f"{self.where}: filtered by {of}: one of FILTERS, of one item, is what server/items/loot.cpp reads")
             lists = []
             for key in ("on_pass", "on_fail"):
                 m = f.get(key)
                 lists.append([] if m is None else [self.func(g) for g in (m if isinstance(m, list) else [m])])
-            row = ("kFiltered", "kConstant", False, cond, len(lists[0]), len(lists[1]), self.run(self.refs, lists[0] + lists[1]) if lists[0] + lists[1] else 0)
+            item = self.item_ids[of["items"]] if "items" in of else NONE
+            row = ("kFiltered", FILTERS[asked[0][0]][0], False, cond, len(lists[0]), len(lists[1]), self.run(self.refs, [item] + lists[0] + lists[1]))
         elif kind == "minecraft:set_components":
             # SetComponentsFunction: a DataComponentPatch of one component, whose value is a compound of strings (a trim: its
             # material and its pattern by their names) - kept as that tag, which its codec reads.
@@ -1011,6 +1026,21 @@ class LootCompiler:
                 self.names.append(blob)
                 self.name_bytes += tag
                 row = ("kSetComponent", "kConstant", False, cond, len(self.names) - 1, 0, 0)
+        elif kind == "minecraft:set_random_potion":
+            # SetRandomPotionFunction: one of a tag, in its order (HolderSet.getRandomElement).
+            self.keys(f, {"type", "options", "condition"}, kind)
+            ids = flatten_ordered(self.vanilla.tags("potion"), self.potion_ids, f["options"], self.where)
+            row = ("kSetRandomPotion", "kConstant", False, cond, len(ids), 0, self.run(self.refs, ids))
+        elif kind == "minecraft:set_random_dyes":
+            # SetRandomDyesFunction: so many dyes - a number, and as many draws again as hold (Sum of a constant and a
+            # BinomialDistributionGenerator, which draws in its turn).
+            self.keys(f, {"type", "number_of_dyes", "condition"}, kind)
+            c = f["number_of_dyes"]
+            parts = c.get("inputs", []) if isinstance(c, dict) and c.get("type") == "minecraft:add" and set(c) == {"type", "inputs"} else []
+            if len(parts) != 2 or not isinstance(parts[0], int) or not isinstance(parts[1], dict) or \
+                    parts[1].get("type") != "minecraft:binomial" or set(parts[1]) != {"type", "n", "p"} or not 1 <= parts[0] + parts[1]["n"] <= 8:
+                die(f"{self.where}: set_random_dyes of {c}")
+            row = ("kSetRandomDyes", "kBinomial", False, cond, parts[0], parts[1]["n"], self.number(parts[1]["p"]))
         elif kind == "minecraft:discard":
             self.keys(f, {"type", "condition"}, kind)
             row = ("kDiscard", "kConstant", False, cond, 0, 0, 0)
@@ -1254,7 +1284,7 @@ class LootCompiler:
         def any_in(first: int, n: int) -> bool:
             for ref in self.refs[first:first + n]:
                 f = self.funcs[ref]
-                if ref in maps or (f[0] == "kFiltered" and any_in(f[6], f[4] + f[5])):
+                if ref in maps or (f[0] == "kFiltered" and any_in(f[6] + 1, f[4] + f[5])):
                     return True
             return False
 
@@ -1370,7 +1400,8 @@ inline constexpr unsigned kMaxChestDrops = %d;   // ...and one of a container, b
 inline constexpr unsigned kMaxWornDrops = %d;    // ...and one of what a mob wears
 inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of a pool chooses among
 """ % (block_most, entity_most, max(self.most[at] for _, at in chests), max(self.most[at] for _, at in equipment), self.widest)]
-        for ns, kinds in (("cond", COND_KINDS), ("func", FUNC_KINDS), ("number", NUMBER_KINDS + list(FORMULAS.values())), ("entry", ENTRY_KINDS)):
+        for ns, kinds in (("cond", COND_KINDS), ("func", FUNC_KINDS), ("number", NUMBER_KINDS + list(FORMULAS.values())), ("entry", ENTRY_KINDS),
+                          ("filter", [k for k, _ in FILTERS.values()])):
             o.append(f"namespace {ns} {{\n")
             o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(kinds))
             o.append(f"}}  // namespace {ns}\n")
@@ -1402,11 +1433,13 @@ struct Cond {
 // kOminousAmplifier: a draw from `a` to `b`.
 // Of a container's table. kSetDamage: what is left of it is a float between kFloats[`c`] and [`c` + 1] (`how`
 // kConstant: the first, no draw), added to what is left with `add`. kEnchantRandomly: one of kLists[`a`], which
-// must suit the item unless it is a book or `add` (only_compatible) is false. kEnchantWithLevels: as a table
-// would for a cost of `a` (kUniform: from `a` to `b`), out of kLists[`c`]. kSetEnchantment: enchantment `a` at
+// must suit the item unless it is a book or `add` (only_compatible) is false; with `b` a merchant asks more for it.
+// kEnchantWithLevels: as a table would for a cost of `a` (kUniform: from `a` to `b`), out of kLists[`c`]; with `add` a
+// merchant asks as much more for it. kSetEnchantment: enchantment `a` at
 // level `b`, more by that with `add`. kSetStewEffect: one of the `a` kStews from `c`. kSetInstrument: one of the
-// `a` kInstruments from `c`. kSetName, kSetComponent: kNames[`a`]. kFiltered: for a stack with a map id the `a` functions of
-// kRefs from `c`, for another the `b` after them. kDiscard: no stack. kExplorationMap: kMaps[`a`].
+// `a` kInstruments from `c`. kSetName, kSetComponent: kNames[`a`]. kFiltered: for a stack of item kRefs[`c`] (kNone: of any)
+// that has what filter `how` says the `a` functions of kRefs behind that, for another the `b` after them. kSetRandomPotion: one of
+// the `a` potions of kRefs from `c`. kSetRandomDyes: `a` dyes and as many more as of `b` draws are below kFloats[`c`]. kDiscard: no stack. kExplorationMap: kMaps[`a`].
 // kCopyComponents: the `a` components (their types) of kRefs from `c` go from the block entity onto the stack.
 // kCopyState: the block's property `a` (world::block_property), as the state has it, goes into the stack's BLOCK_STATE.
 struct Func {
@@ -1484,7 +1517,7 @@ struct Chest {
         o.append(f"inline constexpr Cond kConds[{max(len(self.conds), 1)}] = {{\n")
         o.extend(f"    {{cond::{k}, {n}, {a}, {b}, {c}}},\n" for k, n, a, b, c in self.conds)
         o.append(f"}};\ninline constexpr Func kFuncs[{max(len(self.funcs), 1)}] = {{\n")
-        o.extend(f"    {{func::{k}, number::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
+        o.extend(f"    {{func::{k}, {'filter' if k == 'kFiltered' else 'number'}::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
                  for k, how, add, cond, a, b, c in self.funcs)
         o.append(f"}};\ninline constexpr Entry kEntries[{max(len(self.entries), 1)}] = {{\n")
         o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w & 0xFF}, {((w >> 8) ^ 0x80) - 0x80}}},\n"

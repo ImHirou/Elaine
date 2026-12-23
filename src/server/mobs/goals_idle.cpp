@@ -160,11 +160,13 @@ bool Goals::panic_can_use(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
     // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(panicCausingDamageTypes.apply(mob))" - what
     // hurt it within the last forty ticks, of the tag PANIC_CAUSES; of a polar bear's (the row's first float) a grown
-    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES").
+    // one's is PANIC_ENVIRONMENTAL_CAUSES ("bear.isBaby() ? PANIC_CAUSES : PANIC_ENVIRONMENTAL_CAUSES") - and of a goal that was
+    // given that tag (the second: a wolf's), whatever its age.
     const entity::Vitals& v = t.g.movers_[t.slot].vitals;
     if (!v.has_last_damage || t.g.time_ - v.last_damage_stamp > 40) return false;
-    const u64 causes =
-        UNLIKELY(row.f[0] != 0.0f) && t.g.age_of(t.row) >= 0 ? dmg::kTagPanicEnvironmentalCauses : dmg::kTagPanicCauses;
+    const u64 causes = UNLIKELY(row.f[1] != 0.0f || (row.f[0] != 0.0f && t.g.age_of(t.row) >= 0))
+                           ? dmg::kTagPanicEnvironmentalCauses
+                           : dmg::kTagPanicCauses;
     if (!(dmg::kTypes[v.last_damage_type].tags & causes)) return false;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
@@ -804,6 +806,44 @@ const GoalOps kGoalOpsLlamaAttackWolf = {Goals::nearest_target_can_use,
                                          nullptr,
                                          Goals::kTargetState,
                                          nullptr};
+// (goals_tame.cpp)
+const GoalOps kGoalOpsSitWhenOrderedTo = {
+    Goals::sit_can_use, Goals::sit_can_continue, Goals::sit_start, Goals::sit_stop, nullptr, 0, nullptr};
+const GoalOps kGoalOpsFollowOwner = {Goals::follow_owner_can_use,
+                                     Goals::follow_owner_can_continue,
+                                     Goals::follow_owner_start,
+                                     Goals::follow_owner_stop,
+                                     Goals::follow_owner_tick,
+                                     Goals::kFollowOwnerState,
+                                     nullptr};
+const GoalOps kGoalOpsOwnerHurtByTarget = {Goals::owner_hurt_by_can_use,
+                                           Goals::target_can_continue,
+                                           Goals::owner_hurt_by_start,
+                                           Goals::target_stop,
+                                           nullptr,
+                                           Goals::kTargetState,
+                                           nullptr};
+const GoalOps kGoalOpsOwnerHurtTarget = {Goals::owner_hurt_can_use,
+                                         Goals::target_can_continue,
+                                         Goals::owner_hurt_start,
+                                         Goals::target_stop,
+                                         nullptr,
+                                         Goals::kTargetState,
+                                         nullptr};
+const GoalOps kGoalOpsNonTameRandomTarget = {Goals::non_tame_can_use,
+                                             Goals::non_tame_can_continue,
+                                             Goals::nearest_target_start,
+                                             Goals::target_stop,
+                                             nullptr,
+                                             Goals::kTargetState,
+                                             nullptr};
+const GoalOps kGoalOpsTamableAnimalPanic = {Goals::panic_can_use,
+                                            Goals::panic_can_continue,
+                                            Goals::panic_start,
+                                            Goals::panic_stop,
+                                            Goals::tame_panic_tick,
+                                            sizeof(PanicState),
+                                            nullptr};
 
 // By the id of the kind: the generated list has every one in its place. A row that never runs has no functions.
 const GoalOps kGoalOps[mobs::kGoalKinds] = {

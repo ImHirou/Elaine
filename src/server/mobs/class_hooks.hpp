@@ -164,11 +164,23 @@ struct ClassHooks {
     // made.
     void (*write)(const Game& g, u32 row, const ai::Mind& m, nbt::Writer& w, bool all) = nullptr;
 
+    // ---- what may be tame (TamableAnimal: docs/conventions/taming.md)
+    // applyTamingSideEffects, and a setTame of its own ("super.setTame(..); reassessTameGoals()"): behind the flag, which says by
+    // now what it is. `side_effects`: it became so in the world, or is read of a tag that names no owner - else (a tag that names
+    // one) only what goes by the flag is done, for the tag has said the rest. It is run too for one that was so already.
+    void (*tamed)(Game& g, u32 row, bool side_effects) = nullptr;
+    // wantsToAttack(target, owner). (canAttack - not its owner - is asked before it: TargetGoal.canAttack.)
+    bool (*wants_to_attack)(const Game& g, u32 row, u32 target, u32 owner) = nullptr;
+    // canFlyToOwner: it is put beside its owner on leaves too.
+    bool (*flies_to_owner)(const Game& g, u32 row) = nullptr;
+
     // ---- a hand on it, and what it takes up
     // mobInteract. True: `used` is the answer; false: Animal's, AgeableMob's, Mob's are asked (Game::mob_interact goes on).
     bool (*interact)(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used) = nullptr;
-    // playEatingSound
+    // playEatingSound, where that is not the eating sound of its sound variant
     void (*eats)(Game& g, u32 row) = nullptr;
+    // usePlayerItem, where it is its own: true, it has taken what it takes out of the hand; false, Mob's is run.
+    bool (*use_item)(Game& g, u32 row, u32 pi, u32 hand) = nullptr;
     // ate: what an EatBlockGoal ends in, behind Mob's
     void (*ate)(Game& g, u32 row) = nullptr;
     // setCustomName, of one that was named by a tag of a player's or by the stack of its egg

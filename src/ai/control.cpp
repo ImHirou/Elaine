@@ -154,6 +154,35 @@ void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim
     set_speed(m, speed * how.outside_water * factor);
 }
 
+bool fly_control(Mind& m, Self& self, const proto::gen::mobs::FlyControl& how, double flying_speed, bool no_gravity) {
+    if (m.move_op != kMoveTo) {
+        m.steer.yya = 0.0f, m.steer.zza = 0.0f;
+        return how.hovers && no_gravity;
+    }
+    m.move_op = kMoveWait;
+    const double xd = m.wanted[0] - self.x, yd = m.wanted[1] - self.y, zd = m.wanted[2] - self.z;
+    const double dd = xd * xd + yd * yd + zd * zd;
+    if (dd < 2.500000277905201E-7) {
+        m.steer.yya = 0.0f, m.steer.zza = 0.0f;
+        return true;
+    }
+    const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+    const float yaw = rotlerp(self.yaw, yaw_wanted, 90.0f);
+    if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+    const float speed = static_cast<float>(m.speed_modifier * (self.on_ground ? self.movement_speed : flying_speed));
+    set_speed(m, speed);
+    const double flat = std::sqrt(xd * xd + zd * zd);
+    if (std::fabs(yd) > 9.999999747378752E-6 || std::fabs(flat) > 9.999999747378752E-6) {
+        const float wanted = static_cast<float>(-(phys::mth_atan2(yd, flat) * kDegrees));
+        // (rotlerp gives an angle between 0 and 360, and setXRot takes none over 90: what goes up looks straight down, until its
+        // look control has its turn.)
+        const float pitch = rotlerp(self.pitch, wanted, static_cast<float>(how.max_turn));
+        if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
+        m.steer.yya = yd > 0.0 ? speed : -speed;
+    }
+    return true;
+}
+
 void look_control(Mind& m, Self& self, bool keeps_pitch, const Nav* way) {
     if (LIKELY(!keeps_pitch)) self.pitch = 0.0f;  // resetXRotOnTick
     if (m.look_cooldown > 0) {

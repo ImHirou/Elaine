@@ -181,6 +181,12 @@ TEST(Swim, ANavigationThatOnlySwims) {
     EXPECT_EQ(mind.wanted[0], 1.5);
     ai::nav_stop(mind.nav, tank.pool);
 
+    // canNavigateGround: not of what only swims - and of what walks and swims it is so.
+    EXPECT_FALSE(ai::nav_on_ground(mind.nav));
+    mind.nav.kind = mobs::kNavTurtle;
+    EXPECT_TRUE(ai::nav_on_ground(mind.nav));
+    mind.nav.kind = mobs::kNavWaterBound;
+
     // setCanFloat does nothing: what jumps in water goes up by 0.3 (Mob.jumpInLiquid), and by 0.04 what floats.
     ai::nav_set_can_float(mind);
     EXPECT_FALSE(mind.nav.can_float);

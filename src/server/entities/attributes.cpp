@@ -48,7 +48,7 @@ namespace {
 constexpr u64 kPhysics = (1ull << attr::kGravity) | (1ull << attr::kStepHeight) | (1ull << attr::kFrictionModifier) |
                          (1ull << attr::kAirDragModifier) | (1ull << attr::kBounciness) |
                          (1ull << attr::kWaterMovementEfficiency) | (1ull << attr::kMovementEfficiency) |
-                         (1ull << attr::kBurningTime) | (1ull << attr::kJumpStrength);
+                         (1ull << attr::kBurningTime) | (1ull << attr::kJumpStrength) | (1ull << attr::kFlyingSpeed);
 
 // Identifier.parse of a tag's string, as Identifier.toString writes it; false: none.
 bool identifier_of(nbt::Tag tag, std::string& out) {
@@ -74,15 +74,12 @@ float Game::max_health(u32 row) const { return static_cast<float>(ents_.attrs.va
 
 phys::AttributeValues Game::physics_values(u32 slot) const {
     const entity::Attributes& a = ents_.attrs;
-    return {a.value(slot, attr::kGravity),
-            a.value(slot, attr::kStepHeight),
-            a.value(slot, attr::kFrictionModifier),
-            a.value(slot, attr::kAirDragModifier),
-            a.value(slot, attr::kBounciness),
-            a.value(slot, attr::kWaterMovementEfficiency),
-            a.value(slot, attr::kMovementEfficiency),
-            a.value(slot, attr::kBurningTime),
-            a.value(slot, attr::kJumpStrength)};
+    return {a.value(slot, attr::kGravity), a.value(slot, attr::kStepHeight), a.value(slot, attr::kFrictionModifier),
+            a.value(slot, attr::kAirDragModifier), a.value(slot, attr::kBounciness),
+            a.value(slot, attr::kWaterMovementEfficiency), a.value(slot, attr::kMovementEfficiency),
+            a.value(slot, attr::kBurningTime), a.value(slot, attr::kJumpStrength),
+            // (what flies has one, and nothing else: as phys::default_attributes has it, none is nought)
+            a.has(slot, attr::kFlyingSpeed) ? a.value(slot, attr::kFlyingSpeed) : 0.0};
 }
 
 // An attribute of the entity in `row` was written (or its instance made): what follows.

@@ -397,6 +397,8 @@ void Game::apply_effects(u32 pi) {
             case Effect::kGrindstoneTaken: station_effect(pi, fx); break;               // server/blocks/stations.cpp
             case Effect::kBundleSound: bundle_sound(pi, fx.value); break;               // server/items/bundles.cpp
             case Effect::kMountGear: mount_gear_changed(pi, fx.slot, fx.value); break;  // server/mobs/mob_horse.cpp
+            case Effect::kTradeUpdated: merchant_heard(pi, fx.value != 0); break;       // server/mobs/merchants.cpp
+            case Effect::kTraded: merchant_traded(pi, fx.value); break;
         }
     }
     effects_.clear();

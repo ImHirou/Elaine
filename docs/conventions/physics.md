@@ -19,7 +19,7 @@ what it ran into: `Body::climbs` is its `onClimbable` - a flag the game sets beh
 collision (`Spider.tick`) - and `travel` does with it what `LivingEntity` does on a ladder (`handleOnClimbable`: no fall, no
 faster than 0.15 sideways or down; 0.2 up where it runs into something, in water too), a cobweb does not hold it, and
 nothing pushes it while it climbs. It is held by the probe (`mob_probe.py`, part `fight`: how fast it rises on both servers)
-and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are not ported. A strider (`gen_physics.LAVA_WALKERS`: `Kind::lava_walker`) has lava for a floor: a
+and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are ported of what flies alone. A strider (`gen_physics.LAVA_WALKERS`: `Kind::lava_walker`) has lava for a floor: a
 source of it with no lava over it is half a block to who is above that (`world::Who::lava`, asked as powder snow asks who it is), on lava it
 travels as on the ground (`shouldTravelInFluid`), in lava no fall counts - by what its last tick found, so the tick it comes down in may
 hurt it, as vanilla's does -, and behind the rest of its tick lava bears it (`phys::float_on_lava`: `floatStrider`, which the game calls in
@@ -42,6 +42,41 @@ through whatever is in its way, a shulker's lid passes it by, and no block does 
 did to an entity's fire and what lava and fire took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it
 was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's
 business (`Game::took_fire`: an item's).
+
+## What flies
+
+An allay, a bat, a bee, a ghast, a happy ghast, a parrot, a phantom, a vex and a wither move in ways of their own, and those are
+ported: `gen_physics.FLIES` has a row a class, held method by method to the bytecode, and `gen::physics::kFlight` is that by type.
+**Such a type is not moved until its class is in `gen_mobs.PORTED_MOBS`, and is from then on**: who writes a mind enters it there and
+nothing in `gen_physics`. What a row says is a number of `phys::Kind`, or a rule of the game's:
+
+| Who | What of its body is its own | Where |
+|---|---|---|
+| allay, ghast, happy ghast, phantom | `travelFlying` in the place of all of `travel`: no gravity, no levitation, no ladder; 0.91 of the velocity left a tick, 0.8 in water, 0.5 in lava. An allay goes at what its mind walks at, a ghast at 0.02, a phantom at 0.2, a happy ghast at `FLYING_SPEED` x 5 / 3 | `Kind::air_travel`, `air_speed` |
+| bee, parrot | `omnidirectionalAirMover`: the air slows them up and down as it does sideways (0.91, not 0.98). They fall as anybody does, unless the control took their gravity | `Kind::all_ways` |
+| all but the vex and the wither | `checkFallDamage` is empty: no fall is counted | `Kind::lands` (`gen_steps.NEVER_LAND`) |
+| bee | `jumpInLiquid` adds 0.01 | `Kind::liquid_jump` |
+| parrot | a chicken's fall and wings; its wings are heard; it pushes no player | `fall_kept`, `pushes` |
+| bat | 0.6 of its velocity up and down is left behind every tick; hanging, it is under the block over it and still. Nobody pushes it, and it pushes nobody | `Kind::tick_keeps`, `Body::hangs` |
+| vex | no physics for the length of its tick, so it goes through everything and pushes nothing; but blocks do to it what they do | `Kind::passes_walls` |
+| wither | no web, bush or powder snow holds it; its `aiStep` moves it before `LivingEntity`'s does | `Kind::never_held`, `phys::wither_heads` |
+
+**What a mob's own code sets**, and nothing else does:
+
+- **`NoGravity`** goes through `Game::set_no_gravity(row, on)`: a vex's, at the end of each tick. (`FlyingMoveControl`'s is the engine's.)
+- **a bat's rest** is `movers_[slot].body.hangs`, set before its tick and cleared as it lets go; the physics does the rest of `Bat.tick`,
+  and one that hangs may come to rest.
+- **where a wither is after** is an argument of `phys::wither_heads`: `Game::acts_first` hands it nobody, until its mind has a head that
+  looks at somebody. The call stands between `living_base` and `living_settle`, where a lead's pull does.
+- **a velocity that a move control writes** - a ghast's drift, a vex's charge, a phantom's circles - is that mob's: it writes
+  `ents_.vx..vz` in its thought, before `living_move`, as `blaze_step` does. The three have no `FlyingMoveControl`.
+
+`Game::before_flight` tells the body, ahead of every tick, what physics cannot know: whether it holds on to a ladder or a vine
+(`Body::climbs`, of who has `LivingEntity`'s `onClimbable`: `Flight::grips`), and whether its wings are told of in this tick
+(`Body::flap_due`: `isFlapping` by `tickCount`; an allay's is told of whenever it is off the ground).
+
+Held by `tests/unit/fly_test.cpp`. **None of it is recorded**: a class's first walks (`mob-ai.md`, "Tests and probes") are what holds its
+row to a vanilla server.
 
 ## Who is a wall
 
@@ -166,11 +201,12 @@ included, and stops at one it has no word for - and at one that overrides what i
 `processFlappingMovement`). What does not live is entered by name as left out. In `gen_mobs.PORTED_MOBS` the methods' word is
 `"engine"`. What a type says is compared by `mob_probe.py -k steps`; a scenario finds it in a client's `step_sounds`.
 
+The game events of the same place (`STEP`, `SWIM`, `SPLASH`, `HIT_GROUND`, `BOUNCE`, `FLAP`: `Body::step_from`, `Body::happened`) are
+posted by `Game::tell_step` and `tell_move` whether or not anybody hears the sound (`game-events.md`). Who flaps, and when, is
+`gen::physics::kFlight` ("What flies", above).
+
 Left out, and why:
 
-- of the game events of the same place (`STEP`, `SWIM`, `SPLASH`, `HIT_GROUND`, `BOUNCE`, `FLAP`: `Body::step_from`, `Body::happened`,
-  posted by `Game::tell_step` and `tell_move` whether or not anybody hears the sound - `game-events.md`) the `FLAP` of what flaps by
-  the count of its ticks: nothing here that does so flies;
 - what does not live: most of it is `NONE`. A boat and a minecart are `EVENTS` (no sound: a boat's paddles are `boat_strokes`): their steps
   are told of (`Kind::steps`), and a cart on a rail stands on nothing for them (`Kind::on_rails`). A firework that goes along the ground is
   heard (`gen_steps.LIFELESS_HEARD`); what else has `Entity`'s `ALL` (a snowball, a painting) is moved so only by a push;

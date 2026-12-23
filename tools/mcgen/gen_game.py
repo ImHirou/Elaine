@@ -1527,6 +1527,11 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.cod.ambient", "entity.salmon.ambient", "entity.tropical_fish.ambient", "entity.axolotl.idle_air",
           # (what a sulfur cube swallows and gives back, the flower of a copper golem - server/mobs/shearing.cpp)
           "entity.sulfur_cube.absorb", "entity.sulfur_cube.eject", "entity.small_sulfur_cube.eat", "entity.copper_golem.shear"]
+# (who sells - server/mobs/merchants.cpp -, and the wandering trader)
+SOUNDS += ["entity.villager.yes", "entity.villager.no", "entity.villager.trade", "entity.villager.celebrate",
+           "entity.wandering_trader.yes", "entity.wandering_trader.no", "entity.wandering_trader.trade",
+           "entity.wandering_trader.ambient", "entity.wandering_trader.disappeared", "entity.wandering_trader.reappeared",
+           "entity.wandering_trader.drink_milk", "entity.wandering_trader.drink_potion"]
 SOUNDS += [f"entity.{frame}.{does}" for frame in ("item_frame", "glow_item_frame")
            for does in ("add_item", "break", "place", "remove_item", "rotate_item")] + ["entity.armor_stand.place", "entity.painting.break", "entity.painting.place", "entity.cushion.break", "entity.cushion.place", "entity.cushion.sit", "entity.cushion.get_up"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "crit", "gust_emitter_small",

@@ -61,6 +61,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
 #include "server/mobs/horses.hpp"
+#include "server/mobs/merchants.hpp"
 #include "server/mobs/mounts.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
@@ -1802,6 +1803,11 @@ class Game {
     bool wants_to_swim(u32 row, const ai::Mind& m) const;
     void stroke(MobTick& t, float speed);
     bool think_at_rest(u32 slot);
+    // ---- what flies (server/mobs/flying.cpp): its move control, and what its body is told before its tick and in it
+    void fly(MobTick& t, const proto::gen::mobs::FlyControl& how);
+    void set_no_gravity(u32 row, bool on);
+    void before_flight(u32 slot, u32 row);
+    void acts_first(u32 row, phys::Motion& m);
     // ---- what an animal is beside its goals (server/mobs/mob_animals.cpp): love, breeding, what a hand does to one,
     // what it is one of and sounds like, a sheep's wool, a chicken's eggs
     void mob_made(ai::Mind& mind);
@@ -1825,6 +1831,8 @@ class Game {
         u8 strength = 0;       // ...a llama's (Llama.getBreedOffspring)
         u32 type = ~0u;        // what it is, where that is not what the row of its parent says (gen::mobs::Mob::offspring)
         i64 of_class[4] = {};  // what its class's hooks hand on to it (ClassHooks::offspring, born)
+        entity::Ref owner;     // Of what may be tame: whose it is from its birth, if anybody's (tame_offspring)
+        bool tame = false;
     };
     Offspring offspring_of(u32 row, u32 partner);
     void goat_offspring(u32 row, u32 partner, Offspring& young);  // (mob_goat.cpp)
@@ -1942,13 +1950,14 @@ class Game {
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false);
     bool can_attack(u32 row, u32 target) const;
     u32 last_hurt_by_mob(u32 row);
+    bool back_since(u32 pi, u32 row,
+                    i32 ago) const;  // it is a player that has come back from its death within `ago` ticks of `row`
     void hurt_by_mob(u32 row, const entity::DamageSource& source);
     void write_hurt_by(u32 row, nbt::Writer& w) const;
     bool sees(MobTick& t, u32 target);
     bool within_melee_range(const MobTick& t, u32 target) const;
     bool mob_attack(MobTick& t, u32 target);
     bool hurt_target(MobTick& t, u32 target);
-    bool allied(u32 row, u32 other) const;
     void set_aggressive(u32 row, bool on);
     void mob_swing(u32 row);
     void remove_goal(MobTick& t, u32 goal);
@@ -2441,6 +2450,54 @@ class Game {
     bool strider_quiet(u32 row, const ai::Mind& m) const;
     void finalize_strider(u32& row, SpawnGroup& group);
 
+    // ---- whose it is, and what is tame (server/mobs/tame.cpp; docs/conventions/taming.md): OwnableEntity, TamableAnimal - whose
+    // flags and owner are the entity's (entity::Cold::tame, owner), so that a type without a mind has them too. By row; none of
+    // these makes or removes an entity but `tame_by`, `set_tame` and `feed_tame`, whose class may (its row again by slot).
+    bool is_tame(u32 row) const { return ents_.tame_flag(row, entity::tame::kTame); }  // isTame
+    bool sits(u32 row) const { return ents_.tame_flag(row, entity::tame::kSits); }     // isInSittingPose
+    void set_sits(u32 row, bool on) { ents_.set_tame_flag(row, entity::tame::kSits, on); }
+    bool told_to_sit(u32 row) const {  // isOrderedToSit
+        const entity::Cold* c = ents_.cold(row);
+        return c && c->told_to_sit;
+    }
+    void tell_to_sit(u32 row, bool on);                    // setOrderedToSit
+    void set_tame(u32 row, bool tame, bool side_effects);  // setTame
+    void tame_by(u32 row, u32 pi);                         // tame(player)
+    bool try_to_tame(u32 row, u32 pi, u32 one_in);         // tryToTame: the draw, the hearts or the smoke; true: it is that one's
+    void feed_tame(u32 row, u32 pi, u32 hand, float factor, float otherwise);  // feed
+    void tame_eats(u32 row);                                                   // playEatingSound, of what may be tame
+    void use_up_food(u32 row, u32 pi, u32 hand);  // Mob.usePlayerItem: with what the stack leaves behind (USE_REMAINDER)
+    // ...who that is. owner_of: getOwner, of a horse too - where that one is here and lives; owned_by: isOwnedBy; elsewhere: it
+    // is a player in another dimension (EntityReference.getEntity looks through all of them: docs/conventions/taming.md)
+    entity::Ref owner_ref(u32 row) const;  // getOwnerReference
+    u32 owner_of(u32 row);
+    bool owned_by(u32 row, u32 who) const;
+    bool owner_elsewhere(u32 row) const;
+    u32 root_owner(u32 row);              // getRootOwner
+    bool same_owner(u32 row, u32 other);  // "a.getOwner() == b.getOwner()": nobody's are the same, too
+    bool allied(u32 row, u32 other);      // Entity.isAlliedTo, with no teams
+    bool considers_ally(u32 row, u32 other);
+    bool wants_to_attack(u32 row, u32 target, u32 owner);
+    // ...how it keeps with them: unableToMoveToOwner, shouldTryTeleportToOwner, tryToTeleportToOwner
+    bool kept_from_owner(u32 row);
+    bool far_from_owner(u32 row);
+    void teleport_to_owner(MobTick& t);
+    bool can_teleport_to(const MobTick& t, proto::BlockPos pos) const;
+    const float* malus_of(u32 row, const ai::Mind* mind) const;  // getPathfindingMalus: water is nothing while it follows
+    // ...canMate, of two of one class that may be tame; whose their young is ("if (isTame()) { baby.setOwnerReference(..); baby.
+    // setTame(true, true); }"), and DyeColor.getMixedColor
+    bool tame_pair(u32 row, u32 partner) const;
+    void tame_offspring(u32 row, Offspring& young) const;
+    u8 mixed_dye(u8 one, u8 other);
+    static void read_tame_tag(nbt::Tag tag, entity::Cold& c);
+    void tame_loaded(u32 row);
+    void write_tame_tag(u32 row, nbt::Writer& w, bool all) const;
+    // LivingEntity.setLastHurtMob, getLastHurtMob, getLastHurtMobTimestamp; getLastDamageSource(ticks), of its type alone
+    void hurt_somebody(u32 row, u32 target);
+    u32 last_hurt_mob(u32 row);
+    i32 last_hurt_mob_tick(u32 row) const;
+    const proto::gen::damage::Type* last_damage(u32 row, u64 within) const;
+
     // ---- horses (server/mobs/mob_horse.cpp): AbstractHorse and its classes (entity::is_horse, of a type), but a camel's own.
     // (What the class keeps beside its goals: HorseOwn, server/mobs/goals.hpp.) horse_made: one is in the table, before its tag
     // is read. horse_gone: it is to be removed.
@@ -2500,6 +2557,49 @@ class Game {
     void set_trap(u32 row, bool on);
     void spring_trap(u32 slot);
     u32 trap_rider(double x, double y, double z, float special);
+    // ---- merchants (server/mobs/merchants.cpp, docs/conventions/trading.md): AbstractVillager, of a villager and a wandering
+    // trader. merchant_class: null, of what is none. offers_of: getOffers - the first who asks has them made (updateTrades).
+    // What it gives back is good until anything is made or anybody is asked for theirs. A map among them has to be looked for
+    // first, some ticks: offers_due says that something is still to come, and offers_ready of a click whether to go on with it -
+    // if not, the same click is done again when all is there.
+    entity::BySlot<Merchant> merchants_;
+    static const MerchantClass* merchant_class(u32 type);
+    item::Offers* offers_of(u32 row);
+    bool offers_due(u32 row) const;
+    bool offers_ready(u32 pi, u32 row, u32 hand);
+    // update_trades: updateTrades of its class. add_offers: addOffersFromTradeSet(level, getOffers(), a row of
+    // gen::trades::kSets). set_offers: setOffers, overriding what is due; drop_offers: "offers = null" - the next who asks has
+    // new ones made.
+    void update_trades(u32 row);
+    void add_offers(u32 row, u32 set);
+    void set_offers(u32 row, item::Offers offers);
+    void drop_offers(u32 row);
+    // tradingPlayer: its row, kNone. set_trading_player(row, kNone) ends the trade, which its class hears of (trading_stopped);
+    // the screen of who traded is shut by the next look at it (AbstractVillager.stillValid).
+    u32 trading_player(u32 row) const;
+    bool is_trading(u32 row) const { return trading_player(row) != kNone; }
+    void set_trading_player(u32 row, u32 pi);
+    // openTradingScreen(player, getDisplayName(), level), of whom setTradingPlayer was said to. show_offers: they are other than
+    // its trading player was told - the result is made anew (MerchantMenu.updateSellItem) and all of them are sent again.
+    void open_trading_screen(u32 pi, u32 row);
+    void show_offers(u32 row);
+    void send_offers(u32 pi, u32 row);
+    void merchant_containers(const Player& p, Containers& c);
+    bool merchant_menu_valid(u32 pi) const;
+    void merchant_menu_closed(entity::Handle of, u32 pi);
+    void on_select_trade(u32 pi, i32 selection);
+    void merchant_traded(u32 pi, u32 offer);  // notifyTrade, of what the menu sold
+    void merchant_heard(u32 pi, bool valid);  // notifyTradeUpdated
+    i32 unhappy_counter(u32 row) const;       // getUnhappyCounter, and setUnhappyCounter: its head shakes for so long
+    void set_unhappy_counter(u32 row, i32 ticks);
+    ItemStack* merchant_inventory(u32 row);  // getInventory: its eight
+    void draw_due_offers(u32 slot);
+    u32 draw_offers(u32 row, u32 set);
+    struct MapWork;  // (a search for where a map leads: below, with the maps)
+    void merchant_map_found(MapWork& work);
+    void take_merchant_tag(u32 row, MerchantTag&& tag);
+    void write_merchant_tag(u32 row, nbt::Writer& w) const;
+    void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
@@ -4964,7 +5064,6 @@ class Game {
     // ---- maps (server/items/maps.cpp)
     // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
     // one after the other on a worker, and then LootTable.fill with what they found.
-    struct MapWork;
     struct MapWorkList {
         MapWorkList();
         ~MapWorkList();
@@ -4972,6 +5071,9 @@ class Game {
     };
     MapWork* find_map_work(proto::BlockPos pos);
     MapWork* begin_map_work(proto::BlockPos pos, std::string_view table, i64 seed, std::vector<u32>&& rows);
+    void begin_merchant_map(entity::Handle merchant, proto::BlockPos at, u32 row);  // ...the one map of an offer (merchants.cpp)
+    void end_merchant_map(entity::Handle merchant);
+    ItemStack found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery);
     static bool same_loot(const MapWork& work, std::string_view table, i64 seed);
     static bool map_work_done(const MapWork& work);
     static void spill_map_work(MapWork& work);

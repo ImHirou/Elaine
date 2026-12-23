@@ -1264,6 +1264,9 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     if (ents_.shot_flags[row] & shot::kCritical)  // "random.nextInt(damage / 2 + 2)" more
         damage =
             static_cast<i32>(std::min<i64>(static_cast<i64>(random_int(static_cast<u32>(damage / 2 + 2))) + damage, 2147483647));
+    // "if (currentOwner instanceof LivingEntity livingOwner) livingOwner.setLastHurtMob(entity)": hurt or not. (A part of a
+    // dragon is nobody that lives.)
+    if (owner != kNone && living(owner)) hurt_somebody(owner, s.met_part == kNone ? victim : kNone);
     // What burns sets what it hits alight for five seconds - which is taken back if the hit does nothing.
     const u32 part = s.met_part;  // (what it does to a part of a dragon but hurt it, nobody sees: that is set alight)
     const i32 fire_before = fire_of(victim);

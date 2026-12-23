@@ -6,7 +6,8 @@
 //
 // A class with a control of its own (a rabbit's, a slime's, a guardian's) is not moved by these
 // (docs/conventions/mob-ai.md, "Mind and body"); what swims smoothly - a frog, a dolphin - has SmoothSwimmingMoveControl in
-// MoveControl's place, and most of that SmoothSwimmingLookControl in LookControl's; a fish has AbstractFish.FishMoveControl.
+// MoveControl's place, and most of that SmoothSwimmingLookControl in LookControl's; a fish has AbstractFish.FishMoveControl, and
+// what flies FlyingMoveControl.
 #pragma once
 
 #include "ai/mind.hpp"
@@ -47,6 +48,12 @@ void move_control(Mind& m, Self& self, const world::Dimension& blocks);
 // told to go (its operation stays MOVE_TO: a path that is taken behind the navigation's tick goes there for a tick).
 // (What it adds to the velocity of one in water is the caller's: a mind has none.)
 void smooth_swim_control(Mind& m, Self& self, const proto::gen::mobs::SmoothSwim& how);
+// FlyingMoveControl.tick, of a mob whose class makes one (`how`: gen::mobs::Mob::fly): straight for the place it is told to go
+// to - up or down at its speed as well as ahead, whatever is in the way -, and what goes somewhere is not pulled down: from its
+// first tick on the way it has no gravity, and one that does not `hover` has it back where it wants nothing. `flying_speed`:
+// getAttributeValue(FLYING_SPEED), its speed off the ground. Is it without gravity now (`no_gravity`: was it)? That is the
+// entity's, which everybody is shown, and the body's: Game::fly.
+bool fly_control(Mind& m, Self& self, const proto::gen::mobs::FlyControl& how, double flying_speed, bool no_gravity);
 // Does its move control leave it be? (Game::tick_living: what wants nothing may come to rest.)
 // `control`: gen::mobs::Mob::move_control - any other than Mob's never goes back to waiting, and is asked by its path.
 ALWAYS_INLINE bool move_control_idle(const Mind& m, u8 control) {

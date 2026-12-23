@@ -56,6 +56,12 @@ bool one_of(const unsigned short (&ids)[N], u32 id) {
 void Game::tell_move(u32 row, phys::Body& b) {
     const u8 happened = b.happened;
     b.happened = 0;
+    // Parrot.onFlap: "playSound(SoundEvents.PARROT_FLY, 0.15f, 1.0f)", before it is told of (Entity.playSound: "if
+    // (!isSilent())").
+    if (UNLIKELY(happened & phys::kFlapped) && ents_.type[row] == entity_type::kParrot)
+        if (const entity::Cold* cold = ents_.cold(row); !cold || !(cold->bits & entity::cold::kSilent))
+            play_sound_near(gen::sound::kEntityParrotFly, gp::kEntity[entity_type::kParrot].sound_source, ents_.x[row],
+                            ents_.y[row], ents_.z[row], 0.15f, 1.0f);
     if (LIKELY(!listeners_.any())) return;
     if (happened & phys::kHitGround) game_event(events::kHitGround, ents_.x[row], ents_.y[row], ents_.z[row], row, b.fell_on);
     if (happened & phys::kBounced) game_event_of(events::kBounce, row);

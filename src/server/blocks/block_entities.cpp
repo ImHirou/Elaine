@@ -1164,6 +1164,8 @@ Containers Game::containers(const Player& p) {
         if (Beacon* b = beacon_of(p.open_data[0])) c.numbers = b->data;
     } else if (UNLIKELY(p.menu.kind() == Menu::Kind::kMount)) {
         mount_containers(p, c);
+    } else if (UNLIKELY(p.menu.kind() == Menu::Kind::kMerchant)) {
+        merchant_containers(p, c);
     }
     return c;
 }
@@ -1199,7 +1201,10 @@ void Game::close_menu(u32 pi, bool tell_client) {
     p.open_ender = false;
     const entity::Handle hold = std::exchange(p.open_entity, entity::Handle{0});
     apply_effects(pi);
-    if (UNLIKELY(hold != 0)) hold_closed(hold, pi);
+    if (UNLIKELY(kind == Menu::Kind::kMerchant))
+        merchant_menu_closed(hold, pi);  // (server/mobs/merchants.cpp)
+    else if (UNLIKELY(hold != 0))
+        hold_closed(hold, pi);
     if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
             if (c != kNone && chests_[c].alive) chest_closed(c, pi);
@@ -1228,7 +1233,8 @@ bool Game::menu_still_valid(u32 pi) {
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kBeacon &&
                    within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kMount: return mount_menu_valid(pi);  // (server/mobs/mob_horse.cpp)
-        case Menu::Kind::kLectern:                             // LecternBlockEntity's bookAccess: ...and it holds a book
+        case Menu::Kind::kMerchant: return merchant_menu_valid(pi);
+        case Menu::Kind::kLectern:  // LecternBlockEntity's bookAccess: ...and it holds a book
             return lectern_has_book(p.open_data[0]) && within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kCrafting:
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==

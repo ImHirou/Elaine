@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The path search: net.minecraft.world.level.pathfinder of 26.3 - PathFinder, BinaryHeap, Node, Target,
 // Path - and the evaluators that say what the neighbours of a node are (walk_nodes.cpp:
-// WalkNodeEvaluator; swim_nodes.cpp: SwimNodeEvaluator). docs/conventions/pathfinding.md is the rule of this file.
+// WalkNodeEvaluator; swim_nodes.cpp: SwimNodeEvaluator; fly_nodes.cpp: FlyNodeEvaluator). docs/conventions/pathfinding.md is the
+// rule of this file.
 //
 // A path is vanilla's, node for node: which way a mob takes round a fence is seen, and farms are built on
 // it. So the order is vanilla's and is not improved - the heap is BinaryHeap method for method (which of two
@@ -20,6 +21,7 @@
 #include <vector>
 
 #include "ai/path_type.hpp"
+#include "ai/random.hpp"
 #include "proto/wire.hpp"
 #include "world/collide.hpp"
 
@@ -55,6 +57,11 @@ struct Walker {
     bool bound = false;
     i32 home[3] = {0, 0, 0};
     double home_sqr = 0;
+    // ---- of what flies (FlyNodeEvaluator: fly_nodes.cpp)
+    bool flies = false;
+    // Mob.getRandom(): what is less than a block large draws the cells about it that it may set out from, where its own is no
+    // place to. Null: it sets out from its own.
+    const Random* draws = nullptr;
     bool operator==(const Walker&) const = default;  // (the malus by its row: what is in one does not change)
 };
 // AmphibiousNodeEvaluator.prepare: what a path type costs such a mob for the length of a search - water nothing, a
@@ -234,6 +241,14 @@ u32 walk_neighbors(Search& q, u32 node, u32* out);
 // SwimNodeEvaluator.getStart, getNeighbors (swim_nodes.cpp), of a walker that `swims`.
 u32 swim_start(Search& q);
 u32 swim_neighbors(Search& q, u32 node, u32* out);
+// FlyNodeEvaluator.getStart, getNeighbors (fly_nodes.cpp), of a walker that `flies` - and what its getPathType makes of a cell.
+u32 fly_start(Search& q);
+u32 fly_neighbors(Search& q, u32 node, u32* out);
+PathType fly_type(Search& q, i32 x, i32 y, i32 z);
+// What the evaluators share (walk_nodes.cpp): getCachedPathType - the type of the mob's box with its corner at a cell, by the
+// evaluator's own getPathType - and WalkNodeEvaluator.getStartNode, canStartAt aside.
+PathType type_of_box(Search& q, i32 x, i32 y, i32 z);
+u32 start_node(Search& q, i32 x, i32 y, i32 z);
 
 }  // namespace detail
 

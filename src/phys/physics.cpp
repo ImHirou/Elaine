@@ -771,6 +771,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
             if (UNLIKELY(k.wall_climber)) {
                 // Spider.makeStuckInBlock: "if (!state.is(Blocks.COBWEB)) super.makeStuckInBlock(...)" - nothing.
+            } else if (UNLIKELY(k.never_held)) {
+                // (WitherBoss.makeStuckInBlock: nothing at all, here and below.)
             } else if (b.fall_distance = 0; UNLIKELY(b.weaving))
                 b.stuck[0] = 0.5, b.stuck[1] = 0.25, b.stuck[2] = 0.5;
             else
@@ -785,8 +787,9 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // are in it; frost and no fire are the step's effects (flush). (Entity.getInBlockState is kept from
             // the tick's first asking only while the entity stays in that block - setPosRaw forgets it with the
             // block position - so it is the block the feet are in now.)
-            if (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
-                                 gp::kInsidePowderSnow) {
+            if (LIKELY(!k.never_held) &&
+                (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
+                                  gp::kInsidePowderSnow)) {
                 b.fall_distance = 0;
                 b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
             }
@@ -828,8 +831,10 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // and pricked by one that has grown if it moved sideways since its tick began (the
             // server's own entities: oldPosition - position).
             if (k.living && k.pricked_by_bushes) {
-                b.fall_distance = 0;
-                b.stuck[0] = 0.800000011920929, b.stuck[1] = 0.75, b.stuck[2] = 0.800000011920929;
+                if (LIKELY(!k.never_held)) {
+                    b.fall_distance = 0;
+                    b.stuck[0] = 0.800000011920929, b.stuck[1] = 0.75, b.stuck[2] = 0.800000011920929;
+                }
                 if (inside == gp::kInsideBerries) {
                     const double xs = std::fabs(UNLIKELY(w.known) ? w.known[0] : old_pos[0] - m.pos[0]);
                     const double zs = std::fabs(UNLIKELY(w.known) ? w.known[2] : old_pos[2] - m.pos[2]);
@@ -944,7 +949,7 @@ bool in_rain(const World& w, const Kind& k, const Motion& m) {
 // Entity.applyEffectsFromBlocks(List<Movement>): what the blocks did, and then the rain - "if (isInRain())
 // clearFire()", which is heard where it put a fire out that burned when the tick came here.
 void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
-    if (b.no_physics) return;  // isAffectedByBlocks
+    if (UNLIKELY(b.no_physics) && !k.passes_walls) return;  // isAffectedByBlocks (Vex's: "!isRemoved()")
     const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;
     apply_block_effects(w, k, m, b, movements, count, old_pos);
     if (UNLIKELY(w.rains_at != nullptr) && b.fire_ticks > 0 && in_rain(w, k, m)) {
@@ -1043,6 +1048,8 @@ NOINLINE void step_due(const World& w, const Kind& k, const Motion& m, Body& b, 
 // Entity's: a fall is not counted in water.
 ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b, double dy) {
     if (UNLIKELY(k.boat)) return boat_fall(w, m, b, dy, b.on_ground);
+    // "checkFallDamage() {}", of nearly all that flies: no fall is counted, none ends, and nobody looks at the fluids again.
+    if (UNLIKELY(!k.lands)) return;
     // Strider.checkFallDamage: "if (isInLava()) { resetFallDistance(); return; }" - and nothing of LivingEntity's, its look at
     // the fluids neither.
     if (UNLIKELY(k.lava_walker) && in_lava(b)) {
@@ -1061,7 +1068,7 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
         b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
         b.landed_distance = b.fall_distance;
     }
-    if (UNLIKELY(b.fall_distance > 0) && LIKELY(k.lands)) {
+    if (UNLIKELY(b.fall_distance > 0)) {
         b.happened |= kHitGround;
         b.fell_on = b.has_support ? w.blocks.block(b.support[0], b.support[1], b.support[2]) : block_at(w, on_pos(w, m, b, 0.2f));
     }
@@ -1072,11 +1079,18 @@ ALWAYS_INLINE void check_fall_damage(World& w, const Kind& k, Motion& m, Body& b
 // without its height, but on what is climbed. (The block is looked up for that alone: with no height the two are one.)
 // Of who sneaks on the ground, nothing: Player.getMovementEmission, "!flying && (!onGround() || !isDiscrete()) ? ALL : NONE".
 //
-// ...and Entity.processFlappingMovement of who flaps its wings by the way it flies (Chicken.isFlapping, onFlap), in the air.
-NOINLINE void fly(const World& w, const Motion& m, Body& b, double len2) {
-    b.fly_dist = b.fly_dist + static_cast<float>(std::sqrt(len2) * 0.6000000238418579);
-    if (!(b.fly_dist > b.next_flap) || !world::is_air(block_at(w, on_pos(w, m, b, 1.0e-5f)))) return;
-    b.next_flap = b.fly_dist + b.flap_speed / 2.0f;
+// ...and Entity.processFlappingMovement of who flaps its wings, in the air: a chicken and a parrot by the way they fly
+// (isFlapping, onFlap), an allay whenever it is off the ground, a bee likewise, but in one tick of so many, a bat - but for one
+// that hangs - a phantom and a vex in one of so many wherever they are.
+NOINLINE void fly(const World& w, const Kind& k, const Motion& m, Body& b, double len2) {
+    if (k.flaps == gp::kFlapsByWay) {
+        b.fly_dist = b.fly_dist + static_cast<float>(std::sqrt(len2) * 0.6000000238418579);
+        if (!(b.fly_dist > b.next_flap)) return;
+    } else if ((k.flaps != gp::kFlapsAloft && (!b.flap_due || b.hangs)) || (k.flaps != gp::kFlapsByTime && b.on_ground)) {
+        return;
+    }
+    if (!world::is_air(block_at(w, on_pos(w, m, b, 1.0e-5f)))) return;
+    if (k.flaps == gp::kFlapsByWay) b.next_flap = b.fly_dist + b.flap_speed / 2.0f;
     b.happened |= kFlapped;
 }
 ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Body& b, const double mv[3], double len2) {
@@ -1087,7 +1101,7 @@ ALWAYS_INLINE void count_way(const World& w, const Kind& k, const Motion& m, Bod
         b.move_dist = b.move_dist + static_cast<float>(way * 0.6000000238418579);
     }
     if (UNLIKELY(b.move_dist > b.next_step)) step_due(w, k, m, b, mv[1]);
-    if (UNLIKELY(k.flaps)) fly(w, m, b, len2);
+    if (UNLIKELY(k.flaps != 0)) fly(w, k, m, b, len2);
 }
 
 // Player.canFallAtLeast: with its feet that far on there is nothing under them, so deep.
@@ -1937,7 +1951,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
         move_relative(m, s, speed, yaw);
         move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
         // "if (horizontalCollision && onClimbable()) movement = new Vec3(movement.x, 0.2, movement.z)"
-        if (UNLIKELY(b.climbs) && (k.wall_climber || k.player) && b.horizontal_collision) m.vel[1] = 0.2;
+        if (UNLIKELY(b.climbs) && (k.wall_climber || k.player || k.grips) && b.horizontal_collision) m.vel[1] = 0.2;
         const double slow = static_cast<double>(slow_down);
         const double y = m.vel[1] * 0.800000011920929;
         m.vel[0] = m.vel[0] * slow, m.vel[2] = m.vel[2] * slow;
@@ -1976,7 +1990,7 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
 }
 
 // LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
-// 0.04 a tick if its navigation floats, else by 0.3), on the ground - or in water no deeper than its
+// 0.04 a tick if its navigation floats, else by 0.3; a bee's: by 0.01), on the ground - or in water no deeper than its
 // threshold - it jumps, and not again for ten ticks.
 void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
     if (!s.jumping) {
@@ -1984,12 +1998,13 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
         return;
     }
     const bool lava = in_lava(b);
+    const double lift = k.liquid_jump != 0 ? k.liquid_jump : s.floats ? 0.03999999910593033 : 0.3;
     const double height = lava ? b.lava_height : b.water_height;
     const bool water = b.in_water && height > 0.0;
     if (water && (!b.on_ground || height > k.jump_threshold)) {
-        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + (s.floats ? 0.03999999910593033 : 0.3), m.vel[2] = m.vel[2] + 0.0;
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
-        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + (s.floats ? 0.03999999910593033 : 0.3), m.vel[2] = m.vel[2] + 0.0;
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
         const float power = jump_power(w, k, m, b);  // jumpFromGround
         if (power > 1.0e-5f) {
@@ -2008,6 +2023,22 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     }
 }
 
+// LivingEntity.travelFlying(input, waterSpeed, lavaSpeed, airSpeed), which the travel of most of what flies is, in the place of
+// all that LivingEntity's does: it goes where it is steered and drifts on, a little less every tick. Nothing pulls it down, no
+// effect lifts it, and it climbs nothing.
+void travel_flying(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
+    const bool water = b.in_water, liquid = water || in_lava(b);
+    // travelFlying(input, airSpeed): "travelFlying(input, 0.02f, 0.02f, airSpeed)"; a happy ghast's: as fast in all three.
+    const float speed = k.air_travel == gp::kAirByAttribute  ? k.air_speed
+                        : liquid                             ? 0.02f
+                        : k.air_travel == gp::kAirAtItsSpeed ? (s ? s->speed : 0.0f)
+                                                             : k.air_speed;
+    move_relative(m, s, speed, yaw);
+    move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    const double left = water ? 0.800000011920929 : liquid ? 0.5 : 0.9100000262260437;
+    m.vel[0] = m.vel[0] * left, m.vel[1] = m.vel[1] * left, m.vel[2] = m.vel[2] * left;
+}
+
 // LivingEntity.aiStep's "travel": travel(input). `s`: null for what nobody steers.
 void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     // Camel.travel, before LivingEntity's: "if (refuseToMove() && onGround()) { setDeltaMovement(getDeltaMovement()
@@ -2021,6 +2052,7 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
     // Squid.travel: whatever holds it, it goes by its velocity, and that stays as it was.
     if (UNLIKELY(k.drifts)) return move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    if (UNLIKELY(k.air_travel != gp::kAirLiving)) return travel_flying(w, k, m, b, s, yaw);
 
     // travel: in a fluid - LivingEntity.shouldTravelInFluid: "isInLiquid() && isAffectedByFluids() && !canStandOnFluid(
     // level().getFluidState(blockPosition()))": it is in water or lava, and does not stand on what is where its feet are (a
@@ -2043,10 +2075,10 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
                     : s->speed;
     const bool jumping = s && s->jumping;
     move_relative(m, s, speed, yaw);
-    // handleOnClimbable, of what climbs (a spider at what it ran into, a player in what it can climb: Body::climbs - a
-    // mob's LivingEntity.onClimbable by the block it is in is not ported): its fall is none, it moves no faster than 0.15
-    // a tick sideways and slides no faster down - and a player that sneaks not at all, but in scaffolding.
-    const bool climbs = UNLIKELY(b.climbs) && (k.wall_climber || k.player);
+    // handleOnClimbable, of what climbs (a spider at what it ran into, a player and what flies in what it can climb:
+    // Body::climbs - LivingEntity.onClimbable by the block it is in is not ported of any other mob): its fall is none, it moves
+    // no faster than 0.15 a tick sideways and slides no faster down - and a player that sneaks not at all, but in scaffolding.
+    const bool climbs = UNLIKELY(b.climbs) && (k.wall_climber || k.player || k.grips);
     if (climbs) {
         b.fall_distance = 0;
         m.vel[0] = std::clamp(m.vel[0], -0.15000000596046448, 0.15000000596046448);
@@ -2078,7 +2110,7 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     const float drag_modifier = static_cast<float>(k.air_drag_modifier);
     const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;
-    const float vertical = modified_friction(0.98f, drag_modifier);  // (omnidirectionalAirMover: nothing that is moved here)
+    const float vertical = UNLIKELY(k.all_ways) ? air_drag : modified_friction(0.98f, drag_modifier);
     m.vel[0] = m.vel[0] * static_cast<double>(friction);
     m.vel[1] = y * static_cast<double>(vertical);
     m.vel[2] = m.vel[2] * static_cast<double>(friction);
@@ -2095,18 +2127,35 @@ void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float y
 
 namespace {
 
+// What a class does to its body behind LivingEntity's aiStep, or behind all of its tick.
+//
+// Bat.tick: "if (isResting()) { setDeltaMovement(Vec3.ZERO); setPosRaw(getX(), Mth.floor(getY()) + 1.0 - getBbHeight(), getZ());
+// } else setDeltaMovement(getDeltaMovement().multiply(1.0, 0.6, 1.0))".
+NOINLINE void hang(const Kind& k, Motion& m, const Body& b) {
+    if (b.hangs) {
+        m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+        m.pos[1] = static_cast<double>(floor_i(m.pos[1])) + 1.0 - static_cast<double>(k.height);
+    } else {
+        m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.tick_keeps, m.vel[2] = m.vel[2] * 1.0;
+    }
+}
 // Chicken.aiStep, behind LivingEntity's: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
-// 0.6, 1.0))" - what is left of the tick's fall is cut, every tick it is in the air.
+// 0.6, 1.0))" - what is left of the tick's fall is cut, every tick it is in the air. (Parrot.calculateFlapping: the same.)
 ALWAYS_INLINE void flutter(const Kind& k, Motion& m, Body& b) {
+    if (UNLIKELY(k.passes_walls)) b.no_physics = false;  // Vex.tick: "noPhysics = true; super.tick(); noPhysics = false"
+    if (UNLIKELY(k.tick_keeps != 1.0)) return hang(k, m, b);
     if (LIKELY(k.fall_kept == 1.0)) return;
-    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Mth.clamp(flapSpeed, 0.0f, 1.0f)"
-    b.flap_speed = std::clamp(b.flap_speed + (b.on_ground ? -1.0f : 4.0f) * 0.3f, 0.0f, 1.0f);
+    // "flapSpeed += (onGround() ? -1.0f : 4.0f) * 0.3f; flapSpeed = Mth.clamp(flapSpeed, 0.0f, 1.0f)" - a parrot's: "(!onGround()
+    // && !isPassenger() ? 4 : -1)" (one that rides takes no steps: Game::tick_living).
+    const bool folded = b.on_ground || (UNLIKELY(k.all_ways) && !k.steps);
+    b.flap_speed = std::clamp(b.flap_speed + (folded ? -1.0f : 4.0f) * 0.3f, 0.0f, 1.0f);
     if (b.on_ground || !(m.vel[1] < 0.0)) return;
     m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept, m.vel[2] = m.vel[2] * 1.0;
 }
 
 // LivingEntity.baseTick, as far as it is a body's.
 ALWAYS_INLINE Fate base_of_living(World& w, const Kind& k, Motion& m, Body& b) {
+    if (UNLIKELY(k.passes_walls)) b.no_physics = true;  // (until the end of its tick: flutter)
     look_around(w, k, m);
     b.was_in_powder_snow = b.in_powder_snow;
     if (UNLIKELY(base_tick(w, k, m, b) == Fate::kGone)) return Fate::kGone;
@@ -2484,7 +2533,8 @@ AttributeValues default_attributes(u32 type) {
             base[attr::kWaterMovementEfficiency],
             base[attr::kMovementEfficiency],
             base[attr::kBurningTime],
-            base[attr::kJumpStrength]};
+            base[attr::kJumpStrength],
+            base[attr::kFlyingSpeed]};
 }
 
 Kind living_kind(u32 type, const AttributeValues& v) {
@@ -2519,7 +2569,13 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
     k.steps = proto::gen::steps::kRows[type].told;
     k.lands = proto::gen::steps::kRows[type].lands;
-    k.flaps = type == proto::gen::entity_type::kChicken;
+    const gp::Flight& air = gp::kFlight[type];
+    k.flaps = air.flaps;
+    k.air_travel = air.travel;
+    // HappyGhast.travel: "speed = (float) getAttributeValue(Attributes.FLYING_SPEED) * 5.0f / 3.0f"
+    k.air_speed = air.travel == gp::kAirByAttribute ? static_cast<float>(v.flying_speed) * 5.0f / 3.0f : air.speed;
+    k.all_ways = air.all_ways, k.grips = air.grips, k.never_held = air.never_held, k.passes_walls = air.passes_walls;
+    k.liquid_jump = air.liquid_jump, k.tick_keeps = air.tick_keeps;
     k.step_length = proto::gen::steps::kRows[type].next;
     return k;
 }

@@ -57,6 +57,9 @@ struct Context {
     // LootContext.getLuck: how lucky whoever fishes is (LootParams.withLuck) - what an entry with a quality weighs goes by it.
     // Nobody else has any: no table but the one of what is fished asks for it.
     float luck = 0.0f;
+    // ADDITIONAL_COST_COMPONENT_ALLOWED: a merchant asks, and what an enchantment makes a thing dearer by is said
+    // (Drop::extra_cost).
+    bool priced = false;
 };
 
 // What a table made: so many of an item - not yet split into stacks, and nothing where the count
@@ -73,6 +76,8 @@ struct Drop {
     // What else the functions of a container's table gave it - enchantments, wear, a name: one of
     // the item with those components. Empty: nothing.
     item::ItemStack shaped = {};
+    // ADDITIONAL_TRADE_COST, which a merchant takes off what it sells before anybody sees it (VillagerTrade.getOffer).
+    i32 extra_cost = 0;
 };
 // One of what a drop is, with all it carries.
 item::ItemStack stack_of(const Drop& d);
@@ -92,6 +97,10 @@ std::span<const u16> copied_types(u32 at, u32 count);
 extern const u32 kCarvePumpkin;                             // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
 extern const u32 kHarvestCaveVine, kHarvestSweetBerryBush;  // ...HARVEST_*: the berries a hand picks
 u32 interact_table(u32 index);  // a block transform's own (gen::BlockTransform::loot), as what table_loot takes
+
+// LootItemFunctions.compose: the `n` functions of gen::loot::kRefs from `funcs`, on what is no table's (what a merchant sells).
+// False: they left nothing of it (ItemStack.isEmpty).
+bool shape(const Context& ctx, u32 funcs, u32 n, Drop& d);
 
 // A table that fills a container ("minecraft:chests/simple_dungeon"), as what fill() takes; -1: the
 // jar has none by that name.

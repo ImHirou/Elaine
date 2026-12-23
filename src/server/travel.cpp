@@ -434,7 +434,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     }
     // (Who hurt it is an entity of this world, whose handle names nobody where it goes. The two that vanilla keeps as a
     // reference it is still hurt by: found there by their UUID, if they come after it - or here, if it comes back.)
-    c->vitals.by_player.at = 0, c->vitals.by_mob.at = 0, c->vitals.last_damage_by = 0;
+    c->vitals.by_player.at = 0, c->vitals.by_mob.at = 0, c->vitals.last_damage_by = 0, c->vitals.hurt_mob = 0;
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;

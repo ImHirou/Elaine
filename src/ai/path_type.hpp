@@ -78,6 +78,10 @@ inline PathType cell_type(const world::Dimension& w, i32 x, i32 y, i32 z) {
     return cell_type(cells, x, y, z);
 }
 
+// WalkNodeEvaluator.checkNeighbourBlocks(context, x, y, z, type): what a path keeps away from among the 24 cells around the
+// cell's column, or `type` where there is nothing of the kind.
+PathType beside(Cells& cells, i32 x, i32 y, i32 z, PathType type);
+
 // The top of the collision shape of the block at (x, y, z), state `s`, as nobody in particular meets it
 // (getCollisionShape(level, pos): CollisionContext.empty()) - in the world's coordinates; false: it has none.
 bool collision_top(const world::Dimension& w, i32 x, i32 y, i32 z, world::BlockState s, double& top);

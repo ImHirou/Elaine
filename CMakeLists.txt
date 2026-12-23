@@ -288,6 +288,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
   src/server/mobs/goals_idle.cpp
+  src/server/mobs/flying.cpp
   src/server/mobs/goals_animals.cpp
   src/server/mobs/goals_attack.cpp
   src/server/mobs/goals_target.cpp
@@ -326,6 +327,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/mob_strider.cpp
   src/server/mobs/mob_horse.cpp
   src/server/mobs/mob_llama.cpp
+  src/server/mobs/merchants.cpp
   src/server/mobs/mounts.cpp
   src/server/mobs/interact.cpp
   src/server/players.cpp
@@ -346,6 +348,8 @@ set(MC_GAME_SOURCES
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
+  src/server/items/merchant_menu.cpp
+  src/server/items/trades.cpp
 )
 # The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
 # is not entered here.
@@ -432,6 +436,7 @@ add_library(core STATIC
   src/ai/path.cpp
   src/ai/swim_nodes.cpp
   src/ai/walk_nodes.cpp
+  src/ai/fly_nodes.cpp
   src/ai/navigation.cpp
   src/ai/control.cpp
   src/ai/random_pos.cpp
@@ -445,6 +450,7 @@ add_library(core STATIC
   src/item/food.cpp
   src/item/combat.cpp
   src/item/ammo.cpp
+  src/item/trading.cpp
   src/entity/attributes.cpp
   src/entity/effects.cpp
   src/server/entities/attributes.cpp
@@ -593,11 +599,13 @@ if(MC_TESTS)
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
       tests/unit/swim_test.cpp
+      tests/unit/fly_test.cpp
       tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/leash_test.cpp
+      tests/unit/tame_test.cpp
       tests/unit/brain_test.cpp
       tests/unit/goat_test.cpp
       tests/unit/dragon_test.cpp

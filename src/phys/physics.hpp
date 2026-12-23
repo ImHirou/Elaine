@@ -11,6 +11,8 @@
 //   FallingBlockEntity.tick (how it moves)                               ->  falling_move()
 //   ExperienceOrb.tick (how it moves), setUnderwaterMovement,
 //   followNearbyPlayer (the pull)                                        ->  orb_tick()
+//   LivingEntity.travelFlying, omnidirectionalAirMover, and what the classes that fly say of their bodies
+//   (Kind::air_travel and what follows it)                                    ->  the same, of what flies
 //   LivingEntity.aiStep / travel / travelInAir, the jump (jumpFromGround,
 //   jumpInLiquid), moveRelative / getInputVector, getFrictionInfluencedSpeed ->  living_begin(), living_move();
 //                                                                            with nobody steering: living_tick()
@@ -49,8 +51,7 @@
 //   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
 //     player's is here, and a spider's own, by what it ran into);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
-//     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
-//     climbs or flops) are not moved.
+//     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what swims or flops) are not moved.
 #pragma once
 
 #include <array>
@@ -139,7 +140,7 @@ struct Kind {
     bool boat = false;       // AbstractBoat.checkFallDamage: how it falls, and that it lands on nothing (phys::boat_fall)
     // ---- what is heard of it as it moves (gen::steps::kRows has them by type)
     bool steps = false;        // Entity.getMovementEmission().emitsAnything(): else nothing below is counted (nor of who sneaks)
-    bool flaps = false;        // Chicken.isFlapping, onFlap: in the air it is told of by the way it flies
+    u8 flaps = 0;              // gen::physics::kFlaps*: when its wings are told of, in the air (isFlapping, onFlap)
     bool lands = true;         // Entity.checkFallDamage: else its class's is empty (a bat, a ghast), and no ground is told of it
     float step_length = 0.0f;  // Entity.nextStep: moveDist and this - and 0 is Entity's own, the next whole number
     // ---- of an AbstractHurtingProjectile: what the air, and what water, leaves it of its velocity a tick (getInertia,
@@ -147,6 +148,16 @@ struct Kind {
     float inertia = 0.95f, liquid_inertia = 0.8f;
     // How far under where it is its box begins (AbstractWindCharge.makeBoundingBox): of all else, there.
     double box_down = 0.0;
+    // ---- of what flies (gen::physics::kFlight has them by type; docs/conventions/physics.md, "What flies")
+    u8 air_travel = 0;        // gen::physics::kAir*: LivingEntity.travel, or travelFlying in its place - no gravity, no drag of a
+                              // fluid's own, nothing it climbs -, and by which speed
+    float air_speed = 0.0f;   // ...where that is a number of its own
+    bool all_ways = false;    // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
+    bool grips = false;       // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something
+    bool never_held = false;  // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
+    bool passes_walls = false;  // a Vex: without physics for the length of its tick - but blocks act on it (isAffectedByBlocks)
+    double liquid_jump = 0.0;   // jumpInLiquid: what it adds in a fluid (a bee's 0.01), where that is not a Mob's
+    double tick_keeps = 1.0;    // what the tail of its tick leaves of how fast it goes up or down (a bat's 0.6: Body::hangs)
 };
 // AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
 inline constexpr double kWindChargeDown = 0.15000000596046448;
@@ -283,6 +294,7 @@ struct AttributeValues {
     double movement_efficiency;                  // MOVEMENT_EFFICIENCY
     double burning_time;                         // BURNING_TIME
     double jump_strength = 0.41999998688697815;  // JUMP_STRENGTH (what steers reads it: Steer)
+    double flying_speed = 0.0;                   // FLYING_SPEED, of what travels by it (Kind::air_travel); 0 where it has none
     bool operator==(const AttributeValues&) const = default;
 };
 // ...of an entity type as it is made (DefaultAttributes).
@@ -390,8 +402,8 @@ struct Body {
     // ---- what else a tick does to what has health (a living entity's), said likewise.
     u8 hurts = 0;                // kHurt*
     bool eyes_in_water = false;  // EntityFluidInteraction: its eyes were in water when it last looked
-    // (The game's to set.) Spider.isClimbing: it ran into something as its last tick moved it; a player's: LivingEntity.
-    // onClimbable, by the block it is in.
+    // (The game's to set.) Spider.isClimbing: it ran into something as its last tick moved it; a player's, and of what flies
+    // by itself (gen::physics::Flight::grips): LivingEntity.onClimbable, by the block it is in.
     bool climbs = false;
     // (The game's to set, behind the thought.) Of one that sinks (Kind::water_sink): it is after somebody ("getTarget() !=
     // null"), or its class says that it does not (Guardian.isMoving) - and of a turtle that goes home, that it does not within
@@ -405,6 +417,8 @@ struct Body {
     bool swimming = false;            // Entity.isSwimming, of a drowned: set by its base tick, for its viewers too
     bool was_eyes_in_water = false;   // Entity.wasEyeInWater: its eyes were in water as its base tick began (isUnderWater)
     bool stroked = false;             // it has been moved by its own thought in this tick (phys::stroke)
+    bool flap_due = false;            // (the game's to set, of Kind::flaps by the count of its ticks) this is one of those
+    bool hangs = false;               // Bat.isResting: it hangs from the block over it, and goes nowhere (the game's to set)
     bool holds_still = false;         // Camel.refuseToMove: it lies, or is on its way down or up (the game's to set)
     bool discard_friction = false;    // LivingEntity.discardFriction: a long jump keeps the speed it has (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it

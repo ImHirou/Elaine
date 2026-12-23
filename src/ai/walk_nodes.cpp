@@ -61,6 +61,7 @@ bool too_far_from_home(const Walker& who, i32 x, i32 y, i32 z) {
 }
 ALWAYS_INLINE PathType own_type(Search& q, i32 x, i32 y, i32 z) {
     if (UNLIKELY(q.who.bound) && too_far_from_home(q.who, x, y, z)) return path::kBlocked;
+    if (UNLIKELY(q.who.flies)) return fly_type(q, x, y, z);
     return UNLIKELY(q.who.amphibious) ? amphibious_type(q, x, y, z) : cell_type(q.cells, x, y, z);
 }
 
@@ -290,11 +291,17 @@ ALWAYS_INLINE bool diagonal_valid(const Search& q, u32 diagonal) {
     return !n.closed && n.type != path::kWalkableDoor && n.malus >= 0.0f;
 }
 
-// WalkNodeEvaluator.canStartAt, getStartNode
+// WalkNodeEvaluator.canStartAt
 bool can_start_at(Search& q, i32 x, i32 y, i32 z) {
     const PathType t = cached_type(q, x, y, z);
     return t != path::kOpen && malus_of(q, t) >= 0.0f;
 }
+
+}  // namespace
+
+PathType type_of_box(Search& q, i32 x, i32 y, i32 z) { return cached_type(q, x, y, z); }
+
+// WalkNodeEvaluator.getStartNode
 u32 start_node(Search& q, i32 x, i32 y, i32 z) {
     const u32 n = q.scratch.node(x, y, z);
     const Node at = q.scratch.nodes[n];
@@ -303,8 +310,6 @@ u32 start_node(Search& q, i32 x, i32 y, i32 z) {
     q.scratch.nodes[n].malus = malus_of(q, t);
     return n;
 }
-
-}  // namespace
 
 // WalkNodeEvaluator.getStart: the cell the mob's way begins in - where it stands; above the fluid it stands
 // on or floats in; below it, on the first thing that is in the way, if it is in the air - or, if that is no
