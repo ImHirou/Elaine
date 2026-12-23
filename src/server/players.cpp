@@ -588,16 +588,25 @@ void Game::go_back(u32 pi) {
     movers_[ents_.slot[pi]].body.has_support = false;
 }
 
-// ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`; itself, if that is
-// its own. Where that is another than before, it is taken there and its client told.
-void Game::set_camera(u32 pi, u32 row, bool move) {
+// ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`, or the `part` of a dragon that is; itself, if that
+// is its own. Where that is another than before, it is taken there and its client told.
+void Game::set_camera(u32 pi, u32 row, bool move, u32 part) {
     Player& p = players_[pi];
     const entity::Handle now = row == pi ? Player::kNoCamera : ents_.handle(row);
-    if (now == p.camera) return;
+    const u8 which = part == kNone ? 0 : static_cast<u8>(part + 1);
+    if (now == p.camera && (which == p.camera_part || now == Player::kNoCamera)) return;
     p.camera = now;
+    p.camera_part = which;
     // (ServerPlayer.broadcastToPlayer: a spectator is not shown who looks through another.)
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kCameraAway) | (row == pi ? 0 : flag::kCameraAway));
     // teleportTo(camera's place, its own rotation, resetCamera: false) - to where it is, if it is its own again.
+    if (UNLIKELY(which != 0)) {
+        std::copy_n(dragon_of(row).body.part[part], 3, p.camera_at);
+        teleport(pi, p.camera_at[0], p.camera_at[1], p.camera_at[2], 0, ents_.yaw[pi], ents_.pitch[pi], false);
+        // (Its number is the dragon's and as many more: EnderDragon.recreateFromPacket. It has no attributes.)
+        send(pi, cb::SetCamera{ents_.net_id(row) + static_cast<i32>(which)});
+        return;
+    }
     // (`move` false: it was sent into the camera's level a moment ago, to that place - one teleport, as vanilla's.)
     if (move) teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[pi], ents_.pitch[pi], false);
     send(pi, cb::SetCamera{ents_.net_id(row)});
@@ -620,13 +629,17 @@ void Game::tell_own_attributes(u32 pi, u32 row) {
 void Game::tick_camera(u32 pi) {
     Player& p = players_[pi];
     const u32 row = ents_.resolve(p.camera);
-    if (row == kNone || !alive(row)) return set_camera(pi, pi);  // "if (camera.isAlive()) ... else setCamera(this)"
-    const double x = ents_.x[row], z = ents_.z[row];
+    // A part of a dragon is no LivingEntity and nobody removes it: it is alive when its dragon is dead, and when that is gone
+    // it is where it was. Nothing turns it.
+    const bool part = UNLIKELY(p.camera_part != 0);
+    if (part && row != kNone) std::copy_n(dragon_of(row).body.part[p.camera_part - 1], 3, p.camera_at);
+    if (!part && (row == kNone || !alive(row))) return set_camera(pi, pi);  // "if (camera.isAlive()) ... else setCamera(this)"
+    const double x = part ? p.camera_at[0] : ents_.x[row], z = part ? p.camera_at[2] : ents_.z[row];
     ents_.x[pi] = x;
-    ents_.y[pi] = ents_.y[row];
+    ents_.y[pi] = part ? p.camera_at[1] : ents_.y[row];
     ents_.z[pi] = z;
-    ents_.yaw[pi] = ents_.yaw[row];
-    ents_.pitch[pi] = ents_.pitch[row];
+    ents_.yaw[pi] = part ? 0.0f : ents_.yaw[row];
+    ents_.pitch[pi] = part ? 0.0f : ents_.pitch[row];
     ents_.flags[pi] |= flag::kMoved;
     move_in_push_grid(ents_.slot[pi], x, z);
     const i32 cx = chunk_of(x), cz = chunk_of(z);
@@ -636,18 +649,20 @@ void Game::tick_camera(u32 pi) {
 
 // handleSpectatorAction: a spectator looks through what it clicked - if that is near enough and
 // can be picked (Entity.isPickable: what lives, a primed TNT, a falling block - no item, and no
-// player who is a spectator itself, and no dragon: its parts can be - and left out: to look through one of those).
+// player who is a spectator itself, and no dragon: its parts can be, each by its own number and its own box).
 void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || !p.spectator()) return;
     acted(pi);
     if (!a.has_entity) return;
-    const u32 row = named_by(pi, a.entity_id);
-    if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
-    if (ents_.type[row] == entity_type::kItem || ents_.type[row] == entity_type::kEnderDragon ||
-        (row < players_.size() && players_[row].spectator()))
+    u32 part = kNone;
+    u32 row = named_by(pi, a.entity_id);
+    if (row == kNone && (row = part_named_by(pi, a.entity_id, part)) == kNone) return;
+    if (!within_entity_reach(pi, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
+    if (part == kNone && (ents_.type[row] == entity_type::kItem || ents_.type[row] == entity_type::kEnderDragon ||
+                          (row < players_.size() && players_[row].spectator())))
         return;
-    set_camera(pi, row);
+    set_camera(pi, row, true, part);
 }
 
 // handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.

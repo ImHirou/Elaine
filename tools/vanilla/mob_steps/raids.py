@@ -7,8 +7,9 @@
           and by what chance it drops it, as a command makes one; whether a captain leaves an ominous bottle.
   a_raid  a village - a bed and a villager who takes it, so this one wants a server whose villagers think - and a raid that B's bad omen
           brings there, on easy: the bar, the ticks to each wave, who comes, who leads, the horn, what the bar says while they fall; that it
-          is won, what B has of that, when the bar goes. Then another one, whose villager dies: that it is lost, what its raiders do then,
-          when that is over.
+          is won, what B has of that, when the bar goes. One that A and B leave for a hundred ticks before its first wave: that it has waited
+          for them; and that peace ends it. Then another one: when the next wave comes where all of the first are put out of its reach; and its
+          villager dies: that it is lost, what its raiders do then, when that is over.
 
 What is drawn is not compared: how many more than its share a wave has, where it comes from (what is said of both is what they may be), when a patrol
 sees B, what a patrol's next target is. A player's effects run in a game that stands, too: of an omen only what became of it is a step."""
@@ -228,7 +229,9 @@ def record(p) -> dict:
         RAIDERS = ("vindicator", "evoker", "pillager", "witch", "ravager")
 
         def bar() -> dict | None:
-            return next(iter(bars.values()), None)
+            """B's bar as it is now. (A copy: what it is told later is not what a step saw.)"""
+            one = next(iter(bars.values()), None)
+            return one and dict(one)
 
         def village() -> bool:
             """A bed in the plot, and a villager whom nothing hurts: whether it took the bed."""
@@ -309,23 +312,57 @@ def record(p) -> dict:
             facts["bar goes after"] = wait(lambda: not bars, 620)
             out.append(("a raid is won", facts))
 
+            # (When its chunk is nobody's any more is not a tick that is known: a server lets go of it beside its ticks. So: a few, of a hundred.)
+            def all_go(dx: int) -> None:
+                for bot in (a, b):
+                    lock.console(f"tp {bot.name} {bot.pos[0] + dx!r} {bot.pos[1]!r} {bot.pos[2]!r}")
+                lock.sync()
+                for bot in (a, b):
+                    lock.chunks(bot)
+                take_in()
+
+            brings_a_raid()
+            step(1)
+            facts, was = {}, bar()["progress"]
+            all_go(1000)
+            step(100)
+            facts["bar while they are away"] = bar()
+            all_go(-1000)
+            step(20)
+            facts["it has counted a few"] = 20 <= round(((bar() or {"progress": 9})["progress"] - was) * 300) <= 60
+            lock.console("difficulty peaceful")
+            lock.sync()
+            step(1)
+            facts["bar in peace"] = bar()
+            lock.console("difficulty easy")
+            lock.sync()
+            out.append(("a raid is left alone, and ended by peace", facts))
+
             brings_a_raid()
             step(1)
             facts = comes(1, {"pillager": 4})
+            # All of them are out of its reach: it looks for them once a second, and as it finds nobody the next wave comes, there and then.
+            x, y, z = w((8, 0, 8))
+            lock.console(f"tp @e[type=#minecraft:raiders] {x + 200.5!r} {y} {z + 0.5!r}")
+            lock.sync()
+            facts = {"wave": facts["comes in tick"], "the next": wait(lambda: count("#minecraft:raiders", "{Wave:2,CanJoinRaid:1b}") > 0, 40), "bar": bar()}
+            out.append(("a wave is out of reach", facts))
             lock.console("kill @e[type=villager]")      # (and its bed is nobody's; with nobody to go for, they celebrate)
             lock.sync()
             step(1)
-            facts = {"wave": facts["comes in tick"], "bar then": bar()}
+            facts = {"bar then": bar()}
             step(20)
             facts["bar"] = bar()
             celebrate = lambda: [bool(a.data.get(eid, {}).get(CELEBRATES)) for eid in (e for e, (kind, _) in a.mobs.items()     # noqa: E731
                                  if kind == mc.ENTITY_TYPE["kPillager"])]
-            facts["they celebrate"] = all(celebrate())
-            facts["bar goes after"] = wait(lambda: not bars, 620)
+            # (Who was on its way to a bed goes there first.)
+            took = wait(lambda: bool(celebrate()) and all(celebrate()), 300)
+            facts["they celebrate"] = took is not None
+            facts["bar goes after"] = (took or 300) + (wait(lambda: not bars, 620) or 0)
             step(4)
             facts["they celebrate then"] = any(celebrate())
             facts["of a raid"] = p.query("@e[type=pillager,limit=1]", "RaidId")
-            facts["are there"] = count("pillager") >= 4
+            facts["are there"] = count("pillager") >= 3
             out.append(("a raid is lost", facts))
         begin(1)
     lock.console("time set 1000")

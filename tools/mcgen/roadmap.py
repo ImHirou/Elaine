@@ -4,7 +4,7 @@
 behaviour, as a checklist of what the server simulates and what is still to be ported. And
 site/data.js: vanilla's commands with which of them the server has, and every item
 that is not a block with how far it is done, for the website's Commands and Items pages; and
-site/areas.js, the website's pages of the areas in progress and of the mobs (tools/mcgen/site_areas.py). And the roadmap: README.md's table and the
+site/areas.js, the website's pages of the areas in progress (tools/mcgen/site_areas.py). And the roadmap: README.md's table and the
 lists of site/roadmap.html, each between two markers in a file otherwise written by hand, from the
 lists of site_areas.py, with how far each area in progress is counted off the pages above.
 
@@ -400,7 +400,7 @@ What the block classes lean on. A milestone below is workable once the systems i
                        f"  {', '.join(name for name, _, _ in blocks)}\n")
     vanilla = gen.VanillaData(version)
     site = site_data(v, d, vanilla, game, placeable)
-    areas = site_areas.areas(v["id"], vanilla, game, data["blocks"], placeable)
+    areas = site_areas.areas(v["id"], vanilla, game)
     road = site_areas.roadmap(counts(site, areas))
     for title, _, done, part, of in road["progress"]:
         if done == of:

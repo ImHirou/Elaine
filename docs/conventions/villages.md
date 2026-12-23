@@ -78,7 +78,9 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
 - Vanilla knows of a village once its chunk was read in this run, or somebody searched near it; here all that is in the file is known
   from the start.
 - Another dimension's index is another thread's: a bed of the overworld whose villager dies in the nether is free a loop later
-  (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`).
+  (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`) - as a server stops too, before the file is written (`run_notes(true)`).
+- A bed whose chunk is not in the world is not brought in to be looked at (`validateBedPoi` of a villager that looks for one): it is taken
+  for a bed that no way leads to.
 - ...and what *is* there is not asked over there: a villager that comes through a portal with a workplace in mind, and stands within two
   blocks of where that would be, has the place for its own as vanilla has it, and no trade by it (`AssignProfessionFromJobSite`).
 - **A siege's young zombie and its chicken.** Vanilla finishes the zombie at (0, 0, 0), so both halves of it happen there: one in twenty of the young looks for
@@ -98,7 +100,10 @@ Its brain's (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`; `mob-brain
 - **Somebody else at its workplace** (`PoiCompetitorScan`): vanilla walks the list of everybody about it every tick, a crowd's square. Here the
   list is walked once: again when it is another (`EntityList::stamp`) or somebody was given a workplace since (`Game::jobs_given_`, raised
   by whoever gives one: `assign`, `remake_brain`).
-- **A bed to lie by, and one to jump on** (`SetClosestHomeAsWalkTarget`, `NearestBedSensor`): four of them at a time, once in one to two seconds.
+- **A bed to lie by, and one to jump on** (`SetClosestHomeAsWalkTarget`, once in one to two seconds; `NearestBedSensor`, once a second): four of
+  them at a time.
+- **A bed for a child** (`VillagerMakeLove`): a way to every bed with room within 48 blocks, the nearest first, until one is reached - all in the
+  tick the child is born in, as vanilla has it.
 
 ## Tests
 
@@ -107,3 +112,9 @@ about, a chunk that comes back otherwise, the file - whole, by and by - and what
 and tags, vanilla's file, the midnight of a siege, what mobs cost, inhabited time as bytes. Scenarios: `test_village_*`
 (`tests/integration/scenarios/villages.py`), in worlds written by hand whose `poi.bin` says that a bed is held - **which is how a test has a village
 without a villager**. Against vanilla: `compare.py mob_probe -k village`.
+
+What a villager does with them: `VillagerBrain.*`, the scenarios `villager_brain_*`, and against vanilla `mob_probe -k villager_brain` - a quarter of
+an hour, so what changed is asked for by its part: `villager_days` (its day, its trade), `villager_beds`, `villager_fears` (monsters, the bell),
+`villager_works` (composter, field), `villager_meets` (what it throws whom, a child), `villager_shows` (goods, a hero's gift). A test that wants
+one to stay where it is gives it no speed, or a fence of two: off a bed it gets over a single one, as vanilla's does. And a first look for a
+place that falls into the tick before it stands finds no way: the next is up to 120 ticks later.

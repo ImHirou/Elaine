@@ -250,7 +250,8 @@ struct Death {
 
 struct Fell {
     Drops drops;
-    std::vector<u16> potions;  // of the stacks in `drops`, 0xFFFF for none
+    std::vector<u16> potions;     // of the stacks in `drops`, 0xFFFF for none
+    std::vector<i16> amplifiers;  // ...and of an ominous bottle among them (-1: it is none)
     bool operator==(const Drops& want) const { return drops == want; }
 };
 
@@ -268,6 +269,7 @@ Fell dies(u32 type, World w = {}, Death d = {}) {
         if (out[i].count <= 0) continue;
         fell.drops.emplace_back(out[i].item, out[i].count);
         fell.potions.push_back(out[i].potion);
+        fell.amplifiers.push_back(out[i].amplifier);
     }
     EXPECT_EQ(w.float_at, w.floats.size()) << "float draws that were not made";
     EXPECT_EQ(w.int_at, w.ints.size()) << "int draws that were not made";
@@ -309,9 +311,18 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     struck.tags = proto::gen::damage::kTagIsLightning;
     EXPECT_EQ(dies(et::kTurtle, drawn({1})), (Drops{{it::kSeagrass, 1}}));
     EXPECT_EQ(dies(et::kTurtle, drawn({1}), struck), (Drops{{it::kSeagrass, 1}, {it::kBowl, 1}}));
-    // A slime is the size a slime is made as, the smallest: slime balls. A magma cube of that size gives nothing.
+    // The smallest slime gives slime balls, a larger one nothing and no draw. A magma cube of size one gives nothing, a larger
+    // one a cream one time in four (UniformGenerator: -2 to 1).
     EXPECT_EQ(dies(et::kSlime, drawn({2})), (Drops{{it::kSlimeBall, 2}}));
     EXPECT_EQ(dies(et::kMagmaCube), Drops{});
+    Death larger;
+    for (const i32 size : {2, 3, 127}) {
+        larger.dead.slime_size = size;
+        EXPECT_EQ(dies(et::kSlime, {}, larger), Drops{}) << size;
+        EXPECT_EQ(dies(et::kMagmaCube, drawn({3}), larger), (Drops{{it::kMagmaCream, 1}})) << size;
+        for (const u32 draw : {0u, 1u, 2u})
+            EXPECT_EQ(dies(et::kMagmaCube, drawn({draw}), larger), Drops{}) << size << ' ' << draw;
+    }
     // What has no pools gives nothing, and what is not alive has no table.
     EXPECT_EQ(dies(et::kBat), Drops{});
     EXPECT_EQ(dies(et::kArmorStand), Drops{});
@@ -325,7 +336,11 @@ TEST(Loot, ACaptainWithoutARaidLeavesItsBottle) {
     constexpr i8 kHasRaid = 1, kCaptain = 2;
     Death d;
     d.dead.raider = kCaptain;
-    EXPECT_EQ(dies(et::kPillager, drawn({3}), d), (Drops{{it::kOminousBottle, 1}}));
+    for (const u32 more : {0u, 3u, 4u}) {
+        const Fell bottle = dies(et::kPillager, drawn({more}), d);
+        EXPECT_EQ(bottle, (Drops{{it::kOminousBottle, 1}}));
+        EXPECT_EQ(bottle.amplifiers, (std::vector<i16>{static_cast<i16>(more)}));
+    }
     EXPECT_EQ(dies(et::kVindicator, {}, d), Drops{});
     for (const i8 other : {i8{-1}, i8{0}, kHasRaid, static_cast<i8>(kHasRaid | kCaptain)}) {
         d.dead.raider = other;

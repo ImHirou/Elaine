@@ -92,9 +92,6 @@ struct ClassCode<CopperGolem> {
     using T = Game::MobTick;
 
     static CopperGolemOwn& own_of(ai::Mind& m) { return own<CopperGolemOwn>(m, mobs::kClassCopperGolem); }
-    static BlockPos block_position(const Game& g, u32 row) {
-        return {floor_int(g.ents_.x[row]), floor_int(g.ents_.y[row]), floor_int(g.ents_.z[row])};
-    }
     static u32 weather(const Game& g, u32 row) {
         return static_cast<u32>(g.ents_.shown(row, ed::copper_golem::kWeatherState)) & 3u;
     }
@@ -313,7 +310,7 @@ struct ClassCode<CopperGolem> {
         const Game& g = t.g;
         const bool rides = g.is_passenger(t.row);
         const i32 wide = rides ? 1 : row.n[0], high = rides ? 1 : row.n[1];
-        const BlockPos at = block_position(g, t.row);
+        const BlockPos at = block_position(g.ents_, t.row);
         const i32 cx = at.x >> 4, cz = at.z >> 4, about = (wide >> 4) + 1;
         double closest = 3.4028234663852886E38;
         bool found = false;
@@ -612,7 +609,7 @@ struct ClassCode<CopperGolem> {
             return false;
         }
         // canTurnToStatue: in a block of air, and "nextFloat() <= 0.0058f"
-        const BlockPos at = block_position(g, row);
+        const BlockPos at = block_position(g.ents_, row);
         if (!world::is_air(g.world_.block(at.x, at.y, at.z)) || g.random_float() > kTurnToStatue) return false;
         turn_to_statue(g, slot, row, at);
         return false;
@@ -669,7 +666,7 @@ struct ClassCode<CopperGolem> {
         ai::Mind* const m = g.mind_of(slot);
         if (!m) return false;
         i64& next = own_of(*m).next_weathering;
-        const BlockPos at = block_position(g, row);
+        const BlockPos at = block_position(g.ents_, row);
         if (held.item() == it::kHoneycomb && next != CopperGolemOwn::kWaxed) {
             g.level_event(kWaxOn, at, 0);
             g.play_sound(gen::sound::kItemHoneycombWaxOn, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f,

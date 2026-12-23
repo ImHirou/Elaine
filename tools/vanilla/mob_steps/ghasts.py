@@ -12,7 +12,7 @@ HANGS = ',attributes:[{id:"minecraft:flying_speed",base:0d}]'
 NO_SPEED = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
 HARNESS = ',equipment:{body:{id:"minecraft:red_harness",count:1}}'
 GHAST, HAPPY = mc._constants("entities.hpp", "ghast"), mc._constants("entities.hpp", "happy_ghast")
-BABY = mc.AGEABLE_DATA["kBaby"]
+BABY, HEALTH = mc.AGEABLE_DATA["kBaby"], mc.DATA["kHealth"]
 WARNS, SHOOTS = 1015, 1016
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
@@ -101,9 +101,12 @@ def record(p) -> dict:
         out.append(("it is after B", {"heard": wait(lambda: any(e[0] == WARNS for e in a.level_events), 600) is not None}))
         line, mouth, known = [], shown(eid, GHAST["kIsCharging"]), len(a.added)
         del a.level_events[:]
-        first = None
+        first = hit = None
         for tick in range(1, 72):
             step()
+            # (As it comes: a player heals with every loop of the server, in a game that stands too, and those are not counted here.)
+            if hit is None and b.health is not None and b.health < 20.0:
+                hit = 20.0 - b.health
             line += [(tick, kind) for kind, _, _ in a.level_events]
             del a.level_events[:]
             if shown(eid, GHAST["kIsCharging"]) != mouth:
@@ -114,7 +117,23 @@ def record(p) -> dict:
                 line.append((tick, "a fireball"))
                 if first is None:
                     first = ([round(v - o, 3) for v, o in zip(a.mobs[ball][1], w((0, 0, 0)))], [round(v, 3) for v in a.motion[ball]])
-        out.append(("...and shoots", {"tick by tick": line, "the first": first, "B was hit": b.health is not None and b.health < 20.0}))
+        out.append(("...and shoots", {"tick by tick": line, "the first": first, "B is hit for": hit}))
+        # ---- behind a wall it loses of the shot what it had, a tick a tick
+        begin((1, 0, 8))
+        made("ghast", (12, 3, 8), HANGS + ",Rotation:[90f,0f],ExplosionPower:0b")
+        came = wait(lambda: any(e[0] == WARNS for e in a.level_events), 600) is not None
+        wall = f"fill {at((6, 0, 5))} {at((6, 8, 11))}"
+        for what, ticks in (("stone", 4), ("air", 0)):
+            lock.console(f"{wall} {what}")
+            lock.sync()
+            step(ticks)
+        del a.level_events[:]
+        line = []
+        for tick in range(1, 20):
+            step()
+            line += [(tick, kind) for kind, _, _ in a.level_events]
+            del a.level_events[:]
+        out.append(("four ticks behind a wall", {"heard before": came, "tick by tick": line}))
         # ---- how much higher B may be, or lower
         for name, high in (("five blocks over B", 5), ("four", 4), ("four under B", 0)):
             begin((1, 4 if high == 0 else 0, 8))
@@ -134,7 +153,8 @@ def record(p) -> dict:
             lock.console(f'summon minecraft:fireball {x + 0.5!r} {y + 0.2!r} {z + 0.5!r} {{Tags:["mp"],Motion:[1d,0d,0d],acceleration_power:0d,ExplosionPower:0b{sent}}}')
             lock.sync()
             step(8)
-            out.append((f"a fireball, {name}", {"health": p.of_tag(tag, "Health"), "events": [event for who, event in a.events if who == eid],
+            # (As A was told it: nobody finds by a selector who is dying. One that has all its health need not be told of it.)
+            out.append((f"a fireball, {name}", {"health": a.data.get(eid, {}).get(HEALTH, 10.0), "events": [event for who, event in a.events if who == eid],
                                                 "discs": p.items_of(known).count("kMusicDiscTears"), "fireballs": len(p.new_of("kFireball", known))}))
         return out
 
@@ -212,6 +232,27 @@ def record(p) -> dict:
         held = beside(pig_tag)[1:2]
         step(3)
         out.append(("a pig on it", {"stood": stood, "ten ticks on": held, "and then it fell": beside(pig_tag)[1] < held[0]}))
+
+        # ---- an item at rest where one comes to stay: as its tag says, and as B gets off it
+        for name, more in (("as it is made", ",still_timeout:500"), ("as B gets off it", HARNESS)):
+            begin((4, 0, 8), "creative")
+            x, y, z = w((8, 0, 8))
+            lock.console(f'summon minecraft:item {x + 0.75!r} {y!r} {z + 0.5!r} {{Tags:["mp","lies"],Item:{{id:"minecraft:stone",count:1}},'
+                         f'PickupDelay:32767s,Motion:[0d,0d,0d]}}')
+            lock.sync()
+            step(60)
+            lay = beside("lies")
+            eid, tag = made("happy_ghast", (8, 0, 8), HANGS + more)
+            rode = None
+            if more == HARNESS:
+                step(2)
+                p.use_on(eid, None)
+                step(10)
+                rode = {"on it": [len(on) for who, on in a.sat if who == eid][-1:], "lies as it lay": beside("lies") == lay}
+                lock.console(f"ride {p.name_b} dismount")
+                lock.sync()
+            step(5)
+            out.append((f"an item in it, {name}", {"while it is ridden": rode, "lies as it lay": beside("lies") == lay}))
 
         # ---- leads: a cow, which one lead holds, and a camel, which four do
         for kind, who in (("cow", "7,7,7,7"), ("camel", "8,8,8,8")):      # (the first is dying yet as the second is made)

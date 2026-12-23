@@ -52,12 +52,13 @@ def _piglin_heard_since(a: Client, mark: int, sound: str) -> int:
 def test_piglins_give_something_for_gold(srv: Server):
     """PiglinAi.mobInteract: a grown piglin takes a gold ingot out of a hand and admires it, heard and seen to hold it in its other
     hand; one more it leaves meanwhile. In the 120th tick it throws one thing of its table, a little from under its eyes, to a block
-    above where who it sees stands (stopHoldingOffHandItem, throwItems, BehaviorUtils.throwItem). One that is hit before that gives
-    nothing for it, is angry, and takes no other for twenty seconds. A young one takes none."""
+    above where who it sees stands (stopHoldingOffHandItem, throwItems, BehaviorUtils.throwItem). One that anything alive but another
+    piglin hits before that gives nothing for it - and if that was a player it is angry, and takes no other for twenty seconds. A young
+    one takes none."""
     a = brain_start(srv)
     x, y, z = SPAWN
     give(a, 8, I["kGoldenBoots"])
-    give(a, 36, I["kGoldIngot"], 4)
+    give(a, 36, I["kGoldIngot"], 9)
     hold(a, 0)
     change_mode(a, "gamemode survival")
     left = lambda: _count_of(a, 36)     # noqa: E731
@@ -65,16 +66,16 @@ def test_piglins_give_something_for_gold(srv: Server):
     step_game(a, SETTLED)
     assert _piglin_is_at(a, piglin) == {"core", "idle"} and _memories(a, piglin)["nearest_player_holding_wanted_item"] == "Alice", _brain(a, piglin)
     _use_on(a, young, None)
-    assert left() == 4
+    assert left() == 9
 
     mark = len(a.sounds)
     _use_on(a, piglin, None)
     step_game(a, 1)
-    assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == 3, (piglin.equipment, left())
+    assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == 8, (piglin.equipment, left())
     assert _piglin_is_at(a, piglin) == {"core", "admire_item"} and _memories(a, piglin)["admiring_item"] == "true (ttl)", _brain(a, piglin)
     assert _piglin_heard_since(a, mark, "kEntityPiglinAdmiringItem") == 1, a.sounds[mark:]
     _use_on(a, piglin, None)
-    assert left() == 3
+    assert left() == 8
     # (ADMIRING_ITEM is there for 119 ticks, and gone in the one behind them - from which it has the time, and not from the second.)
     step_game(a, 118)
     assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and not of_type(a, "kItem"), (piglin.equipment, _brain(a, piglin))
@@ -92,11 +93,35 @@ def test_piglins_give_something_for_gold(srv: Server):
     step_game(a, 1)
     assert OFFHAND not in piglin.equipment and _piglin_is_at(a, piglin) == {"core", "idle"}, (piglin.equipment, _brain(a, piglin))
 
-    # ---- hit while it admires: the ingot is gone, and nothing comes of it
-    run_command(a, "kill @e[type=item]")
+    # ---- hurt while it admires: by a zombie, and that is over, with nothing given, but it takes the next one at once; another piglin's
+    # blow is nothing to it, nor is a fall, which is nobody's (Piglin.hurtServer, PiglinAi.wasHurtBy)
+    for who, ends in (("zombie", True), ("piglin", False), (None, False)):
+        _piglins_gone(a)
+        piglin = _piglin(a, x + 3, z, ',Tags:["p"]')
+        if who:
+            _mob(a, "k" + who.capitalize(), f'summon {who} {x + 3} {y} {z + 5} {{NoAI:1b,Tags:["other"]}}')
+        step_game(a, SETTLED)
+        had = left()
+        _use_on(a, piglin, None)
+        step_game(a, 5)
+        assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == had - 1
+        by = "mob_attack by @e[tag=other,limit=1]" if who else "fall"
+        assert said_one(a, f"damage @e[tag=p,limit=1] 1 minecraft:{by}")["translate"] == "commands.damage.success"
+        step_game(a, 1)
+        memory = _memories(a, piglin)
+        assert (OFFHAND not in piglin.equipment) == ends and not of_type(a, "kItem"), (who, piglin.equipment, of_type(a, "kItem"))
+        assert (memory["admiring_item"], memory["admiring_disabled"]) == ("-" if ends else "true (ttl)", "-"), (who, memory)
+        _use_on(a, piglin, None)
+        assert left() == had - (2 if ends else 1), (who, left())
+
+    # ---- by a player: it takes no other for twenty seconds, and as long as it is after them it takes up nothing either
+    _piglins_gone(a)
+    piglin = _piglin(a, x + 3, z, ',Tags:["p"]')
+    step_game(a, SETTLED)
+    had = left()
     _use_on(a, piglin, None)
     step_game(a, 5)
-    assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == 2
+    assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and left() == had - 1
     assert said_one(a, "damage @e[tag=p,limit=1] 1 minecraft:player_attack by Alice")["translate"] == "commands.damage.success"
     step_game(a, 1)
     memory = _memories(a, piglin)
@@ -106,8 +131,10 @@ def test_piglins_give_something_for_gold(srv: Server):
     step_game(a, 1)
     assert _piglin_is_at(a, piglin) == {"core", "fight"} and _memories(a, piglin)["attack_target"] == "Alice", _brain(a, piglin)
     _use_on(a, piglin, None)
-    step_game(a, 1)
-    assert left() == 2 and OFFHAND not in piglin.equipment
+    run_command(a, f'summon item {x + 3.8} {y} {z} {{Item:{{id:"minecraft:gold_nugget",count:3}}}}')
+    step_game(a, 3)
+    assert left() == had - 1 and OFFHAND not in piglin.equipment
+    assert [e.data[D_ITEM][1] for e in of_type(a, "kItem").values()] == [plain("kGoldNugget", 3)], of_type(a, "kItem")
 
 
 @test()
@@ -115,7 +142,8 @@ def test_piglins_take_up_what_they_like(srv: Server):
     """PiglinAi.pickUpItem, wantsToPickup: of ingots that lie by it a piglin takes one into its other hand and leaves the rest while it
     has it; of nuggets all there are, into the pocket nobody sees; of pork one, which it eats, and none for ten seconds; and what is
     of gold and can be worn it puts on once it has admired it - for good, and to be dropped whole. For a crossbow it gives up a golden
-    sword, for an iron sword nothing. A stone, a soul torch, and - a young one - leather it leaves."""
+    sword, for an iron sword nothing. A stone, a soul torch, and - a young one - leather it leaves; and everything while the rule
+    mob_griefing is off."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
 
@@ -141,6 +169,8 @@ def test_piglins_take_up_what_they_like(srv: Server):
     step_game(a, 5)
     assert one.equipment.get(OFFHAND) == plain("kGoldIngot") and _entity_tag(a, "@e[type=item,limit=1]", "Item.count") == "2"
     assert taken(mark, one) == [(ingots.id, 1)] and _memories(a, one)["admiring_item"] == "true (ttl)", _memories(a, one)
+    # (An ingot is no reason to stay for good, as what it wears is below: Piglin.holdInOffHand.)
+    assert of("one", "PersistenceRequired") == "0b"
     run_command(a, "kill @e[type=item]")
 
     nuggets, mark = lay("gold_nugget", 5, 5), len(a.entity_log)
@@ -175,8 +205,17 @@ def test_piglins_take_up_what_they_like(srv: Server):
     leather = _mob(a, "kItem", f'summon item {young.pos[0] + 0.8} {y} {z} {{Item:{{id:"minecraft:leather"}}}}')
     step_game(a, 10)
     assert set(of_type(a, "kItem")) == {*left, leather.id}, of_type(a, "kItem")
+    # While the rule mob_griefing is off nobody takes anything, nor wants to (Piglin.wantsToPickUp: its sensor asks that too).
+    run_command(a, "kill @e[type=item]")
+    run_command(a, "gamerule minecraft:mob_griefing false")
+    nuggets, mark = lay("gold_nugget", 3, 5), len(a.entity_log)
+    step_game(a, 21)
+    assert _memories(a, two)["nearest_visible_wanted_item"] == "-" and not taken(mark, two), (_memories(a, two), a.entity_log[mark:])
+    run_command(a, "gamerule minecraft:mob_griefing true")
+    step_game(a, 1)
+    assert taken(mark, two) == [(nuggets.id, 3)], a.entity_log[mark:]
     # (What each carries, as whoever is told of brains reads it: SimpleContainer.toString.)
-    assert _brain(a, two)["inventory"] == "[5 minecraft:gold_nugget]" and _brain(a, one)["inventory"] == "", (_brain(a, two), _brain(a, one))
+    assert _brain(a, two)["inventory"] == "[8 minecraft:gold_nugget]" and _brain(a, one)["inventory"] == "", (_brain(a, two), _brain(a, one))
 
 
 @test()
@@ -224,22 +263,20 @@ def test_piglins_see_less_of_who_wears_their_head(srv: Server):
     assert _until(a, lambda: all(after(e) == "Alice" for e in them), 41) is not None, [_memories(a, e) for e in them]
 
 
-@test()
-def test_piglins_guard_their_gold(srv: Server):
-    """PiglinAi.angerNearbyPiglins: who opens a chest of any kind, a barrel, a shulker box, a cart or a boat with a chest in it has every
-    piglin after them that is at ease within sixteen blocks and sees it, gold or no gold; who breaks one, or a block of gold, those
-    that do not see it, too (Block.playerWillDestroy: #guarded_by_piglins) - and who breaks a cart that holds something, a hopper's
-    too, those that see it. A hopper, a furnace, a stone they do not mind."""
-    a = brain_start(srv)
-    y = SPAWN[1]
+PIGLINS_GUARD = (9, -60, 11)
+
+
+def _piglins_on_guard(a: Client) -> tuple:
+    """Three who guard what is at PIGLINS_GUARD: one that sees her, one behind a wall, one more than sixteen blocks off. She wears gold,
+    has a sword in her second place, and breaks anything at once. `at_ease()`: they, made anew; `angry(them)`: who of them is so a tick
+    later; `opened(what)`: it did open, and is shut; `breaks(cart)`."""
     give(a, 8, I["kGoldenBoots"])
     give(a, 37, I["kDiamondSword"])
     change_mode(a, "gamemode survival")
-    # She breaks anything at once - on the ground, where her client says she is: off it a fifth as fast, and gold is 1000/5/3/100.
+    # (On the ground, where her client says she is: off it she digs a fifth as fast, and gold is 1000/5/3/100.)
     a.send("move_player_status_only", b"\x01")
     run_command(a, "attribute @s minecraft:block_break_speed base set 1000")
     run_command(a, "fill 14 -60 1 14 -56 6 stone")                                  # between her and the second
-    at, seq = (9, -60, 11), iter(range(100, 200))
     # (A player's box is six tenths wide: sixteen from it is 24.8, and the third is behind that.)
     PLACES = {"sees": (15.5, 8.5), "behind a wall": (16.5, 3.5), "far off": (26.5, 8.5)}
 
@@ -259,6 +296,28 @@ def test_piglins_guard_their_gold(srv: Server):
         assert a.window is not None, f"{what} did not open"
         close_window(a)
         collect(a)      # (a barrel is seen to shut)
+
+    def breaks(cart) -> None:
+        hold(a, 1)
+        settle(a, ticks=20)         # (until she strikes with all her strength: seven points, and a cart bears four)
+        a.send("attack", varint(cart.id))
+        a.send("punch")
+        collect(a)
+        hold(a, 0)
+        assert cart.id not in a.entities
+
+    return at_ease, angry, opened, breaks
+
+
+@test()
+def test_piglins_guard_their_gold(srv: Server):
+    """PiglinAi.angerNearbyPiglins: who opens a chest of any kind, a barrel, a shulker box, a cart or a boat with a chest in it has every
+    piglin after them that is at ease within sixteen blocks and sees it, gold or no gold; who breaks one, or a block of gold, those
+    that do not see it, too (Block.playerWillDestroy: #guarded_by_piglins) - and who breaks a cart that holds something, a hopper's
+    too, those that see it. A hopper, a furnace, a stone they do not mind."""
+    a = brain_start(srv)
+    at_ease, angry, opened, breaks = _piglins_on_guard(a)
+    at, seq, y = PIGLINS_GUARD, iter(range(100, 200)), SPAWN[1]
 
     for block in ("chest", "trapped_chest", "barrel", "ender_chest", "shulker_box", "copper_chest"):
         setblock(a, at, "air")
@@ -284,14 +343,8 @@ def test_piglins_guard_their_gold(srv: Server):
         opened(kind)
         assert angry(them) == ({"sees"} if minds else set()), (kind, [_memories(a, e) for e in them.values()])
         them = at_ease()
-        cart = _mob(a, name, f"summon {kind} 9.5 {y} 11.5")
-        hold(a, 1)
-        settle(a, ticks=20)         # (until she strikes with all her strength: seven points, and a cart bears four)
-        a.send("attack", varint(cart.id))
-        a.send("punch")
-        collect(a)
-        hold(a, 0)
-        assert cart.id not in a.entities and angry(them) == {"sees"}, (kind, [_memories(a, e) for e in them.values()])
+        breaks(_mob(a, name, f"summon {kind} 9.5 {y} 11.5"))
+        assert angry(them) == {"sees"}, (kind, [_memories(a, e) for e in them.values()])
     them = at_ease()
     boat = _mob(a, "kOakChestBoat", f"summon oak_chest_boat 9.5 {y} 11.5")
     _board(a, boat.id, sneaks=True)
@@ -308,6 +361,67 @@ def test_piglins_guard_their_gold(srv: Server):
     setblock(a, at, "stone")
     dig(a, at, next(seq))
     assert collect(a).get(at) == AIR and angry(them) == set()
+
+
+@test()
+def test_piglins_mind_only_who_takes_from_them(srv: Server):
+    """PiglinAi.angerNearbyPiglins: only one that is at ease minds it (isIdle) - who has an ingot to admire lets a chest beside it be opened
+    -, and only of somebody it may be angry at: not of who is in creative mode, nor of who only looks in; and a cart that is broken
+    while the rule entity_drops is off is nobody's (chestVehicleDestroyed). What is locked, and does not open, they mind, and so they
+    do the chest of the boat somebody sits in (AbstractChestBoat.openCustomInventoryScreen), but not that one gets in."""
+    a = brain_start(srv)
+    at_ease, angry, opened, breaks = _piglins_on_guard(a)
+    at, seq, y = PIGLINS_GUARD, iter(range(100, 200)), SPAWN[1]
+
+    def opens(block: str) -> None:
+        setblock(a, at, "air")
+        setblock(a, at, block)
+        click(a, at, 1, seq=next(seq))
+        collect(a)
+
+    them = at_ease()
+    run_command(a, f'summon item 16.3 {y} 8.5 {{Item:{{id:"minecraft:gold_ingot"}}}}')
+    step_game(a, 2)
+    assert _piglin_is_at(a, them["sees"]) == {"core", "admire_item"}, _brain(a, them["sees"])
+    opens("chest")
+    opened("a chest")
+    assert angry(them) == set(), [_memories(a, e) for e in them.values()]
+
+    for block in ("chest", "barrel", "shulker_box"):
+        them = at_ease()
+        opens(block + '{lock:{items:"stick"}}')
+        assert a.window is None and angry(them) == {"sees"}, (block, a.window, [_memories(a, e) for e in them.values()])
+
+    them = at_ease()
+    run_command(a, "gamerule minecraft:entity_drops false")
+    breaks(_mob(a, "kChestMinecart", f"summon chest_minecart 9.5 {y} 11.5"))
+    assert angry(them) == set(), [_memories(a, e) for e in them.values()]
+    run_command(a, "gamerule minecraft:entity_drops true")
+
+    for mode in ("creative", "spectator"):
+        change_mode(a, f"gamemode {mode}")
+        them = at_ease()
+        opens("chest")
+        opened("a chest")
+        cart = _mob(a, "kChestMinecart", f"summon chest_minecart 9.5 {y} 11.5")
+        a.send("interact", mc.interact(cart.id))
+        collect(a)
+        opened("a cart")
+        if mode == "creative":
+            dig(a, at, next(seq))
+            assert collect(a).get(at) == AIR
+        assert angry(them) == set(), (mode, [_memories(a, e) for e in them.values()])
+    change_mode(a, "gamemode survival")
+
+    setblock(a, at, "air")
+    them = at_ease()
+    boat = _mob(a, "kOakChestBoat", f"summon oak_chest_boat 9.5 {y} 11.5")
+    _board(a, boat.id)
+    assert angry(them) == set(), [_memories(a, e) for e in them.values()]
+    a.send("player_command", varint(a.entity_id) + varint(OPEN_INVENTORY) + varint(0))
+    collect(a)
+    opened("the boat she sits in")
+    assert angry(them) == {"sees"}, [_memories(a, e) for e in them.values()]
 
 
 @test()
@@ -376,7 +490,7 @@ def test_piglins_hunt_and_feast(srv: Server):
     """StartHuntingHoglin: a grown piglin that has not hunted for a while is after a grown hoglin it sees, and so are the grown ones about
     it (broadcastAngerTarget); no young one is. Whom they were after is dead: they are at the place for fifteen seconds, heard, and
     angry no more (StartCelebratingIfTargetDead) - and dance there, all of them, where the game's time has it so (wantsToDance).
-    A tag says of one that it does not hunt, and of a hoglin that it is not hunted."""
+    A tag says of one that it does not hunt, and of a hoglin that it is not hunted; and nobody does who sees one that has of late."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
 
@@ -421,14 +535,30 @@ def test_piglins_hunt_and_feast(srv: Server):
     step_game(a, 1)
     assert not any(_piglin_shows(e, "kIsDancing") for e in them) and _piglin_is_at(a, them[0]) == {"core", "idle"}, _brain(a, them[0])
 
-    # ---- one that does not hunt, and one that is not to be hunted
-    for piglins, hoglins in ((",CannotHunt:1b", ""), ("", ",CannotBeHunted:1b")):
+    # ---- one that does not hunt, one that is not to be hunted, and one that sees another who has hunted of late: then neither does
+    HUNTED = ',Brain:{memories:{"minecraft:hunted_recently":{value:1b,ttl:100000L}}}'
+    for piglins, hoglins in (((",CannotHunt:1b",), ""), (("",), ",CannotBeHunted:1b"), (("", HUNTED), "")):
         _piglins_gone(a)
-        piglin = _piglin(a, x, z, piglins)
+        them = [_piglin(a, x, z + 3 * i, more) for i, more in enumerate(piglins)]
         _mob(a, "kHoglin", f"summon hoglin {x + 5} {y} {z} {{{SAFE}{hoglins}}}")
         step_game(a, SETTLED + 2)
-        memory = _memories(a, piglin)
-        assert memory["visible_adult_hoglin_count"] == "1" and (memory["angry_at"], memory["attack_target"]) == ("-", "-"), memory
+        for e in them:
+            memory = _memories(a, e)
+            assert memory["visible_adult_hoglin_count"] == "1" and (memory["angry_at"], memory["attack_target"]) == ("-", "-"), memory
+        assert _memories(a, them[0])["hunted_recently"] == "-"
+
+    # ---- who kills one with its own hand has hunted, whatever it did that for (RememberIfHoglinWasKilled): here it was hit
+    _piglins_gone(a)
+    piglin = _piglin(a, x, z, GOLDEN_SWORD_IN_HAND + ',CannotHunt:1b,Tags:["p"]')
+    hoglin = _mob(a, "kHoglin", f'summon hoglin {x + 1.5} {y} {z} {{NoAI:1b,Health:1f,Tags:["h"]}}')
+    step_game(a, SETTLED)
+    run_command(a, "damage @e[tag=p,limit=1] 1 minecraft:mob_attack by @e[tag=h,limit=1]")
+    step_game(a, 1)
+    assert _memories(a, piglin)["hunted_recently"] == "-" and _memories(a, piglin)["angry_at"] != "-", _memories(a, piglin)
+    # (The blow has knocked it out of its reach: two blocks, at 0.26 a tick.)
+    run_command(a, "attribute @e[tag=p,limit=1] minecraft:movement_speed base reset")
+    assert _until(a, lambda: _memories(a, piglin)["hunted_recently"] == "true (ttl)", 40) is not None, _memories(a, piglin)
+    assert a.damage_events[-1][:4] == (hoglin.id, mc.DAMAGE_TYPE["minecraft:mob_attack"], piglin.id, piglin.id), a.damage_events[-1]
 
 
 @test()
@@ -519,6 +649,44 @@ def test_piglins_flee_when_hoglins_are_more(srv: Server):
 
 
 @test()
+def test_piglins_a_young_one_that_is_hit_flees(srv: Server):
+    """PiglinAi.wasHurtBy, of a young one: it flees from whoever hit it for five seconds, heard, and is angry at nobody; the grown ones that
+    are about it are, though that one wears gold (broadcastAngerTarget)."""
+    a = _piglins_start(srv)
+    x, y, z = SPAWN
+    young, grown = _piglin(a, x + 5, z, ',IsBaby:1b,Tags:["young"]'), _piglin(a, x + 5, z + 4)
+    step_game(a, SETTLED)
+    mark = len(a.sounds)
+    run_command(a, "damage @e[tag=young,limit=1] 1 minecraft:player_attack by Alice")
+    step_game(a, 1)
+    memory = _memories(a, young)
+    assert _piglin_is_at(a, young) == {"core", "avoid"} and memory["avoid_target"] == "Alice (ttl)", _brain(a, young)
+    assert (memory["angry_at"], memory["attack_target"]) == ("-", "-") and _piglin_heard_since(a, mark, "kEntityPiglinRetreat") == 1, memory
+    assert _memories(a, grown)["angry_at"] == "Alice (ttl)" and _piglin_is_at(a, grown) == {"core", "fight"}, _brain(a, grown)
+    # (BABY_FLEE_DURATION_AFTER_GETTING_HIT, a hundred ticks: this one, and ninety-nine; gone in the one behind them.)
+    assert _until(a, lambda: _piglin_is_at(a, young) == {"core", "idle"}, 105) == 100, _brain(a, young)
+
+
+@test()
+def test_piglins_come_for_gold_that_lies_there(srv: Server):
+    """GoToWantedItem of a piglin's brain: gold that it sees within nine blocks it goes to, and takes; and gives something for it, as for what
+    it got out of a hand."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    piglin = _mob(a, "kPiglin", f"summon piglin {x + 10} {y} {z} {{OnGround:1b,IsImmuneToZombification:1b}}")
+    step_game(a, 2)
+    ingot = _mob(a, "kItem", f'summon item {x + 4} {y} {z} {{Item:{{id:"minecraft:gold_ingot"}}}}')
+    took = lambda: any(name == "take_item_entity" and eid == ingot.id and what[0] == piglin.id for name, eid, what in a.entity_log)      # noqa: E731
+    # Twenty ticks at the most until it sees it, in which it may have strolled two blocks away (0.095 a tick: 0.21 squared, by 0.98, by
+    # 1/(1 - 0.546)); then eight at the most, at 0.26 a tick (0.35 squared): thirty more, and some to turn.
+    assert _until(a, took, 60) is not None, (piglin.pos, _brain(a, piglin))
+    step_game(a, 1)             # (what it holds is told in the tick behind that one)
+    assert piglin.equipment.get(OFFHAND) == plain("kGoldIngot") and not of_type(a, "kItem"), (piglin.equipment, of_type(a, "kItem"))
+    # It took it behind its brain's tick: it remembers that for a hundred and nineteen, this one with them, and gives in the one behind.
+    assert _until(a, lambda: of_type(a, "kItem"), 125) == 119, _brain(a, piglin)
+
+
+@test()
 def test_piglins_young_ones_ride_young_hoglins(srv: Server):
     """babySometimesRideBabyHoglin, Mount: a young piglin that sees a young hoglin wants to ride it after ten to forty seconds, gets on
     when it is a block from it, and off as soon as it is hurt (DismountOrSkipMounting: wantsToStopRiding)."""
@@ -584,6 +752,49 @@ def test_piglins_become_zombified_outside_the_nether(srv: Server):
     step_game(a, 4)
     assert set(of_type(a, "kPiglin")) == {calm.id} and not of_type(a, "kZombifiedPiglin") and counted("calm") == ["303"], a.entities
     assert _piglin_heard_since(a, mark, "kEntityPiglinConvertedToZombified") == 0, a.sounds[mark:]
+
+
+@test()
+def test_piglins_go_to_the_nether_and_come_back(srv: Server):
+    """One that turns is safe as soon as it is in the nether: there it counts from nought (AbstractPiglin.customServerAiStep), and what it
+    holds, carries, is called and remembers has come with it. Home again it counts anew."""
+    a, b = brain_start(srv), srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    b.order, mark = [], len(a.chat)
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    pass_ticks((a, b), lambda _: a.said(mark))
+    for line in ("fill 4 69 4 12 69 12 stone", "fill 4 70 4 12 73 12 air"):
+        reaches(a, f"execute in minecraft:the_nether run {line}", (b,))
+    x, y, z = SPAWN
+    piglin = _mob(a, "kPiglin", f'summon piglin {x + 3} {y} {z} {{{NO_SPEED},OnGround:1b,TimeInOverworld:290,CannotHunt:1b,CustomName:"Gus",Tags:["p"],'
+                                'equipment:{mainhand:{id:"minecraft:crossbow"},head:{id:"minecraft:golden_helmet"}},'
+                                'Inventory:[{id:"minecraft:gold_nugget",count:7},{id:"minecraft:clock",count:1}],'
+                                'Brain:{memories:{"minecraft:hunted_recently":{value:1b,ttl:900L}}}}')
+
+    def told(path: str, where: str) -> str:
+        (said,) = reaches(a, f"execute in minecraft:{where} run data get entity @e[tag=p,limit=1] {path}", (b,))
+        return shown(said["with"][-1])
+
+    HAS = ("CustomName", "CannotHunt", "equipment", "Inventory", "PersistenceRequired")
+    LEFT = 'Brain.memories."minecraft:hunted_recently".ttl'
+    step_game(a, 5)
+    before = [told(path, "overworld") for path in HAS]
+    assert before[0] == '"Gus"' and "clock" in before[3] and told("TimeInOverworld", "overworld") == "295", (before, told("TimeInOverworld", "overworld"))
+    reaches(a, "execute in minecraft:the_nether run tp @e[tag=p] 10.5 70 8.5", (b,))
+    pass_ticks((a, b), lambda _: of_type(b, "kPiglin") and piglin.id not in a.entities)
+    step_game(a, 20)                        # (six ticks more at home, and it is another)
+    settle(a, b)
+    assert len(of_type(b, "kPiglin")) == 1 and not of_type(b, "kZombifiedPiglin"), b.entities
+    assert [told(path, "the_nether") for path in HAS] == before and told("TimeInOverworld", "the_nether") == "0"
+    assert told(LEFT, "the_nether") == "875L", told(LEFT, "the_nether")
+    reaches(a, f"execute in minecraft:overworld run tp @e[tag=p] {x + 3} {y} {z}", (b,))
+    pass_ticks((a, b), lambda _: of_type(a, "kPiglin") and not of_type(b, "kPiglin"))
+    step_game(a, 3)
+    assert [told(path, "overworld") for path in HAS] == before and told("TimeInOverworld", "overworld") == "3", told("TimeInOverworld", "overworld")
 
 
 @test()

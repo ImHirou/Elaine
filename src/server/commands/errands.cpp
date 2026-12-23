@@ -19,6 +19,7 @@
 #include "server/commands/errand.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/items/slots.hpp"
 
 namespace server {
 
@@ -44,7 +45,7 @@ bool same_name(std::string_view a, std::string_view b) {
 // The selectors of a line in the order they stand in it, a message's own among them - the same count in every
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
 // name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
-// players of a bar are.
+// players of a bar are, whose stacks `/item` takes a copy of.
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
@@ -59,10 +60,14 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
             case cmd::Type::kPlayers: {
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar";
+                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
+                                  (root == "item" && name == "source");
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
+                if (root == "item" && name == "source")  // (its slots stand behind it)
+                    for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
+                        if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
                 break;
             }
             case cmd::Type::kMessage:
@@ -133,6 +138,30 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     out.all.clear();
     out.all.reserve(slots.size());
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
+}
+
+// ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
+// are, of those that are more than one errand brings. (Those of who runs the line - a source's `this` - are not asked for here:
+// where somebody runs it, a line that does is refused.)
+void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
+    name_here(*s.sel, now, s.players_only, out);
+    if (!s.from) return;
+    usize left = Slots::kMostPacked;
+    for (cmd::Named& n : out.all) {
+        std::vector<ItemStack> stacks;
+        Slots::OfEntity its(*this, n.slot);
+        SlotCollection(*s.from, its, nullptr).copies(stacks);
+        if (!Slots::pack(stacks, n.stacks, left)) break;
+        left -= n.stacks.size();
+    }
+}
+
+// The line is one that brings stacks from somewhere (`/item ... from`): what a game that has no part in that is told.
+bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
+    if (first >= parsed.steps.size() || commands_.node_name(parsed.steps[first].node) != "item") return false;
+    for (usize i = first; i < parsed.steps.size(); ++i)
+        if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
+    return false;
 }
 
 // Who is online and in no game just now - it waits for a portal's other side, or its traveller is in the mail - is in
@@ -284,10 +313,9 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
     return false;
 }
 
-// The handler, here. With a share: on those of its targets that are here, and what it counts goes to the voice
-// or waits with it.
-bool Game::run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
-                      const std::vector<LineSelector>& selectors, const Share* share) {
+// What a handler is given: the nodes of the line, and - with a share - whom its selectors name, and who speaks.
+cmd::Invocation Game::invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
+                                 const std::vector<LineSelector>& selectors, const Share* share) {
     cmd::Invocation in{*this, now, parsed.user, line, {}, false, {}};
     in.steps.reserve(parsed.steps.size() - first);
     for (usize i = first; i < parsed.steps.size(); ++i) {
@@ -299,7 +327,16 @@ bool Game::run_parsed(const cmd::Source& source, const cmd::Source& now, std::st
         in.share = share->share;
         in.voice = share->voice, in.counts = share->counts;
         in.errand_from = share->from, in.errand_id = share->id;
+        in.stacks = share->stacks;
     }
+    return in;
+}
+
+// The handler, here. With a share: on those of its targets that are here, and what it counts goes to the voice
+// or waits with it.
+bool Game::run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
+                      const std::vector<LineSelector>& selectors, const Share* share) {
+    cmd::Invocation in = invocation(now, line, parsed, first, selectors, share);
     parsed.run(in);
     if (in.share == cmd::Invocation::kQuiet && !in.reported) {  // (the voice waits for a count from every game)
         auto e = std::make_unique<Errand>();
@@ -368,6 +405,16 @@ void Game::run_found(Held& held) {
         run_parsed(held.source, now, held.line, parsed, first, selectors, &share);
         return;
     }
+    // What the line brings is found once, here - what it takes it from is in this game or was asked of the others - and what is
+    // wrong with that is said once.
+    std::vector<u8> stacks;
+    if (brings_stacks(parsed, first)) {
+        cmd::Invocation in = invocation(now, held.line, parsed, first, selectors, &share);
+        if (!line_stacks(in, stacks)) return;
+        share.stacks = &stacks;
+        for (cmd::NamedList& list : named)  // (they are in those)
+            for (cmd::Named& n : list.all) n.stacks = {};
+    }
     const u32 games = static_cast<u32>(std::popcount(acting));
     const u8 voice = static_cast<u8>(acting & bit(dimension_) ? dimension_ : static_cast<u32>(std::countr_zero(acting)));
     for (u32 d = 0; d < kDimensionCount; ++d) {
@@ -379,6 +426,7 @@ void Game::run_found(Held& held) {
         e->id = held.id;
         e->line = held.line;
         e->named = named;
+        e->stacks = stacks;
         e->voice = voice;
         e->counts = d == voice ? static_cast<u8>(games - 1) : 0;
         send_errand(std::move(e), held.source);
@@ -406,8 +454,7 @@ void Game::on_errand(Errand& e) {
                 std::vector<LineSelector> selectors;
                 selectors_of(parsed, first, selectors);
                 found->named.resize(selectors.size());
-                for (usize i = 0; i < selectors.size(); ++i)
-                    name_here(*selectors[i].sel, now, selectors[i].players_only, found->named[i]);
+                for (usize i = 0; i < selectors.size(); ++i) name_here(selectors[i], now, found->named[i]);
             }
             send_errand(std::move(found), {});
             break;
@@ -426,13 +473,15 @@ void Game::on_errand(Errand& e) {
             }
             break;
         case Errand::kAct: {
-            const Share share{
-                &e.named,
-                e.voice != dimension_ ? cmd::Invocation::kQuiet : e.counts ? cmd::Invocation::kVoice : cmd::Invocation::kWhole,
-                e.voice,
-                e.counts,
-                e.asker,
-                e.id};
+            const Share share{&e.named,
+                              e.voice != dimension_ ? cmd::Invocation::kQuiet
+                              : e.counts            ? cmd::Invocation::kVoice
+                                                    : cmd::Invocation::kWhole,
+                              e.voice,
+                              e.counts,
+                              e.asker,
+                              e.id,
+                              e.stacks.empty() ? nullptr : &e.stacks};
             run_line(e.source, e.line, &share);
             break;
         }
@@ -554,7 +603,7 @@ void Game::relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_
 
 // What a handler counted (Commands::feedback), in a run that is one of several: told to the voice, or - the
 // voice's own - kept until the others' counts are in.
-void Game::put_off(cmd::Invocation& in, u32 count, Text single, Text multiple, const Text* failed, i32 amount) {
+void Game::put_off(cmd::Invocation& in, u32 count, Text single, Text multiple, const Text* failed, i32 amount, const Text* none) {
     in.reported = true;
     if (in.share == cmd::Invocation::kQuiet) {
         auto e = std::make_unique<Errand>();
@@ -583,12 +632,15 @@ void Game::put_off(cmd::Invocation& in, u32 count, Text single, Text multiple, c
     r.single = std::move(single);
     r.multiple = std::move(multiple);
     if (failed) r.has_failed = true, r.failed = *failed;
+    if (none) r.has_none = true, r.none = *none;
 }
 
 // One sentence of all the games did: of one by its name - as the game that has it wrote it - of more by their
 // number; of none, the command's failure where it has one.
 void Game::say_report(Report& r) {
-    if (r.count == 0 && r.has_failed)
+    if (r.count == 0 && r.amount == 0 && r.has_none)
+        command_failure(r.source, r.none);
+    else if (r.count == 0 && r.has_failed)
         command_failure(r.source, r.failed);
     else if (r.count == 1)
         command_success(r.source, r.own == 1 ? r.single : Text::encoded(r.one), true);

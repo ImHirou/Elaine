@@ -20,7 +20,6 @@
 #include <algorithm>
 
 #include "entity/variants.hpp"
-#include "item/codec.hpp"
 #include "item/trading.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/drowned.hpp"
@@ -47,10 +46,6 @@ constexpr u32 kNone = entity::kNone;
 
 constexpr u32 kZombieInfected = 1026, kZombieConverted = 1027;  // LevelEvent.SOUND_ZOMBIE_INFECTED, SOUND_ZOMBIE_CONVERTED
 constexpr u8 kConverting = 16;                                  // EntityEvent.ZOMBIE_CONVERTING: a client hears it be cured
-
-BlockPos block_position(const entity::Store& ents, u32 row) {
-    return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
-}
 
 // A tag as a mob keeps it (entity::Cold::unread), read. Good for as long as `doc` is.
 nbt::Tag read(std::span<const u8> bytes, nbt::Doc& doc) {
@@ -89,8 +84,8 @@ struct ClassCode<struct ZombieVillager> {
     // What a villager or a zombie villager hands the other: `Offers` and `Gossips` where it has any, `Xp` - and `DueTrades`, the
     // offers that it has still to be made (server/mobs/merchants.cpp). As the tag of either has them.
     static void what_it_keeps(Game& g, u32 row, std::vector<u8>& out);
-    // ...to a villager that is there now, who has what its tag has not as it was made. `undropped`: what it wears for good, by
-    // the place in its inventory.
+    // ...to a villager that is there now, who has what its tag has not as it was made. `undropped`: what it wears for good, each
+    // in the place of its inventory that it goes to.
     static void hand_to_villager(Game& g, u32 row, std::span<const u8> kept, std::span<const ItemStack> undropped);
 
     static void start(Game& g, u32 row, ai::Mind& m, const Uuid* starter, i32 time);
@@ -117,7 +112,6 @@ constinit const ClassHooks kHooksZombieVillager = {
 // ---------------------------------------------------------------------------- what the one hands the other
 
 void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
-    const u32 slot = g.ents_.slot[row];
     const bool villager = g.ents_.type[row] == entity_type::kVillager;
     nbt::Doc doc;
     std::vector<u8> said;
@@ -140,8 +134,7 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
     w.root(nbt::kCompound);
     for (const std::string_view key : {"Offers", "DueTrades", "Gossips"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    const ai::Mind* const m = g.mind_of(slot);
-    w.put_int("Xp", villager ? int_or(own, "Xp", 0) : m ? own_of(*m).xp : 0);
+    w.put_int("Xp", villager ? int_or(own, "Xp", 0) : own_of(*g.mind_of(g.ents_.slot[row])).xp);
     w.end_compound();
     out.assign(kept.data, kept.data + kept.len);
 }
@@ -154,18 +147,13 @@ void ZombieVillagers::hand_to_villager(Game& g, u32 row, std::span<const u8> kep
     w.root(nbt::kCompound);
     for (const std::string_view key : {"Offers", "DueTrades", "Gossips", "Xp"})
         if (const nbt::Tag t = own.get(key)) w.put_raw(key, t.type, t.bytes());
-    if (const auto n = std::ranges::count_if(undropped, [](const ItemStack& s) { return !s.empty(); }); n != 0) {
-        w.begin_list("Inventory", nbt::kCompound, static_cast<u32>(n));
-        for (const ItemStack& s : undropped) {
-            if (s.empty()) continue;
-            w.begin_compound();
-            item::stack_to_nbt(s, w);
-            w.end_compound();
-        }
-    }
     w.end_compound();
     nbt::Doc whole;
-    if (ai::Mind* const m = g.mind_of(g.ents_.slot[row])) Villagers::loaded(g, row, *m, read({its.data, its.len}, whole));
+    Villagers::loaded(g, row, *g.mind_of(g.ents_.slot[row]), read({its.data, its.len}, whole));
+    // "villager.getSlot(undroppedSlot.getIndex() + 300).set(getItemBySlot(undroppedSlot))": AbstractVillager.getSlot, its
+    // inventory's
+    for (usize i = 0; i < undropped.size(); ++i)
+        if (!undropped[i].empty()) Villagers::inventory(g, row)[i] = undropped[i];
 }
 
 // ---------------------------------------------------------------------------- a villager that a zombie kills
@@ -187,9 +175,8 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     const u32 slot = convert_mob(row, entity_type::kZombieVillager, true);
     if (slot == kNone) return true;
     // "zombieVillager.finalizeSpawn(level, level.getCurrentDifficultyAt(zombieVillager.blockPosition()), CONVERSION, new
-    // ZombieGroupData(false, true))": Mob's - which hand it uses is drawn anew -; then Zombie's, of one that another became: no
-    // draw for whether it picks things up or is a baby, whether it breaks doors, a pumpkin, its attributes.
-    ents_.make_cold(ents_.by_slot(slot)).bits &= static_cast<u16>(~cold::kLeftHanded);
+    // ZombieGroupData(false, true))": Mob's; then Zombie's, of one that another became: no draw for whether it picks things up or
+    // is a baby, whether it breaks doors, a pumpkin, its attributes.
     SpawnGroup group;
     group.kind = SpawnGroup::kZombie;
     finalize_spawn(slot, &group, SpawnReason::kConversion);
@@ -201,7 +188,7 @@ bool Game::zombie_killed(u32 zombie, u32 row) {
     // getVillagerXp())"
     nbt::Doc doc;
     const nbt::Tag own = read(kept, doc);
-    if (ai::Mind* m = mind_of(slot)) ZombieVillagers::own_of(*m).xp = int_or(own, "Xp", 0);
+    ZombieVillagers::own_of(*mind_of(slot)).xp = int_or(own, "Xp", 0);
     base::ByteBuf its;
     nbt::Writer w(its);
     w.root(nbt::kCompound);
@@ -305,9 +292,7 @@ bool ZombieVillagers::finish(Game& g, u32 row, const Own& how) {
     c.be_villager(entity_type::kVillager, was.villager_type, was.villager_profession, was.villager_level);
     c.villager_settled = was.villager_settled;
     if (c.villager_level) ents.dirty[made] |= 1u << ed::villager::kVillagerData;
-    // (Villager's constructor: "setCanPickUpLoot(true)" - and preserveCanPickUpLoot is not asked for. Which hand it uses is drawn
-    // anew.)
-    c.bits = static_cast<u16>((c.bits | cold::kPickUpLoot) & ~cold::kLeftHanded);
+    c.bits |= cold::kPickUpLoot;  // (Villager's constructor: "setCanPickUpLoot(true)" - preserveCanPickUpLoot is not asked for)
     hand_to_villager(g, made, kept, undropped);
     // "villager.finalizeSpawn(level, ..., CONVERSION, null)" - and refreshBrain, which is the end of `loaded` here: nothing it
     // goes by is another behind that -; then who cured it is thanked: "level.onReputationEvent(ZOMBIE_VILLAGER_CURED, player,

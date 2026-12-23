@@ -271,7 +271,7 @@ TEST(WardenAnger, IsTheBookTwoMapsAndAListWouldBe) {
     }
 }
 
-// WardenAi.updateActivity: seven activities, the first that may be. (gen_brains.MOST_UPDATED)
+// WardenAi.updateActivity: seven activities, the first that may be. (gen_brains.MOST_UPDATES)
 TEST(WardenBrain, HasSevenActivitiesToChooseFrom) {
     const mobs::Brain& w = brain();
     ASSERT_EQ(w.update_count, 7);

@@ -10,6 +10,7 @@
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
+#include "nbt/nbt.hpp"
 
 #include PROTO_GEN_MOBS_HPP
 
@@ -43,6 +44,12 @@ inline constexpr float kGuaranteedDrop = 2.0f;
 inline bool armor_slot(u32 slot) { return slot >= item::equip::kFeet && slot <= item::equip::kBody; }
 // EquipmentSlot.limit: "countLimit > 0 ? stack.split(countLimit) : stack" - a hand holds the whole stack, what is worn is one.
 inline u32 taken_of(u32 slot, u32 count) { return slot <= item::equip::kOffhand || count == 0 ? count : 1; }
+
+// InventoryCarrier.readInventoryFromTag: "input.list("Inventory", ItemStack.CODEC).ifPresent(list -> getInventory().fromItemList(
+// list))" - of a tag with no such list nothing changes; the stacks of one go in as SimpleContainer.addItem puts them, and what
+// there is no room for is gone. writeInventoryToTag: those that are there, in their order; `all`: the list where it is empty too.
+void read_inventory(const nbt::Tag& tag, std::span<item::ItemStack> carried);
+void write_inventory(std::span<const item::ItemStack> carried, nbt::Writer& w, bool all);
 
 // BehaviorUtils.throwItem: "targetPos.subtract(thrower.position()).normalize().multiply(throwVelocity)" - how fast what somebody
 // at `from` throws at `to` flies.

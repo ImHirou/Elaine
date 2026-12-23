@@ -43,13 +43,12 @@ class in `gen_spawning.SCHOOLS`: a salmon's five, else a fish's eight). A tropic
 `isMaxGroupSizeReached` (`gen_spawning.GROUPS`) is `SpawnGroup::full`, which the class's `finalize` sets and the tick of
 `spawning.cpp` asks behind the cluster's size - the next of its three groups begins elsewhere.
 
-**What a biome lists and is not made is drawn all the same**, with its weight (a slime): the
-group that drew it makes nothing. A category is as full as in vanilla - the cap is the cap - and fills more slowly,
-with the types there are. (A warden, which no biome lists, is a sculk shrieker's to call: `game-events.md`.) A category of which
-nothing can come where the dimension's chunks are is not tried at all, for it would be tried in every chunk on every tick and never fill:
-`Game::spawn_categories_` has those that a biome or a structure of some chunk lists that has been in this world
-(`natural_categories`, as each enters it), with a type that is made - so no bat is looked for in the nether, whatever its chunks were
-made or imported with.
+**All that a biome or a structure lists is made.** (A type without a mind, or without its rule, is drawn all the same, with its
+weight, and the group that drew it makes nothing: the cap stays the cap, and is filled more slowly. A warden, which no biome lists,
+is a sculk shrieker's to call: `game-events.md`.) A category of which nothing can come where the dimension's chunks are is not tried
+at all, for it would be tried in every chunk on every tick and never fill: `Game::spawn_categories_` has those that a biome or a
+structure of some chunk lists that has been in this world (`natural_categories`, as each enters it), with a type that is made - so no
+bat is looked for in the nether, whatever its chunks were made or imported with.
 
 **Which list holds at a place** is asked in one function, `Game::spawns_at` (`NaturalSpawner.mobsAt`), by both looks of a tick -
 what a group is to be, and whether the list where the walk has come to has that too (the type and how many at a time, whatever
@@ -124,12 +123,10 @@ pearl's mite and a zombie's call ask the two rules themselves (`spawning_monster
 (`Chunk::made_entities`; `world-generation.md`, "A mob a piece makes") - and the crystals of the end's spikes, which do not live and are
 made all the same (`end.md`) -, made as what was saved is (`Game::summon` with a tag) - nothing
 is drawn, no rule of a place is asked, and neither is a game rule: `spawn_mobs` is about those who come by themselves. In peace a type that
-is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. A type needs no
-mind to be made: one without is a body that stands where it was
-put, until it has one (`gen_mobs.PORTED_MOBS`), and then the row of what its class saves goes out of `kUnread` (entity_tags.cpp: a
-`static_assert` says so). What the natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron
-golem are of no category that spawns, a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made
-of stays in the chunk and is asked about again when it next begins to tick; a chunk that has nothing left costs nothing.
+is not allowed in it is gone for good - and with a drowned the nautilus it was to come riding, which is a drowned's to make. What the
+natural caps make of them is vanilla's: a mob that is to stay is not counted, a villager and an iron golem are of no category that spawns,
+a village's camel counts as a creature and an end city's shulkers as monsters. What no entity is made of stays in the chunk and is asked
+about again when it next begins to tick; a chunk that has nothing left costs nothing.
 
 **Who comes to stand in a block walks out of it by itself**, as in vanilla: some of a village's people come to stand on a bed that they
 are over by a fiftieth, with their eyes in the ceiling, and the first hurt sends them off, by their brain. A third of a snowy village's
@@ -213,8 +210,7 @@ marks it updated (`world_.block_changed`) or changes its block.
   what the stack is in flight, as for a dispenser: **what is made to fly is entered there** (`gen_game.DISPENSER_SHOTS`), and falls from
   here too. What is no projectile comes down as an item.
 - **A chamber's** are tags generation left: `adopt_kept_block_entity` makes a real one of each as its chunk is read, of an old world and of
-  one imported from vanilla as well. Of what the chambers make, a slime has no mind here: it stands there, and can be
-  beaten.
+  one imported from vanilla as well.
 
 ## The custom spawners (`server/mobs/custom_spawners.*`)
 
@@ -298,9 +294,8 @@ what a client is not told.
   tag, `Chunk::keep`, but that has the pieces only of what begins in the chunk; of all else that reaches into it, the name of the
   chunk where it begins, which whoever reads this one does not have.) Where two structures with lists for one
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
-- **Of the custom spawners** the patrols': `spawner_patrols.cpp` is empty.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
-  name is), and the size of a slime it makes (`Size`) is not kept, as it is of no slime.
+  name is).
 - **The world's border** and the game rule `spectators_generate_chunks` (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.
@@ -311,7 +306,11 @@ what a client is not told.
   the jar says of a few types, blocks and biomes, read by hand.
 - `mobs_spawn_by_themselves` (run.py, `@test(spawn_mobs="true")` - **scenarios and the probes' servers of ours run
   with the rule off**): the caps (seventy monsters and ten animals for one player, and the pack or two a tick may
-  go over), the distance, day and night, the rules, peace.
+  go over), the distance, day and night, the rules, peace; and by day the slimes, each in a slime chunk of the world's seed
+  (`Spawning.ASlimeChunkIsTheSeedsAndItsPlaces`: the arithmetic). **Set the difficulty while the rule is on**: whether monsters
+  come is asked of the rule then, and not again as it is turned back on.
+- `slimes_come_in_a_swamp_by_the_moon`: a flat world whose chunks are given a swamp while the server is away, over nothing but
+  four floors at the edges of the heights a slime may come in there; by a full moon and by a new one.
 - `a_monster_spawns_by_the_light_of_its_dimension`: spawners in the nether and in the end, beside a torch and away from it -
   the light each dimension lets a monster stand in, and the one it does not. `mobs_spawn_in_the_nether`: nothing where there
   is nothing, and the wastes' own on a floor right about where the world's spawn is in the overworld.

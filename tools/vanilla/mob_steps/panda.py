@@ -14,11 +14,21 @@ SITS = 8
 
 
 def record(p) -> dict:
-    lock, a, b, w, at, of_tag = p.lock, p.a, p.b, p.w, p.at, p.of_tag
+    lock, a, b, w, at = p.lock, p.a, p.b, p.w, p.at
     out = []
     x, y, z = w((8, 0, 8))
     names = {mc.SOUND[name]: name for name in ("kEntityPandaCantBreed", "kEntityPandaBite")}
     HURT = ",last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(p.name_b)))
+
+    def of_tag(tag: str, path: str) -> str | None:
+        """What an operator is told of a key that is always there: if there is no answer yet - on a machine with much to do one comes behind
+        the sync, and would be taken for the next key's -, it is let come, and the question asked again."""
+        for _ in range(4):
+            if (told := p.of_tag(tag, path)) is not None:
+                return told
+            lock.sync()
+            a.absorb()
+        return None
 
     def step(ticks: int = 1) -> None:
         lock.run(ticks)
@@ -66,7 +76,7 @@ def record(p) -> dict:
     begin((5, 0, 8))
     eid, tag = panda(more=STILL)
     step(3)
-    for name, item in (("wheat", "wheat"), ("bamboo", "bamboo"), ("bamboo again", "bamboo"), ("and again", "bamboo")):
+    for name, item in (("wheat", "kWheat"), ("bamboo", "kBamboo"), ("bamboo again", "kBamboo"), ("and again", "kBamboo")):
         p.use_on(eid, item)
         a.absorb()
         out.append((f"a hand: {name}", {"in love": of_tag(tag, "InLove"), "flags": data(eid, "kIdFlags"), "eats": data(eid, "kEatCounter"), "holds": paws(eid)}))
@@ -76,7 +86,7 @@ def record(p) -> dict:
         counts.append((data(eid, "kEatCounter"), data(eid, "kIdFlags")))
     out.append(("it eats for eighty ticks", {"counter and flags": counts}))
     young, young_tag = panda(more=STILL + ",Age:-24000", dz=3.0)
-    p.use_on(young, "bamboo")
+    p.use_on(young, "kBamboo")
     a.absorb()
     out.append(("a hand: bamboo for a young one", {"age": of_tag(young_tag, "Age"), "forced": of_tag(young_tag, "ForcedAge"), "holds": paws(young)}))
 
@@ -109,7 +119,7 @@ def record(p) -> dict:
         known = len(a.added)
         del a.sounds[:]
         for eid, _ in pair:
-            p.use_on(eid, "bamboo")
+            p.use_on(eid, "kBamboo")
         counts, cubs = [], []
         for _ in range(130):
             step()

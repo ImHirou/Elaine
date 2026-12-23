@@ -234,7 +234,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         return (pos[0], pos[1] + 1, pos[2])
 
     # (Nothing spawns by itself while this records: a slime of a flat world comes for whoever can be hurt,
-    # and a part of this is played in a world that hurts. Ours has no such rule and says so on its console.)
+    # and a part of this is played in a world that hurts.)
     lock.console("gamerule minecraft:spawn_mobs false")
     step("B joins", join_b, ticks=20)
     step("B walks to six blocks from A", stand_apart)

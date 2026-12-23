@@ -43,7 +43,8 @@ def record(p) -> dict:
         return [name for sound in a.sounds[mark:] for name in HEARD if sound == mc.SOUND[name]]
 
     def click(eid: int) -> dict:
-        """What B's right button on it opens: the screen's type and title are its open_screen, its number apart."""
+        """What B's right button on it opens: the screen's type and what its title says - that carries the trader's UUID, which is each
+        server's own -, and its number apart; and what it is told that is sold, as it came."""
         mark = len(b.log)
         b.c.send("interact", mc.interact(eid))
         lock.sync()
@@ -52,7 +53,7 @@ def record(p) -> dict:
             if name in ("open_screen", "merchant_offers"):
                 r = mc.Reader(bytes.fromhex(data))
                 told["window"] = r.varint()
-                told[name] = r.d[r.i:].hex()
+                told[name] = [r.varint(), r.nbt()["translate"]] if name == "open_screen" else r.d[r.i:].hex()
         return told
 
     def shut(mark: int) -> bool:
@@ -81,7 +82,7 @@ def record(p) -> dict:
         lock.run(25)                            # (yes and no are said once a second)
         a.absorb()
         out.append((f"trade {choice}, all of it", {
-            "uses": [p.of_tag(tag, f"Offers.Recipes[{i}].uses") for i in range(5)], "orbs": len(p.new_of("kExperienceOrb", known)),
+            "uses": [p.of_tag(tag, f"Offers.Recipes[{i}].uses") for i in range(5)], "orbs": a.kinds[known:].count(mc.ENTITY_TYPE["kExperienceOrb"]),
             "has": p.query(p.name_b, "Inventory"), "heard": heard(mark)}))
         p.lock.console("kill @e[type=experience_orb]")
     b.c.send("container_close", mc.varint(told["window"]))
@@ -221,14 +222,16 @@ def record(p) -> dict:
         a.absorb()
         lock.console(f"damage @e[tag={tag},limit=1] 1 minecraft:mob_attack by @e[tag={of_cow},limit=1]")
         lock.sync()
-        ran, known = set(), len(a.added)
-        spat = 0
-        for _ in range(60):
+        # (Whom it is after no selector shows: it is seen by what it does about that.)
+        known, since = len(a.added), {}
+        for tick in range(1, 61):
             lock.run(1)
             a.absorb()
-            ran.update(name for name in p.running(llama) if "Defend" in name)
-            spat += len(p.new_of("kLlamaSpit", known)) > 0
-        out.append((f"a trader that a cow hurts, and a llama {'on' if led else 'off'} its lead", {"defends": sorted(ran), "spits": spat > 0}))
+            if "RangedAttackGoal" in p.running(llama):
+                since.setdefault("attacks", tick)
+            if mc.ENTITY_TYPE["kLlamaSpit"] in a.kinds[known:]:
+                since.setdefault("spits", tick)
+        out.append((f"a trader that a cow hurts, and a llama {'on' if led else 'off'} its lead", {"in which tick it": since}))
     begin()
     lock.console("time set 6000")
     p.away()

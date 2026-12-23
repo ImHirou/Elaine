@@ -5,7 +5,7 @@ jump, how the next of these mobs is entered, and what has to be known to compare
 here too - the tick, mind and body, a class's own code, the probe: such a mob has a mind like any other, the same
 navigation, controls and body, with no goal rows and a brain behind it.
 
-21 entity types make one, and all are entered but the villager. A class without a `makeBrain` of its own has that of the nearest above
+21 entity types make one, and all are entered. A class without a `makeBrain` of its own has that of the nearest above
 it and is entered nowhere again: a camel husk's is the camel's.
 
 ## Where things are
@@ -32,7 +32,8 @@ it and is entered nowhere again: a camel husk's is the camel's.
   Where nothing of that list may be active it stays at what it was: a frog whose leap ends in water is at LONG_JUMP
   until `LongJumpMidJump` is over.
 - **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
-  order (`Activity.hashCode` is its name's: `kActivityBucket`), within an activity as they were added.
+  order (`Activity.hashCode` is its name's: `kActivityBucket`; of two in one bucket the one that was added last is first, for
+  `computeIfAbsent` puts it ahead: a villager's rest before its core), within an activity as they were added.
   `gen_brains.py` flattens that into one list of rows a brain (`kBehaviorRows`); a row runs when its activity's
   bit is set. Beside its rows an activity may say `requires`, `erases` (what is forgotten as another takes its place: an axolotl's
   PLAY_DEAD) and `before` (the lines in front of the one that makes it). Nothing of a brain is worked out at run time - which memory types it registers neither.
@@ -65,6 +66,8 @@ it and is entered nowhere again: a camel husk's is the camel's.
   shared functions: a warden's `StopAttackingIfTargetInvalid`, which tells it whom it let be (`WardenLetsBe`); an axolotl's, which are told
   how fast by where it is ("isInWater() ? 0.5f : 0.15f": the shared function is handed a copy of the row in which `f[0]` is what it is
   now, `by_water`).
+- **What a behaviour keeps on the heap** (a map of the places tried, the offers shown) is given back in `BehaviorOps::end(state)`, the last of its
+  fields: it is called of every row of a brain that is gone or made anew, begun or not.
 - **What a behaviour keeps** between its ticks, and a one-shot between its turns, is in the brain's bytes, its size in the
   row (`MoveToTargetState`, `BallUpState`, `FindLandState`: when it may look again). What a `stop` asks with `timedOut` it
   reads off the `ai::RunState` that lies before its state.
@@ -264,6 +267,11 @@ which has no Brain, `bees`: the hook `debug`.
   its tag's `anger` names it looks for in its twentieth or its fortieth tick, which of the two is drawn.
 - **Whether piglins dance** is a function of the game's time (`wantsToDance`): a scenario runs to a tick in which they do, and says from
   which numbers.
+- **A villager with `NO_SPEED` keeps the walk it cannot make for 150 to 250 ticks** (MoveToTargetSink), and InteractWith wants none: two that are to
+  find each other stand in a pen and walk. Without a village about it one that rests wanders off (GoToClosestVillage: fifteen blocks): a bed that
+  its tag gave it is held by nobody, makes no village and is another's to take; one it found itself is its own. Whoever has no trade and no bell
+  is idle from the tenth tick of a day to the twelve thousandth; what a farmer works at waits for the three hundredth tick of a world
+  (WorkAtPoi counts from nought), what one tells another for the twelve hundredth.
 - **The range sensors look to is one for all** ("What it sees"), and a brute's follow range is 12 where a piglin's is 16: a test with both asks
   at distances where both say the same.
 - **A dump names entities**: a step puts the names it knows as who they are to it (`A`, `B`, `the cow` - the name

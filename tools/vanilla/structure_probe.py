@@ -81,8 +81,8 @@ A zombie villager whose trade is the one the server itself drew for it as it was
 `spawns` is about those that come afterwards, by themselves (NaturalSpawner; Structure.spawnOverrides): a bot hovers some
 forty blocks over a trial chamber, then over a fortress of the nether, the game sprints a few hundred ticks and is cleared, and
 again. Which places are in a piece of the structure, and which in the box around it all, is read of the world vanilla has saved.
-In the rooms of a trial chamber nobody comes on either server; in a fortress's pieces the same types come on both - but for
-those that have no mind on ours, which it does not make. How many of each is chance, and is printed.
+In the rooms of a trial chamber nobody comes on either server; in a fortress's pieces the same types come on both.
+How many of each is chance, and is printed.
 
 `locate` asks both servers where the nearest of every structure and of every tag of structures is,
 from a few places far apart: a player who is an operator is taken there and types `/locate
@@ -1255,13 +1255,13 @@ def spawns(exe: str, seed: int, words: list[str], rounds: int, kept: str | None 
         # rare in a list may have come on one of the two only beside the pieces, on what else the list holds for.)
         there = [{etype for etype, (n, _, _) in count.items() if n > max(1, sum(c[0] for c in count.values()) // 50)} for count in types]
         about = [{etype for etype, (n, around, _) in count.items() if n + around > 0} for count in types]
-        want = there[0] & set(mc.MINDS)
+        want = there[0]
         if not theirs[name] or not ours[name]:
             wrong += 1
             print("  WRONG: nobody came at all, in it or beside it: this says nothing")
         elif bool(there[1]) != bool(want) or there[1] - about[0] or want - about[1]:
             wrong += 1
-            print(f"  WRONG: in the pieces come {sorted(there[1])} on ours, on vanilla {sorted(want)} of those that have a mind")
+            print(f"  WRONG: in the pieces come {sorted(there[1])} on ours, on vanilla {sorted(want)}")
     if keep := next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None):
         Path(keep).write_text(json.dumps({"seed": seed, "vanilla": theirs, "ours": ours, "boxes": boxes}, indent=1))
     print(f"{len(sites)} structures, {rounds} rounds of {SPAWN_TICKS} ticks: " + (f"{wrong} WRONG" if wrong else "the same types in each"))

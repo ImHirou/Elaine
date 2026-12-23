@@ -20,6 +20,7 @@
 #include "server/mobs/behaviors_jump.hpp"
 
 #include "ai/path_type.hpp"
+#include "server/mobs/cubes.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -35,10 +36,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr float kEatingDistance = 1.75f;                                              // ShootTongue.EATING_DISTANCE
 constexpr i32 kCatchTicks = 6, kTongueTicks = 10, kPathTicks = 10, kLostTicks = 100;  // CATCH_ANIMATION_DURATION ...
 constexpr i32 kCroakTicks = 60;                                                       // Croak.CROAK_TICKS
-
-BlockPos block_of(const entity::Store& ents, u32 row) {
-    return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
-}
 
 }  // namespace
 
@@ -60,8 +57,9 @@ void Game::frog_memories(u32 row) {
 }
 
 // Frog.canEat: "if (entity instanceof AbstractCubeMob cubeMob && cubeMob.getSize() != 1) return false; return
-// entity.is(EntityTypeTags.FROG_FOOD)" - and of size one every cube here is (gen_attributes.SMALLEST_CUBE).
+// entity.is(EntityTypeTags.FROG_FOOD)".
 bool Game::frog_eats(u32 row) const {
+    if (CubeCode::is_cube(ents_.type[row]) && CubeCode::size(*this, row) != 1) return false;
     for (const unsigned short type : mobs::kFrogEats)
         if (type == ents_.type[row]) return true;
     return false;
@@ -115,7 +113,7 @@ bool Behaviors::tongue_can_start(T& t, const Row&, void*) {
     const u32 target = attack_target(t);
     if (target == kNone) return false;  // (gone in this tick: StopAttackingIfTargetInvalid lets it be, with its next)
     // canPathfindToTarget: "path = getNavigation().createPath(target, 0); path != null && path.getDistToTarget() < 1.75f"
-    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_of(g.ents_, target), 0);
+    ai::Path* path = ai::nav_create_path(t.way(), t.goer(), t.env, block_position(g.ents_, target), 0);
     const bool reaches = path && path->dist_to_target < kEatingDistance;
     if (path && path != t.way().nav.path) t.env.pool.drop(path);
     if (!reaches) {
@@ -138,7 +136,7 @@ void Behaviors::tongue_start(T& t, const Row&, void* state) {
     if (target == kNone) return;
     set_look_target(t, entity_tracker(g, target, true));  // BehaviorUtils.lookAtEntity
     g.ents_.set_tongue_target(t.row, g.ents_.net_id(target));
-    set_walk_target(t, block_tracker(block_of(g.ents_, target)), 2.0f, 0);  // "new WalkTarget(target.position(), 2.0f, 0)"
+    set_walk_target(t, block_tracker(block_position(g.ents_, target)), 2.0f, 0);  // "new WalkTarget(target.position(), 2.0f, 0)"
     s.path_counter = kPathTicks;
     s.step = ShootTongueState::kMove;
 }
@@ -160,8 +158,7 @@ void Behaviors::tongue_eat(T& t, u32 target) {
     if (!(g.health(target) > 0.0f)) return;  // "target.isAlive()"
     g.mob_attack(t, target);
     if ((target = g.ents_.resolve(who)) == kNone || g.health(target) > 0.0f) return;
-    g.effects_of_the_dead(target, true);
-    if ((target = g.ents_.resolve(who)) != kNone) g.remove_entity(g.ents_.slot[target]);
+    g.remove_entity(g.ents_.slot[target], false, true);  // "if (!entity.isAlive()) entity.remove(KILLED)"
     t.row = g.ents_.by_slot(t.slot);
 }
 
@@ -194,7 +191,7 @@ void Behaviors::tongue_tick(T& t, const Row&, void* state) {
                 s.eat_timer = 0;
                 s.step = ShootTongueState::kCatch;
             } else if (s.path_counter <= 0) {
-                set_walk_target(t, block_tracker(block_of(g.ents_, target)), 2.0f, 0);
+                set_walk_target(t, block_tracker(block_position(g.ents_, target)), 2.0f, 0);
                 s.path_counter = kPathTicks;
             } else {
                 --s.path_counter;

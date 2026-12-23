@@ -36,8 +36,6 @@ constexpr u32 kNone = entity::kNone;
 constexpr float kDegrees = 57.295776f;  // (float) (180.0 / Math.PI)
 constexpr u8 kBlue = 11, kRed = 14;     // DyeColor.BLUE, RED: their ids
 
-ALWAYS_INLINE BlockPos block_of(const ai::Self& self) { return {floor_int(self.x), floor_int(self.y), floor_int(self.z)}; }
-
 }  // namespace
 
 // ---------------------------------------------------------------------------- one that casts spells
@@ -182,7 +180,7 @@ struct ClassCode<Evoker> {
     // through.
     static void call_vex(T& t) {
         Game& g = t.g;
-        BlockPos at = block_of(t.self);
+        BlockPos at = block_position(t.self);
         at.x = java_add(at.x, -2 + static_cast<i32>(t.next_int(5)));
         at.y = java_add(at.y, 1);
         at.z = java_add(at.z, -2 + static_cast<i32>(t.next_int(5)));

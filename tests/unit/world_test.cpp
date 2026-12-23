@@ -1468,6 +1468,31 @@ static std::set<std::tuple<i32, i32, i32>> rays_step_by_step(const Dimension& di
     return taken;
 }
 
+// PrimedTnt.USED_PORTAL_DAMAGE_CALCULATOR: "state.is(Blocks.NETHER_PORTAL) ? false : super.shouldBlockExplode(..)", and to a ray
+// it is air ("? Optional.empty() : super.getBlockExplosionResistance(..)").
+TEST(Collide, WhatCameThroughAPortalLeavesItStanding) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 x = 7; x <= 9; ++x)
+        for (i32 y = -60; y <= -58; ++y) ASSERT_TRUE(dim.set_block(x, y, 9, static_cast<BlockState>(blk::kNetherPortal)));
+    float strengths[kBlastRays];
+    for (float& s : strengths) s = 0.5f;
+    BlastScratch scratch;
+    std::vector<BlockAt> out;
+    const auto reached = [&](BlastRule rule, i32 x, i32 y, i32 z) {
+        blast_positions(dim, 8.5, -59.9375, 8.5, 3.0f, strengths, scratch, out, rule);
+        return std::any_of(out.begin(), out.end(), [&](const BlockAt& b) { return b.x == x && b.y == y && b.z == z; });
+    };
+    for (i32 x = 7; x <= 9; ++x) {
+        EXPECT_TRUE(reached(BlastRule::kPlain, x, -60, 9)) << x;
+        EXPECT_FALSE(reached(BlastRule::kSparesPortals, x, -60, 9)) << x;
+    }
+    // (What is behind it goes, and so does the grass it stands on.)
+    EXPECT_TRUE(reached(BlastRule::kSparesPortals, 8, -60, 10));
+    EXPECT_TRUE(reached(BlastRule::kSparesPortals, 8, -61, 9));
+}
+
 TEST(Collide, APrimedCartOfTntLeavesRailsAndWhatIsUnderThem) {
     FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
     Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);

@@ -5,11 +5,11 @@
 // mob_zombie_villager.cpp's: what it is goes over as its tag has it (`write`, `loaded`).
 //
 // What is another here than in vanilla:
-//   * what it has heard is told and saved in the order it was heard in, not in a hash map's (gossips.hpp);
+//   * what it has heard is told and saved in the order of whose it is, not in a hash map's (gossips.hpp);
 //   * a place it holds in another dimension is free a loop later (Game::release_place).
 //
-// What is NOT here: the statistic TALKED_TO_VILLAGER, and the two lines of vanilla's log, of one that dies and of one that is
-// struck by lightning.
+// What is NOT here: the statistic TALKED_TO_VILLAGER, the two lines of vanilla's log, of one that dies and of one that is struck
+// by lightning, and what postDataManipulated does behind a change by /data, which only reads here.
 #include "server/mobs/villager.hpp"
 
 #include <algorithm>
@@ -51,10 +51,6 @@ constexpr u32 kSweatsOneIn = 100;         // customServerAiStep: "random.nextInt
 // EntityEvent: what its client shows about it (handleEntityEvent) - LOVE_HEARTS, VILLAGER_ANGRY, VILLAGER_HAPPY, VILLAGER_SWEAT.
 constexpr u8 kHearts = 12, kAngry = 13, kHappy = 14, kSweat = 42;
 
-BlockPos block_position(const entity::Store& ents, u32 row) {
-    return {floor_int(ents.x[row]), floor_int(ents.y[row]), floor_int(ents.z[row])};
-}
-
 // VillagerType.byBiome, of the biome it stands in (Game::finalize_villager_kind asks the same).
 u32 kind_of_biome(u32 biome) { return biome < std::size(mobs::kVillagerOf) ? mobs::kVillagerOf[biome] : entity::kPlainsVillager; }
 
@@ -62,9 +58,9 @@ u32 kind_of_biome(u32 biome) { return biome < std::size(mobs::kVillagerOf) ? mob
 
 // ---------------------------------------------------------------------------- what it is
 
-VillagerOwn* Villagers::own_of(const Game& g, u32 row) {
-    ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
-    return m && is_a(*m, mobs::kClassVillager) ? &own<VillagerOwn>(*m, mobs::kClassVillager) : nullptr;
+VillagerOwn& Villagers::own_of(const Game& g, u32 row) {
+    DCHECK(g.ents_.type[row] == entity_type::kVillager);
+    return own<VillagerOwn>(*g.mind_of(g.ents_.slot[row]), mobs::kClassVillager);
 }
 
 VillagerData Villagers::data(const Game& g, u32 row) {
@@ -87,13 +83,7 @@ void Villagers::set_profession(Game& g, u32 row, u32 profession) {
     set_data(g, row, to);
 }
 
-i32 Villagers::xp(const Game& g, u32 row) {
-    const VillagerOwn* const own = own_of(g, row);
-    return own ? own->xp : 0;
-}
-void Villagers::set_xp(Game& g, u32 row, i32 xp) {
-    if (VillagerOwn* const own = own_of(g, row)) own->xp = xp;
-}
+i32 Villagers::xp(const Game& g, u32 row) { return own_of(g, row).xp; }
 
 std::span<const unsigned short> Villagers::asks_for(u32 profession) {
     const of_villager::Profession& p = of_villager::kProfessions[profession];
@@ -141,10 +131,6 @@ i32 Villagers::food_points(const Game& g, u32 row) {
 }
 bool Villagers::wants_more_food(const Game& g, u32 row) { return food_points(g, row) < kBreedingFood; }
 bool Villagers::has_excess_food(const Game& g, u32 row) { return food_points(g, row) >= 2 * kBreedingFood; }
-bool Villagers::has_farm_seeds(const Game& g, u32 row) {
-    return std::ranges::any_of(
-        carried(g, row), [](const ItemStack& s) { return !s.empty() && base::among(of_villager::kPlantableSeeds, s.item()); });
-}
 
 // InventoryCarrier.pickUpItem, of what it wants and has room for one of (`wants`): as much of it as goes in, and the rest lies
 // on.
@@ -157,27 +143,25 @@ bool Villagers::pick_up(Game& g, u32 slot, u32 lies) {
 
 // "eatUntilFull(); digestFood(12)": stack by stack, one at a time, until it is not hungry any more.
 void Villagers::eat_and_digest_food(Game& g, u32 row) {
-    VillagerOwn* const own = own_of(g, row);
-    if (!own) return;
-    if (own->food_level < kBreedingFood)
+    VillagerOwn& own = own_of(g, row);
+    if (own.food_level < kBreedingFood)
         for (ItemStack& s : inventory(g, row)) {
             const i32 nutrition = food_of(s);
             if (nutrition == 0) continue;
             const u32 count = s.count();
             u32 eaten = 0;
-            while (eaten < count && own->food_level < kBreedingFood)
-                own->food_level = java_add(own->food_level, nutrition), ++eaten;
+            while (eaten < count && own.food_level < kBreedingFood) own.food_level = java_add(own.food_level, nutrition), ++eaten;
             s.shrink(eaten);
-            if (own->food_level >= kBreedingFood) break;
+            if (own.food_level >= kBreedingFood) break;
         }
-    own->food_level = java_sub(own->food_level, kBreedingFood);
+    own.food_level = java_sub(own.food_level, kBreedingFood);
 }
 
 // ---------------------------------------------------------------------------- its young
 
 bool Villagers::can_breed(const Game& g, u32 row) {
-    const VillagerOwn* const own = own_of(g, row);
-    return own && g.age_of(row) == 0 && !g.sleeping(row) && java_add(own->food_level, food_points(g, row)) >= kBreedingFood;
+    const VillagerOwn& own = own_of(g, row);
+    return g.age_of(row) == 0 && !g.sleeping(row) && java_add(own.food_level, food_points(g, row)) >= kBreedingFood;
 }
 
 // getBreedOffspring: "biomeRoll < 0.5 ? byBiome(level.getBiome(blockPosition())) : biomeRoll < 0.75 ? getVillagerData().type() :
@@ -185,9 +169,8 @@ bool Villagers::can_breed(const Game& g, u32 row) {
 bool Villagers::offspring(Game& g, u32 row, u32 partner, Game::Offspring& young) {
     const double roll = g.random_double();
     const BlockPos at = block_position(g.ents_, row);
-    young.of_class[0] = roll < 0.5    ? static_cast<i64>(kind_of_biome(g.biome_at(at.x, at.y, at.z)))
-                        : roll < 0.75 ? i64{data(g, row).type}
-                                      : i64{data(g, partner).type};
+    young.of_class[0] =
+        kind_of_child(roll, kind_of_biome(g.biome_at(at.x, at.y, at.z)), data(g, row).type, data(g, partner).type);
     return true;
 }
 void Villagers::born(Game& g, u32 row, const Game::Offspring& young) {
@@ -214,44 +197,38 @@ u32 Villagers::breed(T& t, u32 partner) {
 
 // ---------------------------------------------------------------------------- what it thinks of whom
 
-const Gossips& Villagers::gossips(const Game& g, u32 row) {
-    static const Gossips kNothing;
-    const VillagerOwn* const own = own_of(g, row);
-    return own ? own->gossips : kNothing;
-}
+const Gossips& Villagers::gossips(const Game& g, u32 row) { return own_of(g, row).gossips; }
 i32 Villagers::reputation(const Game& g, u32 row, const Uuid& of) { return gossips(g, row).reputation(of); }
 
 void Villagers::gossip(T& t, u32 target, i64 time) {
     Game& g = t.g;
-    VillagerOwn* const mine = own_of(g, t.row);
-    VillagerOwn* const theirs = own_of(g, target);
-    if (!mine || !theirs) return;
+    VillagerOwn& mine = own_of(g, t.row);
+    VillagerOwn& theirs = own_of(g, target);
     // "(timestamp < lastGossipTime || timestamp >= lastGossipTime + 1200L) && (timestamp < target.lastGossipTime || ...)"
     const auto may = [&](const VillagerOwn& v) {
         return time < v.last_gossip || time >= java_add(v.last_gossip, kGossipCooldown);
     };
-    if (!may(*mine) || !may(*theirs)) return;
+    if (!may(mine) || !may(theirs)) return;
     const u32 told =
-        mine->gossips.transfer_from(theirs->gossips, Gossips::kMostTold, [&](u32 bound) { return g.random_int(bound); });
-    mine->last_gossip = theirs->last_gossip = time;
+        mine.gossips.transfer_from(theirs.gossips, Gossips::kMostTold, [&](u32 bound) { return g.random_int(bound); });
+    mine.last_gossip = theirs.last_gossip = time;
     spawn_golem_if_needed(t, 5);
     if (told == 0 || t.row == kNone) return;
     if (const u32 pi = g.trading_player(t.row); pi != kNone) update_special_prices(g, t.row, pi);
 }
 
 void Villagers::on_reputation_event(Game& g, u32 row, ReputationEvent event, const Uuid& of) {
-    VillagerOwn* const own = own_of(g, row);
-    if (!own) return;
+    VillagerOwn& own = own_of(g, row);
     switch (event) {
         case ReputationEvent::kZombieVillagerCured:
-            own->gossips.add(of, of_villager::kGossipMajorPositive, 20);  // REPUTATION_CHANGE_PER_EVERLASTING_MEMORY
-            own->gossips.add(of, of_villager::kGossipMinorPositive, 25);  // REPUTATION_CHANGE_PER_EVENT
+            own.gossips.add(of, of_villager::kGossipMajorPositive, 20);  // REPUTATION_CHANGE_PER_EVERLASTING_MEMORY
+            own.gossips.add(of, of_villager::kGossipMinorPositive, 25);  // REPUTATION_CHANGE_PER_EVENT
             break;
         case ReputationEvent::kTrade:
-            own->gossips.add(of, of_villager::kGossipTrading, 2);  // REPUTATION_CHANGE_PER_TRADE
+            own.gossips.add(of, of_villager::kGossipTrading, 2);  // REPUTATION_CHANGE_PER_TRADE
             break;
-        case ReputationEvent::kVillagerHurt: own->gossips.add(of, of_villager::kGossipMinorNegative, 25); break;
-        case ReputationEvent::kVillagerKilled: own->gossips.add(of, of_villager::kGossipMajorNegative, 25); break;
+        case ReputationEvent::kVillagerHurt: own.gossips.add(of, of_villager::kGossipMinorNegative, 25); break;
+        case ReputationEvent::kVillagerKilled: own.gossips.add(of, of_villager::kGossipMajorNegative, 25); break;
         case ReputationEvent::kGolemKilled: break;  // (nothing of it: nobody says it, either)
     }
     if (const u32 pi = g.trading_player(row); pi != kNone && g.ents_.uuid[pi] == of) update_special_prices(g, row, pi);
@@ -269,7 +246,7 @@ void Villagers::hurt_by(Game& g, u32 row, u32 by) {
 void Villagers::tell_witnesses(Game& g, u32 row, u32 murderer) {
     const u32 slot = g.ents_.slot[row];
     ai::Mind* const m = g.mind_of(slot);
-    if (!m || !brain_of(*m)) return;
+    if (!brain_of(*m)) return;
     T t = g.tick_of(slot, row, *m, g.kind_of(slot, row));
     ai::Memory* const near = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleLivingEntities);
     if (!near) return;
@@ -350,12 +327,11 @@ void Villagers::increase_merchant_career(Game& g, u32 row) {
 // rewardTradeXp(offer), with the trade itself: a level comes at once, and one at the most a trade.
 void Villagers::reward_trade_xp(Game& g, u32 row, const item::Offer& sold) {
     i32 pop_xp = 3 + static_cast<i32>(g.random_int(4));
-    VillagerOwn* const own = own_of(g, row);
-    if (!own) return;
-    own->xp = java_add(own->xp, sold.xp);
+    VillagerOwn& own = own_of(g, row);
+    own.xp = java_add(own.xp, sold.xp);
     const u32 pi = g.trading_player(row);
-    own->has_last_traded = pi != kNone;
-    if (pi != kNone) own->last_traded = g.ents_.uuid[pi];
+    own.has_last_traded = pi != kNone;
+    if (pi != kNone) own.last_traded = g.ents_.uuid[pi];
     const u32 slot = g.ents_.slot[row];
     if (should_increase_level(g, row)) {
         increase_merchant_career(g, row);
@@ -390,6 +366,7 @@ void Villagers::update_special_prices(Game& g, u32 row, u32 pi) {
 
 void Villagers::update_demand(Game& g, u32 row) {
     for (item::Offer& o : *g.offers_of(row)) o.update_demand();
+    g.miss_due_offers(row, 1);
 }
 
 // catchUpDemand: "missedUpdates = 2 - numberOfRestocksToday; if (missedUpdates > 0) for (offer) offer.resetUses(); for (i <
@@ -401,35 +378,34 @@ void Villagers::catch_up_demand(item::Offers& offers, i32 missed) {
 }
 
 void Villagers::restock(Game& g, u32 row) {
-    VillagerOwn* const own = own_of(g, row);
-    if (!own) return;
+    VillagerOwn& own = own_of(g, row);
     update_demand(g, row);
     for (item::Offer& o : *g.offers_of(row)) o.uses = 0;
     if (const u32 pi = g.trading_player(row); pi != kNone) update_special_prices(g, row, pi);
-    own->last_restock = static_cast<i64>(g.time_);
-    own->restocks_today = java_add(own->restocks_today, 1);
+    own.last_restock = static_cast<i64>(g.time_);
+    own.restocks_today = java_add(own.restocks_today, 1);
 }
 
 // "isNewDay = gameTime > lastRestockGameTime + 12000L || (lastRestockCheckDay > 0 && currentDay > lastRestockCheckDay)", then
 // "allowedToRestock() && needsToRestock()".
 bool Villagers::should_restock(Game& g, u32 row) {
-    VillagerOwn* const own = own_of(g, row);
-    if (!own) return false;
+    VillagerOwn& own = own_of(g, row);
     const i64 now = static_cast<i64>(g.time_);
     // Timeline.getPeriodCount of the overworld's day, whichever dimension it is in: "(int)(totalTicks / periodTicks)".
     const i64 day = static_cast<i32>(g.clocks_[reg::world_clock::kOverworld].total_ticks / 24000);
-    const bool new_day =
-        now > java_add(own->last_restock, i64{12000}) || (own->last_restock_day > 0 && day > own->last_restock_day);
-    own->last_restock_day = day;
+    const bool new_day = now > java_add(own.last_restock, i64{12000}) || (own.last_restock_day > 0 && day > own.last_restock_day);
+    own.last_restock_day = day;
     if (new_day) {
-        own->last_restock = now;
+        own.last_restock = now;
         // resetNumberOfRestocks: "catchUpDemand(); numberOfRestocksToday = 0"
-        catch_up_demand(*g.offers_of(row), java_sub(2, own->restocks_today));
+        const i32 missed = java_sub(2, own.restocks_today);
+        catch_up_demand(*g.offers_of(row), missed);
+        g.miss_due_offers(row, std::max(missed, 0));
         if (const u32 pi = g.trading_player(row); pi != kNone) update_special_prices(g, row, pi);
-        own->restocks_today = 0;
+        own.restocks_today = 0;
     }
-    const bool allowed = own->restocks_today == 0 ||
-                         (own->restocks_today < 2 && now > java_add(own->last_restock, i64{2400}));  // allowedToRestock
+    const bool allowed =
+        own.restocks_today == 0 || (own.restocks_today < 2 && now > java_add(own.last_restock, i64{2400}));  // allowedToRestock
     return allowed && std::ranges::any_of(*g.offers_of(row), [](const item::Offer& o) { return o.needs_restock(); });
 }
 
@@ -459,8 +435,7 @@ void Villagers::release_all_pois(Game& g, u32 row) {
 // "golemSpawnConditionsMet(level.getGameTime()) && !brain.hasMemoryValue(GOLEM_DETECTED_RECENTLY)": LAST_SLEPT is there, and less
 // than a day ago.
 bool Villagers::wants_to_spawn_golem(const Game& g, u32 row) {
-    const ai::Mind* const m = g.mind_of(g.ents_.slot[row]);
-    const ai::Brain* const b = m ? brain_of(*m) : nullptr;
+    const ai::Brain* const b = brain_of(*g.mind_of(g.ents_.slot[row]));
     if (!b) return false;
     const ai::BrainDef& d = brain_def(b->def);
     const ai::Memory* const slept = ai::memory_of(*b, d, mobs::kMemoryLastSlept);
@@ -534,17 +509,18 @@ void Villagers::loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
     if (const auto fn = above<&ClassHooks::loaded>(m.type, mobs::kClassVillager)) fn(g, row, m, tag);
     VillagerOwn& own = server::own<VillagerOwn>(m, mobs::kClassVillager);
     own.food_level = byte_or(tag, "FoodLevel", 0);
-    own.gossips.clear();
     // GossipContainer.CODEC: a list of {Target: a UUID, Type: a GossipType, Value: more than nought}; what is none of those is
     // left out, and the others are read (TagValueInput.read).
+    std::vector<Gossips::Said> said;
     if (const nbt::Tag gossips = tag.get("Gossips"); gossips.type == nbt::kList)
         for (const nbt::Tag e : gossips.elements()) {
             Uuid of;
             const nbt::Tag kind = e.type == nbt::kCompound ? e.get("Type") : nbt::Tag{}, value = e.get("Value");
             if (kind.type != nbt::kString || !value.numeric() || !uuid_of(e.get("Target"), of)) continue;
             for (u32 k = 0; k < Gossips::kKinds; ++k)
-                if (kind.str() == Gossips::kind(k).name) own.gossips.put(of, k, value.as_int());
+                if (kind.str() == Gossips::kind(k).name) said.push_back({of, k, value.as_int()});
         }
+    own.gossips.read(std::move(said));
     own.xp = int_or(tag, "Xp", 0);
     own.last_restock = long_or(tag, "LastRestock", 0);
     own.last_gossip_decay = long_or(tag, "LastGossipDecay", 0);

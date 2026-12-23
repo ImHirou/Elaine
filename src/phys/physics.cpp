@@ -409,8 +409,8 @@ struct Seen {
 };
 
 // ...and a set of a great many of them: a bit for every block of the region a way leads through, for something so wide that
-// going through a list for each would be most of the work. (A block out of the region, by the rounding of the way's last
-// corner, is new each time: for who may be asked about one twice.)
+// going through a list for each would be most of the work. (With a block to spare all round, for the rounding of the way's
+// corners: out of 400 000 legs drawn none had a block out of it. One that is would be new each time.)
 struct SeenCells {
     std::vector<u64>& bits;
     i32 lo[3];
@@ -576,8 +576,23 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
                             floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]), travel,
                             [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
 }
+// ...with the bits, out of the way of everybody who is narrow.
+template <class V>
+[[gnu::noinline]] bool blocks_between_wide(const double from[3], const double to[3], const Aabb& at_target,
+                                           std::vector<u64>& scratch, V& visit) {
+    const Aabb at_start = world::moved(at_target, from[0] - to[0], from[1] - to[1], from[2] - to[2]);
+    SeenCells seen{scratch, at_start, at_target};
+    return blocks_between(from, to, at_target, seen, visit);
+}
+// ...with the set that suits who goes: a list, or, of something wide, the bits - as long as it goes no further than anything
+// does in a tick, for they are of all that lies between. (The walk of three legs of a tenth of a block, each along an axis: a
+// zombie 1.0 us with a list, a camel 3.2 and 1.4 with the bits, a ghast, which is in 125 blocks wherever it is, 26 and 5.)
 template <class V>
 bool blocks_between(const double from[3], const double to[3], const Aabb& at_target, std::vector<u64>& scratch, V&& visit) {
+    constexpr double kWide = 1.5, kFar = 32.0;
+    if (UNLIKELY(at_target.max[0] - at_target.min[0] > kWide) && std::fabs(to[0] - from[0]) < kFar &&
+        std::fabs(to[1] - from[1]) < kFar && std::fabs(to[2] - from[2]) < kFar)
+        return blocks_between_wide(from, to, at_target, scratch, visit);
     scratch.clear();
     Seen seen{scratch};
     return blocks_between(from, to, at_target, seen, visit);
@@ -2109,6 +2124,15 @@ void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer*
     travel_in_fluid(w, k, m, b, s, yaw);
     if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.03999999910593033, m.vel[2] = m.vel[2] + 0.0;
+    // SulfurCube.travelInFluid, behind it: "immersion = (getFluidHeight(isInWater() ? FluidTags.WATER : FluidTags.LAVA) -
+    // getFluidJumpThreshold()) + (double) vibeAmount; if (immersion > 0.0) setDeltaMovement(getDeltaMovement().add(0.0,
+    // Math.min(1.0, immersion) * 0.03999999910593033, 0.0))".
+    if (UNLIKELY(k.buoyant)) {
+        const double immersion = ((b.in_water ? b.water_height : b.lava_height) - k.jump_threshold) + static_cast<double>(k.bobs);
+        if (immersion > 0.0)
+            m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + std::min(1.0, immersion) * 0.03999999910593033,
+            m.vel[2] = m.vel[2] + 0.0;
+    }
 }
 
 // LivingEntity.getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" - the factor of the
@@ -2127,6 +2151,12 @@ ALWAYS_INLINE float jump_power(const World& w, const Kind& k, const Motion& m, c
 // needsSync = true".
 void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b, float yaw, float multiplier) {
     const float power = jump_power(w, k, m, b, multiplier);
+    if (UNLIKELY(k.hops)) {
+        // AbstractCubeMob.jumpFromGround: "setDeltaMovement(movement.x, (double) getJumpPower(), movement.z); needsSync = true"
+        m.vel[1] = static_cast<double>(power + k.hop_more);
+        b.needs_sync = true;
+        return;
+    }
     if (!(power > 1.0e-5f)) return;
     m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);
     if (UNLIKELY(k.sprints)) {
@@ -2155,6 +2185,13 @@ void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw
     if (water && (!b.on_ground || height > k.jump_threshold)) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
+        if (UNLIKELY(k.lava_leap != 0.0)) {
+            // MagmaCube.jumpInLiquid(LAVA): "setDeltaMovement(movement.x, (double) (0.22f + (float) getSize() * 0.05f),
+            // movement.z); needsSync = true"
+            m.vel[1] = k.lava_leap;
+            b.needs_sync = true;
+            return;
+        }
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + lift, m.vel[2] = m.vel[2] + 0.0;
     } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
         jump_from_ground(w, k, m, b, yaw,

@@ -69,6 +69,7 @@
 
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
 
@@ -197,6 +198,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kSculkCatalyst) catalyst_freed(data);  // (who hears for it, what spread from it)
         if (kind == block_kind::kBrushable) brushable_freed(data);     // (how far it was brushed)
         if (kind == block_kind::kBeacon) beacon_freed(data);           // (and heard to go out)
+        if (kind == block_kind::kBell) bell_freed(data);
         if (kind == block_kind::kVault) vault_freed(data);
         if (kind == block_kind::kBeehive) hive_freed(data);
         if (kind == block_kind::kCommandBlock) command_block_freed(data);
@@ -303,7 +305,9 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                 command_block_record(be.data, record_scratch_);
             put_counted(out, {record_scratch_.data, record_scratch_.len});
         } else if (gadget_kind(kind)) {
-            out.commit(put_be32(out.reserve(4), static_cast<u32>(gadgets_[be.data].value)));
+            // (A bell's number is this run's alone: vanilla keeps nothing of a ring either.)
+            const i32 value = kind == block_kind::kBell ? 0 : gadgets_[be.data].value;
+            out.commit(put_be32(out.reserve(4), static_cast<u32>(value)));
             kept(gadgets_[be.data].keep);
         } else if (kind == block_kind::kMovingPiston) {  // (PistonMovingBlockEntity.saveAdditional: progressO)
             const MovingPiston& m = moving_[be.data];
@@ -575,7 +579,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 if (kind == block_kind::kCreakingHeart) show_heart(pos);
                 continue;
             }
-            gadgets_[data].value = value;
+            gadgets_[data].value = kind == block_kind::kBell ? 0 : value;
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (shown_gadget(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
@@ -1114,13 +1118,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             if (UNLIKELY(type == entity_type::kPufferfish)) ents_.make_cold(row);  // (Game::summon)
         }
         if (slot == kNone) return true;
-        // Its attributes, before what a tag said of it: its health is held to what they allow.
-        // (AttributeMap.apply: all of them are dirty - whoever sees it is told again.)
-        if (!attributes.empty()) {
-            Reader kept(attributes);
-            if (!ents_.attrs.load(slot, kept) || !kept.done()) LOG_ERROR("an entity's attributes are not ones this server reads");
-            attributes_loaded(ents_.by_slot(slot));
-        }
+        // Its attributes, before what a tag said of it: its health is held to what they allow. (Of a class that reads something
+        // of its tag ahead of them - how large a cube is, which sets some -, behind that: the tag takes them along.)
+        const bool along = hooks_of(type).loading != nullptr && !told.empty();
+        if (!along) take_kept_attributes(slot, attributes);
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         // (...but what flies and was kept before anything flew, a cloud, what hangs over a trial spawner's players, and a boat or
@@ -1147,6 +1148,7 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 if (!entity::is_attached(type)) tag.item = {};  // (of the tag only what is cold: the rest has its record)
                 if (ahead != 0) rebase(tag, ahead);
                 if (at) tag.hung.has_pos = false;  // (one that hangs is where it is put: teleportSetPosition)
+                if (along) tag.kept_attributes = attributes;
                 if (is_shot(slot)) shot_told(slot, tag);
                 CloudTag cloud = std::move(tag.cloud);
                 ItemSpawnerTag item_spawner = std::move(tag.item_spawner);
@@ -1173,6 +1175,15 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
         }
     }
     return true;
+}
+
+// The attributes of a record of an entity (entity::Attributes::save), onto the entity that is made of it.
+// (AttributeMap.apply: all of them are dirty - whoever sees it is told again.)
+void Game::take_kept_attributes(u32 slot, std::span<const u8> kept) {
+    if (kept.empty()) return;
+    Reader r(kept);
+    if (!ents_.attrs.load(slot, r) || !r.done()) LOG_ERROR("an entity's attributes are not ones this server reads");
+    attributes_loaded(ents_.by_slot(slot));
 }
 
 // The entities of the chunks the upkeep pass picked (Chunk::unloading) - or, with `all`, of every

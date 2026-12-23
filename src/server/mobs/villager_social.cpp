@@ -47,7 +47,7 @@ bool VillagerMind::socialize(T& t, const Row&, void*) {
         return false;
     if (Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row); }) == kNone) return false;  // contains
     const u32 who =
-        Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row) && distance_sqr(g, row, t.row) <= 32.0; });
+        Behaviors::visible_closest(t, [&](u32 row) { return is_villager(g, row) && distance_sqr(g.ents_, row, t.row) <= 32.0; });
     if (who == kNone) return true;
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryInteractionTarget, g.ents_.handle(who));
     Behaviors::set_look_target(t, Behaviors::entity_tracker(g, who, true));
@@ -74,14 +74,13 @@ void VillagerMind::barter_start(T& t, const Row&, void* state) {
     });
 }
 
-// tick, once they stand together: they tell each other what they have heard, and of what it has much half a stack goes to the
-// other
-// - food, if it needs any or this is a farmer; a farmer's wheat; and what the other's trade asks for.
+// tick, once they stand together: it is told what the other has heard, and of what it has much half a stack goes to the other -
+// food, if that needs any or this is a farmer; a farmer's wheat; and what the other's trade asks for.
 void VillagerMind::barter_tick(T& t, const Row&, void* state) {
     const BarterState& s = *static_cast<BarterState*>(state);
     Game& g = t.g;
     u32 target = entity_in(t, mobs::kMemoryInteractionTarget);
-    if (target == kNone || distance_sqr(g, t.row, target) > 5.0) return;
+    if (target == kNone || distance_sqr(g.ents_, t.row, target) > 5.0) return;
     const u32 its = g.ents_.slot[target];
     Behaviors::lock_gaze_and_walk(t, target, kTowardsEachOther, 2);
     Villagers::gossip(t, target, t.env.game_time);
@@ -117,7 +116,8 @@ void VillagerMind::throw_half(T& t, u32 target_slot, Pred&& pred) {
     for (ItemStack& s : Villagers::inventory(g, t.row)) {
         if (s.empty() || !pred(s)) continue;
         const u32 has = s.count(), of = has > s.max_stack() / 2 ? has / 2 : has > 24 ? has - 24 : 0;
-        if (of == 0) continue;
+        if (of == 0 && has <= s.max_stack() / 2) continue;
+        if (of == 0) return;  // (one that does not stack: half of it is nothing, and further it does not look)
         ItemStack thrown = s.with_count(of);
         s.shrink(of);
         Behaviors::throw_item(g, t.slot, std::move(thrown), {g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]});
@@ -147,7 +147,7 @@ bool VillagerMind::love_can_still_use(T& t, const Row&, void* state) {
 void VillagerMind::love_tick(T& t, const Row&, void* state) {
     Game& g = t.g;
     const u32 partner = entity_in(t, mobs::kMemoryBreedTarget);
-    if (partner == kNone || distance_sqr(g, t.row, partner) > 5.0) return;
+    if (partner == kNone || distance_sqr(g.ents_, t.row, partner) > 5.0) return;
     Behaviors::lock_gaze_and_walk(t, partner, kTowardsEachOther, 2);
     if (t.env.game_time >= static_cast<BirthState*>(state)->at) {
         Villagers::eat_and_digest_food(g, t.row);
@@ -257,8 +257,9 @@ constinit const BehaviorOps kBehaviorOpsPlayTagWithOtherKids = {.can_start = Vil
 
 bool VillagerMind::follow_can_start(T& t, const Row&, void*) {
     const u32 pi = t.g.trading_player(t.row);
-    return pi != kNone && t.g.alive(t.row) && !t.self.in_water && t.g.movers_[t.slot].vitals.hurt_time <= 0 &&  // wasHurtRecently
-           distance_sqr(t.g, t.row, pi) <= 16.0;
+    // wasHurtRecently: "hurtTime > 0", which the tick counts down ahead of the brain in vanilla and behind it here
+    return pi != kNone && t.g.alive(t.row) && !t.self.in_water && t.g.movers_[t.slot].vitals.hurt_time <= 1 &&
+           distance_sqr(t.g.ents_, t.row, pi) <= 16.0;
 }
 void VillagerMind::follow(T& t, const Row& row, void*) {  // followPlayer
     const u32 pi = t.g.trading_player(t.row);
@@ -289,15 +290,16 @@ void VillagerMind::show(T& t, ItemStack stack, float chance) {
 
 // findItemsToDisplay: when the player holds something else than when it last looked, what it gives for that. (Vanilla keeps the
 // player's stack itself, and one that is used up where it is becomes an empty one without being another: what was shown for it is
-// shown on. So it is here, as long as the player's hand is the same.)
+// shown on. So it is here, if it is the hand it was and nobody took that stack out of it whole.)
 void VillagerMind::look_at_offers(T& t, ShowTradesState& s, u32 target) {
     Game& g = t.g;
     const ItemStack& held = g.equipment(target, kHand);
+    const Inventory& inv = g.players_[target].menu.inv;
     const u16 item = held.empty() ? u16{0} : static_cast<u16>(held.item());
-    const u8 hand = static_cast<u8>(g.players_[target].menu.inv.selected);
-    if (s.looked && s.hand == hand && item == 0) s.held = 0;
+    const entity::Handle whose = g.ents_.handle(target);
+    if (s.looked && item == 0 && s.whose == whose && s.hand == inv.selected && s.moved == inv.hand_moved) s.held = 0;
     if (s.looked && s.held == item) return;
-    s.looked = true, s.held = item, s.hand = hand;
+    s.looked = true, s.held = item, s.whose = whose, s.hand = inv.selected, s.moved = inv.hand_moved;
     s.count = 0;
     if (item == 0) return;
     const item::Offers& offers = *g.offers_of(t.row);
@@ -319,7 +321,7 @@ void VillagerMind::look_at_offers(T& t, ShowTradesState& s, u32 target) {
 bool VillagerMind::show_can_start(T& t, const Row&, void*) {
     const u32 target = entity_in(t, mobs::kMemoryInteractionTarget);
     return target != kNone && t.g.ents_.type[target] == entity_type::kPlayer && t.g.alive(t.row) && t.g.alive(target) &&
-           !Behaviors::is_baby(t.g, t.row) && distance_sqr(t.g, t.row, target) <= 17.0;
+           !Behaviors::is_baby(t.g, t.row) && distance_sqr(t.g.ents_, t.row, target) <= 17.0;
 }
 void VillagerMind::show_start(T& t, const Row&, void* state) {
     ShowTradesState& s = *static_cast<ShowTradesState*>(state);

@@ -3,6 +3,7 @@
 them, and what takes them off in which tick (src/server/mobs/mob_parrot.cpp, src/server/mobs/shoulders.cpp)."""
 import re
 import struct
+import uuid
 
 import mcproto as mc
 
@@ -64,7 +65,7 @@ def record(p) -> dict:
             p.use_on(eid, item)
             facts[f"{len(facts)}: {item}"] = p.of_tag(tag, "Sitting")
         lock.run(2)
-        facts["runs"] = p.running(eid)
+        facts["sits"] = "SitWhenOrderedToGoal" in p.running(eid)      # (whether it looks at B besides is drawn)
         out.append((f"a hand on {whose}", facts))
     for mode in ("creative", "survival"):
         for more in ("", ",Invulnerable:1b", HERS):
@@ -89,13 +90,13 @@ def record(p) -> dict:
     def lands(more: str = "", limit: int = 110) -> tuple:
         """A parrot of B's where B stands, and the tick of its own it is gone in."""
         eid, tag = p.summon_even("parrot", x + 0.5, float(y), z + 0.5, STILL + HERS + more)
-        uuid = p.of_tag(tag, "UUID")
+        its = p.of_tag(tag, "UUID")
         for tick in range(1, limit + 1):
             lock.run(1)
             a.absorb()
             if eid not in a.mobs:
-                return tick, uuid
-        return None, uuid
+                return tick, its
+        return None, its
 
     stood = (x + 0.5, y, z + 0.5)
     begin("survival", stood)
@@ -103,7 +104,8 @@ def record(p) -> dict:
     facts = {"first sits in tick": first, "shown": shown(), "is it": kept("Left") == one, "right": kept("Right"),
              "Variant": p.query(p.name_b, "ShoulderEntityLeft.Variant"), "id": p.query(p.name_b, "ShoulderEntityLeft.id")}
     keys = p.query(p.name_b, "ShoulderEntityLeft") or ""
-    facts["keys"] = sorted(set(re.findall(r'[{,] ?"?([A-Za-z_]+)"?:', keys)))
+    # (NoGravity is there or not by whether it wanted to fly somewhere as it sat down, which is drawn: FlyingMoveControl.)
+    facts["keys"] = sorted(set(re.findall(r'[{,] ?"?([A-Za-z_]+)"?:', keys)) - {"NoGravity"})
     second, two = lands(",Variant:0")
     facts.update({"second in tick": second, "shown then": shown(), "is it the second": kept("Right") == two})
     third, _ = lands(",Variant:1", 112)
@@ -124,7 +126,13 @@ def record(p) -> dict:
         lock.sync()
         out.append((f"a hit {wait} ticks later", {"off": len(p.new_of("kParrot", known)), "shown": shown()}))
 
-    does = {"water": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:water"),
+    def falls() -> None:
+        for up in (1.2, 0.8, 0.4):
+            b.c.send("move_player_pos", struct.pack(">dddB", stood[0], y + up, stood[2], 0))
+            b.tick_end()        # (two places in one tick of a client are a kick)
+
+    does = {"a fall": falls,
+            "water": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:water"),
             "powder snow": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:powder_snow"),
             "a cobweb": lambda: lock.console(f"setblock {at((6, 0, 8))} minecraft:cobweb"),
             "being creative": lambda: lock.console(f"gamemode creative {p.name_b}"),
@@ -146,10 +154,14 @@ def record(p) -> dict:
         facts["a tick later"] = len(off)
         facts["shown"] = shown()
         if off:
-            facts["how high"] = round(a.mobs[off[0]][1][1] - y, 3)
-            facts["is it"] = p.query("@e[type=minecraft:parrot,limit=1]", "UUID") == one
-            facts["whose"] = p.query("@e[type=minecraft:parrot,limit=1]", "Owner") == p.query(p.name_b, "UUID")
-            facts["Variant"] = p.query("@e[type=minecraft:parrot,limit=1]", "Variant")
+            high = a.mobs[off[0]][1][1] - y
+            # (Of who falls: over where the server's own travel took them, which lies under where the client is, by how much goes by
+            # the loops of the server the three moves came in.)
+            facts["how high"] = round(high, 3) if reason != "a fall" else 0.4 + 0.3 - 1e-6 <= high < 0.4 + 0.7 - 0.078
+            it = str(uuid.UUID(bytes=a.uuids[off[0]]))      # (one of an earlier step may still be falling out of the world)
+            facts["is it"] = p.query(it, "UUID") == one
+            facts["whose"] = p.query(it, "Owner") == p.query(p.name_b, "UUID")
+            facts["Variant"] = p.query(it, "Variant")
         out.append((f"taken off by {reason}", facts))
 
     # ---- after a mob that stands: whom it goes after, and from how far

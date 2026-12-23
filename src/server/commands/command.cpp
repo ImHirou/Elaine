@@ -13,6 +13,7 @@
 
 #include "base/log.hpp"
 #include "entity/attributes.hpp"
+#include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
@@ -221,6 +222,8 @@ constexpr TypeName kTypes[] = {
     {"biome_or_tag", Type::kBiomeOrTag},
     {"poi_or_tag", Type::kPoiOrTag},
     {"dimension", Type::kDimension},
+    {"slot_source", Type::kSlotSource},
+    {"loot_modifier", Type::kLootModifier},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -620,6 +623,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
         case Type::kNbtPath: ok = parse_nbt_path(line, r.at, out.path, err); break;
+        case Type::kSlotSource: ok = parse_slot_source(line, r.at, out.text, out.slots, err); break;
+        case Type::kLootModifier: ok = parse_loot_modifier(line, r.at, out.modifier, err); break;
         case Type::kPoiOrTag: {  // ResourceOrTagArgument.parse over minecraft:point_of_interest_type: `integer` is the types
             out.flag = r.can_read() && r.peek() == '#';
             if (out.flag) ++r.at;
@@ -1028,6 +1033,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kComponent: p = put_varint(p, argument::kComponent); break;
                 case Type::kSummonable: p = put_str(put_varint(p, argument::kResource), "minecraft:entity_type"); break;
                 case Type::kDimension: p = put_varint(p, argument::kDimension); break;
+                case Type::kSlotSource: p = put_varint(p, argument::kSlotSource); break;
+                case Type::kLootModifier: p = put_varint(p, argument::kLootModifier); break;
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
                 case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
@@ -1134,6 +1141,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kDimension) {  // DimensionArgument.listSuggestions: the levels there are
             for (const DimensionRow& d : kDimensions)
                 if (suggests_resource(typed, d.name)) offer(start, d.name);
+        } else if (n.type == Type::kSlotSource) {  // SlotSourceArgument.listSuggestions: the names (and no element of a registry)
+            for (const item::SlotRange& range : item::slot_ranges())
+                if (matches_sub_str(typed, lower(range.name))) offer(start, range.name);
         } else if (n.type == Type::kAttribute) {  // ResourceArgument.listSuggestions: the registry's elements
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);

@@ -93,10 +93,12 @@ void Game::touch_mobs(u32 pi) {
     const double up = on != kNone ? 0.0 : 0.5;
     box = world::inflated(box, 1.0, up, 1.0);
     const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
-    std::vector<entity::Handle> near;
+    std::vector<entity::Handle>& near = touch_scratch_;  // (whoever fights a slime has it in reach on most ticks)
+    near.clear();
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if (row != kNone && hooks_of(ents_.type[row]).touched && world::intersects(box, box_of(row)))
+        if (row != kNone && hooks_of(ents_.type[row]).touched && world::intersects(box, box_of(row)) &&
+            !out_of_sections(row, box))
             near.push_back(ents_.handle(row));
     };
     const i32 x0 = push_cell_of(box.min[0] - reach), z0 = push_cell_of(box.min[2] - reach);

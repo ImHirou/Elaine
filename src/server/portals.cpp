@@ -150,7 +150,7 @@ u32 Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
             take_spectators(ents_.handle(row), dimension, a);
             continue;
         }
-        a.rides = true, a.carries = player == kNone, a.beside = false;
+        a.rides = true, a.carries = player == kNone, a.beside = false, a.place = static_cast<u32>(i);
         a.mount = mounts[i];
         if (mark_leaving(row, dimension, a) && player == kNone) player = riders[i];
     }
@@ -435,7 +435,7 @@ Game::Coming Game::coming(const Arrival& a, bool player, const Player::Respawn* 
 }
 
 // ...and those among the keys the classes of a mob read for themselves (their entries' "times": a villager's `LastRestock` and
-// `LastGossipDecay`; nought is never). (What is kept for who has no mind yet - entity::Cold::unread - is flags and counts.)
+// `LastGossipDecay`; nought is never). (What a zombie villager keeps of the villager it was - entity::Cold::unread - has none.)
 void rebase_saved(std::vector<u8>& saved, i64 ahead) {
     nbt::Doc doc;
     if (LIKELY(saved.empty()) || doc.parse(saved, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
@@ -469,7 +469,7 @@ void rebase_saved(std::vector<u8>& saved, i64 ahead) {
 // long ago, or how long yet - as of a player (rebase, server/travel.cpp). (What is counted down stands as it stood.)
 void Game::rebase(EntityTag& tag, i64 ahead) {
     rebase_saved(tag.own_keys, ahead);
-    // What its Brain remembers of when (LAST_SLEPT, LAST_WOKEN, LAST_WORKED_AT_POI: a villager's).
+    // What its Brain remembers of when (LAST_SLEPT, LAST_WOKEN: a villager's).
     for (SavedMemory& m : tag.memories)
         if (proto::gen::mobs::kMemoryValue[m.memory] == proto::gen::mobs::kValueTime && m.value > 0)
             m.value = rebased(m.value, ahead, 1);

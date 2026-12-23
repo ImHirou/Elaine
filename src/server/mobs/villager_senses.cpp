@@ -32,7 +32,7 @@ void kSensorFnNearestBed(Game::MobTick& t) { VillagerMind::sense_bed(t); }
 void VillagerMind::sense_hostiles(T& t) {
     const u32 who = Behaviors::visible_closest(t, [&](u32 row) {
         const double far = static_cast<double>(of_brain::kFears[t.g.ents_.type[row]]);
-        return far != 0.0 && distance_sqr(t.g, row, t.row) <= far * far;
+        return far != 0.0 && distance_sqr(t.g.ents_, row, t.row) <= far * far;
     });
     if (who != kNone)
         ai::set_remembered(*t.brain, *t.def, mobs::kMemoryNearestHostile, Behaviors::remember(t.g, who));

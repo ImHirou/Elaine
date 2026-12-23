@@ -17,7 +17,7 @@ CLASSES = {
     "Villager": {
         "class": NPC + "villager.Villager",
         "hooks": True,
-        # What its `loaded` reads. (VillagerData, VillagerDataFinalized: what it is, which one without a mind has too -
+        # What its `loaded` reads. (VillagerData, VillagerDataFinalized: what it is -
         # server/save/entity_tags.cpp. Offers and Inventory are AbstractVillager's, Brain its brain's.)
         "saves": ["FoodLevel", "Gossips", "Xp", "LastRestock", "LastGossipDecay", "RestocksToday"],
         "times": ["LastRestock", "LastGossipDecay"],
@@ -43,16 +43,18 @@ CLASSES = {
             # ---- what it is, how far it is in its trade
             "defineSynchedData": "elsewhere", "createDefaultVillagerData": "elsewhere", "getVillagerData": "ported",
             "setVillagerData": "ported", "getVillagerDataFinalized": "elsewhere", "setVillagerDataFinalized": "elsewhere",
-            "getVillagerXp": "ported", "setVillagerXp": "ported", "getTypeName": "elsewhere",
-            "get": "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)",
-            "applyImplicitComponents": "elsewhere", "applyImplicitComponent": "elsewhere",
+            "getVillagerXp": "ported", "setVillagerXp": "elsewhere", "getTypeName": "elsewhere",
+            # (`get`: VillagerTypePredicate asks it which kind one is, for the trades that only some of them have: Game::draw_offers.)
+            "get": "elsewhere", "applyImplicitComponents": "elsewhere", "applyImplicitComponent": "elsewhere",
             # ---- how it looks, what is heard of it
             "getDefaultDimensions": "engine", "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "playWorkSound": "ported", "handleEntityEvent": "client", "removeWhenFarAway": "engine",
             # ---- food, and what it carries
             "canBreed": "ported", "hungry": "ported", "eatUntilFull": "ported", "digestFood": "ported", "eatAndDigestFood": "ported",
             "pickUpItem": "ported", "wantsToPickUp": "ported", "hasExcessFood": "ported", "wantsMoreFood": "ported",
-            "countFoodPointsInInventory": "ported", "hasFarmSeeds": "ported",
+            "countFoodPointsInInventory": "ported",
+            # (`hasFarmSeeds`: HarvestFarmland.tick sows the first it comes upon, or nothing: server/mobs/villager_work.cpp.)
+            "hasFarmSeeds": "elsewhere",
             # ---- what it thinks of whom
             "setLastHurtByMob": "ported", "getPlayerReputation": "ported", "gossip": "ported", "maybeDecayGossip": "ported",
             "onReputationEventFrom": "ported", "getGossips": "ported", "setGossips": "ported",

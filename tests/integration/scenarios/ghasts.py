@@ -96,17 +96,18 @@ def ghasts_die_of_a_fireball_sent_back(srv: Server):
     a = wet_start(srv)
     run_command(a, "difficulty normal")
     x, y, z = SPAWN
-    G, HERS = "@e[type=ghast,limit=1]", f",LeftOwner:1b,Owner:{_uuid_tag('Alice')}"
+    HERS = f",LeftOwner:1b,Owner:{_uuid_tag('Alice')}"
 
     def hit(more: str, ball_is: str) -> tuple:
-        """A ghast that a fireball flies into: how it is, and what was said of it."""
+        """A ghast that a fireball flies into: how it is, and what was said of it. (As its client knows it: `@e` finds nobody who is dying, and of
+        one that has all its health there is nothing to tell.)"""
         ghast = _mob(a, "kGhast", f"summon ghast {x + 7} {y + 2} {z + 4} {{{GHAST_HANGS}{more}}}")
         step_game(a, 2)
         ball = _charge(a, (x + 2, y + 4.2, z + 4), "1.0d,0.0d,0.0d", ball_is, kind="fireball")
         mark = len(a.entity_log)
         _flown_out(a, ball.id)
         settle(a)
-        return _entity_tag(a, G, "Health"), [what for name, what in log_of(a, ghast.id, mark) if name == "entity_event"]
+        return ghast.data.get(D_HEALTH, (0, 10.0))[1], [what for name, what in log_of(a, ghast.id, mark) if name == "entity_event"]
 
     def none_left() -> None:
         run_command(a, "kill @e[type=ghast]")
@@ -114,11 +115,11 @@ def ghasts_die_of_a_fireball_sent_back(srv: Server):
         run_command(a, "kill @e[type=item]")
         assert not of_type(a, "kGhast") and not items_of(a, "kMusicDiscTears")
 
-    assert hit("", "") == ("10.0f", [])
+    assert hit("", "") == (10.0, [])
     none_left()
-    assert hit(",Invulnerable:1b", HERS) == ("10.0f", [])
+    assert hit(",Invulnerable:1b", HERS) == (10.0, [])
     none_left()
-    assert hit("", HERS) == ("0.0f", [3])       # EntityEvent.DEATH
+    assert hit("", HERS) == (0.0, [3])       # EntityEvent.DEATH
     assert len(items_of(a, "kMusicDiscTears")) == 1
 
 
@@ -159,8 +160,8 @@ def ghasts_happy_one_is_flown_by_its_first_rider(srv: Server):
     for to in ((x, y + 0.5, z), (x + 0.5, y + 1.0, z)):
         says(a, *to)
         assert math.dist(seen.pos, to) < 1e-3, seen.pos
-    says(b, x + 1.5, y + 1.0, z)
-    assert math.dist(seen.pos, to) < 1e-3, seen.pos
+    says(b, x + 2.0, y + 1.0, z)        # (further off than a block: he is told where it is, and that at once)
+    assert math.dist(seen.pos, to) < 1e-3 and math.dist(b.vehicle_moves[-1][:3], to) < 1e-3, (seen.pos, b.vehicle_moves)
 
     # ---- she gets off: she is on it, and he - in front now - steers it nowhere.
     where = _gets_off(a, b)
@@ -236,8 +237,8 @@ def ghasts_happy_one_is_dressed_by_a_dispenser(srv: Server):
 @test()
 def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     """A happy ghast that a player is on - or as good as: over it - is where it is and no further, squared up with the blocks, and
-    says so at once to who sees it (STAYS_STILL, an entity_position_sync); a pig stands on it as on a block
-    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more: the pig falls. Of a spectator, and of who sits on another
+    says so at once to who sees it (STAYS_STILL, an entity_position_sync); a pig stands on it as on a block, a boat and an item too
+    (HappyGhast.canBeCollidedWith). Ten ticks after the player has gone it is none any more: they fall. Of a spectator, and of who sits on another
     happy ghast, it takes no notice."""
     a = wet_start(srv)
     x, y, z = SPAWN[0] + 6, SPAWN[1] + 3, SPAWN[2]
@@ -263,11 +264,14 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     assert still() and ("entity_position_sync", (0, _ghast_is_at(a, G))) in told, told
     at = _ghast_is_at(a, G)
     pig = _mob(a, "kPig", f'summon pig {at[0]} {at[1] + 7} {at[2] + 1} {{{NO_SPEED},Tags:["p"]}}')
+    run_command(a, f"summon oak_boat {at[0]} {at[1] + 6} {at[2] - 1.2}")
+    run_command(a, f'summon item {at[0] + 1.5} {at[1] + 6} {at[2]} {{Item:{{id:"minecraft:stone",count:1}},Motion:[0d,0d,0d]}}')
+    high = lambda: [_ghast_is_at(a, f"@e[{who},limit=1]")[1] - at[1] for who in ("tag=p", "type=oak_boat", "type=item")]      # noqa: E731
     step_game(a, 25)
     assert still() and _ghast_is_at(a, G) == at, (_ghast_is_at(a, G), at)
     assert float(_entity_tag(a, G, "Rotation[0]").rstrip("f")) % 90.0 == 0.0, _entity_tag(a, G, "Rotation[0]")
     assert _entity_tag(a, "@e[tag=p,limit=1]", "OnGround") == "1b", pig.pos
-    assert abs(_ghast_is_at(a, "@e[tag=p,limit=1]")[1] - (at[1] + 4.0)) < 1e-9, pig.pos
+    assert all(abs(h - 4.0) < 1e-9 for h in high()), high()
 
     run_command(a, f"tp @s {SPAWN[0]} {SPAWN[1]} {SPAWN[2]}")
     step_game(a, 9)
@@ -275,10 +279,10 @@ def ghasts_happy_one_holds_still_for_who_stands_on_it(srv: Server):
     step_game(a, 1)
     assert not still()
     step_game(a, 10)
-    assert _ghast_is_at(a, "@e[tag=p,limit=1]")[1] < at[1] + 3.9, pig.pos
+    assert all(h < 3.9 for h in high()), high()
 
     # ---- she sits on one, over the other.
-    run_command(a, "kill @e[tag=p]")
+    run_command(a, "kill @e[type=!player,type=!happy_ghast]")
     mount = _mob(a, "kHappyGhast", f'summon happy_ghast {x} {y + 30} {z} {{{GHAST_HANGS},Tags:["m"]}}')
     gx, gy, gz = _ghast_is_at(a, G)
     run_command(a, "ride @s mount @e[tag=m,limit=1]")
@@ -460,3 +464,245 @@ def ghasts_are_kept(srv: Server):
     assert {who: [_entity_tag(a, who, path) for path in paths] for who, paths in asked.items()} == before
     (back,) = of_type(a, "kHappyGhast").values()
     assert _ghast_shows(back, "kStaysStill") and back.equipment == {mc.EQUIPMENT_SLOT["kBody"]: plain("kRedHarness")}, (back.data, back.equipment)
+
+
+@test()
+def ghasts_lose_behind_a_wall_what_they_had_of_a_shot(srv: Server):
+    """GhastShootFireballGoal.tick: of the twenty ticks that a ghast takes for a shot one is lost with every tick in which it does not see whom it is
+    after. It is heard in the tenth; four behind a wall, and with the fourth behind those it is heard again, and ten later shoots."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    x, y, z = SPAWN
+    _mob(a, "kGhast", f"summon ghast {x + 16} {y + 4} {z} {{{GHAST_HANGS},ExplosionPower:0b,Rotation:[90f,0f]}}")
+    change_mode(a, "gamemode survival")
+    heard = lambda: [e[0] for e in a.level_events]           # noqa: E731
+    assert _until(a, lambda: heard() == [GHAST_WARNS], 200) is not None, a.level_events
+    wx, wy, wz = math.floor(x) + 7, math.floor(y), math.floor(z)
+    wall = f"fill {wx} {wy} {wz - 3} {wx} {wy + 7} {wz + 3}"
+    run_command(a, f"{wall} stone")
+    step_game(a, 4)
+    run_command(a, f"{wall} air")
+    step_game(a, 3)
+    assert heard() == [GHAST_WARNS], a.level_events
+    step_game(a, 1)
+    assert heard() == [GHAST_WARNS] * 2, a.level_events
+    step_game(a, 9)
+    assert heard() == [GHAST_WARNS] * 2 and not of_type(a, "kFireball"), a.level_events
+    step_game(a, 1)
+    assert heard() == [GHAST_WARNS, GHAST_WARNS, GHAST_SHOOTS] and of_type(a, "kFireball"), a.level_events
+
+
+@test()
+def ghasts_happy_one_is_left_by_who_quits(srv: Server):
+    """PlayerList.remove: who quits gets off what they ride (stopRiding), as anybody does. A happy ghast that Bob flew holds still then, and says so
+    and where it is, whoever sits behind him; ten ticks on it goes where she says. Of Carol, who sits on it alone, it is heard that the goggles go up - and
+    it goes with her."""
+    a = wet_start(srv)
+    b, c = _joined_by(srv, a, "Bob", "Carol")
+    x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
+    ghast = _mob(a, "kHappyGhast", f"summon happy_ghast {x} {y} {z} {{{GHAST_HANGS},{GHAST_HARNESS},Rotation:[0f,0f]}}")
+    step_game(a, 62)                                # (for its first sixty ticks it counts nothing down)
+    _sees(b, c)
+    for who in (b, c):
+        _ghast_clicked(who, who.entities[ghast.id])
+    _sees(a, b, c)
+    assert ghast.passengers == [b.entity_id, c.entity_id], ghast.passengers
+    to = (x, y + 0.5, z)
+    b.send("move_vehicle", mc.move_vehicle(*to, 0.0, 0.0, False))
+    _sees(b, a, c)
+    assert math.dist(ghast.pos, to) < 1e-3 and not _ghast_shows(ghast, "kStaysStill"), ghast.pos
+    mark, STILL = len(a.entity_log), HAPPY_DATA["kStaysStill"]
+    b.close()
+    pass_ticks((a, c), lambda _: b.entity_id not in a.entities)
+    _sees(a, c)
+    told = log_of(a, ghast.id, mark)
+    assert [what[STILL][1] for name, what in told if name == "set_entity_data" and STILL in what][:1] == [True], told
+    assert ("entity_position_sync", (0, to)) in told and ghast.passengers == [c.entity_id], (told, ghast.passengers)
+    # (What carries a player ticks in a game that stands, too.)
+    pass_ticks((a, c), lambda _: not _ghast_shows(ghast, "kStaysStill"))
+    _sees(c)
+    c.send("move_vehicle", mc.move_vehicle(x, y + 1.0, z, 0.0, 0.0, False))
+    _sees(c, a)
+    assert math.dist(ghast.pos, (x, y + 1.0, z)) < 1e-3, ghast.pos
+
+    # ---- she alone
+    del a.sounds[:]
+    c.close()
+    pass_ticks((a,), lambda _: ghast.id not in a.entities)
+    assert [s[0] for s in a.sounds if s[0] in GHAST_GOGGLES] == [GHAST_GOGGLES[1]], a.sounds
+
+
+@test()
+def ghasts_happy_one_lets_nothing_lie_in_it(srv: Server):
+    """ItemEntity.tick: an item that a wall has come over looks for a way out of it (noPhysics, moveTowardsClosestSpace), and one that lies at rest is no
+    exception. A grown happy ghast is such a wall from when it comes to stay - as its tag says, or as who rode it gets off -; while it is ridden
+    and does not, it is none to an item."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    x, y, z = SPAWN[0] + 8, SPAWN[1], SPAWN[2]
+    is_at = lambda: _ghast_is_at(a, "@e[type=item,limit=1]")        # noqa: E731
+
+    def lies() -> tuple:
+        """An item at rest where the next one comes, and nothing else."""
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 22)
+        run_command(a, "kill @e[type=item]")
+        run_command(a, f'summon item {x + 0.25} {y} {z} {{Item:{{id:"minecraft:stone",count:1}},PickupDelay:32767s,Motion:[0d,0d,0d]}}')
+        step_game(a, 60)
+        return is_at()
+
+    lay = lies()
+    step_game(a, 10)
+    assert is_at() == lay
+    run_command(a, f"summon happy_ghast {x} {y} {z} {{{GHAST_HANGS},still_timeout:500}}")
+    step_game(a, 5)
+    assert is_at() != lay, lay
+
+    lay = lies()
+    ghast = _mob(a, "kHappyGhast", f"summon happy_ghast {x} {y} {z} {{{GHAST_HANGS},{GHAST_HARNESS}}}")
+    step_game(a, 1)
+    _sees(b)
+    _ghast_clicked(b, b.entities[ghast.id])
+    step_game(a, 10)
+    assert b.rides() == ghast.id and is_at() == lay, (is_at(), lay)
+    _gets_off(b, a)
+    step_game(a, 5)
+    assert is_at() != lay, lay
+
+
+@test()
+def ghasts_happy_one_that_is_ridden_is_in_the_way_of_another(srv: Server):
+    """HappyGhast.canBeCollidedWith(other): while somebody sits on it a happy ghast is a wall to another one - who flies against it is put back and told where
+    that is (handleMoveVehicle). One that nobody rides, and that does not hold still, is gone through."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
+    hers, his = (_mob(a, "kHappyGhast", f"summon happy_ghast {x} {y} {z + dz} {{{GHAST_HANGS},{GHAST_HARNESS},Rotation:[0f,0f]}}") for dz in (0, 4.5))
+    step_game(a, 2)
+    _sees(b)
+    seen = b.entities[hers.id]
+    _ghast_clicked(a, hers)
+    _sees(b)
+
+    def says(to: float) -> list:
+        """What she is told of where she says it is: nothing, if it is there."""
+        mark = len(a.vehicle_moves)
+        a.send("move_vehicle", mc.move_vehicle(x, y, to, 0.0, 0.0, False))
+        _sees(a, b)
+        return [m[:3] for m in a.vehicle_moves[mark:]]
+
+    assert says(z + 1.0) == [] and math.dist(seen.pos, (x, y, z + 1.0)) < 1e-3, (a.vehicle_moves, seen.pos)
+    assert says(z) == [] and math.dist(seen.pos, (x, y, z)) < 1e-3, (a.vehicle_moves, seen.pos)
+    _ghast_clicked(b, b.entities[his.id])
+    _sees(a)
+    assert b.rides() == his.id and a.rides() == hers.id, (a.rides(), b.rides())
+    assert says(z + 1.0) == [(x, y, z)] and math.dist(seen.pos, (x, y, z)) < 1e-3, (a.vehicle_moves, seen.pos)
+    assert says(z + 0.25) == [] and math.dist(seen.pos, (x, y, z + 0.25)) < 1e-3, (a.vehicle_moves, seen.pos)
+
+
+@test()
+def ghasts_happy_one_goes_with_two_to_another_dimension(srv: Server):
+    """Entity.teleportCrossDimension: who sat on it sits on it there, in the order they sat - "for (newPassenger : newPassengers)
+    newPassenger.startRiding(newEntity, true, false)" -, so who flew it flies it, and nobody else."""
+    a = wet_start(srv)
+    (b,) = _joined_by(srv, a, "Bob")
+    x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
+    ghast = _mob(a, "kHappyGhast", f"summon happy_ghast {x} {y} {z} {{{GHAST_HANGS},{GHAST_HARNESS},Rotation:[0f,0f]}}")
+    step_game(a, 1)
+    _sees(b)
+    _ghast_clicked(a, ghast)
+    _sees(b)
+    _ghast_clicked(b, b.entities[ghast.id])
+    _sees(a)
+    assert ghast.passengers == [a.entity_id, b.entity_id], ghast.passengers
+    uuid = ghast.uuid
+    a.order, b.order = [], []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @e[type=happy_ghast,limit=1] 40.5 90 37.5"))
+    crossed(a, rides=True)
+    crossed(b, said=False, rides=True)
+    pass_ticks((a, b), lambda _: a.rides() is not None and b.rides() is not None)
+    _sees(a, b)
+    for who in (a, b):
+        there = who.entities[who.rides()]
+        assert there.uuid == uuid and there.passengers == [a.entity_id, b.entity_id], (there.uuid, there.passengers)
+    seen = b.entities[b.rides()]
+    for who, up, to in ((a, 0.5, 0.5), (b, 2.0, 0.5)):
+        who.send("move_vehicle", mc.move_vehicle(40.5, 90.0 + up, 37.5, 0.0, 0.0, False))
+        _sees(a, b)
+        assert math.dist(seen.pos, (40.5, 90.0 + to, 37.5)) < 1e-3, (up, seen.pos)
+
+
+@test()
+def ghasts_happy_one_mends_in_the_snow():
+    """HappyGhast.continuousHeal asks whether anything falls there (precipitationAt), not whether that is rain: snow mends it too, a point a second -
+    but not under a roof."""
+    world = flat_world_of("snowy_plains")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = wet_start(srv)
+        x, y, z = SPAWN
+        fx, fy, fz = math.floor(x), math.floor(y), math.floor(z)
+        run_command(a, f"fill {fx + 12} {fy + 8} {fz - 3} {fx + 18} {fy + 8} {fz + 3} stone")
+        run_command(a, "weather rain 1d")
+        step_game(a, 25)                            # (a hundredth more a tick, and it falls from a fifth on)
+        for tag, dx in (("open", 6), ("roofed", 15)):
+            run_command(a, f'summon happy_ghast {x + dx} {y + 1} {z} {{{GHAST_HANGS},Health:5f,Tags:["{tag}"]}}')
+        step_game(a, 40)
+        health = {tag: _entity_tag(a, f"@e[tag={tag},limit=1]", "Health") for tag in ("open", "roofed")}
+        assert health == {"open": "7.0f", "roofed": "5.0f"}, health
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def ghasts_young_one_follows_the_grown_and_friendly(srv: Server):
+    """HappyGhastAi: where there is no player a ghastling follows the nearest grown mob it sees of #followable_friendly_mobs (AdultSensorAnyType, BabyFollowAdult):
+    a cow, and neither a calf nor a turtle. One that is hurt flies about in a panic for a while (AnimalPanic), twice as fast."""
+    a = brain_start(srv)
+    change_mode(a, "gamemode spectator")            # (who looks on is nobody to follow: PlayerSensor)
+    x, y, z = SPAWN
+    young = _mob(a, "kHappyGhast", f'summon happy_ghast {x + 9} {y + 1} {z} {{Age:-24000,Tags:["y"]}}')
+    for kind, more in (("cow", ",Age:-24000"), ("turtle", "")):
+        run_command(a, f"summon {kind} {x + 12} {y} {z + 2} {{{NO_SPEED}{more}}}")
+    adult = lambda: _memories(a, young)["nearest_visible_adult"]            # noqa: E731
+    step_game(a, 45)
+    assert adult() == "-", _memories(a, young)
+    run_command(a, f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
+    # (Two sensors, each with a turn every twenty ticks: this one goes through whom the other saw.)
+    assert _until(a, lambda: adult() != "-", 41) is not None, _memories(a, young)
+    # (To within two blocks of where its walk leads, the cow's eyes: "followRange.minInclusive() - 1".)
+    assert _until_by(a, lambda: math.dist(young.pos, (x, y + 1.3, z)) < 4.0, 400, 5), (young.pos, _brain(a, young))
+    assert "panic" not in _brain(a, young)["activities"]
+    run_command(a, "damage @e[tag=y,limit=1] 1 minecraft:cactus")
+    # (HurtBySensor looks every twenty ticks; a panic is a hundred to a hundred and twenty long.)
+    assert _until(a, lambda: "panic" in _brain(a, young)["activities"], 21) is not None, _brain(a, young)
+    assert _until_by(a, lambda: "panic" not in _brain(a, young)["activities"], 130, 5), _brain(a, young)
+
+
+@test()
+def ghasts_happy_one_is_heard_seldom_while_it_is_ridden_or_hurt(srv: Server):
+    """Mob.baseTick: a draw in a thousand against a count that goes up from minus its class's interval - 120 of a happy ghast, six times that while
+    somebody sits on it (getAmbientSoundInterval). And it begins anew with every hurt (Mob.playHurtSound): one that is hurt every hundred ticks is heard for
+    that alone."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    AMBIENT, HURT = (mc.SOUND_IDS[f"entity.happy_ghast.{what}"] for what in ("ambient", "hurt"))
+    ghasts = {}
+    for tag, dx, more in (("alone", 6, ""), ("ridden", 12, f",Passengers:[{_one('chicken')}]"), ("hurt", 18, "")):
+        ghasts[tag] = _mob(a, "kHappyGhast", f'summon happy_ghast {x + dx} {y} {z} {{{GHAST_HANGS},Tags:["{tag}"]{more}}}')
+    del a.sounds[:], a.ambient_sounds[:]
+    for _ in range(8):
+        run_command(a, "damage @e[tag=hurt,limit=1] 1 minecraft:generic")
+        step_game(a, 100)
+    heard = lambda sound: {tag: sum(s[0] == sound and abs(s[2][0] - e.pos[0]) < 1.0 for s in a.sounds + a.ambient_sounds)       # noqa: E731
+                           for tag, e in ghasts.items()}
+    assert heard(HURT) == {"alone": 0, "ridden": 0, "hurt": 8}, heard(HURT)
+    # (Two are never closer together than the interval; forty ticks more it takes as a rule. In eight hundred: five, or one, or two.)
+    found = heard(AMBIENT)
+    assert found["hurt"] == 0 and 1 <= found["ridden"] <= 2 and 3 <= found["alone"] <= 7, found

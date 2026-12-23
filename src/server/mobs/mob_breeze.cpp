@@ -101,10 +101,6 @@ struct ClassCode<Breeze> {
         out[2] = t.g.ents_.z[enemy] + way[2] * static_cast<double>(r);
     }
     static BlockPos block_at(const double (&at)[3]) { return {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])}; }
-    static double distance_sqr(const T& t, u32 who) {
-        const double dx = t.g.ents_.x[who] - t.self.x, dy = t.g.ents_.y[who] - t.self.y, dz = t.g.ents_.z[who] - t.self.z;
-        return dx * dx + dy * dy + dz * dz;
-    }
 
     // ---- LongJump
 
@@ -144,7 +140,7 @@ struct ClassCode<Breeze> {
         if (target == kNone) return false;
         // outOfAggroRange: "!attackTarget.closerThan(breeze, FOLLOW_RANGE)"
         const double range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
-        if (!(distance_sqr(t, target) < range * range)) {
+        if (!(t.distance_sqr(target) < range * range)) {
             forget(t, mobs::kMemoryAttackTarget);
             return false;
         }
@@ -240,7 +236,7 @@ struct ClassCode<Breeze> {
         if (pose_of(t) != pose::kStanding) return false;
         const u32 target = Behaviors::attack_target(t);
         if (target == kNone) return false;
-        if (distance_sqr(t, target) < kShootRangeSqr) return true;
+        if (t.distance_sqr(target) < kShootRangeSqr) return true;
         forget(t, mobs::kMemoryBreezeShoot);
         return false;
     }
@@ -309,7 +305,7 @@ struct ClassCode<Breeze> {
         if (cx * cx + cz * cz < 4.0 * 4.0 && std::abs(cy) < 10.0 &&
             ai::default_random_pos_away(Goals::pos_ask(t), 5, 5, at, to) && sees(t, to)) {
             const double dx = at[0] - to[0], dy = at[1] - to[1], dz = at[2] - to[2];
-            found = dx * dx + dy * dy + dz * dz > distance_sqr(t, enemy);
+            found = dx * dx + dy * dy + dz * dz > t.distance_sqr(enemy);
         }
         if (!found) {
             if (t.next_int(2) != 0) {  // nextBoolean

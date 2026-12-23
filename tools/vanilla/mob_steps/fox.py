@@ -14,11 +14,21 @@ KEYS = ("Trusted", "Sleeping", "Type", "Sitting", "Crouching", "CanPickUpLoot")
 
 
 def record(p) -> dict:
-    lock, a, b, w, at, of_tag = p.lock, p.a, p.b, p.w, p.at, p.of_tag
+    lock, a, b, w, at = p.lock, p.a, p.b, p.w, p.at
     out = []
     x, y, z = w((8, 0, 8))
-    names = {mc.SOUND[name]: name for name in ("kEntityFoxSpit", "kEntityFoxEat", "kEntityFoxTeleport", "kEntityFoxBite")}
+    names = {mc.SOUND[name]: name for name in ("kEntityFoxSpit", "kEntityFoxEat", "kEntityFoxBite")}
     ID = "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(p.name_b)))
+
+    def of_tag(tag: str, path: str) -> str | None:
+        """What an operator is told of a key that is always there: if there is no answer yet - on a machine with much to do one comes behind
+        the sync, and would be taken for the next key's -, it is let come, and the question asked again."""
+        for _ in range(4):
+            if (told := p.of_tag(tag, path)) is not None:
+                return told
+            lock.sync()
+            a.absorb()
+        return None
 
     def step(ticks: int = 1) -> None:
         lock.run(ticks)
@@ -84,8 +94,9 @@ def record(p) -> dict:
             if mouth(eid) != had:
                 changed = tick
                 break
+        # (EntityEvent.TELEPORT: where it is by then is drawn, and may be too far from A for A to hear it.)
         out.append((f"in its mouth: {item}", {"chews before the 550th": len(early), "another in tick": changed, "then": mouth(eid),
-                                              "teleported": "kEntityFoxTeleport" in heard()}))
+                                              "teleported": (eid, 46) in a.events}))
 
     # ---- what it takes up
     for name, held, item, count, more in (("with nothing", None, "stick", 3, ""), ("bread for a stick", "stick", "bread", 3, ""),
@@ -111,7 +122,7 @@ def record(p) -> dict:
         lock.console(f"kill @e[tag={tag}]")
         lock.sync()
         step()
-        out.append((f"it dies: {name}", {"falls": [i for i in p.items_of(known) if i and i.endswith("emerald")]}))
+        out.append((f"it dies: {name}", {"falls": [i for i in p.items_of(known) if i == "kEmerald"]}))
 
     # ---- it sleeps, or does not: with who is about it (a hundred and fifty ticks: seventy looks and some)
     for name, night, roof, about in (("under a roof", False, True, None), ("in the open", False, False, None), ("by night", True, True, None),
@@ -122,8 +133,8 @@ def record(p) -> dict:
         if roof:
             lock.console(f"fill {at((5, 3, 5))} {at((11, 3, 11))} minecraft:stone")
         eid, tag = fox(STILL)
-        if about:
-            lock.console(f'summon minecraft:{about} {x + 3.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Silent:1b}}')
+        if about:       # (seven blocks off: nearer than four it leaps at a hen or a rabbit whatever its speed, and has it dead by a draw)
+            lock.console(f'summon minecraft:{about} {x + 7.5!r} {y} {z + 0.5!r} {{Tags:["mp"],NoAI:1b,Silent:1b}}')
         lock.sync()
         slept = False
         for _ in range(16):
@@ -151,7 +162,7 @@ def record(p) -> dict:
     pair = [fox(STILL + ',Type:"snow"', 0.0, dz) for dz in (-0.75, 0.75)]
     known = len(a.added)
     for eid, _ in pair:
-        p.use_on(eid, "sweet_berries")
+        p.use_on(eid, "kSweetBerries")
     kits = []
     for _ in range(200):
         step()

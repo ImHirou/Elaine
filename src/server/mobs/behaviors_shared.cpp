@@ -35,14 +35,7 @@ namespace {
 
 constexpr u32 kNone = entity::kNone;
 
-// Entity.distanceToSqr(entity)
-ALWAYS_INLINE double distance_sqr(const Game::MobTick& t, const entity::Store& ents, u32 row) {
-    const double dx = t.self.x - ents.x[row], dy = t.self.y - ents.y[row], dz = t.self.z - ents.z[row];
-    return dx * dx + dy * dy + dz * dz;
-}
-
 ALWAYS_INLINE BlockPos block_of(const ai::PathNode& n) { return {n.x, n.y, n.z}; }
-ALWAYS_INLINE BlockPos block_of(const ai::Place& p) { return {p.pos[0], p.pos[1], p.pos[2]}; }
 
 }  // namespace
 
@@ -140,7 +133,7 @@ void Behaviors::sense_items(T& t) {
                           g.item_cell_of(box.max[0] + kHalf), g.item_cell_of(box.max[2] + kHalf), [&](u32 slot) {
                               const u32 row = g.ents_.by_slot(slot);
                               if (row == kNone || !world::intersects(box, g.box_of(row))) return;
-                              const double distance = distance_sqr(t, g.ents_, row);
+                              const double distance = t.distance_sqr(row);
                               // ("filter(wantsToPickUp).filter(closerThan(body, 32.0))", before the sort and not behind it: the
                               // first that is left is the same one.)
                               if (distance < 32.0 * 32.0 && wants_to_pick_up(t, row)) found.push_back({distance, row});
@@ -254,7 +247,7 @@ bool Behaviors::wanted_item_trigger(T& t, const Row& row, void*) {
     // (Gone since the sensor looked: vanilla's walks to where it was until the sensor's next turn.)
     if (item == kNone || ai::has_memory(*t.brain, *t.def, mobs::kMemoryItemPickupCooldownTicks)) return false;
     const double far = static_cast<double>(row.n[0]);
-    if (!(distance_sqr(t, g.ents_, item) < far * far) || !can_pick_up_loot(t)) return false;
+    if (!(t.distance_sqr(item) < far * far) || !can_pick_up_loot(t)) return false;
     set_look_target(t, entity_tracker(g, item, true));
     set_walk_target(t, entity_tracker(g, item, false), row.f[0], 0);
     return true;
@@ -272,7 +265,7 @@ bool Behaviors::interact_with_trigger(T& t, const Row& row, void*) {
     const auto valid = [&](u32 who) { return g.ents_.type[who] == row.type && (!breeds || can_breed(g, who)); };
     if (visible_closest(t, valid) == kNone) return false;  // "entities.contains(isTargetValid)"
     const double far = static_cast<double>(row.n[0] * row.n[0]);
-    const u32 who = visible_closest(t, [&](u32 other) { return distance_sqr(t, g.ents_, other) <= far && valid(other); });
+    const u32 who = visible_closest(t, [&](u32 other) { return t.distance_sqr(other) <= far && valid(other); });
     if (who == kNone) return true;
     ai::set_entity(*t.brain, *t.def, row.memory, g.ents_.handle(who));
     set_look_target(t, entity_tracker(g, who, true));
@@ -285,7 +278,7 @@ bool Behaviors::look_and_interact_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const double far = static_cast<double>(row.n[0] * row.n[0]);
     const u32 who =
-        visible_closest(t, [&](u32 other) { return g.ents_.type[other] == row.type && distance_sqr(t, g.ents_, other) <= far; });
+        visible_closest(t, [&](u32 other) { return g.ents_.type[other] == row.type && t.distance_sqr(other) <= far; });
     if (who == kNone) return false;
     ai::set_entity(*t.brain, *t.def, mobs::kMemoryInteractionTarget, g.ents_.handle(who));
     set_look_target(t, entity_tracker(g, who, true));

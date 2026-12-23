@@ -30,11 +30,6 @@ namespace {
 
 constexpr u32 kNone = entity::kNone;
 
-ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
-    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
-    return dx * dx + dy * dy + dz * dz;
-}
-
 // TargetGoal.getFollowDistance: FOLLOW_RANGE - of PolarBearAttackPlayersGoal "super.getFollowDistance() * 0.5", of
 // LlamaAttackWolfGoal "* 0.25".
 ALWAYS_INLINE double follow_distance(double range, u32 kind) {
@@ -64,7 +59,7 @@ bool Goals::target_can_continue(T& t, const Row& row, void* state) {
         // as it was made (setUnseenMemoryTicks: an evoker's, an illusioner's).
         const i32 memory = (row.opts & mobs::kOptLongMemory) || row.kind == mobs::kGoalHurtByTarget ||
                                    row.kind == mobs::kGoalPolarBearHurtByTarget || row.kind == mobs::kGoalLlamaHurtByTarget ||
-                               row.kind == mobs::kGoalBeeHurtByOther || row.kind == mobs::kGoalPandaHurtByTarget
+                                   row.kind == mobs::kGoalBeeHurtByOther || row.kind == mobs::kGoalPandaHurtByTarget
                                ? 300
                                : 60;
         if (g.sees(t, target))
@@ -101,8 +96,7 @@ bool Goals::target_selected(const T& t, const Row& row, u32 other) {
     if (row.opts & mobs::kSelectAngryAt) return g.angry_at(t.row, t.mind, other);
     if (row.opts & mobs::kSelectBabyOnLand) {
         const entity::Cold* c = g.ents_.cold(other);
-        const u32 slot = g.ents_.slot[other];
-        return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
+        return c && c->age < 0 && !g.in_water(other);
     }
     return true;
 }

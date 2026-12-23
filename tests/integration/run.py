@@ -9709,7 +9709,8 @@ def trial_start(srv: Server) -> tuple:
     a, put, hit, hold = block_start(srv)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     # (No grass dies under what stands on it.)
-    for line in ("difficulty easy", "gamerule minecraft:spawn_mobs true", "gamerule minecraft:random_tick_speed 0", "tp @s 8.5 -60 8.5"):
+    for line in ("gamerule minecraft:spawn_monsters false", "difficulty easy", "gamerule minecraft:spawn_mobs true",
+                 "gamerule minecraft:random_tick_speed 0", "tp @s 8.5 -60 8.5"):
         run_command(a, line)
     change_mode(a, "gamemode survival")
     return a, put, hit, hold
@@ -10550,7 +10551,7 @@ def a_mob_waits_for_its_chunk(srv: Server):
 def an_age_waits_for_its_chunk(srv: Server):
     """Nothing of a mob counts in a chunk that does not tick, for its tick is not run there: not how young it is, nor
     how long ago it was bred (AgeableMob.age), not its love (Animal.inLove), not a hen's next egg (Chicken.eggTime), not what
-    is left of a portal's cooldown (Entity.portalCooldown) - and not the age of what is moved by nothing here, a sulfur cube.
+    is left of a portal's cooldown (Entity.portalCooldown).
     Where the chunk ticks each goes on from where it stood, a tick a tick: the egg is there with its twentieth, the turtle and
     the cube grown with their twenty-fifth, the calf with its thirtieth."""
     a = wet_start(srv)
@@ -10617,27 +10618,21 @@ def an_age_that_is_set_again_counts_from_there(srv: Server):
     assert grown == {"once": 180, "never": 190, "twice": 200}, grown
 
 
-# A kind that has an age and no mind yet, and so no size for a young one (Game::can_be_baby): one that is young is refused, and one that
-# rests is come by by no pass over the entities. None: every kind has its mind, and neither can be seen any more.
-MINDLESS = next((kind for kind in ("Ocelot", "Cat", "Rabbit") if "k" + kind not in mc.MINDS), None)
-
-
 @test(chunk_unload_seconds=1)
 def an_age_waits_once_a_pass(srv: Server):
-    """What has no mind and rests - MINDLESS, or a panda with no AI once there is no such kind - is come by by no pass over the entities;
-    one that rested in a chunk that ticks no more, for a chunk beside it has left the world, waits there like anybody. And like anybody
-    once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age is what it was too."""
+    """A panda with no AI rests; where its chunk ticks no more, for a chunk beside it has left the world, its age waits like anybody's.
+    And like anybody's once a pass: in the very pass that finds a player standing in it - which has whoever rests be up again - its age
+    is what it was too."""
     a = wet_start(srv)
-    kind = MINDLESS or "Panda"
-    it = f"@e[type={kind.lower()},limit=1]"
+    it = "@e[type=panda,limit=1]"
 
     def age() -> int:
         return int(_entity_tag(a, it, "Age"))
 
     # Five chunks from where she came to: in reach of her view of two, the last chunk that is. From a chunk beside it, it ticks.
     run_command(a, "tp @s 72.5 -60 8.5")
-    run_command(a, f"summon {kind.lower()} 88.5 -60 8.5 {{Age:1000{'' if MINDLESS else ',NoAI:1b'}}}")
-    until(a, lambda _: of_type(a, "k" + kind), ticks=1000)
+    run_command(a, "summon panda 88.5 -60 8.5 {Age:1000,NoAI:1b}")
+    until(a, lambda _: of_type(a, "kPanda"), ticks=1000)
     step_game(a, 30)        # (it stands, and comes to rest)
     assert age() == 970, age()
     # She goes back, and a second later what is farther has left: its chunk ticks no more.
@@ -10825,7 +10820,7 @@ def command_tree_and_operators(srv: Server):
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
-                            "give", "help", "kick", "kill", "list", "locate", "me", "msg",
+                            "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "ride", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
                             "weather", "xp"], sorted(tree)
@@ -18786,7 +18781,7 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     """What an effect does when its holder is hurt, and when its death is over (MobEffect.onMobHurt,
     onMobRemoved): what is infested lets a silverfish or two out one hit in ten; what weaves leaves
     two or three cobwebs about; what is wind charged a burst of wind that throws and breaks
-    nothing; and what oozes nothing here - a slime has no size. Each is a draw of the server's:
+    nothing; and what oozes two slimes of size two (more of it: scenarios/cubes.py). Each is a draw of the server's:
     counted and bounded here, not compared with a vanilla server's."""
     a = srv.client()
     join(a, "Alice")
@@ -18823,10 +18818,10 @@ def effects_of_the_dead_and_the_hurt(srv: Server):
     # ...and a piglet's is half as high as it is: 0.45.
     (burst,) = dies("wind_charged", "13.5 -60 9.5", ",Age:-24000")["explosions"]
     assert burst["center"] == (13.5, -60.0 + f32(0.45) / 2, 9.5), burst
-    # Oozing: nothing comes of it.
+    # Oozing: two slimes.
     left = dies("oozing", "9.5 -60 13.5")
     settle(a, ticks=4)
-    assert not of_type(a, "kSlime") and not left["blocks"] and not left["explosions"]
+    assert len(of_type(a, "kSlime")) == 2 and not left["blocks"] and not left["explosions"]
     # Infested: a hit in ten lets silverfish out - one or two, where it stands.
     said_one(a, 'summon pig 13.5 -60 13.5 {NoAI:1b,Tags:["host"],Health:400f,attributes:[{id:"minecraft:max_health",base:400d}]}')
     said_one(a, "effect give @e[tag=host] minecraft:infested infinite")
@@ -19851,6 +19846,55 @@ def a_spectator_looks_through_a_pig(srv: Server):
     assert tag_numbers(shown(a.said(mark)[0]["with"][-1])) == list(bob[1]), a.said(mark)
 
 
+@test()
+def a_spectator_looks_through_a_part_of_a_dragon(srv: Server):
+    """Each of a dragon's parts is an entity that can be clicked (ServerLevel.getEntityOrPart, EnderDragonPart.isPickable), the dragon
+    itself is none: who clicks one within reach looks through that part, is where it is and turned no way - and stays where it was when
+    the dragon is gone, for nobody removes a part, until it sneaks."""
+    a = srv.client()
+    ida = join(a, "Alice")["login"]["entity_id"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    x, y, z = SPAWN
+    dragon, _ = _dragon(a, x, y + 4, z + 3)
+    step_game(a, 2)
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    assert camera_packets(a) == []
+    head = dragon.id + 1
+    # The dragon, a part that is out of reach (the last of its tail, seven and a half blocks south of it), and nobody's number.
+    for other in (dragon.id, dragon.id + 6, dragon.id + 9 + 500):
+        a.send("spectator_action", varint(other + 1))
+        assert camera_packets(a) == [], other
+    a.send("spectator_action", varint(head + 1))
+    got = camera_packets(a)
+    assert len(got) == 2 and got[1] == ("camera", head) and got[0][2] == (0.0, 0.0), got
+    at = got[0][1]
+    assert abs(at[0] - x) < 1 and abs(at[2] - (z + 3 - 6.5)) < 1 and y < at[1] < y + 6, at
+    a.send("spectator_action", varint(head + 1))            # that already
+    assert camera_packets(a) == []
+    # The dragon flies, and it with it.
+    where = lambda: tag_numbers(_entity_tag(a, "@s", "Pos"))      # noqa: E731
+    step_game(a, 30)
+    now = where()
+    assert math.dist(now, at) > 0.5 and math.dist(now, a.entities[dragon.id].pos) < 12, (at, now, a.entities[dragon.id].pos)
+    # Another of its parts, from there: each has a number and a place of its own.
+    a.send("spectator_action", varint(dragon.id + 2 + 1))
+    got = camera_packets(a)
+    assert len(got) == 2 and got[1] == ("camera", dragon.id + 2) and 0.1 < math.dist(got[0][1], now) < 4, (got, now)
+    assert run_command(a, "kill @e[type=ender_dragon]")["said"][0]["translate"] == "commands.kill.success.single"
+    step_game(a, 5)
+    left = where()
+    step_game(a, 5)
+    assert not of_type(a, "kEnderDragon") and where() == left and camera_packets(a) == [], (left, where())
+    a.send("player_input", bytes([0x20]))
+    got = camera_packets(a)
+    assert [g[0] for g in got] == ["at", "camera"] and got[1][1] == ida and math.dist(got[0][1], left) < 1e-6, (got, left)
+    a.send("player_input", bytes([0]))
+    settle(a)
+
+
 @test(force_gamemode="true", gamemode="adventure")
 def a_game_mode_is_forced(srv: Server):
     """force-gamemode: whoever joins is in the server's mode whatever it was in before, and
@@ -20585,11 +20629,19 @@ def entity_tags():
         assert data("@e[type=armor_stand,limit=1]", "equipment.head.components") == '{"minecraft:damage": 5}'
         assert run_command(a, "data get entity @e[tag=nope,limit=1]")["said"] == [failure(tr("argument.entity.notfound.entity"))]
 
+        # ---- "if (this.canBeABaby()) this.setAge(input.getIntOr("Age", 0))" (AgeableMob): the age of one that is never young says
+        # nothing, nor does it, or an IsBaby, of one whose class reads neither. Each is made, and grown.
+        for kind, z in (("parrot", 14.5), ("iron_golem", 18.5)):
+            got = run_command(a, f"summon {kind} 2.5 -60 {z} {{Age:-100,IsBaby:1b,NoAI:1b}}")
+            assert len(got["said"]) == 1 and got["said"][0]["translate"] == "commands.summon.success", got
+            for key in ("Age", "IsBaby"):
+                assert run_command(a, f"data get entity @e[type={kind},limit=1] {key}")["said"] == [
+                    failure(tr("arguments.nbtpath.nothing_found", key))], (kind, key)
+        settle(a)
+        assert mc.AGEABLE_DATA["kBaby"] not in one(of_type(a, "kParrot")).data, one(of_type(a, "kParrot")).data
+
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        if MINDLESS:
-            got = run_command(a, f"summon {MINDLESS.lower()} 8.5 -60 14.5 {{Age:-100,{NO_SPEED}}}")
-            assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
         got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
@@ -21171,12 +21223,16 @@ def spawn_eggs(srv: Server):
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...none at all, a baby of a kind whose young there are none of (another body to the physics): nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]",) + ((f'pig_spawn_egg[entity_data={{id:"minecraft:{MINDLESS.lower()}",Age:-100}}]',) if MINDLESS else ()):
-        egg(line)
-        mark = len(b.entity_log)
-        assert use(a, (8, -61, 11), 1) == {}, line
-        assert not any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), line
+    # ...a young one of a kind that is never young (Parrot.canBeABaby: its age is not read): a grown one.
+    egg('pig_spawn_egg[entity_data={id:"minecraft:parrot",Age:-100}]')
+    parrot = one(use(a, (8, -61, 11), 1))
+    assert parrot.type == mc.ENTITY_TYPE["kParrot"] and mc.AGEABLE_DATA["kBaby"] not in parrot.data, (parrot.type, parrot.data)
+    run_command(a, "kill @e[type=parrot]")
+    # ...none at all: nothing, and no swing.
+    egg("pig_spawn_egg[!entity_data]")
+    mark = len(b.entity_log)
+    assert use(a, (8, -61, 11), 1) == {}
+    assert not any(n == "swing_animation" for n, _, _ in b.entity_log[mark:])
 
     # ---- a falling block's tag only an operator's egg puts on it: Bob's egg of floating stone
     # makes a block of sand that falls and lands; Alice's, the stone, and it floats.
@@ -31094,7 +31150,8 @@ def a_warden_that_finds_no_room_is_heard_at_every_try(srv: Server):
     run_command(a, "kill @e[type=warden]")
     run_command(a, "fill 3 -58 15 13 -57 25 air")
     step_game(a, 21)
-    # Slabs: no block about has a whole top with nothing on it.
+    # Slabs: no block about has a whole top with nothing on it - nor the one under the shrieker, once that is broken.
+    run_command(a, f"setblock {at[0]} {at[1] - 1} {at[2]} smooth_stone_slab")
     run_command(a, "fill 3 -60 15 13 -60 25 smooth_stone_slab keep")
     heard = broken()
     assert [s[0] for s in heard] == [answer], heard
@@ -38041,17 +38098,17 @@ def monster_start(srv: Server, night: bool = True) -> Client:
 
 
 COMMON_MONSTERS = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
-MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager", "kWitch")      # (...ten and three times five of the plain's 515: one, some nights)
+# (...ten and three times five of the plain's 515: one, some nights - and a slime, by day as well, in the chunks that have any.)
+MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVillager", "kWitch", "kSlime")
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
-@test(spawn_mobs="true")
+@test(spawn_mobs="true", level_seed=20261223)
 def mobs_spawn_by_themselves(srv: Server):
     """Natural spawning (NaturalSpawner): by night monsters come up in the dark, more than 24 blocks from
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
-    reaches it may overshoot by a pack or two; by day none does, and on one tick in four
-    hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
-    entered: the slimes of the list are drawn and make nothing. The game rules spawn_mobs
+    reaches it may overshoot by a pack or two; by day none does but a slime, and on one tick in four
+    hundred the animals of the plain spawn on its grass, ten of them. The game rules spawn_mobs
     and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
     a = srv.client()
     join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
@@ -38069,6 +38126,11 @@ def mobs_spawn_by_themselves(srv: Server):
 
     def clear() -> None:
         """Nothing spawns, and what did is gone - its death played out."""
+        # (A slime that is killed leaves others behind, unless it is the smallest: peace just takes it. And whether monsters come is
+        # asked of the rule as the difficulty is set - see the end -: so that first.)
+        run_command(a, "difficulty peaceful")
+        step_game(a, 1)
+        run_command(a, "difficulty normal")
         assert run_command(a, rule + " false")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "false")]
         run_command(a, "kill @e[type=!player]")
         step_game(a, 24)
@@ -38091,7 +38153,8 @@ def mobs_spawn_by_themselves(srv: Server):
     first = [e for kind in MONSTERS_THAT_SPAWN for e in of_type(a, kind).values()]
     assert first, "no monster in forty ticks of a night"
     sit = {i for e in a.entities.values() for i in e.passengers}
-    first = [e for e in first if e.id not in sit]       # (a spider may have come with a skeleton)
+    # (A spider may have come with a skeleton, and a slime is in the air as often as not.)
+    first = [e for e in first if e.id not in sit and e.type != mc.ENTITY_TYPE["kSlime"]]
     for e in first:
         # (Made this tick, and ticked once since: it may have taken a step.)
         assert math.dist(e.pos, (x, y, z)) > 23.0 and abs(e.pos[1] - -60.0) < 0.01, e.pos
@@ -38122,12 +38185,21 @@ def mobs_spawn_by_themselves(srv: Server):
     counted = sum(math.hypot(middle(e.spawned[0][0]) - x, middle(e.spawned[0][2]) - z) < 128.0
                   for kind in ANIMALS_THAT_SPAWN for e in of_type(a, kind).values())
     assert 10 <= counted <= 16, (counted, animals)
-    assert count(MONSTERS_THAT_SPAWN) == 0
+    assert count(tuple(kind for kind in MONSTERS_THAT_SPAWN if kind != "kSlime")) == 0
     for kind in ANIMALS_THAT_SPAWN:
         for e in of_type(a, kind).values():
             assert abs(e.pos[1] - -60.0) < 0.01, e.pos
     animals_tick()
     assert 10 <= count(ANIMALS_THAT_SPAWN) <= 16               # ...and no more the next time: the cap holds
+    # The slimes that came meanwhile: this far down (y < 40), by day as by night, in one chunk of ten, by the seed. And nobody turned
+    # their heads, which are as LivingEntity's constructor left them - 0 to 6.3 degrees off the south -, and with that all of one that
+    # is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
+    slimes = list(of_type(a, "kSlime").values())
+    assert len(slimes) >= 20 and all(
+        _slime_chunk(20261223, math.floor(e.spawned[0][0]) >> 4, math.floor(e.spawned[0][2]) >> 4) for e in slimes), slimes
+    heads = {e.faced[2] for e in slimes}
+    assert heads <= {0, 1, 2, 3, 4} and len(heads) > 1, heads
+    assert all(e.faced[0] == e.faced[2] for e in slimes if _size_shown(e) > 1), [(e.faced, _size_shown(e)) for e in slimes]
 
     # ---- spawn_monsters: the night without them. And peace: the same.
     clear()
@@ -40306,8 +40378,8 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
 @test()
 def peace_takes_every_monster(srv: Server):
     """In the tick behind the one in which the difficulty turned peaceful every monster goes (Mob.checkDespawn: "getDifficulty() ==
-    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one that thinks here and one that does not, one
-    that is to stay, one that does nothing: none dies, none leaves anything. What is allowed stays - of the wild too, a
+    Difficulty.PEACEFUL && !getType().isAllowedInPeaceful()": discard()) - one
+    that is to stay, one that does not think: none dies, none leaves anything. What is allowed stays - of the wild too, a
     shulker, and what is no mob -, a game that stands still takes nobody, and neither does one that was peaceful for no
     tick. Another dimension's monsters go as well: its game hears of it."""
     a = wet_start(srv)
@@ -40315,7 +40387,6 @@ def peace_takes_every_monster(srv: Server):
     x, y, z = SPAWN
     camel = lambda kind: "k" + "".join(part.capitalize() for part in kind.split("_"))
     there = lambda kinds: {kind for kind in kinds if of_type(a, camel(kind))}
-    # (Some of the monsters have no mind here: gen_mobs.PORTED_MOBS.)
     MONSTERS = ("witch", "ravager", "ghast", "slime", "zombie_villager", "zombie", "creeper")
     STAY = ("wolf", "bat", "cow", "shulker", "iron_golem", "armor_stand")
     for i, kind in enumerate(MONSTERS + STAY):
@@ -40486,8 +40557,10 @@ DRAWN = {"wolf": {"sound_variant"}, "cow": {"sound_variant"}, "pig": {"sound_var
          "skeleton_horse": {"jump_strength"}, "zombie_horse": {"jump_strength", "movement_speed"},
          "axolotl": {"Variant"}, "salmon": {"type"}, "tropical_fish": {"Variant"},
          "parrot": {"Variant"}, "rabbit": {"RabbitType"},
-         "panda": {"MainGene", "HiddenGene", "max_health", "Health", "movement_speed"},
+         "panda": {"MainGene", "HiddenGene", "Health"},
          "turtle": {"home_pos"}, "phantom": {"anchor_pos"},     # (where each was made: Turtle.finalizeSpawn; five blocks over it: Phantom.finalizeSpawn)
+         "slime": {"Size", "Health", "max_health", "movement_speed", "attack_damage"},
+         "magma_cube": {"Size", "Health", "max_health", "movement_speed", "attack_damage", "armor"},
          # (NautilusAi.initMemories: how long a pufferfish is let be)
          "nautilus": {"Brain"}, "zombie_nautilus": {"Brain"},
          # (Of a piglin's brain how long until it hunts, and of a brute's where it was made.)
@@ -40499,7 +40572,7 @@ NO_ANGER_AS_MADE = {"bee", "wolf"}
 # that leads a banner that is sure to fall, as is the shell of a drowned.
 DRAWN_OF_SOME = {"zombie": {"equipment", "movement_speed"}, "husk": {"equipment", "movement_speed"}, "zombified_piglin": {"movement_speed"},
                  "strider": {"equipment", "drop_chances"},       # (the saddle of one that came with a rider: Strider.finalizeSpawn)
-                 "fox": {"equipment"},
+                 "fox": {"equipment"}, "panda": {"max_health", "movement_speed"},      # (a weak one, a lazy one: Panda.setAttributes)
                  "hoglin": {"attack_damage"}, "zoglin": {"attack_damage"}, "vindicator": {"drop_chances"}, "pillager": {"drop_chances"},
                  "evoker": {"equipment", "drop_chances"},
                  "drowned": {"equipment", "drop_chances", "movement_speed"}, "zombie_villager": {"equipment", "movement_speed"},
@@ -40534,7 +40607,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
     value but where it is the mob's own or was drawn. (Every egg has a tag, if only its type, so what it makes is saved and
     loaded before anybody sees it, TypedEntityData.loadInto: nothing of it is lost on the way.) Some values are others, as in
     vanilla, for /summon has loaded a tag that says nothing of them: when an anger ends that never was - 0, and -1 -, whether what its
-    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox and a panda, which are made to, pick things up,
+    constructor has stay does (an elder guardian, a copper golem), whether a dolphin, a fox, a panda and a villager, which are made to, pick things up,
     and whether a bat hangs."""
     a = monster_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
@@ -40567,7 +40640,7 @@ def every_spawn_egg_makes_its_mob(srv: Server):
             assert (one.pop("anger_end_time"), other.pop("anger_end_time")) == (fresh, "-1L"), (kind, egg, command)
         if kind in ("elder_guardian", "copper_golem") and one["PersistenceRequired"] != other["PersistenceRequired"]:
             assert (one.pop("PersistenceRequired"), other.pop("PersistenceRequired")) == ("1b", "0b"), (egg, command)
-        if kind in ("dolphin", "fox", "panda"):
+        if kind in ("dolphin", "fox", "panda", "villager"):
             assert (one.pop("CanPickUpLoot"), other.pop("CanPickUpLoot")) == ("1b", "0b"), (egg, command)
         if kind == "bat":       # (its constructor hangs it up; a tag that says nothing of it - and /summon's is one - lets it go)
             assert (one.pop("BatFlags"), other.pop("BatFlags")) == ("1b", "0b"), (egg, command)
@@ -40717,12 +40790,11 @@ def an_eggs_tag_is_loaded_into_the_mob_that_was_made(srv: Server):
         return ([e for eid, e in b.entities.items() if eid not in known],
                 any(n == "swing_animation" for n, _, _ in b.entity_log[mark:]), len(a.heard) - before)
 
-    # Nothing: it is nowhere ("Entity has invalid position"), or young as none of its kind is here.
+    # Nothing: it is nowhere ("Entity has invalid position").
     NONE, FAR = float("nan"), float("inf")
     at = lambda *pos: {"Pos": [mc.Double(v) for v in pos]}       # noqa: E731
-    for i, (kind, tag) in enumerate((("kPig", at(NONE, y, z)), ("kPig", at(x, NONE, z)), ("kPig", at(x, y, NONE))) + (
-            (("k" + MINDLESS, {"Age": -100}),) if MINDLESS else ())):
-        assert hatch(kind, tag, 11200 + i) == ([], False, 0), (kind, tag)
+    for i, tag in enumerate((at(NONE, y, z), at(x, NONE, z), at(x, y, NONE))):
+        assert hatch("kPig", tag, 11200 + i) == ([], False, 0), tag
     # Beyond the world's edge it is at it ("Mth.clamp(pos.y, -2.0E7, 2.0E7)"). (Beside the world nobody would be shown it.)
     (far,), swung, heard = hatch("kPig", at(x, FAR, z), 11210)
     assert (far.spawned[0], swung, heard) == ((x, 2.0e7, z), True, 0), (far.spawned, swung, heard)      # (heard by nobody, up there)
@@ -40949,11 +41021,12 @@ def a_villager_minds_who_hits_it(srv: Server):
     assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "50") and angry() == 2
     step_game(a, 11)
     hit("@e[tag=zombie,limit=1]", "mob_attack")
-    assert _gossip(a, _dashed(v), 0)[2] == "50" and angry() == 2
-    assert _gossip(a, _dashed(v), 1) == (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    zombie = (_entity_tag(a, "@e[tag=zombie,limit=1]", "UUID"), '"minor_negative"', "25")
+    heard = lambda: {_gossip(a, _dashed(v), i) for i in range(2)}           # noqa: E731  (in no order: vanilla has them in hash maps)
+    assert heard() == {(alice, '"minor_negative"', "50"), zombie} and angry() == 2
     step_game(a, 11)
     hit("Alice", "player_attack", 100)          # (it is dying: a selector finds it no more, but its UUID does)
-    assert _gossip(a, _dashed(v), 0) == (alice, '"minor_negative"', "75") and angry() == 2
+    assert heard() == {(alice, '"minor_negative"', "75"), zombie} and angry() == 2
 
 
 @test()
@@ -41176,7 +41249,8 @@ def a_villager_is_of_its_biomes_kind():
             known = set(a.entities)
             click(a, (math.floor(x) + 3, math.floor(y) - 1, math.floor(z) + 3), 1, seq=seq)
             collect(a)
-            (made,) = (e for eid, e in a.entities.items() if eid not in known)
+            # (Of its own kind: a young zombie comes on a chicken now and then.)
+            (made,) = (e for kind in ("kVillager", "kZombieVillager") for eid, e in of_type(a, kind).items() if eid not in known)
             return made
 
         # ---- made of nothing but their type
@@ -46595,11 +46669,12 @@ def a_dispenser_hatches_eggs_and_shoots_fire(srv: Server):
 @test()
 def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     """SulfurCube.equipItem and shear, by a dispenser and by a hand: a cube takes in one of a block it is given, gives back the one it had,
-    and takes no second of the same; TNT too, which is not lit then. Shears take it out again. CopperGolem.shear: the flower it wears."""
+    and takes no second of the same; TNT too, which is not lit then. Shears take it out again, and it takes nothing up for a while (each
+    has no AI: it stays where it is, and what it waits for never ends). CopperGolem.shear: the flower it wears."""
     a = monster_start(srv)
     gun = Gun(a)
     body, saddle = mc.EQUIPMENT_SLOT["kBody"], mc.EQUIPMENT_SLOT["kSaddle"]
-    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle}")
+    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {gun.middle} {{NoAI:1b,Size:1}}")
     events, holds, _ = gun.fire("stone", count=2)
     assert cube.equipment == {body: plain("kStone")} and events == [DISPENSED, SMOKE] and "count: 1" in holds, (cube.equipment, events, holds)
     assert not of_type(a, "kItem") and gun.heard("kEntitySulfurCubeAbsorb") == [NEUTRAL_SOURCE], a.sounds[gun.sounds:]
@@ -46617,7 +46692,7 @@ def a_sulfur_cube_is_fed_and_shorn(srv: Server):
     step_game(a, 22)
     setblock(a, gun.trigger, "air")
     x, y, z = SPAWN
-    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {x + 2} {y} {z}")
+    cube = _mob(a, "kSulfurCube", f"summon sulfur_cube {x + 2} {y} {z} {{NoAI:1b,Size:1}}")
     golem = _mob(a, "kCopperGolem", f'summon copper_golem {x - 2} {y} {z} {{NoAI:1b,equipment:{{saddle:{{id:"minecraft:poppy"}}}}}}')
     step_game(a, 1)
     _use_on(a, cube, I["kDirt"])
@@ -47334,7 +47409,7 @@ def _ask_all(c: Client, lines: list) -> list:
 
 # What the classes of the mobs that think keep of their own (addAdditionalSaveData of each class in gen_mobs.PORTED_MOBS), on
 # a type of theirs: a key, and a value - said as a tag says it and as `/data get` shows it - that is neither what one is
-# made with nor what a tag without the key reads as. (Those that have no mind yet are asked when they have one.)
+# made with nor what a tag without the key reads as.
 ANGER = {"anger_end_time": "90000L", "angry_at": "[I; 1, 2, 3, 4]"}
 HORSES_KEYS = {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "Tame": "1b", "Owner": "[I; 5, 6, 7, 8]"}
 OWN_KEYS = {
@@ -47387,12 +47462,13 @@ OWN_KEYS = {
     "dolphin": {"GotFish": "1b", "Moistness": "1234"},
     "polar_bear": ANGER,
     "warden": {"anger": "{suspects: [{uuid: [I; 1, 2, 3, 4], anger: 77}]}",
-               "listener": '{event: {game_event: "minecraft:step", distance: 5.5f, pos: [1.5d, -60.0d, 3.5d]}, '
-                           'selector: {tick: -1L}, event_delay: 4}',
+               "listener": '{selector: {tick: -1L}, event_delay: 4, '
+                           'event: {distance: 5.5f, pos: [1.5d, -60.0d, 3.5d], game_event: "minecraft:step"}}',
                "Brain": '{memories: {"minecraft:dig_cooldown": {value: {}, ttl: 900L}}}'},
     "bee": {"hive_pos": "[I; 1, -60, 3]", "flower_pos": "[I; 2, -60, 4]", "HasNectar": "1b", "HasStung": "1b", "TicksSincePollination": "700",
             "CannotEnterHiveTicks": "300", "CropsGrownSincePollination": "4", **ANGER},
     "iron_golem": {"PlayerCreated": "1b", **ANGER},
+    "copper_golem": {"weather_state": '"weathered"', "next_weather_age": "90000L"},
     "snow_golem": {"Pumpkin": "0b"},
     # TamableAnimal's and, of the second, ZombieNautilus's
     "nautilus": {"Owner": "[I; 5, 6, 7, 8]", "Sitting": "1b", "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
@@ -47400,7 +47476,11 @@ OWN_KEYS = {
                         "Brain": '{memories: {"minecraft:attack_target_cooldown": {value: 33}}}'},
     "shulker": {"AttachFace": "2b", "Peek": "30b", "Color": "5b"},
     "enderman": {"carriedBlockState": '"minecraft:stone"', **ANGER},
+    "ghast": {"ExplosionPower": "3b"}, "happy_ghast": {"still_timeout": "7"},
     "endermite": {"Lifetime": "100"},
+    "slime": {"Size": "3", "wasOnGround": "1b"},
+    "magma_cube": {"Size": "3", "wasOnGround": "1b"},
+    "sulfur_cube": {"Size": "3", "wasOnGround": "1b", "pickup_timer": "7", "from_bucket": "1b", "fuse": "55"},
     "phantom": {"anchor_pos": "[I; 1, -2, 3]", "size": "3"},
     "bat": {"BatFlags": "1b"},
     "creeper": {"powered": "1b", "Fuse": "44s", "ExplosionRadius": "5b", "ignited": "1b"},
@@ -47436,7 +47516,8 @@ OWN_KEYS = {
                            'rewardExp: 0b}]}',
                  "Inventory": '[{count: 3, id: "minecraft:bread"}]', "FoodLevel": "3b",
                  "Gossips": '[{Target: [I; 1, 2, 3, 4], Type: "trading", Value: 9}]', "Xp": "9", "LastRestock": "12L",
-                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}'},
+                 "LastGossipDecay": "13L", "RestocksToday": "2", "Brain": '{memories: {"minecraft:last_slept": {value: 5L}}}',
+                 "DueTrades": '["minecraft:trade_set/cartographer/level_3"]'},       # (this server's own: docs/conventions/trading.md)
     "allay": {"Inventory": '[{count: 5, id: "minecraft:diamond"}]', "DuplicationCooldown": "99L",
               "listener": '{selector: {tick: -1L}, event_delay: 9, event: {distance: 9.5f, pos: [8.5d, -59.5d, 8.5d], '
                           'game_event: "minecraft:note_block_play"}}',
@@ -47453,8 +47534,7 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     """What a mob's class keeps of its own comes back with its chunk, each key by itself: of every type that thinks, one of
     which a tag said that one thing and nothing else - so that nothing else has it saved -, away and back, is what it was,
     every entry of what `/data get` shows; and so is one that nothing was said of, which has nothing to be kept for (an
-    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails. The same of the
-    types a structure comes with that have no mind yet."""
+    anger that is over, -1, is over still). A type that shows a key of its own that is not listed here fails."""
     a = srv.client()
     ja = join(a, "Alice")
     a.send("player_loaded")
@@ -47463,7 +47543,6 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     # (Nothing ticks from here on: what is read before is what is written, and what is made of it what is read after.)
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     kinds = [re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name[1:]).lower() for name in mc.MINDS]
-    kinds += [kind for kind in OWN_KEYS if kind not in kinds]       # (...and those without a mind of which something is kept)
     made = [(kind, None, None) for kind in kinds]
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
@@ -47494,9 +47573,8 @@ def what_is_a_mobs_own_is_kept(srv: Server):
         assert key is None or entries[key] == value, (kind, key, entries)
     # Every key a new one shows beyond what any mob has - a blaze's class keeps nothing - is one of those above.
     any_mob = set(before[kinds.index("blaze")]) | {"equipment", "drop_chances", "active_effects", "Age", "ForcedAge", "AgeLocked", "InLove"}
-    for kind, entries in zip(kinds, before):
-        more = set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {}))
-        assert not more, f"{kind} keeps {more}: say so in OWN_KEYS"
+    more = {kind: set(entries) - any_mob - SAME_WHATEVER - set(OWN_KEYS.get(kind, {})) for kind, entries in zip(kinds, before)}
+    assert not any(more.values()), f"kept, and not in OWN_KEYS: { {kind: keys for kind, keys in more.items() if keys} }"
 
     # Away, until their chunk has left the world - nobody is found any more - and back.
     walk_to_chunk(a, ja, 16 * 40 + 8.5, 8.5, 2)
@@ -48858,10 +48936,11 @@ def a_camel_crosses_to_another_clock():
         for last in (100 - above, above - 60, 20000 - above, above - 20000):
             _mob(a, "kCamel", f"summon camel {x + 4} {y} {z} {{NoAI:1b,LastPoseTick:{last}L}}")
         _mob(a, "kEnderman", f"summon enderman {x + 4} {y} {z} {{NoAI:1b,anger_end_time:{above + 300}L}}")
-        # ...and a villager, with the tick it last restocked in and the one its brain says it last slept in. (Nought is never, on
-        # any clock.)
-        _mob(a, "kVillager", f"summon villager {x + 4} {y} {z} {{NoAI:1b,LastRestock:{above - 400}L,LastGossipDecay:0L,Xp:7,"
-                             f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
+        # ...and two villagers, with the tick one last restocked in, the one the other last forgot something in and the one its brain says
+        # it last slept in. (Nought is never, on any clock.)
+        for tag, restocked, forgot in (("one", above - 400, 0), ("other", 0, above - 500)):
+            _mob(a, "kVillager", f'summon villager {x + 4} {y} {z} {{NoAI:1b,Tags:["{tag}"],LastRestock:{restocked}L,LastGossipDecay:{forgot}L,Xp:7,'
+                                 f'Brain:{{memories:{{"minecraft:last_slept":{{value:{above - 600}L}}}}}}}}')
         kept = ("LastRestock", "LastGossipDecay", 'Brain.memories."minecraft:last_slept".value', "Xp")
 
         def go(to: str) -> tuple:
@@ -48869,16 +48948,18 @@ def a_camel_crosses_to_another_clock():
             the villager keeps."""
             reaches(a, f"execute in minecraft:{to} run tp @e[type=!player] 12.5 70 8.5")
             cross_over(a, f"execute in minecraft:{to} run tp @s 8.5 70 8.5")
-            pass_ticks((a,), lambda _: len(of_type(a, "kCamel")) == 4 and all(len(of_type(a, k)) == 1 for k in ("kEnderman", "kVillager")))
-            tag = lambda kind, path: shown(reaches(a, f"data get entity @e[type={kind},limit=1] {path}")[0]["with"][-1])     # noqa: E731
-            return (sorted(_posed(e) for e in of_type(a, "kCamel").values()), tag("enderman", "anger_end_time"),
-                    [tag("villager", path) for path in kept])
+            pass_ticks((a,), lambda _: [len(of_type(a, k)) for k in ("kCamel", "kEnderman", "kVillager")] == [4, 1, 2])
+            tag = lambda which, path: shown(reaches(a, f"data get entity @e[{which},limit=1] {path}")[0]["with"][-1])     # noqa: E731
+            return (sorted(_posed(e) for e in of_type(a, "kCamel").values()), tag("type=enderman", "anger_end_time"),
+                    [tag("tag=one", path) for path in kept], [tag("tag=other", path) for path in kept])
 
         assert go("the_nether") == (sorted([(SITTING, 100 - below), (STANDING, below - 60), (SITTING, -1), (STANDING, 0)]),
-                                    f"{below + 300}L", [f"{below - 400}L", "0L", f"{below - 600}L", "7"])
+                                    f"{below + 300}L", [f"{below - 400}L", "0L", f"{below - 600}L", "7"],
+                                    ["0L", f"{below - 500}L", f"{below - 600}L", "7"])
         # ...and home again: as it was - but for the two whose pose began with the nether.
         assert go("overworld") == (sorted([(SITTING, 100 - above), (STANDING, above - 60), (SITTING, below - above - 1), (STANDING, 0)]),
-                                   f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"])
+                                   f"{above + 300}L", [f"{above - 400}L", "0L", f"{above - 600}L", "7"],
+                                   ["0L", f"{above - 500}L", f"{above - 600}L", "7"])
     finally:
         if srv is not None:
             srv.stop()
@@ -49799,11 +49880,13 @@ def a_hoglin_minds_the_piglins(srv: Server):
 def a_hoglin_becomes_a_zoglin(srv: Server):
     """Outside the nether a hoglin counts (Hoglin.customServerAiStep: TimeInOverworld), and with its 301st tick it is a zoglin
     where it stood, heard: with its name and what it holds, sick for ten seconds, picking nothing up (ConversionParams.single(this,
-    true, false)); a young one a young one, and safe for as long as it was. One that is immune counts nothing, and one that does not think stands still."""
+    true, false)); a young one a young one, and safe for as long as it was; one that burned is shown to burn as it comes, and no longer. One that is
+    immune counts nothing, and one that does not think stands still."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
     ids = {}
-    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stick"}},'), ("young", 4, "Age:-24000,invulnerable_time:500,"),
+    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,Fire:200s,equipment:{mainhand:{id:"minecraft:stick"}},'),
+                          ("young", 4, "Age:-24000,invulnerable_time:500,"),
                           ("safe", -4, "IsImmuneToZombification:1b,"), ("still", 8, "NoAI:1b,")):
         ids[tag] = _mob(a, "kHoglin", f'summon hoglin {x} {y} {z + dz} {{{NO_SPEED},OnGround:1b,{more}TimeInOverworld:290,Tags:["{tag}"]}}').id
     step_game(a, 10)
@@ -49824,6 +49907,12 @@ def a_hoglin_becomes_a_zoglin(srv: Server):
     assert kept("young", "IsBaby") == "1b" and zoglins[4].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
     assert kept("young", "invulnerable_time") == "489"      # (ConversionType.convertCommon: for as long yet as the hoglin was safe)
     assert not zoglins[0].data.get(mc.ZOGLIN_DATA["kBaby"], (0, False))[1], zoglins[0].data
+    # ("to.setSharedFlagOnFire(from.isOnFire())": the flag, and none of the ticks it has left.)
+    burn = lambda: [zoglins[dz].data.get(D_FLAGS, (0, 0))[1] & 1 for dz in (0, 4)]      # noqa: E731
+    assert burn() == [1, 0], zoglins[0].data
+    step_game(a, 1)
+    settle(a)
+    assert burn() == [0, 0], zoglins[0].data
 
 
 @test()
@@ -51568,7 +51657,8 @@ def a_frog_catches_a_slime(srv: Server):
     assert a.debug_values.get((frog.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) == [], "a frog has no goals"
     assert frog.data[mc.FROG_DATA["kVariant"]] == (SER["kFrogVariant"], 2) and _tongue_target(frog) is None, frog.data
 
-    slime = _mob(a, "kSlime", 'summon slime 16.5 -51 9.5 {CustomName:"Blob"}')
+    # (One that hops where it is.)
+    slime = _mob(a, "kSlime", f'summon slime 16.5 -51 9.5 {{CustomName:"Blob",{NO_SPEED}}}')
     del a.entity_sounds[:]
     # The two sensors it takes look every twenty ticks each; and what it is at it finishes: a croak, of sixty, or a walk,
     # of 250 at the most (MoveToTargetSink).
@@ -51593,7 +51683,7 @@ def a_frog_catches_a_slime(srv: Server):
     assert not of_type(a, "kExperienceOrb")
 
     # A magma cube: a froglight, and a warm frog's is the pearlescent one.
-    _mob(a, "kMagmaCube", "summon magma_cube 17.5 -51 9.5")
+    _mob(a, "kMagmaCube", f"summon magma_cube 17.5 -51 9.5 {{{NO_SPEED}}}")
     for _ in range(50):
         step_game(a, 10)
         if not of_type(a, "kMagmaCube"):
@@ -51608,7 +51698,7 @@ def a_frog_catches_a_slime(srv: Server):
     for at in (10, 12, 19, 21):
         run_command(a, f"setblock {at} -52 9 stone")
     still = _frog(a, "still", 10.5, -51, 9.5, "," + NO_SPEED)
-    far = _mob(a, "kSlime", 'summon slime 21.5 -51 9.5 {CustomName:"Far",Tags:["far"]}')
+    far = _mob(a, "kSlime", f'summon slime 21.5 -51 9.5 {{CustomName:"Far",Tags:["far"],{NO_SPEED}}}')
     _mob(a, "kCow", 'summon cow 12.5 -51 9.5 {NoAI:1b,CustomName:"Daisy"}')
     step_game(a, 45)
     memory = _memories(a, still)

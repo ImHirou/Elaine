@@ -32,8 +32,7 @@ CLASSES = {
         "declares": {
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "getInventory": "ported",
             "dropCustomDeathLoot": "ported", "addToInventory": "ported", "canAddToInventory": "ported",
-            # (SlotRanges: /item, and what a predicate asks of an entity's slots, know a mob's hands and what it wears.)
-            "getSlot": "left out: /item does not know what an entity carries in an inventory of its own",
+            "getSlot": "ported",
             "defineSynchedData": "ported", "onSyncedDataUpdated": "engine", "createAttributes": "engine",
             "checkPiglinSpawnRules": "elsewhere", "finalizeSpawn": "ported", "populateDefaultEquipmentSlots": "ported",
             "maybeWearArmor": "ported", "makeBrain": "ported", "getBrain": "engine", "mobInteract": "ported",
