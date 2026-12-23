@@ -36,6 +36,7 @@
 //     cartography (39)  0 map, 1 paper / empty map / glass pane, 2 result, ...
 //     brewing (41)    0..2 the bottles, 3 the reagent, 4 the fuel, 5..31 inventory, 32..40 hotbar
 //     lectern (1)     0 the book
+//     merchant (39)   0, 1 what is paid with, 2 what is bought, 3..29 inventory, 30..38 hotbar
 //     mount (38 ..)   0 the saddle, 1 the body's armour, then its chest row by row: three times its columns, of which a
 //                     horse has none, a mule five; then inventory and hotbar
 //
@@ -54,6 +55,7 @@
 #include "item/recipes.hpp"
 #include "item/stack.hpp"
 #include "item/stations.hpp"
+#include "item/trading.hpp"
 #include "server/blocks/block_entity.hpp"
 
 namespace server {
@@ -97,6 +99,11 @@ struct Effect {
         // HorseInventoryMenu's two ArmorSlots: what the mount wears in the equipment slot `slot` is another stack; `value`: a
         // Gear (Game::mount_gear_changed)
         kMountGear,
+        // MerchantContainer.updateSellItem: "merchant.notifyTradeUpdated(getItem(2))" - `value`: 1 of something, 0 of nothing
+        // (Game::merchant_heard)
+        kTradeUpdated,
+        // MerchantResultSlot.onTake: "merchant.notifyTrade(offer)" - `value`: which offer (Game::merchant_traded)
+        kTraded,
     };
     // How: only so; one was put on; the last of it was taken by a click ("setByPlayer(EMPTY, taken)")
     enum Gear : u8 { kGearOther, kGearOn, kGearOff };
@@ -172,6 +179,7 @@ struct Containers {
     ItemStack* worn = nullptr;
     u32 mount_type = 0;
     u8 mount_slots = 0;
+    item::Offers* offers = nullptr;  // MerchantMenu: what its merchant sells
 };
 
 // What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table and of a
@@ -199,7 +207,8 @@ class Menu {
         kBeacon,   // (BeaconMenu: the payment - the menu's own, as a station's inputs are - and the beacon's three numbers)
         // (EnchantmentMenu: the item and the lapis - the menu's own - and ten numbers of its own: server/blocks/enchanting.hpp)
         kEnchantment,
-        kMount,  // (HorseInventoryMenu: the saddle, the armour, and what the chest holds: server/mobs/mob_horse.cpp)
+        kMount,     // (HorseInventoryMenu: the saddle, the armour, and what the chest holds: server/mobs/mob_horse.cpp)
+        kMerchant,  // (MerchantMenu: what is paid with and what is bought are the menu's own: server/items/merchant_menu.cpp)
         kStonecutter,
         kLoom,
         kGrindstone,
@@ -312,6 +321,14 @@ class Menu {
     // once - whichever menu is open.
     void own_grid_changed(const Ctx& cx);
 
+    // handleSelectTrade, of the merchant's menu that is open: MerchantMenu.setSelectionHint and tryMoveItems - what lies in it
+    // goes back into the inventory, and what the offer asks for comes out of it. `selection`: any number.
+    void select_trade(i32 selection, const Ctx& cx);
+    void update_trade(const Ctx& cx) {  // MerchantMenu.updateSellItem: the offers are other than they were
+        c_ = cx.c;
+        trade_changed(cx);
+    }
+
     // AnvilMenu.setItemName, of the anvil that is open: the name its result is to have (what the client's text
     // field says; nothing: the item's own). False: one that is too long, or the name it had already.
     bool rename(std::string_view name, const Ctx& cx);
@@ -339,6 +356,7 @@ class Menu {
     // time has forgiven.
     u64 told(u64 forgiven) { return told_ -= std::min(told_, forgiven); }
     void tell(const ItemStack& s) { told_ += proto::item_bound(item::view(s)); }  // (public for a slot that an Effect tells)
+    void tell_bytes(usize n) { told_ += n; }  // ...and what else of the menu it is told: a merchant's offers
     // What a crafting grid, an anvil, a station or a crafter's screen makes is made anew with every change of what lies in it,
     // and has the components of that copied into it. How many bytes of them a click on `slot` (a button, a name: -1) may find
     // there, or lay there from the cursor; and how many were copied so since this was last asked.
@@ -386,7 +404,9 @@ class Menu {
         kPayment,      // BeaconMenu.PaymentSlot
         kEnchantItem,  // EnchantmentMenu's first slot: one item - its container's setChanged is the menu's slotsChanged
         kLapis,        // ...and its second: lapis lazuli
-        kGear          // HorseInventoryMenu's first two: ArmorSlots, of what the mount wears
+        kGear,         // HorseInventoryMenu's first two: ArmorSlots, of what the mount wears
+        kTradeIn,      // MerchantMenu's first two: Slots over a MerchantContainer, whose every change works its result out anew
+        kTradeOut      // ...and its MerchantResultSlot
     };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a
@@ -427,6 +447,12 @@ class Menu {
     void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
     void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/blocks/anvil.cpp)
     void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake
+    // MerchantContainer.updateSellItem: what the two slots buy now. trade_pays: MerchantResultSlot.mayPickup. trade_taken: its
+    // onTake (server/items/merchant_menu.cpp).
+    void trade_changed(const Ctx& cx);
+    bool trade_pays() const;
+    void trade_taken(const Ctx& cx, ItemStack* taken);
+    void pay_from_inventory(i32 slot, const item::Cost& cost, const Ctx& cx);  // moveFromInventoryToPaymentSlot
     // A click with a bundle on the cursor, or on one (server/items/bundles.cpp). True: that was the click.
     bool bundle_click(i32 slot, bool primary, const Ctx& cx);
     bool bundle_onto(i32 slot, bool primary, const Ctx& cx);
@@ -450,6 +476,7 @@ class Menu {
     // Something is made of these. (What is more than copied - a bundle, of which every stack is read, weighed and
     // written - is `times` as much.)
     static constexpr u32 kBundleShare = 8;
+    static constexpr u32 kOfferAsked = 32;  // ...and to ask an offer whether two stacks pay for it is as much as so many bytes
     void works(const ItemStack* in, u32 n, u32 times = 1) {
         for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;
     }
@@ -481,6 +508,8 @@ class Menu {
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
     i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
+    i32 trade_hint_ = 0;                         // MerchantContainer.selectionHint
+    i32 trade_active_ = -1;                      // ...activeOffer: which of the merchant's, -1: none
     u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;

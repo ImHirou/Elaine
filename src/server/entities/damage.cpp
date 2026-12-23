@@ -1407,8 +1407,10 @@ void Game::player_gone(u32 pi) {
     unride(pi);  // Entity.setRemoved
     Player& p = players_[pi];
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
+    const entity::Handle merchant = p.menu.kind() == Menu::Kind::kMerchant ? p.open_entity : entity::Handle{0};
     p.menu.leave(effects_);
     apply_effects(pi);
+    if (UNLIKELY(merchant != 0)) merchant_menu_closed(merchant, pi);
     if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest, pi);

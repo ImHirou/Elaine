@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Who sells (26.3): AbstractVillager, and Merchant.openTradingScreen - what a villager and a wandering trader have in common.
+// docs/conventions/trading.md says who calls what.
+//
+// What is another here than in vanilla: an offer may be a map, and where it leads is looked for by a worker
+// (server/items/maps.cpp, server/commands/locate.cpp), as a chest's is. A trade set is drawn dry first, by a copy of its random
+// sequence; if that comes to a map whose place is not known, nothing of it is kept, the place is looked for, and it is drawn
+// anew. So a set comes whole, in one tick, and by the numbers vanilla draws it by - some ticks after it was asked for.
+#include "server/mobs/merchants.hpp"
+
+#include <algorithm>
+
+#include "item/codec.hpp"
+#include "item/container.hpp"
+#include "server/game.hpp"
+#include "server/items/trades.hpp"
+#include "server/save/tag_values.hpp"
+
+#include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_MOBS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace entity_type = proto::gen::entity_type;
+namespace mobs = proto::gen::mobs;
+namespace snd = proto::gen::sound;
+
+namespace {
+
+constexpr MerchantClass kMerchants[] = {
+    // Villager (its mind's: server/mobs/mob_villager.cpp). showProgressBar is AbstractVillager's, "return true".
+    {entity_type::kVillager, true, true, snd::kEntityVillagerYes, snd::kEntityVillagerNo, nullptr, nullptr, nullptr, nullptr,
+     nullptr, nullptr},
+    // WanderingTrader
+    {entity_type::kWanderingTrader, false, false, snd::kEntityWanderingTraderYes, snd::kEntityWanderingTraderNo, nullptr, nullptr,
+     nullptr, nullptr, nullptr, nullptr},
+};
+
+}  // namespace
+
+const MerchantClass* Game::merchant_class(u32 type) {
+    for (const MerchantClass& c : kMerchants)
+        if (c.type == type) return &c;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------- offers
+
+// AbstractVillager.getOffers: "if (offers == null) { offers = new MerchantOffers(); updateTrades(serverLevel); }".
+item::Offers* Game::offers_of(u32 row) {
+    const u32 slot = ents_.slot[row];
+    Merchant* m = merchants_.find(slot);
+    if (UNLIKELY(!m || !m->has_offers)) {
+        merchants_.make(slot).has_offers = true;
+        update_trades(row);
+        m = merchants_.find(slot);
+    } else if (UNLIKELY(!m->due.empty()) && !m->searching) {
+        draw_due_offers(slot);  // (of one that was loaded so, or that had to wait: MapThrottle)
+        m = merchants_.find(slot);
+    }
+    return &m->offers;
+}
+
+bool Game::offers_due(u32 row) const {
+    const Merchant* m = merchants_.find(ents_.slot[row]);
+    return m && !m->due.empty();
+}
+
+// (What is there already is sold: only who has nothing yet lets one wait.)
+bool Game::offers_ready(u32 pi, u32 row, u32 hand) {
+    const u32 slot = ents_.slot[row];
+    merchants_.make(slot).payer = ents_.handle(pi);
+    const item::Offers* const offers = offers_of(row);
+    Merchant* const m = merchants_.find(slot);
+    if (!offers->empty() || m->due.empty()) return true;
+    m->asker = ents_.handle(pi), m->asker_hand = static_cast<u8>(hand);
+    return false;
+}
+
+void Game::update_trades(u32 row) {
+    const MerchantClass* const c = merchant_class(ents_.type[row]);
+    if (!c || !c->update_trades) return;
+    const u32 slot = ents_.slot[row];
+    Merchant& m = merchants_.make(slot);
+    m.has_offers = true;
+    const bool outer = !m.collecting;
+    m.collecting = true;  // (its sets are drawn when it has named all of them: what is behind them comes once)
+    (this->*c->update_trades)(row);
+    if (!outer) return;
+    if (Merchant* const now = merchants_.find(slot)) now->collecting = false;
+    draw_due_offers(slot);
+}
+
+void Game::add_offers(u32 row, u32 set) {
+    if (set >= trades::set_count()) return;
+    const u32 slot = ents_.slot[row];
+    Merchant& m = merchants_.make(slot);
+    m.has_offers = true;
+    m.due.push_back(static_cast<u8>(set));
+    if (!m.collecting) draw_due_offers(slot);
+}
+
+void Game::set_offers(u32 row, item::Offers offers) {
+    drop_offers(row);
+    Merchant& m = merchants_.make(ents_.slot[row]);
+    m.has_offers = true;
+    m.offers = std::move(offers);
+}
+
+void Game::drop_offers(u32 row) {
+    Merchant* const m = merchants_.find(ents_.slot[row]);
+    if (!m) return;
+    if (m->searching) end_merchant_map(ents_.handle(row));
+    m->has_offers = m->searching = m->waits = false;
+    m->offers.clear(), m->due.clear(), m->maps.clear();
+    m->asker = m->payer = 0;
+}
+
+// The sets that are due, one after the other, for as long as nothing has to be looked for.
+void Game::draw_due_offers(u32 slot) {
+    bool drew = false;
+    for (;;) {
+        const u32 row = ents_.by_slot(slot);
+        Merchant* m = row == kNone ? nullptr : merchants_.find(slot);
+        if (!m || m->searching) return;
+        if (m->due.empty()) break;
+        // Whose the maps are (MapThrottle: each is a search, and there for good): who trades, who asks, or nobody's.
+        u32 by = trading_player(row);
+        if (by == kNone && m->payer) by = ents_.resolve(m->payer);
+        const bool player = by != kNone && by < players_.size();
+        MapThrottle& made = player ? players_[by].maps_made : chest_maps_;
+        if (m->waits && made.spent(tick_)) return;  // (the next who asks for its offers tries again)
+        m->waits = false;
+        const u32 missing = draw_offers(row, m->due.front());
+        m = merchants_.find(slot);
+        if (missing != kNone) {
+            if (!made.take(tick_, player ? MapThrottle::kPlayer : MapThrottle::kWorld)) {
+                m->waits = true;
+                return;
+            }
+            m->searching = true;
+            begin_merchant_map(ents_.handle(row), {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])},
+                               missing);
+            return;
+        }
+        m->due.erase(m->due.begin());
+        drew = true;
+    }
+    if (!drew) return;
+    const u32 row = ents_.by_slot(slot);
+    Merchant& m = *merchants_.find(slot);
+    m.maps.clear();
+    m.payer = 0;
+    const entity::Handle asker = std::exchange(m.asker, entity::Handle{0});
+    const u32 hand = m.asker_hand;
+    if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->trades_updated) (this->*c->trades_updated)(row);
+    if (!asker) return;
+    // Who clicked and had to wait: the same click, if it is still beside it. (What it did the first time - its arm - is not done
+    // again.)
+    const u32 pi = ents_.resolve(asker), now = ents_.by_slot(slot);
+    if (pi == kNone || pi >= players_.size() || now == kNone || players_[pi].dead || !within_entity_reach(pi, now, 3.0)) return;
+    interact_on(pi, now, hand, 0.0);
+}
+
+// AbstractVillager.addOffersFromTradeSet, of a row of gen::trades::kSets. kNone: its offers are there; else the map (of
+// gen::loot::kMaps) that has to be looked for first, and nothing was drawn.
+u32 Game::draw_offers(u32 row, u32 set) {
+    struct Run {
+        Game* game;
+        const Merchant* merchant;
+        worldgen::XoroshiroRandom random;
+        bool leads;  // "if (!generateStructures) return null": a map leads nowhere, and nothing is looked for
+        bool dry;
+        u32 missing = kNone;
+    };
+    const u32 slot = ents_.slot[row];
+    const std::string_view name = trades::set_name(set);
+    static const ItemStack kNoTool;
+    // The world's sequence of the set's name (LootContext.Builder.create(randomSequence)), held from the first look to the last.
+    Shared::Held held(shared_);
+    const auto draw = [&](Run& run, item::Offers& out) {
+        loot::Context ctx{world::kAir,
+                          &kNoTool,
+                          false,
+                          &run,
+                          [](void*, i32) { return world::kAir; },
+                          [](void* user) { return static_cast<Run*>(user)->random.next_float(); },
+                          [](void* user, u32 bound) {
+                              return static_cast<u32>(static_cast<Run*>(user)->random.next_int(static_cast<i32>(bound)));
+                          }};
+        ctx.next_bool = [](void* user) { return static_cast<Run*>(user)->random.next_boolean(); };
+        ctx.biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
+        ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {
+            Run& r = *static_cast<Run*>(user);
+            if (!r.leads || r.missing != kNone) return stack;
+            for (const Merchant::Found& f : r.merchant->maps) {
+                if (f.map != map) continue;
+                if (!f.found) return stack;
+                if (!r.dry) return r.game->found_map(stack, map, f.at, f.watery);
+                // (A dry run only has to know that it is one: a number, and no map is made.)
+                const u8 number = 0;
+                item::PatchBuilder patch(stack.patch());
+                patch.set(item::component::kMapId, {&number, 1});
+                item::PatchId id = 0;
+                return patch.build(id) == item::Verdict::kOk ? ItemStack(stack.item(), stack.count(), id) : stack;
+            }
+            r.missing = map;
+            return stack;
+        };
+        const entity::Cold* const c = ents_.cold(row);
+        const u8 kind = ents_.type[row] != entity_type::kVillager ? trades::kNoKind
+                        : c                                       ? c->villager_type
+                                                                  : entity::kPlainsVillager;
+        trades::add_offers(ctx, set, kind, out);
+    };
+    const bool leads = noise_generator_ && noise_generator_->has_starts() && !locating_.stopped;
+    const worldgen::Seed128 at = held.peek_sequence(name);
+    item::Offers made;
+    Run dry{this, merchants_.find(slot), worldgen::XoroshiroRandom(at.lo, at.hi), leads, true};
+    draw(dry, made);
+    if (dry.missing != kNone) return dry.missing;
+    if (!dry.merchant->maps.empty()) {
+        made.clear();
+        Run real{this, dry.merchant, worldgen::XoroshiroRandom(at.lo, at.hi), leads, false};
+        draw(real, made);
+    }
+    RandomSequence& kept = held.sequence(name);
+    kept.lo = dry.random.lo, kept.hi = dry.random.hi;
+    Merchant& m = *merchants_.find(slot);
+    for (item::Offer& o : made) m.offers.push_back(std::move(o));
+    return kNone;
+}
+
+// ---------------------------------------------------------------------------- who trades
+
+u32 Game::trading_player(u32 row) const {
+    const Merchant* const m = merchants_.find(ents_.slot[row]);
+    if (LIKELY(!m || !m->trading)) return kNone;
+    const u32 pi = ents_.resolve(m->trading);
+    return pi < players_.size() ? pi : kNone;
+}
+
+void Game::set_trading_player(u32 row, u32 pi) {
+    const u32 slot = ents_.slot[row];
+    if (pi != kNone) {
+        merchants_.make(slot).trading = ents_.handle(pi);
+        return;
+    }
+    Merchant* const m = merchants_.find(slot);
+    if (!m || !m->trading) return;
+    m->trading = 0;
+    if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->trading_stopped) (this->*c->trading_stopped)(row);
+}
+
+// Merchant.openTradingScreen: "player.openMenu(new SimpleMenuProvider((id, inv, p) -> new MerchantMenu(id, inv, this), title))",
+// and what it sells behind it - "if (!offers.isEmpty())".
+void Game::open_trading_screen(u32 pi, u32 row) {
+    const entity::Handle self = ents_.handle(row);
+    // (Offers may be as large as a tag makes them, and each screen shows them all: more than its client may be told of late, and
+    // none opens.)
+    if (UNLIKELY(!menu_in_time(players_[pi]))) return set_trading_player(row, kNone);
+    base::ByteBuf title;
+    display_name(row).encode(title);
+    open_menu(pi, Menu::Kind::kMerchant, gen::menu::kMerchant, {title.data, title.len}, 0);
+    if ((row = ents_.resolve(self)) == kNone) return;  // (what was open closed first)
+    players_[pi].open_entity = self;
+    send_menu(pi);
+    if (!offers_of(row)->empty()) send_offers(pi, row);
+}
+
+// ServerPlayer.sendMerchantOffers, for the menu that is open.
+void Game::send_offers(u32 pi, u32 row) {
+    const Merchant* const m = merchants_.find(ents_.slot[row]);
+    const MerchantClass* const c = merchant_class(ents_.type[row]);
+    if (!m || !c) return;
+    Player& p = players_[pi];
+    base::ByteBuf offers;
+    item::offers_to_wire(m->offers, offers);
+    p.menu.tell_bytes(offers.len);  // (as the slots of a menu are: Menu::told)
+    send(pi, cb::MerchantOffers{p.menu.container_id(),
+                                {offers.data, offers.len},
+                                c->level ? (this->*c->level)(row) : 1,
+                                c->xp ? (this->*c->xp)(row) : 0,
+                                c->shows_progress,
+                                c->restocks});
+}
+
+// Villager.updateSpecialPrices, its end: "if (tradingPlayer != null && !offers.isEmpty()) { if (tradingPlayer.containerMenu
+// instanceof MerchantMenu menu) menu.updateSellItem(); tradingPlayer.sendMerchantOffers(...) }".
+void Game::show_offers(u32 row) {
+    const u32 pi = trading_player(row);
+    if (pi == kNone || offers_of(row)->empty()) return;
+    Player& p = players_[pi];
+    const entity::Handle self = ents_.handle(row);
+    if (p.menu.kind() != Menu::Kind::kMerchant || p.open_entity != self) return;  // (startTrading: its screen is still to open)
+    // (With a list of its own: this may be reached from a click's, which is being gone through - apply_effects.)
+    const Menu::Ctx of = menu_ctx(pi);
+    Effects heard;
+    p.menu.update_trade(Menu::Ctx{of.creative, heard, of.c, of.level, of.w, of.shelves});
+    for (const Effect& e : heard)
+        if (e.kind == Effect::kTradeUpdated) merchant_heard(pi, e.value != 0);
+    if ((row = ents_.resolve(self)) != kNone) send_offers(pi, row);
+}
+
+// What a MerchantMenu reads of its merchant: that is there for as long as the screen is (merchant_gone).
+void Game::merchant_containers(const Player& p, Containers& c) {
+    const u32 row = ents_.resolve(p.open_entity);
+    if (Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row])) c.offers = &m->offers;
+}
+
+// AbstractVillager.stillValid: "getTradingPlayer() == player && isAlive() && player.isWithinEntityInteractionRange(this, 4.0)".
+bool Game::merchant_menu_valid(u32 pi) const {
+    const u32 row = ents_.resolve(players_[pi].open_entity);
+    return row != kNone && trading_player(row) == pi && alive(row) && within_entity_reach(pi, row, 4.0);
+}
+
+// MerchantMenu.removed: "trader.setTradingPlayer(null)", whoever it was that traded.
+void Game::merchant_menu_closed(entity::Handle of, u32) {
+    if (const u32 row = ents_.resolve(of); row != kNone) set_trading_player(row, kNone);
+}
+
+// handleSelectTrade: "if (!menu.stillValid(player)) return; menu.setSelectionHint(selection); menu.tryMoveItems(selection)". What
+// moved goes out with the next look at the menu.
+void Game::on_select_trade(u32 pi, i32 selection) {
+    Player& p = players_[pi];
+    if (p.menu.kind() != Menu::Kind::kMerchant || !merchant_menu_valid(pi) || !may_work(p, -1)) return;
+    p.menu.select_trade(selection, menu_ctx(pi));
+    apply_effects(pi);
+    dirty_[pi] |= kEquipDirty;  // (what it held in its hand may lie on the counter now)
+}
+
+// AbstractVillager.notifyTrade, behind "offer.increaseUses()" (Menu::trade_taken): "ambientSoundTime =
+// -getAmbientSoundInterval(); rewardTradeXp(offer)". (CriteriaTriggers.TRADE: an advancement's.)
+void Game::merchant_traded(u32 pi, u32 offer) {
+    const u32 row = ents_.resolve(players_[pi].open_entity);
+    const Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
+    if (!m || offer >= m->offers.size()) return;
+    if (ai::Mind* const mind = mind_of(ents_.slot[row]))
+        mind->ambient_sound_time = -static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
+    if (const MerchantClass* const c = merchant_class(ents_.type[row]); c && c->reward_trade_xp) {
+        const item::Offer sold = m->offers[offer];
+        (this->*c->reward_trade_xp)(row, sold);
+    }
+}
+
+// AbstractVillager.notifyTradeUpdated: "if (ambientSoundTime > -getAmbientSoundInterval() + 20)" - once a second at the most.
+void Game::merchant_heard(u32 pi, bool valid) {
+    const u32 row = ents_.resolve(players_[pi].open_entity);
+    const MerchantClass* const c = row == kNone ? nullptr : merchant_class(ents_.type[row]);
+    ai::Mind* const mind = c ? mind_of(ents_.slot[row]) : nullptr;
+    if (!mind) return;
+    const i32 interval = static_cast<i32>(mobs::kMobs[mobs::kMobOf[mind->type]].ambient_interval);
+    if (mind->ambient_sound_time <= -interval + 20) return;
+    mind->ambient_sound_time = -interval;
+    make_sound(row, valid ? c->yes : c->no);
+}
+
+// ---------------------------------------------------------------------------- what else it keeps
+
+i32 Game::unhappy_counter(u32 row) const {
+    const Merchant* const m = merchants_.find(ents_.slot[row]);
+    return m ? m->unhappy : 0;
+}
+void Game::set_unhappy_counter(u32 row, i32 ticks) {
+    if (ticks == unhappy_counter(row)) return;
+    merchants_.make(ents_.slot[row]).unhappy = ticks;
+    // (DATA_UNHAPPY_COUNTER is told by the values a class shows: with its mind.)
+}
+
+ItemStack* Game::merchant_inventory(u32 row) { return merchants_.make(ents_.slot[row]).inventory; }
+
+// It is to be removed: whoever trades is shown what changed one last time, and its screen shuts.
+void Game::merchant_gone(u32 slot) {
+    const entity::Handle self = ents_.handle(ents_.by_slot(slot));
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (players_[pi].menu.kind() != Menu::Kind::kMerchant || players_[pi].open_entity != self) continue;
+        tell_menu(pi);
+        close_menu(pi, true);
+    }
+    if (const Merchant* const m = merchants_.find(slot); m && m->searching) end_merchant_map(self);
+    merchants_.drop(slot);
+}
+
+// ---------------------------------------------------------------------------- tags
+
+bool MerchantTag::any() const {
+    return has_offers || !due.empty() || std::ranges::any_of(inventory, [](const ItemStack& s) { return !s.empty(); });
+}
+
+// AbstractVillager.readAdditionalSaveData: "offers = input.read("Offers", MerchantOffers.CODEC).orElse(null);
+// readInventoryFromTag(input)" - InventoryCarrier's list of stacks, one after the other as SimpleContainer.addItem puts them.
+void read_merchant_tag(nbt::Tag tag, MerchantTag& out) {
+    if (const nbt::Tag offers = tag.get("Offers"); offers.type == nbt::kCompound)
+        out.has_offers = true, out.offers = item::offers_from_nbt(offers);
+    if (const nbt::Tag due = tag.get("DueTrades"); due.type == nbt::kList)
+        for (const nbt::Tag e : due.elements())
+            if (const u32 set = e.type == nbt::kString ? trades::find_set(e.str()) : trades::kNoSet;
+                set != trades::kNoSet && out.due.size() < trades::set_count())
+                out.has_offers = true, out.due.push_back(static_cast<u8>(set));
+    if (const nbt::Tag list = tag.get("Inventory"); list.type == nbt::kList)
+        for (const nbt::Tag e : list.elements()) {
+            ItemStack stack;
+            if (item::stack_from_nbt(e, stack, true) == item::Verdict::kOk) item::add_to(out.inventory, stack);
+        }
+}
+
+void Game::take_merchant_tag(u32 row, MerchantTag&& tag) {
+    if (!tag.any() && !merchants_.find(ents_.slot[row])) return;
+    drop_offers(row);
+    Merchant& m = merchants_.make(ents_.slot[row]);
+    m.has_offers = tag.has_offers;
+    m.offers = std::move(tag.offers);
+    m.due = std::move(tag.due);
+    std::ranges::move(tag.inventory, m.inventory);
+}
+
+// addAdditionalSaveData: `Offers` if it was asked for them, and `Inventory` whatever it holds.
+void Game::write_merchant_tag(u32 row, nbt::Writer& w) const {
+    static const Merchant kNothing;
+    const Merchant* m = merchants_.find(ents_.slot[row]);
+    if (!m) m = &kNothing;
+    if (m->has_offers) item::offers_to_nbt(m->offers, w, "Offers");
+    if (!m->due.empty()) {
+        w.begin_list("DueTrades", nbt::kString, static_cast<u32>(m->due.size()));
+        for (const u8 set : m->due) w.put_string(trades::set_name(set));
+    }
+    const u32 n = static_cast<u32>(std::ranges::count_if(m->inventory, [](const ItemStack& s) { return !s.empty(); }));
+    w.begin_list("Inventory", n ? nbt::kCompound : nbt::kEnd, n);
+    for (const ItemStack& s : m->inventory) {
+        if (s.empty()) continue;
+        w.begin_compound();
+        item::stack_to_nbt(s, w);
+        w.end_compound();
+    }
+}
+
+}  // namespace server

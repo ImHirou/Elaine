@@ -636,6 +636,30 @@ void put_int(base::ByteBuf& b, u32 v) {
     b.commit(proto::put_be32(p, v));
 }
 
+// `made` in the colour of `target` mixed with the dyes' (DyedItemColor.applyDyes).
+ItemStack dyed(const ItemStack& made, const ItemStack& target, std::span<const u8> dyes) {
+    // DyedItemColor.applyDyes(currentDye, dyes): the sums of each channel and of each colour's brightest
+    // channel; the channels' means in integers, then scaled in float until the brightest is the mean of the brightest.
+    i32 red = 0, green = 0, blue = 0, intensity = 0, colors = 0;
+    const auto add = [&](u32 rgb) {
+        const i32 r = static_cast<i32>(rgb >> 16 & 255), g = static_cast<i32>(rgb >> 8 & 255), b = static_cast<i32>(rgb & 255);
+        intensity += std::max(r, std::max(g, b));
+        red += r, green += g, blue += b;
+        ++colors;
+    };
+    const Patches::Found current = effective(target, component::kDyedColor);
+    if (current.state == State::kSet && current.value.size() == 4) add(load_be32(current.value.data()));
+    for (const u8 d : dyes) add(rc::kDyeDiffuse[d & 15]);
+    red /= colors, green /= colors, blue /= colors;
+    const float mean = static_cast<float>(intensity) / static_cast<float>(colors);
+    const float brightest = static_cast<float>(std::max(red, std::max(green, blue)));
+    // ARGB.color(0, r, g, b): each & 255
+    const auto scaled = [&](i32 v) { return static_cast<u32>(java_int(static_cast<float>(v) * mean / brightest)) & 255; };
+    base::ByteBuf rgb;
+    put_int(rgb, scaled(red) << 16 | scaled(green) << 8 | scaled(blue));
+    return with(made, component::kDyedColor, &rgb);
+}
+
 // DyeRecipe: one target and dyes (that have a DYE); the target's colour mixed with the dyes'.
 bool dye(const rc::Crafting& c, const Input& in, ItemStack& out) {
     if (in.count < 2) return false;
@@ -654,26 +678,10 @@ bool dye(const rc::Crafting& c, const Input& in, ItemStack& out) {
         }
     }
     if (!target || !n) return false;
-    // DyedItemColor.applyDyes(target's DYED_COLOR, dyes): the sums of each channel and of each colour's brightest
-    // channel; the channels' means in integers, then scaled in float until the brightest is the mean of the brightest.
-    i32 red = 0, green = 0, blue = 0, intensity = 0, colors = 0;
-    const auto add = [&](u32 rgb) {
-        const i32 r = static_cast<i32>(rgb >> 16 & 255), g = static_cast<i32>(rgb >> 8 & 255), b = static_cast<i32>(rgb & 255);
-        intensity += std::max(r, std::max(g, b));
-        red += r, green += g, blue += b;
-        ++colors;
-    };
-    const Patches::Found current = effective(*target, component::kDyedColor);
-    if (current.state == State::kSet && current.value.size() == 4) add(load_be32(current.value.data()));
-    for (u32 i = 0; i < n; ++i) add(rc::kDyeDiffuse[dyes[i]]);
-    red /= colors, green /= colors, blue /= colors;
-    const float mean = static_cast<float>(intensity) / static_cast<float>(colors);
-    const float brightest = static_cast<float>(std::max(red, std::max(green, blue)));
-    // ARGB.color(0, r, g, b): each & 255
-    const auto scaled = [&](i32 v) { return static_cast<u32>(java_int(static_cast<float>(v) * mean / brightest)) & 255; };
-    base::ByteBuf rgb;
-    put_int(rgb, scaled(red) << 16 | scaled(green) << 8 | scaled(blue));
-    out = with(with_components_of(c.result, c.count, *target), component::kDyedColor, &rgb);
+    const ItemStack made = with_components_of(c.result, c.count, *target);
+    u8 colors[9];
+    for (u32 i = 0; i < n; ++i) colors[i] = static_cast<u8>(dyes[i]);
+    out = dyed(made, *target, {colors, n});
     return true;
 }
 
@@ -1038,6 +1046,10 @@ bool special(const rc::Crafting& c, const Input& in, const CraftWorld* world, It
 }
 
 }  // namespace
+
+ItemStack with_dyes(const ItemStack& stack, std::span<const u8> dyes) {
+    return stack.empty() || dyes.empty() ? stack : dyed(stack.with_count(1), stack, dyes);
+}
 
 ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world, u32* recipe) {
     if (recipe) *recipe = kNoRecipe;

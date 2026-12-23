@@ -1518,6 +1518,8 @@ struct Game::MapWork {
     };
     std::vector<Answer> answers;  // where each leads; all of them: `done`
     bool done = false;
+    entity::Handle merchant =
+        0;               // no container's, but one of what this one sells (server/mobs/merchants.cpp): `pos` is where it is
     bool spill = false;  // the container is gone: what the table makes falls out where it stood
     bool dead = false;   // given up, with a search still out: it goes when that comes back
     // Who clicked, and how: the screen it asked for opens when the container is filled.
@@ -1531,7 +1533,7 @@ Game::MapWorkList::~MapWorkList() = default;
 
 Game::MapWork* Game::find_map_work(proto::BlockPos pos) {
     for (const auto& w : map_work_.list)
-        if (!w->dead && w->pos.x == pos.x && w->pos.y == pos.y && w->pos.z == pos.z) return w.get();
+        if (!w->dead && !w->merchant && w->pos.x == pos.x && w->pos.y == pos.y && w->pos.z == pos.z) return w.get();
     return nullptr;
 }
 
@@ -1544,6 +1546,32 @@ Game::MapWork* Game::begin_map_work(proto::BlockPos pos, std::string_view table,
     work.rows = std::move(rows);
     locate_for_map(work);
     return &work;
+}
+// ...and of an offer that is a map: the one it is, looked for from where its merchant stands. What came of it is told to
+// merchant_map_found - unless it is given up before (end_merchant_map).
+void Game::begin_merchant_map(entity::Handle merchant, proto::BlockPos at, u32 row) {
+    map_work_.list.push_back(std::make_unique<MapWork>());
+    MapWork& work = *map_work_.list.back();
+    work.pos = at;
+    work.merchant = merchant;
+    work.rows = {row};
+    locate_for_map(work);
+}
+void Game::end_merchant_map(entity::Handle merchant) {
+    for (const auto& w : map_work_.list)
+        if (!w->dead && w->merchant == merchant) return erase_map_work(w.get());
+}
+void Game::merchant_map_found(MapWork& work) {
+    const u32 row = ents_.resolve(work.merchant);
+    Merchant* const m = row == kNone ? nullptr : merchants_.find(ents_.slot[row]);
+    if (m) {
+        MapWork::Answer& answer = work.answers.front();
+        m->maps.push_back(
+            {work.rows.front(), answer.found, {answer.at[0], answer.at[1], answer.at[2]}, std::move(answer.watery)});
+        m->searching = false;
+    }
+    erase_map_work(&work);
+    if (m) draw_due_offers(ents_.slot[row]);
 }
 bool Game::same_loot(const MapWork& work, std::string_view table, i64 seed) { return work.table == table && work.seed == seed; }
 bool Game::map_work_done(const MapWork& work) { return work.done; }
@@ -1608,6 +1636,7 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     work.answers.push_back(std::move(answer));
     if (work.answers.size() < work.rows.size()) return locate_for_map(work);
     work.done = true;
+    if (work.merchant) return merchant_map_found(work);
     if (work.spill) {
         ItemStack items[Chest::kSlots];
         fill_loot(work.table, work.seed, work.pos, items, &work, nullptr);
@@ -1641,9 +1670,12 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
 ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work) {
     const MapWork::Answer& found = work.answers[answer];
     if (!found.found) return stack;  // "if (nearestMapStructure == null) return itemStack"
+    return found_map(stack, row, found.at, found.watery);
+}
+ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery) {
     const gen::loot::Map& map = gen::loot::kMaps[row];
-    const u32 id = new_map(found.at[0], found.at[2], map.zoom);
-    if (found.watery.size() == MapData::kSide * MapData::kSide) map_preview(found.watery.data(), *maps_[id]);
+    const u32 id = new_map(at[0], at[2], map.zoom);
+    if (watery.size() == MapData::kSide * MapData::kSide) map_preview(watery.data(), *maps_[id]);
     item::PatchBuilder patch(stack.patch());
     u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
     patch.set(item::component::kMapId, {number, static_cast<usize>(put_varint(number, id) - number)});
@@ -1653,8 +1685,8 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
     w.root(nbt::kCompound);
     w.begin_compound("+");
     w.put_string("type", gen::static_registry::kMapDecorationTypeNames[map.decoration]);
-    w.put_double("x", static_cast<double>(found.at[0]));
-    w.put_double("z", static_cast<double>(found.at[2]));
+    w.put_double("x", static_cast<double>(at[0]));
+    w.put_double("z", static_cast<double>(at[2]));
     w.put_float("rotation", 180.0f);
     w.end_compound();
     w.end_compound();

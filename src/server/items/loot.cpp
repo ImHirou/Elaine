@@ -435,6 +435,8 @@ struct Run {
                     }
                     enchant(stack, e, lv);
                     put(d, std::move(stack));
+                    // "(2 + random.nextInt(5 + level * 10)) + 3 * level", where ADDITIONAL_COST_COMPONENT_ALLOWED
+                    if (f.b && ctx.priced) d.extra_cost = (2 + next_int(5 + lv * 10)) + 3 * lv;
                     break;
                 }
                 case rows::func::kEnchantWithLevels: {  // EnchantWithLevelsFunction, EnchantmentHelper.enchantItem
@@ -451,6 +453,7 @@ struct Run {
                     }
                     for (u32 k = 0; k < got; ++k) enchant(stack, chosen[k].enchantment, chosen[k].level);
                     put(d, std::move(stack));
+                    if (f.add && ctx.priced && cost > 0) d.extra_cost = cost;
                     break;
                 }
                 case rows::func::kSetEnchantment: {  // SetEnchantmentsFunction
@@ -524,13 +527,25 @@ struct Run {
                     put(d, std::move(stack));
                     break;
                 }
-                case rows::func::kFiltered: {  // FilteredFunction: an ItemPredicate that asks for a MAP_ID
-                    const bool has = d.item != 0 && d.count > 0 && !d.shaped.empty() &&
-                                     item::effective(d.shaped, item::component::kMapId).state == item::Patches::State::kSet;
-                    if (has)
-                        apply(d, f.c, static_cast<u32>(f.a));
+                case rows::func::kFiltered: {  // FilteredFunction: an ItemPredicate of an item and one component
+                    if (passes(d, f.how, rows::kRefs[f.c]))
+                        apply(d, f.c + 1u, static_cast<u32>(f.a));
                     else
-                        apply(d, f.c + static_cast<u32>(f.a), static_cast<u32>(f.b));
+                        apply(d, f.c + 1u + static_cast<u32>(f.a), static_cast<u32>(f.b));
+                    break;
+                }
+                case rows::func::kSetRandomPotion:  // SetRandomPotionFunction: HolderSet.getRandomElement
+                    if (f.a != 0) d.potion = rows::kRefs[f.c + static_cast<u32>(next_int(f.a))];
+                    break;
+                case rows::func::kSetRandomDyes: {  // SetRandomDyesFunction: how many, then each (DyeColor.VALUES)
+                    i32 rolls = f.a;
+                    for (i32 k = 0; k < f.b; ++k) rolls += next_float() < rows::kFloats[f.c];
+                    u8 dyes[8];
+                    u32 many = 0;
+                    for (i32 k = 0; k < rolls && many < std::size(dyes); ++k) dyes[many++] = static_cast<u8>(next_int(16));
+                    if (many == 0) break;
+                    put(d, item::with_dyes(take(d), {dyes, many}));
+                    d.count = std::min(d.count, 1);  // "itemStack.copyWithCount(1)"
                     break;
                 }
                 case rows::func::kDiscard: d = Drop{0, 0, false}; break;  // DiscardItem: ItemStack.EMPTY
@@ -549,6 +564,20 @@ struct Run {
                 default: break;
             }
         }
+    }
+
+    // ItemPredicate.test of a FilteredFunction: of that item (kNone: of any), and what the filter says of its components.
+    static bool passes(const Drop& d, u32 filter, u32 item) {
+        if (d.item == 0 || d.count <= 0 || (item != rows::kNone && d.item != item)) return false;
+        const ItemStack stack = stack_of(d);
+        const u32 type = filter == rows::filter::kMapId          ? item::component::kMapId
+                         : filter == rows::filter::kDyedColor    ? item::component::kDyedColor
+                         : filter == rows::filter::kEnchantments ? item::component::kEnchantments
+                                                                 : item::component::kStoredEnchantments;
+        const item::Patches::Found has = item::effective(stack, type);
+        if (has.state != item::Patches::State::kSet) return false;
+        // (ItemEnchantments: the value begins with how many there are.)
+        return filter < rows::filter::kEnchantments || (!has.value.empty() && has.value[0] != 0);
     }
 
     // One of the drop as a stack, for a function that shapes a stack - and back. (The count stays
@@ -691,6 +720,12 @@ ItemStack goat_horn(u32 instrument) {
     ItemStack stack(gen::item::kGoatHorn, 1);
     set_varint(stack, item::component::kInstrument, instrument + 1);  // InstrumentComponent, a Holder: the entry's id and one
     return stack;
+}
+
+bool shape(const Context& ctx, u32 funcs, u32 n, Drop& d) {
+    Run run{ctx, nullptr};
+    run.apply(d, funcs, n);
+    return d.item != 0 && d.count > 0;
 }
 
 i32 chest_table(std::string_view name) {
