@@ -479,7 +479,8 @@ What the handlers do with the answers:
   counting it among its openers - and does nothing else; a click in a menu sends the menu back.
 - **The camera** (`Game::set_camera`, `tick_camera`: `ServerPlayer.setCamera` and the part of its
   `tick`): a spectator that clicks an entity (`spectator_action`: near enough, and one that can be
-  picked - not an item, not another spectator) is taken there and told (`set_camera`), is where
+  picked - not an item, not another spectator; of a dragon each part, never the whole: `docs/conventions/end.md`)
+  is taken there and told (`set_camera`), is where
   that entity is every tick after, and has its own eyes back when it sneaks, when the entity is
   gone, when it is teleported, and when it is a spectator no more. `teleport_to_entity` takes it
   to whom it names.

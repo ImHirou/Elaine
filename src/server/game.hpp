@@ -300,6 +300,10 @@ class Game {
         static constexpr entity::Handle kNoCamera = ~0ull;
         entity::Handle camera = kNoCamera;
         Abilities abilities() const { return abilities_of(mode, flying); }
+        // ...or a part of the dragon that `camera` is (an EnderDragonPart is an entity to it): which, and one; 0: none. And where
+        // that part was when it was last there: it stays where the dragon left it.
+        u8 camera_part = 0;
+        double camera_at[3] = {0, 0, 0};
         bool instabuild() const { return mode == GameType::kCreative; }  // hasInfiniteMaterials, preventsBlockDrops
         bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
         bool may_build() const { return abilities().may_build; }
@@ -992,7 +996,7 @@ class Game {
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
-    void set_camera(u32 pi, u32 row, bool move = true);
+    void set_camera(u32 pi, u32 row, bool move = true, u32 part = kNone);
     void tick_camera(u32 pi);
     bool within_entity_reach(u32 pi, const world::Aabb& box, double buffer) const;
     bool within_entity_reach(u32 pi, u32 row, double buffer) const { return within_entity_reach(pi, box_of(row), buffer); }

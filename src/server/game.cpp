@@ -561,7 +561,9 @@ void Game::prepare_tracker() {
     if (UNLIKELY(elsewhere)) {
         camera_rows_.resize(players_.size());
         for (u32 pi = 0; pi < players_.size(); ++pi)
-            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi) : ents_.resolve(players_[pi].camera);
+            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? vehicle_of(pi)
+                               : players_[pi].camera_part               ? kNone  // (a part has no attributes to be told of)
+                                                                        : ents_.resolve(players_[pi].camera);
     }
     tracker_.set_cameras(elsewhere ? camera_rows_.data() : nullptr, (elsewhere & entity::flag::kCameraAway) != 0);
 }
