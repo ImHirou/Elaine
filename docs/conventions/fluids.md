@@ -23,6 +23,7 @@ a row of `gen::mob_bucket::kRows` (the generator's, of the jar's `MobBucketItem`
 shows the int it is one of, what that is of a new one, which says it was in a bucket. That int is `entity::Cold::figure` - **less what
 a new one has**, so that an ordinary one keeps nothing - and is written by `Game::set_figure` alone, which marks it; a class's tag keys,
 components are cases in `mob_buckets.cpp`; what is drawn of one that comes by itself is its class's `finalize` hook (a fish's:
-`server/mobs/mob_fish.cpp`), or, of an axolotl, which does not think yet, a case there. A bucket's own tag (`BUCKET_ENTITY_DATA`) holds what `save_to_bucket` writes, is
+`server/mobs/mob_fish.cpp`; an axolotl's: `mob_axolotl.cpp`). A bucket's own tag (`BUCKET_ENTITY_DATA`) holds what `save_to_bucket` writes and what the
+class's hook `to_bucket` adds - how long an axolotl hunts nobody yet; `from_bucket` reads that -, is
 checked as any stack's value is, and one that would not fit leaves its mob where it is. By a hand and by a dispenser:
 `mob_probe -k pickup`.

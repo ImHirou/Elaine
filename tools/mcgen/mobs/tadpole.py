@@ -30,6 +30,11 @@ CLASSES = {
     },
 }
 
+# (Its numbers - the age it is a frog at, the forty ticks - are written into mob_tadpole.cpp, and held by nothing else.)
+HELD = {
+    FROG + "Tadpole": "9556ac9e7ab7",
+}
+
 BRAINS = {
     "Tadpole": {
         "class": FROG + "Tadpole",
