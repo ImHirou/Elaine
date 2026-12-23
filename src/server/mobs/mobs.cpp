@@ -21,7 +21,6 @@
 //   * teams (Entity.isAlliedTo: nobody is anybody's ally but an illager another's and what is tame its owner's, which takes
 //     no team: can_target);
 //   * what a mob picks up (server/mobs/pickup.cpp), what it uses in a hand (server/mobs/item_use.cpp);
-//   * a chunk's inhabited time, of how hard a place is (DifficultyInstance: nought);
 //   * minds packed in the order of creation: a mind takes the place of one of its type that is gone.
 //
 // A mob whose tag says NoAI has a mind like any other - its goals are told to an operator, it is heard, it
@@ -137,6 +136,23 @@ void* goal_state(ai::Mind& m, u32 kind) {
     return nullptr;
 }
 
+void end_own(ai::Mind& mind) {
+    // By a class's number: what ends what it keeps; null, where that is plain data or nothing.
+    static constexpr auto kEnds = []<usize... kNumbers>(std::index_sequence<kNumbers...>) {
+        constexpr auto end = []<class T>(std::type_identity<T>) -> void (*)(void*) {
+            if constexpr (!std::is_void_v<T>)
+                if constexpr (!std::is_trivially_destructible_v<T>) return [](void* at) { std::destroy_at(static_cast<T*>(at)); };
+            return nullptr;
+        };
+        return std::array<void (*)(void*), sizeof...(kNumbers)>{end(std::type_identity<typename OwnOf<kNumbers>::type>{})...};
+    }(std::make_index_sequence<mobs::kClassCount>{});
+    const u32 mob = mobs::kMobOf[mind.type];
+    for (const unsigned char cls : mobs::kChain[mob]) {
+        if (cls == mobs::kNoClass) break;
+        if (UNLIKELY(kEnds[cls] != nullptr)) kEnds[cls](mind.state() + kOwnAt[mob][cls]);
+    }
+}
+
 // ---------------------------------------------------------------------------- a mind is made, and ended
 
 // Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
@@ -189,6 +205,7 @@ void Game::make_mind(u32 slot) {
     mind_of_slot_[slot] = m;
     make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
     mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
+    if (const auto fn = hooks_of(m->type).ear) *fn(*m) = {};  // (nothing is heard, which is not nought: Vibration::kNone)
     if (const auto fn = hooks_of(m->type).made) fn(*this, *m);
     wake(slot);
 }
@@ -204,6 +221,7 @@ void Game::end_mind(u32 slot) {
     ai::nav_stop(m->nav, path_pool_);
     forget_stabbed(*m);
     end_brain(*m);
+    end_own(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
     minds_.pop_back();
@@ -506,13 +524,14 @@ bool Game::carries_mob(u32 row) const {
 
 // Mob.updateControlFlags, which Mob.tick ends in on every fifth of its ticks: what a mob steers neither goes, jumps nor looks of
 // its own accord - its goals that would do any of these stop, and are not asked -, and what sits in a boat does not jump. (A
-// raider's, Ravager.updateControlFlags, says it of raiders alone: a ravager has no mind here.)
+// class that says it otherwise - a ravager - has it in its hooks: `controls`.)
 void Game::update_control_flags(u32 row, ai::Mind& m) {
     if (tick_count_in_turn(m.slot) % 5 != 0) return;
     const u32 by = controlling_passenger(row), on = vehicle_of(row);
     const bool steered = by != kNone && entity_type::kInfo[ents_.type[by]].mob;
     const bool in_boat = on != kNone && entity::is_boat(ents_.type[on]);
-    m.disabled = jockeys::flags_denied(steered, in_boat);
+    const auto fn = hooks_of(m.type).controls;
+    m.disabled = UNLIKELY(fn != nullptr) ? fn(*this, row, by, in_boat) : jockeys::flags_denied(steered, in_boat);
 }
 
 // A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
@@ -554,7 +573,7 @@ bool Game::think_at_rest(u32 slot) {
     }
     // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
     if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
-        if (const bool swims = wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
+        if (const bool swims = !no_ai(at) && wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
             movers_[slot].body.wants_to_swim = swims, wake(slot);
     ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
@@ -756,7 +775,8 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         const u32 worn = head.item();
         if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
             (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper))
+            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
+            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
             percent = percent * 0.5;
     }
     return std::clamp(percent, 0.0, 10.0);
@@ -765,6 +785,7 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
 // LivingEntity.hasLineOfSight(target): from eye to eye - each its own (Entity.getEyeY): a young one's are lower than its
 // type's -, no block's collision shape in the way, and not further than 128.
 bool Game::has_line_of_sight(const MobTick& t, u32 target) {
+    if (const auto fn = hooks_of(t.mind.type).sees; UNLIKELY(fn != nullptr) && !fn(*this, t.row)) return false;
     const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
     const double to[3] = {ents_.x[target], ents_.y[target] + static_cast<double>(size_of(target).eyes), ents_.z[target]};
     const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
@@ -772,17 +793,21 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
 }
 
+// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's: "!isInvisible() && !isMarker()".
+bool Game::can_be_seen(u32 row) const {
+    if (row < players_.size() && (players_[row].spectator() || (ents_.flags[row] & entity::flag::kGone))) return false;
+    if (!alive(row)) return false;
+    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return true;
+    const entity::Cold* c = ents_.cold(row);
+    return !(c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker)));
+}
+
 // TargetingConditions.test(level, targeter, target), behind its selector: not itself, somebody that can be
 // seen at all (no spectator, alive), within the range times how visible it is - never under two blocks - and
 // in sight. (Of what is no fight: forNonCombat - the goals that fight come with their mobs.)
 bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
-    if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
-    if (!alive(target)) return false;                                // canBeSeenByAnyone
-    if (UNLIKELY(ents_.type[target] == entity_type::kArmorStand)) {  // ...and ArmorStand's: "!isInvisible() && !isMarker()"
-        const entity::Cold* c = ents_.cold(target);
-        if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
-    }
+    if (!can_be_seen(target)) return false;
     // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)".
     if (how.combat && (!can_attack(t.row, target) || UNLIKELY(allied(t.row, target)))) return false;
     if (how.range > 0.0) {
@@ -1099,11 +1124,11 @@ bool Game::can_attack(u32 row, u32 target) const {
         ((target < players_.size() && player_created(row)) || ents_.type[target] == entity_type::kCreeper))
         return false;
     // AbstractIllager.canAttack, before it: "if (target instanceof AbstractVillager && target.isBaby()) return false".
-    if (UNLIKELY(ents_.type[row] == entity_type::kVindicator) &&
-        (ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
-        age_of(target) < 0)
+    if (UNLIKELY(ents_.type[target] == entity_type::kVillager || ents_.type[target] == entity_type::kWanderingTrader) &&
+        listed(mobs::kIllagers, ents_.type[row]) && age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
+    if (const auto fn = hooks_of(ents_.type[target]).seen_as_enemy; UNLIKELY(fn != nullptr) && !fn(*this, target)) return false;
     if (target < players_.size()) {
         if (difficulty_ == Difficulty::kPeaceful) return false;
         const Player& p = players_[target];
@@ -1224,8 +1249,13 @@ bool Game::within_melee_range(const MobTick& t, u32 target) const {
         seat_of(on, target, seat);
         its.min[1] = std::max(seat[1], its.min[1]);
     }
-    return world::intersects(world::inflated(own, reach, 0.0, reach), its) &&
-           !(least > 0.0 && world::intersects(world::inflated(own, least, 0.0, least), its));
+    const auto of_its_class = hooks_of(t.mind.type).attack_box;
+    const auto reaches = [&](double by) {
+        world::Aabb box = world::inflated(own, by, 0.0, by);
+        if (UNLIKELY(of_its_class != nullptr)) of_its_class(*this, t.row, box);
+        return world::intersects(box, its);
+    };
+    return reaches(reach) && !(least > 0.0 && reaches(least));
 }
 
 // Mob.setAggressive: the bit of DATA_MOB_FLAGS_ID a client raises its arms for.
@@ -1377,21 +1407,23 @@ bool Game::monsters_burn() const {
 
 // ServerLevel.getCurrentDifficultyAt(pos).getEffectiveDifficulty() - DifficultyInstance.calculateDifficulty: the
 // difficulty's number times a scale that grows with the age of the world (from its third day to its sixtieth)
-// and with the moon, and - not here: a chunk's inhabited time is not counted, and is nought - with how long
-// players have been about the place.
-float Game::effective_difficulty(BlockPos) const {
+// and with the moon, and with how long players have been about the place (Chunk::inhabited). Where the chunk is not there,
+// neither of these two is asked: "localTime = 0; moonBrightness = 0.0f".
+float Game::effective_difficulty(BlockPos pos) const {
     if (difficulty_ == Difficulty::kPeaceful) return 0.0f;
     const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
     float scale = 0.75f;
     const float global = hit::clamp((static_cast<float>(total) + -72000.0f) / 1440000.0f, 0.0f, 1.0f) * 0.25f;
     scale = scale + global;
     float local = 0.0f;
-    local = local + hit::clamp(0.0f / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
+    const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+    const float here = chunk ? static_cast<float>(chunk->inhabited) : 0.0f;
+    local = local + hit::clamp(here / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
     // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
     // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
     static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
     const bool phases = type_of(kDimensions[dimension_]).has_moon;
-    const float moon = kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0];
+    const float moon = chunk ? kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0] : 0.0f;
     local = local + hit::clamp(moon * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;

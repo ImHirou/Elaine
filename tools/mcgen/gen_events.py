@@ -4,8 +4,8 @@
 Emitted file:
   game_events.hpp   per game event - its id is static_ids.hpp's - how far it is told (its notificationRadius), its frequency
                     (VibrationSystem.getGameEventFrequency) and the tags a listener asks (#vibrations,
-                    #ignore_vibrations_sneaking, #shrieker_can_listen); and the tags of blocks and items that muffle,
-                    stop and answer a vibration.
+                    #ignore_vibrations_sneaking, #shrieker_can_listen, #warden_can_listen, #allay_can_listen); and the tags of
+                    blocks and items that muffle, stop and answer a vibration.
 
 Every method of the jar that posts one is named in POSTS below, with where this server posts the same - or, after
 "left out:", why it does not. A method that is new, is gone, or posts another event stops the generator.
@@ -21,7 +21,9 @@ from mcgen import die, jar_for
 
 FLAGS = [("kVibration", 1, "vibrations", "a sculk sensor hears it"),
          ("kIgnoredSneaking", 2, "ignore_vibrations_sneaking", "nobody hears it of who sneaks"),
-         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it")]
+         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it"),
+         ("kWardenHears", 8, "warden_can_listen", "a warden hears it"),
+         ("kAllayHears", 16, "allay_can_listen", "an allay hears it, as a vibration")]
 
 # "Class.method": (its events, in the order of its code; where they are posted here). An event "*" is one the method is given.
 POSTS: dict[str, tuple[str, str]] = {
@@ -46,7 +48,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Entity.restituteMovementAfterCollisions": ("BOUNCE", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.applyMovementEmissionAndPlaySound": ("SWIM", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.vibrationAndSoundEffectsFromBlock": ("STEP", "server/entities/steps.cpp, told by phys::Body"),
-    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's; server/end/dragon.cpp (left out: what flaps by the count of its ticks - an allay, a bat, a bee, a phantom, a vex -, a parrot: none has a mind here)"),
+    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's, an allay's, and by the count of their ticks a bat's, a bee's, a phantom's and a vex's; server/end/dragon.cpp (left out: a parrot's: it has no mind here)"),
     "Entity.gameEvent": ("* *", "Game::game_event_of"),
     "Entity.checkFallDamage": ("HIT_GROUND", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.doWaterSplashEffect": ("SPLASH", "server/entities/steps.cpp, told by phys::Body"),
@@ -77,18 +79,18 @@ POSTS: dict[str, tuple[str, str]] = {
     "Chicken.aiStep": ("ENTITY_PLACE", "server/mobs/mob_animals.cpp"),
     "MushroomCow.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "AbstractHorse.handleEating": ("EAT", "server/mobs/mob_horse.cpp"),
-    "Fox$FoxEatBerriesGoal.pickSweetBerries": ("BLOCK_CHANGE", "left out: it has no mind here"),
-    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/shearing.cpp"),
+    "Fox$FoxEatBerriesGoal.pickSweetBerries": ("BLOCK_CHANGE", "server/mobs/mob_fox.cpp"),
+    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/mob_copper_golem.cpp"),
     "SnowGolem.aiStep": ("BLOCK_PLACE", "server/mobs/mob_snow_golem.cpp"),
     "SnowGolem.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
-    "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "left out: it has no mind here"),
-    "Panda.handleEating": ("EAT", "left out: it has no mind here"),
+    "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "server/mobs/mob_nautilus.cpp"),
+    "Panda.handleEating": ("EAT", "server/mobs/mob_panda.cpp"),
     "Rabbit$RaidGardenGoal.tick": ("BLOCK_CHANGE", "left out: it has no mind here"),
     "Sheep.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "Sniffer.emitDiggingParticles": ("ENTITY_ACTION", "server/mobs/mob_sniffer.cpp"),
     "Turtle$TurtleLayEggGoal.tick": ("BLOCK_PLACE", "server/mobs/mob_turtle.cpp"),
     "Turtle.aiStep": ("ENTITY_ACTION", "server/mobs/mob_turtle.cpp"),
-    "Wolf.tick": ("ENTITY_ACTION", "left out: it has no mind here"),
+    "Wolf.tick": ("ENTITY_ACTION", "server/mobs/mob_wolf.cpp"),
     "EnderDragon.kill": ("ENTITY_DIE", "server/end/dragon.cpp"),
     "EnderDragon.tickDeath": ("ENTITY_DIE", "server/end/dragon.cpp"),
     "ArmorStand.hurtServer": ("ENTITY_DAMAGE", "server/entities/damage.cpp"),
@@ -104,18 +106,18 @@ POSTS: dict[str, tuple[str, str]] = {
     "Enderman$EndermanLeaveBlockGoal.tick": ("BLOCK_PLACE", "server/mobs/mob_enderman.cpp"),
     "Enderman$EndermanTakeBlockGoal.tick": ("BLOCK_DESTROY", "server/mobs/mob_enderman.cpp"),
     "Enderman.teleport": ("TELEPORT", "server/mobs/mob_enderman.cpp"),
-    "Ravager.roar": ("ENTITY_ACTION", "left out: it has no mind here"),
+    "Ravager.roar": ("ENTITY_ACTION", "server/mobs/mob_ravager.cpp"),
     "Shulker.teleportSomewhere": ("TELEPORT", "server/mobs/mob_shulker.cpp"),
     "Shulker.setRawPeekAmount": ("CONTAINER_CLOSE CONTAINER_OPEN", "server/mobs/mob_shulker.cpp"),
-    "Witch.aiStep": ("DRINK", "left out: it has no mind here"),
+    "Witch.aiStep": ("DRINK", "server/mobs/mob_witch.cpp"),
     "Creaking.hurtServer": ("ENTITY_ACTION", "server/mobs/mob_creaking.cpp"),
     "Creaking.aiStep": ("ENTITY_ACTION", "server/mobs/mob_creaking.cpp"),
     "Creaking.activate": ("ENTITY_ACTION", "server/mobs/mob_creaking.cpp"),
     "Creaking.deactivate": ("ENTITY_ACTION", "server/mobs/mob_creaking.cpp"),
     "SulfurCube.primeTime": ("PRIME_FUSE", "left out: it has no mind here"),
     "SulfurCube.mobInteract": ("SHEAR ENTITY_INTERACT", "server/mobs/shearing.cpp"),
-    "Evoker$EvokerAttackSpellGoal.createSpellEntity": ("ENTITY_PLACE", "left out: it has no mind here"),
-    "Evoker$EvokerSummonSpellGoal.performSpellCasting": ("ENTITY_PLACE", "left out: it has no mind here"),
+    "Evoker$EvokerAttackSpellGoal.createSpellEntity": ("ENTITY_PLACE", "server/mobs/mob_evoker.cpp"),
+    "Evoker$EvokerSummonSpellGoal.performSpellCasting": ("ENTITY_PLACE", "server/mobs/mob_evoker.cpp"),
     "Bogged.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "Player.actuallyHurt": ("ENTITY_DAMAGE", "server/entities/damage.cpp"),
     "Player.interactOn": ("ENTITY_INTERACT", "server/mobs/interact.cpp"),
@@ -226,7 +228,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "TripWireHookBlock.emitState": ("BLOCK_ACTIVATE BLOCK_DEACTIVATE BLOCK_ATTACH BLOCK_DETACH", "server/redstone/detectors.cpp"),
     "TurtleEggBlock.decreaseEggs": ("BLOCK_DESTROY", "server/blocks/eggs.cpp"),
     "TurtleEggBlock.randomTick": ("BLOCK_CHANGE BLOCK_DESTROY", "server/blocks/eggs.cpp"),
-    "BeehiveBlockEntity.addOccupant": ("BLOCK_CHANGE", "left out: it has no mind here"),
+    "BeehiveBlockEntity.addOccupant": ("BLOCK_CHANGE", "server/blocks/hives.cpp"),
     "BeehiveBlockEntity.releaseOccupant": ("BLOCK_CHANGE", "server/blocks/hives.cpp"),
     "CampfireBlockEntity.cookTick": ("BLOCK_CHANGE", "server/blocks/campfires.cpp"),
     "CampfireBlockEntity.placeFood": ("BLOCK_CHANGE", "server/blocks/campfires.cpp"),

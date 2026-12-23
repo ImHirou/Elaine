@@ -6,8 +6,7 @@
 //
 // What is NOT here:
 //   * what is no mob, but a boat, a cart, a stand, a knot and what hangs - a villager's trades;
-//   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
-//     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby;
+//   * a spawn egg on a mob whose class is not ported (an AgeableMob's young one is made by its getBreedOffspring);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
@@ -72,8 +71,10 @@ Game::Used Game::interact_on(u32 pi, u32 row, u32 hand, double y) {
     };
     // Mob.interact: "if (!isAlive()) return PASS"; a name tag and a spawn egg come before the mob's own answer.
     if (entity_type::kInfo[ents_.type[row]].mob && row >= players_.size()) {
-        // CamelHusk.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
-        if (UNLIKELY(ents_.type[row] == entity_type::kCamelHusk)) ents_.make_cold(row).bits |= entity::cold::kPersistent;
+        // CamelHusk.interact, AbstractNautilus.interact: "setPersistenceRequired()", whatever comes of the hand - and then Mob's.
+        if (const u32 type = ents_.type[row];
+            UNLIKELY(type == entity_type::kCamelHusk || type == entity_type::kNautilus || type == entity_type::kZombieNautilus))
+            ents_.make_cold(row).bits |= entity::cold::kPersistent;
         if (dead_or_dying(row)) return Used::kPass;
         const ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
         if (!held.empty() && held.item() == gen::item::kNameTag) {
@@ -142,9 +143,10 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
 // AgeableMob, what its class makes of itself and itself (getBreedOffspring); of any other, a new one of its type
 // ("type.create(level, EntitySpawnReason.SPAWN_ITEM_USE)": no finalizeSpawn, so nothing of a zombie's is drawn) -
 // and then "offspring.setBaby(true); if (!offspring.isBaby()) return Optional.empty()": of the ported classes only
-// Zombie's (and so its subclasses') and Zoglin's setBaby make one young, Mob's own does nothing, and of a creeper,
-// a skeleton, a golem nothing is made - nor of a frog, which is an AgeableMob that is never young (canBeABaby).
-// (Piglin's would too: not ported.) PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something was.
+// Zombie's (and so its subclasses'), Zoglin's and what a class has a hook for - Piglin's (ClassHooks::set_baby) - make one young,
+// Mob's own does nothing, and of a creeper, a skeleton, a golem, a piglin brute nothing is made - nor of a frog, which is an
+// AgeableMob that is never young (canBeABaby). PASS where nothing was made, and the mob is asked; SUCCESS_SERVER where something
+// was.
 Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
@@ -158,14 +160,16 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     const bool ageable = (mob.classes & mobs::kClassAgeableMob) != 0;
     // (Of a class that says itself what its young one is, that is known once it is drawn.)
     const bool says = ageable && hooks_of(type).offspring != nullptr;
+    const auto its_own = hooks_of(type).set_baby;
     if (ageable ? !says && (mob.offspring == mobs::kNoOffspring || !can_be_baby(mob.offspring))
-                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)))
+                : !(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin)) && !its_own)
         return Used::kPass;
     // Both end in EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no
     // monster - before anything is drawn. (The getBreedOffspring of Cow, Sheep, Chicken, Pig, MushroomCow, Armadillo,
     // Camel, Hoglin, Sniffer, Goat and Frog: "EntityTypes.<its type>.create(level, EntitySpawnReason.BREEDING)" first.)
     if ((!says && !can_spawn(ageable ? mob.offspring : type)) || ents_.full()) return Used::kPass;
     if (!may_use(pi, held)) return Used::kFail;
+    const u32 its = ents_.slot[row];
     u32 slot;
     if (ageable) {
         const Offspring young = offspring_of(row, row);
@@ -175,7 +179,9 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     } else {
         slot = summon(type, x, y, z, 0.0f);
         const u32 baby = ents_.by_slot(slot);
-        if (mob.classes & mobs::kClassZombie)
+        if (its_own)
+            its_own(*this, baby, true);
+        else if (mob.classes & mobs::kClassZombie)
             set_baby_zombie(baby, true);
         else
             set_baby_zoglin(baby, true);
@@ -193,15 +199,17 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         const bool loot = random_float() < 0.55f * special_multiplier(at);
         c.bits = static_cast<u16>(loot ? c.bits | entity::cold::kPickUpLoot : c.bits & ~entity::cold::kPickUpLoot);
     }
+    if (const auto fn = hooks_of(type).egg_used; UNLIKELY(fn != nullptr)) fn(*this, ents_.by_slot(its), pi, ents_.by_slot(slot));
     return Used::kSuccessServer;
 }
 
 // Entity.applyComponentsFromItemStack(stack), of a mob an egg makes: over what finalizeSpawn, or its parent, gave it, and
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
-// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
-// "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs.
+// and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Wolf its two
+// and "wolf/collar", Horse "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", ZombieNautilus
+// "zombie_nautilus/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Fox "fox/variant", Shulker
+// "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager "villager/variant", and the
+// seven that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {
@@ -226,8 +234,16 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
             variant = co::kChickenVariant, sound = co::kChickenSoundVariant;
             variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
             break;
+        case entity_type::kWolf:
+            variant = co::kWolfVariant, sound = co::kWolfSoundVariant;
+            variants = reg::wolf_variant::kCount, sounds = reg::wolf_sound_variant::kCount;
+            if (const i32 collar = value(co::kWolfCollar, 16); collar >= 0) ents_.set_shown(row, ed::wolf::kCollarColor, collar);
+            break;
         case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
         case entity_type::kFrog: variant = co::kFrogVariant, variants = reg::frog_variant::kCount; break;
+        case entity_type::kZombieNautilus:
+            variant = co::kZombieNautilusVariant, variants = reg::zombie_nautilus_variant::kCount;
+            break;
         // Horse.setVariant, Llama.setVariant: its coat - of a horse the low byte alone, its markings stay.
         case entity_type::kHorse:
             if (const i32 coat = value(co::kHorseVariant, 7); coat >= 0) {
@@ -250,6 +266,9 @@ void Game::take_stack_components(u32 row, const ItemStack& stack) {
                 set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
             return;
         }
+        case entity_type::kFox:  // Fox.setVariant: red, or white
+            if (const i32 kind = value(co::kFoxVariant, 2); kind >= 0) ents_.set_shown(row, ed::fox::kType, kind);
+            return;
         case entity_type::kShulker: {
             const i32 colour = value(co::kShulkerColor, 16);
             if (colour < 0) return;

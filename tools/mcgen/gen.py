@@ -2151,12 +2151,11 @@ namespace block_flag {
                         for i, what, power, unc, name in shots) +
                 "};\n}  // namespace dispenser\n\n")
     # What a sulfur cube swallows (SulfurCube.isSwallowableItem; DispenserBlock.getDefaultDispenseMethod), what shears take off a
-    # copper golem (CopperGolem.readyForShearing), what the young of those without a mind eat out of a hand.
+    # copper golem (CopperGolem.readyForShearing), what a young cube eats out of a hand.
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
     for const, tag, what in (("kSulfurCubeSwallowable", "sulfur_cube_swallowable", "SulfurCube.isSwallowableItem"),
                              ("kShearableFromCopperGolem", "shearable_from_copper_golem", "CopperGolem.readyForShearing"),
-                             ("kSulfurCubeFood", "sulfur_cube_food", "SulfurCube.isFood"),
-                             ("kAxolotlFood", "axolotl_food", "Axolotl.isFood"), ("kTadpoleFood", "frog_food", "Tadpole.isFood")):
+                             ("kSulfurCubeFood", "sulfur_cube_food", "SulfurCube.isFood")):
         if not item_tags.get(f"minecraft:{tag}"):
             die(f"the item tag #{tag} is gone, or empty: {what} asked it - read it again")
         ids = sorted(item_tags[f"minecraft:{tag}"])
@@ -2260,7 +2259,7 @@ namespace proto::gen {
             overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "DecoratedPotBlock")]
             # (BeehiveBlock.getDrops lets the bees out when what blew it up was TNT, a creeper, a wither or its skull, a
             # minecart of TNT - Game::explode - and drops what its table says; its onExplosionHit is Block's, then the
-            # bees about it angered: bees with a mind, of which there are none.)
+            # bees about it are angered - Game::anger_bees_near.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
                                                                                 ("onExplosionHit", "BeehiveBlock"))]
             # (CreakingHeartBlock.onExplosionHit is Block's too, behind its own: the creaking it made is gone, and a player who
@@ -2601,9 +2600,10 @@ namespace proto::gen {
         die("#supports_frogspawn is not minecraft:water alone, of the fluids, and no block: read FrogspawnBlock.mayPlaceOn again")
     for cname, tag in (("kLilyPadBlocks", "supports_lily_pad"), ("kNoSnowLayer", "cannot_support_snow_layer"),
                        ("kSnowLayerOverride", "support_override_snow_layer"),
-                       # ...what a sniffer's egg hatches sooner on, what a turtle's egg hatches on, what a wither is built of
+                       # ...what a sniffer's egg hatches sooner on, what a turtle's egg hatches on, what a wither is built of, and
+                       # what neither it nor a blue skull of its breaks
                        ("kSnifferEggBoost", "sniffer_egg_hatch_boost"), ("kSand", "sand"),
-                       ("kWitherBase", "wither_summon_base_blocks")):
+                       ("kWitherBase", "wither_summon_base_blocks"), ("kWitherImmune", "wither_immune")):
         members = sorted(by_id[i]["name"] for i in tagged(tag))
         meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
                           ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
@@ -3493,6 +3493,8 @@ ENTITY_DATA_CLASSES = [
     ("thrown_trident", "net.minecraft.world.entity.projectile.arrow.ThrownTrident", "abstract_arrow"),
     # (AbstractHurtingProjectile, between Projectile and it, defines nothing.)
     ("fireball", "net.minecraft.world.entity.projectile.hurtingprojectile.Fireball", "entity"),
+    # A wither's skull: whether it is a blue one, which is slower and breaks what resists.
+    ("wither_skull", "net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull", "entity"),
     # A fishing hook: whom it is in, and whether something bites.
     ("fishing_hook", "net.minecraft.world.entity.projectile.FishingHook", "entity"),
     # A crystal of the end: where its beam goes, and whether it stands on its slab.
@@ -3555,15 +3557,12 @@ SHOWN_BY_HAND = {
                      "frog", "tamable_animal", "zombie_nautilus", "horse", "abstract_chested_horse", "llama", "strider", "creaking", "abstract_fish", "pufferfish",
                      "salmon", "tropical_fish", "tadpole"], "all"),
     "zombie": ["kBaby", "kDrownedConversion"], "zombie_villager": ["kVillagerData"], "villager": ["kVillagerData"],
-    "cat": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
+    "cat": ["kVariant", "kSoundVariant"], "wolf": ["kVariant", "kSoundVariant"], "axolotl": ["kVariant", "kFromBucket"], "sulfur_cube": ["kFromBucket"],
 }
 # How a serializer's value is written, of those a mob has; and what a default is that is no number in the text of defineSynchedData.
 SHOWN_AS = {"BYTE": "kByte", "BOOLEAN": "kBool", "INT": "kVarint", "LONG": "kLong", "OPTIONAL_LIVING_ENTITY_REFERENCE": "kUuid",
-            "WOLF_VARIANT": "kVarint", "WOLF_SOUND_VARIANT": "kVarint", "COPPER_GOLEM_STATE": "kVarint", "WEATHERING_COPPER_STATE": "kVarint"}
+            "COPPER_GOLEM_STATE": "kVarint", "WEATHERING_COPPER_STATE": "kVarint"}
 SHOWN_DEFAULT = {
-    # (a registry's id, by its name) VariantUtils.getDefaultOrAny(registryAccess(), WolfVariants.DEFAULT): PALE; the classic sounds
-    "VariantUtils.getDefaultOrAny(this.registryAccess(), WolfVariants.DEFAULT)": ("wolf_variant", "pale"),
-    "wolfSoundVariants.get(WolfSoundVariants.CLASSIC).or(&Registry.getAny[wolfSoundVariants]).orElseThrow()": ("wolf_sound_variant", "classic"),
     # (constants of the enums, by id) Wolf's collar: DyeColor.RED; Cat's too
     "Integer.valueOf(DEFAULT_COLLAR_COLOR.getId())": 14,
     "Integer.valueOf(Fox$Variant.DEFAULT.getId())": 0, "Integer.valueOf(Parrot$Variant.DEFAULT.id)": 0, "Integer.valueOf(Rabbit$Variant.DEFAULT.id)": 0,
@@ -3605,10 +3604,8 @@ PORTAL_DELAY = {"Entity": 300, "Player": 10, "Projectile": 2, "VehicleEntity": 1
 NO_PORTAL = {"Marker", "Interaction", "Display", "BlockAttachedEntity"}
 # Entity.canUsePortal, which a portal asks of whoever is in it before anything else: the classes that say. LivingEntity's asks
 # whether it sleeps besides, a ThrowableProjectile's nothing at all: Game::can_use_portal, which is all that anything here needs.
-# An EnderDragon no portal ever takes ("return false"), nor a FishingHook. A Creaking's: "!isHeartBound() &&
+# An EnderDragon no portal ever takes ("return false"), nor a WitherBoss, nor a FishingHook. A Creaking's: "!isHeartBound() &&
 # super.canUsePortal(ignorePassenger)" - can_use_portal asks for its heart.
-# FOR WHOEVER PORTS IT - the last of them has no tick here yet, so nobody asks: a WitherBoss no portal takes either.
-# can_use_portal has to say so before one moves.
 CAN_USE_PORTAL = {"Entity", "LivingEntity", "ThrowableProjectile", "EnderDragon", "WitherBoss", "FishingHook", "Creaking"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 

@@ -255,7 +255,11 @@ enum class BlastRule : u8 {
     // MinecartTNT.getBlockExplosionResistance, shouldBlockExplode, of one that is primed: a rail and what lies under one resist
     // nothing, and stay.
     kSparesRails,
+    // WitherSkull.getBlockExplosionResistance, of a blue one: "isDangerous() && WitherBoss.canDestroy(block) ? Math.min(0.8f,
+    // resistance) : resistance".
+    kBlueSkull,
 };
+bool wither_breaks(BlockState state);  // WitherBoss.canDestroy
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
                      BlastScratch& scratch, std::vector<BlockAt>& out, BlastRule rule = BlastRule::kPlain);
 

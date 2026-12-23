@@ -17,11 +17,9 @@
 // is shown as (what is thrown) or picked up as (an arrow), who shot it - and a Shot by its slot for the rest.
 // Every one is made by add_shot, whoever asks: a hand, a bow, a dispenser, a command, a chunk that comes back.
 //
-// What is NOT here:
-//   * the other projectiles - a wither's skull: they stay where they are put (a firework rocket: server/entities/
-//     fireworks.cpp; a trident: tridents.cpp; a fishing hook: fishing.cpp; a wind charge, a ghast's fireball, and how a blow
-//     throws them back: wind_charges.cpp);
-//   * the world border.
+// What is elsewhere: a firework rocket (server/entities/fireworks.cpp), a trident (tridents.cpp), a fishing hook (fishing.cpp),
+// a wind charge, a ghast's fireball, and how a blow throws those back (wind_charges.cpp), a wither's skull
+// (server/mobs/wither_skulls.cpp). What is NOT here: the world border.
 #include <algorithm>
 #include <cmath>
 
@@ -84,6 +82,7 @@ u8 Game::shot_kind(u32 type) {
         case entity_type::kFishingBobber: return kShotHook;
         case entity_type::kLlamaSpit: return kShotSpit;
         case entity_type::kFireball: return kShotLargeFireball;
+        case entity_type::kWitherSkull: return kShotWitherSkull;
         default: return kNoShot;
     }
 }
@@ -110,10 +109,13 @@ ItemStack Game::default_shot_item(u8 kind) {
                                      gen::item::kEnderEye,
                                      0,
                                      gen::item::kFireCharge,
+                                     0,
                                      0};
     static_assert(std::size(kItems) == kShotKinds && kShotBullet == 6 && kShotDragonFireball == 11 && kShotRocket == 12 &&
-                  kShotTrident == 13 && kShotEye == 16 && kShotHook == 17 && kShotLargeFireball == 18 && kShotSpit == 19);
-    if (!has_item(kind)) return {};  // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge, a hook, spit)
+                  kShotTrident == 13 && kShotEye == 16 && kShotHook == 17 && kShotLargeFireball == 18 && kShotSpit == 19 &&
+                  kShotWitherSkull == 20);
+    // (a ShulkerBullet is no item's, nor is a DragonFireball, a wind charge, a hook, spit, a WitherSkull)
+    if (!has_item(kind)) return {};
     return ItemStack(kItems[kind], 1);
 }
 
@@ -125,7 +127,8 @@ const phys::Kind& Game::body_of_shot(u8 kind) {
         case kShotSplashPotion:
         case kShotLingeringPotion: return phys::kPotion;
         case kShotExperienceBottle: return phys::kExperienceBottle;
-        case kShotSmallFireball: return phys::kHurting;
+        case kShotSmallFireball:
+        case kShotWitherSkull: return phys::kHurting;  // (a blue one is slower: phys::kBlueSkull, which tick_fireball takes)
         case kShotLargeFireball:  // (EntityTypes.FIREBALL: a block wide as well)
         case kShotDragonFireball: return phys::kDragonFireball;
         case kShotWindCharge:
@@ -933,6 +936,7 @@ bool Game::shot_hit_entity(u32 slot, entity::Handle target, const double at[3]) 
         return turned;
     }
     if (kind == kShotLargeFireball) return large_fireball_hit(slot, target, at, nullptr), false;  // (wind_charges.cpp, too)
+    if (kind == kShotWitherSkull) return wither_skull_hit(slot, target, at, nullptr), false;      // (mobs/wither_skulls.cpp)
     if (kind == kShotSpit) {
         spit_hit_entity(slot, row);  // (server/mobs/mob_llama.cpp)
         shot_landed(slot, itself, at[0], at[1], at[2]);
@@ -1091,6 +1095,7 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
         return shot_landed_in(slot, {hit.x, hit.y, hit.z});
     }
     if (kind == kShotLargeFireball) return large_fireball_hit(slot, 0, hit.at, &hit);  // (wind_charges.cpp)
+    if (kind == kShotWitherSkull) return wither_skull_hit(slot, 0, hit.at, &hit);      // (server/mobs/wither_skulls.cpp)
     // (A potion's onHitBlock puts out what burns there before the event of it is posted: potion_hit does both.)
     if (potion_kind(kind)) return potion_hit(slot, 0, hit.at, &hit);
     shot_landed_in(slot, {hit.x, hit.y, hit.z});
@@ -1131,7 +1136,8 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
     const BlockInfo& info = world::block_info_of(state);
     const BlockPos pos{hit.x, hit.y, hit.z};
     const Shot& s = shots_[slot];
-    const bool burns = movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
+    // Entity.isOnFire; WitherSkull's: "return false".
+    const bool burns = movers_[slot].body.fire_ticks > 0 && s.kind != kShotWitherSkull;
     switch (info.kind) {
         case block_kind::kTarget: {
             // TargetBlock.updateRedstoneOutput -> getRedstoneStrength: by how far from the middle of the face that
@@ -1385,7 +1391,7 @@ void Game::shot_knocks(u32 slot, u32 victim, u32 owner) {
 
 // ---------------------------------------------------------------------------- what nothing moves
 
-// Where what nothing moves is (still_grid_): an allay, a bat, a painting - what Game::summon and a chunk that comes
+// Where what nothing moves is (still_grid_): a mannequin, a painting - what Game::summon and a chunk that comes
 // back leave standing where they are. Kept so that what flies finds them (pickable_in).
 void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));

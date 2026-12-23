@@ -19,7 +19,6 @@
 //
 // What is NOT here:
 //   * the ghast, which shoots none: it has no mind yet (one is summoned, or was hit back by somebody);
-//   * the bees that a burst at their hive angers (BeehiveBlock.onExplosionHit): a bee has no mind yet;
 //   * the look of an owner who is in another dimension: vanilla finds that one in any level, and what its arrow hits goes the
 //     way it looks there; here a game reads its own alone, and the charge goes on as it went - and is that one's all the same
 //     (shot_redirects);

@@ -110,8 +110,11 @@ TEST(Swim, AWideOneNeedsWaterAllThroughItsBox) {
     const ai::Self self = swimmer(entity_type::kGuardian, 0.5, kMidY, 0.5, 1.2f, 0.85f);  // (its corner is at -0.1: x -1, z -1)
     EXPECT_EQ(neighbours(tank, self, mobs::kNavWaterBound).size(), 10u);
     tank.dim.set_block(1, kMidY, -1, state_of("minecraft:stone"));
-    for (const Cell& c : neighbours(tank, self, mobs::kNavWaterBound))
-        EXPECT_NE(c.x, 0);  // (0 and 1 are the cells of its box there)
+    // It begins at (-1, -1), and with its box at x 0 it is in 0 and 1: the cell to that side is none, and neither is a corner
+    // that is reached by it. The three others beside it, the two above and below and the two corners of the far side are left.
+    const std::vector<Cell> left = neighbours(tank, self, mobs::kNavWaterBound);
+    EXPECT_EQ(left.size(), 7u);
+    for (const Cell& c : left) EXPECT_NE(c.x, 0);
 }
 
 // A cell of air over water is BREACH: to a dolphin a neighbour, eight dearer each time it is looked at; to nobody else.

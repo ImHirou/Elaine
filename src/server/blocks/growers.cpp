@@ -713,34 +713,44 @@ void Game::tick_chorus_flower(BlockState state, BlockPos pos) {
 
 // ---------------------------------------------------------------------------- hands, and bone meal
 
-// useItemOn / useWithoutItem of a berry bush and of cave vines: a hand picks the berries (the block's interact
-// loot table, popped out of it), which is heard; the bush is at its second stage again, the vine bare.
+// Whether cave vines have berries on them (CaveVines.hasGlowBerries: "state.hasProperty(BERRIES) && state.getValue(BERRIES)").
+bool Game::has_glow_berries(BlockState state) {
+    const BlockInfo& info = world::block_info_of(state);
+    return (info.kind == block_kind::kGrowHead || info.kind == block_kind::kGrowBody) && Growing(info).has_berries(state);
+}
+
+// SweetBerryBushBlock.useWithoutItem, of a bush that has berries, and CaveVines.use, of vines that do: `who` - a player's hand,
+// and of the vines a fox's mouth - picks them (the block's interact loot table, popped out of it), which is heard; the bush is at
+// its second stage again, the vine bare.
+void Game::pick_berries(BlockPos pos, BlockState state, u32 who) {
+    const BlockInfo& info = world::block_info_of(state);
+    const bool bush = info.kind == block_kind::kBerryBush;
+    const u32 table = bush ? loot::kHarvestSweetBerryBush : loot::kHarvestCaveVine;
+    const u32 sound = bush ? gen::sound::kBlockSweetBerryBushPickBerries : gen::sound::kBlockCaveVinesPickBerries;
+    const BlockState picked = static_cast<BlockState>(bush ? info.first_state + 1 : state + 1);
+    const entity::Handle picker = ents_.handle(who);
+    std::vector<ItemStack> berries;
+    block_drops(state, pos, ItemStack(), true, berries, table);
+    for (ItemStack& stack : berries) pop_resource(pos, std::move(stack));
+    // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
+    play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 0.8f + random_float() * 0.4f);
+    set_block(pos, picked, kUpdateClients);
+    game_event(events::kBlockChange, pos, ents_.resolve(picker), picked);
+}
+
+// useItemOn / useWithoutItem of a berry bush and of cave vines.
 Game::Used Game::use_grower(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
     const BlockInfo& info = world::block_info_of(state);
-    u32 table = 0, sound = 0;
-    BlockState picked = state;
-    float low = 0.8f, span = 0.4f;
     if (info.kind == block_kind::kBerryBush) {
         const u32 age = state - info.first_state;
         // SweetBerryBushBlock.useItemOn: bone meal on a bush that is not grown is the bone meal's business.
         if (age != 3 && held.item() == gen::item::kBoneMeal) return Used::kPass;
         if (age <= 1) return Used::kPass;
-        table = loot::kHarvestSweetBerryBush, sound = gen::sound::kBlockSweetBerryBushPickBerries;
-        picked = static_cast<BlockState>(info.first_state + 1);
-    } else {
-        const Growing g(info);
-        if (!g.has_berries(state)) return Used::kPass;
-        table = loot::kHarvestCaveVine, sound = gen::sound::kBlockCaveVinesPickBerries;
-        picked = static_cast<BlockState>(state + 1);
+    } else if (!Growing(info).has_berries(state)) {
+        return Used::kPass;
     }
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;  // (useWithoutItem: the main hand's alone)
-    std::vector<ItemStack> berries;
-    block_drops(state, pos, ItemStack(), true, berries, table);
-    for (ItemStack& stack : berries) pop_resource(pos, std::move(stack));
-    // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
-    play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, low + random_float() * span);
-    set_block(pos, picked, kUpdateClients);
-    game_event(events::kBlockChange, pos, pi, picked);
+    pick_berries(pos, state, pi);
     return Used::kSuccess;
 }
 

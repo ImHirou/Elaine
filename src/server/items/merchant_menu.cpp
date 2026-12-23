@@ -31,7 +31,9 @@ void Menu::trade_changed(const Ctx& cx) {
         }
         if (offer >= 0 && !sold_out(offer)) {
             trade_active_ = offer;
-            table_result_ = (*offers)[static_cast<usize>(offer)].result;  // assemble(): a copy
+            // "setItem(2, offer.assemble())": a copy - and of what a tag says is sold by more than a stack, a stack (limitSize).
+            const ItemStack& sold = (*offers)[static_cast<usize>(offer)].result;
+            table_result_ = sold.with_count(std::min(sold.count(), sold.max_stack()));
         } else {
             table_result_ = {};
         }
@@ -80,6 +82,13 @@ void Menu::pay_from_inventory(i32 slot, const item::Cost& cost, const Ctx& cx) {
         set(slot, std::move(paid), cx);
         if (full) return;
     }
+}
+
+// What it could take is of offers that are its merchant's no more (Game::drop_offers).
+void Menu::forget_trade() {
+    if (kind_ != Kind::kMerchant) return;
+    trade_active_ = -1;
+    table_result_ = {};
 }
 
 void Menu::select_trade(i32 selection, const Ctx& cx) {

@@ -240,7 +240,10 @@ GOALS = {
     "Shulker$ShulkerDefenseAttackGoal": {"left_out": "no entity is of a team yet (its canUse asks the shulker's)"},
     # (...and this one: tools/mcgen/mobs/spears.py. Its id stands here.)
     "SpearUseGoal": {"left_out": "tools/mcgen/mobs/spears.py has it"},
-    "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
+    # (...and this one runs too, since there are points of interest: goals_village.cpp.)
+    "MoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                               "digest": {"MoveThroughVillageGoal": "74c25943001a"},
+                               "fields": {"speed": "speed", "distance": "n", "at_night": "f0"}},
     # (...and this one, whose id stands here, does: goals_blocks.cpp.)
     "Zombie$ZombieAttackTurtleEggGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                          "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
@@ -285,10 +288,9 @@ GOALS = {
                                                         "target.NearestAttackableTargetGoal": "038d5a069099",
                                                         "target.TargetGoal": "49958e882dbb"}},
     # ---- an iron golem's. MoveTowardsTargetGoal (goals_attack.cpp): it walks to a place towards whom it is after. The
-    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp), and each asks what
-    # there is no village to answer - how far a section is from one (sections_to_village), and a villager that wants a
-    # golem (it has no brain) -: "none", so MoveBackToVillageGoal draws and finds no place to go, and
-    # GolemRandomStrollInVillageGoal draws and goes anywhere. OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
+    # two strolls of a golem are RandomStrollGoals with a getPosition of their own (goals_idle.cpp): back towards a village
+    # that is near, and about in one, towards a villager that wants a golem or something of it that is held
+    # (docs/conventions/villages.md). OfferFlowerGoal (mob_iron_golem.cpp): by day, now and
     # then, it holds a poppy out to a villager or a copper golem beside it.
     "MoveTowardsTargetGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                               "digest": {"MoveTowardsTargetGoal": "0759ee8b70bf"}},
@@ -365,7 +367,7 @@ GOALS = {
                                   "digest": {ENTITY_ + "animal.equine.Llama$LlamaAttackWolfGoal": "ad0ab70d3865",
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
-    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "tools/mcgen/mobs/trader.py enters it"},
     # ---- of what swims (server/mobs/goals_water.cpp): a RandomStrollGoal to where it can swim; the way back into water of what
     # lies by it; the way up of what has little air left, which nothing interrupts (`kept`: isInterruptable says no)
     "RandomSwimmingGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop"},
@@ -422,8 +424,9 @@ def goal_id(cls: str) -> str:
 
 
 def goal_told(cls: str) -> str:
-    """Class.getSimpleName: what an operator is told a goal is - of an anonymous class, nothing."""
-    name = cls.rsplit("$", 1)[-1]
+    """Class.getSimpleName: what an operator is told a goal is - of an anonymous class, nothing. (`told`: of a kind that is a class
+    of the jar with a question of its mob's before it, which is no name of the jar's.)"""
+    name = GOALS[cls].get("told") or cls.rsplit("$", 1)[-1]
     return "" if name.isdigit() else name
 # What reads a place to go to (src/ai/random_pos.cpp), the conditions a target is held to and how a selector
 # picks (src/ai/selector.hpp, server/mobs/mobs.cpp): held to their bytecode like PORTED.
@@ -467,6 +470,9 @@ PORTED_MIND = {
 #             behind `this` as the bytecode has them, what the port makes of them). The generator reads the
 #             class's registerGoals and stops where the two differ. A lambda is entered by its body; a goal
 #             the class keeps in a field ("this.eatBlockGoal = new EatBlockGoal(this)") is read where it is added.
+#             Of any of them `flags`: what the class sets on it behind its constructor ("goal.setFlags(..)"), in the place of its
+#             kind's. Of a target of LivingEntity `kinds`: the classes its selector asks for first ("target instanceof Player ||
+#             target instanceof Squid"), which are the row's types then; what else it asks is its `selector`'s word.
 #   declares  every method the class declares, with a word for what was done about it:
 #               "ported"        written here, where the comment says
 #               "engine"        answered by a table of the type, or by what every mob's tick does
@@ -478,12 +484,14 @@ PORTED_MIND = {
 #                 names it, where that is not the mob's own (a hoglin's: HoglinAi.getSoundForActivity)
 #     sounds      the registry of sound variants its sounds are of (getSoundSet), `sound_variants` True where an
 #                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
+#     own_sounds  the sounds of such a set that SoundSet has no place for (a wolf's growl): its family's emit has a table of them
 #     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
 #     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below), "silverfish" (a host below),
 #                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value),
 #                 "strider" (lava there; and to one that is in lava nothing else will do: Goals::walk_value)
 #     volume      getSoundVolume
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes ("nothing": null)
+#     food_lines  the lines isFood begins with, of a class whose food goes by what it asks first: its own code has the rest
 #     offspring_lines  the lines getBreedOffspring begins with, of a class that asks its partner first what the two make
 #     branches    {method: {a line that branches: (the method it asks, what that answers)}}: a method that is read past its first
 #                 label, and the question that every class whose goals it adds answers so
@@ -510,11 +518,12 @@ PORTED_MIND = {
 #                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
 #                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
-TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
+# DataComponentGetter.get: asked by whoever makes a stack of a mob (copyFrom: Bucketable, server/items/mob_buckets.cpp), by a
+# predicate that a loot table has of one (server/items/loot.cpp: `components`), and by ConversionType, of its name and its data
+# alone (Game::convert_mob).
+TO_STACK = "elsewhere"
 RAIDS = "left out: raids"
 PATROLS = "left out: patrols"
-NO_FIGHT_BRAIN = ("left out: asked by a Brain that fights alone (MeleeAttack, BehaviorUtils.isWithinAttackRange), and nobody here "
-                  "that has another answer than Mob's has one")
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -552,7 +561,8 @@ LLAMA_GOALS = [
     ("goal", 9, "RandomLookAroundGoal", "", {}),
     ("target", 1, "Llama$LlamaHurtByTargetGoal", "", {"alert": False}),
     # (super(llama, Wolf.class, 16, false, true, "!((Wolf) target).isTame()"))
-    ("target", 2, "Llama$LlamaAttackWolfGoal", "", {"target": "Wolf", "interval": 16, "must_see": False, "must_reach": True}),
+    ("target", 2, "Llama$LlamaAttackWolfGoal", "",
+     {"target": "Wolf", "interval": 16, "must_see": False, "must_reach": True, "selector": "wild wolf"}),      # (mobs/wolf.py has the word)
 ]
 PORTED_MOBS = {
     "PathfinderMob": {
@@ -572,7 +582,7 @@ PORTED_MOBS = {
             "defineSynchedData": "elsewhere", "canBreed": "engine", "getAge": "ported", "ageUp": "ported",
             "setAge": "ported", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
             "onSyncedDataUpdated": "elsewhere", "aiStep": "ported", "canAgeUp": "ported", "makeAgeLockedParticle": "ported",
-            "ageBoundaryReached": "left out: riding (a boat that a grown one no longer fits)", "getBabyStartAge": "engine",
+            "ageBoundaryReached": "ported", "getBabyStartAge": "engine",
             "isBaby": "ported", "setBaby": "ported", "getSpeedUpSecondsWhenFeeding": "ported", "getForcedAge": "ported",
             "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
         },
@@ -611,7 +621,7 @@ PORTED_MOBS = {
             "getInLoveTime": "ported", "getLoveCause": "ported", "isInLove": "ported",
             "resetLove": "ported", "canMate": "ported",
             "spawnChildFromBreeding": "ported", "finalizeSpawnChildFromBreeding": "ported",
-            "handleEntityEvent": "client", "getDismountLocationForPassenger": "left out: riding",
+            "handleEntityEvent": "client", "getDismountLocationForPassenger": "elsewhere",     # (gen_riding: exit)
         },
     },
     "AbstractCow": {
@@ -741,7 +751,8 @@ PORTED_MOBS = {
             "registerGoals": "ported", "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
             "getDefaultDimensions": "engine", "createAttributes": "engine",
             # aiStep: what it does to its fall is the physics' (gen_physics: kFlutters); its eggs are the game's.
-            "aiStep": "ported", "isFlapping": "left out: the FLAP event, and nothing else comes of it", "onFlap": "left out: the FLAP event",
+            # (isFlapping, onFlap: phys::fly, by the row's kFlapsByWay.)
+            "aiStep": "ported", "isFlapping": "elsewhere", "onFlap": "elsewhere",
             "getAmbientSound": "engine", "getHurtSound": "engine",
             "getDeathSound": "engine", "playStepSound": "engine", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
@@ -829,9 +840,8 @@ PORTED_MOBS = {
     },
     # An iron golem (server/mobs/mob_iron_golem.cpp): neutral (NeutralMob, as an enderman is), after what is an Enemy and
     # no creeper - and a player it is angry at -, it hits hard and throws what it hits up, cracks as it is hurt, mends with
-    # iron, does not drown, and one a player built lets players be. The village it would keep is not here (no points of
-    # interest, no villager that wants a golem): its rows that ask one are as they are where there is none. But whom a
-    # villager about it thinks badly of it is after.
+    # iron, does not drown, and one a player built lets players be. It goes back to its village and strolls
+    # about in it (docs/conventions/villages.md), and is after whom a villager about it thinks badly of.
     "IronGolem": {
         "class": ENTITY + "animal.golem.IronGolem",
         "goals": [
@@ -857,10 +867,9 @@ PORTED_MOBS = {
             "registerGoals": "ported", "defineSynchedData": "ported", "createAttributes": "engine",
             "decreaseAirSupply": "ported",  # (gen_damage: kKeepsAir - Game::breathe)
             "doPush": "ported", "aiStep": "ported",
-            "canSpawnSprintParticle": "left out: Entity.baseTick asks it with no client test, and an iron golem's draws "
-                                      "random.nextInt(5) each tick it moves, for a particle a server's level does not make - "
-                                      "of its own random, whose sequence here is this server's own and never vanilla's: "
-                                      "nothing observable",
+            # (Entity.baseTick asks it with no client test, and an iron golem's draws random.nextInt(5) each tick it moves, for a
+            # particle that a server's level does not make: of its own random, whose sequence is no vanilla's here.)
+            "canSpawnSprintParticle": "client",
             "canAttack": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "startPersistentAngerTimer": "ported", "setPersistentAngerEndTime": "ported", "getPersistentAngerEndTime": "ported",
             "setPersistentAngerTarget": "ported", "getPersistentAngerTarget": "ported", "getAttackDamage": "ported",
@@ -896,7 +905,7 @@ PORTED_MOBS = {
             # (addBehaviourGoals)
             ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {"charging": 1.0, "repositioning": 1.0, "approach": 10.0, "in_range": 2.0}),
             ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
-            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
+            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {"speed": 1.0, "at_night": True, "distance": 4}),
             ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers(ZombifiedPiglin)", {"alert": True, "but": ["ZombifiedPiglin"]}),
             ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
@@ -1049,7 +1058,9 @@ PORTED_MOBS = {
             "getStepSound": "engine", "rideTick": "ported", "populateDefaultEquipmentSlots": "ported",
             "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
-            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": NO_FIGHT_BRAIN, "getPreferredWeaponType": "ported",
+            # (canUseNonMeleeWeapon: a Brain that fights alone asks it - MeleeAttack, BehaviorUtils.isWithinAttackRange -, and no
+            # skeleton has one: Game::can_use_non_melee, of those that have.)
+            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": "elsewhere", "getPreferredWeaponType": "ported",
             "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": "ported",
         },
     },
@@ -1178,8 +1189,7 @@ PORTED_MOBS = {
             "getLightLevelDependentMagicValue": "ported",  # (Game::brightness_of)
             "aiStep": "ported",  # (its fall: gen_physics.FALL_KEPT_FIRST; its sound and its smoke are its client's)
             "isSensitiveToWater": "engine", "customServerAiStep": "ported",
-            "isOnFire": "left out: it is its charge - powder snow and a cauldron of water ask a blaze in them for its "
-                        "fire here, which it never has (a charged one would melt the snow and lower the water)",
+            "isOnFire": "ported",      # (phys::Body::charged; Game::on_fire)
             "isCharged": "ported", "setCharged": "ported",
         },
     },
@@ -1470,7 +1480,7 @@ PORTED_MOBS = {
             "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "setImmuneToZombification": "ported", "isImmuneToZombification": "ported", "isConverting": "ported",
             "setCannotBeHunted": "ported",
-            "canBeHunted": "left out: nobody hunts it yet (StartHuntingHoglin is a piglin's, which does not think)",
+            "canBeHunted": "ported",
             "getBreedOffspring": "ported", "canFallInLove": "ported", "getSoundSource": "elsewhere",     # (gen_physics.SOUND_SOURCE)
             "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getSwimSound": "engine", "getSwimSplashSound": "elsewhere", "playStepSound": "engine",
@@ -1592,8 +1602,8 @@ PORTED_MOBS = {
             "playGallopSound": "ported", "getAmbientSound": "ported", "getDeathSound": "ported", "getEatingSound": "ported",
             "getHurtSound": "ported", "getAngrySound": "ported", "mobInteract": "ported", "canMate": "ported",
             "getBreedOffspring": "ported", "canUseSlot": "ported",
-            # (doHurtEquipment(source, damage, BODY): no armor of a horse wears - "damage_on_hurt": false of all of them.)
-            "hurtArmor": "left out: what a stack says that is made to wear, by its components (nothing a horse puts on does)",
+            # (doHurtEquipment(source, damage, BODY): of one whose components say that it wears - "damage_on_hurt": false of all the game has.)
+            "hurtArmor": "ported",
             "finalizeSpawn": "ported", "getDefaultDimensions": "engine",
         },
     },
@@ -1721,7 +1731,7 @@ PORTED_MOBS = {
         "declares": {
             "isTraderLlama": "client", "makeNewLlama": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "registerGoals": "ported",
-            "setDespawnDelay": "left out: a wandering trader's (WanderingTraderSpawner), and none comes yet",
+            "setDespawnDelay": "ported",     # (nobody calls it: its tag says it, or it is as it is made)
             "doPlayerRide": "ported", "aiStep": "ported", "maybeDespawn": "ported", "canDespawn": "ported",
             "isLeashedToWanderingTrader": "ported",
             "isLeashedToSomethingOtherThanTheWanderingTrader": "ported", "finalizeSpawn": "ported",
@@ -1770,8 +1780,8 @@ CLASS_WORDS = 3      # gen::mobs::ClassMask: sixty-four classes a word
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
-                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
-                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
+                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "own_sounds": [],
+                "food": None, "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None,
                 "water_sensitive": False,
                 # SmoothSwimmingMoveControl(mob, maxTurnX, maxTurnY, inWaterSpeedModifier, outsideWaterSpeedModifier,
                 # applyGravity), of a class that makes one; None: MoveControl. SmoothSwimmingLookControl(mob, maxYRotFromCenter).
@@ -1916,8 +1926,12 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             die(f"{where}.{key}: {entry['class']}.{method} reads {first(method)!r}, not {expected!r}")
 
     food = entry.get("food", "#")
-    # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
-    says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
+    if "food_lines" in entry:
+        if methods.get("isFood") != entry["food_lines"]:
+            die(f"{where}.food_lines: {entry['class']}.isFood reads {methods.get('isFood')}")
+    else:
+        # ("nothing": "return 0;" - a polar bear eats nothing, and is never fed or in love.)
+        says("food", "isFood", "return 0;" if food == "nothing" else f"return itemStack.is(ItemTags.{food[1:].upper()});")
     young = entry.get("offspring", "")
     if "offspring_lines" in entry:
         if methods.get("getBreedOffspring") != entry["offspring_lines"]:
@@ -1967,14 +1981,16 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         die(f"{where}.sitting: {entry['class']} has the sizes {sitting}")
     if "baby" in entry and entry["baby"][0] == "scale":
         # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
-        # (Behind that a dolphin's has ".withAttachments(..)": where who rides one sits is gen_riding's.)
+        # (Behind that a dolphin's and a fox's have ".withAttachments(..)": where who rides one sits is gen_riding's.)
         _, scale, eye = entry["baby"]
         if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)(\.withAttachments\(.*\))?",
                                      m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif "baby" in entry and entry["baby"][0] == "scaled":
-        # ("EntityTypes.HORSE.getDimensions().withAttachments(..).scale(0.7f)": where who rides one sits is gen_riding's.)
-        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.withAttachments\(.*\)\.scale\({entry['baby'][1]!r}f\)", m.group(1)):
+        # ("EntityTypes.HORSE.getDimensions().withAttachments(..).scale(0.7f)": where who rides one sits is gen_riding's. A nautilus's
+        # has the two the other way round.)
+        scale, seats = rf"\.scale\({entry['baby'][1]!r}f\)", r"\.withAttachments\(.*\)"
+        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)(?:{seats}{scale}|{scale}{seats})", m.group(1)):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif "baby" in entry and entry["baby"][0] == "half":
         # (No size of its own for its young: LivingEntity.getDimensions scales the pose's by getAgeScale - "isBaby() ? 0.5f : 1".)
@@ -2225,19 +2241,21 @@ def _check_goals(version: str) -> None:
                 f"       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
 
 
-def _sound_sets(data, registry: str, sound_ids: dict) -> tuple[list[tuple], int, bool]:
+def _sound_sets(data, registry: str, sound_ids: dict, own: list[str]) -> tuple[list[tuple], int, bool]:
     """The sets of a registry of sound variants, in the order of its ids: (the rows, the classic one's id, whether a
-    variant has a set for the grown and one for the young - then two rows a variant, the grown one's first)."""
+    variant has a set for the grown and one for the young - then two rows a variant, the grown one's first). `own`: the
+    sounds of a set that no other animal has (a class's `own_sounds`), which its family's own table is for."""
     names = data.entries(registry)
     rows, young = [], None
     for name in names:
         v = json.loads(data.zip.read(f"data/minecraft/{registry}/{name.split(':', 1)[1]}.json"))
         sets = [v["adult_sounds"], v["baby_sounds"]] if "adult_sounds" in v else [v]
-        if set(v) not in ({"adult_sounds", "baby_sounds"}, set(SOUND_KEYS[:4])) or young not in (None, len(sets) == 2):
+        if ("adult_sounds" in v and set(v) != {"adult_sounds", "baby_sounds"}) or young not in (None, len(sets) == 2):
             die(f"{registry}/{name}: not the sounds gen_mobs knows a variant to have ({sorted(v)})")
         young = len(sets) == 2
         for one in sets:
-            if not set(SOUND_KEYS[:4]) <= set(one) <= set(SOUND_KEYS):
+            # (A cat is not heard to step by its variant: gen_steps has what its class says.)
+            if not {*SOUND_KEYS[:3], *own} <= set(one) <= {*SOUND_KEYS, *own}:
                 die(f"{registry}/{name}: a sound set of {sorted(one)}")
             rows.append(tuple(sound_ids[one[k]] if k in one else None for k in SOUND_KEYS))
     if "minecraft:classic" not in names:
@@ -2630,6 +2648,21 @@ inline constexpr unsigned char kFloor[] = {
                 "Zombie again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
 
+    # SuspiciousEffectHolder.tryGet(item): the block an item is of, if that is one - a FlowerBlock (no item is one by itself) - and
+    # what a stew of it does. Each has one effect (FlowerBlock.makeEffectList).
+    stew_flowers = []
+    for name, block in game["blocks"].items():
+        if "SuspiciousEffectHolder" not in block.get("interfaces", ()) or not block.get("item"):
+            continue
+        effects = block["fields"].get("suspiciousStewEffects")
+        if "FlowerBlock" not in block["class"] or not effects or len(effects) != 1:
+            die(f"{name} is a SuspiciousEffectHolder of {effects}: Game::mob_interact_shared knows a flower with one effect")
+        stew_flowers.append((item_ids[block["item"]], effects[0]["id"], effects[0]["duration"], name.split(":", 1)[1]))
+    if not stew_flowers:
+        die("no block is a SuspiciousEffectHolder: read MushroomCow.getEffectsFromItemStack again")
+    stew_effect_ids = static_regs["minecraft:mob_effect"]["entries"]
+    stew_flowers = [(i, stew_effect_ids[e]["protocol_id"], d, n) for i, e, d, n in sorted(stew_flowers)]
+
     # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
     # which is what every slime and magma cube here is: its `Size` is not kept (Game::frog_eats).
     frog_eats = sorted(entity_ids[name] for name in tagged_types("frog_food", "a frog"))
@@ -2761,6 +2794,10 @@ inline constexpr unsigned char kFloor[] = {
                 type_first, type_count = type_list(members)
             n = params.get("interval", 10)
             opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
+            # setUnseenMemoryTicks: how long it goes on after one it does not see - sixty ticks, where nobody says otherwise.
+            if params.get("memory", 60) not in (60, 300):
+                die(f"{t['name']}: setUnseenMemoryTicks({params['memory']}) - goals_target.cpp knows 60 and 300")
+            opts += ["kOptLongMemory"] * (params.get("memory", 60) == 300)
         if "target.HurtByTargetGoal" in kind.get("digest", {}):     # (and the classes of it)
             opts.append("kOptMustSee")      # "super(mob, true)"
             # toIgnoreDamage: the classes a hit of which it lets be - its own, of the one goal that names any.
@@ -2911,7 +2948,7 @@ inline constexpr unsigned char kFloor[] = {
         ambient_id = sound_ids["minecraft:" + ambient] if ambient else None
         if facts["sounds"]:
             if facts["sounds"] not in sets_of:
-                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids)
+                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids, facts["own_sounds"])
                 sets_of[facts["sounds"]] = (len(sound_sets), classic, young, len(rows) // (2 if young else 1))
                 sound_sets.extend(rows)
             sounds, sound_default, young_sounds, sound_count = sets_of[facts["sounds"]]
@@ -2998,7 +3035,8 @@ inline constexpr unsigned short kSelectGrown = 256;     // a polar bear's of a f
 inline constexpr unsigned short kOptMobs = 512;            // LookAtPlayerGoal of Mob.class, in the place of Player.class
 inline constexpr unsigned short kOptLiving = 1024;         // NearestAttackableTargetGoal of LivingEntity.class: no `types`
 inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(this, Raider.class): a hit of kRaiders it lets be
-// (Twelve of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
+inline constexpr unsigned short kOptLongMemory = 4096;     // NearestAttackableTargetGoal.setUnseenMemoryTicks(300)
+// (Thirteen of its sixteen bits are used: a seventeenth option or selector widens GoalRow::opts again.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
@@ -3129,6 +3167,15 @@ inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skel
 inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
 inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
 inline constexpr unsigned short kEggs[] = {""" + picks["eggs"] + """};
+// SuspiciousEffectHolder.tryGet: the flowers a brown mooshroom is fed, by item id, and what the stew it gives then does
+// (SuspiciousStewEffects.Entry: a mob_effect, and for how many ticks).
+struct StewFlower {
+    unsigned short item;
+    unsigned char effect;
+    unsigned short duration;
+};
+inline constexpr StewFlower kStewFlowers[] = {
+""" + "".join(f"    {{{item}, {effect}, {ticks}}},  // {name}\n" for item, effect, ticks, name in stew_flowers) + """};
 // Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
 // everybody): the entity types kTypes[first .. first + count), by item id.
 struct Wearers {

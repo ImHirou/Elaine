@@ -270,7 +270,7 @@ command's tag is read by.
 The keys are those of `Entity.load` and of `readAdditionalSaveData` of `LivingEntity`, `Mob`,
 `AgeableMob`, `ItemEntity`, `PrimedTnt`, `FallingBlockEntity` and `ArmorStand`. A tag is read
 whole before an entity is made of it; what this server cannot make is refused in words of our own:
-a young one of a type whose young have no size here (a panda: `Game::can_be_baby`), a small armor
+a young one of a type whose young have no size here (a parrot: `Game::can_be_baby`), a small armor
 stand, a marker - each another body to the physics, which has no recording of them - and a name
 with a part of a text that is not read. What the classes below those save is read of a type that
 has a mind (a pig's variant, a vindicator's `PatrolLeader`), and not of others
@@ -381,9 +381,9 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
-own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of the types a structure comes
-with (a villager, a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose
+type has no mind here - of the types a structure comes with (a villager, a cat ...) it is not read and kept as it was said, for the
+day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
 the coat of a cat, a zombie nautilus's variant.
 
@@ -396,7 +396,7 @@ the mob, and the tracker is told to take it as it is then (`Tracker::created_as_
 `ServerEntity` when the entity is added to its level).
 
 What is no mob has no `finalizeSpawn`, and a new one saves what a tag without the key reads as: it is what `/summon`
-makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a baby panda, a
+makes of the egg's tag over the stack's name and custom data. A tag this server cannot make an entity of (a young parrot, a
 small armor stand) makes nothing, as it makes `/summon` fail - a mob is taken away again before anybody has heard of
 it -; on the three types `EntityType.onlyOpCanSetNbt` names - a falling block, the command block and spawner
 minecarts - the tag counts for an operator only: whoever else gets a falling block of sand. The components are held as
@@ -607,8 +607,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **`can_break`** is not read, so an adventurer mines nothing.
 - The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
   been shown the silverfish when it would go.
-- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) and the
-  piglins that guard a block: neither is there.
+- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) is not there.
 - A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
   throws.
 
@@ -675,7 +674,7 @@ that is passed by must be one that changes nothing; and what vanilla does about 
 attribute only at the end of the entity's own tick (`LivingEntity.refreshDirtyAttributes` ->
 `onAttributeUpdated`): a health that is more than `max_health` allows now is cut to it then
 - a tick later than the command, and not at all while the game stands still - and raising the
-most a mob may have heals nothing. A living entity nothing here ticks (a bat, a fish) is looked
+most a mob may have heals nothing. A living entity nothing here ticks (a mannequin) is looked
 at when the entities tick.
 
 The writers vanilla has without anybody asking, each read from its class: `LivingEntity.aiStep`
@@ -2020,9 +2019,9 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: the exploding bed, sleep's statistics (so no phantom), the
-advancement, villagers and their beds, pistons, the weather that sleep would clear and the storm
-one may sleep through by day.
+(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the phantoms
+come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather
+that sleep would clear and the storm one may sleep through by day.
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
@@ -2965,8 +2964,9 @@ hearts, exhaustion. `hurt` may drop things and so move rows: the target is its h
 twenty-fifth a point, less what the hit is hard for the armor's toughness, a fifth of the armor at
 least; breach is asked of the weapon in the main hand of what hit), then the enchantments of what
 is worn (DAMAGE_PROTECTION rows, by the tags of the damage: a twenty-fifth a point, of twenty at
-most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`); a mob's does not wear,
-as in vanilla. Before any of that a shield takes what comes from before its holder
+most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`), and so does what is on
+the body of a horse and of a wolf (`Horse.hurtArmor`, `Wolf.hurtArmor`); any other mob's does not wear, as in vanilla. (A wolf's
+armor takes the whole of most hits before that: `Wolf.actuallyHurt`.) Before any of that a shield takes what comes from before its holder
 (`applyItemBlocking`: the angle on the ground between where the head looks and where the hit came
 from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds.
 
@@ -3010,7 +3010,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   `Game::note_known_speed`, noted only while a spear is held out somewhere) - of whatever lives; what does not live (primed TNT, a
   boat) has its velocity instead, none of it downward on the ground.
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
-  mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a bat, a fish)
+  mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a mannequin)
   is found by a hit that names it, and by none of these. Several of them are taken in the order
   of the grid's cells, vanilla's in that of its entity sections.
 - **The order of a stack's enchantments** is by id here; vanilla walks a map of its own. Where two
@@ -3735,7 +3735,7 @@ block state is saved as its block's name alone when it is the default one and as
 - **The scheduled ticks of its fluids** (`fluid_ticks`: `SavedTick`, the fluid by name): read, and
   due so many ticks after the chunk ticks again - unless the list holds anything that is not a
   fluid's tick in this world, in which case it is kept as the tag it is.
-- **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks, `InhabitedTime`...):
+- **Entities**, and **the rest of a chunk's tag** (structures, the scheduled ticks of blocks...; `InhabitedTime` is read: `Chunk::inhabited`):
   kept as tags, with the chunk (`Chunk::keep`). No entity of an imported world is in the game yet - those a structure of our own
   generator comes with are a part of the chunk apart (`Chunk::made_entities`), and are made. Of the structures one thing is
   read besides: the boxes of those that say themselves what spawns in them (`server/save/import_structures.cpp`).
@@ -4918,7 +4918,7 @@ writes the same tags, they go with the chunk as a part of its own (`Chunk::made_
 the game makes them when the chunk first ticks, before its herds (`Game::make_generated_entities`): no worker sees the game, a chunk
 is still a function of the seed and its place, and nobody is made twice - a chunk that leaves before it ticks keeps its tags. What
 finalizeSpawn takes from a source that nothing seeds (`Zombie.handleAttributes`: the zombie's own) is taken from one made of the place.
-Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker, a piglin - is a body that
+Whatever lives is made. What has no mind here - a villager, a witch, a cat, an evoker - is a body that
 stands there as `/summon` makes one: it is seen, hit and looted, and keeps what its class saves. An item frame and a cushion are made
 too (`docs/conventions/placed-entities.md`): a frame is what holds the elytra in an end city's ship; and so is a mineshaft's minecart with
 its chest - one of an old chunk too, whose tag waited for it. What does not live and has no
