@@ -288,6 +288,7 @@ set(MC_GAME_SOURCES
   src/server/mobs/equipment.cpp
   src/server/mobs/pickup.cpp
   src/server/mobs/goals_idle.cpp
+  src/server/mobs/flying.cpp
   src/server/mobs/goals_animals.cpp
   src/server/mobs/goals_attack.cpp
   src/server/mobs/goals_target.cpp
@@ -434,6 +435,7 @@ add_library(core STATIC
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
+  src/ai/fly_nodes.cpp
   src/ai/navigation.cpp
   src/ai/control.cpp
   src/ai/random_pos.cpp
@@ -595,6 +597,7 @@ if(MC_TESTS)
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
       tests/unit/amphibious_test.cpp
+      tests/unit/fly_test.cpp
       tests/unit/creaking_test.cpp
       tests/unit/frog_test.cpp
       tests/unit/enchanting_test.cpp

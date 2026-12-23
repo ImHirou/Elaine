@@ -21,10 +21,12 @@ from the boxes: the extractor writes each shape's own coordinates and cells (blo
 """
 from __future__ import annotations
 
+import math
 import re
 import zipfile
 
 import mcgen
+import pseudo
 from mcgen import die, jar_for
 
 # Block hooks that act on an entity. A placeable block may only override them in a class listed
@@ -278,21 +280,60 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl",     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
             "kSplashPlayer"]                                          # entity.player.splash, entity.player.splash.high_speed
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl", "Player": "kSplashPlayer"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "SulfurCube": 6, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "EnderDragon": 5, "AbstractCubeMob": 5, "SulfurCube": 6, "Shulker": 5, "ShulkerBullet": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7,
+                "Ghast": 5, "Phantom": 5, "HappyGhast": 6, "Parrot": 6}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
-# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, the wither
-# falls slowly, a bat hangs, a vex passes through walls, a spider climbs what it runs into).
-# Their types are left where they are put, as before there was physics. (Who ports the WitherBoss: it answers a portal itself
-# too - gen.CAN_USE_PORTAL.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
+# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop).
+# Their types are left where they are put, as before there was physics. (What flies is FLIES, below.) The EnderDragon has a mover of its own, kMoverDragon: its aiStep is not LivingEntity's at all
 # (server/end/dragon.cpp, phys/dragon.hpp).
 # (Creaking.isPushable and push, "only while canMove()": Game::creaking_frozen, which Game::push and push_entities ask - it is ported
 # with its mind, server/mobs/mob_creaking.cpp, and moves as LivingEntity does.)
-OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Squid",
-                "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
-                "Turtle", "Player"}
+OWN_MOVEMENT = {"Mannequin", "Squid", "SulfurCube", "AbstractFish", "Dolphin", "EnderDragon", "Guardian", "Turtle", "Player"}
+# ...and the ones whose way is ported and written down here (docs/conventions/physics.md, "What flies"), which are moved as soon as
+# they think: a type is where it was put until its class is entered in gen_mobs.PORTED_MOBS (or in a family's CLASSES), and from
+# then on it is a kMoverLiving with this row of gen::physics::kFlight - nothing here changes with its mind. Each says what its
+# class declares of FLIGHT_METHODS, by the digest of the lines `mcgen.py pseudo` prints of it, and what the port makes of it:
+#   travel     "flies": "travelFlying(input, <speed>)", `speed` that number; "at_its_speed": "travelFlying(input, getSpeed())";
+#              "by_attribute": travelFlying with FLYING_SPEED * 5 / 3 in all three; none: LivingEntity.travel, all of it
+#   all_ways   omnidirectionalAirMover answers true: the air slows it up and down as it does sideways (0.91, not 0.98)
+#   flaps      isFlapping: "by_way" (flyDist > nextFlap), "aloft" (!onGround()), "aloft_by_time", "by_time" - in one tick of
+#              `every` (a phantom's count is ahead of its ticks by its id times `ahead`)
+#   grips      LivingEntity.onClimbable is its own: false of what declares one that answers false
+#   liquid_jump  jumpInLiquid adds this       tick_keeps  Bat.tick: what is left of getDeltaMovement().y behind the rest, and that it
+#              hangs (phys::Body::hangs)       passes_walls  Vex.tick: noPhysics for the length of super.tick()
+#   never_held makeStuckInBlock is empty       acts_first  WitherBoss.aiStep moves it before super.aiStep(): Game::acts_first
+#   pushed     isPushable answers false        pushes      doPush, pushEntities: "nobody", "no_player" - "nothing": it goes through
+#              all there is while it ticks (Entity.push asks noPhysics of both), and is crammed all the same
+FLIES = {
+    "Allay": {"methods": {"travel": "c0a6a4240657", "isFlapping": "e02262f32068"}, "travel": "at_its_speed", "flaps": "aloft"},
+    "Bat": {"methods": {"isFlapping": "c96bdd84f4b7", "isPushable": "6be2e46a3d07", "doPush": "e3b0c44298fc", "pushEntities": "e3b0c44298fc", "tick": "caf1bd91d175"},
+            "flaps": "by_time", "every": 10, "tick_keeps": 0.6, "pushed": False, "pushes": "nobody"},
+    "Bee": {"methods": {"isFlapping": "5b0d7adcdca6", "isFlying": "e02262f32068", "omnidirectionalAirMover": "f58b7c3af621", "jumpInLiquid": "44cd02689d67"},
+            "all_ways": True, "flaps": "aloft_by_time", "every": 2, "liquid_jump": 0.01},
+    "Ghast": {"methods": {"travel": "5400bfbaaaca", "onClimbable": "6be2e46a3d07"}, "travel": "flies", "speed": 0.02, "grips": False},
+    "HappyGhast": {"methods": {"travel": "ff08eff43115", "onClimbable": "6be2e46a3d07"}, "travel": "by_attribute", "grips": False},
+    # (Its fall is a chicken's, behind LivingEntity's aiStep: FALL_KEPT.)
+    "Parrot": {"methods": {"isFlapping": "79e620bffeff", "onFlap": "06e2bb37fff4", "isPushable": "f58b7c3af621", "doPush": "4fd3a3588053", "omnidirectionalAirMover": "f58b7c3af621",
+                           "calculateFlapping": "1c8c3761ab75", "isFlying": "e02262f32068"},
+               "all_ways": True, "flaps": "by_way", "pushes": "no_player"},
+    "Phantom": {"methods": {"travel": "92a980b80cec", "onClimbable": "6be2e46a3d07", "isFlapping": "ede9fe5f1d33", "getUniqueFlapTickOffset": "be5c56721bed"},
+                "travel": "flies", "speed": 0.2, "grips": False, "flaps": "by_time", "every": 25, "ahead": 3},
+    # (The first lines of its tick and the two behind super's: what follows them - its life runs out - is its mind's.)
+    "Vex": {"methods": {"isFlapping": "728a7d3ba5a2", "isAffectedByBlocks": "51e057d39ba2", "tick": "c8645b7a1c42"},
+            "flaps": "by_time", "every": 4, "passes_walls": True, "pushes": "nothing"},
+    # (Who ports its mind: it answers a portal itself too - gen.CAN_USE_PORTAL.)
+    "WitherBoss": {"methods": {"makeStuckInBlock": "e3b0c44298fc", "aiStep": "16d635af5d30"}, "never_held": True, "acts_first": True},
+}
+FLIGHT_METHODS = ("travel", "omnidirectionalAirMover", "isFlapping", "onFlap", "isPushable", "doPush", "pushEntities", "jumpInLiquid",
+                  "onClimbable", "makeStuckInBlock", "isAffectedByBlocks", "isFlying", "getFlyingSpeed", "travelFlying")
+# ...and what they rest on, LivingEntity's.
+FLIGHT_OF_LIVING = {"travelFlying": "d12158e55e8a", "travelInAir": "78efe349c281", "getFlyingSpeed": "ec3298e3993d"}
+AIR_TRAVELS = ["living", "flies", "at_its_speed", "by_attribute"]
+FLAPS = ["never", "by_way", "aloft", "aloft_by_time", "by_time"]
+PUSHES = ["everybody", "no_player", "nothing", "nobody"]
 # ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
 # Spider.onClimbable answers by a flag of its own - "setClimbing(horizontalCollision)" at the end of its tick - where
 # LivingEntity's asks the block it is in; and its makeStuckInBlock lets a cobweb be. phys::Body::climbs is that
@@ -304,7 +345,8 @@ WALL_CLIMBERS = {"Spider"}
 # 0.6, 1.0))" - the class is entered in gen_mobs.PORTED_MOBS (its aiStep: "ported"), and the fall is recorded: a
 # chicken's walks off a drop and down stairs (mob_probe.py walks() -> tests/unit/data/walks.bin), and its fall tick
 # by tick on both servers (mob_probe.py, the part `farm`).
-FALL_KEPT = {"Chicken": 0.6}
+# (Parrot.calculateFlapping, which its aiStep ends with, does the same to a parrot's fall: FLIES.)
+FALL_KEPT = {"Chicken": 0.6, "Parrot": 0.6}
 # ...and the one whose line is at the head of its aiStep, before LivingEntity's - which it is ported with
 # (gen_mobs.PORTED_MOBS: Blaze). Blaze.aiStep: "if (!onGround() && getDeltaMovement().y < 0.0)
 # setDeltaMovement(getDeltaMovement().multiply(1.0, 0.6, 1.0))", then super.aiStep(): the fall the last tick left, as
@@ -385,6 +427,36 @@ def living_declarations(version: str, classes: set[str]) -> dict[str, set[str]]:
                 if re.search(r"\b" + method + r"\(", line):
                     out.setdefault(current, set()).add(method)
     return out
+
+
+def check_flight(version: str) -> None:
+    """FLIES, held to the bytecode: which of FLIGHT_METHODS each class declares, and how each method that is entered reads."""
+    import gen_steps    # (which has the reader of whole methods)
+    wrong = []
+    with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        names = {n[:-6].replace("/", ".").rsplit(".", 1)[1]: n[:-6].replace("/", ".") for n in z.namelist()
+                 if n.startswith("net/minecraft/world/entity/") and n.endswith(".class")}
+    for cls, methods in ({c: row["methods"] for c, row in FLIES.items()} | {"LivingEntity": FLIGHT_OF_LIVING}).items():
+        bodies = gen_steps._bodies(version, names[cls])
+        if cls in FLIES and (strangers := {m for m in FLIGHT_METHODS if m in bodies} - set(methods)):
+            wrong.append(f"{cls} declares {sorted(strangers)}, which its entry does not name")
+        for method, digest in methods.items():
+            if method not in bodies:
+                wrong.append(f"{cls} declares no {method}")
+            elif (now := gen_steps._digest(bodies[method])) != digest:
+                wrong.append(f"{cls}.{method} is {now}, entered as {digest or 'nothing'}")
+        if cls in FLIES and "every" in FLIES[cls]:
+            text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [names[cls]]), None, fields=True)
+            count = re.search(r"TICKS_PER_FLAP = (?:Mth\.ceil\()?([\d.]+)f", text)
+            if not count or math.ceil(float(count.group(1))) != FLIES[cls]["every"]:
+                wrong.append(f"{cls}.TICKS_PER_FLAP is {count.group(1) if count else None}, entered as {FLIES[cls]['every']}")
+    if wrong:
+        die("gen_physics.FLIES: what flies does not read as it was read (mcgen.py pseudo; then the table, and src/phys):\n       " +
+            "\n       ".join(wrong))
+
+
+def flight_of(chain: list[str]) -> dict:
+    return next((FLIES[c] for c in chain if c in FLIES), {})
 
 
 def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids: list, game: dict, tagged, placeable: set[str],
@@ -680,7 +752,7 @@ struct Shape {
         changed = sorted(c for c in set(declared) | set(LIVING_DECLARES) if declared.get(c) != LIVING_DECLARES.get(c))
         die(f"living entity classes declare other movement methods than the physics port was written against: "
             f"{[(c, sorted(declared.get(c, ()))) for c in changed]} - read them, then update gen_physics.LIVING_DECLARES / OWN_MOVEMENT")
-    missing = OWN_MOVEMENT - living_classes
+    missing = (OWN_MOVEMENT | set(FLIES)) - living_classes
     if missing:
         die(f"gen_physics.OWN_MOVEMENT names classes no living entity type has any more: {sorted(missing)}")
     simulating = simulation_declarations(version)
@@ -696,7 +768,11 @@ struct Shape {
         changed = sorted(c for c in set(shot_declared) | set(SHOT_DECLARES) if shot_declared.get(c) != SHOT_DECLARES.get(c))
         die(f"the classes of what flies declare other movement methods than the port was written against: "
             f"{[(c, sorted(shot_declared.get(c, ()))) for c in changed]} - read them, then update gen_physics.SHOT_DECLARES")
+    check_flight(version)
+    import gen_mobs     # (which imports this module: by now it is there)
+    waits = {c for c in FLIES if c not in gen_mobs.PORTED_MOBS}
     rows = {}
+    flight = {}
     for name, t in types.items():
         chain = t["class"]
         attrs = t.get("attributes", {})
@@ -724,7 +800,7 @@ struct Shape {
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"
-            elif not set(chain) & OWN_MOVEMENT:
+            elif not set(chain) & (OWN_MOVEMENT | waits):
                 mover = "kMoverLiving"
             elif "EnderDragon" in chain:
                 mover = "kMoverDragon"          # (Game::tick_dragon)
@@ -761,6 +837,7 @@ struct Shape {
         stays = bool(set(chain) & NEVER_MOVES)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
+        flight[entity_ids[name.split(":", 1)[1]]] = (name, flight_of(chain))
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source, kept, climber, stays, bool(set(chain) & PUSHED_ANYHOW),
@@ -808,6 +885,41 @@ struct Shape {
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept[0])}, {cdouble(kept[1])}, {'true' if climber else 'false'}, {'true' if stays else 'false'}, {'true' if anyhow else 'false'}, {'true' if on_lava else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
+    o.append("};\n\n// ---- what flies (gen_physics.FLIES): how its class moves, whether it thinks here yet or not. Nought of everything else.\n"
+             "// LivingEntity.travel, or travelFlying in its place: at a speed of its own in the air, at what its mind walks at, or by\n"
+             "// FLYING_SPEED in the air and in a fluid\n")
+    for prefix, names in (("kAir", AIR_TRAVELS), ("kFlaps", FLAPS), ("kPushes", PUSHES)):
+        for i, word in enumerate(names):
+            o.append(f"inline constexpr unsigned char {prefix}{''.join(p.capitalize() for p in word.split('_'))} = {i};\n")
+    o.append("""struct Flight {
+    bool flies;                  // it is one of them
+    unsigned char travel;        // kAir*
+    float speed;                 // ...kAirFlies: in the air
+    bool all_ways;               // omnidirectionalAirMover()
+    bool grips;                  // LivingEntity.onClimbable is its own: a ladder and a vine hold it (Body::climbs, the game's to set)
+    bool never_held;             // makeStuckInBlock does nothing
+    bool passes_walls;           // it has no physics while it ticks
+    bool acts_first;             // its aiStep moves it before LivingEntity's (Game::acts_first)
+    bool never_pushed;           // isPushable() is false
+    unsigned char pushes;        // kPushes*: whom its pushEntities pushes
+    unsigned char flaps;         // kFlaps*: isFlapping()
+    unsigned char flap_every;    // ...by time: in one tick of so many
+    unsigned char flap_ahead;    // ...counted from its id times this
+    double liquid_jump;          // jumpInLiquid: what it adds; 0: a Mob's
+    double tick_keeps;           // what the tail of its tick leaves of its velocity up and down
+};
+""" + "inline constexpr Flight kFlight[entity_type::kCount] = {\n")
+    for i in range(len(flight)):
+        name, f = flight[i]
+        word = lambda prefix, value: prefix + "".join(p.capitalize() for p in value.split("_"))     # noqa: E731
+        o.append(f"    {{{', '.join('true' if v else 'false' for v in (bool(f),))}, {word('kAir', f.get('travel', 'living'))}, "
+                 f"{cfloat32(f.get('speed', 0.0))}, " +
+                 ", ".join("true" if v else "false" for v in (
+                     f.get("all_ways"), bool(f) and f.get("grips", True), f.get("never_held"), f.get("passes_walls"), f.get("acts_first"),
+                     not f.get("pushed", True))) +
+                 f", {word('kPushes', f.get('pushes', 'everybody'))}, "
+                 f"{word('kFlaps', f.get('flaps', 'by_way' if name == 'minecraft:chicken' else 'never'))}, {f.get('every', 0)}, "
+                 f"{f.get('ahead', 0)}, {cdouble(f.get('liquid_jump', 0.0))}, {cdouble(f.get('tick_keeps', 1.0))}}},  // {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         import json as _json

@@ -1799,6 +1799,11 @@ class Game {
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
     bool think_at_rest(u32 slot);
+    // ---- what flies (server/mobs/flying.cpp): its move control, and what its body is told before its tick and in it
+    void fly(MobTick& t, const proto::gen::mobs::FlyControl& how);
+    void set_no_gravity(u32 row, bool on);
+    void before_flight(u32 slot, u32 row);
+    void acts_first(u32 row, phys::Motion& m);
     // ---- what an animal is beside its goals (server/mobs/mob_animals.cpp): love, breeding, what a hand does to one,
     // what it is one of and sounds like, a sheep's wool, a chicken's eggs
     void mob_made(ai::Mind& mind);

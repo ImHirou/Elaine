@@ -166,6 +166,9 @@ void Game::make_mind(u32 slot) {
     ai::nav_init(m->nav, ents_.attrs.base(slot, attr::kFollowRange));
     const mobs::Mob& type = mobs::kMobs[mi];
     m->nav.kind = type.nav;  // Mob.createNavigation
+    if (UNLIKELY(type.nav_length != 0.0f))
+        ai::nav_set_required_length(m->nav, type.nav_length, static_cast<float>(ents_.attrs.value(slot, attr::kFollowRange)));
+    if (UNLIKELY(type.nav_floats)) m->nav.can_float = m->steer.floats = true;  // (as making a FloatGoal does)
     // The goals its classes add and take away are not there until one of them says so (mob_made).
     m->absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
     const auto made = [&](u32 first, u32 count) {
@@ -294,7 +297,8 @@ ai::NavEnv Game::nav_env() {
             [](void* game, u32 slot) {
                 const Game& g = *static_cast<const Game*>(game);
                 return g.max_fall_of(slot, g.ents_.by_slot(slot));
-            }};
+            },
+            {this, [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); }}};
 }
 
 // phys::resize goes by Entity.getFluidJumpThreshold, which is that of all that think: of a Breeze, whose row says another,
@@ -412,6 +416,8 @@ void Game::think(MobTick& t) {
             ents_.vz[t.row] = ents_.vz[t.row] + 0.0;
         }
         ai::smooth_swim_control(m, t.self, t.type.smooth);
+    } else if (UNLIKELY(t.type.fly.max_turn != 0)) {
+        fly(t, t.type.fly);
     } else if (LIKELY(!frozen)) {
         ai::move_control(m, t.self, world_);
     }
