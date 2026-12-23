@@ -251,7 +251,7 @@ chunk has: `kSwampHut`). None before a cat has a mind (`kMobOf`). **A siege** (`
   where the energy it brings is within its biome's budget (`potential_energy_change`: every such mob's charge over its distance). Who
   weighs is looked for as a tick first asks - in the overworld never -, and whoever the tick makes is added.
 - **A chunk's inhabited time** (`Chunk::inhabited`): the ticks in which it ticked with a player near enough for mobs to spawn, whatever the rules let
-  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: never wrong by more than that. `effective_difficulty` asks it. As
+  come. `Game::count_inhabited` does a sixty-fourth of the area a tick and adds sixty-four: up to 64 off each time somebody comes or goes, and right on the average. `effective_difficulty` asks it. As
   in vanilla it does not mark its chunk: it is written when something else does.
 
 ## What a hurt zombie calls (`server/mobs/reinforcements.cpp`)
@@ -278,7 +278,8 @@ over that call.
 `finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a zombie pack
 is young or not, all of it; spiders on hard share an effect). Of a herd each behind the first is young by its class's chance
 (`SpawnGroup::baby_chance`: one in twenty, of camels one in five, of polar bears all); a hoglin draws one in five for itself
-before that, the first too, and a frog is drawn like any other and never young for it. Null for a mob that is made alone
+before that, the first too, and a frog is drawn like any other and never young for it. Axolotls draw nothing: all but the first two
+of a group are young, and each is one of two variants that the first drew (`SpawnGroup::pair`). Null for a mob that is made alone
 (`/summon`, an egg).
 
 **What a villager and a zombie villager are** is settled ahead of the rest

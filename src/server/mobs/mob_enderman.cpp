@@ -104,8 +104,8 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // ---------------------------------------------------------------------------- NeutralMob
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
-// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp). (The jar's others - Bee, Wolf - are a line each
-// here when they think, and one in forgive_dead_player's list.)
+// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whoever says it by a hook, as a wolf does. (Each is
+// in forgive_dead_player's list, too.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
@@ -770,10 +770,12 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false)); persistenceRequired =
     // input.getBooleanOr("PersistenceRequired", false)", whatever its constructor said (of the first a villager's and a dolphin's,
-    // of the second an elder guardian's).
+    // of the second an elder guardian's and a copper golem's).
     constexpr u16 kSaid = cold::kPickUpLoot | cold::kPersistent;
     if (const entity::Cold* c = row == kNone ? nullptr : ents_.cold(row); c && (c->bits & kSaid))
         ents_.make_cold(row).bits &= static_cast<u16>(~kSaid);
+    // TamableAnimal.readAdditionalSaveData, of a tag that says nothing: "setTame(false, true)".
+    if (row != kNone && UNLIKELY(entity::is_tamable(ents_.type[row]))) tame_loaded(row);
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});

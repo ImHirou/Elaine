@@ -7,9 +7,6 @@
 //   TraderLlama.maybeDespawn, canDespawn                                    one that nobody takes in is gone in two days
 //   LlamaSpit.tick, onHitEntity, onHitBlock                                 what it spits (Game::kShotSpit)
 //   TraderLlamaDefendWanderingTraderGoal                                    who hurts the trader that leads it is spat at
-//
-// What is NOT here:
-//   * a tame wolf, which no llama is after: nothing tames one here yet (LlamaAttackWolfGoal: "!((Wolf) target).isTame()").
 #include <algorithm>
 #include <cmath>
 

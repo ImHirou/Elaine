@@ -56,7 +56,8 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
   `Square::were` (`Poi.AVillageIsToldFiveSectionsFar`, `Poi.AVillageIsWhereSomethingIsHeld`).
 - **The file** (`poi.bin`, beside the dimension's chunks; `what-is-kept-on-disk.md`) holds the whole index, tickets too, and is written with the
   world's other files when it changed - encoded by so many chunks a tick (`Index::write_some`, `Game::tend_poi_file`: at once it would be 2 ms
-  of 20 000 chunks), and all of it as the server stops. An import writes the first one of vanilla's `poi/*.mca`, with who holds what. It is no part of a chunk's bytes: a ticket is given back by a villager that dies far from its bed,
+  of 20 000 chunks), and all of it as the server stops. An import writes the first one of vanilla's `poi/*.mca`: where each is, and that **nobody holds any** - the villagers who did stay kept as tags
+  (`made_of_import`), and what is held for one who never comes nobody else can take. Whoever makes them of an import takes for each what its `Brain` remembers. It is no part of a chunk's bytes: a ticket is given back by a villager that dies far from its bed,
   and the bed's chunk may be gone from the world by then - vanilla keeps its own files for the same reason.
 
 ## Who asks
@@ -80,7 +81,10 @@ four are `Villagers::release_poi(g, row, memory)` and `release_all_pois` (`serve
   (`Game::release_place`: `Note::kPlaceFree`, `server/note.hpp`).
 - ...and what *is* there is not asked over there: a villager that comes through a portal with a workplace in mind, and stands within two
   blocks of where that would be, has the place for its own as vanilla has it, and no trade by it (`AssignProfessionFromJobSite`).
-- A young zombie of a siege that comes on a chicken sits on it where it appears; vanilla makes the chicken at (0, 0, 0) and leaves it there.
+- **A siege's young zombie and its chicken.** Vanilla finishes the zombie at (0, 0, 0), so both halves of it happen there: one in twenty of the young looks for
+  a chicken within five blocks (three up and down) *of (0, 0, 0)*, and one in twenty of the rest has one made *there*, which stays behind, its rider being put
+  into the village. Here both are of the place the zombie comes to: it may take a chicken of the village, and it comes riding on the one that is made for it.
+- A vanilla village that is imported is none until somebody here takes a bed in it ("The file").
 - What a client's debug view is told of them (`LevelDebugSynchronizers.registerPoi`, `updatePoi`, `dropPoi`) is not sent.
 
 ## Who asks, and how often
@@ -101,5 +105,5 @@ A villager's brain (`server/mobs/villager_places.cpp`, `villager_sleep.cpp`), an
 `Poi.*` (`tests/unit/poi_test.cpp`): the tables, tickets, the walk against a Java set written out there, villages against every section
 about, a chunk that comes back otherwise, the file - whole, by and by - and what it refuses. `Villages.*` (`tests/unit/mobs/villages_test.cpp`): names
 and tags, vanilla's file, the midnight of a siege, what mobs cost, inhabited time as bytes. Scenarios: `test_village_*`
-(`tests/integration/scenarios/villages.py`), in vanilla worlds written by hand whose `poi/` says that a bed is held - **which is how a test has a village
+(`tests/integration/scenarios/villages.py`), in worlds written by hand whose `poi.bin` says that a bed is held - **which is how a test has a village
 without a villager**. Against vanilla: `compare.py mob_probe -k village`.

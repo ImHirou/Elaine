@@ -265,6 +265,9 @@ struct Behaviors {
     static void sense_hoglins(T& t);
     static bool much_further_than_target(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d, u32 other);
     static bool near_repellent(const T& t, proto::BlockPos pos);
+    static bool nearest_repellent(const world::Dimension& blocks, proto::BlockPos origin, bool (*repels)(world::BlockState),
+                                  proto::BlockPos& found);  // (...and a piglin's: another tag)
+    static ai::Remembered nearest_to_flee(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from);  // (likewise)
     static bool piglins_outnumber(const Game& g, u32 row, const ai::Brain& b, const ai::BrainDef& d);
     static void hoglin_avoids(Game& g, ai::Brain& b, const ai::BrainDef& d, const ai::Remembered& whom);
     static void hoglin_retreats(Game& g, u32 row, ai::Brain& b, const ai::BrainDef& d, u32 from);

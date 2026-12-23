@@ -689,6 +689,7 @@ constinit const ClassHooks kHooksVillager = {
     .interact = Villagers::interact,
     .wants = Villagers::wants,
     .pick_up = Villagers::pick_up,
+    .inventory = Villagers::carried,
 };
 
 }  // namespace server

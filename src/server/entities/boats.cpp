@@ -19,6 +19,7 @@
 #include "nbt/nbt.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
+#include "server/mobs/piglins.hpp"
 #include "world/fluid.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -406,6 +407,7 @@ Game::Used Game::boat_interact(u32 pi, u32 row, u32) {
     if (can_add_passenger(row, pi) && !sneaks) return Used::kPass;
     open_hold(pi, row);  // (interactWithContainerVehicle: "player.openMenu(this); return SUCCESS", whatever comes of it)
     game_event_of(events::kContainerOpen, row, pi);
+    piglins::anger_nearby(*this, pi, true);
     return Used::kSuccess;
 }
 

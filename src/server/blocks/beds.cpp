@@ -363,7 +363,7 @@ bool Game::lie_down(u32 row, BlockPos bed) {
 // One whose bed is no more, or is not here, stands up where it is. (Rows move.)
 void Game::get_up(u32 row) {
     if (row < players_.size()) return stop_sleep_in_bed(row, true, true);
-    if (!sleeping(row)) return;
+    if (!ents_.sleeping(row)) return;
     const u32 slot = ents_.slot[row];
     const BlockPos bed = unpack_block_pos(ents_.sleeping_pos(row));
     const BlockState state = state_for_client(bed);  // (air, where its chunk is not in the world: "filter(level::hasChunkAt)")
@@ -407,7 +407,7 @@ u32 Game::villager_in_bed(BlockPos bed) const {
     u32 found = kNone;
     const auto look = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if (row == kNone || found != kNone || ents_.type[row] != entity_type::kVillager || !sleeping(row)) return;
+        if (row == kNone || found != kNone || ents_.type[row] != entity_type::kVillager || !ents_.sleeping(row)) return;
         if (world::intersects(box, box_of(row))) found = row;
     };
     push_grid_.for_each(push_cell_of(box.min[0] - 1.0), push_cell_of(box.min[2] - 1.0), push_cell_of(box.max[0] + 1.0),

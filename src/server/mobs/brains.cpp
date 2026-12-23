@@ -719,7 +719,7 @@ std::string Game::debug_name(u32 row) const {
 }
 
 // DebugBrainDump.takeBrainDump, as DebugBrainDump.STREAM_CODEC writes it: the name; a villager's profession and
-// experience; health and the most of it; its inventory (none); whether a villager wants a golem; a warden's
+// experience; health and the most of it; what it carries; whether a villager wants a golem; a warden's
 // anger (-1); the active activities as a HashSet walks them; the behaviours that run, as Brain.getRunningBehaviors
 // walks them, each by its debugString; a line a memory type it has, sorted; what a villager has heard of whom; and the
 // places it knows, and may come to.
@@ -840,7 +840,15 @@ void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
     }
     std::sort(lines.begin(), lines.end());
     const std::string name = debug_name(row);
-    cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines};
+    // "inventory.isEmpty() ? "" : inventory.toString()", of an InventoryCarrier: "[<count> <item>, ...]"
+    std::string carried;
+    if (const auto fn = hooks_of(mind.type).inventory; UNLIKELY(fn != nullptr))
+        for (const ItemStack& s : fn(*this, row))
+            if (!s.empty())
+                carried +=
+                    (carried.empty() ? "[" : ", ") + std::to_string(s.count()) + " " + std::string{world::item_name(s.item())};
+    if (!carried.empty()) carried += "]";
+    cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines, {}, carried};
     // getKnownBlockPositions
     std::vector<BlockPos> places, potential_places;
     for (const u32 memory :

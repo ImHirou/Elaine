@@ -316,7 +316,9 @@ TEST(Poi, AChunkSaysWhatThereIs) {
     EXPECT_EQ(p.free_tickets(bell), 32);
     EXPECT_TRUE(p.take_at(bell, poi::kAllTypes) && p.take_at(bed_at, poi::kAllTypes));
     // It goes and comes back as it was: nothing changes.
-    p.saved();
+    p.begin_file();
+    while (!p.write_some(1)) {}
+    EXPECT_FALSE(p.unsaved());
     p.adopt(t.c);
     EXPECT_FALSE(p.unsaved());
     EXPECT_EQ(p.free_tickets(bell), 31);

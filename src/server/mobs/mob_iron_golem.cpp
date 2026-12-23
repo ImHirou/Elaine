@@ -10,17 +10,15 @@
 //   IronGolem.canAttack                    never a creeper - nor a player, if a player built it (Game::can_attack)
 //   IronGolem.set/isPlayerCreated          DATA_FLAGS_ID's bit 1, and "PlayerCreated"
 //   DefendVillageTargetGoal                it is after a player of whom a villager about it thinks badly
-//   OfferFlowerGoal                        by day, now and then, it holds a poppy out to one beside it
+//   OfferFlowerGoal                        by day, now and then, it holds a poppy out to one beside it: a copper golem keeps it
 // It does not drown (decreaseAirSupply gives back what it is given: gen_damage's kKeepsAir, Game::breathe).
-// What is NOT here: the poppy it gives a copper golem at the end of an offer (OfferFlowerGoal.stop: "setItemSlot(
-// CopperGolem.EQUIPMENT_SLOT_ANTENNA, poppy); setGuaranteedDrop(...)" - a copper golem thinks nothing here; the slot is
-// the saddle's, and what is in it and its chance to drop are kept: Cold::worn, Cold::drop_chance). Its two strolls, back to its
-// village and about in it, are goals_idle.cpp's.
+// Its two strolls, back to its village and about in it, are goals_idle.cpp's.
 #include <algorithm>
 
 #include "server/mobs/goals.hpp"
 
 #include "ai/control.hpp"
+#include "base/among.hpp"
 #include "server/mobs/villager.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -54,6 +52,12 @@ struct OfferFlowerState {
     u64 entity;  // entity: whom it holds the poppy out to (an entity handle)
     i32 tick;    // tick: how many looks of its selector are left of the offer
 };
+// getGolemBoundingBox: "golem.getBoundingBox().inflate(6.0, 2.0, 6.0)"
+world::Aabb about(const Game::MobTick& t) {
+    world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+    area.min[0] -= 6.0, area.max[0] += 6.0, area.min[1] -= 2.0, area.max[1] += 2.0, area.min[2] -= 6.0, area.max[2] += 6.0;
+    return area;
+}
 
 }  // namespace
 
@@ -208,8 +212,7 @@ bool Goals::offer_flower_can_use(T& t, const Row& row, void* state) {
     Game& g = t.g;
     if (!g.bright_outside()) return false;
     if (t.next_int(8000) != 0) return false;
-    world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
-    area.min[0] -= 6.0, area.max[0] += 6.0, area.min[1] -= 2.0, area.max[1] += 2.0, area.min[2] -= 6.0, area.max[2] += 6.0;
+    const world::Aabb area = about(t);
     Game::Targeting how;
     how.range = 6.0;
     const u32 found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z,
@@ -227,11 +230,21 @@ void Goals::offer_flower_start(T& t, const Row&, void* state) {
     t.g.entity_event(t.row, 11);
 }
 
-// stop: offerFlower(false) - "broadcastEntityEvent(this, 34)": it takes the poppy back -, and "entity = null". (The
-// poppy it gives a copper golem it still touches at the end: not here - mob_iron_golem.cpp's head.)
+// stop: offerFlower(false) - "broadcastEntityEvent(this, 34)": it takes the poppy back -, and "entity = null". One that was not
+// stopped before its time gives it to whom it held it out to, if that is a mob that takes one (#accepts_iron_golem_gift: a copper
+// golem), wears none and is still about it: on its antenna ("setItemSlot(CopperGolem.EQUIPMENT_SLOT_ANTENNA,
+// OFFER_ITEM.getDefaultInstance())"), where it stays till it is shorn or dies ("setGuaranteedDrop").
 void Goals::offer_flower_stop(T& t, const Row&, void* state) {
-    t.g.entity_event(t.row, 34);
-    static_cast<OfferFlowerState*>(state)->entity = 0;
+    OfferFlowerState& s = *static_cast<OfferFlowerState*>(state);
+    Game& g = t.g;
+    g.entity_event(t.row, 34);
+    const u32 to = s.tick == 0 && s.entity ? g.ents_.resolve(s.entity) : kNone;
+    s.entity = 0;
+    if (to == kNone || !base::among(mobs::copper_golem::kTakesPoppy, static_cast<unsigned short>(g.ents_.type[to]))) return;
+    constexpr u32 kAntenna = item::equip::kSaddle;
+    if (!g.equipment(to, kAntenna).empty() || !world::intersects(about(t), g.box_of(to))) return;
+    g.equip_in_world(to, kAntenna, item::ItemStack(gen::item::kPoppy, 1));  // OFFER_ITEM
+    g.ents_.make_cold(to).drop_chance[kAntenna] = 2.0f;                     // DropChances.PRESERVE_ITEM_DROP_CHANCE
 }
 
 // tick: "golem.getLookControl().setLookAt(entity, 30.0f, 30.0f)" - at its eyes (LookControl.getWantedY of what lives) -,

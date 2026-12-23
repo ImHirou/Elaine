@@ -27,7 +27,7 @@ struct Merchant {
     entity::Handle asker = 0;
     u8 asker_hand = 0;
     item::ItemStack asker_held;  // ...and what was in that hand
-    entity::Handle payer = 0;  // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
+    entity::Handle payer = 0;    // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
     // Where the maps lead that were looked for so far, by the row of gen::loot::kMaps, for as long as sets are due.
     struct Found {
         u32 map = 0;

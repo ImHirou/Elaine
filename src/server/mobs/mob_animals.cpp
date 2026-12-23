@@ -164,13 +164,15 @@ void Game::finalize_animal(u32 row, SpawnGroup& group) {
     // each one after the first is a young one on a draw in twenty - of polar bears, every one after the first:
     // PolarBear.finalizeSpawn, "if (groupData == null) groupData = new AgeableMobGroupData(1.0f)" (the draw is made
     // all the same: "random.nextFloat() <= babySpawnChance"). Of a frog, which is never young, too: "setAge(getBabyStartAge())"
-    // asks nobody whether it can be - it is as large as any, and is not to be bred until it is loaded again (set_age).
+    // asks nobody whether it can be - it is as large as any, and is not to be bred until it is loaded again (set_age). Of a group
+    // that has none ("isShouldSpawnBaby()": SpawnGroup::baby_chance is nought) nothing is drawn.
     if (group.kind == SpawnGroup::kNone) {
         group.kind = SpawnGroup::kAgeable;
         if (mob->classes & mobs::kClassPolarBear) group.baby_chance = 1.0f;
     }
     if (group.kind == SpawnGroup::kAgeable) {
-        if (group.size > 0 && random_float() <= group.baby_chance) set_age(row, baby_start_age(ents_.type[row]));
+        if (group.size > 0 && group.baby_chance > 0.0f && random_float() <= group.baby_chance)
+            set_age(row, baby_start_age(ents_.type[row]));
         if (group.size < 255) ++group.size;
     }
 }
@@ -246,7 +248,7 @@ bool Game::panicking(u32 row) const {
     for (u32 left = m->running[0]; left; left &= left - 1)
         if (const u8 kind = mobs::kRows[mob.goals + static_cast<u32>(std::countr_zero(left))].kind;
             kind == mobs::kGoalPanic || kind == mobs::kGoalMountPanic || kind == mobs::kGoalTamableAnimalPanic ||
-            kind == mobs::kGoalTurtlePanic)
+            kind == mobs::kGoalFoxPanic || kind == mobs::kGoalPandaPanic || kind == mobs::kGoalTurtlePanic)
             return true;
     return false;
 }
@@ -549,20 +551,28 @@ void Game::own_step(u32 row, ai::Mind& m) {
         --a.forced_age_timer;
     }
     if (a.age_lock_timer > 0) {
-        if (a.age_lock_timer % 2 == 0) {
-            const entity::Cold* c = ents_.cold(row);
-            const bool locked = c && (c->bits & entity::cold::kAgeLocked);
-            // "new Vec3(getRandomX(1.0), getRandomY(0.2) + getBbHeight() + yParticleOffset, getRandomZ(1.0))"
-            const double px = random_x(x);
-            const double py = y + static_cast<double>(size.height) * ((2.0 * random_double() - 1.0) * 0.2) +
-                              static_cast<double>(size.height) + static_cast<double>(locked ? 0.2f : 0.0f);
-            const double pz = random_x(z);
-            send_particles(locked ? gen::particle::kPauseMobGrowth : gen::particle::kResetMobGrowth, px, py, pz, 1, 0.0, 0.0, 0.0,
-                           0.0);
-        }
+        show_age_lock(row, a.age_lock_timer);
         --a.age_lock_timer;
     }
     if (a.forced_age_timer == 0 && a.age_lock_timer == 0) m.bits &= static_cast<u8>(~ai::kOwnStep);
+}
+
+// AgeableMob.makeAgeLockedParticle, of what its timer says (`left`, over nought: whose it is counts it): every other tick it is
+// seen whether it is kept from growing now. (A tadpole's too, which is no AgeableMob.)
+void Game::show_age_lock(u32 row, i32 left) {
+    if (left % 2 != 0) return;
+    const PoseSize size = size_of(row);
+    const auto random_x = [&](double mid) {
+        return mid + static_cast<double>(size.width) * ((2.0 * random_double() - 1.0) * 1.0);
+    };
+    const entity::Cold* c = ents_.cold(row);
+    const bool locked = c && (c->bits & entity::cold::kAgeLocked);
+    // "new Vec3(getRandomX(1.0), getRandomY(0.2) + getBbHeight() + yParticleOffset, getRandomZ(1.0))"
+    const double px = random_x(ents_.x[row]);
+    const double py = ents_.y[row] + static_cast<double>(size.height) * ((2.0 * random_double() - 1.0) * 0.2) +
+                      static_cast<double>(size.height) + static_cast<double>(locked ? 0.2f : 0.0f);
+    const double pz = random_x(ents_.z[row]);
+    send_particles(locked ? gen::particle::kPauseMobGrowth : gen::particle::kResetMobGrowth, px, py, pz, 1, 0.0, 0.0, 0.0, 0.0);
 }
 
 // ---------------------------------------------------------------------------- a table of its own
@@ -651,7 +661,7 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep, bool keep_pick_up) {
         lead.angular_momentum = 0;
     }
     // "from.getSleepingPos().ifPresent(to::setSleepingPos)" - and not its pose: a witch made of who slept stands, and is asleep.
-    if (UNLIKELY(sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
+    if (UNLIKELY(ents_.sleeping(row))) ents_.set_sleeping_pos(made, true, ents_.sleeping_pos(row));
     // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
     if (ents_.effects.any(old_slot)) {
         std::vector<entity::Effect> had;

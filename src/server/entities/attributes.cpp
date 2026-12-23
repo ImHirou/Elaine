@@ -182,8 +182,6 @@ void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
     // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
     if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
         return;
-    // Axolotl.finalizeSpawn: "if (spawnReason == EntitySpawnReason.BUCKET) return groupData".
-    if (UNLIKELY(reason == SpawnReason::kBucket) && ents_.type[row] == entity_type::kAxolotl) return;
     // Shulker.finalizeSpawn: "setYRot(0.0f); yHeadRot = getYRot(); setOldPosAndRot()" - before Mob's.
     if (UNLIKELY(ents_.type[row] == entity_type::kShulker)) ents_.yaw[row] = 0.0f, ents_.head_yaw[row] = 0.0f;
     if (UNLIKELY(entity::is_camel(ents_.type[row]))) camel_finalized(row);  // Camel.finalizeSpawn (a camel husk's too)
@@ -196,7 +194,6 @@ void Game::finalize_shared(u32 slot, SpawnGroup& group, SpawnReason reason) {
     if (UNLIKELY(entity::is_horse(ents_.type[row]))) finalize_horse(row, group);  // (server/mobs/mob_horse.cpp)
     finalize_animal(row, group);
     if ((row = ents_.by_slot(slot)) == kNone) return;  // (a strider's makes another, and rows move)
-    finalize_bucketed(row);                            // (an axolotl's variant: server/items/mob_buckets.cpp)
     finalize_raider(row, reason);  // (...and Raider's and PatrollingMonster's: whether it leads - server/mobs/raids.cpp)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
     if (random_float() < 0.05f) {  // "setLeftHanded(random.nextFloat() < 0.05f)" - of a new one, which is right-handed

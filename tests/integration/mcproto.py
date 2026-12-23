@@ -115,6 +115,7 @@ CREEPER_DATA = _constants("entities.hpp", "creeper")      # ...of a creeper: its
 SPIDER_DATA = _constants("entities.hpp", "spider")        # ...of a spider: SPIDER_DATA["kFlags"] (1 at a wall)
 SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SKELETON_DATA["kStrayConversion"] (it shakes)
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
+COPPER_GOLEM_DATA = _constants("entities.hpp", "copper_golem")  # ...of a copper golem: kWeatherState (0 unaffected .. 3 oxidized), kCopperGolemState
 ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
 ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
 HOGLIN_DATA = _constants("entities.hpp", "hoglin")        # ...of a hoglin: HOGLIN_DATA["kImmuneToZombification"]
@@ -168,6 +169,7 @@ SOUND_IDS = load_sound_ids()                             # ...and every one ther
 AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith(("Ambient", "AmbientBaby"))}    # Mob.getAmbientSound, of the mobs that think
 AMBIENT_SOUNDS.add(SOUND["kEntitySkeletonHorseAmbientWater"])
 AMBIENT_SOUNDS.add(SOUND["kEntitySnifferIdle"])     # (a sniffer's is named otherwise)
+AMBIENT_SOUNDS |= {SOUND_IDS["entity.allay.ambient_with_item"], SOUND_IDS["entity.allay.ambient_without_item"]}
 AMBIENT_SOUNDS.add(SOUND["kEntityTurtleAmbientLand"])
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
@@ -612,7 +614,8 @@ class Client:
         self.particle_trails: list[tuple] = []   # of each TRAIL: (from, to, its colour, the ticks it takes, overrideLimiter, alwaysShow)
         self.particle_crumbs: list[int] = []   # of each BLOCK_CRUMBLE: the state
         self.particle_spells: list[tuple] = []
-        self.vibrations: list[tuple] = []      # of each VIBRATION particle: (from where, the block it goes to, in how many ticks)
+        # Of each VIBRATION particle: (from where, the block it goes to - or ("entity", its id, how far over its feet) -, in how many ticks)
+        self.vibrations: list[tuple] = []
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
@@ -2015,7 +2018,7 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
         elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"], SERIALIZER["kDirection"],
                      SERIALIZER["kSnifferState"], SERIALIZER["kDyeColor"], SERIALIZER["kCopperGolemState"],
                      SERIALIZER["kWeatheringCopperState"]):
-            value = r.varint()                          # (an armadillo's state, a sniffer's, a Direction: ByteBufCodecs.idMapper)
+            value = r.varint()                          # (an armadillo's state, a sniffer's, a golem's, a Direction: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant, a frog's, a cat's: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kPaintingVariant"]:     # PaintingVariant.STREAM_CODEC (holder): one more than a registry id, 0 for one told in full
@@ -2534,9 +2537,11 @@ def read_debug_event(r: Reader) -> tuple:
 
 def read_vibration(r: Reader) -> tuple:
     """VibrationParticleOption.STREAM_CODEC, behind a particle's id: a PositionSource - its type in
-    minecraft:position_source_type, 0 for `block`, and that block - and in how many ticks it is there."""
-    assert r.varint() == 0, "a vibration on its way to no block"
-    return unpack_block_pos(r.u64()), r.varint()
+    minecraft:position_source_type, 0 for `block`, and that block, or 1 for `entity`: ("entity", its id, how far over its feet) -
+    and in how many ticks it is there."""
+    kind = r.varint()
+    assert kind in (0, 1), "a vibration on its way to neither a block nor an entity"
+    return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
 
 
 def _debug_node(r: Reader) -> dict:
