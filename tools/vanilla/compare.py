@@ -525,7 +525,7 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
     out = {}
     try:
         ours.wait_ready(30)
-        vanilla.wait_ready(180)
+        vanilla.wait_ready(600)         # (a minute on an idle machine; more than three among builds and other servers)
         # A recording that broke off left its operator behind: vanilla keeps ops.json for good.
         ops = SERVER_DIR / "ops.json"
         for entry in json.loads(ops.read_text()) if ops.exists() else []:
