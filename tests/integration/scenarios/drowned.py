@@ -259,8 +259,9 @@ def test_drowned_comes_by_itself_in_a_river():
         make_op(srv, a, "Alice")
         assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
         run_command(a, "gamerule spawn_mobs false")
-        run_command(a, "kill @e[type=!player]")
-        step_game(a, 24)
+        for _ in range(3):              # (a big slime that is killed is some small ones)
+            run_command(a, "kill @e[type=!player]")
+            step_game(a, 24)
         run_command(a, "time set 18000")
         # Glass, on which nobody comes, and in it a river two deep.
         assert run_command(a, "fill -64 -61 -64 79 -61 79 glass")["said"] == [tr("commands.fill.success", 144 * 144)]
