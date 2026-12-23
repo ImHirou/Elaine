@@ -57,6 +57,15 @@ def _cube_waits(up: list, down: list) -> list:
     return [min(u[0] for u in up if u[0] > d[0]) - d[0] for d in down if any(u[0] > d[0] for u in up)]
 
 
+def _slime_chunk(seed: int, cx: int, cz: int) -> bool:
+    """WorldgenRandom.seedSlimeChunk(x, z, seed, 987234911), and "nextInt(10) == 0" of it: java.util.Random, and products that are
+    ints but one. (Of the 2^31 it draws from the last eight are drawn again: never mind.)"""
+    i32 = lambda v: (v + 2 ** 31) % 2 ** 32 - 2 ** 31       # noqa: E731
+    mixed = seed + i32(i32(cx * cx) * 4987142) + i32(cx * 5947611) + i32(cz * cz) * 4392871 + i32(cz * 389711)
+    state = (mixed ^ 987234911 ^ 0x5DEECE66D) & (2 ** 48 - 1)
+    return ((state * 0x5DEECE66D + 11) & (2 ** 48 - 1)) // 2 ** 17 % 10 == 0
+
+
 @test()
 def cubes_are_as_large_as_their_tag_says(srv: Server):
     """AbstractCubeMob.setSize, of a tag's `Size` and one more - a Java int, held to 1 .. 127 -: whoever sees it is told, what looks
@@ -289,13 +298,13 @@ def cubes_hurt_a_golem_that_walks_into_them(srv: Server):
 @test()
 def cubes_leave_smaller_ones_behind(srv: Server):
     """AbstractCubeMob.remove: a cube that dies and is not the smallest is two to four of half its size when its death is over - a
-    quarter of its width to each side of where it was, half a block up, with its name, its tags and its effects (ConversionType
-    .SPLIT_ON_DEATH) and all the health of their size; the smallest leaves none. And what it is worth is its size, and what it
-    leaves is the smallest's alone."""
+    quarter of its width to each side of where it was, half a block up, with its name, its tags, its effects and no more weight than
+    it had (ConversionType.SPLIT_ON_DEATH) and all the health of their size; the smallest leaves none. And what it is worth is its
+    size, and what it leaves is the smallest's alone."""
     a = monster_start(srv)
     x, y, z = SPAWN
-    e = _cube(a, "slime", (x + 6, y, z), 'Size:3,NoAI:1b,CustomName:"Blob",Tags:[big],active_effects:[{id:"minecraft:speed",duration:'
-                                         '9000,amplifier:1b}],Passengers:[{id:"minecraft:chicken",NoAI:1b}]')
+    e = _cube(a, "slime", (x + 6, y, z), 'Size:3,NoAI:1b,NoGravity:1b,CustomName:"Blob",Tags:[big],active_effects:[{id:"minecraft:speed",'
+                                         'duration:9000,amplifier:1b}],Passengers:[{id:"minecraft:chicken",NoAI:1b}]')
     chicken = next(iter(of_type(a, "kChicken").values()))
     run_command(a, "damage @e[tag=big,limit=1] 100 minecraft:player_attack by @s")
     settle(a)
@@ -315,7 +324,7 @@ def cubes_leave_smaller_ones_behind(srv: Server):
     for part in parts:
         assert _size_shown(part) == 2, part.data
         tag = _cube_tag(a, part)
-        assert 'CustomName: "Blob"' in tag and '"big"' in tag and '"minecraft:speed"' in tag and "Health: 4.0f" in tag, tag
+        assert all(said in tag for said in ('CustomName: "Blob"', '"big"', '"minecraft:speed"', "Health: 4.0f", "NoGravity: 1b")), tag
     # (Its rider was put down, and is there still; and it left no slime ball.)
     assert chicken.id in a.entities and chicken.id not in {i for p in parts for i in p.passengers}, chicken
     assert not of_type(a, "kItem"), of_type(a, "kItem")
@@ -334,6 +343,16 @@ def cubes_leave_smaller_ones_behind(srv: Server):
     run_command(a, "kill @e[type=slime]")
     step_game(a, 21)
     assert not of_type(a, "kSlime")
+
+    # Each of them turns its own way while it falls (CubeMobMoveControl is made with a direction, all round), a quarter a tick.
+    _ask_all(a, [f"summon slime {x + 4 + i % 6 * 4} {y} {z - 10 + i // 6 * 4} {{Size:1}}" for i in range(12)])
+    run_command(a, "kill @e[type=slime]")
+    step_game(a, 23)
+    settle(a)
+    parts = list(of_type(a, "kSlime").values())
+    ways = [shown(said["with"][-1]) for said in _ask_all(a, [f"data get entity {_by_uuid(part)} Rotation[0]" for part in parts])]
+    assert len(parts) >= 24 and len({round(float(way.rstrip("f"))) for way in ways}) > len(parts) // 2, ways
+    _cubes_gone(a)
 
     # Not in peace, where there is none to be made; and one that is taken away while it lives leaves none either.
     _cube(a, "slime", (x + 6, y, z), "Size:3,NoAI:1b")
@@ -367,7 +386,8 @@ def cubes_come_of_who_oozes(srv: Server):
 
 @test()
 def cubes_carry_who_sits_on_them_higher_the_larger_they_are(srv: Server):
-    """getPassengerAttachmentPoint: "dimensions.height() - 0.015625 * getSize() * scale" over it."""
+    """getPassengerAttachmentPoint: "dimensions.height() - 0.015625 * getSize() * scale" over it - and the scale is that of its age, a half
+    for a young one, of which there is none but a sulfur cube."""
     a = monster_start(srv)
     x, y, z = SPAWN
     high = {}
@@ -379,6 +399,13 @@ def cubes_carry_who_sits_on_them_higher_the_larger_they_are(srv: Server):
         _cubes_gone(a)
     for size in (2, 4):
         assert abs((high[size] - high[1]) - ((0.52 - 0.015625) * (size - 1))) < 1e-6, high
+    for age in (0, -24000):
+        run_command(a, f"summon sulfur_cube {x + 4} {y} {z} {{NoAI:1b,Size:0,Age:{age},Passengers:[{_one('chicken')}]}}")
+        step_game(a, 1)
+        high[age] = _lies(a, "@e[type=chicken,limit=1]")[1] - y
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 21)
+    assert abs(high[-24000] - high[0] - 0.015625 / 2) < 1e-9, high
 
 
 @test()
@@ -429,3 +456,66 @@ def cubes_cross_to_another_dimension_whole(srv: Server):
     assert shown(asked("data get entity @e[tag=goes,limit=1] Health")) == "11.0f"
     assert float(asked("attribute @e[tag=goes,limit=1] minecraft:movement_speed base get")) == 0.125
     assert float(asked("attribute @e[tag=goes,limit=1] minecraft:attack_damage base get")) == 4.0
+
+
+@test()
+def slimes_come_in_a_swamp_by_the_moon():
+    """Slime.checkSlimeSpawnRules: in a swamp (#allows_surface_slime_spawns) one may come in any chunk, over the height of 50 and under 70,
+    as often as the moon is full (surface_slime_spawn_chance: every other time by a full one, never by a new one). So, over nothing else,
+    four floors of a quarter of the land each, where feet are at 50, 51, 69 and 70: slimes come to the middle two, other monsters to all."""
+    world = tempfile.mkdtemp(prefix="world-swamp-")
+    srv = None
+    try:
+        def opened(**settings) -> Client:
+            nonlocal srv
+            srv = Server(EXE, world=world, difficulty="normal", view_distance=4, **settings)
+            c = srv.client()
+            join(c, "Alice", view=4)
+            c.send("player_loaded")
+            settle(c)
+            make_op(srv, c, "Alice")
+            assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+            return c
+
+        a = opened()
+        for y in range(-64, -60):
+            assert run_command(a, f"fill -64 {y} -64 79 {y} 79 air")["said"] == [tr("commands.fill.success", 144 * 144)]
+        floors = {(0, 0): 50, (1, 0): 51, (0, 1): 69, (1, 1): 70}
+        for (east, south), feet in floors.items():
+            x0, z0 = -64 + 72 * east, -64 + 72 * south
+            said = run_command(a, f"fill {x0} {feet - 1} {z0} {x0 + 71} {feet - 1} {z0 + 71} stone")["said"]
+            assert said == [tr("commands.fill.success", 72 * 72)], said
+        run_command(a, "tp @s 8.5 60 8.5")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+        for cx in range(-4, 5):
+            for cz in range(-4, 5):
+                rewrite_chunk(world, cx, cz, _in_biome("swamp"))
+
+        a = opened(spawn_mobs="true")
+        run_command(a, "tick rate 1000")
+        for night, moon in ((0, "full"), (4, "new")):
+            run_command(a, f"time set {night * 24000 + 18000}")
+            slimes, others = {}, set()
+            for _ in range(4):      # (seventy is the most there may be: whoever is no slime makes room)
+                step_game(a, 50)
+                for e in a.entities.values():
+                    px, _, pz = e.spawned[0]
+                    where = floors[px >= 8, pz >= 8]
+                    if e.type == mc.ENTITY_TYPE["kSlime"]:
+                        slimes[e.uuid] = where
+                    elif e.type in {mc.ENTITY_TYPE[kind] for kind in COMMON_MONSTERS}:
+                        others.add(where)
+                run_command(a, "kill @e[type=!player,type=!slime]")
+                step_game(a, 20)
+            assert others == {50, 51, 69, 70}, (moon, others)
+            assert set(slimes.values()) == ({51, 69} if moon == "full" else set()), (moon, slimes)
+            _cubes_gone(a)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)

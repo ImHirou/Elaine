@@ -307,7 +307,11 @@ what a client is not told.
   the jar says of a few types, blocks and biomes, read by hand.
 - `mobs_spawn_by_themselves` (run.py, `@test(spawn_mobs="true")` - **scenarios and the probes' servers of ours run
   with the rule off**): the caps (seventy monsters and ten animals for one player, and the pack or two a tick may
-  go over), the distance, day and night, the rules, peace.
+  go over), the distance, day and night, the rules, peace; and by day the slimes, each in a slime chunk of the world's seed
+  (`Spawning.ASlimeChunkIsTheSeedsAndItsPlaces`: the arithmetic). **Set the difficulty while the rule is on**: whether monsters
+  come is asked of the rule then, and not again as it is turned back on.
+- `slimes_come_in_a_swamp_by_the_moon`: a flat world whose chunks are given a swamp while the server is away, over nothing but
+  four floors at the edges of the heights a slime may come in there; by a full moon and by a new one.
 - `a_monster_spawns_by_the_light_of_its_dimension`: spawners in the nether and in the end, beside a torch and away from it -
   the light each dimension lets a monster stand in, and the one it does not. `mobs_spawn_in_the_nether`: nothing where there
   is nothing, and the wastes' own on a floor right about where the world's spawn is in the overworld.

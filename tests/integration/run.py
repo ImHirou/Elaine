@@ -38047,7 +38047,7 @@ MONSTERS_THAT_SPAWN = COMMON_MONSTERS + ("kEnderman", "kZombieHorse", "kZombieVi
 ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow", "kHorse", "kDonkey")
 
 
-@test(spawn_mobs="true")
+@test(spawn_mobs="true", level_seed=20261223)
 def mobs_spawn_by_themselves(srv: Server):
     """Natural spawning (NaturalSpawner): by night monsters come up in the dark, more than 24 blocks from
     everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
@@ -38135,6 +38135,15 @@ def mobs_spawn_by_themselves(srv: Server):
             assert abs(e.pos[1] - -60.0) < 0.01, e.pos
     animals_tick()
     assert 10 <= count(ANIMALS_THAT_SPAWN) <= 16               # ...and no more the next time: the cap holds
+    # The slimes that came meanwhile: this far down (y < 40), by day as by night, in one chunk of ten, by the seed. And nobody turned
+    # their heads, which are as LivingEntity's constructor left them - 0 to 6.3 degrees off the south -, and with that all of one that
+    # is not the smallest (AbstractCubeMob.onSyncedDataUpdated).
+    slimes = list(of_type(a, "kSlime").values())
+    assert len(slimes) >= 20 and all(
+        _slime_chunk(20261223, math.floor(e.spawned[0][0]) >> 4, math.floor(e.spawned[0][2]) >> 4) for e in slimes), slimes
+    heads = {e.faced[2] for e in slimes}
+    assert heads <= {0, 1, 2, 3, 4} and len(heads) > 1, heads
+    assert all(e.faced[0] == e.faced[2] for e in slimes if _size_shown(e) > 1), [(e.faced, _size_shown(e)) for e in slimes]
 
     # ---- spawn_monsters: the night without them. And peace: the same.
     clear()
@@ -49814,11 +49823,13 @@ def a_hoglin_minds_the_piglins(srv: Server):
 def a_hoglin_becomes_a_zoglin(srv: Server):
     """Outside the nether a hoglin counts (Hoglin.customServerAiStep: TimeInOverworld), and with its 301st tick it is a zoglin
     where it stood, heard: with its name and what it holds, sick for ten seconds, picking nothing up (ConversionParams.single(this,
-    true, false)); a young one a young one, and safe for as long as it was. One that is immune counts nothing, and one that does not think stands still."""
+    true, false)); a young one a young one, and safe for as long as it was; one that burned is shown to burn as it comes, and no longer. One that is
+    immune counts nothing, and one that does not think stands still."""
     a = brain_start(srv)
     x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
     ids = {}
-    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,equipment:{mainhand:{id:"minecraft:stick"}},'), ("young", 4, "Age:-24000,invulnerable_time:500,"),
+    for tag, dz, more in (("turns", 0, 'CustomName:"Ham",CanPickUpLoot:1b,Fire:200s,equipment:{mainhand:{id:"minecraft:stick"}},'),
+                          ("young", 4, "Age:-24000,invulnerable_time:500,"),
                           ("safe", -4, "IsImmuneToZombification:1b,"), ("still", 8, "NoAI:1b,")):
         ids[tag] = _mob(a, "kHoglin", f'summon hoglin {x} {y} {z + dz} {{{NO_SPEED},OnGround:1b,{more}TimeInOverworld:290,Tags:["{tag}"]}}').id
     step_game(a, 10)
@@ -49839,6 +49850,12 @@ def a_hoglin_becomes_a_zoglin(srv: Server):
     assert kept("young", "IsBaby") == "1b" and zoglins[4].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
     assert kept("young", "invulnerable_time") == "489"      # (ConversionType.convertCommon: for as long yet as the hoglin was safe)
     assert not zoglins[0].data.get(mc.ZOGLIN_DATA["kBaby"], (0, False))[1], zoglins[0].data
+    # ("to.setSharedFlagOnFire(from.isOnFire())": the flag, and none of the ticks it has left.)
+    burn = lambda: [zoglins[dz].data.get(D_FLAGS, (0, 0))[1] & 1 for dz in (0, 4)]      # noqa: E731
+    assert burn() == [1, 0], zoglins[0].data
+    step_game(a, 1)
+    settle(a)
+    assert burn() == [0, 0], zoglins[0].data
 
 
 @test()
