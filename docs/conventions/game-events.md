@@ -117,7 +117,7 @@ By event; the methods are `gen_events.POSTS`'s.
 |---|---|---|
 | `block_activate` | redstone/detectors.cpp; redstone/switches.cpp; redstone/dispensers.cpp; blocks/geysers.cpp; blocks/shelves.cpp; redstone/hoppers.cpp; redstone/pistons.cpp | - |
 | `block_attach` | redstone/detectors.cpp; entities/leashes.cpp | - |
-| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, Rabbit$RaidGardenGoal.tick, BeehiveBlockEntity.addOccupant) |
+| `block_change` | items/transformers.cpp; redstone/dispensers.cpp; blocks/candles.cpp; blocks/jukeboxes.cpp; blocks/spawners.cpp; blocks/bells.cpp; blocks/dripleaf.cpp; blocks/campfires.cpp; entities/potions.cpp; blocks/cauldrons.cpp; blocks/growers.cpp; blocks/bookshelves.cpp; blocks/clicked.cpp; blocks/statues.cpp; redstone/switches.cpp; blocks/decorated_pots.cpp; blocks/crops.cpp; blocks/pots.cpp; blocks/lecterns.cpp; blocks/speleothems.cpp; blocks/signs.cpp; blocks/eggs.cpp; blocks/hives.cpp; entities/hanging.cpp; mobs/mob_rabbit.cpp | it has no mind here (Fox$FoxEatBerriesGoal.pickSweetBerries, BeehiveBlockEntity.addOccupant) |
 | `block_close` | blocks/openables.cpp | - |
 | `block_deactivate` | redstone/detectors.cpp; redstone/switches.cpp; blocks/shelves.cpp; blocks/geysers.cpp; redstone/pistons.cpp | - |
 | `block_destroy` | mobs/mob_enderman.cpp; blocks/block_updates.cpp; blocks/mining.cpp; blocks/falling.cpp; blocks/block_entities.cpp; blocks/ice.cpp; blocks/attached.cpp; blocks/eggs.cpp; redstone/pistons.cpp | - |
@@ -139,7 +139,7 @@ By event; the methods are `gen_events.POSTS`'s.
 | `entity_place` | redstone/dispensers.cpp; redstone/dispense_items.cpp; items/mob_buckets.cpp; mobs/mob_armadillo.cpp; mobs/mob_animals.cpp; items/spawn_eggs.cpp; blocks/spawners.cpp; blocks/trial_spawners.cpp; blocks/creaking_hearts.cpp; entities/item_spawners.cpp; end/crystals.cpp; entities/hanging.cpp; entities/cushions.cpp; entities/armor_stands.cpp; entities/boats.cpp; entities/minecarts.cpp | it has no mind here (Evoker$EvokerAttackSpellGoal.createSpellEntity, Evoker$EvokerSummonSpellGoal.performSpellCasting) |
 | `equip` | mobs/pickup.cpp, items/inventory_actions.cpp, blocks/block_actions.cpp | - |
 | `explode` | entities/explosion.cpp; entities/fireworks.cpp | - |
-| `flap` | entities/steps.cpp: a chicken's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex), a parrot: none has a mind here |
+| `flap` | entities/steps.cpp: a chicken's, a parrot's; end/dragon.cpp | what flaps by the count of its ticks (an allay, a bat, a bee, a phantom, a vex): none has a mind here |
 | `fluid_pickup` | blocks/cauldrons.cpp; redstone/dispensers.cpp; items/buckets.cpp; items/bottles.cpp; blocks/hives.cpp | - |
 | `fluid_place` | blocks/cauldrons.cpp; items/buckets.cpp; items/bottles.cpp | - |
 | `hit_ground` | entities/steps.cpp | - |
