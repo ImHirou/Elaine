@@ -61,6 +61,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/horses.hpp"
 #include "server/mobs/mounts.hpp"
+#include "server/mobs/raids.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
 #include "server/precipitation.hpp"
@@ -2030,9 +2031,82 @@ class Game {
     static RaiderTag read_raider_tag(nbt::Tag tag);
     void raider_loaded(u32 row, const RaiderTag& tag);
     void write_raider_tag(u32 row, nbt::Writer& w, bool all) const;
-    void finalize_raider(u32 row);
     void vindicator_step(MobTick& t);
     void mob_named(u32 row);
+    // ---- raids and patrols (server/mobs/raids.hpp: what a raid is; raids.cpp; docs/conventions/raids.md).
+    // What anybody asks: ServerLevel.getRaidAt, isRaided - the nearest raid that is active, within 96 blocks -, Raids.get.
+    Raid* raid_at(proto::BlockPos pos) const;
+    bool raided(proto::BlockPos pos) const { return raid_at(pos) != nullptr; }
+    Raid* raid_by_id(i32 id) const;
+    // ...and of a raider: a mob that thinks and is of a class of Raider's. Of anything else the answers are null, nought and no.
+    struct RaiderOwn* raider_own(u32 row) const;
+    i32 raid_id(u32 row) const;    // "getCurrentRaid() != null": not nought - of one that was stopped, too
+    Raid* raid_of(u32 row) const;  // getCurrentRaid(), as long as that goes on or is over; null: it is of none, or was stopped
+    bool has_active_raid(u32 row) const;  // hasActiveRaid
+    bool has_raid(u32 row) const;         // hasRaid: it is of one, or one is about it
+    bool may_join_raid(u32 row) const;    // Raids.canJoinRaid
+    bool is_captain(u32 row) const;       // isCaptain: it leads, and has the banner on its head
+    bool is_ominous_banner(const ItemStack& stack) const;
+    bool wears_ominous_banner(u32 row) const;
+    const ItemStack& ominous_banner() const;  // Raid.getOminousBannerInstance
+    void give_ominous_banner(u32 row);
+    mutable ItemStack ominous_banner_;  // (as it was first made, by this game's thread)
+    // What a raider's class does, or what is done to it: Raider and PatrollingMonster.
+    void finalize_raider(u32 row, SpawnReason reason);
+    void raider_before(u32 row, ai::Mind& m);                       // aiStep, before Monster's
+    void raider_hurt(u32 row);                                      // hurtServer, before all of it
+    void raider_dies(u32 row, const entity::DamageSource& source);  // die, before LivingEntity's
+    void raider_gone(u32 row);                                      // it is about to be no entity of this dimension any more
+    bool raider_takes_banner(u32 slot, u32 item_slot);              // pickUpItem, of its raid's banner; false: it is not that
+    void raider_picks_up(u32 slot, u32 item_slot);                  // ...of whatever lies there: else as any mob's
+    void set_celebrating(u32 row, bool on);
+    void set_patrol_leader(u32 row, bool leads);
+    void set_patrol_target(u32 row, proto::BlockPos to);
+    void find_patrol_target(u32 row);
+    void witch_goals_step(u32 row);  // Witch.aiStep's first lines: its two target goals (goals_raid.cpp)
+    // Raids.createOrExtendRaid: what comes of a player's raid omen, at the place it was had. Null: no raid.
+    Raid* create_or_extend_raid(u32 pi, proto::BlockPos at);
+    // ...and what a raid does by itself.
+    Raid& add_raid(const KeptRaid& kept);
+    void absorb_raid_omen(Raid& r, u32 pi);
+    void stop_raid(Raid& r);
+    void win_raid(Raid& r);
+    void tick_raids();
+    void tick_raid(Raid& r);
+    void raid_bar(Raid& r);                                          // updateBossbar
+    void raid_players(Raid& r);                                      // updatePlayers
+    void raid_members(Raid& r);                                      // updateRaiders
+    void enter_wave(Raid& r, i32 wave, u32 row, bool count_health);  // addWaveMob
+    void join_raid(Raid& r, i32 wave, u32 row);
+    void leave_raid(Raid& r, entity::Handle who, i32 wave, float its_health, bool forget_health);  // removeFromRaid
+    void set_leader(Raid& r, i32 wave, u32 row);
+    void drop_leader(Raid& r, i32 wave);
+    bool find_wave_pos(const Raid& r, i32 tries, proto::BlockPos& out);  // findRandomSpawnPos
+    u32 make_raider(u32 type, proto::BlockPos at);
+    void send_raider(Raid& r, i32 wave, u32 slot);
+    void apply_raid_buffs(u32 slot, const Raid& r, i32 wave);
+    void spawn_wave(Raid& r, proto::BlockPos at);  // spawnGroup
+    void blow_raid_horn(const Raid& r, proto::BlockPos at);
+    bool ticks_entities_at(proto::BlockPos pos) const;  // ServerLevel.isPositionEntityTicking
+    bool chunks_about(i32 x, i32 z, i32 reach) const;   // LevelReader.hasChunksAt, of a square about a column
+    template <class F>
+    void raiders_in(const world::Aabb& area, F&& f);         // (goals_raid.cpp)
+    proto::BlockPos on_the_ground(proto::BlockPos p) const;  // LevelReader.getHeightmapPos(MOTION_BLOCKING_NO_LEAVES, pos)
+    // What raids and patrols ask of villages, in one place (raids.cpp).
+    bool raid_in_village(proto::BlockPos pos) const;
+    template <class F>
+    bool random_bed(proto::BlockPos, i32, F&&, proto::BlockPos&) {
+        return false;  // (PoiManager.getRandom of PoiTypes.HOME: with the points of interest)
+    }
+    proto::BlockPos village_middle(proto::BlockPos at) const;
+    void move_raid_centre(Raid& r);  // moveRaidCenterToNearbyVillageSection
+    void load_raids();
+    void save_raids();
+    std::vector<std::unique_ptr<Raid>> raids_;  // in the order they began; each stays where it is (its bar's address)
+    i32 next_raid_id_ = 1;                      // Raids.nextId: the last that was given
+    i32 raids_tick_ = 0;
+    bool raids_changed_ = false;  // raids.bin is not what there is
+    bool raids_on_ = true;        // the game rule `raids`
     // ---- what is neutral, and an enderman (server/mobs/mob_enderman.cpp)
     struct NeutralOwn* neutral_of(ai::Mind& mind);
     const struct NeutralOwn* neutral_of(const ai::Mind& mind) const;
@@ -2130,6 +2204,8 @@ class Game {
     void drop_preserved_equipment(u32 row);
     // ---- what a mob takes up, and what a dispenser puts on (server/mobs/pickup.cpp)
     bool pick_up_loot(u32 slot);
+    pickup::Bases pickup_bases(u32 slot) const;
+    bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool can_use_slot(u32 row, u32 slot) const;
     void equip_in_world(u32 row, u32 slot, ItemStack stack);
@@ -4694,6 +4770,7 @@ class Game {
     bool door_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     bool door_may_weather(world::BlockState state) const;
     void open_sound(const world::BlockInfo& info, proto::BlockPos pos, bool opening, u32 but);
+    void set_door_open(proto::BlockPos pos, bool open, u32 by);  // DoorBlock.setOpen
     void toggle_trapdoor(world::BlockState state, proto::BlockPos pos, u32 but);
     void openable_neighbor_changed(world::BlockState state, proto::BlockPos pos, u32 source_block);
     void explosion_hit(world::BlockState state, proto::BlockPos pos);

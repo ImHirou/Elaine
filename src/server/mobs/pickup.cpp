@@ -253,10 +253,7 @@ bool Game::pick_up_loot(u32 slot) {
     // that lie in two sections.
     std::sort(item_scratch_.begin(), item_scratch_.end(), [&](u32 a, u32 b) { return movers_[a].order < movers_[b].order; });
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[ents_.type[row]]];
-    // What anything it finds is weighed over (nothing it puts on changes a base).
-    const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
-    const pickup::Bases bases{base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness),
-                              base(gen::attribute::kAttackDamage)};
+    const pickup::Bases bases = pickup_bases(slot);  // (nothing it puts on changes one)
     const bool young_rider = UNLIKELY(is_passenger(row)) && baby_zombie(row);
     bool took = false;
     for (usize i = 0; i < item_scratch_.size(); ++i) {  // by slot: an item that is dropped or gone moves rows
@@ -269,22 +266,37 @@ bool Game::pick_up_loot(u32 slot) {
         if (item_pickup_[k] > static_cast<i64>(std::max(item_born_[k], ticked))) continue;
         const ItemStack found = ents_.item[ents_.by_slot(lies)];
         if (found.empty() || !pickup::wants(type.classes, found, young_rider)) continue;
-        // pickUpItem: "ItemStack equippedItem = equipItemIfPossible(level, itemStack.copy()); if (!equippedItem.isEmpty())"
-        const u32 count = equip_if_possible(slot, found, bases);
-        if (count == 0) continue;
-        took = true;
-        // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
-        row = ents_.by_slot(slot);
-        const u32 item_row = ents_.by_slot(lies);
-        scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
-        tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
-        // "itemStack.shrink(equippedItem.getCount()); if (itemStack.isEmpty()) entity.discard()" (in place: whoever sees
-        // it takes that many off it by the packet)
-        ents_.item[item_row].shrink(count);
-        if (ents_.item[item_row].empty()) remove_item(lies);
+        // pickUpItem: a raider's (server/mobs/raids.cpp), or Mob's.
+        if (UNLIKELY(type.classes & mobs::kClassRaider) && raider_takes_banner(slot, lies))
+            took = true;
+        else
+            took |= mob_picks_up(slot, lies, bases);
     }
     return took;
+}
+
+// What anything a mob finds is weighed over: the bases of its attributes.
+pickup::Bases Game::pickup_bases(u32 slot) const {
+    const auto base = [&](u32 a) { return ents_.attrs.has(slot, a) ? ents_.attrs.base(slot, a) : 0.0; };
+    return {base(gen::attribute::kArmor), base(gen::attribute::kArmorToughness), base(gen::attribute::kAttackDamage)};
+}
+
+// Mob.pickUpItem(level, entity): "ItemStack equippedWithStack = equipItemIfPossible(level, itemStack.copy()); if
+// (!equippedWithStack.isEmpty())" - what of it is on the mob now is seen to go to it. False: it leaves it lying.
+bool Game::mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases) {
+    const ItemStack found = ents_.item[ents_.by_slot(lies)];
+    const u32 count = equip_if_possible(slot, found, bases);
+    if (count == 0) return false;
+    // LivingEntity.take(entity, equippedItem.getCount()): whoever sees the item sees it go to the mob.
+    const u32 row = ents_.by_slot(slot), item_row = ents_.by_slot(lies);
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(item_row), ents_.net_id(row), count});
+    tracker_.broadcast(item_row, {scratch_.data, scratch_.len}, out_.data());
+    // "itemStack.shrink(equippedItem.getCount()); if (itemStack.isEmpty()) entity.discard()" (in place: whoever sees
+    // it takes that many off it by the packet)
+    ents_.item[item_row].shrink(count);
+    if (ents_.item[item_row].empty()) remove_item(lies);
+    return true;
 }
 
 // Mob.equipItemIfPossible(level, stack): what it wears goes where it is worn, anything else into its main hand - in the

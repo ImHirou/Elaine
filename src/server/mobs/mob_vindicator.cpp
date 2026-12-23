@@ -2,46 +2,28 @@
 // The vindicator (net.minecraft.world.entity.monster.illager.Vindicator, 26.3), and what it is for being an illager, a
 // raider and one that patrols - of the classes of which it is the only one that thinks. Its goals are rows
 // (gen_mobs.PORTED_MOBS); here is what is its classes' own, each function named for the method it follows:
-//   PatrollingMonster.finalizeSpawn        six in a hundred lead, and wear the ominous banner - which they drop
 //   PatrollingMonster.removeWhenFarAway    one that patrols stays within 128 blocks of somebody (Game::despawn_check)
 //   Raider.updateNoActionTime              it counts itself idle three times as fast, light or not (Game::mob_before)
-//   Raider.finalizeSpawn                   "CanJoinRaid", which is saved and asked by nobody
 //   AbstractIllager.canAttack              no villager's child (Game::can_attack)
 //   AbstractIllager.considersEntityAsAlly  no other illager: #illager_friends, where neither has a team (Game::can_target)
 //   Vindicator.finalizeSpawn               an iron axe (Game::populate_equipment), and doors it would open
-//   Vindicator.customServerAiStep          ...until its first thought is over, where no raid is
+//   Vindicator.customServerAiStep          ...while a raid is about it, and until its first thought is over
 //   Vindicator.setCustomName               one that is called Johnny goes for whatever lives:
 //   Vindicator.VindicatorJohnnyAttackGoal  a NearestAttackableTargetGoal of any LivingEntity
 //   add / readAdditionalSaveData of the three
 // Its arms are its client's: Vindicator.getArmPose is ATTACKING while DATA_MOB_FLAGS_ID says it is aggressive, which its
-// MeleeAttackGoal sets as every mob's does, and CROSSED else - as AbstractIllager's is always - (CELEBRATING is a raid's that
-// was won).
-//
-// What is NOT here: raids and patrols, and with them
-//   * the goals that are rows and never run (gen_mobs.GOALS): the canUse of each answers no where no raid is and nothing
-//     patrols, and draws nothing before it does. (Two do something first that nobody sees: RaiderOpenDoorGoal looks for its
-//     door, RaiderMoveThroughVillageGoal forgets a place it has been to.) That it patrols a tag may say ("Patrolling"): it
-//     is kept, and nothing is done about it;
-//   * the raid it joins, its waves, its horn, its celebration (IS_CELEBRATING is never set), applyRaidBuffs' enchanted axe,
-//     the banner it picks up (Raider.pickUpItem), "RaidId".
+// MeleeAttackGoal sets as every mob's does, CELEBRATING while IS_CELEBRATING, and CROSSED else.
+// What it is of a raid and a patrol is every raider's: raids.cpp and goals_raid.cpp (docs/conventions/raids.md).
 #include "server/mobs/goals.hpp"
 
-#include "base/log.hpp"
-#include "item/codec.hpp"
-#include "nbt/snbt.hpp"
 #include "server/save/tag_values.hpp"
 #include "text/text.hpp"
-
-#include PROTO_GEN_ITEMS_HPP
 
 namespace server {
 
 using namespace proto;
-namespace equip = item::equip;
 
 namespace {
-
-constexpr u32 kNone = entity::kNone;
 
 // What Game::can_attack asks by entity type is asked of the illagers that think: this one.
 consteval u32 illagers_that_think() {
@@ -51,55 +33,16 @@ consteval u32 illagers_that_think() {
 }
 static_assert(illagers_that_think() == 1, "Game::can_attack asks AbstractIllager.canAttack of a vindicator alone");
 
-// Raid.getOminousBannerInstance: a white banner with Raid.getBannerComponentPatch's four components. Read anew for every
-// leader - six vindicators in a hundred -, and never kept: what a stack carries is a number of its thread's own store
-// (item::Patches), and each dimension has a thread.
-ItemStack ominous_banner() {
-    ItemStack stack;
-    base::ByteBuf bytes;
-    nbt::SnbtError why;
-    nbt::Doc doc;
-    const bool read =
-        nbt::read_snbt_fully(
-            R"({id:"minecraft:white_banner",count:1,components:{)"
-            R"("minecraft:banner_patterns":[{pattern:"minecraft:rhombus",color:"cyan"},)"
-            R"({pattern:"minecraft:stripe_bottom",color:"light_gray"},{pattern:"minecraft:stripe_center",color:"gray"},)"
-            R"({pattern:"minecraft:border",color:"light_gray"},{pattern:"minecraft:stripe_middle",color:"black"},)"
-            R"({pattern:"minecraft:half_horizontal",color:"light_gray"},{pattern:"minecraft:circle",color:"light_gray"},)"
-            R"({pattern:"minecraft:border",color:"black"}],)"
-            R"("minecraft:tooltip_display":{hidden_components:["minecraft:banner_patterns"]},)"
-            R"("minecraft:item_name":{translate:"block.minecraft.ominous_banner"},"minecraft:rarity":"uncommon"}})",
-            bytes, why) &&
-        doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-        item::stack_from_nbt(doc.root(), stack) == item::Verdict::kOk;
-    if (!read) LOG_WARN("the ominous banner is no stack: %s", why.arg.c_str());
-    return read ? stack : ItemStack{};
-}
-
 }  // namespace
 
-// ---------------------------------------------------------------------------- as it is made
+// ---------------------------------------------------------------------------- doors
 
-// Raider.finalizeSpawn, and PatrollingMonster's behind it - both before Mob's: "setCanJoinRaid(!is(EntityTypes.WITCH) ||
-// spawnReason != NATURAL)"; then, of one that no patrol, event or structure makes, "level.getRandom().nextFloat() < 0.06f &&
-// canBeLeader()" - and a leader has the banner on its head, by a chance of two to drop it: it always does, and whole.
-// (No reason here is one of the three: a mansion's vindicators are finalized where the mansion is placed, worldgen/mobs.cpp.)
-void Game::finalize_raider(u32 row) {
-    ai::Mind* m = mind_of(ents_.slot[row]);
-    if (!m || !is_a(*m, mobs::kClassRaider)) return;
-    RaiderOwn& o = own<RaiderOwn>(*m, mobs::kClassRaider);
-    o.can_join_raid = true;  // (a witch is no raider that thinks)
-    // (A new one leads nobody yet. One that a spawn egg's tag makes a leader has no banner for it: the tag is loaded behind
-    // this.)
-    o.leader = random_float() < 0.06f;
-    if (!o.leader) return;
-    set_mob_item(row, equip::kHead, ominous_banner());
-    ents_.make_cold(row).drop_chance[equip::kHead] = 2.0f;
+// Vindicator.customServerAiStep: "getNavigation().setCanOpenDoors(level.isRaided(blockPosition()))". Where no raid is, what
+// finalizeSpawn says of doors holds for one thought: the first way it looks for may lead through a shut one.
+void Game::vindicator_step(MobTick& t) {
+    t.way().nav.can_open_doors =
+        UNLIKELY(!raids_.empty()) && raided({floor_int(t.self.x), floor_int(t.self.y), floor_int(t.self.z)});
 }
-
-// Vindicator.customServerAiStep: "getNavigation().setCanOpenDoors(level.isRaided(blockPosition()))" - of no raid, no. So
-// what finalizeSpawn says of doors holds for one thought: the first way it looks for may lead through a shut one.
-void Game::vindicator_step(MobTick& t) { t.way().nav.can_open_doors = false; }
 
 // ---------------------------------------------------------------------------- one that is called Johnny
 
@@ -145,12 +88,10 @@ Game::RaiderTag Game::read_raider_tag(nbt::Tag tag) {
 void Game::raider_loaded(u32 row, const RaiderTag& tag) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassRaider)) return;
-    own<RaiderOwn>(*m, mobs::kClassRaider) = {.patrol_target = tag.patrol_target,
-                                              .has_patrol_target = tag.has_patrol_target,
-                                              .leader = tag.leader,
-                                              .patrolling = tag.patrolling,
-                                              .can_join_raid = tag.can_join_raid,
-                                              .wave = tag.wave};
+    RaiderOwn& o = own<RaiderOwn>(*m, mobs::kClassRaider);
+    o.patrol_target = tag.patrol_target, o.has_patrol_target = tag.has_patrol_target;
+    o.leader = tag.leader, o.patrolling = tag.patrolling;
+    o.wave = tag.wave, o.can_join_raid = tag.can_join_raid;
     if (is_a(*m, mobs::kClassVindicator)) own<VindicatorOwn>(*m, mobs::kClassVindicator).johnny = tag.johnny;
 }
 

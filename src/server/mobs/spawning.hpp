@@ -29,6 +29,8 @@ enum class SpawnReason : u8 {
     kStructure,  // one a nether portal lets out (STRUCTURE; a structure's own are finalized as it is placed: worldgen/mobs.hpp)
     kTrialSpawner,  // a trial spawner (TRIAL_SPAWNER): a spawner, and of the light nothing is asked (ignoresLightRequirements)
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
+    kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
+    kEvent,         // ...and of a raid's wave (EVENT: Raid.joinRaid), of which a raider's class asks
 };
 
 // BlockState.isValidSpawn(level, pos, type): the predicate its block was given (server/mobs/spawn_rules.cpp).

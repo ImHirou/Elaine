@@ -629,16 +629,27 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalVindicatorJohnnyAttack */
     {Goals::johnny_can_use, Goals::target_can_continue, Goals::johnny_start, Goals::target_stop, nullptr, Goals::kTargetState,
      nullptr},
-    /* kGoalLongDistancePatrol, kGoalObtainRaidLeaderBanner, kGoalPathfindToRaid, kGoalRaiderMoveThroughVillage */
-    {},
-    {},
-    {},
-    {},
-    /* kGoalRaiderCelebration, kGoalVindicatorBreakDoor, kGoalRaiderOpenDoor, kGoalHoldGroundAttack */
-    {},
-    {},
-    {},
-    {},
+    // (goals_raid.cpp: what patrols and what raids - and a vindicator at a door, goals_doors.cpp)
+    /* kGoalLongDistancePatrol */
+    {Goals::patrol_can_use, nullptr, nullptr, nullptr, Goals::patrol_tick, Goals::kPatrolState, nullptr},
+    /* kGoalObtainRaidLeaderBanner */
+    {Goals::banner_can_use, Goals::banner_can_continue, Goals::banner_start, Goals::banner_stop, Goals::banner_tick,
+     Goals::kBannerState, nullptr},
+    /* kGoalPathfindToRaid */
+    {Goals::to_raid_can_use, Goals::to_raid_can_continue, nullptr, nullptr, Goals::to_raid_tick, Goals::kToRaidState, nullptr},
+    /* kGoalRaiderMoveThroughVillage */
+    {Goals::through_village_can_use, Goals::through_village_can_continue, Goals::through_village_start,
+     Goals::through_village_stop, Goals::through_village_tick, Goals::kThroughVillageState, nullptr},
+    /* kGoalRaiderCelebration */
+    {Goals::celebrate_can_use, nullptr, Goals::celebrate_start, Goals::celebrate_stop, Goals::celebrate_tick, 0, nullptr},
+    /* kGoalVindicatorBreakDoor */
+    {Goals::vindicator_break_door_can_use, Goals::vindicator_break_door_can_continue, Goals::vindicator_break_door_start,
+     Goals::break_door_stop, Goals::break_door_tick, Goals::kBreakDoorState, nullptr},
+    /* kGoalRaiderOpenDoor */
+    {Goals::raider_open_door_can_use, Goals::open_door_can_continue, Goals::open_door_start, Goals::open_door_stop, nullptr,
+     Goals::kOpenDoorState, nullptr},
+    /* kGoalHoldGroundAttack */
+    {Goals::hold_ground_can_use, nullptr, Goals::hold_ground_start, Goals::hold_ground_stop, Goals::hold_ground_tick, 0, nullptr},
     // (goals_blocks.cpp: a strider's own MoveToBlockGoal)
     /* kGoalStriderGoToLava */
     {Goals::to_lava_can_use, Goals::to_lava_can_continue, Goals::to_lava_start, nullptr, Goals::to_lava_tick,
@@ -669,6 +680,13 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
      Goals::kTargetState, nullptr},
     /* kGoalTraderLlamaDefendWanderingTrader */
     {},
+    // (goals_raid.cpp: a witch's two)
+    /* kGoalNearestHealableRaiderTarget */
+    {Goals::heal_raider_can_use, Goals::target_can_continue, Goals::heal_raider_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalNearestAttackableWitchTarget */
+    {Goals::witch_attack_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -690,10 +708,14 @@ static_assert(mobs::kGoalRandomStroll == 40 && mobs::kGoalPolarBearMeleeAttack =
 static_assert(mobs::kGoalMoveTowardsTarget == 44 && mobs::kGoalMoveBackToVillage == 45 &&
               mobs::kGoalGolemRandomStrollInVillage == 46 && mobs::kGoalOfferFlower == 47 &&
               mobs::kGoalDefendVillageTarget == 48);
-static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalHoldGroundAttack == 58 &&
+static_assert(mobs::kGoalBreakDoor == 49 && mobs::kGoalVindicatorJohnnyAttack == 50 && mobs::kGoalLongDistancePatrol == 51 &&
+              mobs::kGoalObtainRaidLeaderBanner == 52 && mobs::kGoalPathfindToRaid == 53 &&
+              mobs::kGoalRaiderMoveThroughVillage == 54 && mobs::kGoalRaiderCelebration == 55 &&
+              mobs::kGoalVindicatorBreakDoor == 56 && mobs::kGoalRaiderOpenDoor == 57 && mobs::kGoalHoldGroundAttack == 58 &&
               mobs::kGoalStriderGoToLava == 59 && mobs::kGoalMountPanic == 60 && mobs::kGoalRunAroundLikeCrazy == 61 &&
               mobs::kGoalRandomStand == 62 && mobs::kGoalSkeletonTrap == 63 && mobs::kGoalLlamaFollowCaravan == 64 &&
               mobs::kGoalLlamaHurtByTarget == 65 && mobs::kGoalLlamaAttackWolf == 66 &&
-              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalKinds == 68);
+              mobs::kGoalTraderLlamaDefendWanderingTrader == 67 && mobs::kGoalNearestHealableRaiderTarget == 68 &&
+              mobs::kGoalNearestAttackableWitchTarget == 69 && mobs::kGoalKinds == 70);
 
 }  // namespace server

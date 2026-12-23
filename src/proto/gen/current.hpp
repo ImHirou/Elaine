@@ -41,6 +41,7 @@
     "proto/gen/v777/spawning.hpp"  // what natural spawning reads: categories, rules, what a biome spawns (server/spawn*.cpp)
 #define PROTO_GEN_TRIALS_HPP \
     "proto/gen/v777/trials.hpp"  // the configs a trial spawner may name (server/blocks/trial_config.cpp only)
+#define PROTO_GEN_RAIDS_HPP "proto/gen/v777/raids.hpp"  // a raid's waves, who leads one, where raids and patrols can be (server/mobs)
 #define PROTO_GEN_STEPS_HPP \
     "proto/gen/v777/steps.hpp"  // what is heard of an entity type as it walks and swims (phys/physics.cpp,
                                 // server/entities/steps.cpp)

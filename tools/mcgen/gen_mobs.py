@@ -293,21 +293,35 @@ GOALS = {
                       "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
                       "digest": {"BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
     # ---- a vindicator's (server/mobs/mob_vindicator.cpp): a NearestAttackableTargetGoal of whatever lives, of one that is
-    # called Johnny. The rows a Raider and a PatrollingMonster have beside: with no raid, no patrol and no village every
-    # one of their canUse answers no, and none draws before it does. (VindicatorBreakDoorGoal is a BreakDoorGoal - in 240
-    # ticks, "Math.max(240, 6)", on normal and hard - that asks hasActiveRaid first: goals_doors.cpp has what it would do.)
+    # called Johnny.
     "Vindicator$VindicatorJohnnyAttackGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
                                               "digest": {ENTITY_ + "monster.illager.Vindicator$VindicatorJohnnyAttackGoal": "c94994274e8f",
                                                          "target.NearestAttackableTargetGoal": "038d5a069099",
                                                          "target.TargetGoal": "49958e882dbb"}},
-    "PatrollingMonster$LongDistancePatrolGoal": {"left_out": "patrols: nothing patrols (isPatrolling, but by a tag)"},
-    "Raider$ObtainRaidLeaderBannerGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
-    "PathfindToRaidGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
-    "Raider$RaiderMoveThroughVillageGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
-    "Raider$RaiderCelebration": {"left_out": "raids: there are none to win (getCurrentRaid)"},
-    "Vindicator$VindicatorBreakDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
-    "AbstractIllager$RaiderOpenDoorGoal": {"left_out": "raids: there are none (hasActiveRaid)"},
-    "Raider$HoldGroundAttackGoal": {"left_out": "patrols: nothing patrols (isPatrolling, but by a tag)"},
+    # ---- what patrols and what raids (server/mobs/goals_raid.cpp; docs/conventions/raids.md): the way to where a patrol goes; the
+    # banner of a wave whose leader is dead; the way to the village of its raid, and from bed to bed in it; a raid that was won.
+    "PatrollingMonster$LongDistancePatrolGoal": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "tick"},
+                                                 "digest": {ENTITY_ + "monster.PatrollingMonster$LongDistancePatrolGoal": "4169327acc69"}},
+    "Raider$ObtainRaidLeaderBannerGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                                          "digest": {ENTITY_ + "raid.Raider$ObtainRaidLeaderBannerGoal": "4e997a5ac2f9"}},
+    "PathfindToRaidGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "tick"},
+                           "digest": {"PathfindToRaidGoal": "720b18cc0693"}},
+    "Raider$RaiderMoveThroughVillageGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                                            "digest": {ENTITY_ + "raid.Raider$RaiderMoveThroughVillageGoal": "67a96649938f"}},
+    "Raider$RaiderCelebration": {"flags": "MOVE", "declares": {"canUse", "start", "stop", "tick"},
+                                 "digest": {ENTITY_ + "raid.Raider$RaiderCelebration": "9ca002bf0004"}},
+    # ...a vindicator at a door, broken or opened (goals_doors.cpp), and one that is not of a raid: it stands and shouts first.
+    "Vindicator$VindicatorBreakDoorGoal": {"flags": "MOVE", "every_tick": True,
+                                           "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                           "digest": {ENTITY_ + "monster.illager.Vindicator$VindicatorBreakDoorGoal": "0d366cb536fe",
+                                                      "BreakDoorGoal": "ad2f701c90a3", "DoorInteractGoal": "0ad2b0cf3957"}},
+    "AbstractIllager$RaiderOpenDoorGoal": {"flags": "", "every_tick": True,
+                                           "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                           "digest": {ENTITY_ + "monster.illager.AbstractIllager$RaiderOpenDoorGoal": "a5d7816ad11b",
+                                                      "OpenDoorGoal": "d1d371b57088", "DoorInteractGoal": "0ad2b0cf3957"}},
+    "Raider$HoldGroundAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                                    "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                    "digest": {ENTITY_ + "raid.Raider$HoldGroundAttackGoal": "0cf38df262bd"}},
     # ---- a strider's (server/mobs/mob_strider.cpp; MoveToBlockGoal's own part: goals_blocks.cpp)
     "Strider$StriderGoToLavaGoal": {"flags": "MOVE JUMP", "every_tick": True,
                                     "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
@@ -337,6 +351,16 @@ GOALS = {
                                              "target.NearestAttackableTargetGoal": "038d5a069099",
                                              "target.TargetGoal": "49958e882dbb"}},
     "TraderLlama$TraderLlamaDefendWanderingTraderGoal": {"left_out": "no wandering trader is here who leads its llamas"},
+    # ---- a witch's (server/mobs/goals_raid.cpp), which heals the raiders of its raid and lets the players be while it may: the fields
+    # of the two objects are Raider's here (RaiderOwn), for its class's aiStep counts and sets them.
+    "NearestHealableRaiderTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                        "digest": {"target.NearestHealableRaiderTargetGoal": "f0db2c022275",
+                                                   "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                   "target.TargetGoal": "49958e882dbb"}},
+    "NearestAttackableWitchTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                         "digest": {"target.NearestAttackableWitchTargetGoal": "5adc38e759f9",
+                                                    "target.NearestAttackableTargetGoal": "038d5a069099",
+                                                    "target.TargetGoal": "49958e882dbb"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -449,11 +473,11 @@ SKELETON_GOALS = [
      {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
 ]
 # PatrollingMonster.registerGoals, and Raider's behind it: each class below begins with "super.registerGoals()".
-PATROL_GOALS = [("goal", 4, "PatrollingMonster$LongDistancePatrolGoal", "0.7d, 0.595d", {})]
+PATROL_GOALS = [("goal", 4, "PatrollingMonster$LongDistancePatrolGoal", "0.7d, 0.595d", {"speed": 0.7, "leader_speed": 0.595})]
 RAIDER_GOALS = PATROL_GOALS + [
     ("goal", 1, "Raider$ObtainRaidLeaderBannerGoal", "this", {}),
     ("goal", 3, "PathfindToRaidGoal", "", {}),
-    ("goal", 4, "Raider$RaiderMoveThroughVillageGoal", "1.0499999523162842d, 1", {}),
+    ("goal", 4, "Raider$RaiderMoveThroughVillageGoal", "1.0499999523162842d, 1", {"speed": 1.0499999523162842, "distance": 1}),
     ("goal", 5, "Raider$RaiderCelebration", "this", {}),
 ]
 # Llama.registerGoals; TraderLlama's begins with it.
@@ -1231,9 +1255,10 @@ PORTED_MOBS = {
         "goals": RAIDER_GOALS + [
             ("goal", 0, "FloatGoal", "", {}),
             ("goal", 1, "AvoidEntityGoal", "Creaking.class, 8.0f, 1, 1.2d", {"avoid": "Creaking", "distance": 8.0, "walk": 1.0, "sprint": 1.2}),
-            ("goal", 2, "Vindicator$VindicatorBreakDoorGoal", "", {}),
+            # ("super(mob, 6, DOOR_BREAKING_PREDICATE)": in "Math.max(240, 6)" ticks, on normal and on hard)
+            ("goal", 2, "Vindicator$VindicatorBreakDoorGoal", "", {"difficulties": ["NORMAL", "HARD"]}),
             ("goal", 3, "AbstractIllager$RaiderOpenDoorGoal", "this", {}),
-            ("goal", 4, "Raider$HoldGroundAttackGoal", "10.0f", {}),
+            ("goal", 4, "Raider$HoldGroundAttackGoal", "10.0f", {"radius": 10.0}),
             ("goal", 5, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
             ("target", 1, "HurtByTargetGoal", "Raider.class .setAlertOthers()", {"alert": True, "ignores": "Raider"}),
             ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
@@ -2552,6 +2577,12 @@ inline constexpr unsigned char kFloor[] = {
             # MoveToBlockGoal(mob, speedModifier, searchRange, verticalSearchRange) and its classes: goals_blocks.cpp has the
             # range each gives it.
             speed, n = params["speed"], params["levels"]
+        if cls == "PatrollingMonster$LongDistancePatrolGoal":
+            speed, speed2 = params["speed"], params["leader_speed"]     # (mob, speedModifier, leaderSpeedModifier)
+        if cls == "Raider$RaiderMoveThroughVillageGoal":
+            speed, n = params["speed"], params["distance"]      # (mob, speedModifier, distanceToPoi)
+        if cls == "Raider$HoldGroundAttackGoal":
+            f[0] = params["radius"]     # (mob, hostileRadius)
         if "selector" in params:
             opts.append(SELECTORS[params["selector"]])
         return (f"    {{kGoal{goal_id(cls)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
@@ -2702,7 +2733,7 @@ inline constexpr unsigned short kOptIgnoreRaiders = 2048;  // HurtByTargetGoal(t
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
-// AvoidEntityGoal the one it walks with, and `speed2` the one it runs with). `f`: its floats - the distance it
+// AvoidEntityGoal the one it walks with, and `speed2` the one it runs with; of a LongDistancePatrolGoal `speed2` a leader's). `f`: its floats - the distance it
 // looks over (LookAtPlayerGoal), keeps away over (AvoidEntityGoal) or shoots over (RangedBowAttackGoal), how high
 // it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count). `types`:
 // kTypes[types .. types + type_count), the entity types of the class it is after (NearestAttackableTargetGoal),

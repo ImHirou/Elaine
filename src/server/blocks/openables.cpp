@@ -201,6 +201,16 @@ Game::Used Game::use_openable(u32 pi, BlockPos pos, BlockState state, u32 hand) 
     }
 }
 
+// DoorBlock.setOpen(sourceEntity, level, state, pos, shouldOpen): what a mob does to a door. (It hears the door itself, for it is
+// no player; and the game event is its.)
+void Game::set_door_open(BlockPos pos, bool open, u32 by) {
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind != block_kind::kDoor || flag(state, info, props::door::kOpenStride) == open) return;
+    set_block(pos, with_flag(state, info, props::door::kOpenStride, open), kUpdateClients);
+    open_sound(info, pos, open, by);
+}
+
 // TrapDoorBlock.toggle
 void Game::toggle_trapdoor(BlockState state, BlockPos pos, u32 but) {
     const BlockInfo& info = world::block_info_of(state);
