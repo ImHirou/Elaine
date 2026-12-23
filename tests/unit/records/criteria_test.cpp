@@ -562,19 +562,21 @@ TEST(Criteria, WhoseBannerItIs) {
 
 // ---------------------------------------------------------------------------- of an entity
 
-// "if (entity == null) return false" - of whatever is asked of it; what is asked the other way round says yes.
+// "if (entity == null) return false" - of whatever is asked of it. And nobody is no answer to what is asked the other way round:
+// a trigger that has no child yet, or no source, says no before it asks (BredAnimalsTrigger, EffectsChangedTrigger). No criterion
+// of the jar's asks either of those the other way round, but what is asked of the player shows it.
 TEST(Criteria, NobodyIsNothing) {
     World w;
-    u32 asked = 0;
+    u32 asked = 0, turned = 0;
     for (u32 c = 0; c < table::kCount; ++c)
         for (const table::Term& t : criteria::terms_of(c)) {
             if (t.field != field::kEntity && t.field != field::kPlayer && t.field != field::kSource && t.field != field::kChild)
                 continue;
-            const bool turned = table::kConds[t.cond].kind == cond::kNot;
-            EXPECT_EQ(criteria::of_entity(w, t.cond, kNobody), turned) << name_of(c);
-            ++asked;
+            EXPECT_FALSE(criteria::of_entity(w, t.cond, kNobody)) << name_of(c);
+            ++asked, turned += table::kConds[t.cond].kind == cond::kNot;
         }
     EXPECT_GT(asked, 200u);
+    EXPECT_GT(turned, 0u);
 }
 
 // {"flags": {"is_baby": false}, "entity_type": "minecraft:piglin"}, and of the player: none of four slots has

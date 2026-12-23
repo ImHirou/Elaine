@@ -183,6 +183,8 @@ def asks_menus(p, out: list) -> None:
     n.point(chest)
     out.append(("it opens a chest", n.news()))
     forgets()
+    n.do("item replace entity @ armor.head with minecraft:carved_pumpkin")
+    out.append(("a pumpkin on its head, which no chest shows", n.news(8)))
     n.shut()
     out.append(("...and shuts it", n.news()))
     n.hotbar(0)

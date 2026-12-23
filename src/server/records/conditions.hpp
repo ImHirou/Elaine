@@ -19,7 +19,8 @@
 //   u32 block(pos), bool biome_at(pos, set), bool smoke_is(pos, wanted)
 //
 // and each is asked only what the one before has not said no to. Nobody (kNobody) is null in vanilla: of null every predicate of
-// an entity says no (EntityPredicate.matches: "if (entity == null) return false").
+// an entity says no (EntityPredicate.matches: "if (entity == null) return false"), and a trigger that may come without one says
+// so itself, whichever way round it is asked (BredAnimalsTrigger: "child == null", EffectsChangedTrigger: "source == null").
 #pragma once
 
 #include <algorithm>
@@ -117,7 +118,7 @@ inline bool in_piece(std::span<const world::StructureBox> boxes, u32 structures,
 // ---- of an entity: EntityPredicate.matches(level, the player's position, entity)
 template <class World>
 bool of_entity(const World& w, u32 which, u32 row) {
-    if (row == kNobody) return asked(which, [](const table::Cond&) { return false; });
+    if (row == kNobody) return false;
     return asked(which, [&](const table::Cond& c) {
         switch (c.kind) {
             case cond::kType: return in(c.a, w.type(row));

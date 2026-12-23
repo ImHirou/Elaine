@@ -18,6 +18,7 @@ in one line, where vanilla's method says it, and knows nothing of who listens.
 | `tools/mcgen/advancement_data.py` | the numbers: of an advancement, a criterion, a recipe. Every generated table goes by them |
 | `tools/mcgen/gen_stats.py` | `stats.hpp`, `triggers.hpp`: the statistics and the triggers there are |
 | `tools/mcgen/gen_criteria.py` | `criteria.hpp`: what each criterion asks, and by what it is found |
+| `tools/mcgen/check_criteria.py` | ...and whether that is what the pack says, read a second time |
 
 New files of `src/server/records/` and `tests/unit/records/` are found by CMake by themselves.
 
@@ -174,17 +175,22 @@ field, `advancement_shown` which are shown with each of the 126 made by itself.
 trigger it is asked of (`field::kItem`, `kEntity`, `kPlayer` ...) -, all of which have to hold; names and tags are ids by then, a block with
 its properties the states it can be in. A trigger's function in `criteria.cpp` hands over what the terms ask of, `conditions.hpp` says what each
 means. The jar's advancements use a small closed set of the predicates there are, and **the generator stops at any other, with its name**, as it
-does at a class it was ported from that has changed (`PORTED`). A new one is: the field in `TRIGGERS`, or the kind in `CONDS` with the method of `Compiler`
-that reads it; its case in `conditions.hpp`; what a `World` has to answer for it (the game's: `Game::Criteria::World`, a test's: `criteria_test.cpp`).
+does at a class it was ported from that has changed (`PORTED`; of a large one, at the methods that were read). A new one is: the field in `TRIGGERS`, or the
+kind in `CONDS` with the method of `Compiler` that reads it; its case in `conditions.hpp`; what a `World` has to answer for it (the game's:
+`Game::Criteria::World`, a test's: `criteria_test.cpp`); and its reading in `check_criteria.py`, which holds the finished table to the pack once more, as
+a second reader that shares nothing with the first - `generate` stops where the two do not agree.
 
 - **The order**: the trigger's own terms, then the player's (`instance.player()`), the cheapest first; whatever matches is collected and awarded
   behind all of them. Of several that one event meets the order is that of vanilla's hash map (`kCriteria[c].order`): it is seen, a client is given
-  the recipes in it. (The map of a newcomer. Who comes back with 1536 or fewer of `inventory_changed` left has a smaller one in vanilla, and
-  what one stack gives it may come in another order.)
+  the recipes in it. (The map of a newcomer. Who comes back with few of a trigger's criteria left has a smaller one in vanilla - of
+  `inventory_changed` with 1536 or fewer, of `player_killed_entity` with 48 -, and what one event gives it may come in another order.)
 - **None is looked for among all.** `of_trigger` has those of a trigger; those of a stack are found by its item (`of_item`: 29 at the most, of 1914), a biome's by the
   biome, a recipe's by the recipe, and only what is open is asked (`listening`). So what a slot costs is what its item still gives, and nothing at all once
-  a player has met everything of the trigger: `Player::listens` has no bit for it. A trigger that comes to have hundreds gets a way of its own as well.
-- **Nobody** (`kNobody`) is null: every predicate of an entity says no, and what is turned round (`inverted`) yes. A place over or under what can be
+  a player has met everything of the trigger: `Player::listens` has no bit for it. Beside that the three that ask for more than one stack look through the
+  whole inventory, once for every look that finds anything, as long as one of them is open - and one is for nearly everybody, for good
+  (`netherite_armor`). A trigger that comes to have hundreds gets a way of its own as well.
+- **Nobody** (`kNobody`) is null: every predicate of an entity says no, also one that is turned round (`inverted`) - who has no child yet, or no
+  source, is not asked (`BredAnimalsTrigger`: "child == null"). A place over or under what can be
   built in, or in a chunk that is not there, has no biome, no structure and no block (`Level.isLoaded`). What may be gone by then - who fell to
   an arrow, what blew up - is handed over as its type, and the generator lets nothing else be asked of it.
 - **In a structure** is in the box of one of its pieces, and the chunk has those (`Chunk::structure_boxes`, `spawning.md`): of the structures an
@@ -192,14 +198,17 @@ that reads it; its case in `conditions.hpp`; what a `World` has to answer for it
 
 **Three are said by the server itself**, and by nobody else. `TICK` behind a player's menu (`Game::sync_menus`); `LOCATION` with every twentieth of its ticks
 (`Game::tick_players`), and of where its own travel has just taken it (`phys::OwnWay::at`), for it is put back behind that: who hangs in the air is found up to
-four blocks further down, so a test of a place has its client fly; and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
-each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). Whoever changes what a player has marks
-its menu (`touch_inventory`), as for its client's sake - and also where the client knows already, as of what it threw away itself.
+four blocks further down, so a test of a place has its client fly (who looks through another's eyes is where that one is); and **`INVENTORY_CHANGED` by the menu that finds it**: every look at a menu begins with `Criteria::look`, which finds
+each slot of the player's own inventory whose stack is another than when it was last looked at (`menus.md`). **Whoever changes what a player has marks
+its menu** (`touch_inventory`) or has it told (`tell_menu`), as for its client's sake - and also where the client knows already, as of what it threw away itself:
+a stack that nobody looks at is awarded nothing. (Who does not? With `Player::menu` made const, for once, the compiler names every place that writes to one.)
 No tick asks any of the three of who is out of the level (`flag::kGone`: on its way to another dimension, or its death is over): a level ticks who is in it, and
 nobody else (`ServerPlayer.tick`, `Entity.commonTick`), so that waits for the arrival, or the respawn. (What a command gives it is looked at there and then: `tell_menu`.)
 
 Compared by `compare.py records_probe -k asks`: a newcomer's stacks one by one with the recipes in their order, menus that open and shut, where it is,
-what it looks at. `tests/unit/records/criteria_test.cpp` holds the table to the pack's words, and says what a slot costs.
+what it looks at. That the table is what the pack says is `check_criteria.py`'s to find; `tests/unit/records/criteria_test.cpp` says what a row of it means, and what
+a slot costs. `scenarios/criteria.py` has the three above, and makes what no scenario of another area makes: a new advancement that is shown is a few lines in
+one of its scenarios, made by what the game does (a ball that is struck, a vault that is opened) and not by `/advancement`.
 
 ## The scoreboard: one for the server
 

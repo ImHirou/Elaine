@@ -38,6 +38,7 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
     Player& p = players_[pi];
     ItemStack plant(info.alt[0], 1);
     if (!p.menu.inv.add(-1, plant, p.instabuild())) drop(pi, std::move(plant), false, true);  // Prediction.PREDICTED
+    touch_inventory(pi);
     set_block(pos, static_cast<BlockState>(gen::block::kFlowerPot));
     game_event(events::kBlockChange, pos, pi);
     return Used::kSuccess;
