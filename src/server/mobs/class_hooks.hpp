@@ -339,7 +339,8 @@ struct ClassHooks {
     // ---- who rides it, and who leads it (docs/conventions/riding.md, leashes.md)
     // tickRidden, whole: the player `driver` steers it (Game::turn_ridden: how it is turned by that).
     void (*ridden)(Game& g, u32 row, u32 driver) = nullptr;
-    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk.)
+    // addPassenger, removePassenger, behind Entity's: `rider` sits on it now, or no more. (Not of who leaves with its chunk; a
+    // player who quits gets off as any other.)
     void (*boarded)(Game& g, u32 row, u32 rider) = nullptr;
     void (*got_off)(Game& g, u32 row, u32 rider) = nullptr;
     // PlayerRideableJumping's canJump and handleStartJump(power, which is over nought): a class has both or neither.

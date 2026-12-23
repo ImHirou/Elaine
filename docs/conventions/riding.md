@@ -35,7 +35,8 @@ few entities have: `make`, `find`, `drop`; no reference to one is held across a 
   and for room (`can_dismount_to`) in each pose, and what fits first is the pose it is left in; nothing fits: on top (a horse: where the
   horse is). What a block is to somebody looking for a floor is `world::collision_reach`, which knows moving blocks and lids too.
 - **A class that does something as somebody gets on or off** (`addPassenger`, `removePassenger`) has `ClassHooks::boarded` and `got_off`,
-  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk.
+  called behind the relation's change and ahead of what the game is told of it; not where the rider goes with its chunk. A player who
+  quits gets off first (`remove_player`: `PlayerList.remove`'s `stopRiding`), and only then what was theirs alone leaves with them.
 - Behind either of them ask for rows again (`by_slot`): what follows from a dismount may make or remove an entity.
 - A player that gets on is put in front, unless a player sits there already. The first passenger steers.
 - `Entity.boardingCooldown` is a short list (`boarding_`), not a field of everybody.

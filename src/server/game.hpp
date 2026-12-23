@@ -1650,6 +1650,8 @@ class Game {
     void enter_wall_grid(u32 slot);
     void leave_wall_grid(u32 slot);
     void wake_at_wall(u32 row);
+    // How far a wall's box may reach from where it is: a happy ghast's is four blocks wide.
+    static constexpr double kWallReach = 2.0;
     void be_wall(u32 row, bool on);
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
@@ -1847,6 +1849,8 @@ class Game {
     bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
     void take_monsters();
     void ambient_sound(u32 row, ai::Mind& mind);
+    i32 ambient_interval(u32 row, const ai::Mind& mind) const;
+    void reset_ambient_sound(u32 row, ai::Mind& mind) { mind.ambient_sound_time = -ambient_interval(row, mind); }
     void play_ambient_sound(u32 row, const ai::Mind& mind);
     void think(MobTick& t);
     // ---- what swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")
@@ -4851,16 +4855,17 @@ class Game {
     void bell_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // One that was rung (BellBlockEntity's fields): while it swings or hums, and as long as it does not look about it again.
     struct RingingBell {
-        proto::BlockPos pos{};
+        u32 gadget = ~0u;                     // its Gadget, whose number is this entry and one; ~0: it is gone
         i64 searched = 0;                     // lastRingTimestamp: when it last looked who is about it (`looked`: it has)
         i32 ticks = 0, resonation_ticks = 0;  // ticks, resonationTicks
         bool looked = false, shaking = false, resonating = false;
         std::vector<entity::Handle> near;  // nearbyEntities, of whom anything is asked
     };
     std::vector<RingingBell> bells_;
-    RingingBell& ringing_bell(proto::BlockPos pos);
+    RingingBell& ringing_bell(u32 gadget);
+    void bell_freed(u32 gadget);
     u32 hears_bell(const RingingBell& bell, entity::Handle who, double distance) const;
-    void bell_rings(proto::BlockPos pos);
+    bool bell_rings(proto::BlockPos pos);
     void tick_bells();
     // ---- the beacon (server/blocks/beacons.cpp): a Gadget, and an entry of beacons_
     Beacon* beacon_of(u32 gadget);

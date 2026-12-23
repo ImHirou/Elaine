@@ -14,7 +14,7 @@
 //
 // All of it for whoever lives, has a tick here (Mover) and wears something of the sort at its feet: nobody else is asked more
 // than whether Mover::boots is nought. Who rides something is laid no ice and is not quickened. Left out: what nothing here ticks
-// (what flies and swims without a mind) has no such tick either.
+// (a mannequin) has no such tick either.
 #include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"

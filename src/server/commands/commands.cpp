@@ -19,11 +19,8 @@
 //
 // What is NOT here, by command (docs/architecture.md lists it with the reasons):
 //   * /setblock, /fill: only blocks the server can simulate (rule 9: the placeable ones, air,
-//     water and lava), without block entity data; no particles or sound of a destroyed block;
+//     water and lava); no particles or sound of a destroyed block;
 //   * /tp: "^" coordinates use the processor's sine, not Mth's table;
-//   * /give: no components; /summon: no NBT, and what is summoned has no brain - a mob falls
-//     to the ground and stands where it was put;
-//   * /kill: entities vanish at once (no death animation), and players cannot die yet;
 //   * /teammsg: there are no teams, so it answers what vanilla answers someone who is in none;
 //   * /op, /deop: a player who is not online is found by name only in offline mode.
 #include <algorithm>
@@ -1020,8 +1017,8 @@ Arrival Game::exact_arrival(u32 pi, double x, double y, double z, u32 relatives,
 }
 
 // EntityType.create + Level.addFreshEntity, for what /summon makes: the entity's slot. A
-// primed TNT ticks as any other; a living thing falls, slides and is pushed as one that wants
-// nothing does (no brain: server/entities/physics.cpp says which types). What nothing here moves stays
+// primed TNT ticks as any other; a mob whose classes are ported has its mind from here on, any other falls,
+// slides and is pushed as one that wants nothing does. What nothing here moves stays
 // where it is put, and if a client would let it fall by itself, it is told that it does not.
 // `yaw`: where it looks - a living thing's head too (/summon: 0; a spawn egg draws one).
 u32 Game::summon(u32 type, double x, double y, double z, float yaw) {

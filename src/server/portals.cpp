@@ -150,7 +150,7 @@ u32 Game::riders_cross(u32 slot, u32 dimension, const Arrival& arrival) {
             take_spectators(ents_.handle(row), dimension, a);
             continue;
         }
-        a.rides = true, a.carries = player == kNone, a.beside = false;
+        a.rides = true, a.carries = player == kNone, a.beside = false, a.place = static_cast<u32>(i);
         a.mount = mounts[i];
         if (mark_leaving(row, dimension, a) && player == kNone) player = riders[i];
     }

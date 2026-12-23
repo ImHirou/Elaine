@@ -808,8 +808,8 @@ PORTED_MOBS = {
         },
     },
     # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
-    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (The game rule mob_griefing, which
-    # its aiStep asks before it lays snow: as it is made, on - there are no rules of griefing here yet.)
+    # walks, melts where it is too warm and in water, and shears take its pumpkin off. (Its aiStep asks
+    # the game rule mob_griefing before it lays snow.)
     "SnowGolem": {
         "class": ENTITY + "animal.golem.SnowGolem",
         "ambient": "entity.snow_golem.ambient", "water_sensitive": True,
