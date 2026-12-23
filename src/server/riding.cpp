@@ -15,6 +15,7 @@
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
 #include "server/mobs/behaviors.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/pickup.hpp"
 #include "world/fluid.hpp"
 
@@ -27,6 +28,7 @@ using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 namespace gp = proto::gen::physics;
 namespace gr = proto::gen::riding;
+namespace ed = proto::gen::entity_data;
 namespace equip = item::equip;
 namespace flag = entity::flag;
 
@@ -100,6 +102,7 @@ bool Game::start_riding(u32 row, u32 vehicle, bool force, bool event) {
         std::find(still_mounts_.begin(), still_mounts_.end(), on) == still_mounts_.end())
         still_mounts_.push_back(on);
     if (entity::is_horse(ents_.type[vehicle])) horse_boarded(vehicle, row);
+    if (const auto fn = hooks_of(ents_.type[vehicle]).boarded; UNLIKELY(fn != nullptr)) fn(*this, vehicle, row);
     if (event) game_event(events::kEntityMount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (!player) {
         // Mob.startRiding: "if (result && isLeashed()) dropLeash()". (A knot may be gone of it, and a lead lie there: rows have
@@ -147,6 +150,7 @@ void Game::remove_vehicle(u32 row) {
     if (UNLIKELY(is_cushion(vehicle)) && ents_.slot[vehicle] != removed_)  // Cushion.removePassenger
         play_sound(gen::sound::kEntityCushionGetUp, cb::Sound::kSourceNeutral, ents_.x[vehicle], ents_.y[vehicle],
                    ents_.z[vehicle], 1.0f, 1.0f);
+    if (const auto fn = hooks_of(ents_.type[vehicle]).got_off; UNLIKELY(fn != nullptr)) fn(*this, vehicle, row);
     // Entity.removeVehicle. (Who leaves with its chunk tells nobody: unride.)
     game_event(events::kEntityDismount, ents_.x[vehicle], ents_.y[vehicle], ents_.z[vehicle], row);
     if (player) {  // ServerPlayer.removeVehicle
@@ -235,6 +239,9 @@ u32 Game::controlling_passenger(u32 row) const {
         case gr::kDriverBoat: return player ? first : kNone;
         case gr::kDriverSaddle:
             if (player && saddled(row)) return first;
+            break;
+        case gr::kDriverHarness:  // HappyGhast: "isWearingBodyArmor() && !isOnStillTimeout()", and a player
+            if (player && !ents_.shown(row, ed::happy_ghast::kStaysStill) && wears_rightly(row, equip::kBody)) return first;
             break;
         case gr::kDriverStick:
             if (player && saddled(row)) {

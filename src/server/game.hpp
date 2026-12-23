@@ -1508,7 +1508,7 @@ class Game {
         entity::Handle who;
     };
     std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
-    // Who has an age that counts and is moved by nothing: a turtle, a happy ghast (ages_apart_wait).
+    // Who has an age that counts and is moved by nothing: a turtle (ages_apart_wait).
     std::vector<entity::Handle> ages_apart_;
 
     // ---- item entities (server/entities/item_entities.cpp)
@@ -1609,8 +1609,9 @@ class Game {
     static constexpr u8 kMoverCrystal = 0xFE;
     void start_ticking(u32 slot, u8 mover);
     phys::World phys_world(u32 mover = kNone);
-    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat - and to a boat and a cart
-    // whoever can be pushed. `but`: who moves, by slot; nobody that sits on the same thing is one to it.
+    // Who is a wall to whatever moves (server/entities/physics.cpp): a shulker that lives, a boat, a happy ghast at times
+    // (be_wall) - and to a boat and a cart whoever can be pushed. `but`: who moves, by slot; nobody that sits on the same thing
+    // is one to it.
     bool walls_in(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes = nullptr) const;
     bool wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>* boxes) const;
     bool collides_with_all(u32 slot) const;
@@ -1619,6 +1620,7 @@ class Game {
     void enter_wall_grid(u32 slot);
     void leave_wall_grid(u32 slot);
     void wake_at_wall(u32 row);
+    void be_wall(u32 row, bool on);
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
         u32 lava;     // Entity.lavaHurt: once for each cell of lava it was in
@@ -1685,6 +1687,7 @@ class Game {
     // ended with its mind, ticked between its navigation and its controls (Game::think).
     void make_brain(ai::Mind& mind);
     void end_brain(ai::Mind& mind);
+    void still_brain(MobTick& t);
     void brain_tick(MobTick& t);
     u64 brain_target(const ai::Mind& mind) const;
     bool brain_panicking(const ai::Mind& mind) const;
@@ -1799,6 +1802,8 @@ class Game {
     ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
     void make_mind(u32 slot);
     void end_mind(u32 slot);
+    void remove_goals(MobTick& t);
+    void register_goals(ai::Mind& m);
     bool no_ai(u32 row) const {
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kNoAi);
@@ -1900,7 +1905,7 @@ class Game {
     void restore_lead(u32 slot);
     void lead_snaps(u32 slot);
     u32 lead_holder(u32 slot);
-    void home_at_holder(u32 slot, u32 holder, double elastic);
+    void when_leashed_to(u32 slot, u32 row, u32 holder);
     void tick_leash(u32 slot, const phys::World& w, const phys::Kind& kind, phys::Motion& m);
     void tick_still_leads();
     void still_turning(u32 slot) {  // Mob.stopInPlace: resetAngularLeashMomentum
@@ -3442,6 +3447,7 @@ class Game {
     }
     bool raining() const { return is_raining(rain_level_); }                        // Level.isRaining
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
+    u32 falls_in(proto::BlockPos pos) const;                                        // Level.precipitationAt, rain or snow
     bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     bool in_water_or_rain(u32 row) const;                                           // Entity.isInWaterOrRain
     void find_spawn();

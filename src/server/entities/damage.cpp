@@ -174,7 +174,9 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     pitch = pitch * higher;
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
-    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume * louder, pitch,
+    float volume = e.volume;
+    if (const auto fn = hooks_of(type).volume; UNLIKELY(fn != nullptr)) volume = fn(*this, row, volume);
+    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], volume * louder, pitch,
                player ? row : kNone);
 }
 
@@ -361,9 +363,11 @@ i32 Game::safe_for(u32 row) const {
 // Entity.isInvulnerableToBase.
 // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)", and its class's.
 bool Game::invulnerable_to(u32 row, const DamageSource& source) const {
-    if (invulnerable_to_base(row, source) || immune_to(row, source)) return true;
-    const auto fn = hooks_of(ents_.type[row]).invulnerable;
-    return UNLIKELY(fn != nullptr) && fn(*this, row, source);
+    const ClassHooks& own_code = hooks_of(ents_.type[row]);
+    if ((invulnerable_to_base(row, source) || immune_to(row, source)) &&
+        !(UNLIKELY(own_code.vulnerable != nullptr) && own_code.vulnerable(*this, row, source)))
+        return true;
+    return UNLIKELY(own_code.invulnerable != nullptr) && own_code.invulnerable(*this, row, source);
 }
 
 bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {

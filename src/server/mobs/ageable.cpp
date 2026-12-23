@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What is not grown up: AgeableMob's age, for the kinds that can be a baby here - whatever thinks and has young
-// (gen::mobs: a `baby` size), a turtle and a happy ghast, which hatch (server/blocks/eggs.cpp), a
+// (gen::mobs: a `baby` size), a turtle, which hatches (server/blocks/eggs.cpp), a
 // villager, which a village has children of, and an axolotl and a sulfur cube, which a bucket may hold young. Ports of (26.3):
 //   AgeableMob (setAge, ageUp, aiStep's count towards nought, isBaby, getSpeedUpSecondsWhenFeeding), the
 //   BABY_DIMENSIONS of each class, Entity.fudgePositionAfterSizeChange, refreshDimensions,
@@ -49,8 +49,8 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 bool Game::can_be_baby(u32 type) {
     if (!entity_type::kInfo[type].ageable) return false;
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob) return mobs::kMobs[mob].baby[0] != 0.0f;
-    return type == entity_type::kTurtle || type == entity_type::kHappyGhast || type == entity_type::kVillager ||
-           type == entity_type::kAxolotl || type == entity_type::kSulfurCube;
+    return type == entity_type::kTurtle || type == entity_type::kVillager || type == entity_type::kAxolotl ||
+           type == entity_type::kSulfurCube;
 }
 
 // Whether its age is counted up while it is young (AgeableMob.canAgeUp, but for its age and what locks it): of a skeleton horse
@@ -109,8 +109,6 @@ PoseSize Game::young_size(u32 type) {
     // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
         return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
-    // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
-    if (type == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
     // Villager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.63f)".
     if (type == entity_type::kVillager) return {0.49f, 0.98f, 0.63f};
     // ZombieVillager.BABY_DIMENSIONS: "EntityDimensions.scalable(0.49f, 0.98f).withEyeHeight(0.67f)".
@@ -216,7 +214,7 @@ void Game::age_up(u32 row, i32 seconds, bool forced) {
     if (age_of(row) == 0) set_age(row, ents_.make_cold(row).forced_age);
 }
 
-// The ages that count and that no pass comes by: of what nothing moves (a turtle, a happy ghast). Few, nearly always none:
+// The ages that count and that no pass comes by: of what nothing moves (a turtle). Few, nearly always none:
 // whatever moves is not among them - where its chunk does not tick a pass comes by it, and it waits as that finds it
 // (passed_by) -, nor is anybody whose age is nought.
 void Game::count_apart(u32 row) {

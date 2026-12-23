@@ -18,7 +18,8 @@
 // Game::cause_fall_damage asks.
 //
 // What is NOT here:
-//   * the breeze and the ghast, which shoot none: neither has a mind yet (one is summoned, or was hit back by somebody);
+//   * the breeze, which shoots none: it has no mind yet (a charge of its is summoned, or was hit back by somebody). A ghast's
+//     fireball: server/mobs/mob_ghast.cpp;
 //   * the bees that a burst at their hive angers (BeehiveBlock.onExplosionHit): a bee has no mind yet;
 //   * whom its thrower hit last (onHitEntity: "owner.setLastHurtMob(entity)", which OwnerHurtTargetGoal and a fox ask of an
 //     owner): nothing here keeps it, of any hit;

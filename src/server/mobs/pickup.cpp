@@ -16,7 +16,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...). A camel husk is not passed
+//     several of them say otherwise than Mob does of their slots (a fox...). A camel husk is not passed
 //     by: what its classes say of its slots is a camel's.
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
@@ -406,6 +406,8 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (UNLIKELY(entity::is_horse(type)) && (where == eq::kSaddle || where == eq::kBody) &&
             ents_.horse_flag(row, entity::horse::kTame))
             return true;
+        if (const auto fn = hooks_of(type).dispenser_slot; UNLIKELY(fn != nullptr))
+            if (const Answer says = fn(*this, row, where); says != Answer::kSuper) return says == Answer::kYes;
         const entity::Cold* c = ents_.cold(row);
         return c && (c->bits & entity::cold::kPickUpLoot);
     };

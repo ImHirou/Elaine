@@ -406,6 +406,31 @@ struct Seen {
     }
 };
 
+// ...and a set of a great many of them: a bit for every block of the region a way leads through, for something so wide that
+// going through a list for each would be most of the work. (A block out of the region, by the rounding of the way's last
+// corner, is new each time: for who may be asked about one twice.)
+struct SeenCells {
+    std::vector<u64>& bits;
+    i32 lo[3];
+    u32 size[3];
+    SeenCells(std::vector<u64>& room, const Aabb& start, const Aabb& end) : bits(room) {
+        for (u32 a = 0; a < 3; ++a) {
+            lo[a] = floor_i(std::min(start.min[a], end.min[a])) - 1;
+            size[a] = static_cast<u32>(floor_i(std::max(start.max[a], end.max[a])) + 2 - lo[a]);
+        }
+        bits.assign((usize{size[0]} * size[1] * size[2] + 63) / 64, 0);
+    }
+    bool add(i32 x, i32 y, i32 z) {
+        const u32 dx = static_cast<u32>(x - lo[0]), dy = static_cast<u32>(y - lo[1]), dz = static_cast<u32>(z - lo[2]);
+        if (UNLIKELY(dx >= size[0] || dy >= size[1] || dz >= size[2])) return true;
+        const usize i = (usize{dy} * size[2] + dz) * size[0] + dx;
+        const u64 bit = 1ull << (i & 63);
+        if (bits[i >> 6] & bit) return false;
+        bits[i >> 6] |= bit;
+        return true;
+    }
+};
+
 // BlockPos.betweenClosed: every block of the box between two corners, x within y within z. The order is
 // vanilla's, and counts: what one block does to an entity the next may undo (a column of bubbles that is air
 // above in one cell and water in the next).
@@ -470,9 +495,10 @@ bool clip_box(const double lo[3], const double hi[3], const double from[3], cons
 
 // BlockGetter.forEachBlockIntersectedBetween: the blocks a box passes through on its way from
 // `from` to `to` (`at_target`: the box where it ends) - those it starts in, those its leading
-// corner crosses into on the way, those it ends in. visit(x, y, z, iteration) -> false stops.
-template <class V>
-bool blocks_between(const double from[3], const double to[3], const Aabb& at_target, std::vector<u64>& scratch, V&& visit) {
+// corner crosses into on the way, those it ends in. visit(x, y, z, iteration) -> false stops. `seen`: a set of blocks with
+// nothing in it.
+template <class S, class V>
+bool blocks_between(const double from[3], const double to[3], const Aabb& at_target, S& seen, V&& visit) {
     const double travel[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
     if (travel[0] * travel[0] + travel[1] * travel[1] + travel[2] * travel[2] <
         9.999999439624929e-11) {  // (double) Mth.square(1.0E-5f)
@@ -480,8 +506,6 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
                           floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]),
                           [&](i32 x, i32 y, i32 z) { return visit(x, y, z, 0); });
     }
-    scratch.clear();
-    Seen seen{scratch};
     const Aabb at_start = world::moved(at_target, travel[0] * -1.0, travel[1] * -1.0, travel[2] * -1.0);
     if (!each_block_along(floor_i(at_start.min[0]), floor_i(at_start.min[1]), floor_i(at_start.min[2]), floor_i(at_start.max[0]),
                           floor_i(at_start.max[1]), floor_i(at_start.max[2]), travel, [&](i32 x, i32 y, i32 z) {
@@ -735,7 +759,9 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
     const double leg[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
     const bool moved_far = leg[0] * leg[0] + leg[1] * leg[1] + leg[2] * leg[2] > 0.9999900000002526 * 0.9999900000002526;
     i32 last = 0;
-    blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration) {
+    w.scratch.along.clear();
+    Seen along{w.scratch.along};
+    blocks_between(from, to, at_target, along, [&](i32 x, i32 y, i32 z, i32 iteration) {
         if (iteration >= max_iterations) return false;
         last = iteration;
         const BlockState s = w.blocks.block(x, y, z);  // (not block_at: a movement of last tick may lie outside this tick's air)
@@ -1129,6 +1155,51 @@ void back_off_from_edge(World& w, const Kind& k, const Motion& m, const Body& b,
 }
 
 }  // namespace
+
+bool way_is_free(const World& w, const Kind& k, const double from[3], const double travel[3], const StraightWay& how) {
+    const Aabb box = box_of(k, from), at_end = world::moved(box, travel[0], travel[1], travel[2]);
+    const double to[3] = {from[0] + travel[0], from[1] + travel[1], from[2] + travel[2]};
+    // blockTraversalPossible(level, start, end, pos, canPathThroughWater, canPathThroughLava); `on_way`: with a start and an end.
+    const auto lets_by = [&](i32 x, i32 y, i32 z, bool on_way) {
+        const BlockState s = w.blocks.block(x, y, z);
+        if (LIKELY(world::is_air(s))) return true;
+        world::NowBoxes own;
+        const std::span<const world::Box> boxes = world::collision_boxes_now(w.blocks, s, x, y, z, own);
+        bool free = boxes.empty();
+        if (on_way && !free) {
+            free = true;
+            for (const world::Box& b : boxes) {
+                const double lo[3] = {x + b.min[0], y + b.min[1], z + b.min[2]};
+                const double hi[3] = {x + b.max[0], y + b.max[1], z + b.max[2]};
+                if (collided_with_box(k, from, to, lo, hi)) {
+                    free = false;
+                    break;
+                }
+            }
+        }
+        if (!how.careful) return free;
+        const u32 block = world::block_of(s);
+        for (const unsigned short avoided : how.avoided)
+            if (block == avoided) return false;
+        if (const world::FluidState f = world::fluid_of(s);
+            f && (!on_way || collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))))
+            return on_way && (world::fluid_family(f) == world::fluid::kLavaFamily ? how.in_lava : how.in_water);
+        return free;
+    };
+    if (how.careful &&  // BlockPos.betweenClosed(aabbAtDestination.inflate(1.0))
+        !each_block(floor_i(at_end.min[0] - 1.0), floor_i(at_end.min[1] - 1.0), floor_i(at_end.min[2] - 1.0),
+                    floor_i(at_end.max[0] + 1.0), floor_i(at_end.max[1] + 1.0), floor_i(at_end.max[2] + 1.0),
+                    [&](i32 x, i32 y, i32 z) { return lets_by(x, y, z, false); }))
+        return false;
+    SeenCells seen{w.scratch.along, box, at_end};
+    return blocks_between(from, to, at_end, seen, [&](i32 x, i32 y, i32 z, i32) {
+        // "if (aabb.intersects(blockPos)) return true"
+        if (box.min[0] < x + 1.0 && box.max[0] > x && box.min[1] < y + 1.0 && box.max[1] > y && box.min[2] < z + 1.0 &&
+            box.max[2] > z)
+            return true;
+        return lets_by(x, y, z, true);
+    });
+}
 
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz) {
     if (b.no_physics) {

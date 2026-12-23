@@ -55,7 +55,7 @@ SOUND_BY_HAND = {
     ("getDeathSound", "ElderGuardian"): ("water", "ELDER_GUARDIAN_DEATH", "ELDER_GUARDIAN_DEATH_LAND"),
     ("getHurtSound", "Goat"): "GOAT_HURT",                          # not a screaming one: that is drawn as it spawns
     ("getDeathSound", "Goat"): "GOAT_DEATH",
-    ("getHurtSound", "HappyGhast"): "HAPPY_GHAST_HURT",             # grown: nothing here is a baby
+    ("getHurtSound", "HappyGhast"): "HAPPY_GHAST_HURT",             # a grown one's: of a young one its class says (ClassHooks)
     ("getDeathSound", "HappyGhast"): "HAPPY_GHAST_DEATH",
     ("getHurtSound", "Horse"): "HORSE_HURT",
     ("getDeathSound", "Horse"): "HORSE_DEATH",
@@ -77,7 +77,7 @@ SOUND_BY_HAND = {
     ("getHurtSound", "AbstractCubeMob"): None,                      # abstract
     ("getDeathSound", "AbstractCubeMob"): None,
 }
-# getSoundVolume where it is no constant: 0.4 times the size of a cube (1), a grown happy ghast's.
+# getSoundVolume where it is no constant: 0.4 times the size of a cube (1), a grown happy ghast's (a young one's: ClassHooks::volume).
 VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
 # getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5: none here). The classes
 # with another: a player's and a happy ghast's is 1, a bat's 0.95 of LivingEntity's, a parrot's the same draw by

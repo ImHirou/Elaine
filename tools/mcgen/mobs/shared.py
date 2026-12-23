@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import gen_brains
 
-P, R = gen_brains.P, gen_brains.R
+A, P, R = gen_brains.A, gen_brains.P, gen_brains.R
 ITEM = "net.minecraft.world.item."
 
 GOALS = {
@@ -19,6 +19,8 @@ GOALS = {
 }
 
 BEHAVIORS = {
+    # (server/mobs/flying.cpp) RandomStroll.fly(speedModifier): "getTargetFlyPos(body, 10, 7)", whoever it is - an allay's, a ghastling's.
+    "RandomStroll.fly": {"id": "RandomFly", "shape": "oneshot", "requires": [("walk_target", A)], "digest": {"RandomStroll": "8f42e028d354"}},
     "CrossbowAttack": {"shape": "behavior", "duration": (1200, 1200), "requires": [("look_target", R), ("attack_target", P)],
                        "digest": {"CrossbowAttack": "11d0bb61c5cd"}},
 }

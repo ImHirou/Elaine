@@ -14,8 +14,8 @@
 //
 // What is NOT here:
 //   * a copper golem that has weathered through and becomes a statue (CopperGolem.turnToStatue): no mob has a
-//     brain, and nothing keeps how weathered a golem is - the one an axe frees is new copper, as vanilla's is;
-//   * what a small happy ghast does: it stays where it comes out (its kind moves by itself: gen_physics);
+//     brain, and nothing keeps how weathered a golem is - the one an axe frees is new copper, as vanilla's is.
+// (What a small happy ghast does from there on: server/mobs/mob_happy_ghast.cpp.)
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "server/game.hpp"

@@ -195,6 +195,13 @@ void Game::remake_brain(ai::Mind& mind, u32 brain, std::span<const SavedMemory> 
     ai::begin_schedule(b, d, static_cast<i64>(time_), [&] { return scheduled_activity(d.type->schedule); });
 }
 
+// "getBrain().stopAll(level, this); brain.clearMemories()", of a class that thinks with one for a part of its life.
+void Game::still_brain(MobTick& t) {
+    BrainHost host{t, *t.brain, *t.def};
+    ai::brain_stop_all(*t.brain, *t.def, host);
+    if (LIKELY(t.row != kNone)) ai::clear_memories(*t.brain, *t.def);
+}
+
 void Game::end_brain(ai::Mind& m) {
     if (ai::Brain* b = brain_of(m)) ai::free_lists(*b, brain_def(b->def));
 }
