@@ -62,19 +62,28 @@ struct ClassCode<Witch> {
         if (!g.silent(row)) g.mob_play_sound(row, sound, 1.0f, 0.8f + g.random_float() * 0.4f);
     }
 
-    // What she has drunk, behind her tick: "potion.forEachEffect(this::addEffect, itemStack.getOrDefault(POTION_DURATION_SCALE,
-    // 1.0f))" of a stack that is a potion. (In vanilla it is given ahead of the rest of aiStep, which is behind the turn of what
-    // she has already: here that is behind her move. An instant one is added like any other, for one tick, whose turn it is that
-    // heals her: HealOrHarmMobEffect.applyEffectTick.)
+    // "potion.forEachEffect(this::addEffect, itemStack.getOrDefault(POTION_DURATION_SCALE, 1.0f))", of a stack that is a potion.
+    // Vanilla has it between the turn of the effects she has, which is her base tick's, and her move; here effects have their
+    // turn behind the move. So what changes how she moves - an effect with modifiers: swiftness - is given ahead of it (`moves`),
+    // with a tick more for the turn it has at once, and all else behind her tick. (An instant one is added like any other, for
+    // one tick, whose turn it is that heals her: HealOrHarmMobEffect.applyEffectTick.)
+    static void drinks(Game& g, u32 row, const ItemStack& stack, bool moves) {
+        if (stack.empty() || stack.item() != gen::item::kPotion) return;
+        std::vector<item::EffectInstance> given;
+        item::potion_effects(stack, given);
+        const float scale = item::potion_duration_scale(stack);
+        for (const item::EffectInstance& i : given) {
+            if ((fx::kInfo[i.effect].modifiers != 0) != moves) continue;
+            entity::Effect e = entity::Effect::of(i).scaled(scale);
+            if (moves && !e.infinite()) e.duration = java_add(e.duration, 1);
+            g.add_effect(row, e);
+        }
+    }
     static bool after(Game& g, u32, u32 row, ai::Mind& m) {
         WitchOwn& o = own<WitchOwn>(m, mobs::kClassWitch);
         if (LIKELY(o.drunk.empty())) return false;
         const ItemStack stack = std::exchange(o.drunk, {});
-        if (stack.item() != gen::item::kPotion || g.dead_or_dying(row)) return true;
-        std::vector<item::EffectInstance> given;
-        item::potion_effects(stack, given);
-        const float scale = item::potion_duration_scale(stack);
-        for (const item::EffectInstance& i : given) g.add_effect(row, entity::Effect::of(i).scaled(scale));
+        if (!g.dead_or_dying(row)) drinks(g, row, stack, false);
         return true;
     }
 
@@ -110,6 +119,7 @@ struct ClassCode<Witch> {
                 set_drinking(g, row, false);
                 o.drunk = g.equipment(row, item::equip::kMainhand);  // (whatever is in her hand by then)
                 g.equip_in_world(row, item::equip::kMainhand, {});
+                drinks(g, row, o.drunk, true);
                 g.game_event_of(events::kDrink, row);
                 hold_still(g, row, false);
             }

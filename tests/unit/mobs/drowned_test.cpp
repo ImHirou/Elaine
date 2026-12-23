@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The drowned and the zombie villager, of what asks no game: their rows against what the 26.3 jar says
-// (net.minecraft.world.entity. monster.zombie: Zombie.registerGoals, Drowned.addBehaviourGoals), how a drowned's move control
-// pushes it (Drowned$ DrownedMoveControl.tick, worked out by hand), what it would rather hold, and what a villager has heard once
-// it is cured (GossipContainer.CODEC, GossipContainer.add, Villager.onReputationEventFrom). NBT is written out by hand
-// (nbt_bytes.hpp).
+// (net.minecraft.world.entity.monster.zombie: Zombie.registerGoals, Drowned.addBehaviourGoals), how a drowned's move control
+// pushes it (DrownedMoveControl.tick, worked out by hand), what it would rather hold, how fast a zombie villager is cured
+// (ZombieVillager.getConversionProgress), and what of what it had heard is kept for the villager it is then
+// (GossipContainer.CODEC). NBT is written out by hand (nbt_bytes.hpp).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -212,4 +212,28 @@ TEST(ZombieVillager, KeepsWhatIsAGossipAndLeavesOutWhatIsNone) {
                        compound({target(3), i("Value", 3)}), compound({target(3), s("Type", "trading")}),
                        said(4, "major_negative", 2147483647)})),
               (std::vector<Gossip>{{1, "trading", 9}, {4, "major_negative", 2147483647}}));
+}
+
+TEST(ZombieVillager, IsCuredFasterAmongBedsAndIronBars) {
+    // What a tick is worth, of these draws, with so many blocks that help in the first rows of the eight by eight by eight.
+    const auto worth = [](std::vector<float> draws, i32 helpers, usize& used) {
+        used = 0;
+        i32 asked = 0;
+        const i32 amount = server::zombie_villager::conversion_progress(
+            [&](i32 x, i32 y, i32 z) {
+                EXPECT_TRUE(x >= 0 && x < 8 && y >= 0 && y < 8 && z >= 0 && z < 8);
+                EXPECT_EQ(asked++, x * 64 + y * 8 + z);  // (x outermost, z innermost)
+                return x * 64 + y * 8 + z < helpers;
+            },
+            [&] { return used < draws.size() ? draws[used++] : (ADD_FAILURE() << "a draw too many", 1.0f); });
+        return std::pair{amount, asked};
+    };
+    usize used = 0;
+    EXPECT_EQ(worth({0.01f}, 512, used), (std::pair{1, 0}));  // ninety-nine ticks in a hundred look at nothing
+    EXPECT_EQ(worth({0.0f}, 0, used), (std::pair{1, 512}));
+    EXPECT_EQ(worth({0.009f, 0.29f, 0.3f, 0.0f}, 3, used), (std::pair{3, 512}));
+    // No more than fourteen are found, whatever there is, and the look ends with the last of them.
+    std::vector<float> all(15, 0.0f);
+    EXPECT_EQ(worth(all, 512, used), (std::pair{15, 14}));
+    EXPECT_EQ(used, 15u);
 }

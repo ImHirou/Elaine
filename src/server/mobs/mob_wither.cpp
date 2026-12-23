@@ -19,6 +19,7 @@
 
 #include "phys/flight.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_DAMAGE_HPP
@@ -115,8 +116,7 @@ struct ClassCode<Wither> {
 
     // "setInvulnerableTicks(input.getIntOr("Invul", 0)); if (hasCustomName()) bossEvent.setName(getDisplayName())"
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag) {
-        const nbt::Tag ticks = tag.get("Invul");
-        set_gathers(g, row, ticks.numeric() ? ticks.as_int() : 0);
+        set_gathers(g, row, int_or(tag, "Invul", 0));
         if (const entity::Cold* c = g.ents_.cold(row); c && !c->name.empty()) name_bar(g, row, *own_of(m).bar);
     }
 

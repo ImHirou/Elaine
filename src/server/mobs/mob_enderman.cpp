@@ -65,9 +65,8 @@ struct LookForPlayerState {
     i32 teleport_time;  // teleportTime
 };
 
-template <usize N>
-bool one_of(const unsigned short (&sorted)[N], u32 id) {
-    return std::binary_search(std::begin(sorted), std::end(sorted), static_cast<unsigned short>(id));
+bool one_of(std::span<const unsigned short> sorted, u32 id) {
+    return std::binary_search(sorted.begin(), sorted.end(), static_cast<unsigned short>(id));
 }
 
 // Vec3.normalize: "dist < 1.0E-5f ? ZERO : new Vec3(x / dist, y / dist, z / dist)" (the float, as a double).
@@ -104,8 +103,8 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 // ---------------------------------------------------------------------------- NeutralMob
 
 // The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp), a
-// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whoever says it by a hook, as a wolf does. (Each is
-// in forgive_dead_player's list, too.)
+// polar bear (mob_polar_bear.cpp), an iron golem (mob_iron_golem.cpp) - and whose class says so by its hook `neutral`: a wolf, a
+// bee. (Each is in forgive_dead_player's list, too.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (const auto fn = hooks_of(m.type).neutral) return fn(m);
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
@@ -327,17 +326,14 @@ bool Game::looking_at(u32 row, u32 pi, double cone, bool narrows, world::ClipBlo
     return false;
 }
 
-// Enderman.teleport(x, y, z): LivingEntity.randomTeleport(x, y, z, true, #enderman_does_not_teleport_to) - down from
-// there to the first block that can be stood on (#entities_can_teleport_to), and onto it if that is none of the tag,
-// its body fits in with no liquid and none of the tag in it, and what it would stand on holds no water
-// (canRandomlyTeleportTo) - then the trail from where it was, and the sound, twice, where it is. True: it went. ("if
-// (isPassenger()) return false": who sits on something stays there. Who sits on it goes with it: teleportPassengers.)
-bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
-    constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT
-    constexpr u32 kLevelEventTeleport = 2018;  // "level.levelEvent(2018, oldBlockPos, packedDiff)"
+// LivingEntity.randomTeleport(x, y, z, showParticles, avoid) - down from there to the first block that can be stood on
+// (#entities_can_teleport_to), and onto it if that is none of `avoid`, its body fits in with no liquid and none of them in it,
+// and, of an enderman, what it would stand on holds no water (canRandomlyTeleportTo). True: it went. (Who sits on it goes with
+// it: teleportPassengers.)
+bool Game::random_teleport(u32 slot, double x, double y, double z, bool particles, std::span<const unsigned short> avoid) {
+    constexpr u8 kEventTeleport = 46;  // EntityEvent.TELEPORT
     const u32 row = ents_.by_slot(slot);
-    if (row == kNone || UNLIKELY(is_passenger(row))) return false;
-    const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
+    if (row == kNone) return false;
     // (BlockPos.containing of a place a tag may have put it at: floor_int saturates, and a chunk that far is not there.)
     const i32 bx = floor_int(x), bz = floor_int(z);
     if (!world_.find(bx >> 4, bz >> 4)) return false;  // "level.hasChunkAt(pos)"
@@ -356,7 +352,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     }
     if (!found) return false;
     // checkPositionAndTeleport
-    if (one_of(mobs::kEndermanDoesNotTeleportTo, world::block_of(onto))) return false;
+    if (one_of(avoid, world::block_of(onto))) return false;
     const PoseSize size = size_of(row);
     const world::Aabb box = world::entity_box(x, y, z, size.width, size.height);
     if (!no_collision(box)) return false;
@@ -365,14 +361,27 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
         for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]); ++cz)
             for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]); ++cx) {
                 const BlockState in = world_.block(cx, cy, cz);
-                if (world::fluid_of(in) != 0 || one_of(mobs::kEndermanDoesNotTeleportTo, world::block_of(in))) return false;
+                if (world::fluid_of(in) != 0 || one_of(avoid, world::block_of(in))) return false;
             }
     // Enderman.canRandomlyTeleportTo: "!level().getBlockState(BlockPos.containing(x, y, z).below()).getFluidState().is(WATER)"
-    if (world::holds_water(world_.block(bx, floor_int(y) - 1, bz))) return false;
+    if (ents_.type[row] == entity_type::kEnderman && world::holds_water(world_.block(bx, floor_int(y) - 1, bz))) return false;
     snap_mob(row, x, y, z);
     position_passengers(row);
-    entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
+    if (particles) entity_event(row, kEventTeleport);  // "if (showParticles) level.broadcastEntityEvent(this, 46)"
     if (ai::Mind* m = mind_of(slot)) ai::nav_stop(m->nav, path_pool_);  // "pathfinderMob.getNavigation().stop()"
+    return true;
+}
+
+// Enderman.teleport(x, y, z): "randomTeleport(x, y, z, true, #enderman_does_not_teleport_to)" - and then the trail from where
+// it was, and the sound, twice, where it is. True: it went. ("if (isPassenger()) return false": who sits on something stays
+// there.)
+bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
+    constexpr u32 kLevelEventTeleport = 2018;  // "level.levelEvent(2018, oldBlockPos, packedDiff)"
+    const u32 row = ents_.by_slot(slot);
+    if (row == kNone || UNLIKELY(is_passenger(row))) return false;
+    const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
+    if (!random_teleport(slot, x, y, z, true, mobs::kEndermanDoesNotTeleportTo)) return false;
+    y = ents_.y[row];  // (as far down as it went)
     game_event(events::kTeleport, x0, y0, z0, row);
     if (const entity::Cold* c = ents_.cold(row); c && (c->bits & cold::kSilent)) return true;
     // BlockUtil.clampedPackDifferenceInPosition(oldBlockPos, blockPosition(), 127, 127, 127)

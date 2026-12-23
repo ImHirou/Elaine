@@ -24,4 +24,22 @@ namespace server::zombie_villager {
 // nought}; an entry that is none of those is left out, and the others are read (TagValueInput.read).
 void put_gossips(nbt::Tag heard, nbt::Writer& w);
 
+// ZombieVillager.getConversionProgress, of how much nearer a tick brings it: by one - and one tick in a hundred by as many more
+// as iron bars and beds are about it, each by a draw, of no more than fourteen. `helps(x, y, z)`: is one so many blocks from the
+// corner of the eight by eight by eight about it; `next_float`: "random.nextFloat()".
+template <class Helps, class Draw>
+i32 conversion_progress(Helps&& helps, Draw&& next_float) {
+    i32 amount = 1;
+    if (!(next_float() < 0.01f)) return amount;
+    u32 found = 0;
+    for (i32 x = 0; x < 8 && found < 14; ++x)
+        for (i32 y = 0; y < 8 && found < 14; ++y)
+            for (i32 z = 0; z < 8 && found < 14; ++z) {
+                if (!helps(x, y, z)) continue;
+                if (next_float() < 0.3f) ++amount;
+                ++found;
+            }
+    return amount;
+}
+
 }  // namespace server::zombie_villager

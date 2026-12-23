@@ -183,7 +183,12 @@ struct ClassCode<struct Drowned> {
         const u32 made = g.ents_.by_slot(shot);
         g.name_after_stack(made, stack);
         g.ents_.set_trident(made, g.ents_.trident_loyalty(made), item::shines(stack));
-        if (item::intangible(stack)) g.shots_[shot].pickup = Game::kPickupCreativeOnly;  // (AbstractArrow's constructor)
+        // AbstractArrow's constructor: "if (pickupItemStack.remove(INTANGIBLE_PROJECTILE) != null) pickup = CREATIVE_ONLY" - off
+        // the stack in its hand, behind the copy that the trident keeps: of the first it throws alone.
+        if (UNLIKELY(item::intangible(stack))) {
+            g.shots_[shot].pickup = Game::kPickupCreativeOnly;
+            g.set_mob_item(t.row, eq::kMainhand, item::without_intangible(stack));
+        }
         g.spawned_of(shot, stack);
         if ((t.row = g.ents_.by_slot(t.slot)) == kNone) return;
         // "playSound(SoundEvents.DROWNED_SHOOT, 1.0f, 1.0f / (getRandom().nextFloat() * 0.4f + 0.8f))"
@@ -293,14 +298,12 @@ struct ClassCode<struct Drowned> {
 
     // ---- DrownedAttackGoal: a ZombieAttackGoal, "&& drowned.okTarget(drowned.getTarget())"
 
-    // (Of whom it may not go for that is asked first: super's looks for a way there that nobody would take, and has looked for
-    // twenty ticks all the same.)
+    // "super.canUse() && ...": the way to whom it may not go for is looked for all the same, once in twenty ticks, and is where
+    // its navigation goes from then on when a block of its path changes (PathNavigation.createPath: "targetPos =
+    // path.getTarget()").
     static bool attack_can_use(T& t, const Row& row, void* state) {
-        const u32 target = t.g.target_of(t.row, t.mind);
-        if (target == kNone || ok_target(t.g, target)) return Goals::melee_can_use(t, row, state);
-        MeleeState& s = *static_cast<MeleeState*>(state);
-        if (t.env.game_time - s.last_can_use >= 20) s.last_can_use = t.env.game_time;
-        return false;
+        if (!Goals::melee_can_use(t, row, state)) return false;
+        return LIKELY(ok_target(t.g, t.g.target_of(t.row, t.mind))) || Goals::melee_not_used(t, state);
     }
     static bool attack_can_continue(T& t, const Row& row, void* state) {
         return Goals::melee_can_continue(t, row, state) && ok_target(t.g, t.g.target_of(t.row, t.mind));

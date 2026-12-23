@@ -92,7 +92,7 @@ void Game::tick_crystal(u32 slot, u32 row) {
         // it does not freeze, and it goes nowhere that a web could keep it from.
         const bool pricked = (std::exchange(body.hurts, u8{0}) & phys::kHurtCactus) != 0;
         body.fire_hurts = 0, body.soul_fire = 0, body.lava_hurts = 0, body.freezes = 0;
-        body.ignited = body.extinguished = body.melted = false;
+        body.ignited = body.extinguished = false, body.melted = 0;
         if (UNLIKELY(pricked)) hurt(row, entity::damage_of(dmg::kCactus), 1.0f);
     }
     if (ents_.resolve(self) != kNone && UNLIKELY(movers_[slot].body.told)) entities_told(slot);

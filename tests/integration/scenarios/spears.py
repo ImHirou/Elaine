@@ -46,8 +46,9 @@ def test_spears_a_zombie_runs_at_you_with_it(srv: Server):
         had, told = a.health, len(a.entity_log)
         assert _until(a, lambda: a.health < had, 80) is not None, (name, mob.pos)
         assert had - a.health == points, (name, had, a.health)
-        # (Along its look to her box: 2.25, a tick of its own way, half of her three fifths and the hitbox's margin.)
-        assert 2.0 < _flat_distance(mob, x, z) < 2.9, (name, mob.pos)
+        # (Along its look to her box: 2.25, a tick of its own way, half of her three fifths and the hitbox's margin - and where it is
+        # may have been told two ticks ago.)
+        assert 2.0 < _flat_distance(mob, x, z) < 3.0, (name, mob.pos)
         assert a.damage_events[-1][:4] == (a.entity_id, mc.DAMAGE_TYPE["minecraft:spear"], mob.id, mob.id), (name, a.damage_events[-1])
         assert ("entity_event", mob.id, 2) in [e[:3] for e in a.entity_log[told:]], "EntityEvent.KINETIC_HIT"
         if name != "zombie":
@@ -166,3 +167,33 @@ def test_spears_reach_further_than_a_fist_and_not_as_near(srv: Server):
         _spears_gone(a)
     assert hits == {("stone_sword", 1.2): True, ("stone_sword", 2.4): False, ("iron_spear", 1.2): False, ("iron_spear", 2.4): True,
                     ("iron_spear", 3.2): False}, hits
+
+
+@test()
+def test_spears_measure_a_dragon_by_how_far_it_came(srv: Server):
+    """Entity.computeSpeed is everybody's, a dragon's too: it moves by its velocity and only then loses a twentieth to a fifth of it, and a
+    spear that is held out hurts by the way it came in its last tick. One is flung at Alice, who stands on a block in the air; what it
+    loses when her spear touches it is her own point and 0.95 a block a second of that way, of which a dragon takes a quarter and one
+    (EnderDragon.hurt: it is hit as its body is)."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0], SPAWN[1] + 12, SPAWN[2]
+    run_command(a, f"setblock {math.floor(x)} {math.floor(y) - 1} {math.floor(z)} stone")
+    run_command(a, f"tp @s {x} {y} {z} -90 0")
+    give(a, 36, I["kIronSpear"])
+    hold(a, 0)
+    change_mode(a, "gamemode survival")
+    settle(a)
+    use(a, 1, -90.0, 0.0)
+    collect(a, 16, teleports=[])            # (ready in twelve of her ticks, which go on while the game stands)
+    # Its wing, two blocks up and four to six and a half beside it, is on her level: she reaches it when its middle is eleven off.
+    _, asked = _dragon(a, x + 14.5, y - 1.5, z, "Motion:[-1.2d,0.0d,0.0d]")
+    was, whole = [asked("Pos[0]")], asked("Health")
+    for _ in range(12):
+        step_game(a, 1)
+        was.append(asked("Pos[0]"))
+        if (now := asked("Health")) != whole:
+            break
+    assert now != whole and len(was) > 3, (was, now)
+    came = was[-3] - was[-2]                # (as its last tick began, less where it was as the one before that did)
+    points = 1 + math.floor(came * 20.0 * f32(0.95))
+    assert abs(whole - now - (points / 4 + 1)) < 1e-4, (whole - now, points, came, was)

@@ -52,6 +52,15 @@ ItemStack with_intangible(const ItemStack& stack) {
     return rebuild(made, patch) ? made : ItemStack{};
 }
 
+ItemStack without_intangible(const ItemStack& stack) {
+    ItemStack made = stack;
+    if (!intangible(stack)) return made;
+    PatchBuilder patch(stack.patch());
+    patch.erase(component::kIntangibleProjectile);  // (no item has it by itself)
+    rebuild(made, patch);                           // (which is less than it was)
+    return made;
+}
+
 ItemStack with_damage(const ItemStack& stack, i32 damage) {
     ItemStack made = stack;
     if (stack.empty()) return made;

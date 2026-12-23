@@ -128,13 +128,11 @@ void read_anger(nbt::Tag tag, Tag& out) {
 // reads (26.3: addAdditionalSaveData of each, and of what is between it and Mob or AgeableMob). It is kept with the entity
 // as the tag said it (entity::Cold::unread), and is there on the day there is a mind to read it: whoever gets one reads its
 // keys itself, and leaves this list.
-constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
 constexpr std::string_view kSulfurCubeKeys[] = {"Size", "wasOnGround", "pickup_timer", "fuse"};
 constexpr struct {
     u32 type;
     std::span<const std::string_view> keys;
 } kUnread[] = {
-    {entity_type::kCat, kCatKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
 };
 static_assert(std::all_of(std::begin(kUnread), std::end(kUnread),
@@ -351,8 +349,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (mooshroom)
             if (const nbt::Tag stew = tag.get("stew_effects")) {
                 base::ByteBuf value;
-                if (item::value_from_nbt(item::component::kSuspiciousStewEffects, stew, value) == item::Verdict::kOk)
-                    c.stew.assign(value.data, value.data + value.len);
+                if (item::stew_effects_from_nbt(stew, value)) c.stew.assign(value.data, value.data + value.len);
             }
         // (A mooshroom's is "orElse(DEFAULT)"; of the others "ifPresent": where none is named it is what it was.)
         out.no_variant = !mooshroom && !c.variant, out.no_sound = !c.sound;
