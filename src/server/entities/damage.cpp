@@ -31,7 +31,8 @@
 //
 // What is NOT here, each left out where vanilla has it:
 //   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
-//     they are in a new vanilla world - teams, statistics, advancements.
+//     they are in a new vanilla world - teams;
+//   * a kill whose killer has gone to another dimension since: vanilla finds them there and counts it (Tracks::kill_credit).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -45,6 +46,7 @@
 #include "server/items/loot.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -70,6 +72,7 @@ constexpr u8 kEventArmorStandHit = 32;                    // EntityEvent.ARMORST
 constexpr u8 kTwitchTicks = 45;                           // Creaking.TWITCH_DEATH_DURATION
 constexpr u8 kEventHoneyFall = 54;                        // EntityEvent.HONEY_JUMP: the drops of what came down on honey
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
+constexpr float kMostCounted = 3.4028235e37f;             // no statistic counts what is as much or more: a /kill
 
 }  // namespace
 
@@ -508,6 +511,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     }
     if (!player) mind_hurt(row);  // "noActionTime = 0"
     if (damage < 0.0f) damage = 0.0f;
+    const float original = damage;  // originalDamage
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
     const item::combat::Blocks* shield = nullptr;
@@ -600,11 +604,35 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     const bool success = !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
     // "for (MobEffectInstance effect : getActiveEffects()) effect.onMobHurt(level, this, source, damage)"
     if (UNLIKELY(success && ents_.effects.any(slot)) && (row = ents_.by_slot(slot)) != kNone) on_mob_hurt(row);
+    tell_of_hit(slot, source, original, damage, kept_off);
     // Zoglin.hurtServer, behind LivingEntity's: of a hit that came through, who dealt it.
     if (UNLIKELY(success && type == entity_type::kZoglin) && (row = ents_.by_slot(slot)) != kNone) zoglin_hurt(row, source);
     // Hoglin.hurtServer: likewise (HoglinAi.wasHurtBy).
     if (UNLIKELY(success && type == entity_type::kHoglin) && (row = ents_.by_slot(slot)) != kNone) hoglin_hurt(row, source);
     return success;
+}
+
+// LivingEntity.hurtServer, the end of it, of every hit that its cooldown let through - kept off whole or not, and the end of its
+// victim or not: "if (this instanceof ServerPlayer serverPlayer) { ENTITY_HURT_PLAYER.trigger(serverPlayer, source,
+// originalDamage, damage, blocked); if (damageBlocked > 0.0f && damageBlocked < 3.4028235E37f)
+// serverPlayer.awardStat(Stats.DAMAGE_BLOCKED_BY_SHIELD, Math.round(damageBlocked * 10.0f)); } if (source.getEntity() instanceof
+// ServerPlayer sourcePlayer) PLAYER_HURT_ENTITY.trigger(sourcePlayer, this, source, originalDamage, damage, blocked)".
+void Game::tell_of_hit(u32 slot, const DamageSource& source, float original, float damage, float kept_off) {
+    const u32 np = static_cast<u32>(players_.size());
+    const u32 row = ents_.by_slot(slot);  // (kNone: what it was is another by now - a villager that a zombie killed)
+    const bool blocked = kept_off > 0.0f;
+    if (row < np) {
+        Criteria::entity_hurt_player(*this, row, source, original, damage, blocked);
+        if (blocked && kept_off < kMostCounted) award_stat(row, stat::gen::kDamageBlockedByShield, tenths(kept_off));
+    }
+    if (const u32 by = player_behind_hit(source); UNLIKELY(by != kNone))
+        Criteria::player_hurt_entity(*this, by, row, source, original, damage, blocked);
+}
+
+// "source.getEntity() instanceof ServerPlayer": which; kNone - it is none.
+u32 Game::player_behind_hit(const DamageSource& source) const {
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    return by < players_.size() ? by : kNone;
 }
 
 // LivingEntity.resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks - and the bite of a wolf that
@@ -783,14 +811,22 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
 // LivingEntity.getDamageAfterMagicAbsorb: what resistance keeps off - a fifth a level, all of it
 // from the fifth on - and then the enchantments: what the stacks it holds and wears keep off this
 // kind of damage, summed (EnchantmentHelper.getDamageProtection), a twenty-fifth a point.
-float Game::after_magic(u32 row, const DamageSource& source, float damage) const {
+float Game::after_magic(u32 row, const DamageSource& source, float damage) {
     const auto of_all = [&]() -> float {
         if (source.is(dmg::kTagBypassesEffects)) return damage;
         if (const i32 resistance = ents_.effects.amplifier(ents_.slot[row], fx::kResistance);
             UNLIKELY(resistance >= 0) && !source.is(dmg::kTagBypassesResistance)) {
             const i32 absorb = 25 - (resistance + 1) * 5;
-            const float v = damage * static_cast<float>(absorb);
+            const float v = damage * static_cast<float>(absorb), before = damage;
             damage = std::max(v / 25.0f, 0.0f);
+            // "if (damageResisted > 0.0f && damageResisted < 3.4028235E37f)": counted for who resists, if that is a player, or
+            // else for the player who dealt it.
+            if (const float resisted = before - damage; resisted > 0.0f && resisted < kMostCounted) {
+                if (row < players_.size())
+                    award_stat(row, stat::gen::kDamageResisted, tenths(resisted));
+                else if (const u32 by = player_behind_hit(source); by != kNone)
+                    award_stat(by, stat::gen::kDamageDealtResisted, tenths(resisted));
+            }
         }
         if (!(damage > 0.0f)) return 0.0f;
         if (source.is(dmg::kTagBypassesEnchantments)) return damage;
@@ -823,6 +859,13 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
         const float original = damage;
         damage = std::max(damage - absorption, 0.0f);
         set_absorption(row, absorption - (original - damage));
+        // "if (absorbedDamage > 0.0f && absorbedDamage < 3.4028235E37f)": Player's own, and LivingEntity's of who dealt it.
+        if (const float absorbed = original - damage; absorbed > 0.0f && absorbed < kMostCounted) {
+            if (player)
+                award_stat(row, stat::gen::kDamageAbsorbed, tenths(absorbed));
+            else if (const u32 by = player_behind_hit(source); by != kNone)
+                award_stat(by, stat::gen::kDamageDealtAbsorbed, tenths(absorbed));
+        }
     }
     if (damage == 0.0f) return;
     if (player)
@@ -835,7 +878,10 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     // left where anything got through; the line is vanilla's.)
     if (!player && UNLIKELY(ents_.absorption(row) != 0.0f)) set_absorption(row, ents_.absorption(row) - damage);
     // Player.actuallyHurt: "causeFoodExhaustion(source.getFoodExhaustion())" - what its type says.
-    if (row < players_.size()) cause_exhaustion(row, source.kind().exhaustion);
+    if (row < players_.size()) {
+        cause_exhaustion(row, source.kind().exhaustion);
+        if (damage < kMostCounted) award_stat(row, stat::gen::kDamageTaken, tenths(damage));
+    }
     game_event_of(events::kEntityDamage, row);
 }
 
@@ -876,6 +922,13 @@ void Game::die(u32 row, const DamageSource& source) {
     raider_dies(row, source);  // Raider.die, of whoever is one: "super.die(source)" behind it (server/mobs/raids.cpp)
     // Sniffer.die: "transitionTo(State.IDLING); super.die(source)"
     if (UNLIKELY(ents_.type[row] == entity_type::kSniffer)) sniffer_to(row, entity::sniffer::kIdling);
+    // LivingEntity.die: "LivingEntity killer = getKillCredit(); if (killer != null) killer.awardKillScore(this, source)" -
+    // whoever is to be credited, which need not be who dealt this hit.
+    entity::Handle credited = 0;
+    if (const u32 killer = Tracks::kill_credit(*this, row); killer != kNone) {
+        credited = ents_.handle(killer);
+        Tracks::award_kill_score(*this, killer, row, source);
+    }
     if (UNLIKELY(ents_.sleeping(row))) {  // "if (isSleeping()) stopSleeping()" (of who lies in no bed that is nothing: a fox)
         const entity::Handle dies = ents_.handle(row);
         get_up(row);
@@ -921,7 +974,7 @@ void Game::die(u32 row, const DamageSource& source) {
     }
     if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
-    create_wither_rose(row);
+    if (credited != 0) create_wither_rose(row, ents_.resolve(credited));
     if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
@@ -1545,7 +1598,7 @@ std::string Game::log_name(u32 row) const {
 // ServerPlayer.die: its client is shown the death screen with what it died of, everyone reads
 // that, what it carried lies where it fell, it is seen to fall over - and from here on it waits
 // for its client to ask for it back (on_client_command).
-void Game::player_dies(u32 pi, const DamageSource&) {
+void Game::player_dies(u32 pi, const DamageSource& source) {
     // ThrownEnderpearl.tick asks whether its owner lives, in whichever level that is: the pearls it has in the
     // other dimensions are gone with their next tick (the game rule ender_pearls_vanish_on_death, which is as it
     // is made). The others are told (Note::kOwnerDied); its pearls here see it for themselves (tick_thrown).
@@ -1575,11 +1628,18 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // What it had stays its own until it comes back as a new player (Game::respawn).
         if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
-    create_wither_rose(pi);
+    // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));
+    // killer.awardKillScore(this, source); createWitherRose(killer); }"
+    if (const u32 killer = Tracks::kill_credit(*this, pi); killer != kNone) {
+        award_stat(pi, stat::killed_by(ents_.type[killer]));
+        Tracks::award_kill_score(*this, killer, pi, source);
+        create_wither_rose(pi, killer);
+    }
     entity_event(pi, cb::EntityEvent::kDeath);
-    Player& p = players_[pi];
+    award_stat(pi, stat::gen::kDeaths);
     reset_stat(pi, stat::gen::kTimeSinceDeath);
     reset_stat(pi, stat::gen::kTimeSinceRest);
+    Player& p = players_[pi];
     // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false). (What its base tick said of its fire is over too: one that
     // dies in the middle of its tick is asked again at the end of it, Game::took_fire.)
     phys::Body& body = movers_[ents_.slot[pi]].body;
@@ -1626,6 +1686,9 @@ void Game::tick_player_health(u32 pi) {
     if (v.cooldown > 0) --v.cooldown;
     // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
     if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
+    // ServerPlayer.tick, behind its menu and its camera: how far it has got in what it is in the middle of. (Not of one that is
+    // out of the level, which the level does not tick.)
+    if (LIKELY(!(ents_.flags[pi] & flag::kGone))) Tracks::tick(*this, pi);
     // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
     // out of the level has its counters alone.
     if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {
@@ -1772,6 +1835,7 @@ void Game::tick_player_body(u32 pi) {
             phys::player_base_tick(w, kind, m, movers_[slot].body);
             keep_velocity(pi, m);
         }
+        Tracks::moved(*this, pi);
         phys::Body& b = movers_[slot].body;
         const Burnt burnt = took_fire(pi, b, m.pos, true);
         const u8 hurts = b.hurts;
@@ -1812,6 +1876,7 @@ void Game::tick_player_body(u32 pi) {
         slid = w.slid;
         keep_velocity(pi, m);
     }
+    Tracks::moved(*this, pi);  // (the water it is in, what of the blocks about it breaks a fall)
     // (updateFallFlying, and stopFallFlying at something it holds on to: what that ended, its client goes on with until it is
     // told.)
     ents_.set_shared_flag(pi, entity::shared_flag::kFallFlying, p.own.glides);
@@ -1836,11 +1901,11 @@ void Game::tick_player_body(u32 pi) {
     // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
     if (const u64 effects = ents_.effects.mask(slot);
         UNLIKELY(effects & ((1ull << fx::kSlowFalling) | (1ull << fx::kLevitation))))
-        body.fall_distance = 0;
+        Tracks::reset_fall_distance(*this, pi);
     if (p.flying) {
-        body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
+        Tracks::reset_fall_distance(*this, pi);  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (UNLIKELY(body.climbs) && !body.in_water && !(body.lava_height > 0)) {  // (asked by travelInAir alone)
-        body.fall_distance = 0;
+        Tracks::reset_fall_distance(*this, pi);
         const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
             return block == world::block_of(static_cast<world::BlockState>(state));
         };

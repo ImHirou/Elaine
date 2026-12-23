@@ -23,7 +23,7 @@
 // hand - kept as the tick it was last nought in (Player::attack_reset).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * teams (isAlliedTo), statistics, advancements;
+//   * teams (isAlliedTo);
 //   * the impulse a mace leaves on a mob that came down with it (a fox): only a player's fall is asked about one.
 #include <algorithm>
 #include <cmath>
@@ -34,6 +34,8 @@
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -382,19 +384,25 @@ void Game::attack(u32 pi, u32 row, u32 part) {
                 item_attack_interaction(pi, target, was_living, source, true, equip::kMainhand, part);
             else
                 spin_interaction(pi, part == kNone ? target : 0, was_living, source);
-            // damageStatsAndHearts: what it took, as hearts flying off - if it took more than a heart.
-            if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
-                const float dealt = old_health - health(now);
-                if (dealt > 2.0f)
-                    send_particles(gen::particle::kDamageIndicator, middle[0], middle[1], middle[2],
-                                   static_cast<i32>(static_cast<double>(dealt) * 0.5), 0.1, 0.0, 0.1, 0.2);
-            }
+            if (was_living && whole) damage_stats_and_hearts(pi, target, type, old_health, middle);
             cause_exhaustion(pi, 0.1f);
         } else {
             play_sound(gen::sound::kEntityPlayerAttackNodamage, x, y, z);
         }
     }
     post_piercing_attack(pi);  // (of any hit, not a stab's alone: Player.attack ends with it)
+}
+
+// Player.damageStatsAndHearts: what it took, counted - and seen as hearts that fly off, if it was more than a heart. (`type`:
+// what it was. Whoever is gone by now has no health left - but an armor stand that broke, which breaks with all it had.)
+void Game::damage_stats_and_hearts(u32 pi, entity::Handle target, u32 type, float old_health, const double (&middle)[3]) {
+    const u32 now = ents_.resolve(target);
+    const float left = LIKELY(now != kNone) ? health(now) : type == entity_type::kArmorStand ? old_health : 0.0f;
+    const float dealt = old_health - left;
+    award_stat(pi, stat::gen::kDamageDealt, tenths(dealt));
+    if (dealt > 2.0f)
+        send_particles(gen::particle::kDamageIndicator, middle[0], middle[1], middle[2],
+                       static_cast<i32>(static_cast<double>(dealt) * 0.5), 0.1, 0.0, 0.1, 0.2);
 }
 
 // Player.causeExtraKnockback: what is hit is thrown the way its attacker looks - what lives by
@@ -523,7 +531,7 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
     if (!held.empty() && target_lives && item_hurt) {
         // ItemStack.postHurtEnemy: "getItem().postHurtEnemy(...); hurtAndBreak(weapon.itemDamagePerAttack(), attacker, MAINHAND)"
         // - MaceItem's: after a smash its holder has not fallen.
-        if (held.info().kind == gen::item_kind::kMace && can_smash(pi)) movers_[ents_.slot[pi]].body.fall_distance = 0;
+        if (held.info().kind == gen::item_kind::kMace && can_smash(pi)) Tracks::reset_fall_distance(*this, pi);
         if (const item::Weapon w = item::weapon_of(held); w.is) wear(pi, slot, w.wear_per_attack);
     }
 }
@@ -816,12 +824,7 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     attack_effects(pi, target_id, false, false, deals_damage, true, magic);
     hurt_somebody(pi, whole ? ents_.resolve(target) : kNone);  // "setLastHurtMob(target)"
     item_attack_interaction(pi, target, was_living, source, was_hurt, slot, touched.part);
-    if (const u32 now = ents_.resolve(target); was_living && whole && now != kNone) {
-        const float dealt = old_health - health(now);
-        if (dealt > 2.0f)
-            send_particles(gen::particle::kDamageIndicator, middle[0], middle[1], middle[2],
-                           static_cast<i32>(static_cast<double>(dealt) * 0.5), 0.1, 0.0, 0.1, 0.2);
-    }
+    if (was_living && whole) damage_stats_and_hearts(pi, target, who.victim, old_health, middle);
     cause_exhaustion(pi, 0.1f);
     return true;
 }
@@ -888,6 +891,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
     for (usize i = 0; i < hits.size(); ++i) {
         const entity::Handle h = hits[i].who;
         // wasRecentlyStabbed / rememberStabbedEntity: by the game's time, which stands while the game does.
+        const u32 touched = ents_.resolve(h);
         if (player) {
             Player& p = players_[pi];
             auto known = std::find_if(p.stabbed.begin(), p.stabbed.end(), [&](const Player::Stabbed& s) { return s.whom == h; });
@@ -895,7 +899,7 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
             if (known != p.stabbed.end())
                 known->at = time_;
             else
-                p.stabbed.push_back({h, time_});
+                p.stabbed.push_back({h, time_, touched != kNone && living(touched)});
         } else {
             // (A stab may have made or removed entities. Whoever has died of one's thorns stabs the rest all the same, and
             // remembers nobody: "recentKineticEnemies = null", stopUsingItem.)
@@ -914,7 +918,15 @@ void Game::kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 used) {
                            : mob_stab(pi, slot, h, damage, deals_damage, deals_knockback, dismounts);
     }
     if (!player && (pi = ents_.by_slot(attacker)) == kNone) return;
-    if (affected) entity_event(pi, 2);  // EntityEvent.KINETIC_HIT: its client and the others' sound the hit
+    if (!affected) return;
+    entity_event(pi, 2);  // EntityEvent.KINETIC_HIT: its client and the others' sound the hit
+    // "SPEAR_MOBS_TRIGGER.trigger(player, livingEntity.stabbedEntities(e -> e instanceof LivingEntity))": all that lived of what
+    // it has touched since it was held out, dead by now or not.
+    if (player && Criteria::heard(*this, pi, trigger::kSpearMobs)) {
+        const std::vector<Player::Stabbed>& all = players_[pi].stabbed;
+        const auto lived = std::count_if(all.begin(), all.end(), [](const Player::Stabbed& s) { return s.lives; });
+        Criteria::spear_mobs(*this, pi, static_cast<i32>(lived));
+    }
 }
 
 // EnchantmentHelper.doPostPiercingAttackEffects: the enchantments of the main hand's stack that

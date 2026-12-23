@@ -18,6 +18,7 @@
 //
 // What is NOT here: water and lava (an item floats in one and burns in the other), hoppers.
 #include "server/game.hpp"
+#include "server/records/criteria.hpp"
 #include "server/save/persist.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
@@ -366,6 +367,8 @@ void Game::pick_up_items(u32 pi) {
         ItemStack& stack = ents_.item[row];
         const u32 item = stack.item(), count = stack.count();
         if (!may_carry(p, stack)) continue;  // a heavy stack too many: it stays where it lies
+        const u32 thrower = item_thrower(slot);  // (ItemEntity.getOwner: of what fell out of a block nobody)
+        const ItemStack thrown = UNLIKELY(thrower != kNone) ? stack : ItemStack{};
         // Inventory.add: what does not fit stays where it lies - or is gone, into a creative player.
         if (!p.menu.inv.add(-1, stack, p.instabuild())) continue;
         // LivingEntity.take: the collect animation, with the count the stack had - a client takes
@@ -378,7 +381,18 @@ void Game::pick_up_items(u32 pi) {
         tell_menu(pi);
         award_stat(pi, stat::picked_up(item), static_cast<i32>(count));  // (behind take, and by all that lay there)
         dirty_[pi] |= kEquipDirty;
-        if (stack.empty()) remove_item(slot);
+        // ServerPlayer.onItemPickup, behind LivingEntity's: "if (thrower instanceof ServerPlayer serverPlayer)
+        // THROWN_ITEM_PICKED_UP_BY_ENTITY.trigger(serverPlayer, entity.getItem(), this)", "if (thrower != null)
+        // THROWN_ITEM_PICKED_UP_BY_PLAYER.trigger(this, entity.getItem(), thrower)" - of a stack that was taken whole, as many as
+        // it was ("itemStack.setCount(orgCount)"), else what is left of it.
+        // (What that rewards may drop things: the row is asked for no more.)
+        const bool whole = stack.empty();
+        if (UNLIKELY(thrower != kNone)) {
+            const ItemStack picked = whole ? thrown : stack;
+            if (thrower < players_.size()) Criteria::thrown_item_picked_up_by_entity(*this, thrower, picked, pi);
+            Criteria::thrown_item_picked_up_by_player(*this, pi, picked, thrower);
+        }
+        if (whole) remove_item(slot);
     }
 }
 

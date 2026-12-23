@@ -33,6 +33,7 @@
 #include "server/game.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
+#include "server/records/tracks.hpp"
 #include "world/collide.hpp"
 
 #include PROTO_GEN_GAME_EVENTS_HPP
@@ -348,8 +349,8 @@ void Game::teleport_randomly(u32 pi, float diameter) {
         play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
         teleport_trail(kLevelEventTeleport, {floor_int(x0), floor_int(y0), floor_int(z0)},
                        {floor_int(xx), floor_int(y), floor_int(zz)});
-        movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
-        reset_impulse(pi);                               // resetCurrentImpulseContext
+        Tracks::reset_fall_distance(*this, pi);
+        reset_impulse(pi);  // resetCurrentImpulseContext
         return;
     }
 }

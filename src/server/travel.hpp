@@ -135,6 +135,10 @@ struct Arrival {
     u8 kind = kSaved;
     u8 axis = 0;  // kNetherPortal: 0 - the portal lay along x, 1 - along z (Direction.Axis of its blocks)
     u8 from = 0;  // the dimension it comes from: where a bounce goes
+    // ...and the one it left, if it only passed through that one: its place turned out to be in a third (Game::arrive). What a
+    // trigger is told (changed_dimension).
+    static constexpr u8 kNoOther = 0xFF;
+    u8 left = kNoOther;
     double offset[3] = {0.5, 0, 0};
     // What comes by a portal: how large it is (Entity.getDimensions(getPose())) - and `yaw`, `pitch`, `vx`, `vy`,
     // `vz` below are then how it was turned and moved where it left (PositionMoveRotation.of(entity)): what the

@@ -863,7 +863,8 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
             type == entity_type::kEndCrystal || type == entity_type::kEvokerFangs || entity::is_hull(type) ||
-            (shot && shot_tells(slot)) || (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
+            (shot && shot_tells(slot)) || tnt_lit_.find(slot) != nullptr ||
+            (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             const usize nothing = told.len;
