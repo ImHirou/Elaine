@@ -136,6 +136,23 @@ void* goal_state(ai::Mind& m, u32 kind) {
     return nullptr;
 }
 
+void end_own(ai::Mind& mind) {
+    // By a class's number: what ends what it keeps; null, where that is plain data or nothing.
+    static constexpr auto kEnds = []<usize... kNumbers>(std::index_sequence<kNumbers...>) {
+        constexpr auto end = []<class T>(std::type_identity<T>) -> void (*)(void*) {
+            if constexpr (!std::is_void_v<T>)
+                if constexpr (!std::is_trivially_destructible_v<T>) return [](void* at) { std::destroy_at(static_cast<T*>(at)); };
+            return nullptr;
+        };
+        return std::array<void (*)(void*), sizeof...(kNumbers)>{end(std::type_identity<typename OwnOf<kNumbers>::type>{})...};
+    }(std::make_index_sequence<mobs::kClassCount>{});
+    const u32 mob = mobs::kMobOf[mind.type];
+    for (const unsigned char cls : mobs::kChain[mob]) {
+        if (cls == mobs::kNoClass) break;
+        if (UNLIKELY(kEnds[cls] != nullptr)) kEnds[cls](mind.state() + kOwnAt[mob][cls]);
+    }
+}
+
 // ---------------------------------------------------------------------------- a mind is made, and ended
 
 // Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
@@ -203,6 +220,7 @@ void Game::end_mind(u32 slot) {
     ai::nav_stop(m->nav, path_pool_);
     forget_stabbed(*m);
     end_brain(*m);
+    end_own(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
     minds_.pop_back();
@@ -505,13 +523,14 @@ bool Game::carries_mob(u32 row) const {
 
 // Mob.updateControlFlags, which Mob.tick ends in on every fifth of its ticks: what a mob steers neither goes, jumps nor looks of
 // its own accord - its goals that would do any of these stop, and are not asked -, and what sits in a boat does not jump. (A
-// raider's, Ravager.updateControlFlags, says it of raiders alone: a ravager has no mind here.)
+// class that says it otherwise - a ravager - has it in its hooks: `controls`.)
 void Game::update_control_flags(u32 row, ai::Mind& m) {
     if (tick_count_in_turn(m.slot) % 5 != 0) return;
     const u32 by = controlling_passenger(row), on = vehicle_of(row);
     const bool steered = by != kNone && entity_type::kInfo[ents_.type[by]].mob;
     const bool in_boat = on != kNone && entity::is_boat(ents_.type[on]);
-    m.disabled = jockeys::flags_denied(steered, in_boat);
+    const auto fn = hooks_of(m.type).controls;
+    m.disabled = UNLIKELY(fn != nullptr) ? fn(*this, row, by, in_boat) : jockeys::flags_denied(steered, in_boat);
 }
 
 // A mob at rest still thinks (docs/conventions/mob-ai.md, "At rest, with a mind"): its tick is the thought
@@ -553,7 +572,7 @@ bool Game::think_at_rest(u32 slot) {
     }
     // (Drowned.updateSwimming is of its base tick, by what it wants before it thinks - and is shown: a tick in full.)
     if (UNLIKELY(kind->water_travel == gp::kWaterSwims))
-        if (const bool swims = wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
+        if (const bool swims = !no_ai(at) && wants_to_swim(at, m); swims != movers_[slot].body.wants_to_swim)
             movers_[slot].body.wants_to_swim = swims, wake(slot);
     ambient_sound(at, m);
     if (UNLIKELY(mob_uses(at)) && !mob_use_tick(at, m)) return false;  // (tick_living has it in the same place)
@@ -764,6 +783,7 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
 // LivingEntity.hasLineOfSight(target): from eye to eye - each its own (Entity.getEyeY): a young one's are lower than its
 // type's -, no block's collision shape in the way, and not further than 128.
 bool Game::has_line_of_sight(const MobTick& t, u32 target) {
+    if (const auto fn = hooks_of(t.mind.type).sees; UNLIKELY(fn != nullptr) && !fn(*this, t.row)) return false;
     const double from[3] = {t.self.x, t.self.eye_y(), t.self.z};
     const double to[3] = {ents_.x[target], ents_.y[target] + static_cast<double>(size_of(target).eyes), ents_.z[target]};
     const double dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
@@ -771,17 +791,21 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
 }
 
+// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's: "!isInvisible() && !isMarker()".
+bool Game::can_be_seen(u32 row) const {
+    if (row < players_.size() && (players_[row].spectator() || (ents_.flags[row] & entity::flag::kGone))) return false;
+    if (!alive(row)) return false;
+    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return true;
+    const entity::Cold* c = ents_.cold(row);
+    return !(c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker)));
+}
+
 // TargetingConditions.test(level, targeter, target), behind its selector: not itself, somebody that can be
 // seen at all (no spectator, alive), within the range times how visible it is - never under two blocks - and
 // in sight. (Of what is no fight: forNonCombat - the goals that fight come with their mobs.)
 bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
     if (target == t.row) return false;
-    if (target < players_.size() && (players_[target].spectator() || (ents_.flags[target] & entity::flag::kGone))) return false;
-    if (!alive(target)) return false;                                // canBeSeenByAnyone
-    if (UNLIKELY(ents_.type[target] == entity_type::kArmorStand)) {  // ...and ArmorStand's: "!isInvisible() && !isMarker()"
-        const entity::Cold* c = ents_.cold(target);
-        if (c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker))) return false;
-    }
+    if (!can_be_seen(target)) return false;
     // Of a fight: "targeter.canAttack(target) && !targeter.isAlliedTo(target)".
     if (how.combat && (!can_attack(t.row, target) || UNLIKELY(allied(t.row, target)))) return false;
     if (how.range > 0.0) {
@@ -1102,6 +1126,7 @@ bool Game::can_attack(u32 row, u32 target) const {
         listed(mobs::kIllagers, ents_.type[row]) && age_of(target) < 0)
         return false;
     if (ents_.type[target] == entity_type::kGhast) return false;
+    if (const auto fn = hooks_of(ents_.type[target]).seen_as_enemy; UNLIKELY(fn != nullptr) && !fn(*this, target)) return false;
     if (target < players_.size()) {
         if (difficulty_ == Difficulty::kPeaceful) return false;
         const Player& p = players_[target];
@@ -1222,8 +1247,13 @@ bool Game::within_melee_range(const MobTick& t, u32 target) const {
         seat_of(on, target, seat);
         its.min[1] = std::max(seat[1], its.min[1]);
     }
-    return world::intersects(world::inflated(own, reach, 0.0, reach), its) &&
-           !(least > 0.0 && world::intersects(world::inflated(own, least, 0.0, least), its));
+    const auto of_its_class = hooks_of(t.mind.type).attack_box;
+    const auto reaches = [&](double by) {
+        world::Aabb box = world::inflated(own, by, 0.0, by);
+        if (UNLIKELY(of_its_class != nullptr)) of_its_class(*this, t.row, box);
+        return world::intersects(box, its);
+    };
+    return reaches(reach) && !(least > 0.0 && reaches(least));
 }
 
 // Mob.setAggressive: the bit of DATA_MOB_FLAGS_ID a client raises its arms for.

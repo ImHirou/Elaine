@@ -114,10 +114,11 @@ u32 Game::nearest_where(const MobTick& t, Of&& of, const world::Aabb& area, cons
         const u32 row = ents_.by_slot(slot);
         if (row == kNone) return;
         if (!of(ents_.type[row]) || !world::intersects(area, box_of(row)) || !in_search(row, area)) return;
-        if (!selector(row) || !can_target(t, row, how)) return;
+        if (!selector(row)) return;
+        // (Farther than one that will do: nobody asks whether it is in sight.)
         const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
         const double d = dx * dx + dy * dy + dz * dz;
-        if (best == -1.0 || d < best) best = d, found = row;
+        if ((best == -1.0 || d < best) && can_target(t, row, how)) best = d, found = row;
     };
     const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
     const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
@@ -371,6 +372,9 @@ template <class T>
 ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
+// What a class keeps that is more than plain data - the stacks one carries, whose components item::Patches counts the holders of -
+// ends with its mind (Game::end_mind, ~Game).
+void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
     return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0;
@@ -512,7 +516,8 @@ struct Goals {
     static bool spider_target_can_use(T& t, const Row& row, void* state);
     // ---- goals_attack.cpp: how it fights, and what it keeps away from
     static bool melee_can_use(T& t, const Row& row, void* state);
-    static void melee_let_go(T& t, void* state);  // ...it could, and does not: the way it found is nobody's
+    static bool melee_not_used(T& t, void* state);
+    static constexpr u16 kMeleeBytes = 56;  // kMeleeState, to a class of it whose file is a family's (constinit needs the number)
     static bool spider_attack_can_use(T& t, const Row& row, void* state);
     static bool melee_can_continue(T& t, const Row& row, void* state);
     static void melee_start(T& t, const Row& row, void* state);

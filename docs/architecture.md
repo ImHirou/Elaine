@@ -381,9 +381,9 @@ it is tame, and is shown so. (What a mob is made as and saves is kept: an enderm
 What vanilla's loaders read of a tag and this server does not - an egg's, `/summon`'s, a spawner's: of any entity
 `HasVisualFire` and `Team`; of what lives `HurtTime`, `DeathTime`, `FallFlying`, `sleeping_pos`,
 `current_impulse_context_reset_grace_time`, `current_explosion_impact_pos` and `locator_bar_icon`; of a mob its
-own loot table (`DeathLootTable`, `DeathLootTableSeed`); a mooshroom's `stew_effects`, a
-camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose type has no mind here - of the types a structure comes
-with (a villager, a witch, a cat ...) it is not read and kept as it was said, for the day there is a mind to read it (`kUnread` in
+own loot table (`DeathLootTable`, `DeathLootTableSeed`); a camel's `Owner`, a raider's `RaidId`; and whatever a class keeps whose
+type has no mind here - of the types a structure comes with (a villager, a cat ...) it is not read and kept as it was said, for the
+day there is a mind to read it (`kUnread` in
 `server/save/entity_tags.cpp`, `entity::Cold::unread`), but for what a client is shown by: a villager's kind, trade and level,
 the coat of a cat, a zombie nautilus's variant.
 
@@ -675,7 +675,7 @@ that is passed by must be one that changes nothing; and what vanilla does about 
 attribute only at the end of the entity's own tick (`LivingEntity.refreshDirtyAttributes` ->
 `onAttributeUpdated`): a health that is more than `max_health` allows now is cut to it then
 - a tick later than the command, and not at all while the game stands still - and raising the
-most a mob may have heals nothing. A living entity nothing here ticks (a bat, a fish) is looked
+most a mob may have heals nothing. A living entity nothing here ticks (a mannequin) is looked
 at when the entities tick.
 
 The writers vanilla has without anybody asking, each read from its class: `LivingEntity.aiStep`
@@ -2020,9 +2020,9 @@ everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`,
 that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
 
 Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
-(section sleep) show. Not there: the exploding bed, sleep's statistics (so no phantom), the
-advancement, villagers and their beds, pistons, the weather that sleep would clear and the storm
-one may sleep through by day.
+(section sleep) show. Not there: the exploding bed, sleep's statistics (but the one the phantoms
+come by, `Player::since_rest`), the advancement, villagers and their beds, pistons, the weather
+that sleep would clear and the storm one may sleep through by day.
 
 ### Water and lava (`world/fluid.*`, `server/blocks/fluids.cpp`)
 
@@ -3010,7 +3010,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
   `Game::note_known_speed`, noted only while a spear is held out somewhere) - of whatever lives; what does not live (primed TNT, a
   boat) has its velocity instead, none of it downward on the ground.
 - **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
-  mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a bat, a fish)
+  mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a mannequin)
   is found by a hit that names it, and by none of these. Several of them are taken in the order
   of the grid's cells, vanilla's in that of its entity sections.
 - **The order of a stack's enchantments** is by id here; vanilla walks a map of its own. Where two

@@ -48,6 +48,8 @@ bool valid_spawn(u16 state, u32 type);
 // EntityType.isBlockDangerous(state): what hurts one of the type that stands on it or in it - fire, lava, magma, a campfire to
 // what burns; a wither rose, a berry bush, a cactus, powder snow - and it is not immune to.
 bool block_dangerous(u16 state, u32 type);
+// NaturalSpawner.isValidEmptySpawnBlock: a mob of the type may have its feet in it.
+bool valid_empty_spawn_block(u16 state, u32 type);
 
 // NaturalSpawner.getTopNonCollidingPos, of a dimension with a ceiling: from `y`, the top of the column, down through whatever is
 // no air - the roof -, and through the air under it to the first block that is none, or to the bottom of the world: that block.
@@ -80,9 +82,9 @@ inline double potential_energy_change(std::span<const SpawnCharge> there, proto:
 }
 
 // SpawnGroupData: what the first mob of a group that spawns together decides for the others. One of a kind -
-// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's).
+// a group is of one type, and the classes that keep one do not meet (AgeableMob's, Zombie's, Spider's, Axolotl's).
 struct SpawnGroup {
-    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider } kind = kNone;
+    enum Kind : u8 { kNone, kAgeable, kZombie, kSpider, kSchool, kTropicalFish, kAxolotl } kind = kNone;
     u8 size = 0;                // AgeableMobGroupData.groupSize
     float baby_chance = 0.05f;  // ...babySpawnChance: AgeableMobGroupData(true)'s; a polar bear's group, 1 (mob_animals.cpp)
     bool baby = false;          // ZombieGroupData.isBaby
@@ -95,6 +97,12 @@ struct SpawnGroup {
     proto::BlockPos asks_at(proto::BlockPos at) const { return unplaced ? proto::BlockPos{0, 0, 0} : at; }
     i16 effect = -1;  // SpiderEffectsGroupData.effect: a mob effect's id, or none
     i16 coat = -1;    // HorseGroupData.variant, LlamaGroupData.variant: every one of a herd has the first one's
+    u8 pair[2] = {};  // AxolotlGroupData.types: each of the group is one of these two
+    // SchoolSpawnGroupData.leader, as an entity handle: whom the others of a school swim behind; TropicalFishGroupData.variant
+    // (mob_fish.cpp)
+    u64 leader = 0;
+    i32 fish = 0;
+    bool full = false;  // the mob it was last given says that no other comes to it (Mob.isMaxGroupSizeReached)
 };
 
 // DistanceManager.naturalSpawnChunkCounter: the chunks within eight of the chunk a player is in, each with how

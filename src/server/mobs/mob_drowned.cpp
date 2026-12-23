@@ -303,9 +303,7 @@ struct ClassCode<struct Drowned> {
     // path.getTarget()").
     static bool attack_can_use(T& t, const Row& row, void* state) {
         if (!Goals::melee_can_use(t, row, state)) return false;
-        if (LIKELY(ok_target(t.g, t.g.target_of(t.row, t.mind)))) return true;
-        Goals::melee_let_go(t, state);
-        return false;
+        return LIKELY(ok_target(t.g, t.g.target_of(t.row, t.mind))) || Goals::melee_not_used(t, state);
     }
     static bool attack_can_continue(T& t, const Row& row, void* state) {
         return Goals::melee_can_continue(t, row, state) && ok_target(t.g, t.g.target_of(t.row, t.mind));

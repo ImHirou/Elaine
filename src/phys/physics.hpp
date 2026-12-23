@@ -56,6 +56,7 @@
 
 #include <array>
 #include <limits>
+#include <span>
 
 #include "world/collide.hpp"
 
@@ -154,7 +155,7 @@ struct Kind {
                               // fluid's own, nothing it climbs -, and by which speed
     float air_speed = 0.0f;   // ...where that is a number of its own
     bool all_ways = false;    // omnidirectionalAirMover(): the air holds it back up and down as it does sideways
-    bool grips = false;       // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something
+    bool grips = false;  // LivingEntity.onClimbable is its own: Body::climbs says whether it holds on to something (climbs_at)
     bool never_held = false;  // a WitherBoss: "makeStuckInBlock() {}" - no web, no bush and no powder snow slows it
     bool passes_walls = false;  // a Vex: without physics for the length of its tick - but blocks act on it (isAffectedByBlocks)
     double liquid_jump = 0.0;   // jumpInLiquid: what it adds in a fluid (a bee's 0.01), where that is not a Mob's
@@ -245,6 +246,11 @@ inline constexpr Kind kHook = [] {
 inline constexpr Kind kDragonFireball = [] {  // DRAGON_FIREBALL: the same, a block wide
     Kind k = kHurting;
     k.width = k.height = 1.0f;
+    return k;
+}();
+inline constexpr Kind kBlueSkull = [] {  // WITHER_SKULL is as a small fireball; a blue one is slower (WitherSkull.getInertia)
+    Kind k = kHurting;
+    k.inertia = 0.73f;
     return k;
 }();
 // ...WIND_CHARGE, BREEZE_WIND_CHARGE (AbstractWindCharge: a small fireball's size, about its middle and not over its feet, and
@@ -399,6 +405,7 @@ struct Body {
     // has health is its keeper's business (an item's health is the game's): told below.
     i32 fire_ticks = 0;         // Entity.remainingFireTicks
     bool fire_immune = false;   // Entity.fireImmune(): its type's - an item's also its stack's
+    bool charged = false;       // (the game's to set) Blaze.isOnFire: "isCharged()", whatever its fire is
     bool shows_fire = false;    // Entity.setSharedFlagOnFire, as its last base tick set it: what its viewers see
     bool burned = false;        // set here, as the next two: a tick of burning that hurts by one (Entity.baseTick)
     bool extinguished = false;  // its fire went out in a block (the hiss: playEntityOnFireExtinguishedSound)
@@ -489,6 +496,7 @@ struct Scratch {  // reused between calls: no allocation once it has grown
     // Of the last body the blocks did something to, those it has to tell its keeper of beyond the four Body::told_at has room
     // for: a boat may be in nine lily pads. (Read at once: the next body's are written over them.)
     std::vector<std::array<i32, 3>> told_past;
+    std::vector<std::array<i32, 3>> passed;  // cells_passed's answer
 };
 struct World {
     const world::Dimension& blocks;
@@ -517,6 +525,9 @@ struct World {
     // player that burns already (BaseFireBlock.fireIgnite) - null: it draws nought.
     bool (*rains_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     u32 (*random_int)(void* level, u32 bound) = nullptr;
+    // LivingEntity.onClimbable, of the block the feet are in: whether it is one to hold on to (a trapdoor over a ladder is the
+    // level's to know). Asked where a move has ended, of who grips (Kind::grips). Null: Body::climbs is as it was handed over.
+    bool (*climbs_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     void* level = nullptr;
     // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
     // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
@@ -550,6 +561,14 @@ world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
+// The cells that are not air and that its box was in on its way of this tick, once each and in the order applyEffectsFromBlocks
+// asks them (BlockState.entityInside) - for a block that minds what is of one class and is told of nobody else (a crop, of a
+// ravager): that class's code asks, behind the tick, when Body::last is final.
+// (In the scratch: good until physics is next asked for something.)
+std::span<const std::array<i32, 3>> cells_passed(World& w, const Kind& k, const Body& b);
+// LivingEntity.jumpFromGround by itself, of what jumps for another reason than that its mind wants to (a ravager at a wall):
+// m.vel[1] and Body::needs_sync.
+void jump_from_ground(const World& w, const Kind& k, Motion& m, Body& b);
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 
