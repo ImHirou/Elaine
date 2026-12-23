@@ -919,6 +919,8 @@ struct DebugBrain {
     i32 xp = 0;
     bool wants_golem = false;
     i32 anger = -1;
+    std::span<const std::string> gossips = {};
+    std::span<const BlockPos> places = {}, potential_places = {};  // pois, potentialPois
     static usize list_bound(std::span<const std::string> list) {
         usize n = 5;
         for (const std::string& s : list) n += str_bound(s);
@@ -929,16 +931,22 @@ struct DebugBrain {
         for (const std::string& s : list) p = put_str(p, s);
         return p;
     }
+    static u8* put_places(u8* p, std::span<const BlockPos> set) {
+        p = put_varint(p, static_cast<u32>(set.size()));
+        for (const BlockPos& at : set) p = put_be64(p, pack_block_pos(at.x, at.y, at.z));
+        return p;
+    }
     usize bound() const {
         return str_bound(name) + str_bound(profession) + 4 + 4 + 4 + str_bound(inventory) + 1 + 4 + list_bound(activities) +
-               list_bound(behaviors) + list_bound(memories) + 5 + 5 + 5;
+               list_bound(behaviors) + list_bound(memories) + list_bound(gossips) + 5 + 8 * places.size() + 5 +
+               8 * potential_places.size();
     }
     u8* encode(u8* p) const {
         p = put_be32(put_str(put_str(p, name), profession), static_cast<u32>(xp));
         p = put_str(put_f32(put_f32(p, health), max_health), inventory);
         p = put_be32(put_bool(p, wants_golem), static_cast<u32>(anger));
-        p = put_list(put_list(put_list(p, activities), behaviors), memories);
-        return put_varint(put_varint(put_varint(p, 0), 0), 0);  // gossips, pois, potentialPois: none
+        p = put_list(put_list(put_list(put_list(p, activities), behaviors), memories), gossips);
+        return put_places(put_places(p, places), potential_places);
     }
 };
 

@@ -24,12 +24,15 @@
 //               (server/items/maps.hpp), for the game whose map it is - for every other, while `from` does not know whose.
 //   kHookGone   the fishing hook `hook` is no more (server/entities/fishing.cpp). To the game that has it: its player, who is
 //               elsewhere, has drawn it in from there. To the game that has its player `who`: it went by itself.
+//   kPlaceFree  who held a point of interest of dimension `to` gives it back from another one: a villager whose bed or workplace
+//               is there died here, or is somebody else now (Villager.releasePoi: "server.getLevel(memory.dimension())"). `x`,
+//               `y`, `z`: its block; `map`: what has to be there still for it (world::poi::Types). (server/mobs/villages.cpp)
 #include "base/types.hpp"
 
 namespace server {
 
 struct Note {
-    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone, kSeesCredits };
+    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone, kSeesCredits, kPlaceFree };
     enum To : u8 { kEveryOther = 0xFF, kWhoHas = 0xFE };  // ...or a dimension's index
     u8 kind = 0;
     u8 from = 0;  // the dimension that wrote it

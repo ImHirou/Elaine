@@ -586,7 +586,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if (still) motion_before = m, body_before = mvp->body;
     };
     as_it_was();
-    const bool stood = UNLIKELY(mvp->asks_room) && mvp->body.on_ground;  // (asked below: of who is smothered where it stands)
     // Its mind steers it, or is about to, or it is on a lead: it does not rest.
     const bool led = UNLIKELY(!ents_.leads.none()) && ents_.leads.find(slot) != nullptr;
     bool wants = led;
@@ -731,17 +730,6 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         change_attribute(row, entity::attr::kMovementSpeed,
                          [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
     const Burnt burnt = took_fire(row, mvp->body, before, true);
-    // One that stood in a block that smothers it as this tick began (which is when its head is asked about) and stands there
-    // still, and has no mind to walk out by: put beside it before it is hurt, with the rest of its way down to go. (Not
-    // vanilla's: watch_room, server/mobs/structure_mobs.cpp.)
-    if (UNLIKELY(stood) && (mvp->body.hurts & phys::kHurtInWall) && mvp->body.on_ground) {
-        mvp->asks_room = false;
-        if (make_room(row)) {
-            mvp->body.hurts &= static_cast<u8>(~phys::kHurtInWall);
-            m.pos[0] = ents_.x[row], m.pos[1] = ents_.y[row], m.pos[2] = ents_.z[row];
-            wants = true;
-        }
-    }
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
@@ -841,7 +829,6 @@ void Game::sleep(u32 slot) {
     Mover& mv = movers_[slot];
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
-    mv.asks_room = false;  // (nothing smothers it where it has come to rest)
     const bool item = mv.kind == gp::kMoverItem;
     // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest. And the sun rises on who has none. A boat goes
     // on looking for who is about it.)

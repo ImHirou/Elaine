@@ -1167,7 +1167,6 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
             movers_[slot].body.fall_distance = fall;
             movers_[slot].body.on_ground = (flags & kOnGround) != 0;
         }
-        if (!at) watch_room(slot);  // (server/mobs/structure_mobs.cpp)
     }
     return true;
 }

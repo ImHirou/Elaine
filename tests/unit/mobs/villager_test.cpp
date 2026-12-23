@@ -12,6 +12,7 @@
 #include "item/container.hpp"
 #include "proto/wire.hpp"
 #include "server/mobs/gossips.hpp"
+#include "server/mobs/villager.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -192,6 +193,29 @@ TEST(Villager, EightStacks) {
     EXPECT_EQ(item::remove_type(has, it::kWheat, 6), 3u);
     EXPECT_EQ(item::count_of(has, it::kWheat), 0);
     EXPECT_EQ(has[3].count(), 2u);
+}
+
+// Villager.catchUpDemand is done in one step here; this is the method as the jar has it: "if (missedUpdates > 0) for (offer)
+// offer.resetUses(); for (int i = 0; i < missedUpdates; i++) for (offer) offer.updateDemand()".
+TEST(Villager, WhatItDidNotRestockIsAskedForLess) {
+    for (const i32 missed : {INT32_MIN, -1, 0, 1, 2, 7}) {
+        item::Offers offers(2);
+        offers[0].max_uses = 16, offers[0].uses = 5, offers[0].demand = 3;
+        offers[1].max_uses = 12, offers[1].uses = 12, offers[1].demand = INT32_MIN + 10;  // (it wraps, as Java's ints do)
+        item::Offers as_vanilla = offers;
+        for (item::Offer& o : as_vanilla) o.uses = missed > 0 ? 0 : o.uses;
+        for (i32 i = 0; i < missed; ++i)
+            for (item::Offer& o : as_vanilla) o.update_demand();
+        server::Villagers::catch_up_demand(offers, missed);
+        for (u32 i = 0; i < 2; ++i)
+            EXPECT_TRUE(offers[i].uses == as_vanilla[i].uses && offers[i].demand == as_vanilla[i].demand)
+                << missed << ": " << offers[i].uses << ", " << offers[i].demand << " / " << as_vanilla[i].demand;
+    }
+    // (A tag's `RestocksToday` may be any number: this one is two thousand million days' worth.)
+    item::Offers one(1);
+    one[0].max_uses = 3;
+    server::Villagers::catch_up_demand(one, INT32_MAX);
+    EXPECT_EQ(one[0].demand, java_sub(0, java_mul(INT32_MAX, 3)));
 }
 
 }  // namespace

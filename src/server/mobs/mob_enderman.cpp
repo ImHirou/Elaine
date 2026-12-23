@@ -770,6 +770,9 @@ void Game::loaded_without_tag(u32 slot) {
     if (row != kNone && UNLIKELY(entity::is_cart(ents_.type[row]))) movers_[slot].body.first_tick = false;
     ai::Mind* m = mind_of(slot);
     if (row == kNone || !m) return;
+    // Mob: "setCanPickUpLoot(input.getBooleanOr("CanPickUpLoot", false))", whatever its constructor said (a villager's: true).
+    if (const entity::Cold* c = ents_.cold(row); c && (c->bits & entity::cold::kPickUpLoot))
+        ents_.make_cold(row).bits &= static_cast<u16>(~entity::cold::kPickUpLoot);
     if (neutral_of(*m)) anger_loaded(row, *m, MonsterTag{});
     if (const auto fn = hooks_of(m->type).loaded; UNLIKELY(fn != nullptr)) fn(*this, row, *m, nbt::Tag{});
 }

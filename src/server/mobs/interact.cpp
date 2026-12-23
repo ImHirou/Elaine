@@ -5,7 +5,7 @@
 // What the mob itself makes of the hand is its classes' (Game::mob_interact, server/mobs/mob_animals.cpp).
 //
 // What is NOT here:
-//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs - a villager's trades;
+//   * what is no mob, but a boat, a cart, a stand, a knot and what hangs;
 //   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
 //     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby;
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY).
@@ -200,8 +200,8 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
 // under the egg's own tag, which is loaded behind it (load_over). applyImplicitComponents: Entity's own (name_after_stack)
 // and, of the ported classes that have one: Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", Horse
 // "horse/variant", MushroomCow "mooshroom/variant", Frog "frog/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or
-// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"); and, without a mind, Villager and ZombieVillager
-// "villager/variant", and the seven that go into a bucket theirs.
+// not), Shulker "shulker/color" ("setVariant(Optional.of(color))"), Villager and ZombieVillager "villager/variant", and the seven
+// that go into a bucket theirs.
 void Game::take_stack_components(u32 row, const ItemStack& stack) {
     namespace co = item::component;
     const auto value = [&](u32 component, u32 bound) -> i32 {

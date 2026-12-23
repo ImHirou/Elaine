@@ -54,9 +54,8 @@ inline u32 remove_type(std::span<ItemStack> slots, u32 item, u32 count) {
 }
 // Container.hasAnyOf(items)
 inline bool has_any_of(std::span<const ItemStack> slots, std::span<const unsigned short> items) {
-    return std::ranges::any_of(slots, [&](const ItemStack& s) {
-        return !s.empty() && std::ranges::find(items, s.item()) != items.end();
-    });
+    return std::ranges::any_of(
+        slots, [&](const ItemStack& s) { return !s.empty() && std::ranges::find(items, s.item()) != items.end(); });
 }
 
 }  // namespace item
