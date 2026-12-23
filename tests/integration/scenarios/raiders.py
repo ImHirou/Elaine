@@ -152,10 +152,11 @@ def test_raiders_a_shield_stuns_a_ravager(srv: Server):
     change_mode(a, "gamemode survival")
     run_command(a, "give @s shield[unbreakable={}]")
     hold(a, 0)
-    # (Its speed is what it makes of it, so a pen holds it: two blocks by three within a fence, over which they see each other,
-    # and she at the fence. Its blow reaches 0.778 further than its box.)
+    # (Its speed is what it makes of it, so a pen holds it: a fence, over which they see each other, and she at that - and a wall
+    # behind it, so that its middle is never further east than 11.03. Its blow reaches 0.778 further than its box: to 9.28.)
     run_command(a, "fill 9 -60 6 12 -60 10 oak_fence outline")
     run_command(a, "fill 10 -60 7 11 -60 9 air")
+    run_command(a, "fill 12 -60 6 12 -58 10 stone")
     x = 9.05
     a.send("move_player_pos_rot", struct.pack(">dddffB", x, y, z, -90.0, 0.0, 1))       # (she looks east, where it is)
     settle(a)
