@@ -433,6 +433,9 @@ def test_village_endermen_cost_their_neighbours():
             step_game(a, 1)
             if of_type(a, "kEnderman"):
                 break
+            # (A dozen come at once, and in one run of a hundred every one of them out of her sight, which ends three chunks from her:
+            # they are as many as there will be, then. So they are taken away, and others come.)
+            run_command(a, "kill @e[type=enderman]")
         pack = [e.spawned[0] for e in of_type(a, "kEnderman").values()]
         assert pack, "no enderman came to a warped forest"
         for one, other in itertools.combinations(pack, 2):
