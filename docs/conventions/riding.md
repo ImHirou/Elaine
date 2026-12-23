@@ -89,7 +89,9 @@ saddled (or holds the item on a stick), else a mob that rides in front of a mob.
   - *What the vehicle still does.* Its goals that move, jump or look are off (`Game::update_control_flags`, on every fifth of its ticks:
     so for up to five they are not off yet, nor on again), its targets are not: a spider with a skeleton on it is after whoever it would be,
     and does nothing about it. A stroll and a leap ask besides (`Goals::steered`), a spider's attack whether anybody sits there at all.
-    Its body does not follow its head (`carries_mob`).
+    Its body does not follow its head (`carries_mob`). A Brain is not among what is off: a camel husk that a husk steers thinks of a stroll all
+    the same, and goes where the husk's next look sends it; what its classes ask is that it lies down of itself for nobody who steers it
+    (`random_sitting_can_start`) and panics under no mob (`isMobControlled`: `camel_panic_can_start`, a zombie horse's `run_crazy_can_use`).
   - *When.* The vehicle has its tick first: what a rider wants is walked in the next one.
   - *Who hits.* A rider reaches as far as its vehicle is wide (`getAttackBoundingBox`); who is hit on a mount is hit over the seat
     (`LivingEntity.getHitbox`): both `within_melee_range`. A shot goes through everybody of its owner's vehicle until it has left them all.
@@ -110,6 +112,9 @@ slot: whoever calls one of these asks for the row again.
 | A zombie horse that comes by itself (`carry_zombie`) | - | a zombie, whatever it held a spear in its hand |
 | A strider | `mob_strider.cpp` | a zombified piglin with a saddle and a stick, or a young strider |
 
+- **Who came with a spear runs at whom it is after by its mount's `chargeSpeedModifier`** (`Goals::charge_speed`: four times a camel husk's pace, 1.4
+  times a zombie horse's), two blocks further off and back; how fast it comes on, which is what its spear hurts by, is what is under them all goes
+  (`known_speed`).
 - **A chicken that somebody came on** (`ChickenOwn::jockey`, `IsChickenJockey`; `set_chicken_jockey`) lays nothing, is gone where nobody is near, is worth
   ten points, and stays one when its rider is gone.
 - **One that becomes another** (`convert_mob`) hands over its seat and who sits in front on it: `hand_over_seats`.

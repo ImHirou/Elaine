@@ -47275,7 +47275,9 @@ OWN_KEYS = {
     "armadillo": {"state": '"scared"', "scute_time": "5000"},
     "camel": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
               "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
-    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L", "InLove": "500"},     # (it has no mind)
+    "camel_husk": {"EatingHaystack": "1b", "Bred": "1b", "Temper": "7", "LastPoseTick": "-50L",
+                   "InLove": "500",         # (which comes to nothing: CamelHusk.canMate)
+                   "Brain": '{memories: {"minecraft:gaze_cooldown_ticks": {value: 33}}}'},
     # AbstractHorse's and Horse's
     "horse": {**HORSES_KEYS, "Variant": "517"},
     # ...AbstractChestedHorse's (what is in the chest: a_donkey_carries_what_is_put_into_its_chest); SkeletonHorse's; Llama's, and
@@ -47358,7 +47360,7 @@ def what_is_a_mobs_own_is_kept(srv: Server):
     made += [(kind, key, value) for kind in kinds for key, value in OWN_KEYS.get(kind, {}).items()]
     # (An egg that was due when nobody looked is due still, and as late as it was said to be.)
     made += [("chicken", "EggLayTime", "0"), ("chicken", "EggLayTime", "-7"), ("chicken", "EggLayTime", "-2147483648")]
-    # (...and a love below nought is no love, and is that much below still: also of the one that has no mind.)
+    # (...and a love below nought is no love, and is that much below still.)
     made += [("cow", "InLove", "-5"), ("camel_husk", "InLove", "-5")]
     # In the chunk beside Alice's, a place each: which is which is told by where it is.
     places = [(16.5 + i % 16, SPAWN[1], 0.5 + i // 16) for i in range(len(made))]
@@ -48547,7 +48549,7 @@ def a_camel_is_got_up(srv: Server):
     """What hurts a camel that lies has it on its feet at once, unheard, and as if it had been for fifty-three ticks
     (Camel.actuallyHurt, standUpInstantly) - what does not hurt it does not; and so does water. From what it panics of it
     runs (CamelAi.CamelPanic) once its sensor has had its next turn (HurtBySensor: every twenty ticks), not before. A
-    camel husk has no mind here, and the same body."""
+    camel husk has the same body."""
     a = camel_start(srv)
     x, y, z = SPAWN
     S = mc.SOUND
@@ -48567,7 +48569,7 @@ def a_camel_is_got_up(srv: Server):
     # (Nobody panics of `generic`, and one that does nothing is left alone.)
     step_game(a, 25)
     assert _posed(hit) == (STANDING, now - 53) and _posed(safe) == (SITTING, 100 - now), (hit.data, safe.data)
-    assert _brain(a, husk) == {} and _flat_distance(husk, x + 5, z + 4) == 0.0, (_brain(a, husk), husk.pos)
+    assert _posed(husk) == (STANDING, now - 53), husk.data
 
     run_command(a, "kill @e[type=!player]")
     step_game(a, 22)
@@ -49136,23 +49138,29 @@ def a_camel_carries_two_and_dashes(srv: Server):
 
 @test()
 def water_bears_who_carries_somebody(srv: Server):
-    """A camel husk has no mind to swim by, and sinks in water; with somebody on it who does not steer it - it has no saddle - it
-    stays up (LivingEntity.floatInLiquidWhileRidden, #can_float_while_ridden), and sinks when they get off."""
+    """What carries somebody who does not steer it - a camel husk without a saddle - is held up by the water itself
+    (LivingEntity.floatInLiquidWhileRidden, #can_float_while_ridden), and not only by its Brain that swims: this one grazes, as its tag
+    says, and wants nothing for fifty ticks (AbstractHorse.isImmobile). The same one with nobody on it sinks meanwhile. (`/ride`: who
+    gets on by hand has it stop grazing.)"""
     a = wet_start(srv)
     x, y, z = (math.floor(v) for v in SPAWN)
     run_command(a, f"fill {x + 1} {y - 3} {z - 3} {x + 7} {y - 1} {z + 3} water")
     step_game(a, 120)
-    husk = _mob(a, "kCamelHusk", f"summon camel_husk {x + 4.5} {y - 0.9} {z + 0.5} {{LastPoseTick:{_game_time(a) - 60}L}}")
-    hold(a, 1)
-    assert gets_on(a, husk)
+    grazes = lambda: _mob(a, "kCamelHusk", f"summon camel_husk {x + 4.5} {y - 0.9} {z + 0.5} "        # noqa: E731
+                                           f"{{EatingHaystack:1b,LastPoseTick:{_game_time(a) - 60}L}}")
+    husk = grazes()
+    step_game(a, 45)        # (a fortieth of a block a tick, once it is on its way: gravity's sixteenth, and a fifth of its fall lost)
+    assert husk.pos[1] < y - 1.5, husk.pos
+    run_command(a, "kill @e[type=camel_husk]")
+    step_game(a, 22)
+    husk = grazes()
+    run_command(a, "ride @s mount @e[type=camel_husk,limit=1]")
+    assert a.rides() == husk.id
     lowest = y
-    for _ in range(100):
+    for _ in range(35):
         collect(a, 1, teleports=[])
         lowest = min(lowest, husk.pos[1])
     assert lowest > y - 1.2 and a.rides() == husk.id, lowest
-    gets_off(a)
-    step_game(a, 200)       # (a fortieth of a block a tick: gravity's sixteenth, and a fifth of its fall lost)
-    assert abs(husk.pos[1] - (y - 3)) < 0.01, husk.pos
 
 
 @test()

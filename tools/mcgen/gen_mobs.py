@@ -483,7 +483,7 @@ PORTED_MIND = {
 #                 "hoglin" (crimson nylium below, and less than nothing near what repels it: Goals::walk_value),
 #                 "strider" (lava there; and to one that is in lava nothing else will do: Goals::walk_value)
 #     volume      getSoundVolume
-#     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
+#     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes ("nothing": null)
 #     offspring_lines  the lines getBreedOffspring begins with, of a class that asks its partner first what the two make
 #     branches    {method: {a line that branches: (the method it asks, what that answers)}}: a method that is read past its first
 #                 label, and the question that every class whose goals it adds answers so
@@ -1924,6 +1924,9 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     if "offspring_lines" in entry:
         if methods.get("getBreedOffspring") != entry["offspring_lines"]:
             die(f"{where}.offspring_lines: {entry['class']}.getBreedOffspring reads {methods.get('getBreedOffspring')}")
+    elif young == "nothing":    # (a zombie nautilus has none: "return null;")
+        if first("getBreedOffspring") != "return null;":
+            die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
     elif ("offspring" in entry) != (f" EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
         die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
     ambient = entry.get("ambient", "")
@@ -2001,6 +2004,9 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     # (A silverfish's: a host of an infested block below is worth ten - Game::walk_target_value - and the rest Monster's.)
     if entry.get("walk_value") == "silverfish" and methods.get("getWalkTargetValue", [])[:2] != [
             "if (!InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below()))) goto L19;", "return 10.0f;"]:
+        die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
+    # (A giant's: the light, as a monster's is the dark.)
+    if entry.get("walk_value") == "giant" and methods.get("getWalkTargetValue") != ["return level.getPathfindingCostFromLightLevels(pos);"]:
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
     if entry.get("walk_value") == "none" and first("getWalkTargetValue") != "return 0;":    # (a creaking's, a Monster to whom dark is nothing)
         die(f"{where}.walk_value: {entry['class']}.getWalkTargetValue reads {methods.get('getWalkTargetValue')}")
@@ -2618,10 +2624,10 @@ inline constexpr unsigned char kFloor[] = {
     # (getPreferredWeaponType), the one it leaves lie (wantsToPickUp) and the one a WitherSkeleton does (canHoldItem) - and the
     # one a young zombie does that rides (Zombie.canHoldItem).
     picks = {}
-    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons", "eggs", "camel_husk_food"):
+    for tag in ("skeleton_preferred_weapons", "spears", "wither_skeleton_disliked_weapons", "eggs"):
         if not item_tags.get("minecraft:" + tag):
-            die(f"the item tag #{tag} is gone: a mob asked it of what it picks up, a camel husk of what is in a hand - read "
-                "AbstractSkeleton, WitherSkeleton, Zombie and CamelHusk again")
+            die(f"the item tag #{tag} is gone: a mob asked it of what it picks up - read AbstractSkeleton, WitherSkeleton and "
+                "Zombie again")
         picks[tag] = ", ".join(str(i) for i in sorted(item_tags["minecraft:" + tag]))
 
     # EntityTypeTags.FROG_FOOD, of which Frog.canEat asks - and of a cube (AbstractCubeMob) that it be of size one,
@@ -2913,13 +2919,14 @@ inline constexpr unsigned char kFloor[] = {
             if not facts["sound_variants"]:     # (the classic one's, whatever the registry holds)
                 sounds, sound_default, sound_count = sounds + sound_default * (2 if young_sounds else 1), 0, 1
         food = item_list(facts["food"], t["name"]) if facts["food"] and facts["food"] != "nothing" else (0, 0)
-        if facts["offspring"] and facts["offspring"] not in entity_ids:
+        if facts["offspring"] and facts["offspring"] != "nothing" and facts["offspring"] not in entity_ids:
             die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
         # (A class whose canBeABaby says no has no BABY_DIMENSIONS: a frog.)
         never_young = any("canBeABaby" in PORTED_MOBS[c]["declares"] for c in own if c != "AgeableMob")
         if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and (facts["baby"] or never_young)):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
-        baby = facts["baby"] or (0.0, 0.0, 0.0)
+        # (...or one of a class above it, whose young it never is: a camel husk's is a camel's.)
+        baby = (0.0, 0.0, 0.0) if never_young or not facts["baby"] else facts["baby"]
         f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
         if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
             baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
@@ -2959,7 +2966,7 @@ inline constexpr unsigned char kFloor[] = {
             f"{'true' if t['allowed_in_peaceful'] else 'false'}, {category['despawnDistance']}, {category['noDespawnDistance']}, "
             f"{'true' if in_part else 'false'},\n     "
             + (" | ".join(f"kClass{c}" for c in reversed(own)) if len(own) > 1 else f"kClass{own[0]}") + f", {food[0]}, {food[1]}, "
-            f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
+            f"{entity_ids[facts['offspring']] if facts['offspring'] not in (None, 'nothing') else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
             f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}, "
@@ -3122,8 +3129,6 @@ inline constexpr unsigned short kSkeletonPreferredWeapons[] = {""" + picks["skel
 inline constexpr unsigned short kSpears[] = {""" + picks["spears"] + """};
 inline constexpr unsigned short kWitherSkeletonDislikedWeapons[] = {""" + picks["wither_skeleton_disliked_weapons"] + """};
 inline constexpr unsigned short kEggs[] = {""" + picks["eggs"] + """};
-// CAMEL_HUSK_FOOD: CamelHusk.isFood, of a type that has no row of its own here.
-inline constexpr unsigned short kCamelHuskFood[] = {""" + picks["camel_husk_food"] + """};
 // Equippable.canBeEquippedBy of the items that say whom they fit (world::item_flag::kEquipRestricted; every other fits
 // everybody): the entity types kTypes[first .. first + count), by item id.
 struct Wearers {

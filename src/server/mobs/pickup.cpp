@@ -16,8 +16,7 @@
 //   * whoever threw the item: all it has of this is an advancement (LivingEntity.onItemPickup:
 //     CriteriaTriggers.THROWN_ITEM_PICKED_UP_BY_ENTITY), and there are none;
 //   * a mob whose classes are not ported - it has no mind: it picks nothing up, and a dispenser passes it by, for
-//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...). A camel husk is not passed
-//     by: what its classes say of its slots is a camel's.
+//     several of them say otherwise than Mob does of their slots (a fox, a happy ghast...).
 #include "server/mobs/pickup.hpp"
 #include "base/among.hpp"
 
@@ -398,7 +397,7 @@ bool Game::dispense_equipment(BlockPos at, const ItemStack& stack) {
         if (dead_or_dying(row) || (ents_.flags[row] & entity::flag::kGone)) return false;
         const u32 type = ents_.type[row];
         const bool mob = entity_type::kInfo[type].mob;
-        if (mob && mobs::kMobOf[type] == mobs::kNoMob && !entity::is_camel(type)) return false;
+        if (mob && mobs::kMobOf[type] == mobs::kNoMob) return false;
         if (row < players_.size() && (players_[row].spectator() || players_[row].dead)) return false;
         if (!can_use_slot(row, where) || !pickup::fits(stack, type) || !equipment(row, where).empty()) return false;
         if (!mob || (where == eq::kSaddle && wears_saddle(type))) return true;  // canDispenserEquipIntoSlot

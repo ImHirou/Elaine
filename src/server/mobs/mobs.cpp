@@ -795,6 +795,8 @@ float Game::walk_target_value(u32 kind, BlockPos pos) const {
     if (kind == mobs::kWalkValueNone) return 0.0f;
     // Monster.getWalkTargetValue: "-level.getPathfindingCostFromLightLevels(pos)" - the darker, the better.
     if (kind == mobs::kWalkValueMonster) return -(light_magic(pos) - 0.5f);
+    // Giant.getWalkTargetValue: "level.getPathfindingCostFromLightLevels(pos)" - the lighter, the better.
+    if (kind == mobs::kWalkValueGiant) return light_magic(pos) - 0.5f;
     // Silverfish.getWalkTargetValue: "InfestedBlock.isCompatibleHostBlock(level.getBlockState(pos.below())) ? 10" - else
     // Monster's.
     if (kind == mobs::kWalkValueSilverfish)

@@ -2332,7 +2332,7 @@ class Game {
     bool player_created(u32 row) const { return ents_.monster(row, entity::cold::kPlayerCreated); }
     void set_player_created(u32 row, bool created);
     void write_iron_golem_tag(u32 row, nbt::Writer& w, bool all) const;
-    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); of a camel husk, its body
+    // ---- a camel, and what it is for being a horse (server/mobs/mob_camel.cpp); a camel husk is one
     PoseSize camel_size(u32 row) const;
     static PoseSize camel_size_in(bool lies, bool young);
     i64 camel_pose_time(u32 row) const;
