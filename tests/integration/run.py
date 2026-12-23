@@ -38065,7 +38065,11 @@ def mobs_spawn_by_themselves(srv: Server):
 
     animals_tick()
     animals = {kind: len(of_type(a, kind)) for kind in ANIMALS_THAT_SPAWN}
-    assert 10 <= sum(animals.values()) <= 16, animals
+    # (Who came up in a chunk whose middle is over 128 blocks from her is counted for nobody: LocalMobCapCalculator.)
+    middle = lambda v: v // 16 * 16 + 8.0      # noqa: E731
+    counted = sum(math.hypot(middle(e.spawned[0][0]) - x, middle(e.spawned[0][2]) - z) < 128.0
+                  for kind in ANIMALS_THAT_SPAWN for e in of_type(a, kind).values())
+    assert 10 <= counted <= 16, (counted, animals)
     assert count(MONSTERS_THAT_SPAWN) == 0
     for kind in ANIMALS_THAT_SPAWN:
         for e in of_type(a, kind).values():
