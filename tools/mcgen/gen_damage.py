@@ -80,13 +80,12 @@ SOUND_BY_HAND = {
 }
 # getSoundVolume where it is no constant: 0.4 times the size of a cube (1), a grown happy ghast's (a young one's: ClassHooks::volume).
 VOLUME_BY_HAND = {"AbstractCubeMob": 0.4, "HappyGhast": 4.0}
-# getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5: none here). The classes
+# getVoicePitch: LivingEntity's is (nextFloat - nextFloat) * 0.2 + 1 (a baby's + 1.5). The classes
 # with another: a player's and a happy ghast's is 1, a bat's 0.95 of LivingEntity's, a parrot's the same draw by
-# another name (Parrot.getPitch), and the zombie villager's is
-# LivingEntity's with other numbers for a baby.
-PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchVoice",
+# another name (Parrot.getPitch), and the zombie villager's is LivingEntity's but for a baby's, which is + 2.
+PITCH = {"Player": "kPitchOne", "HappyGhast": "kPitchOne", "Bat": "kPitchBat", "Parrot": "kPitchVoice", "ZombieVillager": "kPitchYoungTwo",
          "LivingEntity": "kPitchVoice"}
-PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat"]
+PITCHES = ["kPitchVoice", "kPitchOne", "kPitchBat", "kPitchYoungTwo"]
 # canBreatheUnderwater / canFreeze beside the tag: a happy ghast is Animal's once it is grown (YOUNG_BREATHE); a sulfur cube
 # without a block in it is AbstractCubeMob's; a skeleton never freezes (it becomes a stray: no conversion here either).
 BREATHES_AS_TAG = {"SulfurCube", "LivingEntity"}

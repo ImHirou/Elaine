@@ -41694,6 +41694,19 @@ def a_hurt_zombie_calls_another(srv: Server):
     step_game(a, 1)
     husk = call("kHusk", "h")
     assert placed(husk) and not of_type(a, "kZombie"), husk.spawned
+    # ...a zombie villager a zombie villager; and a drowned nobody on land, but a drowned where there is water with water under it (of
+    # the tries that find it there - a ninth of them - a fourth are dark enough).
+    caller("kZombieVillager", "zombie_villager", "v")
+    assert placed(call("kZombieVillager", "v"))
+    caller("kDrowned", "drowned", "d")
+    assert not hurt("kDrowned", "d"), "came up on land"
+    fx, fy, fz = (math.floor(v) for v in (x + 3, y, z))
+    pool = f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy} {fz + 40}"
+    run_command(a, f"{pool} water")         # (which does not flow: the game stands still)
+    drowned = call("kDrowned", "d")
+    assert placed(drowned) and drowned.spawned[0][0] >= fx + 7, drowned.spawned
+    run_command(a, f"{pool} air")
+    run_command(a, f"fill {fx + 7} {fy - 1} {fz - 40} {fx + 40} {fy - 1} {fz + 40} grass_block")
     clear()
 
     # ---- the room it takes. Forty-five blocks over the ground there is nothing to stand on but what is built here - forty is

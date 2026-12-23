@@ -161,9 +161,11 @@ void Game::make_sound(u32 row, u32 sound, float louder, float higher) {
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
     const entity::Cold* cold = ents_.cold(row);
-    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch: a baby's is half as high again; a bat's is 0.95 of it
+    // LivingEntity.getVoicePitch: a baby's is half as high again - a zombie villager's twice as high -; a bat's is 0.95 of it
+    if (e.pitch != dmg::kPitchOne) {
         const bool baby = UNLIKELY(cold != nullptr) && is_small(row, *cold);  // LivingEntity.isBaby, and a zombie's
-        pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
+        const float young = UNLIKELY(e.pitch == dmg::kPitchYoungTwo) ? 2.0f : 1.5f;
+        pitch = (random_float() - random_float()) * 0.2f + (baby ? young : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
     if (const auto fn = hooks_of(type).pitch; UNLIKELY(fn != nullptr)) pitch = fn(*this, row, pitch);

@@ -2026,7 +2026,7 @@ class Game {
     // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
     // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
     // have a skeleton reassess its weapon); false: the mob is gone.
-    // `classes`: those of its type (Mob::classes) - of a zombie without a mind kClassZombie.
+    // `classes`: those of its type (Mob::classes).
     bool populate_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool enchant_spawn_equipment(u32 slot, const proto::gen::mobs::ClassMask& classes, float special);
     bool halloween_head(u32 slot);
