@@ -562,6 +562,25 @@ def a_sulfur_cube_with_magma_burns_who_touches_it(srv: Server):
         assert _entity_tag(a, _by_uuid(cow), "Health") == ("9.0f" if burns else "10.0f"), block
         _sulfur_gone(a)
 
+    # A cart takes it too, and is gone with the fifth hit or so - in the tick of who dealt it, which has the rest of that tick still: an
+    # attribute that changed is looked at behind whom it pushes (LivingEntity.tick: refreshDirtyAttributes).
+    run_command(a, "gamerule entity_drops false")
+    last = 0
+    for again in (False, True):
+        cart = _mob(a, "kChestMinecart", f"summon chest_minecart {x + 5} {y} {z}")
+        _mob(a, "kSulfurCube", f'summon sulfur_cube {x + 5} {y} {z} {{Size:1,NoAI:1b,Tags:[ball],equipment:{{body:{{id:"minecraft:magma_block"}}}}}}')
+        if not again:
+            last = _until(a, lambda: cart.id not in a.entities, 20)
+            assert last is not None and last >= 4, last
+        else:
+            step_game(a, last - 1)
+            assert cart.id in a.entities and _entity_tag(a, BALL, "Health") == "8.0f"
+            run_command(a, f"attribute {BALL} minecraft:max_health base set 2")
+            step_game(a, 1)
+            settle(a)
+            assert cart.id not in a.entities and _entity_tag(a, BALL, "Health") == "2.0f", (last, _entity_tag(a, BALL, "Health"))
+        _sulfur_gone(a)
+
     change_mode(a, "gamemode survival")
     settle(a, ticks=70)     # (whoever has just come cannot be hurt for a while)
     cube = _sulfur(a, (x + 5, y, z), "magma_block", "Size:1,NoAI:1b,Tags:[ball]")
