@@ -478,7 +478,8 @@ TEST(TextComponent, AStyleByItself) {
         nbt::Doc doc;
         EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless), nbt::Error::kNone);
         base::ByteBuf out;
-        return std::pair(text::transcode_style(doc.root(), out), Bytes(out.data, out.data + out.len));
+        const text::Result read = text::transcode_style(doc.root(), out);  // (ahead of the pair: its arguments have no order)
+        return std::pair(read, Bytes(out.data, out.data + out.len));
     };
     EXPECT_EQ(style(record({})), std::pair(text::Result::kOk, record({})));
     EXPECT_EQ(style(record({s("color", "red")})), std::pair(text::Result::kOk, record({s("color", "red")})));
