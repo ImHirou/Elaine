@@ -130,6 +130,23 @@ constexpr usize kMindBlock = 64 * 1024;
 
 }  // namespace
 
+void end_own(ai::Mind& mind) {
+    // By a class's number: what ends what it keeps; null, where that is plain data or nothing.
+    static constexpr auto kEnds = []<usize... kNumbers>(std::index_sequence<kNumbers...>) {
+        constexpr auto end = []<class T>(std::type_identity<T>) -> void (*)(void*) {
+            if constexpr (!std::is_void_v<T>)
+                if constexpr (!std::is_trivially_destructible_v<T>) return [](void* at) { std::destroy_at(static_cast<T*>(at)); };
+            return nullptr;
+        };
+        return std::array<void (*)(void*), sizeof...(kNumbers)>{end(std::type_identity<typename OwnOf<kNumbers>::type>{})...};
+    }(std::make_index_sequence<mobs::kClassCount>{});
+    const u32 mob = mobs::kMobOf[mind.type];
+    for (const unsigned char cls : mobs::kChain[mob]) {
+        if (cls == mobs::kNoClass) break;
+        if (UNLIKELY(kEnds[cls] != nullptr)) kEnds[cls](mind.state() + kOwnAt[mob][cls]);
+    }
+}
+
 // ---------------------------------------------------------------------------- a mind is made, and ended
 
 // Mob's constructor, for a type that thinks: the two selectors with nothing running, the controls with
@@ -197,6 +214,7 @@ void Game::end_mind(u32 slot) {
     ai::nav_stop(m->nav, path_pool_);
     forget_stabbed(*m);
     end_brain(*m);
+    end_own(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
     minds_.pop_back();
@@ -744,7 +762,8 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         const u32 worn = head.item();
         if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
             (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper))
+            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
+            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
             percent = percent * 0.5;
     }
     return std::clamp(percent, 0.0, 10.0);

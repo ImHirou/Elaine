@@ -37,6 +37,7 @@
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/mobs/piglins.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 #include "worldgen/climate.hpp"
@@ -704,6 +705,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(shulker ? "container.shulkerBox" : "container.barrel"));
+                piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
@@ -721,6 +723,9 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_pos = pos;
             p.open_data[0] = barrel;
             send_menu(pi);
+            // PiglinAi.angerNearbyPiglins(serverLevel, player, true), behind openMenu - whether it opened or was locked. (Once an
+            // opening: a click that waited for what is in it is made again.)
+            if (!watching) piglins::anger_nearby(*this, pi, true);
             return Used::kSuccess;
         }
         case block_kind::kChest: {  // ChestBlock.useWithoutItem -> getMenuProvider -> DoubleBlockCombiner
@@ -767,6 +772,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 chest_locked(pi, a.x + 0.5 + dx, a.y + 0.5, a.z + 0.5 + dz,
                              name ? text::Text::encoded(title)
                                   : text::Text::translatable(second == kNone ? "container.chest" : "container.chestDouble"));
+                piglins::anger_nearby(*this, pi, true);
                 return Used::kSuccess;
             }
             // new ChestMenu: Container.startOpen comes before the screen opens.
@@ -791,6 +797,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.open_data[0] = first;
             p.open_data[1] = second;
             send_menu(pi);
+            if (!watching) piglins::anger_nearby(*this, pi, true);  // (likewise)
             return Used::kSuccess;
         }
         // FenceBlock.useWithoutItem -> LeadItem.bindPlayerMobs: the mobs the player leads are tied

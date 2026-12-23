@@ -163,6 +163,9 @@ struct ClassHooks {
     void (*finalize)(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) = nullptr;
     // populateDefaultEquipmentSlots. False: the mob is gone. (Game::populate_equipment asks.)
     bool (*equip)(Game& g, u32 slot, float special) = nullptr;
+    // setBaby, of a class that is no AgeableMob and whose young there are (isBaby is Cold::monster's kBabyZombie of each): an egg
+    // of its kind, used on one, makes a young one by it (Game::egg_on_mob).
+    void (*set_baby)(Game& g, u32 row, bool baby) = nullptr;
     // getDefaultDimensions, of one that has an entity::Cold: whose size is another without anything there to say so makes one
     // (`g.ents_.make_cold(row)` in `made`). Its scale attribute is not in it.
     PoseSize (*size)(const Game& g, u32 row) = nullptr;
@@ -212,11 +215,16 @@ struct ClassHooks {
     void (*named)(Game& g, u32 row) = nullptr;
     // wantsToPickUp, canHoldItem; and pickUpItem in the place of Mob's - `item`: the slot of the ItemEntity. True: it took of it.
     Answer (*wants)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // canReplaceCurrentItem, ahead of Mob's (pickup::can_replace): whether it would rather have what it found than what is in
+    // `slot`.
+    Answer (*replaces)(const Game& g, u32 row, const item::ItemStack& found, const item::ItemStack& current, u32 slot) = nullptr;
     // canPickUpLoot, where it is not the flag: asked where Mob.aiStep asks it, for its tag, and by a Brain that sends it after an
     // item (GoToWantedItem). getPickupReach: how far up and down (Mob's is a block to each side, and nought).
     bool (*picks_up)(const Game& g, u32 row) = nullptr;
     double (*pickup_reach)(const Game& g, u32 row) = nullptr;
     Answer (*can_hold)(const Game& g, u32 row, const item::ItemStack& stack) = nullptr;
+    // getPreferredWeaponType: the items of its tag, by id; empty: "return null".
+    std::span<const unsigned short> (*preferred_weapon)(const Game& g, u32 row) = nullptr;
     bool (*pick_up)(Game& g, u32 slot, u32 item) = nullptr;
 };
 

@@ -136,8 +136,6 @@ constexpr std::string_view kDrownedKeys[] = {"CanBreakDoors", "InWaterTime", "Dr
 constexpr std::string_view kCatKeys[] = {"CollarColor"};  // (whose it is, and that it sits: read_tame_tag)
 constexpr std::string_view kNautilusKeys[] = {"Brain"};   // (likewise)
 constexpr std::string_view kAllayKeys[] = {"Inventory", "listener", "DuplicationCooldown", "Brain"};
-constexpr std::string_view kPiglinKeys[] = {
-    "IsImmuneToZombification", "TimeInOverworld", "IsBaby", "CannotHunt", "Inventory", "Brain"};
 constexpr std::string_view kRaiderKeys[] = {"patrol_target", "PatrolLeader", "Patrolling", "Wave",
                                             "CanJoinRaid",   "RaidId",       "SpellTicks"};
 constexpr std::string_view kBrainKeys[] = {"Brain"};  // an axolotl's, a tadpole's (the rest of theirs: read_bucketed_tag)
@@ -151,8 +149,6 @@ constexpr struct {
     {entity_type::kCat, kCatKeys},
     {entity_type::kDrowned, kDrownedKeys},
     {entity_type::kEvoker, kRaiderKeys},
-    {entity_type::kPiglin, kPiglinKeys},
-    {entity_type::kPiglinBrute, kPiglinKeys},
     {entity_type::kSulfurCube, kSulfurCubeKeys},
     {entity_type::kTadpole, kBrainKeys},
     {entity_type::kVillager, kVillagerKeys},
@@ -476,7 +472,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
             out.conversion_time = number(tag, "StrayConversionTime", -1);
-        } else if (classes & mobs::kClassZoglin) {  // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)"
+        } else if (classes & (mobs::kClassZoglin | mobs::kClassPiglin)) {
+            // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)" - and Piglin's, whose other keys its hook reads: how
+            // large it is, is asked before it is there (size_to_be).
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
         } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
             if (flag(tag, "sheared")) c.monster |= cold::kSheared;
