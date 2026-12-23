@@ -298,12 +298,14 @@ bool Game::mob_stab(u32 row, u32 slot, entity::Handle target, float base, bool d
         // > 0.0f && target instanceof LivingEntity)" - and the mob is slowed by each.
         const float own =
             item::enchanted_knockback(held, who, static_cast<float>(ents_.attrs.value(self, attr::kAttackKnockback))) / 2.0f;
+        bool extra = false;  // comesFromEffect: the second of the two
         for (const float power : {0.4f, own}) {
             whom = ents_.resolve(target), row = ents_.by_slot(self);
             if (!(power > 0.0f) || whom == kNone || row == kNone || !living(whom)) continue;
             const double yaw = static_cast<double>(ents_.yaw[row] * 0.017453292f);
             knockback(whom, static_cast<double>(power), static_cast<double>(phys::mth_sin(yaw)),
-                      static_cast<double>(-phys::mth_cos(yaw)));
+                      static_cast<double>(-phys::mth_cos(yaw)), {&source, damage, extra});
+            extra = true;
             ents_.vx[row] = ents_.vx[row] * 0.6, ents_.vz[row] = ents_.vz[row] * 0.6;
         }
     }
