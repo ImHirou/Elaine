@@ -659,6 +659,8 @@ class Client:
         self.chunks_per_tick = 64.0
         self._batch = None
         self._backlog: list[tuple] = []        # packets sync_chunks() read past: recv() hands them out first
+        self._pings = 0                        # how many pings wait() has sent, and those it did not stay for the answer of
+        self._unanswered: set[bytes] = set()
         self.recipe_sets: dict[str, set] = {}  # update_recipes: property set name -> item ids
         self.permission_level = None           # entity event 24 + level about the player itself
         self.commands = None                   # the last `commands` packet, as parse_commands() returns it
@@ -889,7 +891,9 @@ class Client:
 
     def take(self, name: str, r: Reader) -> bool:
         """The model takes a play packet that is about something it keeps; False: it is the scenario's."""
-        if name in ENTITY_PACKETS:
+        if name == "pong_response" and r.d[r.i:r.i + 8] in self._unanswered:
+            self._unanswered.remove(r.take(8))      # (the answer to a ping of wait()'s, which had what it waited for before)
+        elif name in ENTITY_PACKETS:
             self.apply_entity_packet(name, r)
         elif name in MENU_PACKETS:
             self.apply_menu_packet(name, r)
@@ -1222,7 +1226,8 @@ class Client:
                 return r
         came: dict[str, int] = {}
         for asked in range(rounds):
-            token = struct.pack(">q", 0x4A17_0000 + asked)
+            token = struct.pack(">q", 0x4A17_0000_0000 + self._pings)
+            self._pings += 1
             self.send("ping_request", token)
             end = time.monotonic() + (self.sock.gettimeout() or 30.0)
             while True:
@@ -1241,6 +1246,7 @@ class Client:
                     break
                 if got == name:
                     r.i = at
+                    self._unanswered.add(token)
                     return r
                 came[got] = came.get(got, 0) + 1
                 if not taken:
