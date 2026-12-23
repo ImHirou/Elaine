@@ -1487,8 +1487,9 @@ void Game::respawn(u32 pi) {
         for (u32 side = 0; side < 2; ++side)
             if (ents_.make_cold(pi).shoulder_parrot[side])
                 ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
-    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
-    if (!whole && !p.spectator()) p.menu.inv.selected = 0;
+    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays. (Who has died can have
+    // what lies in its grid, or on its cursor, put into the inventory behind that - a recipe asked for, a menu shut -: gone.)
+    if (!whole && !p.spectator()) p.menu.forget();
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
     // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;

@@ -107,6 +107,18 @@ inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, st
     out.commit(p);
 }
 
+// ...and of a body that is encoded already (id + payload; less than kMaxFrame) and that one client alone is to have: to deflate a
+// long one costs more than to encrypt all of it.
+inline void frame_raw_stored(base::ByteBuf& out, i32 threshold, std::span<const u8> body) {
+    const u32 marker = threshold >= 0 ? 1u : 0u, n = static_cast<u32>(body.size());
+    DCHECK(n + marker <= kMaxFrame);
+    u8* const start = out.reserve(3 + 1 + body.size());
+    put_varint3(start, n + marker);
+    if (marker) start[3] = 0;
+    copy_bytes(start + 3 + marker, body.data(), body.size());
+    out.commit(start + 3 + marker + n);
+}
+
 // A packet type P provides:  static constexpr u32 kId;  usize bound() const;  u8* encode(u8*) const;
 // False: it is of a size that no frame holds (frame_end), and was not written. For what a player decides the size of.
 template <class P>

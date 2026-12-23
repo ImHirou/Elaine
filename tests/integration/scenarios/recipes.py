@@ -124,6 +124,71 @@ def recipes_are_laid_into_the_grid(srv: Server):
     assert lies() == {10: planks(7), 11: dirt} and len(c.ghosts) == 1
 
 
+def _recipes_place(display: int) -> tuple:
+    """A click in the book, for the player's own menu, as one of several packets that go out together."""
+    return "place_recipe", varint(0) + varint(display) + b"\x00"
+
+
+@test()
+def recipes_are_laid_as_fast_as_they_are_paid_for(srv: Server):
+    """A click on the result right behind one in the book takes what that has laid. What a client may have laid at once is bounded
+    (Menu::kPlacing): of three thousand clicks in one write it gets the ghosts of a thousand or so and then its menu, and a little later
+    the next click does what it says again. A spectator's does nothing."""
+    c = _recipes_join(srv, "Alice")
+    for recipe in ("stick", "torch"):
+        _recipes_give(srv, c, "Alice", recipe)
+    stick, torch = _recipes_of(c, "kStick", count=4), _recipes_of(c, "kTorch", count=4)
+    give(c, 9, I["kOakPlanks"], 64)
+    settle(c)
+    c.send_together(_recipes_place(stick), ("container_click", clicked(c, 0, 0, PICKUP)))
+    settle(c)
+    assert c.cursor == plain("kStick", 4) and c.slots[9] == plain("kOakPlanks", 62) and c.slots[:5] == [None] * 5, c.slots[:10]
+    menu_click(c, 10, 0, PICKUP)
+    give(c, 10, I["kStick"], 0)                 # (no stick is no torch, whatever else there is)
+    settle(c)
+
+    mark = len(c.menu_log)
+    c.send_together(*[_recipes_place(torch)] * 3000)
+    settle(c)
+    assert 900 < len(c.ghosts) < 2000, len(c.ghosts)
+    assert c.ghosts[0] == (0, c.book[torch]["recipe"])
+    assert "container_set_content" in [m[0] for m in c.menu_log[mark:]], "it is shown its menu for what was not done"
+    settle(c, ticks=20)
+    c.send(*_recipes_place(stick))
+    settle(c)
+    assert c.slots[0] == plain("kStick", 4) and c.slots[1] == c.slots[3] == plain("kOakPlanks"), c.slots[:5]
+
+    c.ignore = c.ignore | SURVIVES
+    srv.console("gamemode spectator Alice")
+    srv.wait_log("Set Alice's game mode to Spectator Mode")
+    settle(c)
+    ghosts = len(c.ghosts)
+    c.send_together(_recipes_place(stick), _recipes_place(torch))
+    settle(c)
+    assert len(c.ghosts) == ghosts and c.slots[1] == c.slots[3] == plain("kOakPlanks"), c.slots[:5]
+
+
+@test()
+def recipes_put_nothing_away_for_the_dead(srv: Server):
+    """What somebody carries falls where it dies, and what lies in its grid twenty ticks later. A click in the book puts that into its
+    inventory meanwhile: who comes back is a new player, and has nothing (ServerPlayer.restoreFrom)."""
+    c = _recipes_join(srv, "Alice")
+    _recipes_give(srv, c, "Alice", "torch")
+    torch = _recipes_of(c, "kTorch", count=4)
+    for slot in (1, 2, 3, 4):
+        give(c, slot, I["kDiamond"], 2)
+    settle(c)
+    srv.console("kill Alice")
+    pass_ticks((c,), lambda _: c.death_message is not None)
+    c.send(*_recipes_place(torch))
+    pass_ticks((c,), lambda _: c.ghosts)
+    settle(c, ticks=25)                         # (she is gone by now: ServerPlayer.tickDeath)
+    come_back(c)
+    c.send("player_loaded")
+    settle(c)
+    assert server_menu(c) == [None] * 46, c.slots
+
+
 @test()
 def recipes_of_a_furnace_are_learnt_and_laid(srv: Server):
     """What a furnace has made teaches who takes it out the recipes it used (awardUsedRecipesAndPopExperience); one of them is laid into

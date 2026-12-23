@@ -63,7 +63,7 @@ void Game::put_game_rule(u32 rule, i32 value) {
     else
         this->*f.number = value;
     if (kGameRules[rule].setting == Setting::kSpawnMonsters) update_mob_spawning_flags();
-    // (Its clients are told of it with a game event: what a recipe book shows as makeable goes by it.)
+    // (MinecraftServer.onGameRuleChanged: every client is told of it. None does anything with it.)
     if (kGameRules[rule].setting == Setting::kLimitedCrafting)
         broadcast(proto::cb::GameEvent{proto::cb::GameEvent::kLimitedCrafting, value ? 1.0f : 0.0f});
     // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)

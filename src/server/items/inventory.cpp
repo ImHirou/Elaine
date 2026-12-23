@@ -506,8 +506,9 @@ void Menu::own_grid_changed(const Ctx& cx) {
 // and onQuickCraft: checkTakeAchievements) - whatever was taken, and however little of it.
 void Menu::award_used(item::RecipeTable table, std::span<const ItemStack> items, const Ctx& cx) {
     const u32 row = std::exchange(used_[kind_ != Kind::kInventory], item::kNoRecipe);
-    if (row != item::kNoRecipe && cx.w && cx.w->recipe_used)
-        cx.w->recipe_used(cx.w->game, cx.w->player, recipe_number(table, row), items);
+    if (row == item::kNoRecipe) return;
+    cx.fx.push_back({Effect::kRecipeUsed, false, false, static_cast<u8>(items.size()), recipe_number(table, row), {}});
+    for (const ItemStack& s : items) cx.fx.push_back({Effect::kRecipeItem, false, false, 0, 0, s});
 }
 
 void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
@@ -561,7 +562,7 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     }
     if (kind_of(slot) != SlotKind::kResult) return;
     // ResultSlot.checkTakeAchievements: "carried.onCraftedBy(player, removeCount)" - a map that was made larger becomes
-    // that map. (Statistics are not counted here.) Then the recipe it was made by: awardUsedRecipes.
+    // that map. (It is counted by now: check_take.) Then the recipe it was made by: awardUsedRecipes.
     if (taken && !taken->empty() && cx.w) cx.w->crafted(cx.w->game, *taken);
     const bool table = kind_ == Kind::kCrafting;
     ItemStack* grid = table ? table_ : craft;
@@ -1323,6 +1324,14 @@ void Menu::own_removed(const Ctx& cx) {
     if (!cursor.empty()) inv.place_back(cursor.take(), cx.creative, cx.fx);
     result_ = {};
     for (ItemStack& cell : craft) inv.place_back(cell.take(), cx.creative, cx.fx);
+}
+
+void Menu::forget() {
+    for (ItemStack& s : inv.items) s = {};
+    inv.selected = 0;
+    for (ItemStack& cell : craft) cell = {};
+    carried = {}, own_carried_ = {}, result_ = {};
+    used_[0] = item::kNoRecipe;
 }
 
 void Menu::leave(Effects& fx) {

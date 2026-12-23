@@ -251,11 +251,11 @@ void Menu::lay_recipe(StackedItems& have, const Placement& needs, bool there, bo
 
 bool Menu::place_recipe(item::RecipeTable table, u32 row, bool all, const Ctx& cx) {
     c_ = cx.c;
-    // (A recipe of another kind than the menu's - which no client's book shows there - runs vanilla into a ClassCastException,
-    // for it is asked whether it matches what it cannot read. A furnace asks no more than that a recipe is made of one stack.)
+    // (Of another kind than the menu's - which no client's book shows there - nothing comes. Nor is one laid in vanilla: where
+    // there is enough for it recipeMatches throws, a "checkcast" to what it is not; only where there is not is the grid cleared,
+    // for a ghost.)
     const bool furnace = kind_ == Kind::kFurnace;
-    const bool fits = furnace ? table == item::RecipeTable::kCooking || table == item::RecipeTable::kStonecutting
-                              : has_book() && table == item::RecipeTable::kCrafting;
+    const bool fits = furnace ? table == item::RecipeTable::kCooking : has_book() && table == item::RecipeTable::kCrafting;
     if (!fits) return false;
     const Placement needs = item::placement_of(table, row);
     if (needs.slot_count == 0) return false;  // isImpossibleToPlace

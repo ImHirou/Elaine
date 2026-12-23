@@ -234,12 +234,15 @@ classes it holds to a digest (`PORTED`: a version that changes one of them stops
 `recipe_book.cpp` reads that table.
 
 - **Which recipe it was.** Whatever makes something finds a row of a table of `item/recipes.hpp` - `item::craft`'s `recipe`, `item::Smelting::recipe`,
-  `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself: `Menu::award_used` where
-  something is taken, before anything is used up, by way of `MenuWorld::recipe_used`; a furnace by `Game::furnace_taken`. A new place that crafts for a player asks
-  `Game::may_make` before it shows a result and does what `Game::menu_recipe_used` does when it is taken (`RecipeCraftingHolder`).
+  `item::stonecut_recipe`, `item::smith`'s - and `recipe_number(RecipeTable, row)` is its number. A menu says it by itself (`Menu::award_used`): behind the statistic of what is taken, an effect with what lay in the grid
+  (`Effect::kRecipeUsed`), done with the click's others in their order; a furnace by `Game::furnace_taken`. A new place that crafts for a player asks
+  `Game::may_make` before it shows a result and calls `Game::recipe_used` when it is taken (`RecipeCraftingHolder`).
 - **Learning goes through `Game::award_recipes`**, forgetting through `reset_recipes`: they tell the client, count what vanilla counts - displays,
   not recipes - and say `RECIPE_UNLOCKED`, which may award, and so come back in before the packet has gone out. For one that is known
   it is a bit test and allocates nothing: every stick that is made asks.
+- **What a book is told of many recipes is made once** (`BookFrames`): a frame is known by the bits of what is in it and kept for whoever is to be told the
+  very same - all whom `/recipe give @a *` reaches, all who join knowing the same. A long one is stored for the first, who may be the only one, and
+  deflated for the second (the numbers: `recipe_book.hpp`).
 - **A recipe laid into a grid** (`Menu::place_recipe`, `place_recipe.cpp`) is `ServerPlaceRecipe` whole. What serves which ingredient is
   `StackedItems`, vanilla's search by words of bits; of several items that would do vanilla takes whichever its hash map has first, and here it is the
   one that lies first in the inventory. While a crafting table's grid is filled its result is not worked out (`placing_`); the player's own is told with
@@ -253,9 +256,11 @@ classes it holds to a digest (`PORTED`: a version that changes one of them stops
 Compared by `compare.py records_probe -k recipe` (and `-k knowledge_book`, `-k limited_crafting`): `recipe_table` holds every display to the real server's,
 field by field.
 
-**Where this differs from vanilla.** A recipe of another kind than the menu's - no client shows one there - runs vanilla into a `ClassCastException`, which it
-logs; here nothing is done. And who is on the way to another dimension in the loop in which `limited_crafting` changes is told nothing of it until it joins again: each
-game tells the players it has. (What the client does with it is show or hide what it could not make anyway: the server asks its own copy.)
+**Where this differs from vanilla.** A recipe of another kind than the menu's - no client's book shows one there -: nothing is done. Vanilla lays none
+either: with enough for it it throws (`recipeMatches` casts it to what it is not), and only where there is not enough it clears the grid and sends the ghost.
+
+`limited_crafting` is told where vanilla tells it, when it changes and at the join, and at no crossing: a client forgets it with every `respawn`
+(`ClientPacketListener.handleRespawn`), on either server, and nothing in it reads it.
 
 ## What is left out
 

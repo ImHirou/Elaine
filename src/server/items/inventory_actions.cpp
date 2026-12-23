@@ -409,6 +409,15 @@ void Game::apply_effects(u32 pi) {
                 award_stat(pi, stat::gen::kTradedWithVillager);
                 break;
             case Effect::kCrafted: award_stat(pi, stat::crafted(fx.value), fx.slot); break;
+            case Effect::kRecipeUsed: {  // (server/records/recipe_book.cpp)
+                ItemStack items[9];
+                const RecipeNumber recipe = fx.value;
+                const u32 n = std::min<u32>(fx.slot, static_cast<u32>(std::size(items)));
+                for (u32 k = 0; k < n && i + 1 < doing.size(); ++k) items[k] = std::move(doing[++i].stack);
+                recipe_used(pi, recipe, {items, n});
+                break;
+            }
+            case Effect::kRecipeItem: break;  // (one behind the other's, which has taken it)
             case Effect::kPotionTaken: Criteria::brewed_potion(*this, pi, static_cast<i32>(fx.value) - 1); break;
         }
     }

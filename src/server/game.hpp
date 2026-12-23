@@ -3336,11 +3336,12 @@ class Game {
     i32 award_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     i32 reset_recipes(u32 pi, std::span<const RecipeNumber> recipes);
     void send_recipe_book(u32 pi);  // ServerRecipeBook.sendInitialRecipeBook
-    // Whatever makes something by a recipe asks the first before and says the second behind (RecipeCraftingHolder); a menu does
-    // by way of its MenuWorld.
+    BookFrames book_frames_;        // what several players are told of their books, made once
+    // Whatever makes something by a recipe asks may_make before and says recipe_used behind (RecipeCraftingHolder); a menu does
+    // by way of its MenuWorld, and of Effect::kRecipeUsed.
     bool may_make(u32 pi, RecipeNumber recipe) const;
     static bool menu_may_make(void* game, u32 pi, RecipeNumber recipe);
-    static void menu_recipe_used(void* game, u32 pi, RecipeNumber recipe, std::span<const ItemStack> items);
+    void recipe_used(u32 pi, RecipeNumber recipe, std::span<const ItemStack> items);
     void furnace_taken(u32 pi);
     void on_place_recipe(u32 pi, const proto::sb::PlaceRecipe& c);
     void on_recipe_seen(u32 pi, const proto::sb::RecipeBookSeenRecipe& c);
@@ -5598,7 +5599,7 @@ class Game {
     void map_crafted(ItemStack& stack, bool refused = false);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
-    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted, 0, &Game::menu_may_make, &Game::menu_recipe_used};
+    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted, 0, &Game::menu_may_make};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();

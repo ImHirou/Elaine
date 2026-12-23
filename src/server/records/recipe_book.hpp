@@ -8,6 +8,7 @@
 
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "base/types.hpp"
@@ -30,21 +31,83 @@ std::span<const RecipeNumber> learnable_recipes();  // RecipeManager.getLearnabl
 // RecipeManager.getRecipeFromDisplay: whose display that is; kNoRecipe of a number that is none's.
 RecipeNumber recipe_of_display(u32 display);
 
+// A bit a recipe.
+struct RecipeSet {
+    static constexpr u32 kWords = 32;  // (recipe_book.cpp holds the recipes to it)
+    u64 words[kWords] = {};
+
+    bool operator==(const RecipeSet&) const = default;
+    bool has(u32 n) const { return n < kWords * 64 && (words[n / 64] >> n % 64 & 1); }
+    void put(u32 n) {
+        if (n < kWords * 64) words[n / 64] |= 1ull << n % 64;
+    }
+    void drop(u32 n) {
+        if (n < kWords * 64) words[n / 64] &= ~(1ull << n % 64);
+    }
+    template <class F>
+    void each(F&& f) const {  // f(number), in the order of the numbers
+        for (u32 w = 0; w < kWords; ++w)
+            for (u64 left = words[w]; left; left &= left - 1)
+                f(static_cast<RecipeNumber>(w * 64 + static_cast<u32>(__builtin_ctzll(left))));
+    }
+};
+
+// The packets of a book that say much, for whoever is to be told the very same: made once (AGENTS.md, "Serialize once"). `/recipe
+// give @a *` is one frame for all who knew the same, and who joins knowing all shares it with the next. A few of them are kept,
+// each known by what is in it; the one that was wanted longest ago goes.
+//
+// Whether anybody else will want it nobody knows when it is wanted first. What it costs to frame a book of so many recipes, with
+// AES at 3 ns a byte (a thread's CPU time, the best of 200, of recipes drawn at random; the machine had other work):
+//     recipes    stored              level 1             level 4 (the server's: proto/frame.cpp)
+//      100        5.0 KB   16 us     2.1 KB   51 us      2.1 KB     90 us
+//      900       51   KB  156 us    15   KB  478 us     15   KB    860 us
+//     1700       97   KB  293 us    27   KB  850 us     26   KB   1487 us
+// So a long one is stored for the first - who may be the only one -, and deflated for the second, and kept: from the third on it
+// is a copy. One of up to kLong is deflated at once.
+class BookFrames {
+  public:
+    enum class What : u8 {
+        kAll,   // sendInitialRecipeBook: in the place of all its client has; as new those of `as_new`
+        kMore,  // addRecipes: each as new, and with a toast where the recipe asks for one
+        kLess,  // removeRecipes
+    };
+    static constexpr usize kWorth = 1024;  // what is shorter is written for each by itself (at the most some 25 us)
+    static constexpr usize kLong = 8192;
+    static constexpr u32 kMost = 8;  // (of 27 KB at the most, each)
+    void write(base::ByteBuf& out, i32 threshold, What what, const RecipeSet& recipes, const RecipeSet& as_new = {});
+
+    u32 deflated = 0;  // how many were made to be kept
+
+  private:
+    struct Kept {
+        What what;
+        i32 threshold;
+        u64 hash;
+        RecipeSet recipes, as_new;
+        u64 wanted;           // when last, by clock_
+        base::ByteBuf frame;  // nothing yet: it was wanted once, and is long
+    };
+    std::vector<Kept> kept_;
+    u64 clock_ = 0;
+    base::ByteBuf body_;
+};
+
 class RecipeBook {
   public:
     // RecipeBookType: which screen's book. Two settings each (RecipeBookSettings).
     enum Type : u8 { kCrafting, kFurnace, kBlastFurnace, kSmoker };
     static constexpr u8 kOpen = 1, kFiltering = 2;
 
-    bool knows(RecipeNumber recipe) const { return has(known_, recipe); }  // RecipeBook.contains
-    bool highlighted(RecipeNumber recipe) const { return has(highlight_, recipe); }
-    void add(RecipeNumber recipe) { put(known_, recipe), put(highlight_, recipe); }  // add and addHighlight
-    void remove(RecipeNumber recipe) { drop(known_, recipe), drop(highlight_, recipe); }
-    void seen(RecipeNumber recipe) { drop(highlight_, recipe); }  // removeHighlight
+    bool knows(RecipeNumber recipe) const { return known_.has(recipe); }  // RecipeBook.contains
+    bool highlighted(RecipeNumber recipe) const { return highlight_.has(recipe); }
+    void add(RecipeNumber recipe) { known_.put(recipe), highlight_.put(recipe); }  // add and addHighlight
+    void remove(RecipeNumber recipe) { known_.drop(recipe), highlight_.drop(recipe); }
+    void seen(RecipeNumber recipe) { highlight_.drop(recipe); }  // removeHighlight
+    const RecipeSet& known() const { return known_; }
+    const RecipeSet& highlights() const { return highlight_; }
     template <class F>
-    void each_known(F&& f) const {  // f(number), in the order of the numbers
-        for (u32 w = 0; w < kWords; ++w)
-            for (u64 left = known_[w]; left; left &= left - 1) f(static_cast<RecipeNumber>(w * 64 + ctz(left)));
+    void each_known(F&& f) const {
+        known_.each(f);
     }
     // setBookSetting; the eight settings as `recipe_book_settings` has them: two bits a type.
     void set(Type type, bool open, bool filtering) {
@@ -59,17 +122,7 @@ class RecipeBook {
     bool load(std::span<const u8> bytes);
 
   private:
-    static constexpr u32 kWords = 32;  // (recipe_book.cpp holds the recipes to it)
-    static u32 ctz(u64 v) { return static_cast<u32>(__builtin_ctzll(v)); }
-    static bool has(const u64 (&set)[kWords], u32 n) { return n < kWords * 64 && (set[n / 64] >> n % 64 & 1); }
-    static void put(u64 (&set)[kWords], u32 n) {
-        if (n < kWords * 64) set[n / 64] |= 1ull << n % 64;
-    }
-    static void drop(u64 (&set)[kWords], u32 n) {
-        if (n < kWords * 64) set[n / 64] &= ~(1ull << n % 64);
-    }
-
-    u64 known_[kWords] = {}, highlight_[kWords] = {};
+    RecipeSet known_, highlight_;
     u8 settings_ = 0;
 };
 

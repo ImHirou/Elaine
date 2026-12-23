@@ -110,6 +110,10 @@ struct Effect {
         // ItemStack.onCraftedBy(player, count): the statistic ITEM_CRAFTED of the item `value` - air, too, of a stack that has
         // moved away whole -, by `slot` more: by nothing, where vanilla counts nothing (and says it all the same)
         kCrafted,
+        // ResultContainer.awardUsedRecipes, behind the statistic of what was taken: the recipe `value` (a RecipeNumber) made it,
+        // of what lay in the grid then - the `slot` stacks behind this one, a kRecipeItem each (Game::recipe_used)
+        kRecipeUsed,
+        kRecipeItem,
         // BrewingStandMenu$PotionSlot.onTake: "CriteriaTriggers.BREWED_POTION.trigger(player, potionContents)" - `value`: its
         // potion's id and one, 0: it names none
         kPotionTaken,
@@ -212,9 +216,6 @@ struct MenuWorld : item::CraftWorld {
     // RecipeCraftingHolder.setRecipeUsed(player, recipe): may that player make what the recipe makes? (The rule
     // limited_crafting.)
     bool (*may_make)(void* game, u32 player, RecipeNumber recipe) = nullptr;
-    // ...awardUsedRecipes(player, items): what a recipe made was taken, and that lay in the grid. (It may reward: a stack more in
-    // the inventory, not in a grid.)
-    void (*recipe_used)(void* game, u32 player, RecipeNumber recipe, std::span<const ItemStack> items) = nullptr;
 };
 
 class Menu {
@@ -308,6 +309,9 @@ class Menu {
     // (PlayerList.remove) - so both cursors and the crafting grids are dropped
     // (dropOrPlaceInInventory), and the player's own menu is what is left.
     void leave(Effects& fx);
+    // ...and of who comes back from the dead (ServerPlayer.restoreFrom(old, false): a new inventory, a new menu): nothing is left
+    // in it, whatever its client has had put away since what it carried fell.
+    void forget();
     // InventoryMenu.removed, of a player that stays one - it changes dimension (Player.remove(CHANGED_DIMENSION),
     // before doCloseContainer): the cursor of its own menu and its crafting grid go back into the inventory,
     // whichever menu is open (dropOrPlaceInInventory: placed, and what does not fit dropped).
@@ -527,9 +531,8 @@ class Menu {
     static constexpr u32 kBundleShare = 8;
     static constexpr u32 kOfferAsked = 32;  // ...and to ask an offer whether two stacks pay for it is as much as so many bytes
     // ...and to lay a recipe into the grid as so many, with a few for each step of the search for what serves which ingredient
-    // (place_recipe). Of steps a click comes to 26 100 at the most, by its loops: forty-five kinds of items, nine ingredients
-    // that take all of them, thirteen halvings of how often. (Chosen, not measured: of a plain recipe some six are paid for with
-    // a tick.)
+    // (place_recipe). The most that any recipe there is comes to, with forty-five kinds of what it takes: 4809 steps, 22 us (the
+    // logs of a soul campfire). Of a plain one some six are paid for with a tick.
     static constexpr u32 kPlacing = 16u << 10, kPlacingStep = 8;
     void works(const ItemStack* in, u32 n, u32 times = 1) {
         for (u32 k = 0; k < n; ++k) worked_ += static_cast<u64>(item::patch_bytes(in[k])) * times;

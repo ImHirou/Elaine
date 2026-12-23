@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <bit>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "item/recipes.hpp"
@@ -351,21 +352,26 @@ TEST(StackedItems, TheMostThatCanBeMadeIsOfOneItemForEachIngredient) {
     EXPECT_EQ(have.biggest(stick), 6);  // thirteen of oak: six and six
 }
 
-// The worst a client can carry for the search: forty-five kinds, all of which any ingredient takes, of nine ingredients of
-// which one takes none of them. What it costs has a bound.
-TEST(StackedItems, ASearchEnds) {
-    const u16 any_planks = ingredient("stick"), wheat = ingredient("bread");
-    std::vector<u32> planks;
-    for (u32 i = 0; i < world::item_count() && planks.size() < StackedItems::kMost; ++i)
-        if (item::accepts(any_planks, i)) planks.push_back(i);
-    ASSERT_GE(planks.size(), 10u);
+// The worst there is: of every recipe with forty-five kinds of what it takes, a soul campfire's logs make the search the longest
+// - 4809 steps for all that one click asks.
+TEST(StackedItems, WhatAClickCostsHasABound) {
+    const rb::Recipe& r = row_of("soul_campfire");
+    const Placement p = item::placement_of(RecipeTable::kCrafting, r.row);
     StackedItems have;
-    for (const u32 i : planks) have.account(i, 64);
-    const Placement p =
-        needing({any_planks, any_planks, any_planks, any_planks, any_planks, any_planks, any_planks, any_planks, wheat});
-    EXPECT_FALSE(have.can_craft(p, 1));
-    EXPECT_EQ(have.biggest(p), 0);
-    EXPECT_LT(have.steps, 20000u);
+    u32 kinds = 0;
+    for (u32 i = 0; i < world::item_count() && kinds < StackedItems::kMost; ++i) {
+        bool takes = false;
+        for (u32 k = 0; k < p.count; ++k) takes |= item::accepts(p.ingredients[k], i);
+        if (takes) have.account(i, 1 + (i * 7) % 64), ++kinds;
+    }
+    ASSERT_GE(kinds, 40u);
+    u16 used[9];
+    have.can_craft(p, 1);
+    const i32 most = have.biggest(p);
+    have.can_craft(p, most, used);
+    have.can_craft(p, std::min(most, 16), used);
+    EXPECT_GT(have.steps, 0u);
+    EXPECT_LT(have.steps, 6000u);
 }
 
 TEST(PlaceRecipe, ASmallPatternLiesInTheMiddle) {
@@ -411,16 +417,27 @@ struct Fixture {
     Furnace furnace;
     Containers c;
     bool creative = false;
-    // The game behind the menu: which recipe may not be made, and which were.
+    // The game behind the menu: which recipe may not be made.
     RecipeNumber forbidden = kNoRecipe;
-    std::vector<Used> used;
-    server::MenuWorld world{{this, nullptr}, [](void*, ItemStack&) {}, 0, &may, &was_used};
+    server::MenuWorld world{{this, nullptr}, [](void*, ItemStack&) {}, 0, &may};
 
     static bool may(void* game, u32, RecipeNumber recipe) { return recipe != static_cast<Fixture*>(game)->forbidden; }
-    static void was_used(void* game, u32, RecipeNumber recipe, std::span<const ItemStack> items) {
-        Used u{std::string(server::recipe_id(recipe)), {}};
-        for (const ItemStack& s : items) u.items.push_back(is(s));
-        static_cast<Fixture*>(game)->used.push_back(u);
+    // What was made by which recipe, of what (Effect::kRecipeUsed and the stacks behind it) - each behind a statistic of its own.
+    std::vector<Used> used() const {
+        std::vector<Used> out;
+        bool counted = false;
+        for (usize i = 0; i < fx.size(); ++i) {
+            counted |= fx[i].kind == Effect::kCrafted;
+            if (fx[i].kind != Effect::kRecipeUsed) continue;
+            EXPECT_TRUE(std::exchange(counted, false)) << "onCraftedBy comes first";
+            Used u{std::string(server::recipe_id(fx[i].value)), {}};
+            for (u32 k = 1; k <= fx[i].slot; ++k) {
+                EXPECT_TRUE(i + k < fx.size() && fx[i + k].kind == Effect::kRecipeItem);
+                u.items.push_back(is(fx[i + k].stack));
+            }
+            out.push_back(u);
+        }
+        return out;
     }
     Menu::Ctx cx() { return {creative, fx, c, 0, &world}; }
     void open_table() { m.open(Menu::Kind::kCrafting, 3); }
@@ -550,11 +567,12 @@ TEST(PlaceRecipe, ThePlayersOwnGridTellsItsResultAsItIsFilled) {
     f.m.inv.items[0] = ItemStack(it::kOakPlanks, 2);
     EXPECT_FALSE(f.place("stick"));
     EXPECT_EQ(f.grid(5), (std::vector<Is>{{it::kStick, 4}, {it::kOakPlanks, 1}, kNothing, {it::kOakPlanks, 1}, kNothing}));
-    // InventoryMenu.slotsChanged runs for every cell that is set: four emptied, two filled.
+    // InventoryMenu.slotsChanged runs for every cell that is set: four emptied, two filled - of which the first alone, one
+    // plank, makes a button.
     std::vector<Is> told;
     for (const Effect& e : f.fx)
         if (e.kind == Effect::kSetSlot) told.push_back(is(e.stack));
-    EXPECT_EQ(told, (std::vector<Is>{kNothing, kNothing, kNothing, kNothing, kNothing, {it::kStick, 4}}));
+    EXPECT_EQ(told, (std::vector<Is>{kNothing, kNothing, kNothing, kNothing, {it::kOakButton, 1}, {it::kStick, 4}}));
 }
 
 TEST(PlaceRecipe, IntoAFurnace) {
@@ -588,8 +606,14 @@ TEST(PlaceRecipe, OfAnotherKindOfMenuDoesNothing) {
     EXPECT_EQ(is(f.furnace.items[Furnace::kInput]), kNothing);
     EXPECT_EQ(is(f.m.inv.items[0]), (Is{it::kOakPlanks, 2}));
     EXPECT_EQ(is(f.m.inv.items[1]), (Is{it::kIronOre, 2}));
-    f.m.open(Menu::Kind::kStonecutter, 4);
-    EXPECT_FALSE(f.m.has_book());
+    // A furnace cooks: what a stonecutter cuts of the one stack it takes is no recipe of it (AbstractCookingRecipe).
+    f.m.inv.items[2] = ItemStack(it::kStone, 4);
+    EXPECT_FALSE(f.place("stone_slab_from_stone_stonecutting"));
+    EXPECT_EQ(is(f.furnace.items[Furnace::kInput]), kNothing);
+    EXPECT_EQ(is(f.m.inv.items[2]), (Is{it::kStone, 4}));
+    Fixture g;
+    g.m.open(Menu::Kind::kStonecutter, 4);
+    EXPECT_FALSE(g.m.has_book());
 }
 
 // ---------------------------------------------------------------------------- which recipe it was
@@ -599,17 +623,17 @@ TEST(RecipeUsed, IsSaidOnceForEachThatIsTakenBeforeAnythingIsUsedUp) {
     f.m.inv.items[0] = ItemStack(it::kOakPlanks, 4);
     f.open_table();
     EXPECT_FALSE(f.place("stick", true));
-    EXPECT_TRUE(f.used.empty());
+    EXPECT_TRUE(f.used().empty());
     EXPECT_TRUE(f.m.click(0, 0, C::kPickup, f.cx()));
-    ASSERT_EQ(f.used.size(), 1u);
-    EXPECT_EQ(f.used[0].recipe, "minecraft:stick");
+    ASSERT_EQ(f.used().size(), 1u);
+    EXPECT_EQ(f.used()[0].recipe, "minecraft:stick");
     std::vector<Is> grid(9, kNothing);
     grid[1] = grid[4] = {it::kOakPlanks, 2};
-    EXPECT_EQ(f.used[0].items, grid);
+    EXPECT_EQ(f.used()[0].items, grid);
     EXPECT_TRUE(f.m.click(0, 0, C::kQuickMove, f.cx()));  // the other one, by a shift-click
-    ASSERT_EQ(f.used.size(), 2u);
+    ASSERT_EQ(f.used().size(), 2u);
     grid[1] = grid[4] = {it::kOakPlanks, 1};
-    EXPECT_EQ(f.used[1].items, grid);
+    EXPECT_EQ(f.used()[1].items, grid);
 }
 
 TEST(RecipeUsed, OfAStonecutterAndASmithingTable) {
@@ -619,10 +643,10 @@ TEST(RecipeUsed, OfAStonecutterAndASmithingTable) {
     f.m.at(0) = ItemStack(it::kStone, 2);
     EXPECT_TRUE(f.m.button(0, f.cx()));
     EXPECT_TRUE(f.m.click(1, 0, C::kPickup, f.cx()));
-    ASSERT_EQ(f.used.size(), 1u);
+    ASSERT_EQ(f.used().size(), 1u);
     const u32 row = item::stonecut_recipe(ItemStack(it::kStone, 1), 0);
-    EXPECT_EQ(f.used[0].recipe, server::recipe_id(server::recipe_number(RecipeTable::kStonecutting, row)));
-    EXPECT_EQ(f.used[0].items, (std::vector<Is>{{it::kStone, 2}}));
+    EXPECT_EQ(f.used()[0].recipe, server::recipe_id(server::recipe_number(RecipeTable::kStonecutting, row)));
+    EXPECT_EQ(f.used()[0].items, (std::vector<Is>{{it::kStone, 2}}));
 
     Fixture g;
     g.m.inv.items[0] = ItemStack(it::kNetheriteUpgradeSmithingTemplate, 1);
@@ -632,9 +656,9 @@ TEST(RecipeUsed, OfAStonecutterAndASmithingTable) {
     for (i32 slot = 31; slot < 34; ++slot) EXPECT_TRUE(g.m.click(slot, 0, C::kQuickMove, g.cx()));  // (the hotbar's first three)
     ASSERT_EQ(is(g.m.at(3)), (Is{it::kNetheriteSword, 1}));
     EXPECT_TRUE(g.m.click(3, 0, C::kPickup, g.cx()));
-    ASSERT_EQ(g.used.size(), 1u);
-    EXPECT_EQ(g.used[0].recipe, "minecraft:netherite_sword_smithing");
-    EXPECT_EQ(g.used[0].items,
+    ASSERT_EQ(g.used().size(), 1u);
+    EXPECT_EQ(g.used()[0].recipe, "minecraft:netherite_sword_smithing");
+    EXPECT_EQ(g.used()[0].items,
               (std::vector<Is>{{it::kNetheriteUpgradeSmithingTemplate, 1}, {it::kDiamondSword, 1}, {it::kNetheriteIngot, 1}}));
 }
 
@@ -747,6 +771,57 @@ TEST(RecipePackets, AsAClientReadsThem) {
     EXPECT_EQ(body_of(ids::play::cb::kRecipeBookSettings, cb::RecipeBookSettings{0b10'00'01'11}),
               (Bytes{1, 1, 1, 0, 0, 0, 0, 1}));
     EXPECT_EQ(body_of(ids::play::cb::kPlaceGhostRecipe, cb::PlaceGhostRecipe{7, one}), (Bytes{7, 0xAA, 0xBB}));
+}
+
+// What several are told is made once: the first is sent a long one as it is - nobody else may want it -, the second has it
+// deflated and kept, and from then on it is a copy. All three read the same.
+TEST(BookFrames, AreMadeOnceForWhoeverWantsTheVerySame) {
+    using What = server::BookFrames::What;
+    constexpr i32 kThreshold = 256;
+    server::RecipeSet all, less;
+    for (const RecipeNumber n : server::learnable_recipes()) all.put(n);
+    less = all, less.drop(server::find_recipe("minecraft:stick"));
+    server::BookFrames frames;
+    const auto sent = [&](What what, const server::RecipeSet& recipes, const server::RecipeSet& as_new, bool stored) {
+        base::ByteBuf out;
+        frames.write(out, kThreshold, what, recipes, as_new);
+        std::span<const u8> frame, body;
+        u32 used = 0;
+        EXPECT_EQ(frame_split(out.data, out.data + out.len, kMaxFrame, frame, used), FrameStatus::Ok);
+        EXPECT_EQ(used, out.len);
+        EXPECT_EQ(frame[0] == 0, stored);
+        EXPECT_TRUE(frame_inflate(frame, kThreshold, body));
+        return Bytes(body.begin(), body.end());
+    };
+    // ...as the packet says it: how many, each with its flags, and whether it takes the place of all.
+    Bytes expected = var(ids::play::cb::kRecipeBookAdd) + var(rb::kDisplayCount);
+    for (u32 d = 0; d < rb::kDisplayCount; ++d) expected = expected + entry_of(d) + Bytes{2};
+    expected = expected + Bytes{1};
+    EXPECT_EQ(sent(What::kAll, all, all, true), expected);
+    EXPECT_EQ(frames.deflated, 0u);
+    EXPECT_EQ(sent(What::kAll, all, all, false), expected);
+    EXPECT_EQ(sent(What::kAll, all, all, false), expected);
+    EXPECT_EQ(frames.deflated, 1u);
+    // Another book by one recipe, one that is new to nobody, and what is given are other packets.
+    EXPECT_NE(sent(What::kAll, less, less, true), expected);
+    EXPECT_NE(sent(What::kAll, all, {}, true), expected);
+    const Bytes given = sent(What::kMore, all, {}, true);
+    EXPECT_EQ(given.size(), expected.size());
+    EXPECT_EQ(given.back(), 0);
+    EXPECT_EQ(frames.deflated, 1u);
+    // What is taken away is short, and deflated at once.
+    Bytes removed = var(ids::play::cb::kRecipeBookRemove) + var(rb::kDisplayCount);
+    for (u32 d = 0; d < rb::kDisplayCount; ++d) removed = removed + var(d);
+    EXPECT_EQ(sent(What::kLess, all, {}, false), removed);
+    EXPECT_EQ(sent(What::kLess, all, {}, false), removed);
+    EXPECT_EQ(frames.deflated, 2u);
+    // As many others as are kept, and the first is forgotten: wanted once more, it is as if it were for the first time.
+    for (u32 k = 0; k < server::BookFrames::kMost; ++k) {
+        server::RecipeSet other = all;
+        other.drop(server::learnable_recipes()[k]);
+        sent(What::kAll, other, {}, true);
+    }
+    EXPECT_EQ(sent(What::kAll, all, all, true), expected);
 }
 
 TEST(RecipePackets, OfAClient) {
