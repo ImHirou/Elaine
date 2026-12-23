@@ -88,9 +88,11 @@ that called it: `mob_vex.cpp`. `owner_of`, `owner_ref` and `root_owner` know all
 - **`put_on_shoulder(pi, side, tag)` is the one writer** (`setShoulderEntityLeft`, `Right`): with the tag goes what everybody who sees the
   player is shown, the coat of the parrot it names (`entity::Cold::shoulder_parrot`: DATA_SHOULDER_PARROT_LEFT and `_RIGHT`, a variant and
   one, 0 for nobody), and whether it is heard (`Shoulder::voice`).
-- **`sit_on_shoulder(pi, row)`** says no to who rides, flies, or stands in water or powder snow, and to a third. The mob is the caller's to
+- **`sit_on_shoulder(pi, row)`** says no to who rides, does not stand on the ground, or is in water or powder snow, and to a third (that
+  its owner does not fly is the goal's to ask). The mob is the caller's to
   take away, behind its own tick (`ParrotOwn::landed`, the class's `after` hook): nothing in the middle of a tick loses its row.
-- **`empty_shoulders(pi)`** (`removeEntitiesOnShoulder`) takes both off, the left one first, seven tenths of a block over the player's feet,
+- **`empty_shoulders(pi)`** (`removeEntitiesOnShoulder`) takes both off, the left one first, seven tenths of a block over the player's feet
+  - in the player's own tick over where its travel on the server has just taken it (`Player::own.at`), not where its client is -,
   and does nothing until twenty-one ticks after the last sat down. Who calls it: a hit, ahead of what the difficulty makes of it - one that
   hurts nobody in peace has them off -, a death, riptide, becoming a spectator, and the end of the player's tick (`tick_shoulders`: fallen
   more than half a block, in water or powder snow, flying, asleep). A new way for a player to be thrown about is asked in the jar whether it
