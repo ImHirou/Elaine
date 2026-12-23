@@ -5,6 +5,7 @@
 // (spawnMobsForChunkGeneration). What spawns is a biome's list, or a structure's own (proto::gen::spawning); where it may, is
 // server/mobs/spawn_rules.cpp's. A type spawns when it has a mind (gen_mobs.PORTED_MOBS) and its rules are entered
 // (gen_spawning.RULES): the others are drawn as vanilla draws them and make nothing.
+#include <array>
 #include <bit>
 #include <cmath>
 
@@ -37,19 +38,26 @@ ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
 // where it spawned for ever, as nothing would take it away again (Mob.checkDespawn is a mind's).
 constexpr bool natural(u32 type) { return (sp::kTypes[type].flags & sp::kNatural) && mobs::kMobOf[type] != mobs::kNoMob; }
 
-// The categories that have a type which is made. One that has none would try, and fail, in every chunk on
-// every tick, as nothing ever fills its cap: it is not tried.
-constexpr u32 kNaturalCategories = [] {
-    u32 mask = 0;
+// The categories of which a list - a biome's, a structure's - has a type that is made.
+constexpr bool has_natural(const sp::List& list) {
+    for (u32 i = 0; i < list.count; ++i)
+        if (natural(sp::kEntries[list.first + i].type)) return true;
+    return false;
+}
+constexpr auto kNaturalOfBiome = [] {
+    std::array<u8, sp::kBiomes> of{};
+    static_assert(sp::kCategories <= 8);
     for (u32 b = 0; b < sp::kBiomes; ++b)
         for (u32 c = 0; c < sp::kCategories; ++c)
-            for (u32 i = 0; i < sp::kSpawns[b][c].count; ++i)
-                if (natural(sp::kEntries[sp::kSpawns[b][c].first + i].type)) mask |= 1u << c;
-    for (const auto& structure : sp::kOverrides)
+            if (c != sp::kMisc && has_natural(sp::kSpawns[b][c])) of[b] |= static_cast<u8>(1u << c);
+    return of;
+}();
+constexpr auto kNaturalOfStructure = [] {
+    std::array<u8, std::size(sp::kOverrides)> of{};
+    for (u32 s = 0; s < of.size(); ++s)
         for (u32 c = 0; c < sp::kCategories; ++c)
-            for (u32 i = 0; i < structure[c].list.count; ++i)
-                if (natural(sp::kEntries[structure[c].list.first + i].type)) mask |= 1u << c;
-    return mask & ~(1u << sp::kMisc);
+            if (c != sp::kMisc && has_natural(sp::kOverrides[s][c].list)) of[s] |= static_cast<u8>(1u << c);
+    return of;
 }();
 
 // MobSpawnSettings.getMobsToSpawn(category) of the biome at a place: what a chunk is made with
@@ -82,6 +90,21 @@ constexpr bool costs_somewhere(u32 type) {
 }  // namespace
 
 // ---------------------------------------------------------------------------- what spawns where
+
+u32 natural_categories(const world::Chunk& c) {
+    u32 mask = 0;
+    const auto add = [&](u32 biome) { mask |= biome < sp::kBiomes ? kNaturalOfBiome[biome] : 0u; };
+    for (u32 s = 0; s < c.sections_count; ++s) {
+        const world::BiomeSection* many = c.biomes ? &c.biomes[s] : nullptr;
+        if (LIKELY(!many || many->count == 0))
+            add(c.biome[s]);
+        else
+            for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
+    }
+    for (const world::StructureBox& b : world::boxes_of(c))
+        if (const u8 row = sp::kOverrideOf[b.structure]; row != sp::kNoOverride) mask |= kNaturalOfStructure[row];
+    return mask;
+}
 
 const sp::List* structure_spawns(std::span<const world::StructureBox> boxes, u32 category, u32 x, i32 y, u32 z,
                                  bool on_nether_bricks) {
@@ -233,7 +256,7 @@ void Game::tick_spawning() {
     u32 open = 0;
     for (u32 c = 0; c < sp::kCategories; ++c) {
         const sp::Category& cat = sp::kCategory[c];
-        if (!(kNaturalCategories >> c & 1)) continue;
+        if (!(spawn_categories_ >> c & 1)) continue;  // (nothing would ever fill it)
         if ((!enemies && !cat.friendly) || (!persistent && cat.persistent)) continue;
         if (counts[c] >= static_cast<u32>(cat.max) * spawn_area_.size() / kMagicNumber) continue;
         open |= 1u << c;
@@ -295,8 +318,8 @@ void Game::tick_spawning() {
 
 // "chunk.incrementInhabitedTime()" (ServerChunkCache.tickSpawningChunk): every chunk that ticks and has a player near enough for
 // mobs to spawn grows a tick older with each - whether the rules let any come or not. Counted here by turns, a sixty-fourth of
-// the area's table in a tick and sixty-four ticks at once: what it is asked for grows over fifty hours, and vanilla's own
-// walk over every such chunk in every tick is a cache miss each.
+// the area's table in a tick and sixty-four ticks at once: up to so many off each time somebody comes or goes, and right on the
+// average, of a number that is asked for as a part of fifty hours.
 void Game::count_inhabited() {
     constexpr usize kTurns = 64;
     std::vector<SpawnArea::Cell>& cells = spawn_area_.cells();

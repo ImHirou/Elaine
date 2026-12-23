@@ -36,9 +36,11 @@
 //                    the chunk next ticks - what vanilla saved in the middle of its flow flows on.
 //   structures       the boxes of those that say themselves what spawns in them are the chunk's
 //                    (server/save/import_structures.hpp): no monster comes by itself in a trial chamber here either.
-//   points of interest   with who holds how much of them: the dimension's `poi.bin` (world/poi.hpp) - so that whoever slept in
-//                    a bed there still has it here. A chunk of them that cannot be read costs nothing but that: its blocks
-//                    say what there is, and nobody holds any of it.
+//   points of interest   where each is, into the dimension's `poi.bin` (world/poi.hpp), and that nobody holds any: who did are
+//                    villagers, which stay kept as tags - a bed that is held for one who never comes could be taken by nobody
+//                    else, and an empty village would be one. (Whoever makes villagers of an import gives each back what its
+//                    Brain remembers: HOME, JOB_SITE, MEETING_POINT - Index::take_at -, and only that.) A chunk of them that
+//                    cannot be read costs little: what there is, its blocks say when it comes.
 //   the rest         every other entry of the chunk's tag (structures too, the scheduled ticks of
 //                    blocks, LastUpdate...) is kept with the chunk. Heightmaps are not: they
 //                    follow from the blocks. (InhabitedTime is the chunk's own: Chunk::inhabited.)
@@ -88,12 +90,12 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
 bool import_region(const std::string& mca, const std::string& entities_mca, i32 rx, i32 rz, const std::string& out,
                    const world::Layout& layout, ImportStats& stats, std::string& err);
 
-// The vanilla world in `dir` (which has a level.dat): the chunks of each of its dimensions into
-// `info.chunk_dir(dimension)`, its generator and spawn into `info`.
-// SectionStorage.PackedChunk and PoiRecord.Packed: what a chunk of poi/ has, behind what `out` holds already. What is no point of
-// interest, or lies in another chunk, is passed over.
+// SectionStorage.PackedChunk and PoiRecord.Packed: what a chunk of poi/ has, behind what `out` holds already, each free for
+// whoever comes. What is no point of interest, or lies in another chunk, is passed over.
 void import_poi_chunk(nbt::Tag root, i32 cx, i32 cz, std::vector<world::poi::Record>& out);
 
+// The vanilla world in `dir` (which has a level.dat): the chunks of each of its dimensions into
+// `info.chunk_dir(dimension)`, its generator and spawn into `info`.
 bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& info, std::string& err);
 
 }  // namespace server

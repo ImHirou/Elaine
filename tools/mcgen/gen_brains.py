@@ -452,6 +452,7 @@ MEETS = {"": "kMeetsAny", "canBreed": "kMeetsCanBreed"}
 SCHEDULES = {"": "kScheduleNone", "villager_activity": "kScheduleVillager", "baby_villager_activity": "kScheduleBabyVillager"}
 # What an EraseMemoryIf asks of its mob before it forgets (its Predicate): a word of the port for the method it names.
 FORGETS = {"HoglinAi.isBreeding": "kForgetHoglinBreeding", "HoglinAi.wantsToStopFleeing": "kForgetHoglinStopsFleeing"}
+MOST_UPDATES = 6     # the most activities an updateActivity goes through (a piglin's): Brain::update
 # How many of each stand here: what a family enters behind them (tools/mcgen/mobs/) has its function by name (_named).
 HERE = {"PREDICATES": len(PREDICATES), "FINDERS": len(FINDERS), "STOPS": len(STOPS), "FORGETS": len(FORGETS), "SENSORS": len(SENSORS), "LOOKS": len(LOOKS)}
 
@@ -485,7 +486,7 @@ def b(text: str, kind: str, **params) -> dict:
 
 def of_method(method: str, row: dict) -> dict:
     """A behaviour that a method of the brain's class makes ("createIdleMovementBehaviors()"): what the activity's line
-    has is the call, and the method returns `row` - each is held to its own."""
+    has is the call, and the method returns `row` - each is held to its own. (`made_first`: the lines it has before it returns.)"""
     return {**row, "text": f"{method}()", "made_by": method, "made": row["text"]}
 
 
@@ -993,7 +994,10 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
     # SensorType: the field a sensor is entered by names its class. MemoryModuleType: what a memory's value is.
     sensor_types = fields_of(version, SENSING + "SensorType")
     for name, sensor in SENSORS.items():
-        if not re.search(rf"public static final SensorType<{sensor['class']}[<>\w]*> {name};", sensor_types):
+        # (`typed`: the field is of a class above it, and only what it is made with - "register(.., &AdultSensorAnyType."<init>")" - says which.)
+        if not re.search(rf"public static final SensorType<{sensor.get('typed', sensor['class'])}[<>\w]*> {name};", sensor_types) or (
+                "typed" in sensor and f'&{sensor["class"]}."<init>");' not in next(
+                    (line for line in sensor_types.splitlines() if line.startswith(f"    {name} = ")), "")):
             die(f"SensorType.{name} is no SensorType<{sensor['class']}>: gen_brains.SENSORS")
     for name, kind in MEMORIES.items():
         wanted = FIELD_TYPES[kind]
@@ -1025,9 +1029,9 @@ def check(version: str, methods_of, digest_of, fields_of) -> None:
                 die(f"{where}: {brain['ai']}.{act['method']} reads\n         {methods.get(act['method'])}\n       the entry makes\n"
                     f"         {[*act.get('before', []), line]}\n       read the method again, and enter its rows as it has them")
             for row in (r[1] if act.get("pairs") else r for r in act["rows"]):
-                if "made_by" in row and methods.get(row["made_by"]) != [f"return {row['made']};"]:
+                if "made_by" in row and methods.get(row["made_by"]) != (made := [*row.get("made_first", []), f"return {row['made']};"]):
                     die(f"{where}: {brain['ai']}.{row['made_by']} reads\n         {methods.get(row['made_by'])}\n       the entry makes\n"
-                        f"         {[f'return {row["made"]};']}")
+                        f"         {made}")
         update = f"setActiveActivityToFirstValid(ImmutableList.of({', '.join('Activity.' + a.upper() for a in brain.get('update', []))}));"
         ai_text = fields_of(version, brain["ai"])
         if "update" not in brain:
@@ -1235,9 +1239,9 @@ def emit(version: str, methods_of, digest_of, fields_of, entity_ids: dict, activ
             activities_out.append(f"    {{kActivity{camel(act['activity'])}, {cond_first}, {cond_count}, {erased_first}, {erased_count}}},  // {name}\n")
         slots = [registered.index(m) if m in registered else None for m in memories]
         listed = brain.get("update", [])
-        if len(listed) > 5 or any(a not in added for a in listed):
-            die(f"{where}.update: more than five activities, or one the brain has not")
-        update = [f"kActivity{camel(a)}" for a in listed] + ["0"] * (5 - len(listed))
+        if len(listed) > MOST_UPDATES or any(a not in added for a in listed):
+            die(f"{where}.update: more than {MOST_UPDATES} activities, or one the brain has not")
+        update = [f"kActivity{camel(a)}" for a in listed] + ["0"] * (MOST_UPDATES - len(listed))
         first_of_class = brain.get("variant_of", name)
         of_class = [k for k, other in BRAINS.items() if other.get("variant_of", k) == first_of_class]
         at = list(BRAINS).index(first_of_class)
@@ -1355,6 +1359,7 @@ inline constexpr unsigned short kAnyType = 0xFFFF;
 //       up or down (nought: 10 and 7). SetEntityLookTarget: kLook*, and the category. GoToWantedItem: maxDistToWalk.
 //       InteractWith: interactionRange, stopDistance, kMeets*. SetLookAndInteract: interactionRange. GoToTargetLocation:
 //       closeEnoughDist. StrollToPoi, StrollToPoiList: closeEnoughDist, maxDistanceFromPoi. StrollAroundPoi: maxDistanceFromPoi.
+//       (What a family's kinds are made with, their entries say: tools/mcgen/mobs/<family>.py.)
 //   type    SetEntityLookTargetSometimes, SetEntityLookTarget: the entity type it looks at (kAnyType: anybody).
 //           AnimalMakeLove: the partner's. InteractWith, SetLookAndInteract: the other's.
 //   memory  CountDownCooldownTicks: which it counts down. BecomePassiveIfMemoryPresent: which makes it so.
@@ -1397,7 +1402,7 @@ struct Brain {
     unsigned short sensors, sensor_count;
     unsigned short activities, activity_count;
     unsigned char memory_count;
-    unsigned char update[5], update_count;
+    unsigned char update[""" + str(MOST_UPDATES) + """], update_count;
     unsigned char of_class;  // of the one a mob is made with: how many brains its class makes, itself and those behind it
     unsigned char schedule;  // kSchedule*
     bool seeks_items;        // something of it asks for NEAREST_VISIBLE_WANTED_ITEM

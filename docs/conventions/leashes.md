@@ -8,7 +8,7 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 | Where | What |
 |---|---|
 | `tools/mcgen/gen_leashes.py` -> `leashes.hpp` | a row an entity type: whether a lead may hold it and by what (`kCan*`), how long the lead is before it pulls and before it snaps, how fast it follows, four leads or one. Every class of the jar that says something of its own about a lead is a word of its tables, held to the class's code |
-| `src/entity/leads.hpp`, `Store::leads`, `Store::homes` | the record of each that is on a lead, and of each that has a home, by slot (`BySlot`): nobody else pays more than `none()` |
+| `src/entity/leads.hpp`, `Store::leads`, `Store::homes` | the record of each that is on a lead, and of each that has a home, by slot (`BySlot`): nobody else pays more than `none()`. A home is made and dropped by `Game::set_home`, `clear_home` |
 | `src/phys/leash.hpp` | the pull: where a lead is made fast to either, the spring, the turning. Pure; `phys::angular_friction` is what is left of the turning a tick later |
 | `src/server/entities/leashes.cpp` | everything else |
 
@@ -34,13 +34,21 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
   player rows is turned by a pull and no more: its velocity is nought on the server, and its client knows of no pull. It snaps as any.
 - **A dispenser's shears** cut the leads of the first in the block that has any, of what does not live too (`living_in_block(...,
   true)`), before they shear anybody (`shear_somebody`); who is taken into a bucket leaves its lead (`take_into_bucket`).
-- **What a class says of itself is a row**, not a test of a type in `leashes.cpp`. `kCanUnlessAngry` and `kCanUnlessMobRides` answer
-  yes: a wolf that can be angry, and what rides, come with whoever ports them - `can_be_leashed` is the place.
-- **A home** (`Mob.setHomeTo`) is five blocks about the holder, while there is one. A mind reads it off `ai::Self` (`within_home`,
+- **What a class says of itself is a row**, not a test of a type in `leashes.cpp` - and where that row is `kCanUnlessAngry`, who has an
+  anger is not led while it lasts (`neutral_of`, `angry`: a wolf's "!isAngry()"), and its hook `can_be_leashed` is asked (the
+  nautiluses: not while one is after somebody). A class with neither is led always.
+- **A home** (`Mob.setHomeTo`, `clearHome`: `Game::set_home`, `clear_home`, and nobody else writes one) is five blocks about the
+  holder, while there is one; a class may give itself one, too, that no lead has to do with (a nautilus that is somebody's and a
+  happy ghast, each in its `step`; an elder guardian, sixteen about where it first was). A mind reads it off `ai::Self` (`within_home`,
   `restricted`): `random_pos`, a melee attack that goes on, a target, a block to go to, a blaze's way back. A new goal that asks
   `isWithinHome` or `hasHome` in the jar asks these. It is saved, and outlives a lead that nobody came for: vanilla's.
 - **Who is led looks for its way in every tick** (`closeRangeLeashBehaviour`: `ai::nav_move_to_again`, `pathfinding.md`) - and in
   a pen, with its holder outside, looks at all it can reach: what would find the same again is not looked for.
+- **What either end makes of it** is a hook of its class (`ClassHooks`), called by `when_leashed_to` (`whenLeashedTo`: in every tick of who is
+  led, whatever the distance) and by a pull: `leads`, of who holds the lead - a happy ghast is shown for five ticks more as one that four
+  leads hang from (`IS_LEASH_HOLDER`), where what it leads is something four leads hold -, and `pulled`, of who is on it - a happy ghast wants
+  to go nowhere any more. It does not walk after its holder (`shouldStayCloseToLeashHolder`: its row has no `kStaysClose`), and keeps no
+  home of its own while it is led.
 - **A lead that snaps stops the goals that move** (`Mind::disabled`, `Mob.leashTooFarBehaviour`) until the mob's next fifth tick
   (`updateControlFlags`), or until it is led again.
 - **`Entity.interact` comes before the mob's own answer** (`interact_on` -> `leash_interact`), and posts its own events: an answer of
@@ -60,12 +68,13 @@ Who is on a lead, who holds it, and what that does to a mob: `Leashable`, what `
 
 A firework rocket in the hand of who glides (`drop_all_leads`); a portal and `/execute in` (`cross_entity`: `led_no_more` of its
 holder, once it is gone); `armadillo_roll_up` and a creaking that stops (`still_turning`: `Mob.stopInPlace`); a camel, a sniffer
-and an armadillo, who do some things only when they are on no lead (`leashed`); `Game::persistent`.
+and an armadillo, who do some things only when they are on no lead (`leashed`); `Game::persistent`; a llama's caravan
+(`mob_llama.cpp`: `leashed`), and a wandering trader's two, which `spawner_trader.cpp` leads to it (`lead_to`: any mob may hold a lead) and
+which ask who holds theirs (`Game::traders_lead`). Of those the llama goes a tick before its trader, so no lead is left behind.
 
 ## What is not there
 
-- A wandering trader's llamas, which it leads from the start: there is no trader. (A llama's caravan is `mob_llama.cpp`'s: it asks `Game::leashed`.)
-- **A happy ghast as a holder**: `notifyLeashHolder` has it hold still for a while; its elastic pull too. What it leads is pulled.
+- The statistic and the advancement of who used a lead.
 
 ## Tests
 

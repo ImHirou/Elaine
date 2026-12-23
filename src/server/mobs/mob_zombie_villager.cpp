@@ -151,7 +151,6 @@ void ZombieVillagers::what_it_keeps(Game& g, u32 row, std::vector<u8>& out) {
         base::ByteBuf its;
         nbt::Writer w(its);
         w.root(nbt::kCompound);
-        g.write_merchant_tag(row, w);
         g.write_own_tag(row, w, true);
         w.end_compound();
         said.assign(its.data, its.data + its.len);
@@ -288,23 +287,15 @@ void ZombieVillagers::start(Game& g, u32 row, ai::Mind& m, const Uuid* starter, 
     g.entity_event(row, kConverting);
 }
 
-// ZombieVillager.getConversionProgress: a tick is worth one - and one tick in a hundred as many more as iron bars and beds are
-// about it, each by a draw, of no more than fourteen.
+// ZombieVillager.getConversionProgress, of the blocks about it: from four below "(int) getX()", Y, Z to three above, each way.
 i32 ZombieVillagers::progress(Game& g, u32 row) {
-    i32 amount = 1;
-    if (!(g.random_float() < 0.01f)) return amount;
     const i32 x0 = java_int(g.ents_.x[row]) - 4, y0 = java_int(g.ents_.y[row]) - 4, z0 = java_int(g.ents_.z[row]) - 4;
-    u32 found = 0;
-    for (i32 x = x0; x < x0 + 8 && found < 14; ++x)
-        for (i32 y = y0; y < y0 + 8 && found < 14; ++y)
-            for (i32 z = z0; z < z0 + 8 && found < 14; ++z) {
-                const u32 block = world::block_of(g.world_.block(x, y, z));
-                if (!std::binary_search(std::begin(mobs::kCuresZombieVillager), std::end(mobs::kCuresZombieVillager), block))
-                    continue;
-                if (g.random_float() < 0.3f) ++amount;
-                ++found;
-            }
-    return amount;
+    return zombie_villager::conversion_progress(
+        [&](i32 x, i32 y, i32 z) {
+            const u32 block = world::block_of(g.world_.block(x0 + x, y0 + y, z0 + z));
+            return std::binary_search(std::begin(mobs::kCuresZombieVillager), std::end(mobs::kCuresZombieVillager), block);
+        },
+        [&] { return g.random_float(); });
 }
 
 // ZombieVillager.tick, before the rest of its tick, of one that is on the way back and lives - whether it has an AI or not.

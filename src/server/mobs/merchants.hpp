@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Who sells: AbstractVillager (26.3) - a villager and the wandering trader. What it offers, who trades with it now, the eight
-// stacks it carries, how long it shakes its head. docs/conventions/trading.md; server/mobs/merchants.cpp.
+// stacks it carries. docs/conventions/trading.md; server/mobs/merchants.cpp.
 #pragma once
 
 #include <vector>
@@ -21,12 +21,18 @@ struct Merchant {
     item::Offers offers;         // ...as far as they are made
     std::vector<u8> due;         // trade sets that are still to be drawn from, in their order: the first waits for a map's place
     entity::Handle trading = 0;  // tradingPlayer
-    i32 unhappy = 0;             // DATA_UNHAPPY_COUNTER
     item::ItemStack inventory[kInventory];
 
-    // Who clicked while there was nothing to show it: it is as if it clicked again when there is (Game::offers_ready).
-    entity::Handle asker = 0;
-    u8 asker_hand = 0;
+    // Who clicked while there was nothing to show it - the first who did: it is as if it clicked again when there is, if by then
+    // that is still a click it could make (Game::merchant_asker).
+    static constexpr u32 kAsksFor = 200;  // for so many ticks: a screen that opens later is nobody's click any more
+    struct Asker {
+        entity::Handle who = 0;
+        u8 hand = 0;
+        item::ItemStack held;  // what was in that hand
+        u64 tick = 0;          // when: Game::tick_
+        bool stands(u64 now) const { return who != 0 && now - tick <= kAsksFor; }
+    } asker;
     entity::Handle payer = 0;  // whose the maps are that are looked for, if it is a player who had them asked for (MapThrottle)
     // Where the maps lead that were looked for so far, by the row of gen::loot::kMaps, for as long as sets are due.
     struct Found {
@@ -53,9 +59,8 @@ struct MerchantClass {
     void (Game::*update_trades)(u32 row);
     void (Game::*trades_updated)(u32 row);
     void (Game::*reward_trade_xp)(u32 row, const item::Offer& offer);  // rewardTradeXp; `offer`: a copy, sold once more by now
-    void (Game::*trading_stopped)(u32 row);  // what its stopTrading does beside AbstractVillager's, where somebody was trading
-    i32 (Game::*level)(u32 row) const;       // what openTradingScreen is given; null: 1
-    i32 (Game::*xp)(u32 row) const;          // getVillagerXp; null: 0
+    i32 (Game::*level)(u32 row) const;                                 // what openTradingScreen is given; null: 1
+    i32 (Game::*xp)(u32 row) const;                                    // getVillagerXp; null: 0
 };
 
 // What AbstractVillager.readAdditionalSaveData reads: `Offers`, `Inventory` - and `DueTrades`, which is this server's own: the

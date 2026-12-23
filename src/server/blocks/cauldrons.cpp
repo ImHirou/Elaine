@@ -101,6 +101,18 @@ void Game::melt(BlockPos pos, u32 by) {
     }
 }
 
+// ...each cell of the two that something burns in as its tick ended (phys::Body::melted), in the order it was in them.
+void Game::melt_all(phys::Body& body, u32 by) {
+    const u32 n = body.melted, near = std::min(n, phys::Body::kMaxMelts);
+    body.melted = 0;
+    melts_.clear();
+    for (u32 i = 0; i < near; ++i) melts_.push_back({body.melt_at[i][0], body.melt_at[i][1], body.melt_at[i][2]});
+    if (n > near && phys_scratch_.melts_of == &body)
+        for (u32 i = 0; i < std::min<usize>(n - near, phys_scratch_.melt_past.size()); ++i)
+            melts_.push_back(phys_scratch_.melt_past[i]);
+    for (const auto& at : melts_) melt({at[0], at[1], at[2]}, by);
+}
+
 // AbstractCauldronBlock.useItemOn: what the table of the cauldron's kind has for the item (the three full
 // buckets are in all four) - and for any other the click goes on ("TRY_WITH_EMPTY_HAND": nothing here).
 Game::Used Game::use_cauldron(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {

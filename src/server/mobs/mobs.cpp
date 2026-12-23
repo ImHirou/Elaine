@@ -205,8 +205,37 @@ void Game::make_mind(u32 slot) {
     mind_of_slot_[slot] = m;
     make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
     mob_made(*m);    // (what its classes' constructors do: server/mobs/mob_animals.cpp)
+    if (const auto fn = hooks_of(m->type).ear) *fn(*m) = {};  // (nothing is heard, which is not nought: Vibration::kNone)
     if (const auto fn = hooks_of(m->type).made) fn(*this, *m);
     wake(slot);
+}
+
+// Mob.removeAllGoals, of all of them: each that runs is stopped, and none is asked any more - until register_goals has them
+// there again. (Of a class that has its goals for a part of its life: AgeableMob.ageBoundaryReached. A stop may ask the game for
+// something, and so has a tick of the mob in hand.)
+void Game::remove_goals(MobTick& t) {
+    ai::Mind& m = t.mind;
+    Host host{t, t.type.goals};
+    for (u32 left = m.running[0]; left; left &= left - 1)
+        ai::selector_stop(m.running[0], static_cast<u32>(std::countr_zero(left)), host);
+    m.absent = (1u << t.type.goal_count) - 1u;
+    static_assert([] {  // (a bit a row, and one more to count from)
+        for (const mobs::Mob& mob : mobs::kMobs)
+            if (mob.goal_count >= 32) return false;
+        return true;
+    }());
+}
+
+// Mob.registerGoals, of one whose goals were removed: they are new ones, with nothing in their fields.
+void Game::register_goals(ai::Mind& m) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    const Layout& lay = layout();
+    for (u32 i = type.goals; i < type.goals + u32{type.goal_count}; ++i) {
+        const GoalOps& ops = kGoalOps[mobs::kRows[i].kind];
+        std::memset(m.state() + lay.offset[i], 0, ops.state_size);
+        if (ops.made) ops.made(m, mobs::kRows[i]);
+    }
+    m.absent = ((1u << type.late) - 1u) << (type.goal_count - type.late);
 }
 
 void Game::end_mind(u32 slot) {
@@ -414,7 +443,7 @@ void Game::think(MobTick& t) {
     if (LIKELY(!frozen)) ai::nav_tick(m, t.self, t.env, &t.way());  // (its own navigation, which moves what it steers)
     // customServerAiStep: of a class that thinks with a Brain, the brain's tick and what its class does behind it
     // (server/mobs/brains.cpp). (An Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
-    if (UNLIKELY(t.brain != nullptr)) {
+    if (UNLIKELY(t.brain != nullptr) && LIKELY(!own_code.brain_ticks || own_code.brain_ticks(*this, t.row))) {
         brain_tick(t);
         if (UNLIKELY(t.row == kNone)) return;
     }
@@ -614,7 +643,9 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     const i32 drawn = static_cast<i32>(random_int(1000));
     if (LIKELY(drawn >= m.ambient_sound_time++)) return;
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
-    m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
+    i32 interval = static_cast<i32>(type.ambient_interval);
+    if (const auto fn = hooks_of(m.type).ambient_interval; UNLIKELY(fn != nullptr)) interval = fn(*this, row, interval);
+    m.ambient_sound_time = -interval;  // resetAmbientSoundTime
     play_ambient_sound(row, m);
 }
 
@@ -774,7 +805,8 @@ double Game::visibility_percent(u32 target, u32 by_type) const {
         const u32 worn = head.item();
         if ((worn == gen::item::kSkeletonSkull && by_type == entity_type::kSkeleton) ||
             (worn == gen::item::kZombieHead && by_type == entity_type::kZombie) ||
-            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper))
+            (worn == gen::item::kCreeperHead && by_type == entity_type::kCreeper) ||
+            (worn == gen::item::kPiglinHead && (by_type == entity_type::kPiglin || by_type == entity_type::kPiglinBrute)))
             percent = percent * 0.5;
     }
     return std::clamp(percent, 0.0, 10.0);
@@ -791,11 +823,11 @@ bool Game::has_line_of_sight(const MobTick& t, u32 target) {
     return !world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
 }
 
-// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's: "!isInvisible() && !isMarker()".
+// LivingEntity.canBeSeenByAnyone: "!isSpectator() && isAlive()" - and ArmorStand's, in its place: "!isInvisible() &&
+// !isMarker()".
 bool Game::can_be_seen(u32 row) const {
     if (row < players_.size() && (players_[row].spectator() || (ents_.flags[row] & entity::flag::kGone))) return false;
-    if (!alive(row)) return false;
-    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return true;
+    if (LIKELY(ents_.type[row] != entity_type::kArmorStand)) return alive(row);
     const entity::Cold* c = ents_.cold(row);
     return !(c && (c->bits & (entity::cold::kInvisible | entity::cold::kMarker)));
 }
@@ -1305,14 +1337,18 @@ bool Game::hurt_target(MobTick& t, u32 target) {
     const entity::Handle victim = ents_.handle(target);
     float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));
     const ItemStack weapon = equipment(t.row, item::equip::kMainhand);  // getWeaponItem (a copy: a hit may move what holds it)
-    // ItemStack.getDamageSource(mob): its DAMAGE_TYPE, else "damageSources().mobAttack(mob)".
+    // ItemStack.getDamageSource(mob): its DAMAGE_TYPE, else its class's - a mace's, of who comes down on what it hits, as a fox
+    // does that pounces -, else "damageSources().mobAttack(mob)".
+    const bool mace = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace;
     DamageSource source;
     const u32 of_item = item::damage_type_of(weapon);
-    source.type = of_item != gen::combat::kNone ? of_item : dmg::kMobAttack;
+    source.type = of_item != gen::combat::kNone        ? of_item
+                  : UNLIKELY(mace) && can_smash(t.row) ? static_cast<u32>(dmg::kMaceSmash)
+                                                       : static_cast<u32>(dmg::kMobAttack);
     source.cause = source.direct = slot;
     const item::Hit who{ents_.type[target], t.mind.type, t.mind.type};
-    damage = item::enchanted_damage(weapon, who, damage);  // EnchantmentHelper.modifyDamage
-    // (Item.getAttackDamageBonus: a mace's, for the fall behind it - no mob comes down on what it hits.)
+    damage = item::enchanted_damage(weapon, who, damage);                  // EnchantmentHelper.modifyDamage
+    if (UNLIKELY(mace)) damage = damage + mace_bonus(t.row, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
     const bool was_hurt = hurt(target, source, damage);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return was_hurt;
     target = ents_.resolve(victim);
@@ -1326,6 +1362,8 @@ bool Game::hurt_target(MobTick& t, u32 target) {
                   static_cast<double>(-phys::mth_cos(yaw)), {&source, damage, true});
         ents_.vx[t.row] = ents_.vx[t.row] * 0.6, ents_.vz[t.row] = ents_.vz[t.row] * 0.6;
     }
+    if (UNLIKELY(mace) && target != kNone && living(target))
+        mace_hurt_enemy(t.row, victim);  // "weaponItem.hurtEnemy(livingTarget, this)"
     // "EnchantmentHelper.doPostAttackEffects(level, target, damageSource)": thorns, a weapon that sets alight.
     post_attack_effects(victim, source, &weapon);
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return true;
@@ -1403,6 +1441,15 @@ bool Game::monsters_burn() const {
     return day >= mobs::kBurnFrom || day < mobs::kBurnUntil;
 }
 
+// DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first - and where
+// that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
+float Game::moon_brightness() const {
+    static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
+    if (!type_of(kDimensions[dimension_]).has_moon) return kMoon[0];
+    const i64 total = clocks_[reg::world_clock::kOverworld].total_ticks;
+    return kMoon[((total % 192000) + 192000) % 192000 / 24000];
+}
+
 // ServerLevel.getCurrentDifficultyAt(pos).getEffectiveDifficulty() - DifficultyInstance.calculateDifficulty: the
 // difficulty's number times a scale that grows with the age of the world (from its third day to its sixtieth)
 // and with the moon, and with how long players have been about the place (Chunk::inhabited). Where the chunk is not there,
@@ -1417,12 +1464,7 @@ float Game::effective_difficulty(BlockPos pos) const {
     const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
     const float here = chunk ? static_cast<float>(chunk->inhabited) : 0.0f;
     local = local + hit::clamp(here / 3600000.0f, 0.0f, 1.0f) * (difficulty_ == Difficulty::kHard ? 1.0f : 0.75f);
-    // DimensionType.MOON_BRIGHTNESS_PER_PHASE, by the phase the timeline `moon` names: a day each, the full one first -
-    // and where that timeline does not run it is always the full one (EnvironmentAttributes.MOON_PHASE: its default).
-    static constexpr float kMoon[8] = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
-    const bool phases = type_of(kDimensions[dimension_]).has_moon;
-    const float moon = chunk ? kMoon[phases ? ((total % 192000) + 192000) % 192000 / 24000 : 0] : 0.0f;
-    local = local + hit::clamp(moon * 0.25f, 0.0f, global);
+    local = local + hit::clamp((chunk ? moon_brightness() : 0.0f) * 0.25f, 0.0f, global);
     if (difficulty_ == Difficulty::kEasy) local = local * 0.5f;
     scale = scale + local;
     return static_cast<float>(static_cast<i32>(difficulty_)) * scale;

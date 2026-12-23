@@ -23,6 +23,7 @@
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
@@ -245,7 +246,8 @@ Game::Spawned Game::make_spawned(const SpawnData& d, nbt::Tag tag, const double 
     // Mob.checkSpawnObstruction asks getBoundingBox of the mob its tag has been read into: as large as that says, and where it
     // was put, which of a shulker is the middle of the block (loadEntityRecursive: "e.snapTo(spawnPos.x, spawnPos.y, spawnPos.z,
     // ...)").
-    const PoseSize size = size_to_be(type, read.cold);
+    const auto its_size = hooks_of(type).size_to_be;
+    const PoseSize size = UNLIKELY(its_size != nullptr) ? its_size(type, tag) : size_to_be(type, read.cold);
     double x = at[0], y = at[1], z = at[2];
     if (UNLIKELY(type == entity_type::kShulker)) shulker_middle(x, y, z);
     if (mob && !mob_may_spawn(type, why, x, y, z, rules, &size)) return Spawned::kBlocked;

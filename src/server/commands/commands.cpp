@@ -713,11 +713,7 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
     const double xd = x - (leaving ? leaving->arrival.x : ents_.x[row]);
     const double yd = y - (leaving ? leaving->arrival.y : ents_.y[row]);
     const double zd = z - (leaving ? leaving->arrival.z : ents_.z[row]);
-    const double sd = std::sqrt(xd * xd + zd * zd);
-    // (setXRot: a pitch is kept within a quarter turn)
-    const float pitch =
-        std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
-    const float yaw = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    const auto [yaw, pitch] = phys::turned_along(xd, yd, zd);
     if (leaving) {
         leaving->arrival.pitch = pitch, leaving->arrival.yaw = yaw;
         // An entity that is no player has an id of this world's, which in the world it goes to is another
@@ -786,6 +782,8 @@ bool Game::perform_teleport(u32 row, double x, double y, double z, u32 relatives
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
                     const double* moves, bool lands, bool rides_on) {
     if (!spawnable(x, y, z)) return false;
+    if (!rides_on)
+        if (const auto fn = hooks_of(ents_.type[row]).teleports; UNLIKELY(fn != nullptr)) fn(*this, row);
     if (UNLIKELY(!locals_.empty())) forget_exit(row);
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
@@ -839,6 +837,8 @@ void Game::teleport_riders(u32 row, const Transition& t) {
     ents_.riding.indirect(ents_.slot[row], all);
     std::vector<Transition> to;  // (all of them first: each is taken from where they were)
     for (const u32 slot : all) {
+        if (const auto fn = hooks_of(ents_.type[ents_.by_slot(slot)]).teleports; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(slot));
         const Seat seat = carried(ents_.by_slot(slot), row);
         const std::array<double, 3> had = known_movement(ents_.by_slot(slot));  // (it sits there still: whoever steers moves it)
         Transition of = t;
@@ -1119,6 +1119,7 @@ void Game::remove_entity(u32 slot, bool leaves) {
     else if (UNLIKELY(type == entity_type::kPig || type == entity_type::kStrider))
         mount_gone(slot);
     if (UNLIKELY(merchants_.find(slot) != nullptr)) merchant_gone(slot);
+    if (UNLIKELY(!fights_.none())) fights_.drop(slot);
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);

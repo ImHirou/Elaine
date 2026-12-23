@@ -126,7 +126,9 @@ A class whose `createNavigation` makes a `FlyingPathNavigation` says so in its `
 
 The generator holds each to the bytecode, both ways: a class that says what its entry does not stops it. A ghastling's
 (`kNavGhastling`) is no entry's: a happy ghast makes that navigation, and a `FlyingMoveControl(this, 180, true)`, as it comes to be
-a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `Game::fly` with those two numbers.
+a baby, and drops them as it grows up. Its own code sets `Nav::kind` and calls `Game::fly` with those two numbers
+(`server/mobs/mob_happy_ghast.cpp`). A grown one, and a ghast, look for no way at all: they are pushed straight to where they want to be
+(`server/mobs/ghasts.hpp`, `physics.md`).
 
 - **The search.** Every one of the twenty-six cells about a node is asked for, whatever became of those before: a `WALKABLE` one
   costs one more **each time** (`findAcceptedNode`), so what flies keeps off the ground by how often a cell was looked at, and none of

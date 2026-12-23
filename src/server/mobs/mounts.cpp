@@ -19,6 +19,7 @@
 
 #include "item/codec.hpp"
 #include "item/components.hpp"
+#include "server/mobs/class_hooks.hpp"
 #include "server/mobs/goals.hpp"
 #include "world/fluid.hpp"
 
@@ -53,6 +54,7 @@ Game::Used Game::mount_interact(u32 pi, u32 row, u32 hand) {
 // getYRot(); steering.tickBoost()". Camel's is AbstractHorse's, "setRot(rotation.y, rotation.x)" of getRiddenRotation: the same
 // of its rider's - but while it lies, gets down or up, its own.
 void Game::mount_ridden(u32 row, u32 driver) {
+    if (const auto fn = hooks_of(ents_.type[row]).ridden; UNLIKELY(fn != nullptr)) return fn(*this, row, driver);
     if (entity::is_camel(ents_.type[row])) {
         if (camel_holds_still(row)) return turn_ridden(row, ents_.yaw[row], ents_.pitch[row]);
         return turn_ridden(row, ents_.yaw[driver], ents_.pitch[driver] * 0.5f);

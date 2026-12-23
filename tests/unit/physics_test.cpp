@@ -430,7 +430,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             l.b.burned = l.b.extinguished = false, l.b.splashed = 0, l.b.splash_volume = 0, l.b.lava_hurts = 0;
             l.b.fire_hurts = 0, l.b.soul_fire = 0;
             l.b.hurts = 0, l.b.landed = false;
-            l.b.freezes = 0, l.b.ignited = l.b.melted = false;
+            l.b.freezes = 0, l.b.ignited = false, l.b.melted = 0;
             l.gone = fate == phys::Fate::kGone;
             // Game::tick_living: a tick that changed nothing, and nobody pushing.
             if (at_rest && !l.gone && l.kind.living && !pushed && body_before.on_ground && before.vel[0] == 0 &&
