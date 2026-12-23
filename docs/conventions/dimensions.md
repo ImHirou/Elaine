@@ -573,7 +573,7 @@ back in the next; here it is always the next.
     the game the player left behind that count, and what that game said itself behind its own.
   - *The game it arrives in* is told with the traveller how many of its own records the hub had read
     (`Traveller::hub_read`): what it said behind those it said to its own players before this one was one, and
-    says it to this one as it arrives (`Game::said_log_`, its last 64). And what it reads of the hub's mail
+    says it to this one as it arrives (`Game::said_log_`, its last 1024). And what it reads of the hub's mail
     behind the arrival and before it has made the player - in the same reading of its mail - it owes it
     (`Game::owed_`).
   - *The tab list* is not said again word by word: the traveller carries what its client has

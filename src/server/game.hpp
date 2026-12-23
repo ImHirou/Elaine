@@ -5888,8 +5888,9 @@ class Game {
     u32 heard_ = 0, said_ = 0;
     // The last of what this game said, as it mailed them - the record whose count is n is at n modulo
     // kSaidKept: who arrives from another dimension is said those the hub had not read when it handed the
-    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one.
-    static constexpr u32 kSaidKept = 64;
+    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one. That is a loop's
+    // worth or two: a few, but that whoever is granted every advancement is 121 of them.
+    static constexpr u32 kSaidKept = 1024;
     std::vector<HubWord> said_log_;
     std::vector<HubWord> for_one_;  // MailKind::kFor, of this loop's mail: said when those who arrived are players
     std::vector<HubWord> owed_;     // ...and what everyone hears, read behind an arrival of this loop's mail
