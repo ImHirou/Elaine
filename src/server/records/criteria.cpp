@@ -119,6 +119,7 @@ struct Game::Criteria::World {
         return !criteria::any_of_set(set, [&](u32 effect) { return !(has >> effect & 1); });
     }
     bool looks_at(u32 row, u32 types) const;
+    bool in_the_way(u32 row, u32 types, const world::Aabb& area, const double (&from)[3], const double (&to)[3]) const;
 
     // ---- SimpleCriterionTrigger.trigger. `asks(world, terms)`: do the trigger's own hold? (Those of the player are asked here,
     // behind it.)
@@ -166,8 +167,9 @@ struct Game::Criteria::World {
 // upon, whatever that is - an item, an arrow, a dragon by the box around it or by a part - with no block asked about until it is
 // known who that is.
 //
-// Asked every tick of a spyglass that is held up: where nobody is of such a type, nobody is looked for. (Game::type_count has who
-// lives; for anybody else no criterion asks.)
+// Asked every tick of a spyglass that is held up, and to find out who is nearest is to look through up to a hundred blocks a
+// side. So what is asked first is whether there is anybody of such a type at all (Game::type_count has who lives; for anybody
+// else no criterion asks), and then whether the line meets one of them: where it does not, whoever is nearest is another.
 bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     if (row >= g.players_.size()) return false;  // "if (!(entity instanceof ServerPlayer player)) return false"
     if (LIKELY(!criteria::any_of_set(types, [&](u32 type) { return g.type_count(type) != 0; }))) return false;
@@ -179,6 +181,7 @@ bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     world::Aabb way;
     for (u32 a = 0; a < 3; ++a) way.min[a] = std::min(from[a], to[a]), way.max[a] = std::max(from[a], to[a]);
     const world::Aabb area = world::inflated(way, 1.0, 1.0, 1.0);
+    if (LIKELY(!in_the_way(row, types, area, from, to))) return false;
 
     double nearest = std::numeric_limits<double>::max();
     u32 hit = kNobody, part = kNone;
@@ -205,6 +208,33 @@ bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     const double dx = eyes[0] - from[0], dy = eyes[1] - from[1], dz = eyes[2] - from[2];
     return std::sqrt(dx * dx + dy * dy + dz * dz) <= 128.0 &&
            !world::clip(g.world_, from, eyes, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+}
+
+// Does the line meet the box of anybody of these types, or of a part of one? Nearly all are of others, so their types are looked
+// through first, sixty-four at a time: 0.15 us for a thousand entities about, 0.6 for five thousand - where to find out which of
+// them is nearest takes 1.6 and 20 (and one entity at a time would take 1 and 5).
+bool Game::Criteria::World::in_the_way(u32 row, u32 types, const world::Aabb& area, const double (&from)[3],
+                                       const double (&to)[3]) const {
+    double at[3];
+    const table::Set& of = table::kSets[types];
+    const u16 lo = table::kSpans[of.first].lo, reach = static_cast<u16>(table::kSpans[of.first + of.n - 1].hi - lo);
+    const u16* const type = g.ents_.type;
+    const u32 n = g.ents_.size();
+    for (u32 begin = 0; begin < n; begin += 64) {
+        const u32 end = std::min(n, begin + 64);
+        u32 any = 0;
+        for (u32 who = begin; who < end; ++who) any |= static_cast<u16>(type[who] - lo) <= reach;
+        if (LIKELY(!any)) continue;
+        for (u32 who = begin; who < end; ++who)
+            if (static_cast<u16>(type[who] - lo) <= reach && in(types, type[who]) && who != row &&
+                world::clip_box(g.box_of(who), from, to, at))
+                return true;
+    }
+    bool part = false;
+    g.parts_in(area, [&](u32 dragon, u32 which) {
+        part |= in(types, type[dragon]) && world::clip_box(g.dragon_part_box(dragon, which), from, to, at);
+    });
+    return part;
 }
 
 // ---------------------------------------------------------------------------- what is asked of several
@@ -356,7 +386,8 @@ void Game::Criteria::bred_animals(Game& g, u32 pi, u32 parent, u32 partner, u32 
 // ahead of its client.
 void Game::Criteria::location(Game& g, u32 pi) {
     if (LIKELY(!heard(g, pi, trigger::kLocation))) return;
-    const World w{g, pi, g.players_[pi].own.at};
+    const Player& p = g.players_[pi];  // (Who looks through another's eyes has been taken there since: Game::tick_camera.)
+    const World w{g, pi, LIKELY(p.camera == Player::kNoCamera) ? p.own.at : nullptr};
     Met met;
     if (const BlockPos pos = w.place_of(pi); w.loaded(pos))
         for (const u16 c : criteria::of_biome(g.biome_at(pos.x, pos.y, pos.z)))

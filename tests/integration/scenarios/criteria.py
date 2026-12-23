@@ -76,7 +76,7 @@ def criteria_a_stack_that_is_picked_up(srv: Server):
 @test()
 def criteria_whatever_brings_a_stack(srv: Server):
     """It is the menu that finds it, so it does not matter how it came: by a command, out of the creative screen, by a click that takes
-    it out of a chest - in the tick of that click, not when the chest is closed."""
+    it out of a chest - in the tick of that click, not when the chest is closed -, or out of a flower pot into an empty hand."""
     a = _asks_start(srv)
     run_command(a, "give @s minecraft:cobblestone")
     assert _asks_has(a, MINE_STONE)
@@ -96,11 +96,18 @@ def criteria_whatever_brings_a_stack(srv: Server):
     assert _asks_has(a, "story/lava_bucket")
     close_window(a)
 
+    run_command(a, "setblock 10 -60 10 potted_poppy")
+    assert not {"kRedDye", "kSuspiciousStew"} & _asks_makes(a)
+    click(a, (10, -60, 10), 1, seq=2)
+    assert {"kRedDye", "kSuspiciousStew"} <= _asks_makes(a)
+    assert plain("kPoppy") in a.slots, "and its client is told where it lies"
+
 
 @test()
 def criteria_several_stacks_at_once(srv: Server):
     """"With Our Powers Combined!" asks for three stacks, "Cover Me in Debris" for four, wherever each of them is - in the off hand, on
-    the body: InventoryChangeTrigger looks through all of the inventory for them, whichever it is that comes last."""
+    the body: InventoryChangeTrigger looks through all of the inventory for them, whichever it is that comes last. But a chest's menu has no
+    place for what is worn: what comes there while one is open is found when that is shut, and the player's own menu is looked at."""
     a = _asks_start(srv)
     lights = "husbandry/froglights"
     run_command(a, "item replace entity @s inventory.3 with minecraft:ochre_froglight 3")
@@ -115,7 +122,14 @@ def criteria_several_stacks_at_once(srv: Server):
     assert not _asks_has(a, debris)
     run_command(a, "item replace entity @s armor.feet with minecraft:diamond_boots")
     assert not _asks_has(a, debris)
+    run_command(a, "setblock 10 -60 8 chest")
+    hold(a, 5)
+    click(a, (10, -60, 8), 1, seq=1)
+    collect(a)
     run_command(a, "item replace entity @s armor.feet with minecraft:netherite_boots")
+    collect(a, 10)
+    assert a.window and not _asks_has(a, debris)
+    close_window(a)
     assert _asks_has(a, debris)
 
 
