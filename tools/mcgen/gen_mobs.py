@@ -504,6 +504,8 @@ PORTED_MIND = {
 #     bow         (getHardAttackInterval, getAttackInterval): the least ticks between a skeleton's shots, on hard and else
 #     arrow       what its getArrow does to an arrow behind ProjectileUtil.getMobArrow: ("slowness", 600) - an effect of
 #                 so many ticks (Arrow.addEffect) - or ("fire", 100.0) - alight for so many seconds (igniteForSeconds)
+#     stroll_interval  "randomStrollGoal.setInterval(400)", in the constructor of a class: the interval of the RandomStrollGoal that
+#                 the class above it made
 #     late        the goals a class keeps in fields and adds or takes away while it lives (AbstractSkeleton's bow
 #                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
 #                 the mind says which are there. Held to the constructor that makes them.
@@ -2064,6 +2066,8 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     if (flies and (int(flies.group(1)), flies.group(2) == "1")) != entry.get("fly_control") and die_at != "HappyGhast":
         # (A happy ghast makes one as it comes to be a baby, not in its constructor: its own code's.)
         die(f"{where}.fly_control: {entry['class']} makes a FlyingMoveControl{flies.groups() if flies else None}")
+    if [int(n) for n in re.findall(r"^    this\.\w+\.setInterval\((\d+)\);$", text, re.M)] != [entry[k] for k in ("stroll_interval",) if k in entry]:
+        die(f"{where}.stroll_interval: {entry['class']} says setInterval, or does not")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
     shots = (first("getHardAttackInterval"), first("getAttackInterval"))
@@ -2672,7 +2676,8 @@ inline constexpr unsigned char kFloor[] = {
         if kind is None:
             die(f"{cls} is a goal of {t['name']} and no kind of gen_mobs.GOALS")
         its, cls = cls, kind.get("as", cls)     # (a class of another goal that is given what that is: its row is filled as that one's)
-        flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in kind.get("flags", "").split())
+        # (`flags` of a goal: what its class sets on it behind its constructor - "goal.setFlags(..)", held by `registers`.)
+        flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in params.get("flags", kind.get("flags", "")).split())
         bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0) | (4 if kind.get("kept") else 0)
         f = [0.0, 0.0, 0.0]
         speed = speed2 = 0.0
@@ -2725,10 +2730,13 @@ inline constexpr unsigned char kFloor[] = {
             # NearestAttackableTargetGoal(mob, targetType, randomInterval = 10, mustSee, mustReach = false, selector = null)
             if params["target"] == "Player":
                 opts.append("kOptPlayers")
-            elif params["target"] == "LivingEntity":
+            elif params["target"] == "LivingEntity" and "kinds" not in params:
                 opts.append("kOptLiving")
             else:
                 members = of_class(params["target"], t["name"])
+                # A selector that begins by asking for one of a few classes ("target instanceof Player || target instanceof Squid"): those.
+                if "kinds" in params:
+                    members = sorted({name for of in params["kinds"] for name in of_class(of, t["name"]) if name in members})
                 # A selector that asks no more than what the class of the other implements ("target instanceof Enemy"):
                 # the types of the class that do, by what the jar says each type implements (gamedata `interfaces`).
                 if "of" in params:
@@ -2857,6 +2865,9 @@ inline constexpr unsigned char kFloor[] = {
         if adds and PORTED_MOBS[adds]["declares"].get("registerGoals", "").startswith("left out"):
             die(f"{t['name']} has the goals of {adds}.registerGoals, which are left out: enter them")
         goals = rows_by_class[adds] if adds else []
+        if strolls := next((PORTED_MOBS[c]["stroll_interval"] for c in own if "stroll_interval" in PORTED_MOBS[c]), None):
+            goals = [(sel, prio, cls, args, {**params, "interval": strolls} if cls == "RandomStrollGoal" else params)
+                     for sel, prio, cls, args, params in goals]
         # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
         late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
         if any(sel != "goal" for sel, *_ in late):
