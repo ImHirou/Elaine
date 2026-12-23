@@ -6,10 +6,7 @@
 //   LlamaFollowCaravanGoal, joinCaravan, leaveCaravan                       it walks behind the one before it
 //   TraderLlama.maybeDespawn, canDespawn                                    one that nobody takes in is gone in two days
 //   LlamaSpit.tick, onHitEntity, onHitBlock                                 what it spits (Game::kShotSpit)
-//
-// What is NOT here:
-//   * the wandering trader, who brings two of them, leads them, has them defend him (TraderLlamaDefendWanderingTraderGoal) and
-//     says how long they stay.
+//   TraderLlamaDefendWanderingTraderGoal                                    who hurts the trader that leads it is spat at
 #include <algorithm>
 #include <cmath>
 
@@ -198,32 +195,61 @@ void Goals::caravan_tick(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- a trader's
 
-// Who leads it is a wandering trader (TraderLlama.isLeashedToWanderingTrader).
-bool Game::traders_own(u32 row) const {
-    if (LIKELY(ents_.leads.none())) return false;
+// Who leads it, if that is a wandering trader (TraderLlama.isLeashedToWanderingTrader).
+u32 Game::traders_lead(u32 row) const {
+    if (LIKELY(ents_.leads.none())) return kNone;
     const entity::Lead* lead = ents_.leads.find(ents_.slot[row]);
     const u32 holder = lead && lead->at == entity::Lead::kHeld ? ents_.resolve(lead->holder) : kNone;
-    return holder != kNone && ents_.type[holder] == entity_type::kWanderingTrader;
+    return holder != kNone && ents_.type[holder] == entity_type::kWanderingTrader ? holder : kNone;
 }
 
 // TraderLlama.maybeDespawn, behind AbstractHorse's aiStep: a tick less of the time it stays, where nobody has made it theirs -
 // not tame, no player on it, its age not locked, not one that is to stay, led by nobody but a trader. One that is stays as long
-// as the trader does ("getLeashHolder().getDespawnDelay() - 1"): of one that an egg or a command made that is nought, and it is
-// gone at once.
+// as the trader does ("getLeashHolder().getDespawnDelay() - 1": a tick less, so its lead is not left behind): of one that an egg
+// or a command made that is nought, and it is gone at once.
 void Game::trader_llama_step(u32 row, ai::Mind& m) {
     const entity::Cold* c = ents_.cold(row);
     if (ents_.horse_flag(row, entity::horse::kTame) || (c && (c->bits & (entity::cold::kAgeLocked | entity::cold::kPersistent))))
         return;
     if (UNLIKELY(is_vehicle(row)) && first_passenger(row) < players_.size()) return;  // hasExactlyOnePlayerPassenger
-    const bool traders = traders_own(row);
-    if (leashed(row) && !traders) return;  // isLeashedToSomethingOtherThanTheWanderingTrader
+    const u32 trader = traders_lead(row);
+    if (leashed(row) && trader == kNone) return;  // isLeashedToSomethingOtherThanTheWanderingTrader
     TraderLlamaOwn& o = own<TraderLlamaOwn>(m, mobs::kClassTraderLlama);
-    o.despawn_delay = java_sub(traders ? 0 : o.despawn_delay, 1);
+    o.despawn_delay = java_sub(trader != kNone ? trader_stays(trader) : o.despawn_delay, 1);
     if (LIKELY(o.despawn_delay > 0)) return;
     const u32 slot = ents_.slot[row];
     let_go(slot, false);  // removeLeash
     remove_entity(slot);
 }
+
+// TraderLlamaDefendWanderingTraderGoal.canUse: "ownerLastHurtBy = owner.getLastHurtByMob()" - of the trader that leads it -,
+// "return owner.getLastHurtByMobTimestamp() != timestamp && canAttack(ownerLastHurtBy, TargetingConditions.DEFAULT)": another hit
+// than the one it answered last. (Which one that is is asked first: it is the same in nearly every look.)
+bool Goals::defend_trader_can_use(T& t, const Row&, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    const u32 trader = g.traders_lead(t.row);
+    if (LIKELY(trader == kNone) || g.vitals_of(trader).by_mob_tick == s.timestamp) return false;
+    const u32 by = g.last_hurt_by_mob(trader);
+    s.target = by == kNone ? 0 : g.ents_.handle(by);
+    return may_attack(t, by);
+}
+
+void Goals::defend_trader_start(T& t, const Row&, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    g.set_target(t.row, t.mind, s.target ? g.ents_.resolve(s.target) : kNone);
+    if (const u32 trader = g.traders_lead(t.row); trader != kNone) s.timestamp = g.vitals_of(trader).by_mob_tick;
+    s.unseen_ticks = 0;  // TargetGoal.start
+}
+
+constinit const GoalOps kGoalOpsTraderLlamaDefendWanderingTrader = {
+    .can_use = Goals::defend_trader_can_use,
+    .can_continue = Goals::target_can_continue,
+    .start = Goals::defend_trader_start,
+    .stop = Goals::target_stop,
+    .state_size = sizeof(TargetState),
+};
 
 // ---------------------------------------------------------------------------- what it spits
 

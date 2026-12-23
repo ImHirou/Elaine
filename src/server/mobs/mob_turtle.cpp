@@ -2,7 +2,7 @@
 // The turtle (net.minecraft.world.entity.animal.turtle.Turtle, 26.3): an animal that has a home - the beach it was hatched or
 // spawned on -, travels the sea away from it and goes back there, always, to lay the egg that breeding gives it. Each function
 // is named for the method it follows:
-//   Turtle.TurtleMoveControl                      how it swims and crawls: slower on land and near its home
+//   Turtle.TurtleMoveControl                      how it swims and crawls: slower on land and away from its home
 //   its seven goals: TurtlePanicGoal, TurtleBreedGoal, TurtleLayEggGoal, TurtleGoToWaterGoal, TurtleGoHomeGoal,
 //     TurtleTravelGoal, TurtleRandomStrollGoal
 //   Turtle.getWalkTargetValue, travelInWater (what it asks), aiStep, ageBoundaryReached, canFallInLove, finalizeSpawn,
@@ -86,6 +86,12 @@ struct ClassCode<Turtle> {
     static bool near_home(const T& t, double distance) {
         return closer(own_of(t.mind).home, t.self.x, t.self.y, t.self.z, distance);
     }
+    // "getAge() == 0" as customServerAiStep asks it: before this tick's aiStep takes one off the age (AgeableMob.aiStep), which
+    // Game::age_of has counted already.
+    static bool age_was_nought(const Game& g, u32 row) {
+        const entity::Cold* const c = g.ents_.cold(row);
+        return !c || c->age == 0 || (c->age > 0 && c->grows_at <= g.entity_tick_);
+    }
     // setLayingEgg: "layEggCounter = on ? 1 : 0; entityData.set(LAYING_EGG, on)"
     static void set_laying(T& t, bool on) {
         own_of(t.mind).lay_egg_counter = on ? 1 : 0;
@@ -94,9 +100,9 @@ struct ClassCode<Turtle> {
 
     // ---------------------------------------------------------------------------- TurtleMoveControl
 
-    // tick, with updateSpeed ahead of it: in water it is lifted by as much as it sinks, and half as fast within sixteen blocks of
-    // its home - a young one is a third as fast anywhere -, on the ground half as fast; then it comes up to its speed by an
-    // eighth of the way, turned to where it goes, and rises or sinks by what of the way there is up. It is never at rest by
+    // tick, with updateSpeed ahead of it: in water it is lifted by as much as it sinks, and half as fast further than sixteen
+    // blocks from its home - a young one is a third as fast anywhere -, on the ground half as fast; then it comes up to its speed
+    // by an eighth of the way, turned to where it goes, and rises or sinks by what of the way there is up. It is never at rest by
     // itself (operation stays MOVE_TO): it is, where it has no path.
     static void move_control(T& t) {
         Game& g = t.g;
@@ -203,7 +209,7 @@ struct ClassCode<Turtle> {
             set_laying(t, false);
             // "setInLoveTime(600)" - of which this tick's aiStep takes one -, and in this same tick "if (getAge() != 0) inLove =
             // 0" (Animal.customServerAiStep): one that was bred less than five minutes ago is in no love for having laid.
-            if (g.age_of(t.row) == 0) g.set_love_time(t.row, 600 - 1);
+            if (age_was_nought(g, t.row)) g.set_love_time(t.row, 600 - 1);
         }
         // "if (turtle.isLayingEgg()) ++turtle.layEggCounter"
         if (o.lay_egg_counter > 0) ++o.lay_egg_counter;

@@ -133,11 +133,6 @@ struct StrollState {
     double wanted[3];
     bool force_trigger;
 };
-// AvoidEntityGoal, and every class of it.
-struct AvoidState {
-    ai::Path* path;  // path: from canUse to start
-    u64 to_avoid;    // toAvoid: an entity handle
-};
 // BreedGoal, and every class of it (goals_animals.cpp).
 struct BreedState {
     u64 partner;    // partner: an entity handle
@@ -318,7 +313,7 @@ struct CreakingOwn {   // Creaking
 };
 struct HoglinOwn {          // Hoglin
     i32 time_in_overworld;  // timeInOverworld: the ticks of its mind it has been converting for; over 300 it is a zoglin
-    bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted: a piglin asks, and none thinks)
+    bool cannot_be_hunted;  // cannotBeHunted: a tag's word, which it keeps (Hoglin.canBeHunted, which a piglin asks)
 };
 struct TamableOwn {   // TamableAnimal (whose it is, and whether it sits, are the entity's: Cold::owner, tame)
     bool water_free;  // its FollowOwnerGoal runs: "setPathfindingMalus(PathType.WATER, 0.0f)" (Game::malus_of)
@@ -399,8 +394,8 @@ template <class T>
 ALWAYS_INLINE const T& own(const ai::Mind& mind, mobs::Class cls) {
     return own<T>(const_cast<ai::Mind&>(mind), cls);
 }
-// What a class keeps that is more than plain data - the stacks one carries, whose components item::Patches counts the holders of -
-// ends with its mind (Game::end_mind, ~Game).
+// What a class keeps that is more than plain data ends with its mind (Game::end_mind, ~Game): the stacks one carries, whose
+// components item::Patches counts the holders of.
 void end_own(ai::Mind& mind);
 // Whether a mind is one of a type that has this class in its chain.
 ALWAYS_INLINE bool is_a(const ai::Mind& mind, mobs::ClassMask cls) {
@@ -723,6 +718,8 @@ struct Goals {
     static void caravan_stop(T& t, const Row& row, void* state);
     static void caravan_tick(T& t, const Row& row, void* state);
     static const u16 kCaravanState;
+    static bool defend_trader_can_use(T& t, const Row& row, void* state);  // (a trader llama's)
+    static void defend_trader_start(T& t, const Row& row, void* state);
     // ---- goals_blocks.cpp: MoveToBlockGoal, whose classes' functions end in these - and the zombies' own of it
     static i32 next_start_tick(T& t);
     static bool find_nearest_block(T& t, i32 levels, MoveToBlockState& s, const BlockGoal& goal);
@@ -758,6 +755,7 @@ struct Goals {
     static void place_of(T& t, u64 who, double at[4]);
     static void wade(T& t, bool freely);
     static bool may_defend_owner(T& t, u32 target, u32 owner);
+    static bool may_attack(T& t, u32 target);
     static bool owner_hurt_by_can_use(T& t, const Row& row, void* state);
     static void owner_hurt_by_start(T& t, const Row& row, void* state);
     static bool owner_hurt_can_use(T& t, const Row& row, void* state);

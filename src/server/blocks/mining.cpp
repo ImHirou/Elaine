@@ -23,6 +23,8 @@
 #include "item/tool.hpp"
 #include "server/blocks/mining.hpp"
 #include "server/game.hpp"
+#include "server/mobs/class_hooks.hpp"
+#include "server/mobs/piglins.hpp"
 #include "server/redstone/redstone.hpp"
 
 namespace server {
@@ -310,7 +312,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     if (world::block_info_of(state).kind == block_kind::kCreakingHeart)
         heart_will_be_destroyed(pi, pos, state);  // server/blocks/creaking_hearts.cpp
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
-    // itself). Of air too, as vanilla sends it. (Piglins that guard it are not here.)
+    // itself). Of air too, as vanilla sends it.
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
     if (const u32 kind = world::block_info_of(state).kind;
@@ -333,6 +335,9 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
         set_block(pos, static_cast<BlockState>(state - props::tripwire::kDisarmedStride), kUpdateAged);
         game_event(events::kShear, pos, pi);
     }
+    // "if (state.is(BlockTags.GUARDED_BY_PIGLINS)) PiglinAi.angerNearbyPiglins(serverLevel, player, false)": whether they see it
+    // or not
+    if (UNLIKELY(piglins::guarded(world::block_of(state)))) piglins::anger_nearby(*this, pi, false);
     game_event(events::kBlockDestroy, pos, pi, state);  // (Block's, of every class)
     // BaseFireBlock.playerWillDestroy: a fire that is put out is heard to go out, by its player too
     // ("levelEvent(null, 1009, pos, 0)") - and is not seen to break (its spawnDestroyByEntityParticles is empty).
@@ -460,8 +465,19 @@ void Game::show_worn() {
         const u32 row = ents_.resolve(worn_pending_[i]);
         if (row == kNone || !ents_.cold(row)) continue;
         entity::Cold& c = ents_.make_cold(row);
-        equipment_changed(row, tracker_.shown_equipment(row), c.worn, false);
-        tracker_.show_equipment(row, c.worn, out_.data());
+        const ItemStack* const shown = tracker_.shown_equipment(row);
+        const ItemStack* now = c.worn;
+        ItemStack told[item::equip::kCount];
+        // equipmentHasChanged, of a class that has another answer to it: what it calls the same stays what it was.
+        if (const auto other = hooks_of(ents_.type[row]).other_equipment; UNLIKELY(other != nullptr)) {
+            for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
+                const ItemStack was = shown ? shown[slot] : ItemStack();
+                told[slot] = other(was, c.worn[slot]) ? c.worn[slot] : was;
+            }
+            now = told;
+        }
+        equipment_changed(row, shown, now, false);
+        tracker_.show_equipment(row, now, out_.data());
     }
     worn_pending_.clear();
 }

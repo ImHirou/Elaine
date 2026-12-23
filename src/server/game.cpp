@@ -231,6 +231,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it - where
     // there is weather.
     weather_ = world.kept.time.weather;
+    custom_spawners_.trader.visits = world.kept.trader;
     if (has_weather_ && weather_.raining) {
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;

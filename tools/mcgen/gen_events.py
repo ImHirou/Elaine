@@ -4,8 +4,8 @@
 Emitted file:
   game_events.hpp   per game event - its id is static_ids.hpp's - how far it is told (its notificationRadius), its frequency
                     (VibrationSystem.getGameEventFrequency) and the tags a listener asks (#vibrations,
-                    #ignore_vibrations_sneaking, #shrieker_can_listen); and the tags of blocks and items that muffle,
-                    stop and answer a vibration.
+                    #ignore_vibrations_sneaking, #shrieker_can_listen, #warden_can_listen, #allay_can_listen); and the tags of
+                    blocks and items that muffle, stop and answer a vibration.
 
 Every method of the jar that posts one is named in POSTS below, with where this server posts the same - or, after
 "left out:", why it does not. A method that is new, is gone, or posts another event stops the generator.
@@ -21,7 +21,9 @@ from mcgen import die, jar_for
 
 FLAGS = [("kVibration", 1, "vibrations", "a sculk sensor hears it"),
          ("kIgnoredSneaking", 2, "ignore_vibrations_sneaking", "nobody hears it of who sneaks"),
-         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it")]
+         ("kShriekerHears", 4, "shrieker_can_listen", "a sculk shrieker hears it"),
+         ("kWardenHears", 8, "warden_can_listen", "a warden hears it"),
+         ("kAllayHears", 16, "allay_can_listen", "an allay hears it, as a vibration")]
 
 # "Class.method": (its events, in the order of its code; where they are posted here). An event "*" is one the method is given.
 POSTS: dict[str, tuple[str, str]] = {
@@ -46,7 +48,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "Entity.restituteMovementAfterCollisions": ("BOUNCE", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.applyMovementEmissionAndPlaySound": ("SWIM", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.vibrationAndSoundEffectsFromBlock": ("STEP", "server/entities/steps.cpp, told by phys::Body"),
-    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's, and by the count of their ticks a bat's and a phantom's; server/end/dragon.cpp (left out: an allay's, a bee's, a vex's, a parrot's: none has a mind here)"),
+    "Entity.processFlappingMovement": ("FLAP", "server/entities/steps.cpp, told by phys::Body: a chicken's, an allay's, and by the count of their ticks a bat's, a bee's, a phantom's and a vex's; server/end/dragon.cpp (left out: a parrot's: it has no mind here)"),
     "Entity.gameEvent": ("* *", "Game::game_event_of"),
     "Entity.checkFallDamage": ("HIT_GROUND", "server/entities/steps.cpp, told by phys::Body"),
     "Entity.doWaterSplashEffect": ("SPLASH", "server/entities/steps.cpp, told by phys::Body"),
@@ -78,7 +80,7 @@ POSTS: dict[str, tuple[str, str]] = {
     "MushroomCow.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "AbstractHorse.handleEating": ("EAT", "server/mobs/mob_horse.cpp"),
     "Fox$FoxEatBerriesGoal.pickSweetBerries": ("BLOCK_CHANGE", "server/mobs/mob_fox.cpp"),
-    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/shearing.cpp"),
+    "CopperGolem.mobInteract": ("SHEAR", "server/mobs/mob_copper_golem.cpp"),
     "SnowGolem.aiStep": ("BLOCK_PLACE", "server/mobs/mob_snow_golem.cpp"),
     "SnowGolem.mobInteract": ("SHEAR", "server/mobs/mob_animals.cpp"),
     "AbstractNautilus.handleStartJump": ("ENTITY_ACTION", "server/mobs/mob_nautilus.cpp"),

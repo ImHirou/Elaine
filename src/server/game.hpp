@@ -698,6 +698,7 @@ class Game {
     nbt::Tag kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const;
     // BaseContainerBlockEntity.canOpen: does what the player holds open the lock, if there is one?
     bool unlocks(u32 keep, const ItemStack& held) const;
+    bool has_lock(u32 keep) const;
     // The entry of opaque_ beside a block entity whose block is of this kind (kNone: none), and how many bytes that is.
     u32 kept_of(const world::BlockEntityRef& ref, u32 kind) const;
     u32 kept_bytes(const world::BlockEntityRef& ref, u32 kind) const;
@@ -1360,6 +1361,7 @@ class Game {
     // in the slot `bolt`.
     u32 strike_lightning(double x, double y, double z, u32 cause = kNone, bool visual = false);
     void struck_by_lightning(u32 row, u32 bolt);
+    void thunder_hit(u32 row);  // Entity.thunderHit, of anybody ("super.")
     void tick_lightning(u32 slot, u32 row);
     struct Bolt {
         u32 slot = 0;
@@ -1577,6 +1579,7 @@ class Game {
         // ...and has no mind, and has not come to rest yet: is it to be put beside a block that smothers it (watch_room)?
         bool asks_room = false;
         u32 wall = kNone;  // ...and its place in its cell of wall_grid_, the same (gx, gz); kNone: it is no wall to anybody
+        u32 ear = kNone;   // ...and, of one that listens (ClassHooks::ear), its place among those of its column in listeners_
         u64 retry = 0;     // ...not before this tick
         // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
         u64 piston_tick = ~0ull;
@@ -2004,6 +2007,7 @@ class Game {
     float brightness_of(u32 row) const;
     bool sees_sky(proto::BlockPos pos) const;
     bool bright_outside() const;
+    bool dark_outside() const { return !type_of(kDimensions[dimension_]).fixed_time && !bright_outside(); }  // isDarkOutside
     bool monsters_burn() const;
     float effective_difficulty(proto::BlockPos pos) const;
     float special_multiplier(proto::BlockPos pos) const;
@@ -2310,6 +2314,7 @@ class Game {
     bool pick_up_loot(u32 slot);
     pickup::Bases pickup_bases(u32 slot) const;
     bool mob_picks_up(u32 slot, u32 lies, const pickup::Bases& bases);  // Mob.pickUpItem
+    void take_item(u32 row, u32 lies, u32 count);                       // LivingEntity.take, and what is left of it
     u32 equip_if_possible(u32 slot, const ItemStack& found, const pickup::Bases& bases);
     bool may_hold(u32 row, const ItemStack& stack) const;
     u32 first_item_in(u32 slot, const world::Aabb& area, bool (*takes)(const ItemStack& stack)) const;
@@ -2328,6 +2333,7 @@ class Game {
     bool shear_somebody(proto::BlockPos at, const ItemStack& tool);
     bool shears_ready(u32 row) const;
     void shear_copper_golem(u32 row, u32 source);
+    void golem_built(u32 row, u32 weather);  // CopperGolem.spawn (mob_copper_golem.cpp)
     void shear_sulfur_cube(u32 row);
     bool sulfur_cube_swallows(u32 row, const ItemStack& stack);
     bool feed_sulfur_cube(proto::BlockPos at, const ItemStack& stack);
@@ -2744,13 +2750,19 @@ class Game {
     struct MapWork;  // (a search for where a map leads: below, with the maps)
     void merchant_map_found(MapWork& work);
     void take_merchant_tag(u32 row, MerchantTag&& tag);
-    void write_merchant_tag(u32 row, nbt::Writer& w) const;
+    void write_merchant_tag(u32 row, nbt::Writer& w, bool all) const;
     void merchant_gone(u32 slot);  // it is to be removed: its screen shuts, its search is given up
+    // ...and the wandering trader (server/mobs/mob_wandering_trader.cpp): what it sells and what a trade is worth (its row of
+    // kMerchants), how long it stays yet (getDespawnDelay), and where and for how long whoever brought it sends it.
+    void trader_update_trades(u32 row);
+    void trader_rewards(u32 row, const item::Offer& offer);
+    i32 trader_stays(u32 row) const;
+    void trader_sent(u32 row, i32 ticks, proto::BlockPos to);
     // ---- llamas (server/mobs/mob_llama.cpp): what they are beside horses - they spit, they walk one behind the other, a
     // trader's goes by itself -, and what they spit (LlamaSpit: kShotSpit)
     void llama_made(ai::Mind& mind);
     void llama_spit(MobTick& t, u32 target);
-    bool traders_own(u32 row) const;
+    u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
@@ -3091,6 +3103,8 @@ class Game {
     void send_siege_zombie();       // trySpawn
     void tick_trader_spawner(bool enemies);
     CustomSpawners custom_spawners_;
+    // EntityType.spawn(level, pos, reason): one of a type at the foot of a block, turned any way, finished and heard. Its slot.
+    u32 spawn_type(u32 type, proto::BlockPos at, SpawnReason why);
     // ---- villages (docs/conventions/villages.md): what the points of interest say (poi_).
     // ServerLevel.sectionsToVillage, isCloseToVillage, isVillage.
     i32 sections_to_village(proto::BlockPos pos) const { return poi_.sections_to_village(world::poi::section_of(pos)); }
@@ -3958,6 +3972,7 @@ class Game {
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     Used use_statue(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     static u32 statue_output_signal(world::BlockState state, const world::BlockInfo& info);
+    bool golem_stands_still(u32 row, proto::BlockPos pos, u32 pose);
     ItemStack statue_item(proto::BlockPos pos, world::BlockState state);
     world::BlockState dried_ghast_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     void dried_ghast_placed_by(proto::BlockPos pos, world::BlockState state);
@@ -4626,6 +4641,11 @@ class Game {
     void catalysts_hear(proto::BlockPos at, double x, double y, double z, i32 r, u32 who);
     bool somebody_near(proto::BlockPos at, i32 r);
     EventSource event_source(u32 row);
+    // ...and of those who go about with a mob (docs/conventions/game-events.md, "A mob that listens").
+    bool mob_in_reach(u32 slot, const MobListener& how, proto::BlockPos at, i32 r, bool at_once);
+    void tell_mob(u32 slot, const Told& told);
+    void enter_mob_ears(u32 slot, Listeners::Kind kind);
+    void leave_mob_ears(u32 slot, Listeners::Kind kind);
     // What a tick asks of listeners at the most (server/game_events.cpp), in units of some twenty nanoseconds: of each that is
     // near and listens; of each that would choose what it is told, for its block, a signal at its back and the writing down; and
     // where there is wool about, for the way. All of a cube of ten thousand calibrated sensors are asked for that much, with wool
@@ -4661,9 +4681,16 @@ class Game {
     void tick_vibrations(u32 gadget, proto::BlockPos pos);
     bool receive_vibration(u32 gadget, proto::BlockPos pos);
     u32 vibration_entity(const EventSource& source);
-    bool send_vibration_particle(double x, double y, double z, proto::BlockPos to, i32 ticks);
+    bool send_vibration_particle(double x, double y, double z, const proto::cb::LevelParticles::Vibration& way);
+    bool show_vibration(const Vibrations& v, const double to[3], const proto::cb::LevelParticles::Vibration& way);
     void ear_changed(proto::BlockPos pos);
     bool dampens_vibrations(u32 row) const;
+    // ...a mob that listens: what is told to it, its turn at what is on its way to it (VibrationSystem.Ticker.tick, which its
+    // class calls in its tick: false - it is gone), and what its tag says of it (VibrationSystem.Data.CODEC, `listener`).
+    void mob_hears(u32 slot, const MobListener& how, const Told& told, const EventSource& source, i8& wool);
+    bool tick_mob_ear(u32 slot, u32& row, ai::Mind& m);
+    static void write_listener(const Vibrations& v, nbt::Writer& w);
+    static Vibrations read_listener(const nbt::Tag& tag);
     static void write_ear(const Ear& ear, bool shrieker, nbt::Writer& w);
     void read_ear_tag(nbt::Tag tag, bool shrieker, Ear& ear);
     void ear_record(u32 gadget, bool shrieker, base::ByteBuf& out) const;
@@ -5067,6 +5094,7 @@ class Game {
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
     bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
+    bool chest_blocked(proto::BlockPos at) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/blocks/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;
@@ -5265,13 +5293,18 @@ class Game {
     world::BlockState sign_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                          proto::BlockPos at, bool replacing_clicked) const;
     world::BlockState chest_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at, u32 face) const;
+    world::BlockState copper_chest_at(const world::BlockInfo& block, u32 facing, proto::BlockPos at) const;
     void open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots = 0,
                    bool crafter = false, bool shulker = false);
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
-    void chest_opened(u32 chest, u32 by);
+    void chest_opened(u32 chest, u32 by);  // (`by`: a row - a player's, or a copper golem's)
     void chest_closed(u32 chest, u32 by);
+    u32 chest_users(proto::BlockPos pos, u32 chest);
+    // ...of whom the copper golems: those that say they stand at one with its lid up (server/mobs/mob_copper_golem.cpp).
+    u32 golems_at_chest(proto::BlockPos pos);
+    std::vector<entity::Handle> chest_golems_;
     void lid_moved(u32 chest, bool open, u32 by);
     void trapped_chest_count_changed(proto::BlockPos pos);
     void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);
@@ -5900,7 +5933,7 @@ class Game {
     // ...the widest that anybody whose size is its class's (ClassHooks::size) has been, half of it, since the last of them all
     // was gone: no type says that of itself. (Nought: as wide as its type at the most, or there is none.)
     float grown_half_width_ = 0.0f;
-    // ...and where what nothing moves is - an allay, a painting: what was put somewhere and stays (kMoverNone, but
+    // ...and where what nothing moves is - a mannequin, a painting: what was put somewhere and stays (kMoverNone, but
     // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
     PushGrid still_grid_;
     float still_half_width_ = 0.0f;
