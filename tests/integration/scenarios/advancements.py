@@ -28,6 +28,12 @@ def _advancements_made(c: Client, mark: int) -> list:
     return [m[1] for m in c.chat[mark:] if m[0] == "system" and _advancements_announced(m[1])]
 
 
+def _advancements_rest(*clients: Client, ticks: int = 4) -> None:
+    """So many ticks pass: settle(), but that what else comes - a chunk of the level somebody has just gone to is lit - is passed over."""
+    for _ in range(ticks):
+        pass_ticks(clients, lambda _: True)
+
+
 def _advancements_say(c: Client, line: str, *others: Client) -> dict:
     """/advancement, and the one thing it answers - some loops later, if it is about somebody in another dimension. What comes of it
     has come by then, to `others` too."""
@@ -38,7 +44,7 @@ def _advancements_say(c: Client, line: str, *others: Client) -> dict:
 
     c.send("chat_command", mc.mc_str("advancement " + line))
     pass_ticks((c, *others), lambda _: answers())
-    settle(c, *others)
+    _advancements_rest(c, *others)
     assert len(answers()) == 1, (line, answers())
     return answers()[0]
 
@@ -340,7 +346,7 @@ def advancements_go_where_the_player_goes(srv: Server):
     for line in ("only nether/root", "only story/enter_the_nether", "until story/mine_stone"):    # (the first two the way there makes)
         _advancements_say(a, "grant Bob " + line, b)
     b.open_tab("minecraft:nether/root")
-    settle(b)
+    _advancements_rest(b)
     assert b.tab_packets == ["minecraft:nether/root"]
 
     def goes(dimension: str, x: float, y: float, z: float) -> None:
@@ -355,7 +361,7 @@ def advancements_go_where_the_player_goes(srv: Server):
 
     goes("the_nether", 8.5, 70, 8.5)
     b.open_tab("minecraft:nether/root")         # (it is that one already)
-    settle(b)
+    _advancements_rest(b)
     assert b.tab_packets == ["minecraft:nether/root"]
     mark, tell, hear = len(b.advancement_packets), len(a.chat), len(b.chat)
     tools, iron = _advancement("story.upgrade_tools"), _advancement("story.smelt_iron")
@@ -371,17 +377,17 @@ def advancements_go_where_the_player_goes(srv: Server):
 
     goes("overworld", SPAWN[0] + 2, SPAWN[1], SPAWN[2])
     run_command(a, "kill Bob")
-    settle(a, b, ticks=24)
+    _advancements_rest(a, b, ticks=24)
     mark = len(b.advancement_packets)
     armor = _advancement("story.obtain_armor")
     assert _advancements_say(a, "grant Bob only story/obtain_armor", b) == tr("commands.advancement.grant.one.to.one.success", armor, bob)
     assert not _advancements_told(b, mark, "story"), b.advancement_packets[mark:]
     come_back(b)
     b.send("player_loaded")
-    settle(a, b)
+    _advancements_rest(a, b)
     assert _advancements_told(b, mark, "story") == [(set(), set(), {"obtain_armor"}, True)], b.advancement_packets[mark:]
     b.open_tab("minecraft:nether/root")
-    settle(b)
+    _advancements_rest(b)
     assert b.tab_packets == ["minecraft:nether/root"]
 
 
