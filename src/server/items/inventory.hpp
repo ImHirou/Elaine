@@ -324,6 +324,7 @@ class Menu {
     // handleSelectTrade, of the merchant's menu that is open: MerchantMenu.setSelectionHint and tryMoveItems - what lies in it
     // goes back into the inventory, and what the offer asks for comes out of it. `selection`: any number.
     void select_trade(i32 selection, const Ctx& cx);
+    void forget_trade();
     void update_trade(const Ctx& cx) {  // MerchantMenu.updateSellItem: the offers are other than they were
         c_ = cx.c;
         trade_changed(cx);

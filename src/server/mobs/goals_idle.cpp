@@ -43,10 +43,6 @@ struct TemptState {
     i32 calm_down;  // calmDown: selector ticks until it may be tempted again
     bool running;
 };
-struct LookAtState {
-    u64 look_at;    // lookAt: an entity handle
-    i32 look_time;  // lookTime
-};
 struct LookAroundState {
     double rel_x, rel_z;
     i32 look_time;

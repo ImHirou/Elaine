@@ -36,9 +36,16 @@ struct VillageSiege {
     proto::BlockPos at{};  // spawnX, spawnY, spawnZ
 };
 
+// WanderingTraderData, which is the world's (world.json, `wandering_trader`): the ticks until a trader is thought of again
+// (DEFAULT_SPAWN_DELAY), and how likely one is then, of a hundred (MIN_SPAWN_CHANCE). Any numbers, as its codec has them.
+struct TraderVisits {
+    i32 spawn_delay = 24000;
+    i32 spawn_chance = 25;
+};
 // WanderingTraderSpawner (spawner_trader.cpp)
 struct TraderSpawner {
-    i32 tick_delay = 1200;  // tickDelay: DEFAULT_TICK_DELAY
+    i32 tick_delay = 1200;  // tickDelay: DEFAULT_TICK_DELAY - of this run of the server
+    TraderVisits visits;    // traderData
 };
 
 struct CustomSpawners {

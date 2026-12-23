@@ -135,16 +135,21 @@ void Goals::follow_owner_tick(T& t, const Row& row, void* state) {
 
 // ---------------------------------------------------------------------------- whom its owner is at
 
-// "canAttack(target, TargetingConditions.DEFAULT) && tameAnimal.wantsToAttack(target, owner)" - TargetGoal.canAttack: DEFAULT is
-// forCombat(), however far, in sight; and within its home. (mustReach: "super(tameAnimal, false)" - no.)
+// "canAttack(target, TargetingConditions.DEFAULT) && tameAnimal.wantsToAttack(target, owner)"
 bool Goals::may_defend_owner(T& t, u32 target, u32 owner) {
+    return may_attack(t, target) && t.g.wants_to_attack(t.row, target, owner);
+}
+
+// TargetGoal.canAttack(target, TargetingConditions.DEFAULT): that is forCombat(), however far, in sight; and within its home. (Of
+// a goal that asks for no way to it, "mustReach": none that asks this does.)
+bool Goals::may_attack(T& t, u32 target) {
     Game& g = t.g;
     if (target == kNone) return false;
     Game::Targeting how;
     how.combat = true;
     if (!g.can_target(t, target, how)) return false;
     const BlockPos at{floor_int(g.ents_.x[target]), floor_int(g.ents_.y[target]), floor_int(g.ents_.z[target])};
-    return t.self.within_home(at) && g.wants_to_attack(t.row, target, owner);
+    return t.self.within_home(at);
 }
 
 // "if (!isTame() || isOrderedToSit()) return false; owner = getOwner(); if (owner == null) return false" - then what hurt its

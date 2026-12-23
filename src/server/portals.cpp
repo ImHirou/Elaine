@@ -89,6 +89,9 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     // it is when everybody has got off ("newEntity.restoreFrom(this)" stands behind ejectPassengers).
     std::vector<u32> all;
     group_of(slot, all);
+    for (const u32 who : all)
+        if (const auto fn = hooks_of(ents_.type[ents_.by_slot(who)]).teleports; UNLIKELY(fn != nullptr))
+            fn(*this, ents_.by_slot(who));
     const std::vector<u32> on = seats_in(all);
     std::vector<entity::Handle> holders;
     if (UNLIKELY(!ents_.leads.none())) holders_of(slot, holders);

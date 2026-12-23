@@ -729,6 +729,14 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 const i32 value = kGameRules[rule].flag ? v.as_double() != 0 : v.as_int();
                 if (value != kGameRules[rule].standard && game_rule_takes(rule, value)) info.kept.rules.set(rule, value);
             }
+    // When a trader comes (data/minecraft/wandering_trader.dat: WanderingTraderData's saved data).
+    std::vector<u8> trader_bytes;
+    nbt::Doc trader_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/wandering_trader.dat", trader_bytes, trader_doc)) {
+        const nbt::Tag said = trader_doc.root().get("data");
+        if (const nbt::Tag v = said.get("spawn_delay"); v.numeric()) info.kept.trader.spawn_delay = v.as_int();
+        if (const nbt::Tag v = said.get("spawn_chance"); v.numeric()) info.kept.trader.spawn_chance = v.as_int();
+    }
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as
     // it was made there; for vanilla's terrain there is no generator here.
     info.flat = false;
