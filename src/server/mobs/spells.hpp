@@ -3,9 +3,11 @@
 // time a spell takes, and the goal that casts one - SpellcasterUseSpellGoal, of which every spell is a class. Its functions are
 // in mob_evoker.cpp; a spell is a `Spell` of numbers and a function that does it.
 //
-// A spell goes so: its goal begins (`begin`), which says for how long the mob casts and which spell its client shows; ten of its
-// selector's looks later - twenty ticks - it is done (`due`) and heard (`cast`), and that goal is over; the casting goal, which
-// has the mob stand and look on, goes on until the time is up (customServerAiStep) and then puts the hands down again.
+// A spell goes so: its goal begins (`begin`), which says for how long the mob casts and which spell its client shows; in the
+// tenth of its selector's looks, the one it began in counted - a goal is ticked in the look it is started in -, it is done
+// (`due`) and heard (`cast`), and that goal is over: eighteen ticks later for a warmup of twenty, thirty-eight for one of forty.
+// The casting goal, which has the mob stand and look on, goes on until the time is up (customServerAiStep) and then puts the
+// hands down again.
 #pragma once
 
 #include "server/mobs/class_hooks.hpp"

@@ -286,7 +286,8 @@ inline constexpr Kind kCloud = [] {
     return k;
 }();
 inline constexpr Kind kItemSpawner{0.25f, 0.25f, 0.0f, 0.0, 0.500001f, false};  // ...and OMINOUS_ITEM_SPAWNER
-// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp): a current pushes them no more than a cloud.
+// ...and EVOKER_FANGS (server/mobs/evoker_fangs.cpp). That no current pushes them is ours, as with a cloud: they do not override
+// isPushedByFluid, but a velocity takes them nowhere, and `/data get` alone would show it.
 inline constexpr Kind kFangs = [] {
     Kind k{0.5f, 0.8f, 0.0f, 0.0, 0.500001f, false};
     k.pushed_by_fluid = false;

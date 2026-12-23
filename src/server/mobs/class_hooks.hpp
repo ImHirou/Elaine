@@ -91,8 +91,8 @@ struct ClassHooks {
     Answer (*can_attack)(const Game& g, u32 row, u32 target) = nullptr;
     // canBeSeenAsEnemy, beside LivingEntity's, of whom somebody would be after (Game::can_attack): false, nobody may be.
     bool (*seen_as_enemy)(const Game& g, u32 row) = nullptr;
-    // considersEntityAsAlly, beside its team's (Game::allied).
-    bool (*ally)(const Game& g, u32 row, u32 other) = nullptr;
+    // considersEntityAsAlly, beside its team's (Game::allied). (What is asked of an owner writes down where it was found.)
+    bool (*ally)(Game& g, u32 row, u32 other) = nullptr;
     // hasLineOfSight, ahead of LivingEntity's: false, it sees nobody now. (Its Sensing asks, and what a target is held to.)
     bool (*sees)(const Game& g, u32 row) = nullptr;
     // setTarget, before Mob's - which may be given another, or none (kNone) - and behind it, with whom it was given.
