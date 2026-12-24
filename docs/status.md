@@ -1,6 +1,6 @@
 # Status (keep this true)
 
-What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap table and `site/roadmap.html` repeat it
+What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap (what is not done) and `site/roadmap.html` repeat it
 for people, both written by `roadmap.py` from the lists of `tools/mcgen/site_areas.py`: when an area starts or ends here,
 move it there (`DONE_AREAS`, `IN_PROGRESS`, `NEXT`, `LATER`) and give what a player would notice a line in `RECENT`; the
 counts are the pages' own.

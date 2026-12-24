@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What the website says about each area of the game: the pages of
 the areas in progress (site/areas.js, drawn by site/area.js), and the roadmap - what is done, in
-progress, next and later, and what was done lately (README.md's table and site/roadmap.html). Called by roadmap.py,
+progress, next and later, and what was done lately (site/roadmap.html; README.md has what is not done). Called by roadmap.py,
 which writes all of them.
 
 What can be read off the jar and the generator is read, not kept by hand:
@@ -12,7 +12,7 @@ What can be read off the jar and the generator is read, not kept by hand:
   items           every item that is not a block is done by what its class, its components, its block and the block it is
                   made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR; Items is done, so it has no page): one that
                   is not stops the script
-  enchantments    every enchantment of the jar has a row below (Enchantments is done, so it has no page): a new one, or
+  enchantments    every enchantment of the jar has a row below (Enchanting is done, so it has no page): a new one, or
                   one that is not done, stops the script
   mobs            every entity type that is a Mob is ported whole (Mobs is done, so it has no page), but for what
                   MOBS_MAY_LACK names: one that is not stops the script
@@ -96,7 +96,7 @@ def unfinished_enchantments(vanilla) -> None:
         die(f"site_areas.ENCHANTMENTS names what is no enchantment of the jar: {gone}")
     lacking = [n for n in names if ENCHANTMENTS[n][0] != "done"]
     if lacking:
-        die(f"enchantments that are not done (Enchantments is, in site_areas.DONE_AREAS): {lacking}")
+        die(f"enchantments that are not done (Enchanting is, in site_areas.DONE_AREAS): {lacking}")
 
 
 # ---------------------------------------------------------------------------------------------------- mobs
@@ -290,16 +290,16 @@ def areas(version: str, vanilla, game: dict) -> dict:
 
 # ---------------------------------------------------------------------------------------------------- the roadmap
 
-# README.md's Roadmap table and site/roadmap.html, both written by roadmap.py from the lists below (docs/status.md says
+# README.md's Roadmap (In progress, and Plans: next and later) and site/roadmap.html, both written by roadmap.py from the lists below (docs/status.md says
 # the same for people who read the code). An area is done, in progress, next (decided, and up after what is being
 # done) or later. When one starts or ends, it moves here, and what a player would notice gets a line in RECENT.
+# Names are broad: what belongs to an area that is listed (item frames to Items, block entities to Blocks) has no entry
+# of its own.
 DONE_AREAS = [
-    "Protocol 26.3", "Encryption", "Chunks & light", "World saving", "Anvil worldtype import", "Physics",
-    "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
-    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether", "The End",
-    "Blocks", "Item frames, paintings & armor stands", "Enchantments", "Weather", "Fishing",
-    "Projectiles", "Vehicles", "Block entities", "Villagers & trading", "Mobs", "Advancements & statistics",
-    "Scoreboards & teams", "Whitelist & bans", "Items",
+    "Protocol 26.3", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
+    "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
+    "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
+    "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
@@ -394,7 +394,7 @@ RECENT = [
     ("2026-12-22", "Mobs", "Horses are tamed, saddled, armoured, bred and ridden, donkeys and mules carry chests, and llamas as much as "
      "they are strong enough for, in a row behind the one you lead - and spit at who hits them. In a thunderstorm a lone skeleton horse may be a trap.",
      ""),
-    ("2026-12-22", "Fishing", "Cast a rod into the water and wait: fish, junk and - in open water - treasure come out of it, with lure and "
+    ("2026-12-22", "Items", "Cast a rod into the water and wait: fish, junk and - in open water - treasure come out of it, with lure and "
      "luck of the sea. A hook that hits somebody pulls them along.", ""),
     ("2026-12-22", "Blocks", "The last blocks are in. Trial chambers can be fought through, alone or together, with a key for "
      "everybody at the end - or, for who brings a bad omen, an ominous one. Sculk sensors hear footsteps, doors, chests and "
@@ -402,15 +402,15 @@ RECENT = [
     ("2026-12-22", "Terrain generation", "New land is there seven times sooner, and who flies over it no longer outruns it: a "
      "chunk takes an eighth of the work it took, and all of the machine's cores make the world - giving way to the game's own "
      "tick. Every block is where vanilla puts it, as before.", ""),
-    ("2026-12-22", "Weather", "Thunderstorms strike: lightning seeks out rods, lights fires, cleans copper, charges creepers and turns "
+    ("2026-12-22", "Day, night & weather", "Thunderstorms strike: lightning seeks out rods, lights fires, cleans copper, charges creepers and turns "
      "pigs into zombified piglins. Snow settles where it is cold, and water freezes over from its edges.", ""),
-    ("2026-12-22", "Projectiles", "Tridents: thrown and picked up again, coming back with loyalty, taking whoever holds one along "
+    ("2026-12-22", "Combat", "Tridents: thrown and picked up again, coming back with loyalty, taking whoever holds one along "
      "through water and rain with riptide, and with channeling calling lightning down on whom they hit in a thunderstorm.",
      ""),
-    ("2026-12-22", "Projectiles", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
+    ("2026-12-22", "Combat", "Crossbows, with multishot, piercing and quick charge, and fireworks: set off, shot by dispensers "
      "and crossbows, bursting with all their stars - and a boost for who glides. An elytra wears now, and a wall flown into "
      "hurts.", ""),
-    ("2026-12-22", "Item frames, paintings & armor stands", "Item frames hang: put a thing in one, turn it, take it out. Maps hang wall "
+    ("2026-12-22", "Items", "Item frames hang: put a thing in one, turn it, take it out. Maps hang wall "
      "after wall, and the elytra waits in its frame in the end ship, in worlds that are there already too. Paintings, armor stands "
      "that are dressed by hand, and cushions to sit on.", ""),
     ("2026-12-22", "Items", "Bundles hold things, picked with the wheel and shaken out in the hand. Books are written, signed and "
@@ -418,7 +418,7 @@ RECENT = [
      "a spyglass is seen raised - and the debug stick works.", ""),
     ("2026-12-22", "Mobs", "The creaking: it comes while nobody looks, and stands still while you do. Its heart wakes at night "
      "between two pale oak logs and grows resin when the creaking is hit; break it to be rid of both.", ""),
-    ("2026-12-22", "Projectiles", "Wind charges: throw one at your feet to leap, and the fall back costs nothing. They swing doors, "
+    ("2026-12-22", "Combat", "Wind charges: throw one at your feet to leap, and the fall back costs nothing. They swing doors, "
      "ring bells, and can be hit back.", ""),
     ("2026-12-22", "Mobs", "Pigs are ridden, steered by a carrot on a stick, which makes them run. Striders walk the nether's lava, and "
      "carry you across with a warped fungus on a stick. Camels carry two and dash.", ""),
@@ -429,11 +429,11 @@ RECENT = [
     ("2026-12-22", "Redstone", "Dispensers use what they hold: buckets, bone meal, shears, honeycomb, glowstone, spawn eggs, fire "
      "charges, boats, minecarts.", ""),
     ("2026-12-22", "Items", "Fish, axolotls, tadpoles and sulfur cubes go into a bucket and come out as they went in.", ""),
-    ("2026-12-22", "Enchantments", "Frost Walker freezes the water under your feet, and Soul Speed makes you fast on soul sand.", ""),
+    ("2026-12-22", "Enchanting", "Frost Walker freezes the water under your feet, and Soul Speed makes you fast on soul sand.", ""),
     ("2026-12-22", "Blocks", "Rain waters your fields, a torch melts ice, and shears stop kelp and vines from growing.", ""),
-    ("2026-12-22", "Projectiles", "An ender pearl keeps its chunks loaded: it lands however far away you are. Pistons push arrows out of "
+    ("2026-12-22", "Combat", "An ender pearl keeps its chunks loaded: it lands however far away you are. Pistons push arrows out of "
      "blocks.", ""),
-    ("2026-12-22", "Projectiles", "Splash and lingering potions and bottles o' enchanting are thrown and dispensed: water puts out "
+    ("2026-12-22", "Combat", "Splash and lingering potions and bottles o' enchanting are thrown and dispensed: water puts out "
      "fires and sends endermen away. Glass bottles take water from a lake and the dragon's breath, and a bottle of water makes "
      "mud out of dirt.", ""),
     ("2026-12-22", "Commands", "/bossbar: bars at the top of the screen, with a name, a colour, notches and how full they are - "
@@ -442,7 +442,7 @@ RECENT = [
      "camel in a desert's -, vindicators and evokers in a mansion, shulkers in an end city, piglins and hoglins in a bastion, a "
      "witch and her cat in a hut, drowned in a ruin. Villagers, witches, evokers and piglins only stand there yet. And now and "
      "then a zombified piglin comes out of a nether portal.", ""),
-    ("2026-12-22", "Entity tracking", "Players hear one another walk - the step of the block they are on, a ladder, strokes and "
+    ("2026-12-22", "Mobs", "Players hear one another walk - the step of the block they are on, a ladder, strokes and "
      "splashes in water, amethyst that rings; who sneaks is not heard - and see one another glide.", ""),
     ("2026-12-22", "Mobs", "Nothing comes up by itself in a trial chamber or an ancient city any more, and nether fortresses "
      "have their own: blazes, wither skeletons, skeletons and zombified piglins - in worlds that were made before, too.",
@@ -520,7 +520,7 @@ RECENT = [
     ("2026-12-20", "Nether", "The nether and the end are generated from the world's seed as vanilla makes them: the "
      "nether's five biomes with fortresses, bastion remnants, fossils and ruined portals, the end's islands with their "
      "obsidian spikes, chorus plants and end cities - ships and elytra included.", ""),
-    ("2026-12-20", "Projectiles", "An ender pearl brings its thrower to where it lands from any dimension, spectators "
+    ("2026-12-20", "Combat", "An ender pearl brings its thrower to where it lands from any dimension, spectators "
      "follow what they look through into the nether and the end, and a map shows its picture wherever it is "
      "carried.", ""),
     ("2026-12-20", "Commands", "Commands reach into every dimension: /give, /effect, /kill, /msg and the rest find "
@@ -560,7 +560,7 @@ RECENT = [
      "campfires.", ""),
     ("2026-12-13", "Blocks", "The stonecutter, the loom, the grindstone, the smithing and cartography tables; the anvils "
      "and the brush.", ""),
-    ("2026-12-12", "Weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
+    ("2026-12-12", "Day, night & weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
      ""),
 ]
 # The site's lists, each a page of its own (commands.html); every other count is an area page, area.html?a=<id>.

@@ -78,7 +78,7 @@ python3 tools/mcgen/mcgen.py setup                         # only the tables: wh
                                                            # worldgen is not done yet, then generate, then compare with the lock
 python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact that only exists at runtime (shapes, hooks,
                                                            # fields, attributes, enums, menus): see the mc-reference skill
-python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, site/data.js, site/areas.js, README.md's table, site/roadmap.html's lists (--check: stale?)
+python3 tools/mcgen/roadmap.py                             # after porting a block class, adding a command or moving an area: docs/blocks-roadmap.md, site/data.js, site/areas.js, README.md's Roadmap, site/roadmap.html's lists (--check: stale?)
 ```
 
 Other presets: `native` (`-march=native`, for the production box), `profile` (frame pointers + `-g`, for `perf`),

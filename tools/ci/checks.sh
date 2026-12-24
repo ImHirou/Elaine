@@ -69,7 +69,7 @@ EOF
 
 python3 tools/mcgen/mcgen.py check || fail=1
 
-# The roadmap - docs/blocks-roadmap.md, README.md's table, site/roadmap.html's lists - and the site's lists of
+# The roadmap - docs/blocks-roadmap.md, README.md's Roadmap, site/roadmap.html's lists - and the site's lists of
 # items and commands are generated from the jar and tools/mcgen/site_areas.py: they need the cache
 # `mcgen.py setup` leaves.
 python3 tools/mcgen/roadmap.py --check || {

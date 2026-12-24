@@ -3,7 +3,7 @@
 """Writes docs/blocks-roadmap.md: every block of the game, by the class that gives it its
 behaviour, as a checklist of what the server simulates and what is still to be ported. And
 site/data.js: vanilla's commands with which of them the server has, for the website's Commands page; and
-site/areas.js, the website's pages of the areas in progress (tools/mcgen/site_areas.py). And the roadmap: README.md's table and the
+site/areas.js, the website's pages of the areas in progress (tools/mcgen/site_areas.py). And the roadmap: README.md's lists of what is not done and the
 lists of site/roadmap.html, each between two markers in a file otherwise written by hand, from the
 lists of site_areas.py, with how far each area in progress is counted off the pages above.
 
@@ -238,21 +238,14 @@ def splice(path: Path, text: str) -> str:
     return old[:start] + text + old[stop:]
 
 
-def roadmap_table(road: dict) -> str:
-    """README.md's Roadmap table: a column a list, each area in progress with how far it is. (Blank lines around it:
-    a table that touches an HTML comment may take it for a row.)"""
+def roadmap_readme(road: dict) -> str:
+    """README.md's Roadmap: only what is not done - the areas in progress, each with how far it is, and the plans (next,
+    then later). What is done is the site's to list."""
     def far(done: int, part: int, of: int) -> str:
         return f"{done}/{of}" + (f", {part} in part" if part else "")
-    cols = [["✅ Done", *road["done"]],
-            ["🚧 In progress", *(f"{title} ({far(d, p, n)})" for title, _, d, p, n in road["progress"])],
-            *([["🔜 Next", *(title for title, _ in road["next"])]] if road["next"] else []),
-            ["⬜ Later", *(title for title, _ in road["later"])]]
-    width = [max(map(len, col)) for col in cols]
-    rows = [[col[i] if i < len(col) else "" for col in cols] for i in range(max(map(len, cols)))]
-
-    def line(cells: list[str]) -> str:
-        return "| " + " | ".join(cell.ljust(w) for cell, w in zip(cells, width)) + " |\n"
-    return "\n" + line(rows[0]) + line(["-" * w for w in width]) + "".join(map(line, rows[1:])) + "\n"
+    lists = [("In progress", [f"{title} ({far(d, p, n)})" for title, _, d, p, n in road["progress"]]),
+             ("Plans", [title for title, _ in road["next"] + road["later"]])]
+    return "\n" + "".join(f"### {head}\n\n" + "".join(f"- {row}\n" for row in rows) + "\n" for head, rows in lists if rows)
 
 
 def roadmap_html(road: dict) -> str:
@@ -407,7 +400,7 @@ What the block classes lean on. A milestone below is workable once the systems i
             print(f"roadmap: {title} is {done}/{of} - done? Then it moves to site_areas.DONE_AREAS")
     return {OUT: "".join(out), SITE: script("DATA", site, ""),
             SITE_AREAS: script("AREAS", areas, " from tools/mcgen/site_areas.py"),
-            README: splice(README, roadmap_table(road)), ROADMAP_HTML: splice(ROADMAP_HTML, roadmap_html(road))}
+            README: splice(README, roadmap_readme(road)), ROADMAP_HTML: splice(ROADMAP_HTML, roadmap_html(road))}
 
 
 def main() -> int:

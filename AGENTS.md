@@ -27,8 +27,8 @@ before working there**, and keep it true when the work changes it:
 Minecraft **26.3**, protocol **777** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
 done and what is not - network, world and world generation, blocks, block updates, block entities, entities,
 attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, weather, chat, NBT - is
-`docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap table and
-`site/roadmap.html` repeat it for people, both written by `roadmap.py` from `tools/mcgen/site_areas.py`: work that finishes
+`docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap (what is
+not done) and `site/roadmap.html` repeat it for people, both written by `roadmap.py` from `tools/mcgen/site_areas.py`: work that finishes
 or starts an area moves it there (`DONE_AREAS`, `IN_PROGRESS`, `NEXT`, `LATER`; the counts are computed), what a player
 would notice gets a dated line in `RECENT`, and an area in progress has its page changed there too - then `roadmap.py`.
 The rest of README.md is the user's to edit.

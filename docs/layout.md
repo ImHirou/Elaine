@@ -453,7 +453,7 @@ bench/        micro-benchmarks (gen_bench.cpp: world generation, `bench "gen ...
 .claude/skills/  task playbooks (below)
 site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build but
               the stamp of the commit (`<!-- published -->` in each footer); fonts/ is Monocraft (SIL OFL, its licence
-              beside it); roadmap.html's lists and README.md's Roadmap table are written by tools/mcgen/roadmap.py from
+              beside it); roadmap.html's lists and README.md's Roadmap are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
               commands.html is a list drawn by app.js from data.js, which tools/mcgen/roadmap.py generates (every
