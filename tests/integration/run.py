@@ -2373,6 +2373,10 @@ def expect_kick(c: Client, why: str) -> None:
     c.expect_closed()
 
 
+# A text with a part this server does not read (text/component.hpp says which there are): what a client sends of it is refused.
+NOT_READ = {"text": "x", "shadow_color": [mc.Float(0.5), mc.Float(0.5), mc.Float(0.5), mc.Float(1.0)]}
+
+
 @test()
 def creative_inventory(srv: Server):
     c = srv.client()
@@ -2451,8 +2455,8 @@ def creative_inventory(srv: Server):
     boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
-    # ...and so is a text with a part it does not read (a sprite), or lore longer than a stack carries here.
-    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"sprite": "x"})}))
+    # ...and so is a text with a part it does not read (a shadow's colour in four parts), or lore longer than a stack carries here.
+    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt(NOT_READ)}))
     c.send("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kStone"], 1, {
         "kLore": varint(20) + b"".join(mc.nbt(chr(97 + i) * 60000) for i in range(20))}))     # 1.2 MiB
     settle(c)
@@ -4635,7 +4639,7 @@ def the_menu_beneath_an_open_one_is_told(srv: Server):
     click(c, (8, -60, 10), 1, seq=2)
     collect(c)
     assert c.window and c.window["type"] == "kGeneric9x3"
-    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})})
+    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt(NOT_READ)})
 
     def shown_within(ticks: int) -> bool:
         """The client has the stack in its off hand, as it wrote it. Does it learn that there is none?"""
