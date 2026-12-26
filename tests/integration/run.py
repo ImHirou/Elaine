@@ -10877,11 +10877,14 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "gamemode", "gamerule",
-                            "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "pardon", "pardon-ip", "playsound", "random", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop",
-                            "stopsound", "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
-                            "weather", "whitelist", "worldborder", "xp"], sorted(tree)
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data",
+                            "defaultgamemode", "deop", "dialog", "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile",
+                            "fill", "fillbiome", "forceload", "gamemode", "gamerule", "give", "help", "item", "kick", "kill", "list", "locate",
+                            "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place", "playsound", "posteffect", "random", "recipe",
+                            "ride", "rotate", "save-all", "save-off", "save-on", "say", "scoreboard", "seed", "setblock", "setidletimeout",
+                            "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound", "stopwatch", "summon", "swing",
+                            "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer", "trigger",
+                            "version", "w", "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
