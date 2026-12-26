@@ -116,5 +116,5 @@ their place: the names, the tag in its colours, `plain`, or `interpret`ed as a t
 well, twelve deep. What one text shows of tags is 64 KiB at the most: ours. A text of a command shows entities of every dimension, one of a sign or a
 book those of its own.
 
-`tools/vanilla/record_steps/data.py` (`compare.py records_probe -k data`) has the steps against vanilla, `component_probe.py` what a component with one of them
-is read as.
+`tools/vanilla/record_steps/data.py` (the forms, the errors, the paths, the texts) and `data_kinds.py` (what there is of each kind, behind a merge) have the
+steps against vanilla (`compare.py records_probe -k data`), `component_probe.py` what a component with one of them is read as.

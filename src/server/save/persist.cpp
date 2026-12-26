@@ -856,14 +856,14 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
         // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
         // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold, what
-        // burns, what a boat or a cart carries, and what a projectile's record has no place for - shot_tells -: an item, an orb
-        // and an arrow have their records.)
+        // burns, what a boat or a cart carries, what a falling block hurts, and what a projectile's record has no place for -
+        // shot_tells -: an item, an orb and an arrow have their records.)
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
             type == entity_type::kEndCrystal || type == entity_type::kEvokerFangs || entity::is_hull(type) ||
-            (shot && shot_tells(slot)) || tnt_lit_.find(slot) != nullptr ||
+            (shot && shot_tells(slot)) || tnt_lit_.find(slot) != nullptr || (is_falling && falling_[slot].hurts) ||
             (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);

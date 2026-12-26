@@ -90,7 +90,7 @@ def data_changes_a_storage_along_a_path(srv: Server):
 @test()
 def data_storages_are_kept_over_a_restart():
     """storages.bin: what there was when the server stopped is there when it starts again - and a namespace is suggested from once somebody has
-    named it (CommandStorage.keys tells of those that were opened)."""
+    named it (CommandStorage.keys tells of those that were opened). So is what a falling block hurts, which its record has no place for."""
     world = tempfile.mkdtemp(prefix="world-storages-")
     srv = None
     try:
@@ -100,6 +100,12 @@ def data_storages_are_kept_over_a_restart():
         _data_changed(a, "merge storage two {deep:{er:1.5f}}")
         was = [_data_storage(a, "one:a/b"), _data_storage(a, "two")]
         assert was == ['{x: 1b, list: [[1], ["y", {z: 2L}]]}', "{deep: {er: 1.5f}}"], was
+        x, y, z = SPAWN
+        run_command(a, f'summon falling_block {x + 2} {y + 5} {z} {{BlockState:"minecraft:stone",NoGravity:1b,HurtEntities:1b,FallHurtAmount:3f}}')
+        falls = "entity @e[type=falling_block,limit=1]"
+        _data_changed(a, f"modify {falls} FallHurtMax set value 7")
+        hurts = [_data_shows(a, falls, key) for key in ("HurtEntities", "FallHurtAmount", "FallHurtMax", "NoGravity")]
+        assert hurts == ["1b", "3.0f", "7", "1b"], hurts
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         assert os.path.exists(os.path.join(world, "storages.bin"))
@@ -111,6 +117,7 @@ def data_storages_are_kept_over_a_restart():
         assert suggestions(a, "/data get storage ")[2] == ["one:a/b"]
         assert _data_storage(a, "two") == was[1]
         assert suggestions(a, "/data get storage tw")[2] == ["minecraft:two"]
+        assert [_data_shows(a, falls, key) for key in ("HurtEntities", "FallHurtAmount", "FallHurtMax", "NoGravity")] == hurts
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None

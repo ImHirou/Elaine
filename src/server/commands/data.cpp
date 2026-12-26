@@ -3,9 +3,8 @@
 // a storage. What each of the three is, read and written, is server/commands/data_access.cpp; what is done to a tag along a path
 // nbt/edit.hpp. docs/conventions/commands.md, "/data".
 //
-// `modify ... compute` is not here: its number is a loot table's (ContextIntProvider, ContextFloatProvider), and those are read
-// by
-// `/compute`'s side of the server.
+// `modify ... compute` is not here: its number is a loot table's (ContextIntProvider, ContextFloatProvider), and what reads those
+// is `/compute`'s.
 #include <algorithm>
 
 #include "nbt/snbt.hpp"
