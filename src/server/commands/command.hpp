@@ -59,7 +59,7 @@ namespace server {
 class Game;
 struct SlotSource;    // server/items/slot_source.hpp
 struct ItemModifier;  // server/items/item_modifier.hpp
-namespace chat {  // server/chat_session.hpp
+namespace chat {      // server/chat_session.hpp
 struct Signed;
 struct SignedArguments;
 }  // namespace chat

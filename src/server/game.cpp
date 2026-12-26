@@ -989,8 +989,8 @@ void Game::run_hub_words() {
     for_one_.clear();
 }
 
-// A record of what everyone hears, to one player: what hear_tell, hear_chat and hear_setting do for all. (It was between two games when
-// they did, and hears it now, each game's words in their order.)
+// A record of what everyone hears, to one player: what hear_tell, hear_chat and hear_setting do for all. (It was between two
+// games when they did, and hears it now, each game's words in their order.)
 void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
     switch (kind) {
         case MailKind::kTell: {
@@ -1952,9 +1952,7 @@ void Game::hear_roster(std::span<const u8> record) {
             broadcast(cb::PlayerInfoRemove{row->uuid});
             holder_is_lost(row->uuid);  // (whom it led here is let go of: server/entities/leashes.cpp)
             break;
-        case RosterWord::kChatSession:
-            say_chat_session(row->uuid, row->chat_session);
-            break;
+        case RosterWord::kChatSession: say_chat_session(row->uuid, row->chat_session); break;
         case RosterWord::kMode:
             broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode});
             // (Entity.canInteractWithLevel, which a lead asks of who holds it wherever that is: who watches holds none.)

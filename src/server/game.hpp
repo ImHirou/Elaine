@@ -225,8 +225,8 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -377,8 +377,8 @@ class Game {
         u64 command_spam_tick = 0;
         u32 chat_spam = 0;  // chatSpamThrottler: the same for what is said
         u64 chat_spam_tick = 0;
-        // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has said so
-        // and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
+        // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has
+        // said so and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
         std::unique_ptr<chat::Session> chat_session;
         // What its packets have had everyone near be told of late, as of loud_tick (Game::may_be_loud).
         u32 loud = 0;
@@ -3862,10 +3862,10 @@ class Game {
     bool on_chat_session(u32 pi, const proto::sb::ChatSessionUpdate& u);
     bool chat_seen(u32 pi, const proto::sb::LastSeenUpdate& update, chat::SeenIds& seen);
     bool enforces_secure_profile() const;
-    // SignedMessageChain.Decoder.unpack of what this player's client says it said: `m` has its text and is given the rest. False, and
-    // the player is told why: it said nothing.
+    // SignedMessageChain.Decoder.unpack of what this player's client says it said: `m` has its text and is given the rest. False,
+    // and the player is told why: it said nothing.
     bool unpack_chat(u32 pi, const u8* signature, i64 sent_ms, i64 salt, const chat::SeenIds& seen, ChatMessage& m);
-    void chat_refused(u32 pi, const text::Text& why);  // handleMessageDecodeFailure
+    void chat_refused(u32 pi, std::string_view key);  // handleMessageDecodeFailure
     // What of a line can be signed (SignableCommand): its message arguments, by their names.
     struct Signable {
         std::string_view name;
@@ -3877,7 +3877,7 @@ class Game {
     void send_chat_sessions(u32 pi);
     void say_chat_session(const Uuid& whose, std::span<const u8> told);  // ...to everybody here
     void tell_chat_session(u32 pi, const Uuid& whose, std::span<const u8> told);
-    std::span<const u8> chat_session_of(const Uuid& who);
+    std::span<const u8> chat_session_of(const Uuid& who) const;
     bool begin_heard_chat(std::span<const u8> record, chat::Relay::Reach reach);
     void doubt_chat();
     void kick_unheard();
@@ -6138,10 +6138,10 @@ class Game {
 
     base::BufPool pool_;
     base::ByteBuf scratch_;
-    base::ByteBuf text_scratch_;                                      // one text component, encoded, on its way into a packet
-    base::ByteBuf chat_name_, chat_target_, chat_shown_;              // a chat message being encoded...
-    chat::Relay chat_relay_;                                          // ...and told
-    std::vector<entity::Handle> unheard_from_;  // whose clients say nothing of what they are sent (kick_unheard)
+    base::ByteBuf text_scratch_;                          // one text component, encoded, on its way into a packet
+    base::ByteBuf chat_name_, chat_target_, chat_shown_;  // a chat message being encoded...
+    chat::Relay chat_relay_;                              // ...and told
+    std::vector<entity::Handle> unheard_from_;            // whose clients say nothing of what they are sent (kick_unheard)
     std::vector<crypto::Cfb8Job> jobs_;
     std::vector<u8> touched_;  // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;

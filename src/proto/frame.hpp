@@ -94,7 +94,8 @@ bool frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body);
 inline constexpr bool fits_stored(usize tail) { return tail + 1 + 2 * kVarIntMaxBytes <= kMaxFrame; }
 inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, std::span<const u8> tail,
                          std::span<const u8> more = {}, std::span<const u8> rest = {}) {
-    const usize behind = tail.size() + more.size() + rest.size();  // (a tail may lie in three runs, of which one is its recipient's own)
+    const usize behind =
+        tail.size() + more.size() + rest.size();  // (a tail may lie in three runs, of which one is its recipient's own)
     if (UNLIKELY(!fits_stored(behind))) return;
     const u32 marker = threshold >= 0 ? 1u : 0u;
     u8* const start = out.reserve(3 + 1 + 2 * kVarIntMaxBytes + behind);

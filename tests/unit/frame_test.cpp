@@ -142,6 +142,13 @@ TEST(Frame, AStoredFrameThatDoesNotFitIsNotWritten) {
     EXPECT_FALSE(fits_stored(more.size()));
     frame_stored(out, 256, 0x41, 8, more);
     EXPECT_EQ(out.len, len);
+    // ...of its three runs together, which stand one behind the other.
+    const std::vector<u8> one{'q'}, two{'r', 's'};
+    frame_stored(out, 256, 0x41, 8, one, tail, one);
+    EXPECT_EQ(out.len, len);
+    out.clear();
+    frame_stored(out, 256, 0x41, 8, two, one, two);
+    EXPECT_EQ(only_body(out, 256), "\x41\x08rsqrs");
 }
 
 TEST(Frame, SplitNeedsMoreOnEveryPrefix) {

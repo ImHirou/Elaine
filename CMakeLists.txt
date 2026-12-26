@@ -245,6 +245,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/block_updates.cpp
   src/server/boss_bars.cpp
   src/server/chat.cpp
+  src/server/chat_session.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
   src/server/commands/bossbar.cpp
@@ -723,7 +724,7 @@ mc_lto_cache(structure_dump)
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp)
+    bench/gen_bench.cpp bench/chat_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

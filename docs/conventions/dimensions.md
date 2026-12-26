@@ -263,7 +263,8 @@ of an `EntityTag`): what it says is how long ago, or how long yet. A key of a ta
   `write_player`'s bytes (`server/save/player_data.*`). The same bytes are what the hub reads at a join, writes at a
   leave and at an autosave: a player in transit, on disk and on its way in are one form.
 - Its session is the cold `Player` as it is, moved, and the few columns that are its connection's (the view it
-  asked for, the chat count and visibility, the chunk sender's pace, skin parts, main hand). What the client
+  asked for, what it was sent of the chat (`chat::Carried`: the count, the signatures its client has by number, those it
+  has not answered to) and what it shows of it, the chunk sender's pace, skin parts, main hand). What the client
   knows is the client's across the change: the cipher, the keep-alive that is out, the teleport id, the chat
   index, the batches it has not acknowledged. Losing one of them is a disconnect some seconds later.
 - What is on its cursor and in its crafting grid is not in the file - and does not cross beside it, as was first
@@ -557,9 +558,9 @@ back in the next; here it is always the next.
   else calls it. The hub passes on, to every game but the one that said it; it reads none of it. (What is kept of
   it - for who is on the way - has a bound, `kMaxSaid`: a packet for everyone that is larger - none is, by far -
   stays in its game and the log says so.)
-- A player's chat is not one packet for all - `player_chat` begins with a count per recipient - so it crosses as
-  its parts (built: `MailKind::kChat`, a `PlayerChatTail`; `Game::hear_chat`), and each game's `deliver_chat` counts
-  for its own players. Nothing else sends `player_chat`, as now.
+- A player's chat is not one packet for all - `player_chat` begins with a count per recipient, and says what its sender had seen
+  in each recipient's own numbers - so it crosses as its parts (built: `MailKind::kChat`, `chat::Relay::record`;
+  `Game::hear_chat`), and each game's `chat_one` counts for its own players. Nothing else sends `player_chat`, as now.
 - **Something for one player** (`/tell`, a kick, a `Pull`) goes to the game the roster names. A game that gets
   mail for a player it has sent on gives it back to the hub - behind the traveller, if that is not mailed yet
   (`Game::Departed::held`) - and the hub says it again to the game its roster names by then (built for the two
@@ -580,7 +581,7 @@ back in the next; here it is always the next.
     behind the arrival and before it has made the player - in the same reading of its mail - it owes it
     (`Game::owed_`).
   - *The tab list* is not said again word by word: the traveller carries what its client has
-    (`Traveller::tab`: the roster of the game it left - seat, UUID, game mode), and the game it arrives in tells
+    (`Traveller::tab`: the roster of the game it left - seat, UUID, game mode, chat session), and the game it arrives in tells
     it what differs from its own (`Game::tell_tab`).
   - Of a setting, a player is told by the level it arrives in (the difficulty, the clocks, the weather, how it
     ticks) and by that game's copy (who is an operator: its permission level is read there anew); what is left
@@ -598,7 +599,7 @@ back in the next; here it is always the next.
   players what vanilla's `PlayerList` would (the entry added, the game mode, the latency, the entry removed) and
   keeps the row: a newcomer's tab list is the game's own players and the rows (`others_`), and so is `/list`, and
   whom `/op` may name. (`/list` says this game's players first, then the others' by seat - not `PlayerList`'s
-  order of joining, which one game by itself did not keep either once somebody had left. The latency every 600
+  order of joining, which one game by itself did not keep either once somebody had left. A chat session is a word of the roster too (`RosterWord::kChatSession`, `chat.md`): a row has it for who joins later. The latency every 600
   ticks, `PlayerList.tick`, is not sent by anybody yet: a row's is what it was when the player arrived.)
 - **A setting** (a game rule, the difficulty, the world's spawn, ops) is changed by asking the hub (built:
   `server/setting.hpp`, `Game::tell_hub` / `hear_setting`, `Hub::on_set`). The game that asks sets its own copy at

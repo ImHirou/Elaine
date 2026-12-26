@@ -186,6 +186,13 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     RosterWord listed = word(RosterWord::kListed, 2, alice);
     listed.listed_ns = 77;
     ASSERT_TRUE(roster.hear(listed, {}));
+    // Its chat session, for whoever joins later: it stays with the row wherever it goes, until there is another - or none.
+    const std::vector<u8> session{1, 2, 3};
+    EXPECT_TRUE(roster.row(2)->chat_session.empty());
+    ASSERT_TRUE(roster.hear(word(RosterWord::kChatSession, 2, alice), session));
+    EXPECT_FALSE(roster.hear(word(RosterWord::kChatSession, 2, bob), {}));
+    ASSERT_TRUE(roster.hear(moved, {}));
+    EXPECT_EQ(roster.row(2)->chat_session, session);
     EXPECT_FALSE(roster.hear(word(RosterWord::kMoved, 2, bob), {}));
     EXPECT_FALSE(roster.hear(word(RosterWord::kListed, 2, bob), {}));
     u32 seen = 0;
@@ -204,6 +211,10 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     EXPECT_EQ(gone->uuid, alice);  // (as it was: whom its players are told is gone)
     EXPECT_EQ(roster.count(), 0u);
     roster.each([&](const Roster::Row&) { ADD_FAILURE(); });
+    // Who comes to a seat has no session of somebody's before.
+    arrived.name_len = 5;
+    ASSERT_TRUE(roster.hear(arrived, {reinterpret_cast<const u8*>(tail.data()), tail.size()}));
+    EXPECT_TRUE(roster.row(2)->chat_session.empty());
 }
 
 // A change of this game's own that is still on its way: what its owner says of that clock is not

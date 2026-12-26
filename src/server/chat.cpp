@@ -135,9 +135,10 @@ void Game::send_chat_sessions(u32 pi) {
 }
 
 // The session its players here know of somebody: nothing where there is none, or nobody of that UUID.
-std::span<const u8> Game::chat_session_of(const Uuid& who) {
-    if (const u32 row = ents_.find(who); row < players_.size())
-        return players_[row].chat_session ? players_[row].chat_session->told() : std::span<const u8>();
+std::span<const u8> Game::chat_session_of(const Uuid& who) const {
+    for (u32 row = 0; row < players_.size(); ++row)  // (once a line: eight kilobytes of UUIDs at the most)
+        if (ents_.uuid[row] == who)
+            return players_[row].chat_session ? players_[row].chat_session->told() : std::span<const u8>();
     const Roster::Row* const row = others_.who(who);
     return row ? std::span<const u8>(row->chat_session) : std::span<const u8>();
 }
@@ -157,15 +158,16 @@ bool Game::detect_spam(u32 pi, bool chat) {
     return true;
 }
 
-// handleMessageDecodeFailure
-void Game::chat_refused(u32 pi, const Text& why) {
-    LOG_WARN("Failed to update secure chat state for %s: '%s'", players_[pi].name.c_str(), why.plain().c_str());
-    system_message(pi, Text().append(why).color(Color::kRed));
+// handleMessageDecodeFailure: "e.getComponent().copy().withStyle(ChatFormatting.RED)"
+void Game::chat_refused(u32 pi, std::string_view key) {
+    LOG_WARN("Failed to update secure chat state for %s: '%s'", players_[pi].name.c_str(), tr(key).plain().c_str());
+    system_message(pi, tr(key).color(Color::kRed));
 }
 
 // getSignedMessage, "this.signedMessageDecoder.unpack(signature, body)": of who has no session the signature is not looked at,
 // nor its time and its salt - it is unsigned, unless the server enforces that nothing is. The signature is checked here, on this
-// game's thread: some thirty microseconds a line, as often as somebody may speak (docs/conventions/chat.md, "What it costs").
+// game's thread: less than a hundred microseconds a line, as often as somebody may speak (docs/conventions/chat.md, "What it
+// costs").
 bool Game::unpack_chat(u32 pi, const u8* signature, i64 sent_ms, i64 salt, const chat::SeenIds& seen, ChatMessage& m) {
     Player& p = players_[pi];
     m.sender = p.uuid;
@@ -185,7 +187,7 @@ bool Game::unpack_chat(u32 pi, const u8* signature, i64 sent_ms, i64 salt, const
         m.proof = std::move(signed_);
     }
     if (fault == chat::Fault::kNothing) return true;
-    chat_refused(pi, tr(chat::fault_key(fault)));
+    chat_refused(pi, chat::fault_key(fault));
     return false;
 }
 
@@ -218,7 +220,7 @@ bool Game::sign_arguments(u32 pi, const sb::ChatCommand& c, std::string_view lin
     };
     const auto mismatch = [&] {  // createSignedArgumentMismatchException
         LOG_WARN("Signed command mismatch between server and client ('%.*s')", static_cast<int>(line.size()), line.data());
-        chat_refused(pi, tr("chat.disabled.invalid_command_signature"));
+        chat_refused(pi, "chat.disabled.invalid_command_signature");
         return false;
     };
     if (c.signatures == 0) {
@@ -262,9 +264,9 @@ void Game::on_chat(u32 pi, const sb::Chat& c) {
     acted(pi);  // tryHandleChat
     ChatMessage m;
     m.content = c.message;  // (a copy: the packet is a view into the inflate buffer)
-    if (!unpack_chat(pi, c.signature, c.timestamp, c.salt, seen, m)) return;
-    broadcast_chat(m, reg::chat_type::kChat, display_name(pi));
-    detect_spam(pi, true);
+    if (unpack_chat(pi, c.signature, c.timestamp, c.salt, seen, m)) broadcast_chat(m, reg::chat_type::kChat, display_name(pi));
+    detect_spam(
+        pi, true);  // (vanilla counts what was said alone; here what was refused, too: each is an answer and a line of the log)
 }
 
 // ---------------------------------------------------------------------------- what goes out

@@ -64,5 +64,6 @@ void physics_benchmarks();  // bench/physics_bench.cpp
 void path_benchmarks();     // bench/path_bench.cpp
 void mind_benchmarks();     // bench/mind_bench.cpp
 void gen_benchmarks();      // bench/gen_bench.cpp
+void chat_benchmarks();     // bench/chat_bench.cpp
 
 }  // namespace benchmark

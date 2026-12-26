@@ -35,8 +35,8 @@ bool decode_join(const u8* p, usize n, JoinInfo& out);
 
 class Prelogin final : public net::PreSink {
   public:
-    // `door`: who may come in (server/access.hpp), read once a login. `keys`: Mojang's, which say whether the server enforces that
-    // chat is signed.
+    // `door`: who may come in (server/access.hpp), read once a login. `keys`: Mojang's, which say whether the server enforces
+    // that chat is signed.
     Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys);
     ~Prelogin();
     // The server stops, and its reactors have: nobody asks for a profile to be checked any more.

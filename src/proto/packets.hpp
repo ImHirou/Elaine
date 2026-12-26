@@ -548,8 +548,8 @@ struct PlayerChatTail {
     i64 timestamp;                         // when it was said, in milliseconds: by its sender's clock if signed, else by ours
     std::span<const u8> unsigned_content;  // a component's tag; empty: the content is all there is
     ChatTypeBound type;
-    u32 index = 0;                      // SignedMessageLink.index: which of its sender's session it is
-    const u8* signature = nullptr;      // 256 bytes; null: none
+    u32 index = 0;                  // SignedMessageLink.index: which of its sender's session it is
+    const u8* signature = nullptr;  // 256 bytes; null: none
     i64 salt = 0;
     static constexpr u32 kSignature = 256;  // MessageSignature.BYTES
 

@@ -374,7 +374,8 @@ bool Relay::tell(Listener& to, base::ByteBuf& out, i32 threshold) {
 // rest stay where they are.
 void Relay::step(u32 list) {
     List& had = lists_[list];
-    std::array<u32, kSeen> at;  // MessageSignatureCache.pack: the first place each of those seen has
+    std::array<u32, kSeen + 1>
+        at;  // MessageSignatureCache.pack: the first place each of those seen has (the last: the line's own)
     at.fill(kNone);
     u64 again[2] = {0, 0};  // the places of all that are of this line
     static_assert(kKnown <= 128);
@@ -382,7 +383,7 @@ void Relay::step(u32 list) {
         const Signatures::Of& of = signatures_.of(had.ids[i]);
         if (LIKELY(of.line != line_)) continue;
         again[i >> 6] |= 1ull << (i & 63);
-        if (of.place < kSeen && at[of.place] == kNone) at[of.place] = i;
+        if (at[of.place] == kNone) at[of.place] = i;
     }
 
     // LastSeenMessages.Packed: a number and one more, or 0 and the signature for one that this client was not shown.

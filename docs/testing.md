@@ -31,7 +31,7 @@ The whole of them; AGENTS.md has the gate.
   the steps of its probe in `tools/vanilla/record_steps/<part>.py`; everything else is in `run.py`. A family's steps of the mob probe
   are `tools/vanilla/mob_steps/<family>.py` (its `__init__.py` says what one has), its unit tests
   `tests/unit/mobs/<family>_test.cpp`: what lies there is built.
-- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` that refuses, and says `--white-list=false`.
+- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` and a `services-server` that refuse, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario

@@ -16,7 +16,9 @@
 // game carries the bytes.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <deque>
 #include <memory>
 #include <span>
@@ -256,7 +258,9 @@ class Relay {
     void take_list(const std::array<u32, kKnown>& ids, u32 n, u32& index);
     void leave_list(u32 list);
     const base::ByteBuf& nobodys(i32 threshold);
-    static u64 key_of(const Uuid& session) { return (session.hi ^ session.lo * 0x9E3779B97F4A7C15ull) | 1; }
+    static u64 key_of(const Uuid& session) {  // (never 0, which is nobody's)
+        return std::max<u64>((session.hi ^ std::rotl(session.lo, 29)) * 0x9E3779B97F4A7C15ull, 1);
+    }
 
     Signatures signatures_;
     std::deque<List> lists_ = std::deque<List>(1);  // 0: the empty one, which is nobody's to give back

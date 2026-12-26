@@ -402,12 +402,11 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     t->tab.reserve(players_.size() + others_.count());
     for (u32 q = 0; q < players_.size(); ++q) {
         const auto& chat = players_[q].chat_session;
-        t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode),
-                          chat ? chat::session_id(chat->told()) : Uuid{}});
+        t->tab.push_back(
+            {ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode), chat ? chat::session_id(chat->told()) : Uuid{}});
     }
-    others_.each_seat([&](u32 at, const Roster::Row& row) {
-        t->tab.push_back({at, row.uuid, row.mode, chat::session_id(row.chat_session)});
-    });
+    others_.each_seat(
+        [&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode, chat::session_id(row.chat_session)}); });
     t->bars = std::move(d.bars);
     t->scores_told = scores_told_, t->scores_seen = scores_seen_;
 
