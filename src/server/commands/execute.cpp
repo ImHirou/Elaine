@@ -112,7 +112,6 @@ bool Game::Run::summon(Game& g, u32 type, std::string_view name, const double (&
 
 // ---------------------------------------------------------------------------- whom a selector names
 
-// (`eyes`: worked out for all of them; it is one read of what they are.)
 Game::Run::Whom Game::Run::whom_at(const Game& g, u32 row, u32 of) {
     const entity::Store& e = g.ents_;
     Whom w;
@@ -210,18 +209,19 @@ bool Game::Run::anybody(const cmd::Selector& sel, const Runner& who) {
 
 // createRelationOperations: whose it is, who leads it... - of whoever runs the line, asked where that one is. Whom a UUID means
 // alone is looked for in every level (EntityReference.getEntity: "level.getEntityInAnyDimension").
+struct Game::Run::Away {
+    Uuid uuid;
+    usize at;     // its place in the list, where nobody stands until it is found
+    bool living;  // getLivingEntity
+    bool found = false;
+    Whom who{};
+};
 struct Game::Run::RelatedThere {
     cmd::Relation how;
     std::span<const Runner> who;
     u32 first;  // of the first of them
     std::vector<Whom>* out;
-    struct Away {
-        Uuid uuid;
-        usize at;  // where it belongs in `out`
-        u32 of;
-        bool living;  // getLivingEntity
-    };
-    std::vector<Away> away;
+    std::vector<Away>* away;
 };
 void Game::Run::related_there(Game& g, RelatedThere& ask) {
     using cmd::Relation;
@@ -234,13 +234,17 @@ void Game::Run::related_there(Game& g, RelatedThere& ask) {
         const auto add = [&](u32 other) {
             if (other != kNone) ask.out->push_back(whom_at(g, other, of));
         };
+        const auto elsewhere = [&](const Uuid& uuid, bool living) {
+            ask.away->push_back({uuid, ask.out->size(), living});
+            ask.out->emplace_back().of = of;
+        };
         // EntityReference.getEntity, getLivingEntity
         const auto refer = [&](const entity::Ref& who, bool living) {
             if (!who.some) return;
             entity::Ref ref = who;
             const u32 other = g.referred(ref);
             if (other == kNone)
-                ask.away.push_back({who.id, ask.out->size(), of, living});
+                elsewhere(who.id, living);
             else if (!living || g.living(other))
                 add(other);
         };
@@ -252,7 +256,7 @@ void Game::Run::related_there(Game& g, RelatedThere& ask) {
                     if (lead->at == entity::Lead::kHeld)
                         add(g.in_level(e.resolve(lead->holder)));
                     else if (lead->at == entity::Lead::kAway)
-                        ask.away.push_back({lead->who, ask.out->size(), of, false});
+                        elsewhere(lead->who, false);
                 }
                 break;
             case Relation::kTarget:
@@ -288,42 +292,38 @@ void Game::Run::related_there(Game& g, RelatedThere& ask) {
         }
     }
 }
-struct Game::Run::FoundThere {
-    Uuid uuid;
-    bool living;
-    u32 of;
-    bool found = false;
-    Whom who{};
-};
-void Game::Run::find_there(Game& g, FoundThere& ask) {
-    const u32 row = g.entity_with(ask.uuid);
-    if (row == kNone || (ask.living && !g.living(row))) return;
-    ask.found = true;
-    ask.who = whom_at(g, row, ask.of);
+void Game::Run::find_there(Game& g, std::vector<Away>& ask) {
+    for (Away& a : ask) {
+        const u32 row = a.found ? kNone : g.entity_with(a.uuid);
+        if (row != kNone && (!a.living || g.living(row))) a.found = true, a.who = whom_at(g, row, 0);
+    }
 }
 void Game::Run::related(cmd::Relation how, std::span<const Runner> who, std::vector<Whom>& out) {
     out.clear();
+    std::vector<Away> away;
     for (u32 k = 0, end; k < who.size(); k = end) {
         end = k + 1;
         if (who[k].source.entity == 0) continue;
         const u32 d = entity::handle_dimension(who[k].source.entity);
         while (end < who.size() && who[end].source.entity != 0 && entity::handle_dimension(who[end].source.entity) == d) ++end;
-        RelatedThere ask{how, who.subspan(k, end - k), k, &out, {}};
+        RelatedThere ask{how, who.subspan(k, end - k), k, &out, &away};
         g.have(d, &related_there, ask);
-        // (From the last on: a place in `out` holds until something is put in before it.)
-        for (usize i = ask.away.size(); i-- > 0;) {
-            const RelatedThere::Away& a = ask.away[i];
-            FoundThere there{a.uuid, a.living, a.of};
-            const Roster::Row* const online = g.others_.who(a.uuid);
-            for (u32 o = 0; o < kDimensionCount && !there.found; ++o) {
-                if (o == d || (online && o != online->dimension) || !g.there_.has(o)) continue;
-                if (o != g.dimension_ && !g.floor_.is_there(owner_of_dimension(o))) continue;
-                if (!online && o != g.dimension_ && g.box_.held_by(owner_of_dimension(o)) == 0) continue;
-                g.have(o, &find_there, there);
-            }
-            if (there.found) out.insert(out.begin() + static_cast<std::ptrdiff_t>(a.at), there.who);
-        }
     }
+    if (LIKELY(away.empty())) return;
+    // (All that are missing are looked for at once, in every dimension that holds anybody: one that has gone for good is in
+    // none.)
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        if (std::all_of(away.begin(), away.end(), [](const Away& a) { return a.found; })) break;
+        if (d == g.dimension_ ? true : g.floor_.is_there(owner_of_dimension(d)) && g.box_.held_by(owner_of_dimension(d)) > 0)
+            g.have(d, &find_there, away);
+    }
+    for (const Away& a : away) {
+        if (!a.found) continue;
+        const u32 of = out[a.at].of;
+        out[a.at] = a.who;
+        out[a.at].of = of;
+    }
+    std::erase_if(out, [](const Whom& w) { return w.entity == 0; });
 }
 
 // ---------------------------------------------------------------------------- what becomes of a source

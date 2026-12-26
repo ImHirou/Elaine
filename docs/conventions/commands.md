@@ -14,7 +14,7 @@ selector names may be in any dimension, so a handler takes its targets only from
 `entity`, `one_player` (those of them that are here, as slots) and `self`; reads somebody it is not about - a
 destination, what somebody is turned to face - with `Commands::entity_read` (a `cmd::Named`: where it stands, how it
 is turned, what it is called, wherever it is), and an argument that is only read is entered by its name in
-`Game::selectors_of`; says "did it to N" through `Commands::feedback(in, count, single, multiple(n), failed)` and in
+`selectors_of` (`server/commands/kept_lines.cpp`); says "did it to N" through `Commands::feedback(in, count, single, multiple(n), failed)` and in
 no other way (one sentence for all the games that ran the line: a sentence built by hand counts one dimension);
 asks the size of a selector's whole list, not of its own slots, where that decides what is said (`Commands::given`); and reads the
 command's level from `in.source.dimension`, never from the game it happens to run in. A handler never looks a player up by walking
@@ -67,17 +67,22 @@ as `SharedSuggestionProvider.suggest` does. **A command that names somebody who 
 suggested, not in the tree they are sent. Two lines that share the node say the same level, or one of them none behind the other; else it is an
 error at the start.
 
-**A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
-(`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
-<dimension>` at `execute` (`cmd::Chain` says which). What such a node does to the source is done in
-`Game::read_line`, before the command behind it runs and in the order of the line - a handler is given the nodes
-behind the last of them, and a `cmd::Source` whose `dimension` may be another than its game's: then the line is
-run there. The rest of `/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
+**A node that goes on elsewhere** (Brigadier's `redirect` and `fork`) is `Registry::alias` for another word of a command
+(`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute as <targets>`
+at `execute`. What it does to who runs the rest is its `cmd::Onward` - which `cmd::Stage`, whether it forks -, carried out by the run
+(`command-execution.md`, "A run"): a handler is given the nodes behind the last of them, and a `cmd::Source` whose `dimension` may
+be another than its game's: then the line is run there. A command the run carries out itself (`function`, `return`) is entered with
+`Registry::end`. All three are in `server/commands/execute_tree.cpp`.
+
+**What a pack runs is run by who hears nothing, thousands of times a tick.** So a handler that puts what it did into words asks
+`Invocation::heard()` first (`Commands::feedback` does; a text of a name and a hover is a microsecond, a score that goes up a tenth of one);
+what is wrong with one of a line that has forked nobody is told either (`Invocation::forked`: `fail` says nothing then). A handler that is
+about what the server has one of, and asks nothing of its level, is one of `KeptLine::of_server`: it is run where the run is, and no
+other dimension stands still for it.
 
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
-`commands.cpp` - `tools/ci/checks.sh` fails on a list that is stale. (`/execute` is there in part - `r.redirect` -
-and the list, which knows done and not done, does not have it.)
+`commands.cpp` and of what `execute_tree.cpp` enters - `tools/ci/checks.sh` fails on a list that is stale.
 
 What a source is told is `Game::command_success` / `command_failure`, which follow
 `CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
@@ -87,8 +92,9 @@ has it written into its `LastOutput` (server/blocks/command_blocks.cpp); of a si
 nobody is (`CommandSource.NULL`: `Source::kNobody`); the remote console (`kRemote`) is told all of it in one piece when the last copy of its
 source has gone (`remote-console.md`): **a `cmd::Source` is kept for as long as it may still be told something, and no longer.** A console that
 `was_player` is somebody's who has left since: that is told where the console is, and the operators read of it as of any player's.
-`Game::run_command` returns what the line came to (`Outcome`): a handler that called
-`Invocation::fail` did not succeed (vanilla's CommandSyntaxException) - a command block counts that. **A game rule** is a row of
+`Game::run_command` returns what the line came to (`Outcome`) to who says that it asks (`wanted`): a handler that called
+`Invocation::fail` did not succeed (vanilla's CommandSyntaxException) - a command block counts how often it did, once for each source of a line
+that has forked. From inside a command there is nothing to return: the line comes behind that command. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
 `Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all -
 and the screen of an operator's client, which asks for all of them and sets some, goes by the same rows (`send_game_rules`, `on_set_game_rules`).

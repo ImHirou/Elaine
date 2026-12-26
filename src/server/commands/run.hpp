@@ -163,11 +163,11 @@ struct Game::Run {
     };
     struct WhomThere;
     struct RelatedThere;
-    struct FoundThere;
+    struct Away;  // somebody a UUID means, who is not where it is known
     static Whom whom_at(const Game& g, u32 row, u32 of);
     static void whom_there(Game& g, WhomThere& ask);
     static void related_there(Game& g, RelatedThere& ask);
-    static void find_there(Game& g, FoundThere& ask);
+    static void find_there(Game& g, std::vector<Away>& ask);
     // EntityArgument.getOptionalEntities, for each of `who`: one's behind the other's, in the order each names them. No more than
     // `most` (and then not all).
     void whom(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out);

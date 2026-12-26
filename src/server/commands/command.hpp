@@ -47,6 +47,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -492,6 +493,12 @@ struct Invocation {
     // hears what (CommandSourceStack.sendSuccess / sendFailure).
     // `broadcast`: operators and the console are told too ("[Steve: Gave 1 [Stone] to Alex]").
     void success(const text::Text& message, bool broadcast = true);
+    // ...put into words - `words()`, a Text - only where somebody hears it.
+    template <class F>
+        requires std::is_invocable_r_v<text::Text, F&>
+    void success(F&& words, bool broadcast = true) {
+        if (heard()) success(words(), broadcast);
+    }
     // Whether anybody hears that: a function's lines are run by who is silent, thousands of them a tick - whoever is called for
     // each asks this before it puts anything into words.
     bool heard() const { return part || !(source.silent || source.told == Source::kNobody); }
@@ -638,7 +645,7 @@ class Registry {
 
     u32 child(u32 parent, const Node& like, std::string& err);
     bool parse_argument(const Node& n, std::string_view line, u32& cursor, u8 level, Value& out, Error& err) const;
-    void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, const Reading& so_far, Reading& out) const;
+    void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const;
     void read_on(std::string_view line, u8 level, Reading& reading) const;
     std::string smart_usage(u32 node, u8 level, bool optional, bool deep) const;
     std::string usage_text(u32 node) const;

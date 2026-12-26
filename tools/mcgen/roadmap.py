@@ -17,7 +17,7 @@ in PORTED_BLOCKS, `mcgen.py generate`, and run this. What is curated here is the
 milestones below group the block classes by the system they wait for.
 
 Reads the caches of `mcgen.py blockdata`, `gamedata` and `reports`, and for the commands the lines
-src/server/commands/commands.cpp registers; runs nothing.
+src/server/commands/commands.cpp and execute_tree.cpp register; runs nothing.
 """
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ SITE_AREAS = ROOT / "site" / "areas.js"
 README = ROOT / "README.md"
 ROADMAP_HTML = ROOT / "site" / "roadmap.html"
 COMMANDS_CPP = ROOT / "src" / "server" / "commands" / "commands.cpp"
+EXECUTE_TREE_CPP = COMMANDS_CPP.with_name("execute_tree.cpp")
 # What this script writes into a file that is otherwise written by hand lies between these two lines.
 BEGIN = "<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->"
 END = "<!-- End of what roadmap.py writes. -->"
@@ -152,7 +153,8 @@ SYSTEMS = [
 
 def our_commands() -> dict[str, list[str]]:
     """The commands the server registers, each with its other names: the first word of every
-    `r.add(...)` and every `r.alias(...)` of commands.cpp. A line that begins with a variable
+    `r.add(...)` and every `r.alias(...)` of commands.cpp, and of the `r.redirect(...)` and `r.end(...)` of
+    execute_tree.cpp, whose commands a run carries out itself. A line that begins with a variable
     (`attribute + "get ..."`, `at + " set ..."`) is followed to the first word that variable is given."""
     src = COMMANDS_CPP.read_text()
     names: dict[str, list[str]] = {}
@@ -166,6 +168,8 @@ def our_commands() -> dict[str, list[str]]:
         names.setdefault(word, [])
     if not names:
         die("commands.cpp: no r.add(...) found - has registering commands changed its shape?")
+    for m in re.finditer(r'\br\.(?:redirect|end)\(\s*"([\w-]+)', EXECUTE_TREE_CPP.read_text()):
+        names.setdefault(m.group(1), [])
     for m in re.finditer(r'\br\.alias\(\s*"([\w-]+)",\s*"([\w-]+)"', src):
         if m.group(2) not in names:
             die(f"commands.cpp: alias {m.group(1)} of a command that is not registered: {m.group(2)}")

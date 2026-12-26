@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Command benchmarks: what a typed line costs before its handler runs, and what its answer
-// costs to put on the wire. None of it is a hot path - a line is typed by a person, and ten in
-// a row disconnect - the numbers say that it may allocate as it does.
+// costs to put on the wire: a line is typed by a person, and ten in a row disconnect - the
+// numbers say that it may allocate as it does. And what a line of a data pack costs, which runs
+// thousands of them a tick ("run: ..."): there it may not. (A game is not here: a command that
+// does nothing stands for what a line does, and what is measured is all the rest. The whole of
+// it, beside vanilla's, is tools/vanilla/function_speed.py's.)
+#include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "bench.hpp"
 
 #include "server/commands/command.hpp"
+#include "server/commands/execute_tree.hpp"
+#include "server/commands/kept_lines.hpp"
+#include "server/commands/run_queue.hpp"
+#include "server/records/scoreboard.hpp"
 #include "text/text.hpp"
 
 namespace benchmark {
@@ -14,6 +24,128 @@ namespace benchmark {
 namespace {
 
 i32 nothing(server::cmd::Invocation&) { return 1; }
+
+// Whoever runs a line of a pack as the server has it, but that a stage only copies sources and a command does nothing.
+struct Idle {
+    struct Write {
+        void clear() {}
+    };
+    struct Types {
+        using Source = server::cmd::Source;
+        using Line = server::KeptLines::Line;
+        using Body = server::KeptLines::Body;
+        using Write = Idle::Write;
+    };
+    using Queue = server::run::Queue<Types, Idle>;
+    using Runner = server::run::Runner<Types>;
+
+    explicit Idle(server::KeptLines& kept) : lines(kept) {}
+
+    bool modify(const Types::Line& line, u32 stage, std::vector<Runner>& who, const Runner&, bool, usize) {
+        if (line->parts[stage].stage == server::cmd::Stage::kAs) {
+            next.clear();
+            for (const Runner& r : who)
+                for (u32 i = 0; i < forks; ++i) next.push_back(r), next.back().source.entity = i + 1;
+            who.swap(next);
+            next.clear();
+        } else {
+            for (Runner& r : who) r.source.x = static_cast<double>(r.source.entity);
+        }
+        return true;
+    }
+    server::run::Came command(const Types::Line& line, const Types::Source& source, bool, bool) {
+        g_sink += line->steps.size() + static_cast<u64>(source.x);
+        return {true, 1};
+    }
+    bool functions(const Types::Line&, u32, const Types::Source&, bool) { return true; }
+    u32 called() const { return 1; }
+    Types::Body function(u32, const Types::Source&, bool) {
+        text::Text why;
+        return lines.function(0, {}, why);
+    }
+    Types::Source inner(Types::Source source) const { return source.silent = true, source; }
+    bool hears(const Types::Source&) const { return false; }
+    void report(Write&, const Types::Source&, const Types::Body&) {}
+    void write(Write&, bool, i32) {}
+    void out_of_commands() {}
+    void out_of_room() {}
+
+    server::KeptLines& lines;
+    std::vector<Runner> next;
+    u32 forks = 100;
+    Queue queue{*this};
+};
+
+void run_benchmarks() {
+    using namespace server;
+    cmd::Registry r;
+    enter_execute(r);
+    enter_function(r);
+    enter_return(r);
+    r.add("say <message:message>", cmd::kGamemasters, &nothing);
+    r.add("scoreboard players add <targets:score_holders> <objective:objective> <score:int(0)>", cmd::kGamemasters, &nothing);
+    auto library = std::make_shared<packs::Library>();
+    library->functions.push_back({"a:hundred", {}, {}});
+    for (u32 i = 0; i < 100; ++i)
+        library->functions[0].lines.push_back("scoreboard players add @s timer " + std::to_string(i % 10));
+    library->functions.push_back({"a:macro", {"$scoreboard players add $(who) timer $(n)"}, {}});
+    const std::shared_ptr<const packs::Library> packs = library;
+    KeptLines lines(r, packs);
+    cmd::Error error;
+    text::Text why;
+
+    Idle idle(lines);
+    cmd::Source source;
+    source.level = cmd::kGamemasters;
+    const KeptLines::Body hundred = lines.function(0, {}, why);
+    bench("run: a function of a hundred lines", 100, "M lines/s", [&] {
+        idle.queue.begin(hundred, source);
+        idle.queue.run(65536, 65536);
+    });
+    const KeptLines::Line call = lines.read("function a:hundred", cmd::kGamemasters, error);
+    bench("run: ...that a line calls", 100, "M lines/s", [&] {
+        idle.queue.begin(call, source);
+        idle.queue.run(65536, 65536);
+    });
+    const std::string words = "execute as @e[tag=x] at @s if block ~ ~-1 ~ stone run scoreboard players add @s timer 1";
+    const KeptLines::Line forks = lines.read(words, cmd::kGamemasters, error);
+    bench("run: a line of 3 stages for a hundred", 100, "M sources/s", [&] {
+        idle.queue.begin(forks, source);
+        idle.queue.run(65536, 65536);
+    });
+    bench("kept lines: a line that comes again", 1, "M lines/s",
+          [&] { g_sink += lines.read(words, cmd::kGamemasters, error)->stages(); });
+    cmd::Parsed parsed;
+    bench("command parse: a line of 3 stages", 1000, "k lines/s", [&] {
+        r.parse(words, cmd::kGamemasters, parsed);
+        g_sink += parsed.steps.size();
+    });
+    std::vector<nbt::Doc> given(16);
+    std::vector<std::vector<u8>> tags(16);
+    for (u32 i = 0; i < 16; ++i) {
+        u32 at = 0;
+        cmd::parse_nbt("{who:\"#timer" + std::to_string(i) + "\",n:" + std::to_string(i) + "}", at, true, tags[i], error);
+        given[i].parse(tags[i]);
+    }
+    bench("macro: a line filled in as before", 1, "M lines/s",
+          [&] { g_sink += lines.function(1, given[0].root(), why)->size(); });
+    u32 turn = 0;
+    bench("macro: a line filled in anew, and read", 1000, "k lines/s",
+          [&] { g_sink += lines.function(1, given[++turn & 15].root(), why)->size(); });
+
+    Scoreboard board;
+    {
+        Objective o;
+        o.name = "timer";
+        o.criterion = criterion::kDummy;
+        Scoreboard::Held(board).add_objective(std::move(o));
+    }
+    bench("scoreboard: one is added to a score", 1, "M lines/s", [&] {
+        Scoreboard::Held held(board);
+        Scoreboard::Held::Access score = held.access("#timer", *held.objective("timer"));
+        score.set(java_add(score.get(), 1));
+    });
+}
 
 }  // namespace
 
@@ -66,6 +198,7 @@ void command_benchmarks() {
         r.encode_tree(cmd::kOwners, tree);
         g_sink += tree.len;
     });
+    run_benchmarks();
 }
 
 }  // namespace benchmark

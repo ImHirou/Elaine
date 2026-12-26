@@ -792,8 +792,19 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         // sections about it, where who is wider than four blocks may not be, though its own box meets this one. (Of players alone
         // each is asked: getPlayers.)
         const world::Aabb box{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
-        for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
-            if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
+        // (Of a small box among many it is asked who is in it: `execute as @a at @s if entity @e[distance=..3]` would look at all
+        // there are for each. In the same order, so that the first few are the same few.)
+        constexpr u32 kMany = 64;
+        const double cells = ((hi[0] - lo[0]) / 4 + 3) * ((hi[2] - lo[2]) / 4 + 3);
+        if (!players && boxed && ents_.size() > kMany && cells * 2 < ents_.size()) {
+            entities_in(box, select_near_, true);
+            std::sort(select_near_.begin(), select_near_.end());
+            for (usize i = 0; i < select_near_.size() && rows.size() < limit; ++i)
+                if (matches(select_near_[i])) rows.push_back(select_near_[i]);
+        } else {
+            for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
+                if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
+        }
     }
     if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, rows);
     // sortAndLimit
@@ -1330,6 +1341,9 @@ struct Game::Commands {
             if (row != kNone && g.ents_.uuid[row] == n.uuid) slots.push_back(n.slot);
         }
     }
+    // (Made once: a line of a pack that finds nobody says it a thousand times, to nobody.)
+    static inline const Text kNoEntity = Text::translatable("argument.entity.notfound.entity"),
+                             kNoPlayer = Text::translatable("argument.entity.notfound.player");
     // EntitySelector.checkPermissions happens at parse time here (Registry::parse_argument).
     static bool entities(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getEntities
         const cmd::Selector& sel = in.value(name)->selector;
@@ -1337,7 +1351,7 @@ struct Game::Commands {
             here(in, *list, slots);
         else
             in.game.select(sel, in.source, false, slots);
-        if (slots.empty()) in.fail(tr("argument.entity.notfound.entity"));
+        if (slots.empty()) in.fail(kNoEntity);
         return !slots.empty();
     }
     static bool players(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getPlayers
@@ -1346,7 +1360,7 @@ struct Game::Commands {
             here(in, *list, slots);
         else
             in.game.select(sel, in.source, true, slots);
-        if (slots.empty()) in.fail(tr("argument.entity.notfound.player"));
+        if (slots.empty()) in.fail(kNoPlayer);
         return !slots.empty();
     }
     static bool entity(Invocation& in, std::string_view name, u32& slot) {  // EntitySelector.findSingleEntity
@@ -1488,6 +1502,10 @@ struct Game::Commands {
             part.multiple = plural(multiple, static_cast<u32>(Text::kHole), Text::kSumHole);
             if (failed) part.has_failed = true, part.failed = *failed;
             if (none) part.has_none = true, part.none = *none;
+            return static_cast<i32>(count);
+        }
+        if (!in.heard()) {
+            in.failed = count == 0 && (failed || (none && amount == 0));
             return static_cast<i32>(count);
         }
         if (count == 0 && amount == 0 && none) return in.fail(*none);
@@ -1748,7 +1766,7 @@ struct Game::Commands {
         const BlockState old = g.world_.block(pos.x, pos.y, pos.z);
         if (place && !g.place_block_input(pos, block, flags)) return in.fail(tr("commands.setblock.failed"));
         if (!strict) g.update_neighbours_on_block_set(pos, old);
-        in.success(tr("commands.setblock.success").arg(pos.x).arg(pos.y).arg(pos.z));
+        in.success([&] { return tr("commands.setblock.success").arg(pos.x).arg(pos.y).arg(pos.z); });
         return 1;
     }
 
@@ -1797,7 +1815,7 @@ struct Game::Commands {
         }
         for (const auto& [pos, old] : placed) g.update_neighbours_on_block_set(pos, old);
         if (count == 0) return in.fail(tr("commands.fill.failed"));
-        in.success(tr("commands.fill.success").arg(count));
+        in.success([&] { return tr("commands.fill.success").arg(count); });
         return count;
     }
 
@@ -1854,7 +1872,7 @@ struct Game::Commands {
             pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
             relatives |= (y.relative ? kRelYRot : 0u) | (x.relative ? kRelXRot : 0u);
         }
-        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        const Text first = in.heard() ? g.display_name(g.ents_.by_slot(slots[0])) : Text();
         // "teleportToPos(source, targets, source.getLevel(), ...)": the level is the source's - which under
         // `execute in` is another dimension. The targets are there a loop later
         // (docs/conventions/dimensions.md), and nobody is sent into a dimension that does not tick - said in
@@ -1893,9 +1911,10 @@ struct Game::Commands {
                     return in.fail(tr("commands.teleport.invalidPosition"));
                 turned(row);
             }
+        const u32 n = static_cast<u32>(slots.size());
+        if (!in.heard()) return static_cast<i32>(n);
         const std::string x = text::java_format_double(at[0]), y = text::java_format_double(at[1]),
                           z = text::java_format_double(at[2]);
-        const u32 n = static_cast<u32>(slots.size());
         return feedback(in, n, tr("commands.teleport.success.location.single").arg(first).arg(x).arg(y).arg(z),
                         [&](u32 all) { return tr("commands.teleport.success.location.multiple").arg(all).arg(x).arg(y).arg(z); });
     }
@@ -1907,7 +1926,7 @@ struct Game::Commands {
         if (!entity_read(in, "destination", to)) return 0;
         const bool across = to.game != g.dimension_;
         if (across && g.game_stands(to.game)) return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
-        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        const Text first = in.heard() ? g.display_name(g.ents_.by_slot(slots[0])) : Text();
         if (across)
             each_across(g, slots, [&](u32 row) {
                 if (row >= g.players_.size())
@@ -1920,8 +1939,9 @@ struct Game::Commands {
                 if (const u32 row = g.ents_.by_slot(slot);
                     row != kNone && !g.perform_teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch))
                     return in.fail(tr("commands.teleport.invalidPosition"));
-        const Text where = Text::encoded(to.shown);
         const u32 n = static_cast<u32>(slots.size());
+        if (!in.heard()) return static_cast<i32>(n);
+        const Text where = Text::encoded(to.shown);
         return feedback(in, n, tr("commands.teleport.success.entity.single").arg(first).arg(where),
                         [&](u32 all) { return tr("commands.teleport.success.entity.multiple").arg(all).arg(where); });
     }
@@ -2131,7 +2151,7 @@ struct Game::Commands {
         u32 slot;
         Text why;
         if (!Run::summon(g, type, what.text, at, tag, slot, why)) return in.fail(why);
-        in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
+        in.success([&] { return tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))); });
         return 1;
     }
 
@@ -2146,7 +2166,7 @@ struct Game::Commands {
             slots.resize(1);
             if (!self(in, slots[0])) return 0;
         }
-        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        const Text first = in.heard() ? g.display_name(g.ents_.by_slot(slots[0])) : Text();
         for (const u32 slot : slots)
             if (const u32 row = g.ents_.by_slot(slot); row != kNone) g.kill(row);
         return feedback(in, static_cast<u32>(slots.size()), tr("commands.kill.success.single").arg(first),
@@ -2175,6 +2195,7 @@ struct Game::Commands {
             if (seconds) message.arg(*seconds);
             return message;
         };
+        if (!in.heard()) return feedback(in, t.changed, {}, [](u32) { return Text(); }, &kNoEntity);
         const Text failed = tr(k + ".failed");
         return feedback(
             in, t.changed, told(".success.single", t.only), [&](u32 all) { return told(".success.multiple", all); }, &failed);
@@ -3138,6 +3159,7 @@ struct Game::Commands {
             message.arg(whom);
             return message;
         };
+        if (!in.heard()) return feedback(in, t.changed, {}, [](u32) { return Text(); }, failed);
         return feedback(
             in, t.changed, told(".success.single", t.only), [&](u32 all) { return told(".success.multiple", all); }, failed);
     }

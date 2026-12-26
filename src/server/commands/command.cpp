@@ -1007,7 +1007,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
 }
 
 // CommandDispatcher.parseNodes
-void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, const Reading& so_far, Reading& out) const {
+void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const {
     const Node& parent = nodes_[node];
     // CommandNode.getRelevantNodes: a literal child spelled exactly like the next word is the
     // only candidate; otherwise the arguments are, in the order they were added.
@@ -1017,14 +1017,21 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
     u32 literal = kNone;
     for (const u32 c : parent.children)
         if (nodes_[c].kind == Node::kLiteral && nodes_[c].name == word) literal = c;
+    const auto tried = [&](u32 c) {
+        const Node& n = nodes_[c];
+        return (literal != kNone ? c == literal : n.kind == Node::kArgument) && n.level <= level;  // canUse
+    };
+    // (What was read so far is the last one's own that is tried - the only one, as a rule: a copy for each node of a line would
+    // be the square of them, and a step is eight hundred bytes.)
+    u32 last = kNone;
+    for (const u32 c : parent.children)
+        if (tried(c)) last = c;
 
     std::vector<Error> errors;
     std::vector<Reading> potentials;
     for (const u32 c : parent.children) {
+        if (!tried(c)) continue;
         const Node& n = nodes_[c];
-        if (literal != kNone ? c != literal : n.kind != Node::kArgument) continue;
-        if (n.level > level) continue;  // canUse
-        Reading reading = so_far;
         u32 at = cursor;
         Error err;
         bool ok = true;
@@ -1044,6 +1051,7 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
             continue;
         }
         step.end = at;
+        Reading reading = c == last ? std::move(so_far) : Reading(so_far);
         reading.steps.push_back(std::move(step));
         reading.run = n.run;  // withCommand: also when the node has none
         reading.user = n.user;
@@ -1061,7 +1069,7 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
                 return;
             }
             Reading deeper;
-            parse_nodes(c, line, at, level, reading, deeper);
+            parse_nodes(c, line, at, level, std::move(reading), deeper);
             potentials.push_back(std::move(deeper));
         } else {
             potentials.push_back(std::move(reading));
@@ -1081,7 +1089,7 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
         out = std::move(potentials[0]);
         return;
     }
-    out = so_far;
+    out = std::move(so_far);
     out.cursor = cursor;
     out.errors = std::move(errors);
 }
@@ -1099,7 +1107,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
         }
         Reading begin, next;
         begin.cursor = r.cursor;
-        parse_nodes(from, line, r.cursor, level, begin, next);
+        parse_nodes(from, line, r.cursor, level, std::move(begin), next);
         r.steps.insert(r.steps.end(), std::make_move_iterator(next.steps.begin()), std::make_move_iterator(next.steps.end()));
         r.run = next.run;
         r.user = next.user;
@@ -1111,7 +1119,7 @@ void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
 
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
     Reading start, got;
-    parse_nodes(0, line, 0, level, start, got);
+    parse_nodes(0, line, 0, level, std::move(start), got);
     read_on(line, level, got);
     out.steps = std::move(got.steps);
     out.any = !out.steps.empty();
@@ -1346,7 +1354,7 @@ bool suggests_word(std::string_view typed, std::string_view word) { return match
 // children offers for that word, and all of it as one list (Suggestions.merge).
 void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const {
     Reading begin, got;
-    parse_nodes(0, line, 0, level, begin, got);
+    parse_nodes(0, line, 0, level, std::move(begin), got);
     read_on(line, level, got);
     const std::vector<Parsed::Step>& steps = got.steps;
     const u32 cursor = static_cast<u32>(line.size());

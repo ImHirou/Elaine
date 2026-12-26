@@ -477,7 +477,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
     } else if (type == entity_type::kItem) {
         // (Whom a sculk shrieker warns: Game::player_behind. Who picks it up asks for it too, for an advancement
-        // (Game::item_picked_up) - and `/execute on origin`, which is not here.)
+        // (Game::item_picked_up), and so does `/execute on origin`.)
         if (!uuid_of(tag.get("Thrower"), out.item_thrower)) out.item_thrower = {};
         c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {

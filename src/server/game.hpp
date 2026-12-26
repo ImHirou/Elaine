@@ -6023,7 +6023,7 @@ class Game {
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
-    void entities_in(const world::Aabb& box, std::vector<u32>& rows) const;
+    void entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators = false) const;
     bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
@@ -6583,6 +6583,7 @@ class Game {
     u32 command_frames_version_[cmd::kOwners + 1] = {~0u, ~0u, ~0u, ~0u, ~0u};
     u32 commands_sent_ = 0;  // the tree version the players have
     std::vector<u32> select_scratch_;
+    std::vector<u32> select_near_;   // ...who is in the box it looks in
     std::vector<u32> select_order_;  // the rows of the players in the order of who is online (Game::select)
 };
 

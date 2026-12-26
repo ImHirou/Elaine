@@ -325,8 +325,12 @@ told), its `up()` a stream (`*`, the file). One list has no order in vanilla eit
 goes by the objects' identities.
 
 **Whom an argument means** (`score_holders.hpp`): a score holder is any name, so an argument of it is only read - one game runs the line, whomever it
-names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
-line in `Game::selectors_of`.
+names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask - with what each is called, as an answer shows it; where nobody
+reads an answer `Game::Run::score_names` has the names alone, as `/execute store score` and `if score` take them. A new argument that is a selector which
+is only read gets a line in `selectors_of` (`server/commands/kept_lines.cpp`).
+
+**A pack's lines** - `players set | add | remove | get | reset | operation` of a line whose source is silent - are carried out by
+`server/commands/quick.cpp`, not by `scoreboard.cpp`: the same, less every text. **Whoever changes what one of them does changes both.**
 
 **A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
 argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
@@ -543,8 +547,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
-  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
+- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here), and what a data pack's predicates ask of it. A text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
   in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is

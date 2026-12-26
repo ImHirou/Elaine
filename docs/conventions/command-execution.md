@@ -1,8 +1,8 @@
-# How a line is carried out: runs, `/execute`, functions, and other dimensions (designed 2026-12-26)
+# How a line is carried out: runs, `/execute`, functions, and other dimensions (built 2026-12-26)
 
 `commands.md` says how a command is entered and what a handler may do. This file says what happens around the handler: a line that forks, a
 function that runs lines, what a command came to and who is told that, and how all of it stays one thing where it reaches into dimensions
-that tick on threads of their own. What is built is marked **(built)**, with its file; what was built otherwise says so, and why.
+that tick on threads of their own.
 
 ## What vanilla does
 
@@ -29,7 +29,7 @@ dimension. (Until this was built a line that did so was held, and answered a loo
 For one line that was bearable. A function of ten such lines would take half a second, a pack's tick function never end, and what stands
 behind it would run in between.)
 
-### The floor (built: `server/floor.hpp`, whose head has the proof that nobody waits for ever)
+### The floor (`server/floor.hpp`, whose head has the proof that nobody waits for ever)
 
 A game whose run needs another dimension **takes the floor**: one game at a time has it. It asks the games it needs to listen. Each does so at its
 next safe place: it stops where it is, on its own thread, and does what it is told by the one that has the floor, and nothing else, until it is
@@ -84,7 +84,7 @@ asks by a note.
 
 `/tick freeze` and the hub know nothing of it. Stopping: a game that leaves its loop says it is gone before it does anything else.
 
-### A line, with the floor (built: `server/commands/errands.cpp`; what is asked: `server/commands/errand.hpp`)
+### A line, with the floor (`server/commands/errands.cpp`; what is asked: `server/commands/errand.hpp`)
 
 `Game::carry_out` is one command with one source. What it has another game do is **asked and answered on the spot**, a call: whom the line's selectors
 name there (`NamesThere`), its part of the command (`DeedThere`: the handler on those that are there, or on the level), what the line takes from
@@ -99,27 +99,61 @@ that wait"): that is seconds, and nobody may stand still for it.
   the one sentence (`Commands::feedback`, `cmd::Part`, `Game::say_parts`), in the order of the dimensions. What the line came to is the sum of
   what their handlers returned, and a success if any was one.
 - **A handler waits for nobody.** What it says to who is elsewhere is put on a list (`Game::tell_elsewhere`) and said behind it.
-- Every game reads the line by itself (a value may hold a stack, whose components are a thread's: `item::Patches`), and keeps the last few it
-  read for others: the same line comes twice, for whom it names and for what it does to them.
+- Every game reads the line by itself (a value may hold a stack, whose components are a thread's: `item::Patches`) and keeps it
+  ("Read once"): one calls it by its name to another (`LineName`).
 - What a worker's answer has to say to somebody elsewhere (a `/locate` that was asked for from another dimension) is said where the loop comes
   to where commands are run (`Game::say_owed`): no command runs then, and the thread may be standing for another game.
 
 ### A run
 
-`ExecutionContext`, method by method (`server/commands/run.*`): the queue, the frames, the two limits, the callbacks. A run belongs to one game, the one it began in; a
-source in it may be anywhere:
+| File | Has |
+|---|---|
+| `server/commands/run_queue.hpp` | **the order**: `ExecutionContext` and everything it queues, as a template over a host - nothing of the server is in it, and the unit tests have a host of their own (`RunQueue.*`) |
+| `server/commands/run.hpp`, `run.cpp` | the host: `Game::Run`. Who begins a run, the command at the end of a line, what a callback writes |
+| `server/commands/execute.cpp`, `conditions.cpp` | the stages; what `if` and `unless` ask |
+| `server/commands/functions.cpp` | which functions, with what arguments, and what is said of them; `Game::run_functions` |
+| `server/commands/quick.cpp` | the lines a pack has most of, where nobody hears them |
+| `server/commands/kept_lines.hpp`, `macros.hpp` | the lines a game has read, and those that are filled in |
+| `server/commands/execute_tree.cpp` | the nodes of `execute`, `function`, `return` |
 
-- **A source** (built: `cmd::Source`) has who is told (`CommandSource`: `told`, `ear`, `listener`) apart from who it is (`getEntity`: `entity`, a handle, which names
-  its dimension): `execute as` changes the second alone. It has its level, its place, its turn, its anchor, its permission level, whether it is silent,
-  its callbacks. It holds nothing that is dear to copy: what its entity is called is asked where that is, when somebody is to read it
-  (`Game::shown_name`) - of one that this command took away, from a list that lasts as long as the run (`gone_names_`).
-- **A stage is carried out where what it asks about is**: a condition on blocks in the game of the source's level, one on an entity's data in the game that
-  has the entity, a selector in every game that may have somebody. The rest - `align`, `anchored`, `positioned <pos>`, scores, storages, boss bars - needs nobody.
-- **The command itself** runs in the game of its source's level. A function's lines are the run's own to queue: only what they do goes anywhere.
-- **A callback** is a value, not a closure: what it writes and where, so that it can be carried out in the game that has the target.
+**The order is vanilla's, entry for entry** - what comes behind what, what a `return` throws away, who is told, when the two limits end it - with
+one thing done otherwise, which nobody can tell: a line of a function is carried out where it is come to, not queued first, as long as nothing has
+to lie on what waits. Bounds of ours: a queue is a million entries, calls and sources (vanilla's ten million are a gigabyte), so a line never has
+more sources than that whatever `max_command_forks` says; a line has at most 1024 stages; the names that wait to be written to (`store ... score @e`)
+are 64 MiB together.
 
-**Read once.** A line of a function is read when a game first runs it and kept as that game's (a value may hold a stack, whose components are a
-thread's: `item::Patches`). A macro's line is read again when its arguments are others than the last times (vanilla keeps eight).
+A run belongs to one game, the one it began in. A source in it may be anywhere:
+
+- **A source** (`cmd::Source`) has who is told (`CommandSource`: `told`, `ear`, `listener`) apart from who it is (`getEntity`: `entity`, a handle, which names
+  its dimension): `execute as` changes the second alone. It has its level, its place, its turn, its anchor, its permission level, whether it is silent.
+  It holds nothing that is dear to copy: what its entity is called is asked where that is, when somebody is to read it
+  (`Game::shown_name`) - of one that this run took away, from a list that lasts as long as the run (`Game::Gone`). Its callback is beside it, in the
+  run (`run::Runner`): no other game sees it.
+- **A stage is done for all sources of the line at once** (`Run::modify`), and what it asks is asked where it is: a condition on blocks in the game of
+  the source's level (`ask_levels`), one on somebody's data or slots in the game that has them (`ask_them`), a selector in every game that may have
+  somebody (`whom`), `on` where its entity is (`related`) - **one question for as many sources as stand in one dimension behind one another**. The rest -
+  `align`, `anchored`, `positioned <pos>`, scores, storages, boss bars, stopwatches - needs nobody. What is asked lies on the asker's stack or in its
+  run, sources and all; the one that is asked reads and writes it there. **What a run keeps between two questions is its own game's to touch**: a game may be
+  asked while its own run waits, so a function that is called for another (`..._there`) has all it needs on its stack.
+- **The command** runs where its level is, or its targets are, for each source by itself, as any line does (`Game::carry_out`). One about scores is the
+  run's own game's, wherever its source is (`KeptLine::of_server`).
+- **A callback** (`run::Told`, `Run::Write`) is a value, not a closure: what it writes and where, carried out in the game that has the target. It is counted by
+  the run's thread and used again, its strings with it: **`Write::clear` lets go of what is dear and keeps the memory**.
+- **What a command begins** - a function that an advancement gives, a line - comes behind it, in the same run (`Commands.executeCommandInContext`). Begun by
+  another game that did something for this one's run, it comes back with the deed (`Begun`).
+- **What vanilla's own code throws** where nobody expects it - `store` into a score that is read-only - ends all of the run, and who began it is told
+  `command.failed` (`Run::broke`).
+
+**Read once** (`KeptLines`). A game keeps every line it has read: a function's for as long as that version of the packs is what there is - a reload makes
+another, and a run that has begun goes on with its own -, any other by its words, 256 of them. What is kept is small: names, pointers, and the values, which all
+lines of the packs share that have the same words in the same kind of place (a `cmd::Value` is seven hundred bytes). What can be worked out of the words is
+worked out here and not when the line runs: whom it names and what of them is read (`selectors_of`), which biomes a tag has, whether it is one of those of
+`quick.cpp`. A macro's lines are read when they are filled in; eight fillings of a function are kept, as in vanilla.
+
+**A new part of `/execute`**: a `cmd::Stage`, its node in `execute_tree.cpp`, a case of `Run::modify` - or, of a condition, of `consider` and `here` - and its steps in
+`tools/vanilla/record_steps/engine.py`. A condition says three things, yes, no and wrong: neither `if` nor `unless` lets a source go on of which it is wrong.
+**A command that takes the rest of its line into its own hands** (`CustomCommandExecutor`): `Registry::end` and a `run::End`. Who follows a run line by line
+(`/debug function`) is a `run::Tracer`, which `Queue::trace` takes.
 
 ### What a command came to
 
@@ -131,7 +165,7 @@ A handler that called `Invocation::fail` failed, whatever it returns.
 
 | What | Where | Whose |
 |---|---|---|
-| Runs, `/execute`, `/function`, `/return`, the floor | `server/commands/run.*`, `execute.cpp`, `functions.cpp`, `server/floor.*` | this file |
+| Runs, `/execute`, `/function`, `/return`, the floor | "A run", above; `server/floor.*` | this file |
 | What the data packs hold: functions, their tags, predicates, modifiers, loot tables | `server/packs/library.hpp` | `data-packs.md` |
 | An entity's, a block's, a storage's data, read and written | `server/commands/data_access.hpp` | `commands.md`, "/data" |
 | Loot tables, conditions and modifiers that are read while the server runs | `server/items/loot_table.hpp` | `mining-and-loot.md` |
@@ -148,6 +182,8 @@ silent source, a forked error); a queue keeps its memory. Vanilla on this machin
 
 - A line that waits for Mojang is held, and what stands behind it in a function goes on (`access.md`).
 - A game that hangs is left out of a run.
+- What is told of a score that a line writes where nobody hears it goes out as the loop ends, once, and not with every write (`records.md`, "What clients are
+  told is a log").
 - Between two runs of two games there is an order, but nobody can say which: each takes the floor when it needs it, and a run that needs no floor waits for
   nobody. What both write that is the server's one - scores, storages - each write whole. A run that waits for the floor in its middle may have the
   other's done in its own dimension between two of its commands: two that want each other could not both be first.

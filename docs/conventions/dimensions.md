@@ -712,7 +712,7 @@ may do goes by mail, as ever (`command-execution.md`, "Who may have a dimension 
   own (`DeedThere`) - `Commands::entities`, `players`, `entity` hand it the slots of those that are
   here -, and where the command's level is if it is about nobody by name. Whom a command is *about* and whom it only
   *reads* - a teleport's destination, what somebody is turned to face, who dealt a `/damage`, the names in a message - is
-  its argument's name (`Game::selectors_of`); what is read is handed to whoever runs it (`Commands::entity_read`), so a
+  its argument's name (`selectors_of`, `server/commands/kept_lines.cpp`); what is read is handed to whoever runs it (`Commands::entity_read`), so a
   destination in a third dimension is a place like any. A command that is about who runs it (`execute in the_nether run
   kill`) and finds them elsewhere says nothing and is run there (`Invocation::away`: a handler asks `Commands::self`
   before it does anything).
@@ -731,9 +731,8 @@ may do goes by mail, as ever (`command-execution.md`, "Who may have a dimension 
   profile; the permission is a setting), `/time` of any clock, `/weather`, `/setworldspawn` wherever it is typed
   (the world's spawn is a place in one dimension, any). What the server has one of and every game a copy (a game rule, a
   clock, a bar) is set in the copy of the game that runs the command, and is there in the others a loop later, as ever.
-- Of `/execute` there are `in` and `run` (`cmd::Registry::redirect`, `cmd::Chain`; a client is sent them as
-  vanilla's); the parts that are not here (`as`, `at`, `if`, `store`...) are refused in words of our own, which to
-  a client's eye are no command at all.
+- A part of `/execute` is asked where what it is about is (`Game::Run`, `command-execution.md`, "A run"): of as many sources as stand in one
+  dimension at once, so that a line that forks into hundreds costs a question a stage and not one for each.
 
 ## A map held where it is not drawn (built, step 8: `server/items/maps.cpp`)
 
