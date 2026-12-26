@@ -76,7 +76,7 @@ enum class MailKind : u16 {
     // ---- a game to the hub, and the hub to every other game in the order it heard them: what
     // everyone hears (server/everyone.hpp)
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
-    kChat,       // a player_chat without its first field (PlayerChatTail): each game counts for its own players
+    kChat,       // a player's chat message in its parts (chat::Relay::record): each game counts for its own players
     kRoster,     // RosterWord (+ a name and a profile): a game's report of a player of its; the hub's word of a row
     kBar,        // SetHeader + what follows it, of one of the settings that are a bar's (server/custom_bars.hpp): to every game
     kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it

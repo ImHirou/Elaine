@@ -355,6 +355,7 @@ void Game::leave(u32 pi, Departure& d) {
     row.address = p.address;
     row.name = p.name;
     row.profile = p.profile_wire;
+    if (p.chat_session) row.chat_session.assign(p.chat_session->told().begin(), p.chat_session->told().end());
     others_.put(seat, std::move(row));
 
     // ---- the Player itself, moved - and its row out of every table (whoever saw it: remove_entities).
@@ -399,9 +400,14 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     // Its tab list is this game's roster as it is now: its own players (this one among them) and the rows of
     // those that are elsewhere.
     t->tab.reserve(players_.size() + others_.count());
-    for (u32 q = 0; q < players_.size(); ++q)
-        t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode)});
-    others_.each_seat([&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode}); });
+    for (u32 q = 0; q < players_.size(); ++q) {
+        const auto& chat = players_[q].chat_session;
+        t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode),
+                          chat ? chat::session_id(chat->told()) : Uuid{}});
+    }
+    others_.each_seat([&](u32 at, const Roster::Row& row) {
+        t->tab.push_back({at, row.uuid, row.mode, chat::session_id(row.chat_session)});
+    });
     t->bars = std::move(d.bars);
     t->scores_told = scores_told_, t->scores_seen = scores_seen_;
 
@@ -418,7 +424,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
 
     // ---- what no file holds
     c->view = pview_[pi];
-    c->chat_index = chat_index_[pi];
+    c->chat = chat_relay_.pack(chat_to_[pi]);
     c->chat_visibility = chat_visibility_[pi];
     c->chunks_desired = senders_[pi].desired;
     c->chunks_quota = senders_[pi].quota;
@@ -611,7 +617,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const u32 seat = t.seat;
     // (What of its advancements changed over there and nobody told it: this game's to tell.)
     if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
-    chat_index_[pi] = c.chat_index;
+    chat_relay_.unpack(c.chat, chat_to_[pi]);
     senders_[pi].desired = c.chunks_desired;
     senders_[pi].quota = c.chunks_quota;
     senders_[pi].unacked = c.chunks_unacked;
@@ -959,6 +965,12 @@ void Game::tell_tab(u32 pi, const Traveller& t) {
         } else if (is && had->mode != mode) {
             send(pi, cb::PlayerInfoGameMode{uuid, mode});
         }
+        if (!is) continue;
+        const std::span<const u8> chat = !own                       ? std::span<const u8>(row->chat_session)
+                                         : players_[q].chat_session ? players_[q].chat_session->told()
+                                                                    : std::span<const u8>();
+        const Uuid knows = had && had->uuid == uuid ? had->chat_session : Uuid{};
+        if (UNLIKELY(!(chat::session_id(chat) == knows))) tell_chat_session(pi, uuid, chat);
     }
 }
 

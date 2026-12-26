@@ -13,6 +13,7 @@
 #include "net/reactor.hpp"
 #include "proto/wire.hpp"
 #include "server/access.hpp"
+#include "server/login/services_keys.hpp"
 #include "server/login/session_auth.hpp"
 #include "server/settings.hpp"
 
@@ -34,8 +35,9 @@ bool decode_join(const u8* p, usize n, JoinInfo& out);
 
 class Prelogin final : public net::PreSink {
   public:
-    // `door`: who may come in (server/access.hpp), read once a login.
-    Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door);
+    // `door`: who may come in (server/access.hpp), read once a login. `keys`: Mojang's, which say whether the server enforces that
+    // chat is signed.
+    Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys);
     ~Prelogin();
     // The server stops, and its reactors have: nobody asks for a profile to be checked any more.
     // Whoever checks one still is waited for here - its answer goes to a reactor
@@ -61,6 +63,7 @@ class Prelogin final : public net::PreSink {
     const Settings& s_;
     const std::atomic<u32>& online_;
     const Door& door_;
+    const ServicesKeys& keys_;
     Uuid session_id_;
     std::unique_ptr<crypto::ServerKey> key_;  // online mode only
     std::unique_ptr<SessionAuth> auth_;       // online mode only

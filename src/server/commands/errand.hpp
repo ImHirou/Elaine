@@ -63,6 +63,7 @@ struct Errand final : Parcel {
     // whisper to"), counted as that player's client counts what it is sent. `line` is its content, `text` what is
     // shown of it where `decorated` (MessageArgument: its selectors replaced by names).
     Uuid sender{};  // all zero: nobody's (Game::ChatMessage)
+    std::shared_ptr<const chat::Signed> proof;
     bool decorated = false;
     u32 chat_type = 0;
     std::vector<u8> name, target;  // the chat type's sender and target, as they are sent

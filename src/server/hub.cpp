@@ -627,7 +627,8 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
             break;
         case RosterWord::kMode: o.mode = w.mode; break;
         case RosterWord::kLatency: o.latency_ms = w.latency_ms; break;
-        case RosterWord::kListed: break;  // (the games' to know: the hub lists nobody)
+        case RosterWord::kListed: break;       // (the games' to know: the hub lists nobody,
+        case RosterWord::kChatSession: break;  //  and tells no client of anybody's session)
         default: return;                  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
     }
     if (!o.arrived) return;

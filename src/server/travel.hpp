@@ -254,12 +254,13 @@ struct Traveller final : Parcel {
     std::vector<u8> before_position;
     std::vector<u8> after;
     // The tab list as its client has it - who the game it left had told it is on the server, each by its seat
-    // and with its game mode. The game it arrives in tells it what differs from its own: who came or went, in a
+    // and with its game mode and its chat session. The game it arrives in tells it what differs from its own: who came or went, in a
     // dimension the other had not heard of yet.
     struct Listed {
         u32 seat;
         Uuid uuid;
         u8 mode;
+        Uuid chat_session{};  // the id of the one it knows of that player; nought: none
     };
     std::vector<Listed> tab;
     // The bars of /bossbar on its screen, as they were when it left: a client keeps them, and is told what is otherwise by

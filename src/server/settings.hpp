@@ -35,10 +35,15 @@ struct Settings {
     // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
     i32 player_idle_timeout = 0;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
-    // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
-    // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
-    // one cannot yet - the log says so at startup.
+    // Is who comes in who it says it is - so that `login` says "onlineMode" (a client sends its chat's key to no other server) and a
+    // player's key can be asked of Mojang?
+    bool authenticates() const { return online_mode; }
+    // enforce-secure-profile: who has no key that Mojang signed says nothing. Only where Mojang's own are here to check
+    // that by (DedicatedServer.enforceSecureProfile; docs/conventions/chat.md), so never in offline mode. Vanilla's default.
     bool enforce_secure_profile = true;
+    // services-server: who is asked for them, in online mode. (Where Mojang's directory of services has it:
+    // discovery.minecraftservices.com, authentication/getPublicKeys.)
+    std::string services_server = "https://api.minecraftservices.com";
     // ops-file: the operators (vanilla's ops.json). Where it lies the other lists of who may come in do (server/access.hpp).
     std::string ops_file = "ops.json";
     // white-list: only who is on the whitelist, or an operator, may come in. `/whitelist on` and `off` stand over it until it is

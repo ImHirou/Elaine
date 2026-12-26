@@ -538,29 +538,40 @@ struct ChatTypeBound {
 // most 20 packed signatures of what the sender last saw), an optional component for what the
 // server made of the content, FilterMask (a VarInt type: 0 passes everything), ChatType.Bound.
 //
-// This is the message of a player without a chat session - all there are here
-// (PlayerChatMessage.unsigned): index 0, no signature, salt 0, nothing seen.
+// Of a message that is signed the list is each recipient's own too - a signature its client has by number is that number
+// (MessageSignature.Packed) -, and what stands before it and behind it is not: `before`, `behind`. One without a signature
+// (PlayerChatMessage.unsigned: index 0, salt 0, nothing seen) is the same for everybody: `encode`.
 struct PlayerChatTail {
     static constexpr u32 kId = ids::play::cb::kPlayerChat;
     Uuid sender;
     std::string_view content;
-    i64 timestamp;                         // Instant.now() of the server, in milliseconds
+    i64 timestamp;                         // when it was said, in milliseconds: by its sender's clock if signed, else by ours
     std::span<const u8> unsigned_content;  // a component's tag; empty: the content is all there is
     ChatTypeBound type;
-    usize bound() const { return 16 + 1 + 1 + str_bound(content) + 8 + 8 + 1 + 1 + unsigned_content.size() + 1 + type.bound(); }
-    u8* encode(u8* p) const {
+    u32 index = 0;                      // SignedMessageLink.index: which of its sender's session it is
+    const u8* signature = nullptr;      // 256 bytes; null: none
+    i64 salt = 0;
+    static constexpr u32 kSignature = 256;  // MessageSignature.BYTES
+
+    usize before_bound() const { return 16 + kVarIntMaxBytes + 1 + kSignature + str_bound(content) + 8 + 8; }
+    u8* before(u8* p) const {
         p = put_uuid(p, sender);
-        p = put_varint(p, 0);    // SignedMessageLink.index
-        p = put_bool(p, false);  // no signature
+        p = put_varint(p, index);
+        p = put_bool(p, signature != nullptr);
+        if (signature) p = put_bytes(p, signature, kSignature);
         p = put_str(p, content);
         p = put_be64(p, static_cast<u64>(timestamp));
-        p = put_be64(p, 0);    // salt
-        p = put_varint(p, 0);  // LastSeenMessages.Packed: no entries
+        return put_be64(p, static_cast<u64>(salt));
+    }
+    usize behind_bound() const { return 1 + unsigned_content.size() + 1 + type.bound(); }
+    u8* behind(u8* p) const {
         p = put_bool(p, !unsigned_content.empty());
         if (!unsigned_content.empty()) p = put_bytes(p, unsigned_content.data(), unsigned_content.size());
         p = put_varint(p, 0);  // FilterMask.PASS_THROUGH
         return type.encode(p);
     }
+    usize bound() const { return before_bound() + 1 + behind_bound(); }
+    u8* encode(u8* p) const { return behind(put_varint(before(p), 0)); }  // (LastSeenMessages.Packed: no entries)
 };
 
 // A chat message that is nobody's: what the console says, what a command says for a player that
@@ -683,6 +694,30 @@ struct PlayerInfoLatency {
     u8* encode(u8* p) const {
         p = put_varint(put_u8(p, kActions), static_cast<u32>(entries.size()));
         for (const PlayerLatency& e : entries) p = put_varint(put_uuid(p, e.uuid), e.latency_ms);
+        return p;
+    }
+};
+// ...and with INITIALIZE_CHAT alone: the chat session of those in the list (RemoteChatSession.Data as chat_session_update
+// brought it - ChatSessionUpdate::encoded), or that one has none.
+struct PlayerChatSession {
+    Uuid uuid;
+    std::span<const u8> session;  // empty: none
+};
+struct PlayerInfoChat {
+    static constexpr u32 kId = ids::play::cb::kPlayerInfoUpdate;
+    static constexpr u8 kActions = 1 << 1;
+    std::span<const PlayerChatSession> entries;
+    usize bound() const {
+        usize n = 1 + 5;
+        for (const PlayerChatSession& e : entries) n += 16 + 1 + e.session.size();
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(put_u8(p, kActions), static_cast<u32>(entries.size()));
+        for (const PlayerChatSession& e : entries) {
+            p = put_bool(put_uuid(p, e.uuid), !e.session.empty());  // writeNullable
+            if (!e.session.empty()) p = put_bytes(p, e.session.data(), e.session.size());
+        }
         return p;
     }
 };
@@ -2581,22 +2616,19 @@ struct LastSeenUpdate {
 
 // What a player typed into the chat. ServerboundChatPacket: the message (256 chars), when it
 // was typed (ms), a salt, an optional 256-byte signature over all of it, what the sender has seen.
-// The signature is read past: without chat sessions nothing can be checked against it
-// (SignedMessageChain.Decoder.unsigned).
 struct Chat {
     static constexpr u32 kMaxChars = 256;
     std::string_view message;
     i64 timestamp = 0;
     i64 salt = 0;
-    bool has_signature = false;
+    const u8* signature = nullptr;  // 256 bytes of the packet's; null: none
     LastSeenUpdate last_seen;
     static Chat decode(Reader& r) {
         Chat c;
         c.message = r.utf(kMaxChars);
         c.timestamp = static_cast<i64>(r.be64());
         c.salt = static_cast<i64>(r.be64());
-        c.has_signature = r.boolean();
-        if (c.has_signature) r.bytes(256);
+        if (r.boolean()) c.signature = r.bytes(256).data();
         c.last_seen = LastSeenUpdate::decode(r);
         return c;
     }
@@ -2605,15 +2637,16 @@ struct Chat {
 // A command typed into the chat, without its slash. chat_command when nothing in it can be
 // signed; chat_command_signed when it has message arguments (a /say's text, a kick's reason) -
 // with a signature for each of them from a client that has a chat session, with none from one
-// that has not. The signatures are read past, their names kept: which arguments the client
-// meant is checked (handleSignedChatCommand), what it signed cannot be.
+// that has not.
 struct ChatCommand {
     static constexpr u32 kMaxChars = 32767;   // readUtf()
     static constexpr u32 kMaxSignatures = 8;  // ArgumentSignatures
     std::string_view command;
     bool is_signed = false;  // came as chat_command_signed
+    i64 timestamp = 0, salt = 0;
     u32 signatures = 0;
-    std::string_view signed_names[kMaxSignatures];
+    std::string_view signed_names[kMaxSignatures];  // the arguments it signed,
+    const u8* signature[kMaxSignatures] = {};       // and 256 bytes for each
     LastSeenUpdate last_seen;
     static ChatCommand decode(Reader& r) {
         ChatCommand c;
@@ -2626,8 +2659,8 @@ struct ChatCommand {
         ChatCommand c;
         c.command = r.utf(kMaxChars);
         c.is_signed = true;
-        r.be64();
-        r.be64();
+        c.timestamp = static_cast<i64>(r.be64());
+        c.salt = static_cast<i64>(r.be64());
         c.signatures = r.varint();
         if (c.signatures > kMaxSignatures) {
             r.ok = false;
@@ -2635,7 +2668,7 @@ struct ChatCommand {
         }
         for (u32 i = 0; i < c.signatures && r.ok; ++i) {
             c.signed_names[i] = r.utf(16);
-            r.bytes(256);
+            c.signature[i] = r.bytes(256).data();
         }
         c.last_seen = LastSeenUpdate::decode(r);
         return c;
@@ -2665,17 +2698,24 @@ struct ChatAck {
 
 // chat_session_update - RemoteChatSession.Data: a session id, and ProfilePublicKey.Data: when
 // the key expires (ms), the key (X.509, at most 512 bytes), Mojang's signature of both (at most
-// 4096). Read to be known well-formed; this server keeps none of it (no secure chat).
+// 4096). It is told to everybody in these very bytes (PlayerInfoChat): `encoded`.
 struct ChatSessionUpdate {
     Uuid session;
     i64 expires_at;
+    std::span<const u8> key, signature;
     static ChatSessionUpdate decode(Reader& r) {
         ChatSessionUpdate c;
         c.session = r.uuid();
         c.expires_at = static_cast<i64>(r.be64());
-        r.byte_array(512);
-        r.byte_array(4096);
+        c.key = r.byte_array(512);
+        c.signature = r.byte_array(4096);
         return c;
+    }
+    usize encoded_bound() const { return 16 + 8 + kVarIntMaxBytes + key.size() + kVarIntMaxBytes + signature.size(); }
+    u8* encoded(u8* p) const {
+        p = put_be64(put_uuid(p, session), static_cast<u64>(expires_at));
+        p = put_bytes(put_varint(p, static_cast<u32>(key.size())), key.data(), key.size());
+        return put_bytes(put_varint(p, static_cast<u32>(signature.size())), signature.data(), signature.size());
     }
 };
 

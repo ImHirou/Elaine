@@ -81,10 +81,11 @@ int main(int argc, char** argv) {
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard());
     shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);
+    if (s.authenticates()) shared.services_keys().open(s.services_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    server::Prelogin prelogin(s, online, shared.door());
+    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys());
 
     if (s.net_threads > net::Reactor::kMaxThreads) {
         LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
@@ -155,6 +156,7 @@ int main(int argc, char** argv) {
     }
     for (auto& r : reactors) r->stop();
     for (auto& t : threads) t.join();
-    prelogin.stop();  // (before the reactors go: a profile that is still being checked answers to one)
+    shared.services_keys().stop();  // (somebody whose profile was checked may wait for the first answer)
+    prelogin.stop();                // (before the reactors go: a profile that is still being checked answers to one)
     return 0;
 }

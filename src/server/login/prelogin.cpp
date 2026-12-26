@@ -72,8 +72,8 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door)
-    : s_(s), online_(online), door_(door), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys)
+    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
@@ -194,7 +194,8 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
         json += ",\"online\":" + std::to_string(online_.load(std::memory_order_relaxed));
         json += "},\"description\":{\"text\":\"";
         json_escape(json, s_.motd);
-        json += "\"},\"enforcesSecureChat\":false}";
+        // (ServerStatus.enforcesSecureChat: "this.enforceSecureProfile()". Before Mojang's keys are here it is not.)
+        json += enforces_secure_profile(s_, keys_) ? "\"},\"enforcesSecureChat\":true}" : "\"},\"enforcesSecureChat\":false}";
         r.send(c, cb::StatusResponse{json});
     } else if (id == ids::status::sb::kPingRequest) {
         const u64 t = rd.be64();
@@ -257,6 +258,9 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         Reactor* rp = &r;
         const u32 slot = c.slot, gen = c.gen;
         pre.request = auth_->verify(pre.name, hash, [this, rp, slot, gen](AuthResult&& res) {
+            // Whether chat is enforced is said to a client once, in `login`: whoever comes in as the server has only just
+            // started waits for the first word about Mojang's keys, on this thread of the workers', which waits for a living.
+            keys_.wait_for_the_first();
             rp->run_on_loop([this, rp, slot, gen, res = std::move(res)]() {
                 Conn* conn = rp->lookup(slot, gen);
                 if (!conn || !conn->pre) return;  // gone while we were asking

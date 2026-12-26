@@ -10,8 +10,8 @@
 //                      once: every connection has one compression threshold), with who of them is
 //                      to have it;
 //   MailKind::kChat    a player's chat message: player_chat begins with a count the server keeps
-//                      for each recipient, so what crosses is everything behind that count
-//                      (proto::cb::PlayerChatTail), and each game counts for its own players;
+//                      for each recipient, and says in numbers of each recipient's own what its sender had seen, so what
+//                      crosses is its parts (chat::Relay::record), and each game counts for its own players;
 //   MailKind::kRoster  the roster: who is online, in which dimension, what the tab list says of it.
 //                      The hub writes it (server/hub.hpp); a game reports what it knows of its own
 //                      players - one arrived, its mode, its latency - and has a copy of everyone
@@ -44,7 +44,7 @@ struct Tell {
         kLevelEvent,
         // By a team: a TeamTell follows, the team's name, and then what is said. A system message (a frame) to those who are of
         // the team, or to those who are not (PlayerList.broadcastSystemToTeam, broadcastSystemToAllExceptTeam); a player's words
-        // to the team (PlayerChatTail), and those of nobody (a frame): TeamMsgCommand.
+        // to the team (chat::Relay::record), and those of nobody (a frame): TeamMsgCommand.
         kTeamShown,
         kOthersShown,
         kTeamChat,
@@ -72,6 +72,9 @@ struct RosterWord {
         // It was put at the end of the list of who is online anew: it died and came back (PlayerList.respawn takes
         // it out of `players` and adds the new one). No client is told: it is `/list` that reads the list.
         kListed,
+        // It has a chat session, or another one (ClientboundPlayerInfoUpdatePacket.Action.INITIALIZE_CHAT): chat::Session::told
+        // follows.
+        kChatSession,
     };
     u8 what;
     u8 mode = 0;          // GameType's id
@@ -105,7 +108,8 @@ class Roster {
         Uuid uuid{};
         Uuid address{};  // RosterWord::address_hi, address_lo
         std::string name;
-        std::vector<u8> profile;  // put_profile_wire's bytes
+        std::vector<u8> profile;       // put_profile_wire's bytes
+        std::vector<u8> chat_session;  // chat::Session::told; empty: none
     };
 
     explicit Roster(u32 seats) : rows_(seats) {}
@@ -129,6 +133,7 @@ class Roster {
                 row.address = {w.address_hi, w.address_lo};
                 row.name.assign(reinterpret_cast<const char*>(tail.data()), w.name_len);
                 row.profile.assign(tail.begin() + w.name_len, tail.end());
+                row.chat_session.clear();  // (it has just joined)
                 return &row;
             case RosterWord::kGone:
                 if (!row.here || !same(row, w)) return nullptr;
@@ -151,6 +156,10 @@ class Roster {
             case RosterWord::kListed:
                 if (!row.here || !same(row, w)) return nullptr;
                 row.listed_ns = w.listed_ns;
+                return &row;
+            case RosterWord::kChatSession:
+                if (!row.here || !same(row, w)) return nullptr;
+                row.chat_session.assign(tail.begin(), tail.end());
                 return &row;
             default: return nullptr;
         }

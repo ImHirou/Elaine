@@ -379,9 +379,11 @@ add_library(core STATIC
   src/text/nbt_text.cpp
   src/crypto/cfb8.cpp
   src/crypto/auth.cpp
+  src/crypto/rsa.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/login/session_auth.cpp
+  src/server/login/services_keys.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp

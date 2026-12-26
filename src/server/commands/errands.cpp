@@ -662,6 +662,7 @@ void Game::on_errand(Errand& e) {
                 if (pi == kNone) break;  // (it has left since)
                 ChatMessage m;
                 m.sender = e.sender;
+                m.proof = std::move(e.proof);
                 m.content = std::move(e.line);
                 m.decorated = e.decorated;
                 if (m.decorated) m.shown = Text::encoded(e.text);
@@ -767,6 +768,7 @@ void Game::relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_
     e->to = source.home;
     e->how = Errand::kChat;
     e->sender = m.sender;
+    e->proof = m.proof;
     e->line = m.content;
     e->decorated = m.decorated;
     e->chat_type = chat_type;

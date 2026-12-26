@@ -27,6 +27,7 @@
 
 #include "base/types.hpp"
 #include "server/access.hpp"
+#include "server/login/services_keys.hpp"
 #include "server/names.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
@@ -89,6 +90,8 @@ class Shared {
     // behind a mutex of its own, which nothing else is asked for under.
     Door& door() { return door_; }
     Names& names() { return names_; }
+    // What a player's chat key is checked by (docs/conventions/chat.md): asked once a session and once a login.
+    ServicesKeys& services_keys() { return services_keys_; }
 
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
@@ -107,6 +110,7 @@ class Shared {
     Scoreboard scoreboard_;
     Door door_;
     Names names_;
+    ServicesKeys services_keys_;
 };
 
 }  // namespace server
