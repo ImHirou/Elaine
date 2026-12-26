@@ -13,8 +13,8 @@
 //              tracker alone, then what each packet and each tick asks of a player's body as well,
 //              then with their steps told, each to 499 others. And the same of 500 who stand, who
 //              sprint and jump, and who climb stairs: the tracker alone, and all of it.
-// For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8 as the
-// flush would do in online mode - the number that says where the time really goes.
+// For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8, which is what
+// the reactors do with them in online mode - the number that says where the time really goes.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "bench.hpp"
+#include "cfb8_batch.hpp"
 
 #include "crypto/cfb8.hpp"
 #include "entity/grid.hpp"
@@ -55,7 +56,7 @@ struct Sim {
     std::vector<std::unique_ptr<base::ByteBuf>> bufs;
     std::vector<base::ByteBuf*> outs;
     std::vector<crypto::Cfb8> ciphers;
-    std::vector<crypto::Cfb8Job> jobs;
+    std::vector<CipherJob> jobs;
     std::vector<double> cx, cz;  // where each entity circles around
     u64 bytes = 0;
     u32 tick_no = 0;
@@ -128,7 +129,7 @@ struct Sim {
             jobs.clear();
             for (u32 p = 0; p < np; ++p)
                 if (outs[p]->len) jobs.push_back({&ciphers[p], outs[p]->data, outs[p]->len});
-            if (!jobs.empty()) crypto::cfb8_encrypt_batch(jobs);
+            if (!jobs.empty()) encipher_all(jobs);
         }
         for (u32 p = 0; p < np; ++p) {
             bytes += outs[p]->len;

@@ -64,7 +64,7 @@ def rules_mobs_go_by_are_kept_with_the_world():
 @test()
 def rules_of_a_vanilla_world_are_imported():
     """data/minecraft/game_rules.dat (GameRuleMap: a value by rule): what is not as it is made is set here; what is as it is made, or
-    is what it may not be, is not. Of those that are none here one line of the log names what the world had set, and no other."""
+    is what it may not be, is not. Of the one that is none here (an experiment's) one line of the log names what the world had set."""
     import gzip
     world = tempfile.mkdtemp(prefix="world-rules-old-")
     srv = None
@@ -74,20 +74,22 @@ def rules_of_a_vanilla_world_are_imported():
             f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": {
                 "minecraft:mob_griefing": mc.Byte(0), "minecraft:universal_anger": mc.Byte(1), "minecraft:pvp": mc.Byte(1),
                 "minecraft:max_entity_cramming": 5, "minecraft:max_snow_accumulation_height": 99,
-                "minecraft:keep_inventory": mc.Byte(1), "minecraft:fall_damage": mc.Byte(1), "minecraft:respawn_radius": 3}})))
+                "minecraft:keep_inventory": mc.Byte(1), "minecraft:fall_damage": mc.Byte(1), "minecraft:respawn_radius": 3,
+                "minecraft:max_minecart_speed": 30}})))
         srv = Server(EXE, world=world, start_timeout=30)
         a = _rules_start(srv)
         for name, value in (("mob_griefing", "false"), ("universal_anger", "true"), ("pvp", "true"), ("max_entity_cramming", "5"),
-                            ("max_snow_accumulation_height", "1")):
+                            ("max_snow_accumulation_height", "1"), ("keep_inventory", "true"), ("fall_damage", "true"), ("respawn_radius", "3")):
             assert said_one(a, f"gamerule {name}") == tr("commands.gamerule.query", name, value)
         warned = [line for line in srv.read_log().splitlines() if "game rules of the world" in line]
-        assert len(warned) == 1 and warned[0].endswith(": keep_inventory = 1, respawn_radius = 3"), warned
+        assert len(warned) == 1 and warned[0].endswith(": max_minecart_speed = 30"), warned
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
         srv = None
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)["game_rules"]
-        assert kept == {"minecraft:mob_griefing": False, "minecraft:universal_anger": True, "minecraft:max_entity_cramming": 5}, kept
+        assert kept == {"minecraft:mob_griefing": False, "minecraft:universal_anger": True, "minecraft:max_entity_cramming": 5,
+                        "minecraft:keep_inventory": True, "minecraft:respawn_radius": 3}, kept
     finally:
         if srv:
             srv.stop()

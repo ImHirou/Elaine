@@ -58,6 +58,8 @@ inline Seed128 sequence_seed(i64 seed, std::string_view key) {
     const Seed128 of_key = seed_from_hash_of(key);
     return {mix_stafford13(lo ^ of_key.lo), mix_stafford13(hi ^ of_key.hi)};
 }
+// ...and of one that begins the same whatever it is called ("includeSequenceId" false: no key).
+inline Seed128 sequence_seed(i64 seed) { return upgrade_seed(seed); }
 // String.hashCode() of the name (which is UTF-8 here and UTF-16 there).
 i32 java_string_hash(std::string_view utf8);
 // BiomeManager.obfuscateSeed: what a client is told of the seed (the `login` packet's hashed

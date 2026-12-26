@@ -156,6 +156,7 @@ bool Game::mob_in_reach(u32 slot, const MobListener& how, BlockPos at, i32 r, bo
 // GameEventListener.handleGameEvent, of what the class of a mob has beside its vibrations: Allay.JukeboxListener.
 void Game::tell_mob(u32 slot, const Told& told) {
     const u32 row = ents_.by_slot(slot);
+    stir(slot);
     if (const auto fn = hooks_of(ents_.type[row]).told) fn(*this, row, *mind_of(slot), told);
 }
 

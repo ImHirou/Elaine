@@ -98,7 +98,7 @@ void Game::tick_sensor(BlockState state, BlockPos pos) {
 
 // SculkSensorBlock.stepOn: what stands on one that is not active is heard by it, though it sneaks - but no warden.
 void Game::sensor_stepped_on(u32 row, BlockPos pos, BlockState state) {
-    if (phase(state) != kInactive || ents_.type[row] == entity_type::kWarden) return;
+    if (phase(state) != kInactive || ents_.type[row] == entity_type::kWarden || listeners_.deaf()) return;
     const Ear* ear = ear_at(pos);
     if (!ear) return;
     // "sculkSensor.getVibrationUser().canReceiveVibration(level, pos, GameEvent.STEP, GameEvent.Context.of(onState))"

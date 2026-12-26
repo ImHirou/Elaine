@@ -62,8 +62,9 @@ class Workers;
 
 class WorkerPool {
   public:
-    // `owners`: how many ports it has - who may hand it tasks. The threads are "<name>-<n>".
-    explicit WorkerPool(u32 threads, u32 owners = 1, const char* name = "work");
+    // `owners`: how many ports it has - who may hand it tasks. The threads are "<name>-<n>". `there`: which of the owners there
+    // are, a bit each: one that is not has no rings, and is nobody to ask what it has out.
+    explicit WorkerPool(u32 threads, u32 owners = 1, const char* name = "work", u32 there = ~0u);
     ~WorkerPool();  // runs what is queued, then joins; `done` of what never came back is not called
     WorkerPool(const WorkerPool&) = delete;
     WorkerPool& operator=(const WorkerPool&) = delete;
@@ -86,7 +87,7 @@ class WorkerPool {
         CACHE_ALIGNED std::atomic<u32> load{0};
     };
     struct Worker {
-        std::vector<std::unique_ptr<Lane>> lanes;  // by owner
+        std::vector<std::unique_ptr<Lane>> lanes;  // by owner; none of one that is not there
         const char* name = "";
         CACHE_ALIGNED std::atomic<u32> signal{0};
         std::atomic<bool> stop{false};

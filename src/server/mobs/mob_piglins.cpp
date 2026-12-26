@@ -193,6 +193,7 @@ u32 ClassCode<Piglin>::find_brute_target(T& t) {
 // A tick of another one, which is told something.
 Game::MobTick ClassCode<Piglin>::told(Game& g, u32 row, ai::Mind& m) {
     const u32 slot = g.ents_.slot[row];
+    g.stir(slot);
     return g.tick_of(slot, row, m, g.kind_of(slot, row));
 }
 

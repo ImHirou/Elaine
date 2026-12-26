@@ -121,6 +121,10 @@ What was read there for 26.3 (DFU 10.0.21), and then seen to hold on a running v
 captured variables, not in the order of the enclosing method's parameters (`ExtraCodecs.orCompressed` reads as
 if its arguments were swapped). When the order matters, look at the `aload` order in `javap --full`.
 
+A string is shown with the blanks it ends with (`", "`, `"    "`), and a concat with its words (`concat("[", time, "]
+")`): `mcgen.py pseudo` and `mcgen.py javap` take both from the class's constant pool, for javap itself leaves out
+what blanks a line ends with - never read a string off its own output, or off what is kept under `.cache/`.
+
 `pseudo` shows `x++` and `++x` used as values as what they are (`if (this.portalTime++ < n)`), and a value that was read
 before a line that writes it as x' behind that line. **It did not until 2026-12-22**: both were an increment followed by a
 read, and what was ported from that text compared the new value where vanilla compares the old one - a tick early (a

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/save/player_data.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -14,8 +15,19 @@ namespace server {
 
 namespace {
 constexpr double kMaxHorizontal = 3.0E7, kMaxVertical = 2.0E7;  // where handleMovePlayer clamps a player to
+
+// Where an entity can be, moving as one can (Entity.load: no more than ten blocks a tick). False for a NaN.
+bool can_fly(const PlayerData::Pearl& pearl) {
+    bool can = std::isfinite(pearl.yaw) && std::isfinite(pearl.pitch);
+    for (u32 a = 0; a < 3; ++a)
+        can = can && std::abs(pearl.pos[a]) <= (a == 1 ? kMaxVertical : kMaxHorizontal) && std::abs(pearl.velocity[a]) <= 10.0;
+    return can;
 }
 
+}  // namespace
+
+// Whatever is written here read_player has to take: a file it refuses is a player who has lost everything. What may be more than
+// it takes is left out - a pearl that a blast threw faster than one may be loaded with, a tag that is too long, whoever gave it.
 void write_player(base::ByteBuf& out, const PlayerData& d) {
     u8* p = out.reserve(5 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
@@ -70,10 +82,11 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_f32(p, d.xp_progress);
     p = proto::put_be32(p, static_cast<u32>(d.xp_total));
     p = proto::put_be32(p, static_cast<u32>(d.score));
-    const u32 pearls = std::min<u32>(static_cast<u32>(d.pearls.size()), record::kPlayerPearls);
+    u32 pearls = std::min<u32>(static_cast<u32>(std::count_if(d.pearls.begin(), d.pearls.end(), can_fly)), record::kPlayerPearls);
     out.commit(proto::put_u8(p, static_cast<u8>(pearls)));
-    for (u32 i = 0; i < pearls; ++i) {
-        const PlayerData::Pearl& pearl = d.pearls[i];
+    for (const PlayerData::Pearl& pearl : d.pearls) {
+        if (!can_fly(pearl)) continue;
+        if (pearls-- == 0) break;
         p = out.reserve(16 + 48 + 8 + 1);
         p = proto::put_uuid(p, pearl.uuid);
         for (const double v : pearl.pos) p = proto::put_f64(p, v);
@@ -116,8 +129,17 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     for (const Deeds::Place* place : {&d.left_for_nether, &d.thrown_at, &d.impulse})
         if (place->set)
             for (const double v : place->at) p = proto::put_f64(p, v);
-    p = proto::put_u8(p, d.impulse_grace);
-    out.commit(p);
+    out.commit(proto::put_u8(p, d.impulse_grace));
+    const auto short_enough = [](const std::string& tag) { return tag.size() <= record::kPlayerTagBytes; };
+    u32 tags = std::min(static_cast<u32>(std::count_if(d.tags.begin(), d.tags.end(), short_enough)), record::kPlayerTags);
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), tags));
+    for (const std::string& tag : d.tags) {
+        if (!short_enough(tag)) continue;
+        if (tags-- == 0) break;
+        p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + tag.size()), static_cast<u32>(tag.size()));
+        if (!tag.empty()) p = proto::put_bytes(p, reinterpret_cast<const u8*>(tag.data()), tag.size());
+        out.commit(p);
+    }
     const entity::WaypointIcon& icon = d.icon;
     p = out.reserve(1 + proto::str_bound(icon.style) + 4);
     p = proto::put_u8(p, static_cast<u8>((icon.style.empty() ? 0 : record::kPlayerIconStyle) |
@@ -271,13 +293,9 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             pearl.flags = r.u8v();
             const item::Verdict v = item::read_untrusted(r, pearl.item);
             if (!r.ok || v == item::Verdict::kMalformed) return false;
-            // Where an entity can be, moving as one can (Entity.load: no more than ten blocks a tick). False for a NaN.
-            bool whole = (pearl.flags & ~(record::kPearlLeftOwner | record::kPearlHasBeenShot | record::kPearlNoGravity)) == 0 &&
-                         std::isfinite(pearl.yaw) && std::isfinite(pearl.pitch);
-            for (u32 a = 0; a < 3; ++a)
-                whole = whole && std::abs(pearl.pos[a]) <= (a == 1 ? kMaxVertical : kMaxHorizontal) &&
-                        std::abs(pearl.velocity[a]) <= 10.0;
-            if (!whole) return false;
+            if ((pearl.flags & ~(record::kPearlLeftOwner | record::kPearlHasBeenShot | record::kPearlNoGravity)) ||
+                !can_fly(pearl))
+                return false;
             // Entity.load: "setRot(getYRot(), getXRot())" - what whole turns leave. (Not of the player, which PrepareSpawnTask
             // turns as its file has it: "player.snapTo(spawnPosition, spawnAngle.x, spawnAngle.y)".)
             pearl.yaw = std::fmod(pearl.yaw, 360.0f);
@@ -382,8 +400,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         }
         out.impulse_grace = r.u8v();
     }
+    out.tags.clear();
+    if (version >= 19) {
+        const u32 tags = r.varint();
+        if (!r.ok || tags > record::kPlayerTags) return false;
+        for (u32 i = 0; i < tags; ++i) {
+            const std::span<const u8> tag = r.byte_array(record::kPlayerTagBytes);
+            if (!r.ok) return false;
+            out.tags.emplace_back(reinterpret_cast<const char*>(tag.data()), tag.size());
+        }
+    }
     out.icon = {};
-    if (version >= 21) {
+    if (version >= 20) {
         const u8 has = r.u8v();
         if (has & ~(record::kPlayerIconStyle | record::kPlayerIconColor)) return false;
         if (has & record::kPlayerIconStyle) {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/clock.hpp"
+#include "cfb8_ref.hpp"
 #include "net/reactor.hpp"
 #include "server/commands/errand.hpp"
 #include "server/everyone.hpp"
@@ -230,7 +231,7 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     auto state = std::make_unique<WorldState>();
     state->dimension = 0;
     state->game_time = 4321;
-    state->clocks[0].total_ticks = 111;  // (the overworld's clock is the overworld's game's; the end's is not)
+    state->clocks[0].total_ticks = 111;  // (its own - and the end's, which has no game here: clock_owner)
     state->clocks[1].total_ticks = 222;
     state->weather.raining = true;
     rig.one.send(kHub, MailKind::kWorld, {}, std::move(state));
@@ -253,9 +254,9 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     EXPECT_NE(json.find("\"spawn_dimension\":\"minecraft:overworld\""), std::string::npos) << json;
     EXPECT_NE(json.find("\"game\":4321"), std::string::npos) << json;
     EXPECT_NE(json.find("\"minecraft:the_nether\":1234"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":4321"), std::string::npos) << json;  // (it has none of its own yet)
+    EXPECT_NE(json.find("\"games\":{\"minecraft:the_nether\":1234}"), std::string::npos) << json;  // (the end has none yet)
     EXPECT_NE(json.find("\"minecraft:overworld\":{\"total_ticks\":111"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":0"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":222"), std::string::npos) << json;
     EXPECT_NE(json.find("\"raining\":true,\"thundering\":false"), std::string::npos) << json;
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
 }
@@ -628,8 +629,12 @@ std::vector<u8> frame(std::span<const u8> body) {  // a packet as it is on the w
 }
 std::vector<u8> frame(std::string_view body) { return frame({reinterpret_cast<const u8*>(body.data()), body.size()}); }
 
+// The key of whoever logs in with a "cipher" (Sink).
+constexpr u8 kKey[16] = {7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2};
+
 struct Client {
     int fd = -1;
+    std::unique_ptr<Cfb8Ref> enc, dec;  // of what it sends and reads from here on (encipher)
     // `takes`: how much the system keeps for it that it has not read (SO_RCVBUF); 0: as much as it likes.
     explicit Client(u16 port, int takes = 0) {
         fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -651,7 +656,12 @@ struct Client {
         if (fd >= 0) ::close(fd);
         fd = -1;
     }
-    void send(const std::vector<u8>& bytes) const {
+    void encipher() {
+        enc = std::make_unique<Cfb8Ref>(kKey, true);
+        dec = std::make_unique<Cfb8Ref>(kKey, false);
+    }
+    void send(std::vector<u8> bytes) const {
+        if (enc) enc->run(bytes.data(), bytes.size());
         ASSERT_EQ(::send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL), static_cast<ssize_t>(bytes.size()));
     }
     // As much of it as is taken: the server may hang up over it.
@@ -680,6 +690,7 @@ struct Client {
             got += static_cast<usize>(r);
         }
         out.resize(got);
+        if (dec) dec->run(reinterpret_cast<u8*>(out.data()), got);
         return out;
     }
     // Everything the server sends until it hangs up.
@@ -695,8 +706,8 @@ struct Client {
 };
 
 // Whoever sends a frame is in play, and the frame is what its login said - but one that says "wait" waits, one that says
-// "config" waits in the configuration state, one that says "hello" is told so, and one that says "deflate" is in play with
-// compression.
+// "config" waits in the configuration state, one that says "hello" is told so, one that says "deflate" is in play with
+// compression, and with one that says "cipher" both sides encipher from there on.
 struct Sink final : net::PreSink {
     static constexpr i32 kThreshold = 256;
     void on_open(net::Reactor&, net::Conn&) override {}
@@ -709,6 +720,7 @@ struct Sink final : net::PreSink {
             return r.send_raw_frames(c, body);
         }
         if (said == "deflate") r.set_compression(c, kThreshold);
+        if (said == "cipher") r.enable_encryption(c, kKey);
         EXPECT_TRUE(r.promote_to_play(c, body));
     }
     void on_close(net::Reactor&, net::Conn&) override {}
@@ -790,6 +802,7 @@ struct Played {
     u32 slot = 0, gen = 0;
     explicit Played(Net& net, std::string_view login = "login", int takes = 0) : client(net.r().port(), takes) {
         client.send(frame(login));
+        if (login == "cipher") client.encipher();
         Record rec;
         EXPECT_TRUE(net.next(net::kHubOwner, rec));
         EXPECT_EQ(rec.h.kind, net::InKind::Join);
@@ -1366,6 +1379,45 @@ TEST(ReactorPorts, WhoIsToldToGoHasTheTimeToReadWhy) {
     }
     EXPECT_EQ(came, kPieces << 20);
     EXPECT_EQ(player.client.read(3), "why");
+}
+
+// What the hub and then a game post for a connection is one stream of its cipher, which neither of them knows of: a client with
+// the other half of the key reads all of it in its order, through the change of hands and up to the last word - while it says
+// something itself, which is read meanwhile.
+TEST(ReactorPorts, WhatItsOwnersSendIsOneStreamOfItsCipher) {
+    Net net(3);
+    constexpr u32 kOther = 2;
+    Played player(net, "cipher", kKeptForIt);
+    std::string said;
+    const auto send = [&](u32 owner, u32 n, net::OutKind kind) {
+        auto* b = new base::ByteBuf(n);
+        u8* p = b->reserve(n);
+        for (u32 i = 0; i < n; ++i) p[i] = static_cast<u8>(((said.size() + i) * 2654435761u) >> 24);
+        b->len = n;
+        b->tag = net::buf_tag(owner);
+        said.append(reinterpret_cast<const char*>(p), n);
+        net.post(owner, {player.slot, player.gen, kind, 0, b});
+    };
+    for (const u32 n : {1u, 70u, 5u << 20, 5u, 16384u, 16385u, 65536u, 65537u}) send(kGame, n, net::OutKind::Send);
+    net.post(kGame, {player.slot, player.gen, net::OutKind::Route, kOther, nullptr});
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    EXPECT_NE(net.r().unsent(player.slot), 0u);  // (it has read none of it: some of the five megabytes waits yet)
+    player.client.send(frame("I am here"));
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.text(), "I am here");
+    for (const u32 n : {900u, 1u << 20, 2u}) send(kOther, n, net::OutKind::Send);
+    send(kOther, 40, net::OutKind::SendClose);
+    const std::string came = player.client.read(said.size() + 1);  // (...and there is no byte behind them: it hangs up)
+    EXPECT_EQ(came.size(), said.size());
+    EXPECT_TRUE(came == said);
+    player.client.hang_up();
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    net.post(kOther, {player.slot, player.gen, net::OutKind::Release, 0, nullptr});
 }
 
 // What waits for all connections together has a bound too: the one with the most of it goes, and no other.

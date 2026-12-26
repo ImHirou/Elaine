@@ -45,6 +45,7 @@ allowed = {  # file: variables
     "src/base/platform_linux.cpp": {"g_stop", "g_rung", "g_rung_ctx"},
     "src/base/platform_win.cpp": {"g_stop", "g_rung", "g_rung_ctx", "_dowildcard"},  # the same; and the C runtime's, read before main
     "src/main.cpp": {"g_stop"},                        # an atomic, shared on purpose: the stop request
+    "src/proto/frame.cpp": {"deflate_level"},          # set once before any thread: the option network.compression_level
     "src/text/component.cpp": {"item_components"},     # set once, by the first item::Patches (a thread-safe static)
 }
 skip = r"(?:constexpr|const|consteval|constinit|thread_local|extern|using|namespace|template|typedef|struct|class|enum|union|friend|return|goto|case|default|public|private|protected|static_assert|alignas|\[\[)"

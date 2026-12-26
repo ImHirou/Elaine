@@ -167,6 +167,12 @@ class Text {
         click_ = command;
         return *this;
     }
+    Text& run_command(std::string_view command) & {  // ClickEvent.RunCommand
+        has_click_ = click_runs_ = true;
+        click_ = command;
+        return *this;
+    }
+    Text&& run_command(std::string_view command) && { return std::move(run_command(command)); }
     Text& insertion(std::string_view s) & {
         has_insertion_ = true;
         insertion_ = s;
@@ -232,7 +238,7 @@ class Text {
 
     bool translate_ = false;
     bool italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, click_opens_ = false,
-         has_insertion_ = false;
+         click_runs_ = false, has_insertion_ = false;
     Color color_ = Color::kNone;
     i32 rgb_ = -1;  // ...or one that is given by its value; -1: none is
     Hover hover_ = Hover::kNone;

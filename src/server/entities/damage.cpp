@@ -30,8 +30,6 @@
 // vanilla has them; the effects themselves are server/entities/effects.cpp's.
 //
 // What is NOT here, each left out where vanilla has it:
-//   * the game rules of what hurts a player (fall_damage, fire_damage, drowning_damage, freeze_damage) and keep_inventory: as
-//     they are in a new vanilla world;
 //   * a kill whose killer has gone to another dimension since: vanilla finds them there and counts it (Tracks::kill_credit).
 //     The scoreboard's part of it is counted (Scores::kill_from_afar).
 #include <algorithm>
@@ -441,6 +439,16 @@ bool Game::spared_by_rule(const DamageSource& source) const {
     return UNLIKELY(!mob_griefing_) && source.cause != entity::kNoEntity && spared_by_rule(ents_.by_slot(source.cause));
 }
 
+// Player.isInvulnerableTo, behind LivingEntity's: a game rule for each of four kinds of hurt, and the first of them the source is
+// of is the one that is asked.
+bool Game::spared_by_rules(const DamageSource& source) const {
+    if (source.is(dmg::kTagIsDrowning)) return !drowning_damage_;
+    if (source.is(dmg::kTagIsFall)) return !fall_damage_;
+    if (source.is(dmg::kTagIsFire)) return !fire_damage_;
+    if (source.is(dmg::kTagIsFreezing)) return !freeze_damage_;
+    return false;
+}
+
 // Entity.hurtServer, of whatever the entity is. True: it was hurt.
 bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
@@ -484,6 +492,8 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(!raids_.empty()) && !player) raider_hurt(row);  // Raider.hurtServer, likewise: its raid's bar
     if (invulnerable_to(row, source)) return false;
     if (player) {
+        if (UNLIKELY(!(drowning_damage_ && fall_damage_ && fire_damage_ && freeze_damage_)) && spared_by_rules(source))
+            return false;
         const Player& p = players_[row];
         // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
         // one that died has no more - and "isChangingDimension() && !source.is(ENDER_PEARL)": while it has
@@ -1605,19 +1615,21 @@ std::string Game::log_name(u32 row) const {
     return out;
 }
 
+// ThrownEnderpearl.tick asks whether its owner lives, in whichever level that is: the pearls it has in the other dimensions
+// are gone with their next tick, while the game rule ender_pearls_vanish_on_death holds. The others are told (Note::kOwnerDied:
+// whom it leads is let go of there as well, whatever the rule says); its pearls here see it for themselves (tick_thrown).
+void Game::tell_owner_died(u32 pi) {
+    Note note;
+    note.kind = Note::kOwnerDied;
+    note.who_hi = players_[pi].uuid.hi, note.who_lo = players_[pi].uuid.lo;
+    send_note(note, {});
+}
+
 // ServerPlayer.die: its client is shown the death screen with what it died of, everyone reads
 // that, what it carried lies where it fell, it is seen to fall over - and from here on it waits
 // for its client to ask for it back (on_client_command).
 void Game::player_dies(u32 pi, const DamageSource& source) {
-    // ThrownEnderpearl.tick asks whether its owner lives, in whichever level that is: the pearls it has in the
-    // other dimensions are gone with their next tick (the game rule ender_pearls_vanish_on_death, which is as it
-    // is made). The others are told (Note::kOwnerDied); its pearls here see it for themselves (tick_thrown).
-    {
-        Note note;
-        note.kind = Note::kOwnerDied;
-        note.who_hi = players_[pi].uuid.hi, note.who_lo = players_[pi].uuid.lo;
-        send_note(note, {});
-    }
+    tell_owner_died(pi);
     // ServerPlayer.die begins with "gameEvent(GameEvent.ENTITY_DIE)": a sculk catalyst that hears it takes the
     // experience the player would have left (server/blocks/sculk.cpp).
     game_event_of(gen::game_event::kEntityDie, pi);
@@ -1632,11 +1644,13 @@ void Game::player_dies(u32 pi, const DamageSource& source) {
     if (UNLIKELY(players_[pi].shouldered)) empty_shoulders(pi);
     if (forgive_dead_players_) forgive_dead_player(pi);  // tellNeutralMobsThatIDied
     if (!players_[pi].spectator()) {
-        drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...
+        // dropAllDeathLoot: Player.dropEquipment - "if (!getGameRules().get(GameRules.KEEP_INVENTORY)) {
+        // destroyVanishingCursedItems(); inventory.dropAll(); }" -...
+        if (!keep_inventory_) drop_all(pi);
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a
-        // level, a hundred at most (Player.getBaseExperienceReward; the rule keep_inventory as it is made).
+        // level, a hundred at most, and none while keep_inventory holds (Player.getBaseExperienceReward).
         // What it had stays its own until it comes back as a new player (Game::respawn).
-        if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
+        if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], death_experience(pi));
     }
     Scores::death(*this, pi);  // "getScoreboard().forAllObjectives(ObjectiveCriteria.DEATH_COUNT, this, ScoreAccess::increment)"
     // "LivingEntity killer = getKillCredit(); if (killer != null) { awardStat(Stats.ENTITY_KILLED_BY.get(killer.getType()));
@@ -1749,6 +1763,7 @@ void Game::set_difficulty(Difficulty difficulty) {
 
 // Player.causeFoodExhaustion: not of one nothing hurts (a creative player, a spectator).
 void Game::cause_exhaustion(u32 pi, float amount) {
+    if (UNLIKELY(!has_.hunger)) return;
     Player& p = players_[pi];
     if (p.abilities().flags & Abilities::kInvulnerable) return;
     food_exhaust(p.food, amount);
@@ -1760,6 +1775,15 @@ void Game::cause_exhaustion(u32 pi, float amount) {
 // one that has nothing starves.
 void Game::tick_food(u32 pi) {
     Player& p = players_[pi];
+    if (UNLIKELY(!has_.hunger)) {
+        const float has = health(pi);
+        const bool hurt = has > 0.0f && has < max_health(pi);
+        const bool peace = difficulty_ == Difficulty::kPeaceful && natural_regeneration_ && p.ticks % 20 == 0;
+        const FoodTick tick = fed_tick(p.food, natural_regeneration_, hurt);
+        if (hurt && peace) heal(pi, 1.0f);
+        if (tick.heal > 0.0f) heal(pi, tick.heal);
+        return;
+    }
     if (UNLIKELY(difficulty_ == Difficulty::kPeaceful) && natural_regeneration_) {
         if (food_peaceful(p.food, p.ticks) && health(pi) < max_health(pi)) heal(pi, 1.0f);
     }
@@ -1951,11 +1975,11 @@ void Game::tick_player_body(u32 pi) {
     if (UNLIKELY(told)) entities_told(slot);
 }
 
-// handleClientCommand: the death screen's button, and the screen of the statistics. (The third asks for the values of the game
-// rules: that is not here.)
+// handleClientCommand: the death screen's button, the screen of the statistics, and that of the game rules.
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
     acted(pi);
     if (c.action == sb::ClientCommand::kRequestStats) return send_stats(pi);
+    if (c.action == sb::ClientCommand::kRequestGameRules) return send_game_rules(pi);
     if (c.action != sb::ClientCommand::kPerformRespawn) return;
     // "if (player.wonGame) { player.wonGame = false; player = playerList.respawn(player, true, CHANGED_DIMENSION); ..."
     // - the credits are over: back into a level, with all it has.

@@ -103,6 +103,8 @@ class Server:
         # scenario reads is the one a hit left, however many loops the server has had since.
         # Nor do mobs spawn by themselves (@test(spawn_mobs="true")): a sheep that walks into a scenario is
         # no part of it.
+        # Whoever is new, or comes back with no place of their own, stands on the world's spawn itself and not somewhere about it
+        # (@test(respawn_radius=10)): a scenario knows where its players are.
         # A flat world unless a scenario asks for terrain (the server's default, as vanilla's): what most
         # scenarios stand on and count is the flat world's ground. And a nether and an end with nothing in
         # them (the default is their terrain, as vanilla's): what a scenario puts there is all there is.
@@ -110,8 +112,10 @@ class Server:
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
-                "natural-health-regeneration": "false", "spawn-mobs": "false",
-                "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
+                "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
+                "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
@@ -10854,7 +10858,7 @@ def command_tree_and_operators(srv: Server):
     settle(a, b)
 
     # Nobody is an operator: level 0, and a tree of the commands anyone may use.
-    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"], \
+    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"], \
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
@@ -10866,16 +10870,16 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "list")["said"] == [tr("commands.list.players", 2, 500, {"text": "", "extra": [
         player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})]
     assert run_command(a, "help")["said"] == ["/me <action>", "/help [<command>]", "/list [uuids]", "/msg <targets> <message>",
-                                              "/tell -> msg", "/w -> msg", "/teammsg <message>", "/tm -> teammsg",
+                                              "/tell -> msg", "/w -> msg", "/random (value|roll)", "/teammsg <message>", "/tm -> teammsg",
                                               "/trigger <objective> [add|set]"]
 
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "pardon", "pardon-ip", "playsound", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
-                            "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
+                            "op", "pardon", "pardon-ip", "playsound", "random", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop",
+                            "stopsound", "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
                             "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
@@ -10964,7 +10968,7 @@ def command_tree_and_operators(srv: Server):
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"]
 
     # Alice ops Bob: both read it - Alice as the answer, Bob as what an operator did.
     got = run_command(a, "op Bob")
@@ -10984,7 +10988,7 @@ def command_tree_and_operators(srv: Server):
     # /deop: back to level 0 and the small tree; a third time there is nobody to deop.
     assert run_command(a, "deop Bob")["said"] == [tr("commands.deop.success", "Bob")]
     settle(b)
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
     list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).
@@ -13114,9 +13118,36 @@ def crowd(srv: Server):
         assert set(c.entities) == set(ids[1:]) - {c.entity_id}
 
 
+def goes_to(c: Client, dimension: str, x: float = 8.5, y: float = 70, z: float = 8.5) -> None:
+    """An operator's own command sends it to a place of another dimension, and it has the chunks about it. What else it hears on the way
+    its model takes, and what that does not is passed over (crossed() is for who looks at the burst)."""
+    before = len(c.respawns)
+    c.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp @s {x} {y} {z}"))
+    while True:
+        name, r = c.recv()
+        if name == "player_position" and len(c.respawns) > before:
+            break
+        if name == "keep_alive":
+            c.send("keep_alive", r.take(8))
+    accept_teleport(c, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                        "rot": (r.f32(), r.f32()), "relative": r.i32()})
+    c.sync_chunks(2)
+    c.send("player_loaded")
+    assert c.dimension == f"minecraft:{dimension}" and len(c.respawns) == before + 1, c.respawns
+
+
+def sent_on(srv: Server) -> list:
+    """(players sent on to another dimension, how many of them a loop later than they left) of each game, as it last said it."""
+    last = {}
+    for game, on, late in re.findall(r"tick-(\w+): .* (\d+) players sent on, (\d+) of them a loop late", srv.read_log()):
+        last[game] = (int(on), int(late))
+    return sorted(last.items())
+
+
 def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     """n players within sight of each other, all walking and turning 20 times a second. Reports
-    what a tick costs; three of them check that what they decode is where everyone is."""
+    what a tick costs; three of them check that what they decode is where everyone is. In online mode
+    one more goes back and forth between the nether and a place of the overworld out of everybody's sight."""
     import select
     watchers = 3
     t0 = time.time()
@@ -13139,6 +13170,25 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         assert len(c.entities) == n - 1, len(c.entities)
 
     stop = threading.Event()
+    away, crossings, astray = None, [], []
+    if online:
+        away = srv.client(timeout=60)
+        join(away, "Away", online=True)
+        away.ignore = {"player_info_update", "player_info_remove"}
+        away.send("player_loaded")
+        srv.console("op Away")
+        srv.wait_log("Made Away a server operator", clients=(*watch, away))
+        goes_to(away, "the_nether")
+
+        def cross():
+            try:
+                while not stop.is_set():
+                    goes_to(away, "overworld", 1000.5, SPAWN[1], 8.5)
+                    goes_to(away, "the_nether")
+                    crossings.append(2)
+            except Exception as e:  # noqa: BLE001
+                astray.append(repr(e))
+        crossing = threading.Thread(target=cross, daemon=True)
 
     answer(clients)     # (nothing is unanswered: the next question is let stand for fifteen seconds, and this is over in fourteen)
 
@@ -13152,6 +13202,8 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
                 except OSError:
                     pass
     threading.Thread(target=drain, daemon=True).start()
+    if online:
+        crossing.start()
 
     # Everyone walks a circle of its own inside a 16 x 16 block square: always within 32 blocks of
     # everyone else. Coordinates are multiples of 1/64, so what a watcher decodes must be exact.
@@ -13160,7 +13212,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         c.send("move_player_pos", struct.pack(">dddB", SPAWN[0] - 4 + (i % 23) * 0.34375, SPAWN[1], SPAWN[2] - 4 + (i // 23) * 0.34375, 1))
     for c in watch:
         c.tick_over()
-    cpu0, t1 = srv.cpu_seconds(), time.time()
+    cpu0, net0, t1 = srv.cpu_seconds(), plat.thread_cpu_seconds(srv.proc.pid, "net-"), time.time()
     walked = 0
     for tick in range(seconds * 20):
         if time.time() - t1 > seconds + 1:
@@ -13177,6 +13229,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         time.sleep(max(0.0, t1 + (tick + 1) * 0.05 - time.time()))
     wall = time.time() - t1
     cpu = srv.cpu_seconds() - cpu0
+    net = {name: used - net0.get(name, 0.0) for name, used in plat.thread_cpu_seconds(srv.proc.pid, "net-").items()}
     for c in watch:
         c.pump(0.6)
     for c in watch:
@@ -13184,16 +13237,26 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         for eid, e in c.entities.items():
             assert e.pos == where[eid], f"entity {eid} is seen at {e.pos}, it is at {where[eid]}"
     stop.set()
-    full = [s for s in tick_stats(srv) if int(s[6]) == n]
+    full = [s for s in tick_stats(srv) if n <= int(s[6]) <= n + online]
     print(f"    {n} players x {walked / wall:.0f} moves/s for {wall:.1f}s, each seeing {n - 1}, {'encrypted' if online else 'plain'}: "
           f"server used {100 * cpu / wall:.0f}% of one core (all threads)")
+    print("    of it the reactors, which encipher and send: " + ", ".join(f"{name} {100 * used / wall:.0f}%" for name, used in sorted(net.items())))
     for avg, worst, ent, _, flush, kib, *_ in full[-2:]:
         print(f"    tick thread: {avg} ms avg, {worst} ms worst per tick - {ent} ms the entity tracker, {flush} ms the flush "
-              f"(encryption + hand-over); {kib} KiB sent per tick")
+              f"(the hand-over to the reactors); {kib} KiB sent per tick")
     assert full, "no tick statistics in the server log"
+    if online:
+        crossing.join(60)
+        print(f"    one went from dimension to dimension {sum(crossings)} times meanwhile: "
+              + "; ".join(f"{game} sent on {on}, {late} of them a loop late" for game, (on, late) in sent_on(srv)))
+        assert not astray and crossings, (astray, crossings)
+        away.close()
+    # What a flush does is hand buffers over: 0.1 ms for five hundred. (With the cipher in it, on the thread that ticks, it was 17 to
+    # 25 ms in online mode.)
+    assert all(float(s[4]) < 3.0 for s in full[-2:]), "the flush does more than hand over what was written"
     # The average must fit a tick with room to spare. The worst tick is only held to that without
-    # encryption: with it, this scenario is bound by AES on the tick thread (see "What a tick of
-    # this costs" in docs/architecture.md), and the bots share the machine's cores with it.
+    # encryption: with it the reactors are at work for a good part of every tick (see "What a tick of
+    # this costs" in docs/architecture.md), and they and the bots share the machine's cores with the game.
     assert all(float(s[0]) < 40.0 for s in full[-2:]), "ticks are taking too long on average"
     assert online or all(float(s[1]) < 50.0 for s in full[-2:]), "a tick took longer than a tick"
     for c in clients:
@@ -13295,11 +13358,12 @@ def crowd_500(srv: Server):
 
 @test(alone=True, slow=True)
 def crowd_500_online():
-    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the flush."""
+    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the reactors, as many as there are by default - and the
+    five hundredth changes dimension all the while, whose connection a reactor hands from one game to the other between the crowd's."""
     mock = MockSessionServer()
     srv = Server(EXE, online_mode="true", session_server=mock.url, max_players=500, view_distance=2, debug="true", tick_rate=20)
     try:
-        crowd_load(srv, 500, 11, online=True)
+        crowd_load(srv, 499, 11, online=True)
     finally:
         code = srv.stop()
         mock.stop()
@@ -13509,10 +13573,18 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
+PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+
+
 def player_file(name: str) -> str:
     """The file an offline player's state is kept in: its UUID, dashed."""
     h = mc.offline_uuid(name)
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}.bin"
+
+
+def players_kept(world: str) -> list[str]:
+    """The players' files of a world. (Beside them lies the lock of the server that writes them.)"""
+    return sorted(set(os.listdir(os.path.join(world, "playerstate"))) - {"session.lock"})
 
 
 def as_shown(degrees: float) -> float:
@@ -13651,7 +13723,7 @@ def a_player_comes_back(srv: Server):
     check_join(join(c, "Carol"), "Carol")
     assert c.slots == [None] * 46
     # Bob's file is there; Alice's and Carol's come when they leave, or with the next autosave.
-    assert os.listdir(os.path.join(srv.world, "playerstate")) == [player_file("Bob")]
+    assert players_kept(srv.world) == [player_file("Bob")]
 
 
 @test(gamemode="survival")
@@ -21942,7 +22014,7 @@ def the_world_is_kept():
         assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END][1:] == (0.0, 1.0), (now, clocks)
         assert abs(clocks[THE_END][0] - (now + the_ends)) < ticks_before / 2, (now, the_ends, ticks_before, clocks)
         assert ticks_before <= now <= ticks_before + 400, (ticks_before, now)
-        assert sorted(os.listdir(os.path.join(world, "playerstate"))) == sorted(player_file(n) for n in ("Alice", "Bob"))
+        assert players_kept(world) == sorted(player_file(n) for n in ("Alice", "Bob"))
         # ...and a world is one server's: a second one on it does not start.
         try:
             Server(EXE, world=world)
@@ -22213,7 +22285,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([18, 1]), kept[:2]
+        assert kept[:2] == bytes([PLAYER_VERSION, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -29298,7 +29370,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 18 and kept[1] == 0, kept[:2]
+        assert kept[0] == PLAYER_VERSION and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -29435,7 +29507,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([18, 1])
+            assert f.read(2) == bytes([PLAYER_VERSION, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)

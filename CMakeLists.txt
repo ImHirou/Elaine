@@ -513,6 +513,7 @@ add_library(core STATIC
   src/server/remote_console.cpp
   src/server/access.cpp
   src/server/names.cpp
+  src/server/profiles.cpp
   src/server/commands/access.cpp
   src/server/hub.cpp
   src/server/custom_bars.cpp
@@ -608,7 +609,10 @@ if(MC_TESTS)
       tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
+      tests/unit/reactor_cipher_test.cpp
+      tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/dims_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
@@ -727,7 +731,7 @@ mc_needs_generated(structure_dump)
 mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
-  add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
+  add_executable(bench bench/bench.cpp bench/net_bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
     bench/gen_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
