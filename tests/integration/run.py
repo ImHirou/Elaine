@@ -10936,12 +10936,12 @@ def command_tree_and_operators(srv: Server):
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data", "datapack", "defaultgamemode", "deop", "dialog",
-                            "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "gamemode", "gamerule", "give",
-                            "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place", "playsound",
-                            "posteffect", "random", "recipe", "reload", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule", "scoreboard", "seed",
-                            "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound", "stopwatch", "summon", "swing",
-                            "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer", "trigger", "version", "w",
-                            "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
+                            "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "function", "gamemode",
+                            "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place",
+                            "playsound", "posteffect", "random", "recipe", "reload", "return", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule",
+                            "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound",
+                            "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer",
+                            "trigger", "version", "w", "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -22700,10 +22700,13 @@ def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
 
 
 def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tuple:
-    """reaches(), and what came meanwhile that the clients' models do not take (pass_ticks: (client, name, reader))."""
-    mark = len(c.chat)
+    """reaches(), and what came meanwhile that the clients' models do not take (pass_ticks: (client, name, reader)) - two ticks more than
+    the answer took, for that is there before the others' own dimensions have told them."""
+    mark, more = len(c.chat), iter(range(2, -1, -1))
     c.send("chat_command", mc.mc_str(line))
     got = pass_ticks((c,) + tuple(others), lambda got: len(c.said(mark)) >= answers)
+    if others:
+        got = got + pass_ticks((c,) + tuple(others), lambda _: next(more) == 0)
     return c.said(mark), got
 
 
@@ -24547,16 +24550,15 @@ def a_player_crosses(srv: Server):
     had = list(a.slots)
     assert had[36] == plain("kDiamond", 3), had[36]
 
-    # ---- the tree: /execute has the two parts that are here, each going on elsewhere.
+    # ---- the tree: of what /execute has, the two parts that send a line elsewhere (the others: scenarios/engine.py).
     execute = a.commands["children"]["execute"]
-    assert list(execute["children"]) == ["run", "in"] and not execute["executable"] and execute["restricted"], execute
+    assert {"run", "in"} <= set(execute["children"]) and not execute["executable"] and execute["restricted"], execute
     assert execute["children"]["run"]["redirect"] == "" and not execute["children"]["run"]["executable"]
     where = execute["children"]["in"]["children"]["dimension"]
     assert (where["parser"], where["properties"], where["redirect"], where["executable"]) == ("kDimension", {}, "execute", False)
 
-    # ---- what is not here, and what cannot be: said, and nobody moves.
+    # ---- what cannot be: said, and nobody moves.
     for line, said in (
-            ("execute as @a run say hi", failure("/execute as is not here yet: of /execute this server has 'in' and 'run'")),
             ("execute in minecraft:nowhere run tp @s 0 80 0", failure(tr("argument.dimension.invalid", "minecraft:nowhere"))),
             ("execute in minecraft:the_nether run tp @s 0 30000000 0", failure(tr("commands.teleport.invalidPosition")))):
         assert run_command(a, line)["said"] == [said], line
