@@ -29,10 +29,25 @@ SlotSource SlotSource::named(const item::SlotRange& range) {
     return s;
 }
 
-// (Of one that is only named it is asked of what a pack has under the name: Game::Commands::item_self.)
-bool SlotSource::asks_who_runs_it() const {
-    return (kind == kRange && of == kThis) ||
-           std::any_of(terms.begin(), terms.end(), [](const SlotSource& t) { return t.asks_who_runs_it(); });
+namespace {
+
+// `left`: how many of them may be looked at yet - each may name the next as often as it likes.
+bool asks_for_this(const SlotSource& s, const packs::Library* packs, u32 deep, u32& left) {
+    if (left == 0 || deep >= LootContext::kMostNames) return true;
+    --left;
+    if (s.kind == SlotSource::kRange) return s.of == SlotSource::kThis;
+    if (s.kind == SlotSource::kNamed) {
+        const SlotSource* const is = named_slot_source(packs, s.name);
+        return is && asks_for_this(*is, packs, deep + 1, left);
+    }
+    return std::any_of(s.terms.begin(), s.terms.end(), [&](const SlotSource& t) { return asks_for_this(t, packs, deep, left); });
+}
+
+}  // namespace
+
+bool SlotSource::asks_who_runs_it(const packs::Library* packs) const {
+    u32 left = 4096;
+    return asks_for_this(*this, packs, 0, left);
 }
 
 namespace {
@@ -159,12 +174,14 @@ struct SlotCollection::Selector {
     std::vector<const ItemFilter*> filters;
     i32 limit = INT32_MAX;
     i32* selected = nullptr;  // null: no TrackingSelector
+    LootWork* work = nullptr;
 
     bool select(const ItemStack& in_slot) const {
+        if (work && !work->pay()) return false;
         if (selected && *selected >= limit) return false;
         if (non_empty && in_slot.empty()) return false;
         for (const ItemFilter* f : filters)
-            if (!f->test(in_slot)) return false;
+            if (!f->test(in_slot, work)) return false;
         if (selected) ++*selected;
         return true;
     }
@@ -267,15 +284,18 @@ struct SlotCollection::Within {
 
 // ---------------------------------------------------------------------------- the slots
 
-SlotCollection::SlotCollection(const SlotSource& asked, const SlotOwners& owners, u32 names) {
+bool SlotCollection::paid(usize n) const { return !work_ || work_->pay(static_cast<i64>(n)); }
+
+SlotCollection::SlotCollection(const SlotSource& asked, const SlotOwners& owners, u32 names) : work_(owners.work) {
     // (A name stands for what a pack has under it - of nothing there is no slot, and of a pack's circle of names there is an
-    // end.)
+    // end. What there is nothing left for has no slot either.)
     static const SlotSource kNothing;
     const SlotSource* is = &asked;
     while (is->kind == SlotSource::kNamed) {
-        is = names++ < LootContext::kMostNames ? named_slot_source(owners.packs, is->name) : nullptr;
+        is = names++ < LootContext::kMostNames && paid(cost::kName) ? named_slot_source(owners.packs, is->name) : nullptr;
         if (!is) is = &kNothing;
     }
+    if (!paid(1 + is->slots.size() / 4)) is = &kNothing;
     source_ = is;
     const SlotSource& source = *is;
     if (source.kind == SlotSource::kRange) {
@@ -294,7 +314,8 @@ SlotCollection::SlotCollection(const SlotSource& asked, const SlotOwners& owners
 void SlotCollection::copies(std::vector<ItemStack>& out) const {
     switch (source_->kind) {
         case SlotSource::kRange:
-            for (const i32 number : slots_) out.push_back(holder_->get(number));
+            for (const i32 number : slots_)
+                if (paid(1)) out.push_back(holder_->get(number));
             break;
         case SlotSource::kGroup:
             for (const SlotCollection& t : terms_) t.copies(out);
@@ -303,7 +324,7 @@ void SlotCollection::copies(std::vector<ItemStack>& out) const {
             std::vector<ItemStack> all;
             terms_[0].copies(all);
             for (ItemStack& s : all)
-                if (source_->filter.test(s)) out.push_back(std::move(s));
+                if (source_->filter.test(s, work_)) out.push_back(std::move(s));
             break;
         }
         case SlotSource::kLimited: {
@@ -316,8 +337,11 @@ void SlotCollection::copies(std::vector<ItemStack>& out) const {
         case SlotSource::kContents: {
             std::vector<ItemStack> all, held;
             terms_[0].copies(all);
-            for (const ItemStack& s : all)
-                if (stacks_within(s, source_->component, held)) std::move(held.begin(), held.end(), std::back_inserter(out));
+            for (const ItemStack& s : all) {
+                if (!paid(1 + patch_bytes(s) / 16) || !stacks_within(s, source_->component, held) || !paid(2 * held.size()))
+                    continue;
+                std::move(held.begin(), held.end(), std::back_inserter(out));
+            }
             break;
         }
         default: break;
@@ -326,7 +350,7 @@ void SlotCollection::copies(std::vector<ItemStack>& out) const {
 
 i32 SlotCollection::replace(ItemProvider& items, i32& selected) const {
     Selector any;
-    any.selected = &selected;
+    any.selected = &selected, any.work = work_;
     return replace_with(items, any);
 }
 
@@ -352,6 +376,7 @@ i32 SlotCollection::replace_with(ItemProvider& items, const Selector& sel) const
             done = terms_[0].modify_with(
                 [&](Slot& slot) {
                     ItemStack stack = slot.get();
+                    if (!paid(cost::kDress + patch_bytes(stack) / 8)) return 0;  // (taken apart, and put together again)
                     Within in(stack, source_->component);
                     if (in.shut) return 0;
                     i32 set = 0;
@@ -370,7 +395,7 @@ i32 SlotCollection::replace_with(ItemProvider& items, const Selector& sel) const
 i32 SlotCollection::modify(const std::function<ItemStack(const ItemStack&)>& change, i32& selected) const {
     Selector sel;
     sel.non_empty = true;
-    sel.selected = &selected;
+    sel.selected = &selected, sel.work = work_;
     return modify_with([&](Slot& slot) { return slot.set(change(slot.get())) ? 1 : 0; }, sel);
 }
 
@@ -418,6 +443,7 @@ i32 SlotCollection::modify_with(const Each& each, const Selector& sel) const {
             done = terms_[0].modify_with(
                 [&](Slot& outer) {
                     ItemStack stack = outer.get();
+                    if (!paid(cost::kDress + patch_bytes(stack) / 8)) return 0;
                     Within in(stack, source_->component);
                     if (in.shut) return 0;
                     i32 set = 0;

@@ -104,12 +104,13 @@ void fill_as_read(const std::string& name, Random& random, ItemStack (&slots)[27
     const server::LootTable* const table = server::named_loot_table(nullptr, name);
     ASSERT_NE(table, nullptr) << name;
     server::LootLevel nowhere;
+    nowhere.own.left = server::kWorkOfTheGame;  // (which no table of the jar's comes near)
     server::LootContext ctx{nowhere,
                             {&random, [](void* r, i32 bound) { return static_cast<Random*>(r)->next_int(bound); },
                              [](void* r) { return static_cast<Random*>(r)->next_float(); }},
                             [](void* r) { return static_cast<Random*>(r)->next_boolean(); }};
     server::fill_from(*table, ctx, slots, 27);
-    EXPECT_FALSE(ctx.spent) << name;
+    EXPECT_FALSE(ctx.spent()) << name;
 }
 
 struct ByRows {

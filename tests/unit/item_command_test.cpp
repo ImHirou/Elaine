@@ -137,7 +137,7 @@ TEST(SlotSources, AreANameOrWrittenOut) {
               "Failed to parse structure: Value must be positive: limit @51");
     EXPECT_EQ(read("{type:contents,component:damage,slot_source:{type:empty}}"),
               "Failed to parse structure: No items in component 'damage' @57");
-    EXPECT_EQ(read("{}"), "Failed to parse structure: Unknown type of slot source '' @2");
+    EXPECT_EQ(read("{}"), "Failed to parse structure: No key type @2");
     EXPECT_EQ(read("[[{type:empty}]]"), "Failed to parse structure: Not a slot source @16");  // (a list is no element of one)
 }
 
@@ -400,12 +400,64 @@ TEST(ItemModifiers, DrawNoMoreThanALineMay) {
         Script script;
         LootContext ctx{level, script.draws()};
         for (u32 i = 0; i < times; ++i) modified(*how.modifier, stack, ctx);
-        return ctx.spent;
+        return ctx.spent();
     };
     const std::string_view kMany = "{type:set_count,count:{type:binomial,n:{type:uniform,min:60000,max:60000},p:0.5}}";
-    EXPECT_FALSE(spent(kMany, of("stone"), 60));
-    EXPECT_TRUE(spent(kMany, of("stone"), 80));  // 4.8 of 4.2 millions
+    EXPECT_FALSE(spent(kMany, of("stone"), 8));
+    EXPECT_TRUE(spent(kMany, of("stone"), 9));  // two draws are one's worth, and a line has 262 144
     EXPECT_FALSE(spent("{type:set_count,count:9}", of("stone"), 1000));
+}
+
+// A map is of a scale from 0 to 4, wherever its number comes from: `128 * (1 << 25)` is nought, and something is divided by it.
+TEST(ItemModifiers, AMapIsOfAScaleThereIs) {
+    const auto read = [](std::string_view more) {
+        cmd::Value how;
+        cmd::Error err;
+        u32 cursor = 0;
+        const std::string text = "{type:exploration_map,destination:mansion" + std::string(more) + "}";
+        EXPECT_TRUE(cmd::parse_loot(text, cursor, nullptr, cmd::Type::kLootModifier, how, err)) << err.message.plain();
+        return how.modifier->map;
+    };
+    EXPECT_EQ(read("").zoom, 2);
+    EXPECT_EQ(read(",zoom:4").zoom, 4);
+    EXPECT_EQ(read(",zoom:25").zoom, 4);
+    EXPECT_EQ(read(",zoom:-1").zoom, 0);
+    EXPECT_EQ(read(",zoom:200").zoom, 0);  // (a byte: -56)
+    EXPECT_EQ(read("").radius, 50);
+    EXPECT_EQ(read(",search_radius:2147483647").radius, 100);
+    EXPECT_EQ(read(",search_radius:-1").radius, -1);
+}
+
+// "isEmpty() ? ... : ..." is asked by who reads a stack, and by five of the functions. Every other draws what it draws and
+// sets what it sets, whatever the count: a stack that had none, and is given one, has it all.
+TEST(ItemModifiers, OfAStackThatHasNoCountDrawAndSetAllTheSame) {
+    const ItemStack stone = of("stone", 3);
+    EXPECT_EQ(made(R"([{type:set_count,count:0},{type:set_name,name:"x"},{type:set_count,count:1}])", stone),
+              R"(stone*1{"minecraft:custom_name":"x"})");
+    // What was on it is not seen while it has no count: the lore is begun anew.
+    EXPECT_EQ(made(R"([{type:set_count,count:0},{type:set_lore,mode:append,lore:["b"]},{type:set_count,count:1}])",
+                   of(R"(stone[lore=["a"]])")),
+              R"(stone*1{"minecraft:lore":["b"]})");
+    // nextInt(5), of a bottle there is none of; the count is the draw behind it.
+    const std::string two =
+        "[{type:set_count,count:0},{type:set_ominous_bottle_amplifier,amplifier:{type:uniform,min:0,max:4}},"
+        "{type:set_count,count:{type:uniform,min:1,max:9}}]";
+    EXPECT_EQ(made(two, of("ominous_bottle"), {{3, 6}, {}}), R"(ominous_bottle*7{"minecraft:ominous_bottle_amplifier":3})");
+    EXPECT_EQ(made("[{type:set_count,count:0},{type:enchant_randomly,options:[sharpness],only_compatible:false},{type:set_count,"
+                   "count:{type:uniform,min:1,max:9}}]",
+                   stone, {{0, 1, 4}, {}}),
+              "stone*5");  // (which enchantment, which level, and then the count)
+    // Those that ask first do nothing: no table is rolled for what lies in a box that is none.
+    EXPECT_EQ(
+        made("[{type:set_count,count:0},{type:set_contents,component:container,entries:[{type:item,name:dirt,modifier:{type:"
+             "set_count,count:{type:uniform,min:1,max:9}}}]},{type:set_count,count:{type:uniform,min:1,max:9}}]",
+             stone, {{4}, {}}),
+        "stone*5");
+    // No enchantments to add to: no level is asked for ("if (oldEnchantments == null) return").
+    EXPECT_EQ(made("[{type:set_count,count:0},{type:set_enchantments,enchantments:{sharpness:{type:uniform,min:1,max:5}}},{type:"
+                   "set_count,count:{type:uniform,min:1,max:9}}]",
+                   stone, {{4}, {}}),
+              "stone*5");
 }
 
 TEST(ItemModifiers, AreOnCondition) {

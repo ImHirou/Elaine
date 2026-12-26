@@ -230,9 +230,11 @@ bool Game::enchant_spawn_equipment(u32 slot, const mobs::ClassMask& classes, flo
 // server: here it is not one).
 void Game::equip_from_table(u32 slot, const EquipmentTable& table) {
     u32 row = ents_.by_slot(slot);
-    const proto::BlockPos at{proto::floor_int(ents_.x[row]), proto::floor_int(ents_.y[row]), proto::floor_int(ents_.z[row])};
+    loot::Params given;  // Mob.createEquipmentParams: ORIGIN "this.position()", THIS_ENTITY itself
+    given.at(ents_.x[row], ents_.y[row], ents_.z[row]);
+    given.self = row;
     std::vector<ItemStack> made;
-    roll_table(table.loot_table, LootDraws::kSequence, &at, made);
+    roll_table(table.loot_table, LootDraws::kSequence, given, made);
     u32 filled = 0;
     for (const ItemStack& stack : made) {
         u32 where = stack.equip_slot();

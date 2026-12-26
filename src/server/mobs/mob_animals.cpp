@@ -503,16 +503,10 @@ void Game::lay_eggs_due() {
         }
         const u32 slot = ents_.slot[row];
         const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-        loot::Drop drops[loot::kMaxDrops];
-        const u32 n = mob_loot(row, gen::loot::kChickenLay, nullptr, drops);
-        bool any = false;
-        for (u32 i = 0; i < n; ++i) {
-            if (drops[i].count <= 0) continue;
-            any = true;
-            // "this::spawnAtLocation": an item where it stands, that can be picked up in ten ticks.
-            const ItemStack stack = loot::stack_of(drops[i]);
-            spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
-        }
+        std::vector<ItemStack> laid = mob_loot(row, gen::loot::kChickenLay);
+        const bool any = !laid.empty();
+        // "this::spawnAtLocation": an item where it stands, that can be picked up in ten ticks.
+        for (ItemStack& stack : laid) spawn_item(std::move(stack), x, y, z, 10);
         if ((row = ents_.by_slot(slot)) == kNone) continue;
         // "playSound(SoundEvents.CHICKEN_EGG, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
         if (any) {
@@ -611,12 +605,21 @@ void Game::show_age_lock(u32 row, i32 left) {
 // ---------------------------------------------------------------------------- a table of its own
 
 // LivingEntity.dropFromLootTable(level, key, params, consumer), of a table the game names for what a mob gives
-// while it lives (LootContextParamSets.SHEARING: the entity, the place, the tool; GIFT: the entity, the place).
-u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loot::kMaxDrops]) {
+// while it lives (LootContextParamSets.SHEARING: the entity, the place, the tool; GIFT: the entity, the place; ENTITY_INTERACT:
+// the entity as the one that is dealt with, `by` who deals with it, the tool): the stacks, none of them empty.
+std::vector<ItemStack> Game::mob_loot(u32 row, u32 table, const ItemStack* tool, u32 by) {
+    std::vector<ItemStack> out;
     if (const LootTable* const other = Tables::in_place_of_row(*this, table); UNLIKELY(other != nullptr)) {
-        std::vector<ItemStack> made;
-        Tables::of_mob(*this, *other, row, tool, made);
-        return Tables::as_drops(made, out);
+        loot::Params given;
+        const bool interact = table == gen::loot::kArmadilloBrush;  // dropFromEntityInteractLootTable: no THIS_ENTITY, no ORIGIN
+        (interact ? given.target : given.self) = row;
+        if (interact)
+            given.interacting = by;
+        else
+            given.at(ents_.x[row], ents_.y[row], ents_.z[row]);
+        given.tool = tool;
+        Tables::roll(*this, *other, LootDraws::kSequence, given, 0, out);
+        return out;
     }
     static const ItemStack kNoTool;
     struct Asked {
@@ -634,7 +637,9 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
     who.living = true;
     loot_who(row, who);
     ctx.who[0] = &who;
-    return loot::table_loot(ctx, table, out);
+    loot::Drop drops[loot::kMaxDrops];
+    for (u32 i = 0, n = loot::table_loot(ctx, table, drops); i < n; ++i) loot::split(drops[i], out);
+    return out;
 }
 
 // ---------------------------------------------------------------------------- one mob becomes another
@@ -775,12 +780,10 @@ bool Game::can_age_up(u32 row) const {
 void Game::shear_sheep(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     entity_sound(slot, gen::sound::kEntitySheepShear, source, 1.0f, 1.0f);
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kShearSheep, &tool, drops);
+    const std::vector<ItemStack> wool = mob_loot(row, gen::loot::kShearSheep, &tool);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    for (u32 i = 0; i < n; ++i) {
-        const ItemStack stack = loot::stack_of(drops[i]);
-        for (i32 k = 0; k < drops[i].count; ++k) {
+    for (const ItemStack& stack : wool) {
+        for (u32 k = 0; k < stack.count(); ++k) {
             // "spawnAtLocation(level, drop.copyWithCount(1), 1.0f)" - an ItemEntity as its constructor throws it -
             // and "getDeltaMovement().add((nextFloat() - nextFloat()) * 0.1f, nextFloat() * 0.05f, (nextFloat() -
             // nextFloat()) * 0.1f)".
@@ -804,15 +807,14 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
     entity_sound_now(row, gen::sound::kEntityMooshroomShear, source, 1.0f, 1.0f);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const PoseSize size = size_of(row);
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kShearMooshroom, &tool, drops);  // (asked of the mooshroom: its colour)
+    const std::vector<ItemStack> mushrooms =
+        mob_loot(row, gen::loot::kShearMooshroom, &tool);  // (asked of the mooshroom: its colour)
     if ((row = ents_.by_slot(slot)) == kNone || convert_mob(row, entity_type::kCow) == kNone) return;
     // "level.sendParticles(ParticleTypes.EXPLOSION, getX(), getY(0.5), getZ(), 1, 0.0, 0.0, 0.0, 0.0)"
     send_particles(gen::particle::kExplosion, x, y + static_cast<double>(size.height) * 0.5, z, 1, 0.0, 0.0, 0.0, 0.0);
-    for (u32 i = 0; i < n; ++i) {
-        const ItemStack stack = loot::stack_of(drops[i]);
+    for (const ItemStack& stack : mushrooms) {
         // "new ItemEntity(level(), getX(), getY(1.0), getZ(), drop.copyWithCount(1))" - and no delay but an item's own.
-        for (i32 k = 0; k < drops[i].count; ++k) spawn_item(stack.with_count(1), x, y + static_cast<double>(size.height), z, 0);
+        for (u32 k = 0; k < stack.count(); ++k) spawn_item(stack.with_count(1), x, y + static_cast<double>(size.height), z, 0);
     }
 }
 

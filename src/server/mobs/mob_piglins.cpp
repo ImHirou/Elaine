@@ -426,11 +426,7 @@ void ClassCode<Piglin>::stop_holding_off_hand(T& t, bool bartering) {
     if (adult(g, t.row)) {
         const bool ingot = held.item() == it::kGoldIngot;
         if (bartering && ingot) {
-            loot::Drop drops[loot::kMaxDrops];  // getBarterResponseItems
-            const u32 n = g.mob_loot(t.row, gen::loot::kPiglinBartering, nullptr, drops);
-            ItemStack given[loot::kMaxDrops];
-            for (u32 i = 0; i < n; ++i) given[i] = loot::stack_of(drops[i]).with_count(static_cast<u32>(drops[i].count));
-            throw_items(t, {given, n});
+            throw_items(t, g.mob_loot(t.row, gen::loot::kPiglinBartering));  // getBarterResponseItems
         } else if (!ingot && !equips()) {
             put_in_inventory(t, held);
         }

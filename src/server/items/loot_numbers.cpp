@@ -30,7 +30,7 @@ i32 LootContext::next_between(i32 lo, i32 hi) {
     // asked ends in an unexpected error. Here nothing more is made of it (`spent`).
     if (lo >= hi) return lo;
     const i64 width = static_cast<i64>(hi) - lo + 1;
-    if (width > INT32_MAX) return spent = true, lo;
+    if (width > INT32_MAX) return stop(), lo;
     return next_int(static_cast<i32>(width)) + lo;
 }
 
@@ -38,7 +38,6 @@ namespace {
 
 constexpr i64 kMostRounds =
     65536;  // of a binomial that says itself how many: BinomialDistributionGenerator draws once for each of `n`
-constexpr i64 kManyRounds = i64{1} << 40;  // (as good as any more: a sum of them stays a number)
 
 std::string not_here(std::string what) { return what + " is not read by this server yet"; }
 
@@ -90,11 +89,10 @@ LootNumber nought(bool whole) {
     return n;
 }
 
-// The terms of one that is worked on by more than draws, as far as it is known what they may come to.
-void sum_up(LootNumber& n) {
+// One that is worked on by more than draws: nobody says beforehand what it may come to.
+bool unbounded(LootNumber& n) {
     n.bounded = false;
-    for (const LootNumber& t : n.terms) n.rounds += t.rounds;
-    n.rounds = std::min(n.rounds, kManyRounds);
+    return true;
 }
 
 // ScoreboardNameProviders.CODEC: whose score - the name of a LootContext.EntityTarget, or one that says its type.
@@ -123,16 +121,16 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
         return of ? read_condition(r, of, out.conditions.emplace_back()) : r.missing("condition");
     };
     switch (as.shape) {
-        case Name::kOne: return term("input", whole) && (sum_up(out), true);
-        case Name::kTwo: return term("left", whole) && term("right", whole) && (sum_up(out), true);
-        case Name::kPower: return term("base", whole) && term("exponent", whole) && (sum_up(out), true);
+        case Name::kOne: return term("input", whole) && unbounded(out);
+        case Name::kTwo: return term("left", whole) && term("right", whole) && unbounded(out);
+        case Name::kPower: return term("base", whole) && term("exponent", whole) && unbounded(out);
         case Name::kMany: {
             const nbt::Tag inputs = tag.get("inputs");
             if (!inputs) return r.missing("inputs");
             const bool ok = each_of_set(r, inputs, "numbers", [&](nbt::Tag t) {
                 return read_number(r, t, whole, out.terms.emplace_back(nought(whole)));
             });
-            return ok && (sum_up(out), true);
+            return ok && unbounded(out);
         }
         default: break;
     }
@@ -147,7 +145,6 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
         }
         case N::kUniform: {
             if (!term("min", whole) || !term("max", whole)) return false;
-            out.rounds = std::min(out.terms[0].rounds + out.terms[1].rounds, kManyRounds);
             out.bounded = whole && out.terms[0].bounded && out.terms[1].bounded;
             if (!out.bounded) return true;
             out.least = out.terms[0].least, out.most = std::max(out.terms[0].most, out.terms[1].most);
@@ -157,16 +154,12 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
         }
         case N::kBinomial: {
             if (!term("n", true) || !term("p", false)) return false;
-            sum_up(out);
-            if (!out.terms[0].bounded) return true;
-            out.bounded = true;
+            if (!out.terms[0].bounded) return unbounded(out);
             out.least = 0, out.most = std::max<i64>(out.terms[0].most, 0);
-            out.rounds = std::min(out.rounds + out.most, kManyRounds);
             return out.most <= kMostRounds || r.no(not_here("A binomial number of more than 65536 rounds"));
         }
-        case N::kConditional:
-            return condition(tag) && term("on_true", whole) && term("on_false", whole, true) && (sum_up(out), true);
-        case N::kConvert: return term("input", !whole) && (sum_up(out), true);
+        case N::kConditional: return condition(tag) && term("on_true", whole) && term("on_false", whole, true) && unbounded(out);
+        case N::kConvert: return term("input", !whole) && unbounded(out);
         case N::kDispatcher: {
             const nbt::Tag cases = tag.get("cases");
             if (!cases.collection()) return r.missing("cases");
@@ -177,11 +170,11 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
                 if (!value) return r.missing("value");
                 if (!read_number(r, value, whole, out.terms.emplace_back(nought(whole)))) return false;
             }
-            return term("default", whole, true) && (sum_up(out), true);
+            return term("default", whole, true) && unbounded(out);
         }
         case N::kScore:
             return read_score_holder(r, tag.get("target"), out) && read_string(r, tag, "score", out.name) &&
-                   term("fallback", true, true) && (sum_up(out), true);
+                   term("fallback", true, true) && unbounded(out);
         case N::kStorage: {
             out.name = loot_name(tag.get("storage"));
             if (out.name.empty()) return r.missing("storage");
@@ -190,7 +183,7 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
             u32 cursor = 0;
             cmd::Error wrong;
             if (!cmd::parse_nbt_path(path, cursor, out.path, wrong)) return r.no("Not a path of NBT: " + path);
-            return term("fallback", whole, true) && (sum_up(out), true);
+            return term("fallback", whole, true) && unbounded(out);
         }
         case N::kWeighted: {  // WeightedList.nonEmptyCodec: a list of {data, weight}
             const nbt::Tag all = tag.get("distribution");
@@ -207,8 +200,7 @@ bool fields_of(LootReading& r, nbt::Tag tag, const Name& as, bool whole, LootNum
             }
             if (total == 0) return r.no("Weighted list must contain at least one entry with non-zero weight");
             if (total > INT32_MAX) return r.no("Sum of weights must be <= 2147483647");
-            sum_up(out);
-            return true;
+            return unbounded(out);
         }
         case N::kEnchantmentLevel: {
             // "level = context.getOptional(ENCHANTMENT_LEVEL)": the enchantments' own contexts have one, and no other. So it is
@@ -296,21 +288,22 @@ usize chosen(const LootNumber& n, LootContext& ctx) {
 bool stored(const LootNumber& n, LootContext& ctx, i32* whole, float* part) {
     base::ByteBuf bytes;
     nbt::Doc doc;
-    std::vector<nbt::Tag> found;
-    std::string_view missing;
-    if (!ctx.level.storage(n.name, bytes) ||
-        doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
-        !nbt::find(n.path, doc.root(), found, missing) || found.size() != 1 || !found[0].numeric())
+    if (!ctx.level.storage(n.name, n.path, bytes) ||
+        doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().size() != 1)
         return false;
-    if (whole) *whole = found[0].as_int();  // (box().intValue())
-    if (part) *part = found[0].as_float();
+    const nbt::Tag found = *doc.root().elements().begin();
+    if (!found.numeric()) return false;
+    if (whole) *whole = found.as_int();  // (box().intValue())
+    if (part) *part = found.as_float();
     return true;
 }
 
 const LootNumber* by_name(const LootNumber& n, LootContext& ctx) {
-    const LootNumber* const of = ctx.names < LootContext::kMostNames ? named_number(ctx.level.packs(), n.name, n.whole) : nullptr;
-    return of;
+    return ctx.names < LootContext::kMostNames && ctx.pay(cost::kName) ? named_number(ctx.level.packs(), n.name, n.whole)
+                                                                       : nullptr;
 }
+// What one costs to work out by itself: its terms pay as they are come to, but those that are nothing but a number.
+bool paid(const LootNumber& n, LootContext& ctx) { return ctx.pay(1 + static_cast<i64>(n.terms.size() / 8)); }
 
 bool int_pow(i32 x, i32 n, i32& out, std::string* why) {  // Math.powExact(int, int)
     if (n < 0) return wrong(why, "negative exponent");
@@ -335,10 +328,8 @@ i32 java_round(float v) {
 i32 java_int(float v) {
     return v != v ? 0 : v >= 2147483648.0f ? INT32_MAX : v <= -2147483648.0f ? INT32_MIN : static_cast<i32>(v);
 }
-i32 ceil_of(float v) {  // Mth.ceil(float)
-    const i32 i = java_int(v);
-    return v > static_cast<float>(i) ? java_add(i, 1) : i;
-}
+// "(int) Math.ceil((double) v)": Mth.ceil(float)
+i32 ceil_of(float v) { return java_int(std::ceil(v)); }
 float java_max(float a, float b) {
     if (a != a || b != b) return NAN;
     return a == 0.0f && b == 0.0f ? (std::signbit(a) ? b : a) : a > b ? a : b;
@@ -357,10 +348,12 @@ float java_pow(float x, float y) {  // "(float) Math.pow((double) base, (double)
 }  // namespace
 
 bool int_unsafe(const LootNumber& n, LootContext& ctx, i32& out, std::string* why) {
+    if (n.kind == N::kConstant) return out = n.value, true;
+    out = 0;
+    if (!paid(n, ctx)) return false;
     const auto term = [&](usize i, i32& v) { return int_unsafe(n.terms[i], ctx, v, why); };
     i32 a, b;
     switch (n.kind) {
-        case N::kConstant: out = n.value; return true;
         case N::kNamed: {
             const LootNumber* const of = by_name(n, ctx);
             if (!of) return out = 0, true;
@@ -378,7 +371,7 @@ bool int_unsafe(const LootNumber& n, LootContext& ctx, i32& out, std::string* wh
             if (!term(0, a) || !float_unsafe(n.terms[1], ctx, p, why)) return false;
             if (!std::isfinite(p)) return wrong(why, "Invalid value: " + base::java_float(p));  // getFloatOrThrow
             out = 0;
-            for (i32 i = 0; i < a && ctx.pay(); ++i) out += ctx.next_float() < p;
+            for (i32 i = 0; i < a && ((i & 1) || ctx.pay()); ++i) out += ctx.next_float() < p;  // (two draws are one's worth)
             return true;
         }
         case N::kAbs:
@@ -461,10 +454,12 @@ bool int_unsafe(const LootNumber& n, LootContext& ctx, i32& out, std::string* wh
 }
 
 bool float_unsafe(const LootNumber& n, LootContext& ctx, float& out, std::string* why) {
+    if (n.kind == N::kConstant) return out = n.part, true;
+    out = 0.0f;
+    if (!paid(n, ctx)) return false;
     const auto term = [&](usize i, float& v) { return float_unsafe(n.terms[i], ctx, v, why); };
     float a, b;
     switch (n.kind) {
-        case N::kConstant: out = n.part; return true;
         case N::kNamed: {
             const LootNumber* const of = by_name(n, ctx);
             if (!of) return out = 0.0f, true;
@@ -587,7 +582,16 @@ bool LootRange::test(LootContext& ctx, float v) const {
 
 // ---------------------------------------------------------------------------- by the level of an enchantment
 
+namespace {
+bool read_level_shape(LootReading& r, nbt::Tag in, std::string_view key, LevelValue& out);
+}
 bool read_level_value(LootReading& r, nbt::Tag in, std::string_view key, LevelValue& out) {
+    if (!read_level_shape(r, in, key, out)) return false;
+    for (const LevelValue& t : out.terms) out.nodes += t.nodes;
+    return true;
+}
+namespace {
+bool read_level_shape(LootReading& r, nbt::Tag in, std::string_view key, LevelValue& out) {
     const LootReading::Deeper deeper(r);
     if (!deeper) return false;
     const nbt::Tag tag = in.get(key);
@@ -625,6 +629,7 @@ bool read_level_value(LootReading& r, nbt::Tag in, std::string_view key, LevelVa
     }
     return r.no("Unknown type of a level's value '" + name + "'");
 }
+}  // namespace
 
 float LevelValue::at(i32 level) const {
     switch (kind) {

@@ -690,6 +690,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         const float v = wrap_degrees(value);
         return min > max ? v >= min || v <= max : v >= min && v <= max;
     };
+    bool conditions = false;  // one of a pack's was asked
     const auto matches = [&](u32 row) {
         const bool is_player = row < np;
         const u32 type = ents_.type[row];
@@ -737,6 +738,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                     break;
                 }
                 case cmd::Selector::Test::kPredicate:
+                    conditions = true;
                     if (!Tables::selects(*this, t.text, t.inverted, row)) return false;
                     continue;
             }
@@ -813,6 +815,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                 if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
         }
     }
+    // (Asked more than a line may: some have not been asked, and nobody is done anything to for being among the first.)
+    if (UNLIKELY(conditions && loot_work_ && loot_work_->spent)) return;
     if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, rows);
     // sortAndLimit
     if (unsorted) {
@@ -2734,7 +2738,7 @@ struct Game::Commands {
     // everybody it is asked for (`all_here`) - vanilla has them all in one place.
     static bool item_self(Invocation& in, const SlotSource& asks, bool all_here, u32& slot) {
         slot = kNone;
-        if (!asks.asks_who_runs_it() || in.source.entity == 0) return true;
+        if (!asks.asks_who_runs_it(in.game.library_.get()) || in.source.entity == 0) return true;
         if (!all_here || in.game.elsewhere(in.source))
             return in.fail(Text::literal("The slots of who runs this are not reached from another dimension"));
         const u32 row = in.game.entity_of(in.source);
@@ -2742,14 +2746,17 @@ struct Game::Commands {
         return true;
     }
     static SlotOwners item_owners(Game& g, SlotHolder& of, SlotHolder* self) {
-        return {g.library_.get(), &of, self, {}, nullptr};
+        return {g.library_.get(), &of, self, {}, nullptr, g.loot_work_};
     }
     static void item_copies(Game& g, const SlotSource& source, SlotHolder& of, u32 self, std::vector<ItemStack>& out) {
         Slots::OfEntity runs(g, self);
         SlotCollection(source, item_owners(g, of, self != kNone ? &runs : nullptr)).copies(out);
     }
     // What a modifier may cost is no more than the thread stands still for.
-    static bool item_spent(Invocation& in) { return in.fail(Text::literal(Tables::kTooMuch)); }
+    static bool item_spent(Invocation& in) {
+        Tables::too_much(in);
+        return false;
+    }
     // ItemCommands.getItems: copies of what lies in the slots of all it names, each changed by the modifier.
     // False with nothing said: it is a map to somewhere, and the line waits until that is found (Tables::wait_for_maps).
     static bool item_source(Invocation& in, std::vector<ItemStack>& out) {
@@ -2787,10 +2794,10 @@ struct Game::Commands {
             }
         }
         if (const cmd::Value* how = in.value("modifier")) {
-            Tables::Asked asked(g);
+            Tables::Asked asked(g, Tables::kTheLine);
             Tables::source_of(asked, in.source);
             for (ItemStack& s : out) s = modified(*how->modifier, s, asked.ctx);
-            if (asked.ctx.spent) return item_spent(in);
+            if (asked.ctx.spent()) return item_spent(in);
             if (Tables::wait_for_maps(in, asked)) return false;
         }
         if (out.empty())
@@ -2837,8 +2844,12 @@ struct Game::Commands {
         if (!item_self(in, *where.slots, in.part == nullptr, self) ||
             (block && !item_container(in, pos, "commands.item.target.not_a_container")))
             return 0;
-        // What it costs, and which maps it makes, is found out with copies: a slot that is changed is not changed back.
+        // What it costs, and which maps it makes, is found out with copies: a slot that is changed is not changed back. That has
+        // half of what the line may cost, so that there is as much for doing it.
+        LootWork* const work = g.loot_work_;
+        const i64 whole = work ? work->left : 0;
         if (changes && !Tables::again(g)) {
+            if (work) work->left = whole / 2;
             std::vector<ItemStack> all;
             if (block) {
                 Slots::OfBlock its(g, pos);
@@ -2848,14 +2859,15 @@ struct Game::Commands {
                 Slots::OfEntity its(g, slot);
                 item_copies(g, *where.slots, its, self, all);
             }
-            Tables::Asked dry(g);
+            Tables::Asked dry(g, Tables::kTheLine);
             Tables::source_of(dry, in.source);
             for (const ItemStack& s : all)
                 if (!s.empty()) modified(*in.value("modifier")->modifier, s, dry.ctx);
-            if (dry.ctx.spent) return item_spent(in);
+            if (dry.ctx.spent()) return item_spent(in);
             if (Tables::wait_for_maps(in, dry)) return 0;
+            if (work) work->left += whole - whole / 2;
         }
-        Tables::Asked asked(g);  // applyModifier's one context, for all of them
+        Tables::Asked asked(g, Tables::kTheLine);  // applyModifier's one context, for all of them
         if (changes) Tables::source_of(asked, in.source);
         // CommandResponseTracker: how many slots were set, of how many - and the one, if it is one.
         i32 total = 0, selected = 0;
@@ -2865,8 +2877,12 @@ struct Game::Commands {
             Slots::OfEntity runs(g, self);
             const SlotCollection meant(*where.slots, item_owners(g, its, self != kNone ? &runs : nullptr));
             if (changes)
-                return meant.modify([&](const ItemStack& s) { return modified(*in.value("modifier")->modifier, s, asked.ctx); },
-                                    selected);
+                return meant.modify(
+                    [&](const ItemStack& s) {
+                        ItemStack made = modified(*in.value("modifier")->modifier, s, asked.ctx);
+                        return asked.ctx.spent() ? s : made;  // (it drew more than the first time: what is not made is as it was)
+                    },
+                    selected);
             items.restart();
             return meant.replace(items, selected);
         };
@@ -2883,6 +2899,7 @@ struct Game::Commands {
             total += n;
             if (n != 0 && ++counted == 1) only = g.display_name(row);
         }
+        if (work && work->spent) return item_spent(in);
         const Text none = where.text.empty() ? tr("commands.item.target.no_such_slot.unnamed")
                                              : tr("commands.item.target.no_such_slot").arg(where.text);
         // (The stack itself and not what it is called: as an argument of a text it is ItemStack.toString.)

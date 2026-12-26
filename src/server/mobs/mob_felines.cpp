@@ -473,12 +473,8 @@ struct ClassCode<Feline> {
         const double angle = static_cast<double>(t.mind.body_yaw * 0.017453292f);
         const double ix = static_cast<double>(at.x) - static_cast<double>(phys::mth_sin(angle));
         const double iz = static_cast<double>(at.z) + static_cast<double>(phys::mth_cos(angle));
-        loot::Drop drops[loot::kMaxDrops];
-        const u32 n = g.mob_loot(t.row, gen::loot::kCatMorningGift, nullptr, drops);
-        for (u32 i = 0; i < n; ++i)
-            if (drops[i].count > 0)
-                g.spawn_item(loot::stack_of(drops[i]).with_count(static_cast<u32>(drops[i].count)), ix, static_cast<double>(at.y),
-                             iz, 0);
+        for (ItemStack& stack : g.mob_loot(t.row, gen::loot::kCatMorningGift))
+            g.spawn_item(std::move(stack), ix, static_cast<double>(at.y), iz, 0);
         t.row = g.ents_.by_slot(t.slot);
     }
 

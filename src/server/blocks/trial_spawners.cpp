@@ -32,6 +32,7 @@
 #include "base/log.hpp"
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
+#include "server/items/loot.hpp"
 #include "server/save/tag_values.hpp"
 #include "world/collide.hpp"
 
@@ -331,7 +332,7 @@ bool Game::trial_dispenses(TrialTick& t) {
     if (LIKELY(!s.dispensing.empty())) return true;
     if (s.no_dispensing) return false;
     std::vector<ItemStack> made;
-    roll_table(t.active().ominous_items, LootDraws::kSeed, nullptr, made, dispensing_seed(info_.seed, t.pos.x, t.pos.y, t.pos.z));
+    roll_table(t.active().ominous_items, LootDraws::kSeed, {}, made, dispensing_seed(info_.seed, t.pos.x, t.pos.y, t.pos.z));
     for (const ItemStack& stack : made) s.dispensing.push_back({stack.with_count(1), static_cast<i32>(stack.count())});
     s.no_dispensing = s.dispensing.empty();
     return !s.no_dispensing;
@@ -388,7 +389,7 @@ void Game::trial_drop_item(TrialTick& t) {
 // TrialSpawner.ejectReward: one roll of the table, thrown out of its top.
 void Game::trial_eject(BlockPos pos, std::string_view table) {
     std::vector<ItemStack> made;
-    roll_table(table, LootDraws::kSequence, nullptr, made);
+    roll_table(table, LootDraws::kSequence, {}, made);
     if (made.empty()) return;
     for (ItemStack& stack : made) eject_upwards(pos, std::move(stack));
     level_event(kEventEject, pos, 0);

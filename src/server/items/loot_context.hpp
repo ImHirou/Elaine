@@ -7,6 +7,7 @@
 // unless a data pack has put it there: the jar's own tables are rows that server/items/loot.cpp runs.
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -31,11 +32,52 @@ struct ItemModifier;
 struct LootTable;
 struct SlotSource;
 
+// What may be asked yet. Vanilla goes on for as long as a table takes; a line of a few hundred letters, or a pack of four small
+// files, can say one that takes days, and here all of it is a thread's that ticks. So everything that is done is paid for where
+// it is done - a condition, a number that is worked out, a draw, a roll, a stack that is made, what a function writes by the
+// bytes of it, what somebody saves as -, in units of some fifty nanoseconds, and what is behind the end is not done: `spent`, and
+// who asked is told. (How the prices were found: docs/conventions/mining-and-loot.md.)
+struct LootWork {
+    i64 left = 0;
+    bool spent = false, told = false;  // `told`: who asked knows of it
+
+    bool pay(i64 n = 1) {
+        if (LIKELY(left >= n)) return left -= n, true;
+        left = 0, spent = true;
+        return false;
+    }
+    // As those count who go along a path of NBT (nbt::spent), a tag at a time: eight are one of these.
+    u64 tags() const { return static_cast<u64>(left) * 8; }
+    void paid_to(u64 tags) {
+        left = std::min(left, static_cast<i64>(tags / 8));
+        spent |= tags == 0;
+    }
+};
+// ...of one line of a command, over all it asks: a dozen milliseconds.
+inline constexpr i64 kWorkOfALine = 1 << 18;
+// ...of one draw the game makes by itself - a block that breaks, a mob that dies, a chest that is opened: two at the most.
+inline constexpr i64 kWorkOfTheGame = 1 << 15;
+// What some of it costs, in those units.
+namespace cost {
+inline constexpr i64 kName = 4;     // something of a pack's or the jar's is looked up by its name
+inline constexpr i64 kDress = 32;   // a component is written: read as its codec does, put into a patch, the patch looked up
+inline constexpr i64 kElement = 6;  // one of a list in a component, taken out and put back
+inline constexpr i64 kSaved = 64;   // somebody, or a block entity, is saved
+inline constexpr i64 of_bytes(usize n) { return static_cast<i64>(n / 16); }
+}  // namespace cost
+
 // ServerLevel, as far as anything of a loot table asks it. An entity is a number of the level's own (the game's: its slot in the
 // entity table), kNobody where there is none.
 struct LootLevel {
     static constexpr u32 kNobody = ~0u;
+    LootLevel() = default;
+    LootLevel(const LootLevel&) = delete;
+    LootLevel& operator=(const LootLevel&) = delete;
     virtual ~LootLevel() = default;
+
+    // What all that this one is asked may cost yet. (Whoever asks several times, and of several levels, hands each the same one.)
+    LootWork own{kWorkOfALine};
+    LootWork* work = &own;
 
     // ReloadableServerRegistries, as far as packs fill it (null: there are none). What the jar has is behind it (jar_loot.hpp).
     virtual const packs::Library* packs() { return nullptr; }
@@ -114,7 +156,9 @@ struct LootLevel {
 
     // ---- the server
     virtual bool score(std::string_view /*holder*/, std::string_view /*objective*/, i32& /*value*/) { return false; }
-    virtual bool storage(std::string_view /*id*/, base::ByteBuf& /*out*/) { return false; }  // CommandStorage.get
+    // CommandStorage.get, and what the path names in it: a list of those, in the network form. (A storage may be megabytes:
+    // nobody takes all of it to look at a part.) False: there is none.
+    virtual bool storage(std::string_view /*id*/, const nbt::Path&, base::ByteBuf& /*out*/) { return false; }
     // ComponentUtils.resolve, for somebody (createCommandSourceStackForNameResolution, as an operator): a text in the wire form
     // made another. False: it cannot be, and stays as it is.
     virtual bool resolve(u32 /*who*/, std::vector<u8>& /*text*/) { return false; }
@@ -155,10 +199,6 @@ struct LootContext {
     void (*dynamic)(void* user, std::string_view name, std::vector<item::ItemStack>& out) = nullptr;
     void* dynamic_user = nullptr;
 
-    // What this may cost yet: each draw of a number of rounds, each roll of a pool, each stack that is made is one. Vanilla goes
-    // on for as long as it takes; here what is behind the end is not made, and who asked is told (`spent`).
-    i64 rounds = 1 << 22;
-    bool spent = false;
     // How many names deep: a pack whose files name one another in a circle is not taken (loot_problems), as vanilla does not
     // take it; if one is all the same, it comes to an end here.
     static constexpr u32 kMostNames = 64;
@@ -167,18 +207,14 @@ struct LootContext {
 
     u32 of(LootTarget t) const { return who[static_cast<u32>(t)]; }
     u32& of(LootTarget t) { return who[static_cast<u32>(t)]; }
-    bool pay(i64 n = 1) {
-        if (rounds >= n) return rounds -= n, true;
-        rounds = 0, spent = true;
-        return false;
-    }
+    bool pay(i64 n = 1) { return level.work->pay(n); }
+    bool spent() const { return level.work->spent; }
+    // Nothing more is made of it: vanilla ends in an unexpected error there.
+    void stop() { level.work->left = 0, level.work->spent = true; }
     i32 next_int(i32 bound) { return draws.next_int(draws.user, bound); }
     float next_float() { return draws.next_float(draws.user); }
     i32 next_between(i32 lo, i32 hi);  // Mth.nextInt(random, lo, hi)
 };
-
-// So many rounds one line makes in a game, over all its stacks - some ten milliseconds.
-inline constexpr i64 kMostRoundsOfALine = 1 << 22;
 
 // ---------------------------------------------------------------------------- numbers
 
@@ -239,9 +275,9 @@ struct LootNumber {
     // kEnchantmentLevel: LevelBasedValue of no level at all, which is all that any caller here has.
 
     // Worked out as it is read, of an int that depends on nothing but draws (`bounded`): what it may come to at the least and at
-    // the most. `rounds`: how many draws the binomials in it may make.
+    // the most.
     bool bounded = true;
-    i64 least = 0, most = 0, rounds = 0;
+    i64 least = 0, most = 0;
 };
 // ContextIntProviders.CODEC (`whole`), ContextFloatProviders.CODEC: a number, one written out, or a name.
 bool read_number(LootReading& r, nbt::Tag tag, bool whole, LootNumber& out);
@@ -268,6 +304,7 @@ struct LevelValue {
     float a = 0.0f, b = 0.0f;
     std::vector<LevelValue> terms;
     std::vector<float> values;
+    u32 nodes = 1;  // how many of these it is, itself and all within
     float at(i32 level) const;
 };
 bool read_level_value(LootReading& r, nbt::Tag in, std::string_view key, LevelValue& out);

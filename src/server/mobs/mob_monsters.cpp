@@ -628,11 +628,10 @@ bool Game::spider_climbs(u32 row, bool climbing) {
 void Game::shear_bogged(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     entity_sound(slot, gen::sound::kEntityBoggedShear, source, 1.0f, 1.0f);
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kShearBogged, &tool, drops);
+    std::vector<ItemStack> drops = mob_loot(row, gen::loot::kShearBogged, &tool);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).height), z = ents_.z[row];
-    for (u32 i = 0; i < n; ++i) spawn_item(loot::stack_of(drops[i]).with_count(drops[i].count), x, y, z, 10);
+    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);
     if ((row = ents_.by_slot(slot)) != kNone) ents_.set_monster(row, cold::kSheared, true, ed::bogged::kSheared);
 }
 

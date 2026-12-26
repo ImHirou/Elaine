@@ -28,6 +28,7 @@
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "worldgen/random.hpp"
 #include "worldgen/structure.hpp"
 
@@ -1594,7 +1595,7 @@ void Game::erase_map_work(MapWork* work) {
 
 void Game::wait_for_loot(proto::BlockPos pos, u32 pi, u32 hand, u32 face) {
     MapWork* work = find_map_work(pos);
-    if (!work) return;
+    if (!work) return Tables::opens_for(*this, pos, pi, hand, face);  // (a data pack's table fills it)
     work->has_opener = true;
     work->opener = players_[pi].uuid;
     work->hand = hand, work->face = face;
@@ -1650,7 +1651,7 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     if (work.merchant) return merchant_map_found(work);
     if (work.spill) {
         ItemStack items[Chest::kSlots];
-        fill_loot(work.table, work.seed, work.pos, items, &work, nullptr);
+        fill_loot(work.table, work.seed, loot::Params().middle_of(work.pos), items, &work, nullptr);
         drop_contents(work.pos, items, Chest::kSlots);
         return erase_map_work(&work);
     }
@@ -1665,12 +1666,16 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     const Uuid opener = work.opener;
     const u32 hand = work.hand, face = work.face;
     unpack_loot(ref->data);  // (which takes the work with it)
-    if (!has_opener) return;
+    if (has_opener) open_waited(pos, opener, hand, face);
+}
+
+// Who has clicked a container that had to wait, `hand` and `face` as they were: it opens for them, if they are still beside it.
+void Game::open_waited(proto::BlockPos pos, Uuid opener, u32 hand, u32 face) {
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         if (!(players_[pi].uuid == opener)) continue;
         const double dx = ents_.x[pi] - (pos.x + 0.5), dy = ents_.y[pi] - (pos.y + 0.5), dz = ents_.z[pi] - (pos.z + 0.5);
         if (!players_[pi].dead && dx * dx + dy * dy + dz * dz < 64.0)
-            use_block(pi, pos, state, players_[pi].menu.inv.selected_item(), hand, face);
+            use_block(pi, pos, world_.block(pos.x, pos.y, pos.z), players_[pi].menu.inv.selected_item(), hand, face);
         return;
     }
 }

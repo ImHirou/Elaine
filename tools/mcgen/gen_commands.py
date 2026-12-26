@@ -58,7 +58,7 @@ LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "cha
                  "recipe", "advancement", "advancements", "team",
                  # (...by the registries and lists they are of: "Applied enchantment Sharpness V to ...")
                  "enchantment", "container", "event", "biome", "stat", "stat_type", "color", "dataPack", "pack", "gamerule",
-                 "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion", "particle")
+                 "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion", "particle", "slot")
 # ...and of a first part that is nearly all the client's screens: "The difficulty is Normal".
 LANG_PARTS = ("options.difficulty.",)
 

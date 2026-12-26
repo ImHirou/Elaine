@@ -7,6 +7,7 @@
 #include "base/log.hpp"
 #include "proto/entity_codec.hpp"
 #include "server/custom_bars.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -101,9 +102,14 @@ void Game::Run::out_of_room() {
 // ---------------------------------------------------------------------------- the command
 
 run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted) {
-    if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) return tested(line, source, forked);
+    if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) {
+        const Tables::Line pays(g, &source);
+        return tested(line, source, forked);
+    }
     if (run::Came came; line->quick != KeptLine::Quick::kNo && source.silent && quick(*line, source, came)) return came;
     if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
+    // (Of a line for many sources each has as much, so far: docs/conventions/mining-and-loot.md would have it one purse a line.)
+    const Tables::Line pays(g, &source);
     const Outcome came = g.carry_out(*line, source, forked, wanted);
     return {came.success, came.result};
 }

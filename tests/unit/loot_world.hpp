@@ -131,8 +131,23 @@ struct LootWorld : server::LootLevel {
         value = it->second;
         return true;
     }
-    bool storage(std::string_view id, base::ByteBuf& out) override {
+    bool storage(std::string_view id, const nbt::Path& path, base::ByteBuf& out) override {
         const auto it = storages.find(std::string(id));
-        return it != storages.end() && put(it->second, out);
+        if (it == storages.end()) return false;
+        const std::vector<u8> tag = tag_of(it->second);
+        nbt::Doc doc;
+        std::vector<nbt::Tag> found;
+        std::string_view missing;
+        if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+        nbt::find(path, doc.root(), found, missing);
+        nbt::Writer w(out);  // each wrapped, whatever it is
+        w.root(nbt::kList);
+        w.begin_list(nbt::kCompound, static_cast<u32>(found.size()));
+        for (const nbt::Tag t : found) {
+            w.entry(t.type, {});
+            w.put_raw(t.bytes());
+            w.end_compound();
+        }
+        return true;
     }
 };

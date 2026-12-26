@@ -164,6 +164,10 @@ class Attributes {
     void add_modifier(u32 slot, u32 a, Modifier m, bool permanent);
     void add_or_update_transient(u32 slot, u32 a, const attr::Modifier& m);  // addOrUpdateTransientModifier
     bool remove_modifier(u32 slot, u32 a, std::string_view id);              // true: there was one
+    // What an entity wears is another: the modifiers of the ids that are `gone` go, and those that `come` come, each in the place
+    // of any of its id - removeModifier and addTransientModifier of each, one after the other, but what they come to is worked
+    // out once, behind the last.
+    void change_modifiers(u32 slot, u32 a, std::span<const std::string_view> gone, std::span<const Modifier> come);
     // AttributeInstance.apply, what loading a tag does: the base as it is written, the modifiers
     // put - as permanent ones - over what is there.
     void apply(u32 slot, u32 a, double base, std::span<const Modifier> modifiers);

@@ -106,11 +106,10 @@ void Game::shear_snow_golem(u32 row, const ItemStack& tool, u32 source) {
     const u32 slot = ents_.slot[row];
     entity_sound(slot, gen::sound::kEntitySnowGolemShear, source, 1.0f, 1.0f);
     ents_.set_monster(row, cold::kSheared, true, ed::snow_golem::kPumpkin);  // setPumpkin(false)
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kShearSnowGolem, &tool, drops);
+    std::vector<ItemStack> drops = mob_loot(row, gen::loot::kShearSnowGolem, &tool);
     if ((row = ents_.by_slot(slot)) == kNone) return;
     const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).eyes), z = ents_.z[row];
-    for (u32 i = 0; i < n; ++i) spawn_item(loot::stack_of(drops[i]).with_count(drops[i].count), x, y, z, 10);
+    for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);
 }
 
 // SnowGolem.addAdditionalSaveData: "putBoolean("Pumpkin", hasPumpkin())" - in a chunk only when it has none (read
