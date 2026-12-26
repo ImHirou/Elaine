@@ -117,15 +117,20 @@ i32 Game::Land::clone(Invocation& in) {
     // hasChunksAt of the one and of the other. (Of two corners in the wrong order vanilla looks at no chunk at all, and waits for
     // each it then comes to: here that is as if they were in the right one.) "y1 < getMinY() || y0 > getMaxY()": never of these.
     bool there_from = false, there_to = false;
-    in_game(g, from,
-            [&](Game& there) { there_from = chunks_there(there, source.lo[0], source.lo[2], source.hi[0], source.hi[2]); });
-    in_game(g, to, [&](Game& there) { there_to = chunks_there(there, target.lo[0], target.lo[2], target.hi[0], target.hi[2]); });
+    if (!in_game(g, from,
+                 [&](Game& there) { there_from = chunks_there(there, source.lo[0], source.lo[2], source.hi[0], source.hi[2]); }))
+        return unreachable(from);
+    if (!in_game(g, to,
+                 [&](Game& there) { there_to = chunks_there(there, target.lo[0], target.lo[2], target.hi[0], target.hi[2]); }))
+        return unreachable(to);
     if (!there_from || !there_to) return in.fail(tr("argument.pos.unloaded"));
 
     const i32 dx = target.lo[0] - source.lo[0], dy = target.lo[1] - source.lo[1], dz = target.lo[2] - source.lo[2];
     const auto moved = [&](BlockPos p) { return BlockPos{p.x + dx, p.y + dy, p.z + dz}; };
+    // (From here on a game that is another's may be gone at every step - it stops, or stands -, and what it was to do is not
+    // done: so nothing is taken away before its clone stands.)
     Clones clones;
-    in_game(g, from, [&](Game& there) {
+    const bool read = in_game(g, from, [&](Game& there) {
         open_chunks(there, source.lo[0], source.lo[2], source.hi[0], source.hi[2]);
         std::vector<Clone> entities, others;
         std::vector<BlockPos> first;  // clearBlocksList.addFirst: from the last to the first
@@ -164,25 +169,31 @@ i32 Game::Land::clone(Invocation& in) {
         clones.all.insert(clones.all.end(), others.begin(), others.end());
         clones.clear.insert(clones.clear.begin(), first.rbegin(), first.rend());
     });
-    in_game(g, to, [&](Game& there) {
+    if (!read) return unreachable(from);
+    const bool seen = in_game(g, to, [&](Game& there) {
         open_chunks(there, target.lo[0], target.lo[2], target.hi[0], target.hi[2]);
         for (Clone& c : clones.all) {
             const BlockPos p = moved(c.from);
             c.previous = there.world_.block(p.x, p.y, p.z);
         }
     });
+    if (!seen) return unreachable(to);
 
     // 2, and 2 | 816 of `strict`; a barrier with 2 | 816 whatever it is.
     constexpr u32 kQuiet = kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace;
     const u32 flags = kUpdateClients | (strict ? kQuiet : 0u);
     const BlockState barrier = static_cast<BlockState>(proto::gen::block::kBarrier);
-    if (move)
-        in_game(g, from, [&](Game& there) {
+    const auto make_room = [&] {
+        return in_game(g, from, [&](Game& there) {
             for (const BlockPos& p : clones.clear) there.set_block(p, barrier, flags | kQuiet);
             for (const BlockPos& p : clones.clear) there.set_block(p, world::kAir, strict ? flags : kUpdateAll);
         });
+    };
+    // Vanilla makes room first. Within one dimension that shows - the two may overlap -, between two it does not, and is done
+    // last.
+    if (move && from == to) make_room();
     i32 count = 0;
-    in_game(g, to, [&](Game& there) {
+    const bool set = in_game(g, to, [&](Game& there) {
         for (usize i = clones.all.size(); i-- > 0;) there.set_block(moved(clones.all[i].from), barrier, flags | kQuiet);
         for (const Clone& c : clones.all) count += there.set_block(moved(c.from), c.state, flags);
         for (usize i = clones.entities; i < clones.others; ++i) {
@@ -195,6 +206,8 @@ i32 Game::Land::clone(Invocation& in) {
         for (usize i = clones.all.size(); i-- > 0;)
             there.update_neighbours_on_block_set(moved(clones.all[i].from), clones.all[i].previous);
     });
+    if (!set) return unreachable(to);
+    if (move && from != to && !make_room()) return unreachable(from);  // (they stand in both)
     // LevelTicks.copyAreaFrom - of what is scheduled by now, whatever the above has added.
     in_game(g, from, [&](Game& there) { there.world_.copy_ticks(source.lo, source.hi, clones.ticks); });
     if (!clones.ticks.empty()) in_game(g, to, [&](Game& there) { there.world_.paste_ticks(clones.ticks, dx, dy, dz); });

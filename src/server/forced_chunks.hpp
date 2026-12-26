@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The chunks that are to be there and tick with nobody near: `/forceload` (TicketStorage's tickets of TicketType.FORCED, one a
-// chunk, at ChunkMap.FORCED_TICKET_LEVEL: 31). Such a chunk ticks its entities, those about it their blocks, those about these
-// are there - and one more about them, for here a chunk ticks only with two about it in the world (Game::Ticket::held).
+// chunk, at ChunkMap.FORCED_TICKET_LEVEL: 31). Such a chunk ticks its entities, those about it their blocks and no entity
+// (Game::only_held), those about these are there - and one more about them, for here a chunk ticks only with two about it in the
+// world (Game::Ticket::held).
 //
 // Who asks, asks of a chunk: is it of anybody's - as the walk over the chunks does of each it comes by, and a chunk that has just
 // come. So what is kept is not the forced ones alone but, for every chunk in reach of one, how many hold it and for what.

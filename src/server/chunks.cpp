@@ -342,14 +342,43 @@ bool Game::force_chunk(i32 cx, i32 cz, bool on) {
     if (!forced_.force(cx, cz, on)) return false;
     for (i32 z = cz - ForcedChunks::kBlocks; z <= cz + ForcedChunks::kBlocks; ++z)
         for (i32 x = cx - ForcedChunks::kBlocks; x <= cx + ForcedChunks::kBlocks; ++x)
-            if (world::Chunk* c = world_.find(x, z))
+            if (world::Chunk* c = world_.find(x, z)) {
                 world_.simulate(*c, x == cx && z == cz ? (on ? 1 : -1) : 0, on ? 1 : -1, true);
+                note_still(*c, c->still || (on && only_held(*c)));
+            }
     if (!on) return true;
     for (i32 ring = 0; ring <= ForcedChunks::kHeld; ++ring)
         for (i32 z = cz - ring; z <= cz + ring; ++z)
             for (i32 x = cx - ring; x <= cx + ring; ++x)
                 if (std::max(std::abs(x - cx), std::abs(z - cz)) == ring) world_.request(x, z);
     return true;
+}
+
+// Here a chunk ticks as long as those about it are there, and what stands in it with it: that is so within a view and for a while
+// after the last player has gone (tick_entities). About a chunk that is forced it would be so for ever - in vanilla the eight
+// beside it are at level 32: their blocks tick, and no entity ("inEntityTickingRange", level 31). So a chunk that is there for
+// that alone is marked, and so is one that would have left if saving were not off; it is unmarked when somebody sees it again.
+// Asked of each as it comes, and by the walk of tend_chunks every few seconds: who comes near makes it tick at once (sim_refs).
+bool Game::only_held(const world::Chunk& c) const {
+    return !forced_.empty() && forced_.at(c.x, c.z).held != 0 &&
+           !any_in_view(pcx_.data(), pcz_.data(), pload_.data(), static_cast<u32>(players_.size()), c.x, c.z, kLoadMargin);
+}
+
+void Game::note_still(world::Chunk& c, bool still) {
+    c.still = still;
+    if (still && c.sim_refs == 0)
+        wake_in(c);  // (each time: somebody may have come by since, and what ticked then may have come to rest)
+}
+
+// Whoever rests in that chunk is ticked in full again: where nothing ticks that is not at all - it is passed by, and what it
+// counts waits -, and at rest it would go on ageing: an item, whose tick at rest does not ask where it is, and the living, whom a
+// pass over the entities does not come by.
+void Game::wake_in(const world::Chunk& c) {
+    const double x0 = c.x * 16.0, z0 = c.z * 16.0, x1 = x0 + 15.5, z1 = z0 + 15.5;
+    const auto up = [&](u32 slot) { wake(slot); };
+    if (asleep_ != asleep_living_)
+        item_grid_.for_each(item_cell_of(x0), item_cell_of(z0), item_cell_of(x1), item_cell_of(z1), up);
+    if (asleep_living_ != 0) push_grid_.for_each(push_cell_of(x0), push_cell_of(z0), push_cell_of(x1), push_cell_of(z1), up);
 }
 
 // MinecraftServer.prepareLevels, "activateAllDeactivatedTickets": the chunks that were forced when the world was saved are there
@@ -409,6 +438,7 @@ void Game::simulate_adopted(world::Chunk& c) {
         const ForcedChunks::Reach reach = forced_.at(c.x, c.z);
         sim += reach.entities;
         block += reach.blocks;
+        c.still = only_held(c);  // (nobody rests in it yet)
     }
     if (UNLIKELY(sim | block)) world_.simulate(c, sim, block, true);
 }
@@ -603,23 +633,25 @@ void Game::tend_chunks() {
     const auto may = [&](const world::Chunk& c) { return LIKELY(fight_ == nullptr) || may_be_written(chunk_key(c.x, c.z)); };
     // (`/save-off`: "if (!this.level.noSave()) this.processUnloads(haveTime)" - none leaves, and none is written as its turn
     // comes.)
-    const auto walk = [&](world::Chunk& c) {
-        const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pload_.data(), n, c.x, c.z, kLoadMargin) ||
-                            ticketed(c.x, c.z) || arena_holds(c.x, c.z);
-        if (wanted) {
+    world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
+        const bool seen = any_in_view(pcx_.data(), pcz_.data(), pload_.data(), n, c.x, c.z, kLoadMargin);
+        if (seen || ticketed(c.x, c.z) || arena_holds(c.x, c.z)) {
             c.idle_tick = 0;
         } else if (c.idle_tick == 0) {
             c.idle_tick = tick_ + 1;  // (+ 1: 0 says "wanted")
         } else if (tick_ + 1 - c.idle_tick >= idle_ticks) {
-            if (may(c)) c.unloading = true, leaving_.push_back(&c);
+            if (UNLIKELY(!autosave_))
+                note_still(c, true);
+            else if (may(c))
+                c.unloading = true, leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every && may(c)) c.unloading = true, saving_.push_back(&c);
-    };
-    if (LIKELY(autosave_)) world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, walk);
+        if (UNLIKELY(c.still || !forced_.empty())) note_still(c, !seen && (c.still || only_held(c)));
+        if (LIKELY(autosave_) && tick_ - c.saved_tick >= save_every && may(c)) c.unloading = true, saving_.push_back(&c);
+    });
     // What goes to disk beside a file that says it is there (Game::save_with_fight), or because somebody said so (begin_saves):
     // in this loop, wherever the walk is.
-    if (UNLIKELY(save_now_) && (autosave_ || !saves_.running.empty())) {
+    if (UNLIKELY(save_now_) && writes_level()) {
         save_now_ = false;
         world_.for_each([&](world::Chunk& c) {
             if (c.saved_tick != world::Chunk::kSaveNow || c.unloading) return;
@@ -642,16 +674,8 @@ void Game::tend_chunks() {
     }
     if (!leaving_.empty())
         LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded (%s)", leaving_.size(), world_.chunk_count(), dim_.path.data());
-    // The chunks around one that left no longer tick, and nothing rests in such a one: what does would go on ageing - an item,
-    // whose tick at rest does not ask where it is, and the living, whom a pass over the entities does not come by. It is
-    // ticked in full again, which for a chunk that does not tick means not at all: it is passed by, and what it counts waits.
-    for (const world::Chunk* c : world_.stopped()) {
-        const double x0 = c->x * 16.0, z0 = c->z * 16.0, x1 = x0 + 15.5, z1 = z0 + 15.5;
-        const auto up = [&](u32 slot) { wake(slot); };
-        if (asleep_ != asleep_living_)
-            item_grid_.for_each(item_cell_of(x0), item_cell_of(z0), item_cell_of(x1), item_cell_of(z1), up);
-        if (asleep_living_ != 0) push_grid_.for_each(push_cell_of(x0), push_cell_of(z0), push_cell_of(x1), push_cell_of(z1), up);
-    }
+    // The chunks around one that left no longer tick, and nothing rests in such a one.
+    for (const world::Chunk* c : world_.stopped()) wake_in(*c);
     world_.stopped().clear();
 }
 

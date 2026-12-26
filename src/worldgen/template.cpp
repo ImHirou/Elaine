@@ -470,6 +470,7 @@ struct Placer {
                 const u16 state = region.block(p.x, p.y, p.z);
                 const u16 made = update_from_neighbour_shapes(region, state, p.x, p.y, p.z, unported);
                 if (made != state) region.set_block(p.x, p.y, p.z, made, (flags & ~1u) | 16);
+                region.told(p.x, p.y, p.z, made);  // "level.updateNeighborsAt(blockPos, newState.getBlock())"
             }
         }
         if (unported) region.note_unported_shapes(unported);

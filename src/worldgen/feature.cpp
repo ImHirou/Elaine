@@ -709,22 +709,18 @@ bool is_snow_layer(u16 state) { return world::block_of(state) == world::block_of
 // FluidTags.WATER: water, running or not.
 constexpr u32 kWaterFamily = proto::gen::fluid::kFamily[proto::gen::fluid::kWater];
 
-// LevelAccessor.getBrightness(LightLayer.BLOCK, pos) while a chunk is decorated: no light has been
-// let into it yet (docs/architecture.md, "Features").
-constexpr i32 kBlockLight = 0;
-
 // Biome.shouldFreeze(level, pos, false): cold, and a source of water in a block of water.
 bool should_freeze(Region& region, u16 biome, i32 x, i32 y, i32 z) {
-    if (warm_enough_to_rain(biome, x, y, z)) return false;
-    if (region.outside_height(y) || kBlockLight >= 10) return false;
+    if (warm_enough_to_rain(biome, x, y, z, region.sea_level())) return false;
+    if (region.outside_height(y) || region.block_light(x, y, z) >= 10) return false;
     const u16 state = region.block(x, y, z);
     return world::holds_water_source(state) && is_water(state);
 }
 
 // Biome.shouldSnow: snow falls there, and a layer of it can lie on what is below.
 bool should_snow(Region& region, u16 biome, i32 x, i32 y, i32 z) {
-    if (!has_precipitation(biome) || warm_enough_to_rain(biome, x, y, z)) return false;
-    if (region.outside_height(y) || kBlockLight >= 10) return false;
+    if (!has_precipitation(biome) || warm_enough_to_rain(biome, x, y, z, region.sea_level())) return false;
+    if (region.outside_height(y) || region.block_light(x, y, z) >= 10) return false;
     const u16 state = region.block(x, y, z);
     if (!world::is_air(state) && !is_snow_layer(state)) return false;
     return in_state_set(ft::kSetSnowSurvivesOn, region.block(x, y - 1, z));

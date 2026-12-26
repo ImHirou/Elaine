@@ -941,3 +941,54 @@ TEST(Files, AWriteThatCannotBeDoneIsForgotten) {
     EXPECT_EQ(a.calls, 1u);
     EXPECT_FALSE(a.found);
 }
+
+// ...by whoever is told of it. Until then what the file was to hold is what it holds for who asks, and it is tried again when
+// somebody says so (`/save-all`): once wrong, once said.
+TEST(Files, AWriteThatWentWrongIsTriedAgain) {
+    TempDir dir;
+    base::Workers workers(1);
+    Files files(workers, false);
+    const std::string path = dir.path + "/a.bin", other = dir.path + "/b.bin";
+    std::filesystem::create_directory(path + ".tmp");  // (what it is written into: a directory has the name)
+    files.write(path, Bytes{1, 2, 3});
+    files.write(other, Bytes{4});
+    const u64 mark = files.written();
+    EXPECT_FALSE(files.settled(mark));
+    files.finish();
+    EXPECT_TRUE(files.settled(mark));
+    EXPECT_EQ(files.failures(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(path));
+    Answer a;
+    files.read(path, &a, 1, &Answer::take);
+    EXPECT_EQ(a.calls, 1u);
+    EXPECT_TRUE(a.found);
+    EXPECT_EQ(a.bytes, (Bytes{1, 2, 3}));
+    std::filesystem::remove(path + ".tmp");
+    files.retry();
+    EXPECT_FALSE(files.settled(files.written()));
+    files.finish();
+    EXPECT_EQ(std::filesystem::file_size(path), 3u);
+    EXPECT_EQ(files.failures(), 1u);
+    files.retry();  // (nothing is left of it)
+    EXPECT_EQ(files.busy(), 0u);
+}
+
+// Who waits for what was written up to now waits for no more: not for what is written behind it, and not for less - what a later
+// write took the place of before it went out is waited for with that.
+TEST(Files, WhatWasWrittenByThenIsWaitedFor) {
+    TempDir dir;
+    base::Workers workers(1);  // (nothing comes back but by finish)
+    Files files(workers, false);
+    const std::string path = dir.path + "/a.bin", other = dir.path + "/b.bin";
+    files.write(path, Bytes{1});
+    files.write(path, Bytes{2});
+    const u64 mark = files.written();
+    files.write(path, Bytes{3});
+    files.finish();
+    EXPECT_TRUE(files.settled(mark));
+    files.write(other, Bytes{4});
+    EXPECT_TRUE(files.settled(mark));
+    EXPECT_FALSE(files.settled(files.written()));
+    files.finish();
+    EXPECT_TRUE(files.settled(files.written()));
+}

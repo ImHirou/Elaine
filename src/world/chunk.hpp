@@ -280,6 +280,11 @@ struct Chunk {
     // The third is what of the two its random ticks go by (Dimension::simulate).
     u16 sim_refs = 0, block_refs = 0, random_refs = 0;
     bool block_ticking() const { return ticking && block_refs != 0; }
+    // It is in the world, and ticks, for no player's sake: held about one that is forced (`/forceload`), or kept while saving is
+    // off. An entity in it ticks only if it is in somebody's reach all the same - it is one that is forced, a portal's
+    // (Game::note_still).
+    bool still = false;
+    bool entity_ticking() const { return ticking && (LIKELY(!still) || sim_refs != 0); }
     ChunkTicks* block_ticks = nullptr;  // its scheduled ticks; null while it never had one
     ChunkTicks* fluid_ticks = nullptr;  // ...and those of its fluids: a list of its own (LevelChunk.fluidTicks)
     // A bit per section: it holds cells that tick at random (Section::ticking); cells of them that

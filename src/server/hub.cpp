@@ -896,6 +896,13 @@ void Hub::write_scoreboard() {
     if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
 }
 
+u32 Hub::playing() const {
+    u32 out = 0;
+    for (u32 game = 1; game <= games(); ++game)
+        if (!loops_[game].stopped && !loops_[game].quiet) out |= 1u << game;
+    return out;
+}
+
 // `/save-all` was typed in a game: every one is asked for its part. Or one of them has done it.
 void Hub::on_save(u32 from, MailKind kind, std::span<const u8> bytes) {
     SaveWord word;
@@ -903,12 +910,11 @@ void Hub::on_save(u32 from, MailKind kind, std::span<const u8> bytes) {
     std::memcpy(&word, bytes.data(), sizeof word);
     if (kind == MailKind::kSaveAll) {
         word.from = static_cast<u8>(from);
-        Saving saving{word, 0};
-        for (u32 game = 1; game <= games(); ++game) {
-            if (loops_[game].stopped || loops_[game].quiet) continue;
-            box_.send_as(game, MailKind::kSaveAll, word);
-            saving.waits_for |= 1u << game;
-        }
+        const Saving saving{word, playing(), files_.failures(), false, 0};
+        for (u32 left = saving.waits_for; left != 0; left &= left - 1)
+            box_.send_as(static_cast<u32>(std::countr_zero(left)), MailKind::kSaveAll, word);
+        if (word.flush) files_.sync_all(true);
+        files_.retry();  // (what could not be written before)
         savings_.push_back(saving);
         return;
     }
@@ -920,18 +926,27 @@ void Hub::on_save(u32 from, MailKind kind, std::span<const u8> bytes) {
 }
 
 // What every game has handed over is on its way into the hub's files, or in them: who asked hears of it - with `flush` when
-// nothing is on its way any more. A game that stands does not answer, and is not waited for: what is its own was not saved.
+// what was handed over is on the disk. What went wrong is said at once, and the rest of it is not waited for. A game that stands
+// does not answer, and is not waited for either: what is its own was not saved.
 void Hub::tend_savings() {
+    const u32 there = playing();
     std::erase_if(savings_, [&](Saving& s) {
-        for (u32 game = 1; game <= games(); ++game) {
-            if (!(s.waits_for >> game & 1) || !(loops_[game].stands || loops_[game].stopped || loops_[game].quiet)) continue;
+        for (u32 left = s.waits_for; left != 0; left &= left - 1) {
+            const u32 game = static_cast<u32>(std::countr_zero(left));
+            if ((there >> game & 1) && !loops_[game].stands) continue;
             s.waits_for &= ~(1u << game);
             s.word.ok &= static_cast<u8>(!loops_[game].stands);
         }
-        if (s.waits_for != 0 || (s.word.flush && files_.busy() != 0)) return false;
+        if (s.word.flush && files_.failures() != s.failures) s.word.ok = 0;
+        if (s.word.ok) {
+            if (s.waits_for != 0) return false;
+            if (!s.handed) s.handed = true, s.files = files_.written();
+            if (s.word.flush && !files_.settled(s.files)) return false;
+        }
         box_.send_as(s.word.from, MailKind::kSavedAll, s.word);
         return true;
     });
+    if (savings_.empty()) files_.sync_all(false);
 }
 
 // ---------------------------------------------------------------------------- conducting

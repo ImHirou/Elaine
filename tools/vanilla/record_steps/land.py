@@ -208,6 +208,10 @@ def record(p) -> dict:
         step(part, f"place feature minecraft:void_start_platform {p.w(0, 5, 0)}")
         step(part, f"place feature bonus_chest {p.w(0, 0, 0)}")
         step(part, "place feature minecraft:nothing_like_it")
+        # A fence beside the trunk reaches for it (TreeFeature.place: updateShapeAtEdge), whichever oak it is.
+        put((3, 0, 2), "oak_fence")
+        put((2, 0, 3), "oak_fence")
+        step(part, f"place feature minecraft:oak {p.w(2, 0, 2)}", lambda: {"fences": [block((3, 0, 2)), block((2, 0, 3))], "trunk": block((2, 0, 2))}, 1)
         step(part, "place feature")
         step(part, "place feature minecraft:oak 29999000 0 0")
         step(part, f"place feature minecraft:oak {p.w(0, -80, 0)}")

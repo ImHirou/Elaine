@@ -119,9 +119,11 @@ void Game::save_time() {
     state->forced = forced_.all();
     state->trader = custom_spawners_.trader.visits;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
-    // (ServerLevel.save: "if (noSave) return" - what a level keeps beside its chunks. world.json is level.dat's.)
-    if (UNLIKELY(!autosave_ && saves_.running.empty())) return;
+    files_.retry();
+    // (The maps are the server's - ServerLevel.getMapData: "this.getServer().getDataStorage()" -, which are written whatever a
+    // level's noSave is; world.json is level.dat's.)
     save_maps();
+    if (!writes_level()) return;  // ServerLevel.save: "if (noSave) return": what a level keeps beside its chunks
     save_poi();
     save_raids();
     save_portals();  // (with what the world knows of them: their count, where they led)

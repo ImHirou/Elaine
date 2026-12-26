@@ -99,7 +99,7 @@ i32 Game::Land::forceload_query(Invocation& in) {
     }
     std::string list;
     for (const i64 key : all) {
-        if (!list.empty()) list += ',';
+        if (!list.empty()) list += ", ";  // "Joiner.on(", ")"
         list += chunk_text(ForcedChunks::x_of(key), ForcedChunks::z_of(key));
     }
     in.success(all.size() == 1

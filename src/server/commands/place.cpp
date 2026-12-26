@@ -45,13 +45,22 @@ void each_chunk(i32 x0, i32 z0, i32 x1, i32 z1, F&& f) {
 bool Game::Land::placed_at(Invocation& in, std::string_view name, BlockPos& at) {
     if (in.value(name)) return loaded_block(in, name, at);
     at = source_block(in);
-    // (`execute positioned` takes any three numbers: beyond where blocks may be no chunk is there, and a height is held to where
-    // what is placed about it is an int still.)
+    // (`execute positioned` takes any three numbers: beyond where blocks may be no chunk is there. The height is as it is said,
+    // for the answer - to where what lies about it is an int still -, and near for whoever places: `near_world`.)
     constexpr i32 kFarthest = 30'000'000, kHighest = 2'000'000'000;
     if (at.x < -kFarthest || at.x >= kFarthest || at.z < -kFarthest || at.z >= kFarthest)
         return in.fail(tr("argument.pos.unloaded"));
     at.y = std::clamp(at.y, -kHighest, kHighest);
     return true;
+}
+
+// The place for what looks for ground from there: SpikeFeature, BlockBlobFeature go down through the air a block at a time, and
+// from two thousand million blocks up a dimension stood still for seconds. So far above the world all is air, and a way down as
+// good as any other begins at any height of it; so far below nothing is placed.
+BlockPos Game::Land::near_world(const Game& g, BlockPos at) {
+    constexpr i32 kAbout = 512;
+    at.y = std::clamp(at.y, g.world_.min_y() - kAbout, g.world_.max_y() + kAbout);
+    return at;
 }
 
 i32 Game::Land::place_feature(Invocation& in) {
@@ -61,9 +70,10 @@ i32 Game::Land::place_feature(Invocation& in) {
     const cmd::Value& feature = *in.value("feature");
     // checkLoaded: the nine chunks about it.
     if (!chunks_there(g, at.x - 16, at.z - 16, at.x + 16, at.z + 16)) return in.fail(tr("argument.pos.unloaded"));
-    const bool placed = g.live_run_whole(at, nullptr, [&](LiveWork& with) {
+    const BlockPos from = near_world(g, at);
+    const bool placed = g.live_run_whole(from, nullptr, [&](LiveWork& with) {
         worldgen::Decorator decorator(with.region, with.work);
-        return decorator.place_feature(static_cast<u32>(feature.integer), with.random, {at.x, at.y, at.z});
+        return decorator.place_feature(static_cast<u32>(feature.integer), with.random, {from.x, from.y, from.z});
     });
     if (!placed) return in.fail(tr("commands.place.feature.failed"));
     in.success(told(tr("commands.place.feature.success").arg(feature.text), at));
@@ -78,13 +88,14 @@ i32 Game::Land::place_jigsaw(Invocation& in) {
     BlockPos at;
     if (!placed_at(in, "position", at)) return 0;
     if (!chunks_there(g, at.x, at.z, at.x, at.z)) return in.fail(tr("argument.pos.unloaded"));
-    const worldgen::Pos to{at.x, at.y, at.z};
+    const BlockPos about = near_world(g, at);
+    const worldgen::Pos to{about.x, about.y, about.z};
     std::vector<worldgen::JigsawPart> parts;
     if (!worldgen::jigsaw_parts(g.place_world(), pool, in.string("target"), in.integer("max_depth"), to, parts))
         return in.fail(tr("commands.place.jigsaw.failed"));
     for (const worldgen::JigsawPart& part : parts)
         each_chunk(part.box.x0, part.box.z0, part.box.x1, part.box.z1, [&](i32 cx, i32 cz) {
-            g.live_run_whole({cx * 16, at.y, cz * 16}, nullptr, [&](LiveWork& with) {
+            g.live_run_whole({cx * 16, about.y, cz * 16}, nullptr, [&](LiveWork& with) {
                 worldgen::place_jigsaw_part(with.region, with.work, with.random, part, to);
                 return true;
             });

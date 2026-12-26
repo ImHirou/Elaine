@@ -863,15 +863,32 @@ class Game {
             u32 id;
             cmd::Source source;  // who is told when it is done
         };
+        // One that is under way: all that is this game's goes to those who write it, and then to the disk.
+        struct One {
+            std::vector<SaveWord> words;  // the lines it answers
+            std::vector<Uuid> players;    // whose files wait for what they rode (vehicle_let_go)
+            bool flush = false;           // one of the words waits for the disk
+            bool poi = false;             // the points of interest are written as they are now
+            bool handed = false;          // nothing of it is this game's any more
+            u64 chunks = 0, files = 0;    // what the disk has to have: ChunkStore::flush, Files::written
+            u32 failures = 0;             // how many writes had gone wrong before it (saves_failed)
+        };
         u32 ids = 0;
-        std::vector<Asked> asked;                 // of this game's lines, those that are not answered yet
-        std::vector<SaveWord> waiting, running;   // the hub's words: to be begun in this loop, and begun
-        std::vector<Uuid> players;                // whose files wait for what they rode (vehicle_let_go)
-        std::vector<std::pair<i32, i32>> chunks;  // those that are not known to be on the disk
+        std::vector<Asked> asked;       // of this game's lines, those that are not answered yet
+        std::vector<SaveWord> waiting;  // the hub's words: to be begun in this loop
+        std::vector<One> running;
     };
     void hear_save(MailKind kind, const SaveWord& word);
     void begin_saves();
     void tend_saves();
+    bool tend_save(Saves::One& save);
+    void stop_saves();
+    // One is under way: a later loop has to go on with it, whoever is on or not.
+    bool saving() const { return !saves_.waiting.empty() || !saves_.running.empty(); }
+    u32 saves_failed() { return world_.store().failures() + files_.failures(); }
+    // Are this level's own files written as their turns come: not while saving is off (`/save-off`), but for a save somebody
+    // asked for.
+    bool writes_level() const { return LIKELY(autosave_) || !saves_.running.empty(); }
     void mail_player(u32 pi);  // ...one of them, now
     // What one player rides is in that player's file and else in its chunk's bytes: which, and how it goes from the one to the
     // other (docs/conventions/riding.md, "Death, chunks, dimensions").
@@ -5646,6 +5663,9 @@ class Game {
     bool held_by_ticket(i32 cx, i32 cz, bool its_own) const;
     // TicketType.FORCED: `/forceload` (server/forced_chunks.hpp).
     bool force_chunk(i32 cx, i32 cz, bool on);
+    bool only_held(const world::Chunk& c) const;
+    void note_still(world::Chunk& c, bool still);
+    void wake_in(const world::Chunk& c);
     void load_forced(std::span<const i64> kept);
     bool somebody_has(i32 cx, i32 cz) const;  // hasChunk: it is in the world, and for somebody - not only not gone yet
     i32 simulated_radius() const;

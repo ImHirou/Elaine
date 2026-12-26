@@ -188,6 +188,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     large_shapes_ |= (lc.traits & 1) != 0;
     entity_blocks_ |= (lc.traits & 2) != 0;
     c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
+    c->still = false;
     c->active_sections = 0;
     c->random_slot = Chunk::kUnlisted;
     c->block_ticks = c->fluid_ticks = nullptr;

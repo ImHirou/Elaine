@@ -226,11 +226,15 @@ class Region {
     // LevelLightEngine.getRawBrightness.
     i32 raw_brightness(i32 x, i32 y, i32 z) {
         if (UNLIKELY(asked_ != nullptr)) asked_->push_back({x, y, z});
-        if (UNLIKELY(light_ != nullptr)) return light_(lit_, x, y, z);
+        if (UNLIKELY(light_ != nullptr)) return light_(lit_, x, y, z, false);
         return brightness_;
     }
+    // BlockAndTintGetter.getBrightness(LightLayer.BLOCK, pos): none while a chunk is decorated, into which no light has been let
+    // yet (docs/architecture.md, "Features").
+    i32 block_light(i32 x, i32 y, i32 z) const { return UNLIKELY(light_ != nullptr) ? light_(lit_, x, y, z, true) : 0; }
     // For chunks that are copies of the live world's, which is lit: whoever has that is asked (server/blocks/trees.cpp).
-    using Light = i32 (*)(const void* of, i32 x, i32 y, i32 z);
+    // `block`: the light of blocks alone; else the brighter of that and the sky's.
+    using Light = i32 (*)(const void* of, i32 x, i32 y, i32 z, bool block);
     void set_light(Light light, const void* of) { light_ = light, lit_ = of; }
     // For a stand that replays a server's run: what it is told, and where every block it asked about goes.
     void set_brightness(i32 value, std::vector<Pos>* asked) {
@@ -264,8 +268,16 @@ class Region {
     // ...with, of each, the flags it was set with - and kDestroyed where it was not set but broken
     // (destroy_block). For whoever sets them again in a level (server/blocks/trees.cpp).
     // kBare: a section's own block (put_raw), of which nothing followed.
-    static constexpr u32 kDestroyed = 1u << 31, kBare = 1u << 30;
+    // kTold: nothing was set: the six beside that block were told of it (told).
+    static constexpr u32 kDestroyed = 1u << 31, kBare = 1u << 30, kTold = 1u << 29;
     void set_trace_flags(std::vector<u32>* flags) { trace_flags_ = flags; }
+    // Level.updateNeighborsAt(pos, block): in a chunk in the making nobody is there to hear of it; whoever does this again in a
+    // level tells them.
+    void told(i32 x, i32 y, i32 z, u16 state) {
+        if (LIKELY(trace_flags_ == nullptr)) return;
+        trace_->insert(trace_->end(), {x, y, z, static_cast<i32>(state)});
+        trace_flags_->push_back(kTold);
+    }
     // Level.destroyBlock(pos, true): the block gives way to the fluid it held. A chunk in the making has
     // nobody to see it break and nothing to drop into: that is the caller's, by the trace.
     void destroy_block(i32 x, i32 y, i32 z);

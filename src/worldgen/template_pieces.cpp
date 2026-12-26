@@ -780,7 +780,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     // (The pieces: is it cold there - Biome.coldEnoughToSnow of the biome the place is in?)
     const bool cold = setup.can_be_cold &&
                       !warm_enough_to_rain(static_cast<u16>(ctx.climate.biome(origin.x >> 2, origin.y >> 2, origin.z >> 2)),
-                                           origin.x, origin.y, origin.z);
+                                           origin.x, origin.y, origin.z, sea_level(ctx));
     Piece piece{};
     piece.own[kTemplate] = static_cast<i32>(tmpl);
     piece.own[kRotation] = static_cast<i32>(rotation);

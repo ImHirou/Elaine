@@ -107,6 +107,7 @@ def land_a_block_that_hangs_on_another_is_cloned_strictly(srv: Server):
     assert got["blocks"] == {(8, -60, 4): 0, (9, -60, 4): 0, (8, -48, 4): mc.BLOCK["kStone"]}, got
 
 
+# WAITS FOR `engine`: red until Land::across (server/commands/land.cpp) has another dimension's game do something at once.
 @test()
 def land_a_clone_goes_into_the_nether(srv: Server):
     """`from` and `to` a dimension: a chest of the overworld's stands in the nether with what is in it, and comes back from there."""
@@ -146,7 +147,7 @@ def land_a_forced_chunk_lives_where_nobody_is():
         assert _asked(srv, "forceload add 1000 1000") == "No chunks were marked for force loading"
         assert _asked(srv, "forceload query 1000 1000") == "Chunk at [62, 62] in minecraft:overworld is marked for force loading"
         assert _asked(srv, "forceload query 0 0") == "Chunk at [0, 0] in minecraft:overworld is not marked for force loading"
-        assert _asked(srv, "forceload query") == "2 force loaded chunks were found in minecraft:overworld at: [62, 62],[63, 62]"
+        assert _asked(srv, "forceload query") == "2 force loaded chunks were found in minecraft:overworld at: [62, 62], [63, 62]"
         assert _asked(srv, "forceload add 0 0 256 255") == "Too many chunks in the specified area (maximum 256, but specified 272)"
         assert _asked(srv, "forceload add 30000000 0") == "That position is out of this world!"
 
@@ -154,7 +155,7 @@ def land_a_forced_chunk_lives_where_nobody_is():
             return sum(int(n) for n in re.findall(r"count: (\d+)", block_data(srv, far)))
 
         def age() -> int:
-            return int(_asked(srv, "data get entity @e[type=cow,limit=1] Age").rsplit(": ", 1)[1])
+            return int(_asked(srv, "data get entity @e[type=cow,tag=!beside,limit=1] Age").rsplit(": ", 1)[1])
 
         def grows(more: int) -> tuple:
             """Both go on, by the server's own ticks: asked until they have."""
@@ -165,6 +166,28 @@ def land_a_forced_chunk_lives_where_nobody_is():
                     return now
             raise AssertionError(f"nothing went on in the chunk: {first} -> {now}")
         there = grows(2)
+
+        # Beside a forced chunk blocks tick and no entity does (level 32): a calf there is no older after a while, a hopper has worked.
+        for _ in range(4000):
+            if _asked(srv, "setblock 1026 -60 1000 chest") == "Changed the block at 1026, -60, 1000":
+                break
+        else:
+            raise AssertionError("the chunk beside the forced ones never came")
+        srv.console('setblock 1026 -59 1000 hopper{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
+        srv.console(f"summon cow 1030 -60 1004 {{Age:-20000,Tags:[\"beside\"],{NO_SPEED}}}")
+        srv.typed()
+
+        def beside() -> tuple:
+            return (int(_asked(srv, "data get entity @e[tag=beside,limit=1] Age").rsplit(": ", 1)[1]),
+                    sum(int(n) for n in re.findall(r"count: (\d+)", block_data(srv, (1026, -60, 1000)))))
+        for _ in range(4000):
+            stands = beside()
+            if stands[1] >= 5:
+                break
+        assert stands[0] == -20000 and stands[1] >= 5, stands
+        # It is left out of what is counted from here on.
+        srv.console("kill @e[tag=beside]")
+        srv.typed()
         assert srv.stop() == 0
         srv = Server(EXE, world=world, chunk_unload_seconds=1)
         with open(os.path.join(world, "world.json")) as f:
@@ -186,6 +209,40 @@ def land_a_forced_chunk_lives_where_nobody_is():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(chunk_unload_seconds=1)
+def land_a_view_comes_and_goes_over_a_forced_chunk(srv: Server):
+    """Who comes near a forced chunk has what stands beside it tick; when they have gone it stands again - what lies there does not
+    age -, and the forced one goes on all the while."""
+    a = _land_start(srv)
+    assert said_one(a, "forceload add 1000 1000") == tr("commands.forceload.added.single", "[62, 62]", "minecraft:overworld")
+    run_command(a, "gamemode spectator")
+
+    def age(tag: str) -> int:
+        return int(_asked(srv, f"data get entity @e[tag={tag},limit=1] Age").rsplit(": ", 1)[1].rstrip("s"))   # (an item's is a short)
+
+    def put(where: str, tag: str) -> None:
+        for _ in range(4000):
+            if _asked(srv, f"summon cow {where} {{Age:-20000,Tags:[\"{tag}\"],{NO_SPEED}}}").startswith("Summoned"):
+                return
+        raise AssertionError(f"nothing can be summoned at {where}")
+    put("1000 -60 1000", "forced")
+    put("1018 -60 1000", "beside")
+    srv.console('summon item 1020 -59 1004 {Tags:["lies"],Item:{id:"minecraft:stone",count:1}}')
+    srv.typed()
+    collect(a, ticks=20)
+    was = (age("forced"), age("beside"), age("lies"))
+    assert was[0] > -20000 and was[1] == -20000, was
+    taken_to(srv, a, "Alice", 1010, -50, 1000, 2)
+    let(a, lambda: age("beside") > -19990 and age("lies") > was[2])
+    taken_to(srv, a, "Alice", 8, -50, 8, 2)
+    # (It goes on for as long as a chunk stays that nobody wants: until the walk over the chunks has come by.)
+    collect(a, ticks=400)
+    was = (age("forced"), age("beside"), age("lies"))
+    collect(a, ticks=200)
+    now = (age("forced"), age("beside"), age("lies"))
+    assert now[0] >= was[0] + 100 and now[1:] == was[1:], (was, now)
+
+
 @test()
 def land_the_forced_chunks_of_a_vanilla_world_are_forced():
     """An import brings a level's tickets of /forceload (data/minecraft/chunk_tickets.dat beside its chunks), and none of another
@@ -203,7 +260,7 @@ def land_the_forced_chunks_of_a_vanilla_world_are_forced():
                 f.write(gzip.compress(anvil_named({"DataVersion": mc.META["world_version"], "data": {"tickets": [
                     {"chunk_pos": mc.IntArray([x, z]), "type": kind, "level": 31} for kind, x, z in tickets]}})))
         srv = Server(EXE, world=world, start_timeout=30)
-        assert _asked(srv, "forceload query") == "2 force loaded chunks were found in minecraft:overworld at: [-1, -1],[2, 1]"
+        assert _asked(srv, "forceload query") == "2 force loaded chunks were found in minecraft:overworld at: [-1, -1], [2, 1]"
         since = len(srv.read_log())
         srv.console("execute in minecraft:the_nether run forceload query")
         srv.wait_log("A force loaded chunk was found in minecraft:the_nether at: [5, -7]", since=since)
@@ -292,6 +349,64 @@ def land_a_feature_is_placed(srv: Server):
 
 
 @test()
+def land_a_placed_tree_and_what_stands_beside_it_are_fitted(srv: Server):
+    """TreeFeature.place, "StructureTemplate.updateShapeAtEdge": a fence beside the trunk reaches for it."""
+    a = _land_start(srv)
+    fence = mc.BLOCK["kOakFence"]       # (the last of its 32 states: it reaches for nothing)
+    srv.console("setblock 5 -60 4 oak_fence")
+    srv.console("setblock 4 -60 5 oak_fence")
+    srv.typed()
+    collect(a)
+    assert a.block_at((5, -60, 4)) in (None, fence)
+    got = run_command(a, "place feature minecraft:oak 4 -60 4")
+    assert got["said"] == [tr("commands.place.feature.success", "minecraft:oak", 4, -60, 4)], got["said"]
+    for at in ((5, -60, 4), (4, -60, 5)):
+        assert fence - 31 <= got["blocks"].get(at, 0) < fence, (at, got["blocks"].get(at))
+
+
+@test()
+def land_what_freezes_goes_by_the_light_and_the_sea_of_the_place(srv: Server):
+    """/place feature freeze_top_layer, "level.getBrightness(LightLayer.BLOCK, pos) >= 10", "level.getSeaLevel()": no snow about a
+    torch; and a taiga is cold a hundred blocks over the sea - of a flat world, whose sea lies at its floor."""
+    a = _land_start(srv)
+    snow = mc.BLOCK["kSnow"]
+    run_command(a, "fillbiome 0 -64 0 15 -53 15 minecraft:snowy_plains")
+    run_command(a, "setblock 4 -60 4 torch", ticks=6)
+    got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
+    lies = {p for p, state in got["blocks"].items() if state == snow}
+    assert {(15, -60, 15), (0, -60, 15), (15, -60, 0)} <= lies, (got["said"], sorted(lies)[:10])
+    assert not [p for p in lies if abs(p[0] - 4) + abs(p[2] - 4) <= 4], sorted(lies)
+    run_command(a, "fillbiome 0 48 0 15 71 15 minecraft:taiga")
+    run_command(a, "setblock 12 60 12 stone")
+    got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
+    assert got["blocks"].get((12, 61, 12)) == snow, got
+
+
+@test()
+def land_what_looks_for_ground_finds_it_from_any_height(srv: Server):
+    """/place feature from as high as anybody can be: a spike of ice stands on the snow under it, as from just above."""
+    a = _land_start(srv)
+    run_command(a, "fill 6 -61 6 10 -61 10 snow_block")
+    run_command(a, "tp Alice 8 19000000 8")
+    got = run_command(a, "place feature minecraft:ice_spike")
+    assert got["said"] == [tr("commands.place.feature.success", "minecraft:ice_spike", 8, 19000000, 8)], got["said"]
+    ice = [p for p, state in got["blocks"].items() if state == mc.BLOCK["kPackedIce"]]
+    assert len(ice) > 10 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
+
+
+# WAITS FOR `engine`: red until there is `execute positioned`.
+@test()
+def land_a_place_of_any_numbers_is_no_place(srv: Server):
+    """/place about a place that only a line can name: where no chunk is, beyond the world, and so high that the way down to the ground
+    would take seconds (held to the dimension's own height, and a dimension that does not stand still)."""
+    a = _land_start(srv)
+    assert said_one(a, "execute positioned 4000 -60 8 run place structure minecraft:swamp_hut") == failure(tr("argument.pos.unloaded"))
+    assert said_one(a, "execute positioned 99999999999999 -99999999999999 8 run place structure minecraft:swamp_hut") == failure(tr("argument.pos.unloaded"))
+    assert said_one(a, "execute positioned 8 2000000000 8 run place feature minecraft:ice_spike") == failure(tr("commands.place.feature.failed"))
+    assert said_one(a, "execute positioned 8 -2000000000 8 run place feature minecraft:forest_rock") == failure(tr("commands.place.feature.failed"))
+
+
+@test()
 def land_a_structure_is_placed_with_who_lives_in_it(srv: Server):
     """/place structure: a hut on the ground of a flat world, with its witch and her cat; one whose biome is nowhere about stands
     all the same; one that finds no place, and one that reaches into chunks that are not there, are refused."""
@@ -307,8 +422,6 @@ def land_a_structure_is_placed_with_who_lives_in_it(srv: Server):
     assert "Killed Witch" in srv.read_log()[since:]
     collect(a, ticks=4)
     assert said_one(a, "place structure minecraft:monument 8 -60 8") == failure(tr("commands.place.structure.failed"))
-    assert said_one(a, "execute positioned 4000 -60 8 run place structure minecraft:swamp_hut") == failure(tr("argument.pos.unloaded"))
-    assert said_one(a, "execute positioned 99999999999999 -99999999999999 8 run place structure minecraft:swamp_hut") == failure(tr("argument.pos.unloaded"))
     assert said_one(a, "place structure minecraft:no_such_house 8 -60 8") == \
         failure(tr("commands.place.structure.invalid", "minecraft:no_such_house"))
 
@@ -472,3 +585,131 @@ def land_what_is_saved_can_be_copied():
                 one.stop()
         for one in (world, copy):
             shutil.rmtree(one, ignore_errors=True)
+
+
+@test()
+def land_what_has_left_is_saved_with_the_rest():
+    """/save-all flush is about chunks that are gone too: one that has just left waits five seconds for others of its region, and is on
+    the disk when the line is answered. Two such lines at once are two answers each."""
+    world, copy = tempfile.mkdtemp(prefix="world-left-"), tempfile.mkdtemp(prefix="world-copy-")
+    srv = other = None
+    try:
+        srv = Server(EXE, world=world, chunk_unload_seconds=1)
+        a = _land_start(srv)
+        taken_to(srv, a, "Alice", 3000, -50, 3000, 2)
+        run_command(a, "setblock 3000 -60 3000 gold_block")
+        taken_to(srv, a, "Alice", 6000, -50, 6000, 2)
+        for _ in range(4000):
+            if _asked(srv, "setblock 3000 -58 3000 air") == "That position is not loaded":
+                break
+        else:
+            raise AssertionError("the chunk never left")
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str("save-off"))
+        a.send("chat_command", mc.mc_str("save-all flush"))
+        a.send("chat_command", mc.mc_str("save-all flush"))
+        let(a, lambda: len(a.said(mark)) >= 5)
+        assert sorted(a.said(mark), key=str) == sorted([tr("commands.save.disabled")] + [tr("commands.save.saving"), tr("commands.save.success")] * 2, key=str), a.said(mark)
+        shutil.rmtree(copy)
+        shutil.copytree(world, copy, ignore=shutil.ignore_patterns("*.tmp"))
+        a.close()
+        assert srv.stop() == 0
+        srv = None
+        other = Server(EXE, world=copy)
+        other.console("forceload add 3000 3000")
+        other.typed()
+        assert _asked(other, "setblock 3000 -60 3000 gold_block") == "Could not set the block", "it is there already"
+        assert other.stop() == 0
+        other = None
+    finally:
+        for one in (srv, other):
+            if one:
+                one.stop()
+        for one in (world, copy):
+            shutil.rmtree(one, ignore_errors=True)
+
+
+@test()
+def land_a_save_that_fails_is_said_to_and_the_next_does_not():
+    """A file that cannot be written: "Unable to save the game", at once, and the log says which and why. When it can be again, the next
+    line saves the game."""
+    world = tempfile.mkdtemp(prefix="world-full-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = _land_start(srv)
+
+        def saved(line: str) -> dict:
+            mark = len(a.chat)
+            a.send("chat_command", mc.mc_str(line))
+            let(a, lambda: len(a.said(mark)) >= 2)
+            said = a.said(mark)
+            a.mark_chat_read()
+            assert len(said) == 2 and said[0] == tr("commands.save.saving"), said
+            return said[1]
+        assert saved("save-all flush") == tr("commands.save.success")
+        blocked = os.path.join(world, "world.json.tmp")       # (what it is written into: a directory has the name)
+        os.mkdir(blocked)
+        assert saved("save-all flush") == failure(tr("commands.save.failed"))
+        assert "cannot write " + os.path.join(world, "world.json") in srv.read_log()
+        os.rmdir(blocked)
+        assert saved("save-all flush") == tr("commands.save.success")
+        assert saved("save-all") == tr("commands.save.success")
+        a.close()
+        assert srv.stop() == 0
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def land_players_are_saved_while_saving_is_off():
+    """/save-off is about chunks. The file of a player who gets off a boat meanwhile is written as ever (PlayerList.saveAll asks for no
+    level's noSave), and waits for no chunk to have the boat; a stop writes everything, the boat among it."""
+    world = tempfile.mkdtemp(prefix="world-off-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world, autosave_seconds=1)
+        a = _land_start(srv)
+        run_command(a, "gamemode survival")
+        run_command(a, "summon oak_boat 4 -60 4")
+        said = run_command(a, "ride Alice mount @e[type=oak_boat,limit=1]")["said"]
+        assert said and said[0]["translate"] == "commands.ride.mount.success", said
+        path = os.path.join(world, "playerstate", player_file("Alice"))
+
+        def kept() -> bytes:
+            try:
+                with open(path, "rb") as f:
+                    return f.read()
+            except FileNotFoundError:
+                return b""
+        # (Somebody who rides is written with what they ride, five seconds after the last time at the latest.)
+        collect(a, ticks=800)
+        assert said_one(a, "save-off") == tr("commands.save.disabled")
+        said = run_command(a, "ride Alice dismount")["said"]
+        assert said and said[0]["translate"] == "commands.ride.dismount.success", said
+        run_command(a, "give Alice diamond 5")
+        run_command(a, "setblock 4 -60 8 gold_block")
+        was = kept()
+        let(a, lambda: kept() not in (was, b""), ticks=2000)
+        a.close()
+        srv.wait_log("Alice left the game")
+        assert srv.stop() == 0
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        join(b, "Bob")
+        settle(b)
+        assert b.block_at((4, -60, 8)) == mc.BLOCK["kGoldBlock"], "a stop writes what was held back"
+        since = len(srv.read_log())
+        srv.console("kill @e[type=oak_boat]")
+        srv.wait_log("Killed ", since=since)
+        assert "Killed Oak Boat" in srv.read_log()[since:], "one boat, and one only"
+        b.close()
+        assert srv.stop() == 0
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)

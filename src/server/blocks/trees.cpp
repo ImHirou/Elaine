@@ -58,11 +58,6 @@ struct LiveFeatures {
     std::vector<i32> trace;     // x, y, z, state of every block the features set, in that order...
     std::vector<u32> flags;     // ...and how each was set (Region::set_trace_flags)
     u64 folded = 0;
-    struct Edge {  // a tree that was placed: its box and which blocks of it are the tree (TreeFeature.updateLeaves)
-        i32 box[6];
-        std::vector<u64> shape;
-    };
-    std::vector<Edge> edges;
     // Whether what is placed may be anything (`/place`: Game::live_run_whole), and what a structure's pieces have learnt in the
     // chunks they were placed in before (world::GenNote), by chunk: they are lent to the next that hold it.
     bool whole = false;
@@ -163,7 +158,7 @@ bool Game::live_begin(BlockPos around, bool whole) {
     lf.whole = whole;
     lf.trace.clear();
     lf.flags.clear();
-    lf.edges.clear();
+    lf.work.edges.clear();
     lf.folded = 0;
     lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.own_world, chunks, cx - 1, cz - 1, 3, 3);
     lf.at->begin(cx, cz);
@@ -171,10 +166,14 @@ bool Game::live_begin(BlockPos around, bool whole) {
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
     lf.at->set_sea_level(sea_level_);
-    if (UNLIKELY(whole))  // LevelReader.getRawBrightness(pos, 0)
-        lf.at->set_light([](const void* game, i32 x, i32 y,
-                            i32 z) { return static_cast<i32>(static_cast<const Game*>(game)->raw_brightness({x, y, z}, 0)); },
-                         this);
+    if (UNLIKELY(whole))  // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
+        lf.at->set_light(
+            [](const void* game, i32 x, i32 y, i32 z, bool block) {
+                const Game& g = *static_cast<const Game*>(game);
+                return static_cast<i32>(block ? u32{g.world_.light().light(world::LightEngine::kBlock, x, y, z)}
+                                              : g.raw_brightness({x, y, z}, 0));
+            },
+            this);
     lf.work.edge_is_callers = true;
     // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
     lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
@@ -188,13 +187,7 @@ bool Game::live_place(u32 feature, BlockPos origin, bool is_placed) {
     worldgen::Decorator decorator(*lf.at, lf.work);
     const worldgen::Pos at{origin.x, origin.y, origin.z};
     if (is_placed) return decorator.place(feature, lf.source, at, nullptr);
-    const bool placed = decorator.place_feature(feature, lf.source, at);
-    if (placed && ft::kFeatures[feature].type == ft::FeatureType::kTree) {
-        LiveFeatures::Edge& edge = lf.edges.emplace_back();
-        std::copy(lf.work.tree_box, lf.work.tree_box + 6, edge.box);
-        edge.shape = lf.work.shape;
-    }
-    return placed;
+    return decorator.place_feature(feature, lf.source, at);
 }
 
 // What a block is there, with what was placed since live_begin.
@@ -223,6 +216,10 @@ void Game::live_end() {
         const BlockState state = static_cast<BlockState>(lf.trace[i * 4 + 3]);
         if (lf.flags[i] & worldgen::Region::kDestroyed) {
             break_block(pos, true);
+            continue;
+        }
+        if (UNLIKELY(lf.flags[i] & worldgen::Region::kTold)) {
+            update_neighbors_at(pos, world::block_of(state));
             continue;
         }
         // (BulkSectionAccess: an ore goes into the section itself, and nobody hears of it - no neighbour, and no client either,
@@ -271,7 +268,7 @@ void Game::live_end() {
     // TreeFeature.place: StructureTemplate.updateShapeAtEdge(level, 3, shape, ...) - every face between a block
     // of the tree and one that is not: the one inside is asked its shape, then the one outside, and what
     // either becomes is set without telling its neighbours ("updateFlags & -2").
-    for (LiveFeatures::Edge& edge : lf.edges) {
+    for (worldgen::FeatureWork::Edge& edge : lf.work.edges) {
         const i32* b = edge.box;
         const worldgen::ShapeBox box{b[0], b[1], b[2], b[3], b[4], b[5]};
         worldgen::for_all_faces(worldgen::ShapeBits{edge.shape, box}, [&](i32 x, i32 y, i32 z, u32 dir) {

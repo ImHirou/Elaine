@@ -30,6 +30,8 @@ i32 quantize(i32 v) { return v >> 2 << 2; }
 // What of it goes into one packet: no client takes more than two megabytes in one. (Vanilla sends all in one: under the limit it
 // begins with that is a tenth of this. What somebody makes of the limit with a rule is told in several.)
 constexpr usize kMostAPacket = 1u << 20;
+// How many lists of chunks are framed each as one packet, for whoever has just those.
+constexpr usize kListsAsOne = 8;
 
 }  // namespace
 
@@ -83,35 +85,69 @@ i32 Game::Land::fillbiome(Invocation& in) {
     return count;
 }
 
-// ChunkMap.resendBiomesForChunks: to each player those of the chunks it has been sent, in one packet.
+// ChunkMap.resendBiomesForChunks: to each player those of the chunks it has been sent, in one packet. Those who have the same of
+// them - nearly always everybody who has any - are sent the same bytes, framed once. Of so many lists that differ (a crowd that
+// stands about the edge of a large box) a packet each would be deflated for each player: past the first few every chunk goes by
+// itself, framed once for all who have it.
 void Game::resend_biomes(const std::vector<world::Chunk*>& chunks) {
+    base::ByteBuf bytes;  // the biomes of each
     struct Written {
         i32 x, z;
         usize from, size;
+        base::ByteBuf alone;  // framed, by itself
     };
     std::vector<Written> written;
-    base::ByteBuf bytes;  // (each chunk's once, whoever is sent it)
+    written.reserve(chunks.size());
     for (const world::Chunk* c : chunks) {
         const usize size = world::biomes_wire_size(*c);
-        written.push_back({c->x, c->z, bytes.len, size});
+        written.push_back({c->x, c->z, bytes.len, size, {}});
         bytes.commit(world::put_chunk_biomes(bytes.reserve(size), *c));
     }
     std::vector<cb::ChunksBiomes::Chunk> told;
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (!senders_[pi].has_view) continue;
-        told.clear();
+    const auto frame = [&](const std::vector<u32>& which, base::ByteBuf& out) {
         usize size = 0;
-        for (const Written& w : written) {
-            if (!chunk_tracked(pi, w.x, w.z)) continue;  // ChunkMap.getPlayers(pos, false)
-            if (size + w.size > kMostAPacket) {
-                send(pi, cb::ChunksBiomes{told});
+        told.clear();
+        for (const u32 i : which) {
+            const Written& w = written[i];
+            if (size + w.size > kMostAPacket && !told.empty()) {
+                proto::write_packet(out, s_.compression_threshold, cb::ChunksBiomes{told});
                 told.clear();
                 size = 0;
             }
             told.push_back({w.x, w.z, {bytes.data + w.from, w.size}});
             size += w.size;
         }
-        if (!told.empty()) send(pi, cb::ChunksBiomes{told});
+        if (!told.empty()) proto::write_packet(out, s_.compression_threshold, cb::ChunksBiomes{told});
+    };
+    struct List {
+        std::vector<u32> which;
+        base::ByteBuf frames;
+    };
+    std::vector<List> lists;
+    lists.reserve(kListsAsOne);
+    std::vector<u32> which;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (!senders_[pi].has_view) continue;
+        which.clear();
+        for (u32 i = 0; i < written.size(); ++i)
+            if (chunk_tracked(pi, written[i].x, written[i].z)) which.push_back(i);  // ChunkMap.getPlayers(pos, false)
+        if (which.empty()) continue;
+        auto same =
+            std::find_if(lists.begin(), lists.end(), [&](const List& l) { return l.which == which; });  // (eight at the most)
+        if (same == lists.end() && lists.size() < kListsAsOne) {
+            lists.emplace_back().which = which;
+            same = lists.end() - 1;
+            frame(which, same->frames);
+        }
+        if (LIKELY(same != lists.end())) {
+            out(pi).append(same->frames.data, same->frames.len);
+            continue;
+        }
+        for (const u32 i : which) {
+            base::ByteBuf& alone = written[i].alone;
+            if (alone.len == 0) frame({i}, alone);
+            out(pi).append(alone.data, alone.len);
+        }
     }
 }
 

@@ -261,7 +261,11 @@ class Hub {
     struct Saving {
         SaveWord word;
         u32 waits_for;
+        u32 failures;  // how many of the hub's own writes had gone wrong before it
+        bool handed;   // every game has: what is left is in `files_`
+        u64 files;     // ...up to that write
     };
+    u32 playing() const;  // the games that are there and read their mail, a bit each
     std::vector<Saving> savings_;
 
     bool started_ = false;    // every game has been told to begin its first loop

@@ -524,7 +524,7 @@ void Game::lay_eggs_due() {
 // a portal is about to put elsewhere in this dimension.)
 bool Game::ticks_where_it_is(u32 row) const {
     const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-    return chunk != nullptr && chunk->ticking && !waits_for_exit(row);
+    return chunk != nullptr && chunk->entity_ticking() && !waits_for_exit(row);
 }
 
 // What is passed by where its chunk does not tick: ServerLevel.tick leaves it before commonTick, and nothing of it counts -

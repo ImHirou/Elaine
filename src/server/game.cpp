@@ -736,6 +736,7 @@ void Game::stop_with_the_hub() {
     }
     mail_crossers();  // (what left in a loop that did not end)
     stop_telling_places();
+    stop_saves();
     Assorted::stop(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
@@ -1913,7 +1914,9 @@ void Game::autosave_players() {
     if (UNLIKELY(!ents_.riding.none()) && tick_ % ticks_of(1) == 0) keep_vehicles();
     if (++autosave_at_ >= players_.size()) autosave_at_ = 0;
     if (tick_ - players_[autosave_at_].saved_tick < ticks_of(s_.autosave_seconds)) return;
-    // (`/save-off`: a player whose vehicle is to be in a chunk's bytes first waits for those, and they for `/save-on`.)
+    // (While saving is off no chunk is written that could have the vehicle first, and nobody's file waits for it:
+    // PlayerList.saveAll asks for no level's noSave. Where the server is lost then, what was got off is where the disk had it
+    // last.)
     if (LIKELY(vehicle_let_go(autosave_at_))) mail_player(autosave_at_);
 }
 
@@ -1947,6 +1950,7 @@ void Game::keep_vehicles() {
 // loop, whose own ask again. (In both for a while, then: whoever is read second is passed over, for there is one of a UUID.
 // And one that walks from chunk to chunk meanwhile is kept as any other that does.)
 bool Game::vehicle_let_go(u32 pi) {
+    if (!writes_level()) return true;
     Player& p = players_[pi];
     const u64 asked = std::exchange(p.let_go_tick, 0);
     for (const Uuid& id : p.kept_vehicle) {

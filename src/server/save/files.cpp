@@ -29,6 +29,8 @@ void Files::read(const std::string& path, void* ctx, u64 tag, Done done) {
         done(ctx, tag, it->second.latest, true);
         return;
     }
+    if (UNLIKELY(!failed_.empty()))
+        if (const auto it = failed_.find(path); it != failed_.end()) return done(ctx, tag, it->second, true);
     auto* job = new ReadJob{path, ctx, tag, done, {}, false, {}};
     ++jobs_;
     workers_.submit({&read_work, &read_done, this, job, 0, 0, 0, 0});
@@ -38,14 +40,26 @@ void Files::write(const std::string& path, std::span<const u8> bytes) {
     const auto [it, fresh] = writing_.try_emplace(path);
     Entry& e = it->second;
     e.latest.assign(bytes.begin(), bytes.end());
-    if (fresh)
+    ++writes_;
+    if (fresh) {
+        e.out = writes_;
         start_write(path, e);
-    else
+    } else {
+        if (!e.stale) e.next = writes_;
         e.stale = true;  // goes out when the write before it is back
+    }
+    if (UNLIKELY(!failed_.empty())) failed_.erase(path);
+}
+
+void Files::retry() {
+    if (LIKELY(failed_.empty())) return;
+    std::unordered_map<std::string, std::vector<u8>> again;
+    again.swap(failed_);
+    for (const auto& [path, bytes] : again) write(path, bytes);
 }
 
 void Files::start_write(const std::string& path, const Entry& e) {
-    auto* job = new WriteJob{this, path, e.latest, sync_, {}};
+    auto* job = new WriteJob{this, path, e.latest, sync_ || sync_all_, {}};
     ++jobs_;
     workers_.submit({&write_work, &write_done, this, job, 0, 0, 0, 0});
 }
@@ -105,18 +119,19 @@ void Files::write_done(base::Task& t) {
     auto* job = static_cast<WriteJob*>(t.data);
     Files& f = *job->files;
     --f.jobs_;
-    if (!job->error.empty()) {
+    const bool wrong = !job->error.empty();
+    if (UNLIKELY(wrong)) {
         LOG_ERROR("cannot write %s: %s", job->path.c_str(), job->error.c_str());
-        f.failed_.insert(job->path);
-    } else if (UNLIKELY(!f.failed_.empty())) {
-        f.failed_.erase(job->path);
+        ++f.failures_;
     }
     const auto it = f.writing_.find(job->path);
     if (it != f.writing_.end()) {
         if (it->second.stale) {
             it->second.stale = false;
+            it->second.out = it->second.next;
             f.start_write(it->first, it->second);
         } else {
+            if (UNLIKELY(wrong)) f.failed_[job->path] = std::move(it->second.latest);
             f.writing_.erase(it);
         }
     }

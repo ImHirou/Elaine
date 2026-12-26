@@ -167,7 +167,9 @@ the wanted. It asks the climate and no chunk - what `/fillbiome` made of a place
 **In a world that is there** (`/place`: `worldgen/place.hpp`, `Game::live_run_whole` in `server/blocks/trees.cpp`): the nine chunks about a chunk are lent to
 a `Region` as copies, the generator's own code places in them, and every block it set is then set in the world, in its order and with its flags - so a
 feature, a piece, a processor is written once. What `whole` lends beyond what a tree asks for: the heightmaps of a chunk in the making, primed of the blocks as they are; the light; the
-notes of the pieces (`LiveNotes`, from one chunk to the next); and what it takes back: ticks, block entities, entities. A structure begins with
+sea; the notes of the pieces (`LiveNotes`, from one chunk to the next); and what it takes back: ticks, block entities, entities. What is the game's own hooks' to do is written down
+for it: the edge of every tree (`FeatureWork::edges`), and the blocks whose neighbours are to hear of them (`Region::told`). What a feature asks of the level it asks of the `Region` - the
+light, the sea -, never of a constant that is true while a chunk is made. A structure begins with
 `start_anywhere` ("_ -> true": any biome) and is placed a chunk at a time by `place_start`; where no noise makes the dimension, `Ground` says what it stands on. A new
 type of feature, or a piece that reads something new of the world, is looked at with this in mind: is it in the copy? `gen_features.py`,
 `gen_jigsaw.py` and `gen_templates.py` enter every feature, pool and template of the jar behind those that a biome or a structure names, so

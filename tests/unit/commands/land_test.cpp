@@ -7,7 +7,9 @@
 // the jar's iterators have.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -19,9 +21,11 @@
 #include "world/chunk_codec.hpp"
 #include "world/dimension.hpp"
 #include "worldgen/climate.hpp"
+#include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/names.hpp"
 #include "worldgen/place.hpp"
+#include "worldgen/region.hpp"
 #include "worldgen/template.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
@@ -495,6 +499,60 @@ TEST(Placed, AJigsawGrowsFromAnyPool) {
     // "No starting jigsaw {} found in start pool {}"; and a pool of nothing.
     EXPECT_FALSE(worldgen::jigsaw_parts(in, pool, "minecraft:no_such_name", 3, at, parts));
     EXPECT_FALSE(worldgen::jigsaw_parts(in, worldgen::find_pool("empty"), "minecraft:bottom", 3, at, parts));
+}
+
+// What a placing in copies of a live world's chunks leaves to the game: the edge of a tree, for the game to fit by its own hooks
+// (TreeFeature.place: "StructureTemplate.updateShapeAtEdge") - and whose neighbours are to hear of a block (StructureTemplate:
+// "level.updateNeighborsAt(blockPos, newState.getBlock())"). A chunk in the making leaves nothing: it has nobody to tell.
+TEST(Placed, WhatTheGameHasToDoItselfIsWrittenDown) {
+    const worldgen::NoiseWorld world(20261226);
+    const u16 layers[] = {static_cast<u16>(blk::kBedrock), static_cast<u16>(blk::kDirt), static_cast<u16>(blk::kDirt),
+                          static_cast<u16>(blk::kGrassBlock)};
+    const worldgen::Ground flat{layers, -63};
+    for (const bool live : {true, false}) {
+        std::vector<std::unique_ptr<world::GenChunk>> owned;
+        world::GenChunk* nine[9];
+        for (i32 i = 0; i < 9; ++i) {
+            owned.push_back(std::make_unique<world::GenChunk>());
+            owned.back()->x = i % 3 - 1, owned.back()->z = i / 3 - 1;
+            owned.back()->sections_count = 24;
+            nine[i] = owned.back().get();
+        }
+        const auto work = std::make_unique<worldgen::RegionWork>();
+        worldgen::Region region(*work, world, nine, -1, -1, 3, 3);
+        region.begin(0, 0);
+        for (i32 z = -16; z < 32; ++z)
+            for (i32 x = -16; x < 32; ++x) region.set_block(x, -61, z, static_cast<u16>(blk::kGrassBlock));
+        u64 folded = 0;
+        std::vector<i32> trace;
+        std::vector<u32> flags;
+        if (live) region.set_log(&folded), region.set_trace(&trace), region.set_trace_flags(&flags);
+        worldgen::FeatureWork feature;
+        feature.edge_is_callers = live;
+        worldgen::FeatureRandom random{worldgen::XoroshiroRandom{u64{1}, u64{2}}};
+        ASSERT_TRUE(worldgen::Decorator(region, feature).place_feature(worldgen::find_feature("oak"), random, {8, -60, 8}));
+        ASSERT_EQ(feature.edges.size(), live ? 1u : 0u);
+        if (live) {
+            const i32* box = feature.edges[0].box;
+            EXPECT_EQ(box[1], -60);
+            EXPECT_TRUE(box[0] <= 6 && box[3] >= 10 && box[2] <= 6 && box[5] >= 10 && box[4] >= -56);
+            EXPECT_FALSE(feature.edges[0].shape.empty());
+        }
+        const auto told = [&] {
+            return std::count_if(flags.begin(), flags.end(), [](u32 f) { return (f & worldgen::Region::kTold) != 0; });
+        };
+        EXPECT_EQ(told(), 0);
+        const worldgen::PlaceWorld in{world, &flat, static_cast<u16>(world::find_biome("minecraft:plains"))};
+        worldgen::OwnStart igloo;
+        ASSERT_TRUE(worldgen::start_anywhere(in, worldgen::find_structure("igloo"), 0, 0, igloo));
+        worldgen::place_start(region, feature, random, igloo.start);
+        if (live)
+            EXPECT_GT(told(), 20);
+        else
+            EXPECT_TRUE(flags.empty());
+        EXPECT_EQ(trace.size(), flags.size() * 4);
+        region.discard();
+    }
 }
 
 }  // namespace

@@ -45,6 +45,8 @@ struct Game::Land {
     static const char* not_loaded(Game& g, proto::BlockPos at);
     static bool loaded_block(cmd::Invocation& in, std::string_view name, proto::BlockPos& out);
     static bool placed_at(cmd::Invocation& in, std::string_view name, proto::BlockPos& at);  // ...or where the source is
+    static proto::BlockPos near_world(const Game& g,
+                                      proto::BlockPos at);  // ...no higher and no lower than what is placed looks for ground
     // LevelReader.hasChunksAt over (x0, z0) .. (x1, z1), whichever of two ends is the lesser; and those chunks open to changes.
     static bool chunks_there(Game& g, i32 x0, i32 z0, i32 x1, i32 z1);
     static void open_chunks(Game& g, i32 x0, i32 z0, i32 x1, i32 z1);

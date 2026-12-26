@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/store.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <utility>
 
 #include "base/log.hpp"
 
@@ -42,6 +44,7 @@ struct ChunkStore::OpenJob {
     Region* region;
     std::string path;
     bool create;
+    bool fresh;  // nothing was known of a file
     RegionFile* file = nullptr;
     bool ok = false;
     std::string error;
@@ -56,6 +59,16 @@ struct ChunkStore::WriteJob {
     std::string error;
 };
 
+struct ChunkStore::SyncJob {
+    ChunkStore* store;
+    struct Open {
+        Region* region;
+        base::File fd;
+        std::string error;
+    };
+    std::vector<Open> files;
+};
+
 ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync)
     : workers_(workers), layout_(layout), gen_(gen), dir_(std::move(dir)), sync_(sync) {
     if (gen_.staged()) pipeline_ = std::make_unique<GenPipeline>(workers_, gen_, &made, this);
@@ -64,7 +77,7 @@ ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenera
     std::filesystem::create_directories(dir_, ec);
     if (ec) {
         LOG_ERROR("cannot make %s: %s - the world will not be saved", dir_.c_str(), ec.message().c_str());
-        failed_ = true;
+        ++failures_;
     }
     // The regions that exist: asked of the directory once, so that a chunk of a region that has no
     // file is known to be the generator's without touching the disk.
@@ -389,9 +402,10 @@ void ChunkStore::load_done(base::Task& t) {
 // ---------------------------------------------------------------------------- regions
 
 void ChunkStore::start_open(Region& r, bool create) {
+    const bool fresh = r.state == Region::kNone;
     r.state = Region::kOpening;
     r.want_create = create;
-    auto* job = new OpenJob{this, &r, path_of(r), create, nullptr, false, {}};
+    auto* job = new OpenJob{this, &r, path_of(r), create, fresh, nullptr, false, {}};
     ++jobs_;
     workers_.submit({&open_work, &open_done, this, job, 0, 0, 0, 0}, 1);
 }
@@ -417,10 +431,16 @@ void ChunkStore::open_done(base::Task& t) {
         delete job->file;
         if (job->error.empty()) {
             r.state = Region::kNone;  // the file is gone: its chunks are the generator's
+        } else if (job->fresh) {
+            // There is no such file, and none can be made now - the disk is full, it may be: what waits for it waits on.
+            r.state = Region::kNone;
+            r.retry_at = s.now_ + kRetryAfter;
+            ++s.failures_;
+            LOG_ERROR("%s - %zu chunk(s) wait to be written again", job->error.c_str(), r.pending.size());
         } else {
             // A region that cannot be read is not written either: whatever is in it stays as it is.
             r.state = Region::kFailed;
-            s.failed_ = true;
+            ++s.failures_;
             LOG_ERROR("%s - its chunks are generated anew and will not be saved", job->error.c_str());
         }
     }
@@ -452,19 +472,78 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     blob->len = static_cast<u32>(bytes.size());
     copy_bytes(blob->data(), bytes.data(), bytes.size());
     const u16 index = local_of(cx, cz);
+    ++saves_;
     for (Item& it : r.pending) {
         if (it.index != index) continue;
         release(it.blob);
-        it.blob = blob;
+        it.blob = blob;  // (its `save` stays: these bytes are what that one waits for as well)
         return;
     }
+    wait_again(r, {index, blob, saves_});
+}
+
+// Into what waits for its region.
+void ChunkStore::wait_again(Region& r, const Item& it) {
     if (r.pending.empty()) r.first_pending = now_;
-    r.pending.push_back({index, blob});
+    r.pending.push_back(it);
+    r.oldest = std::min(r.oldest, it.save);
     ++waiting_;
     if (!r.listed) {
         r.listed = true;
         dirty_.push_back(&r);
     }
+}
+
+u64 ChunkStore::flush() {
+    flush_to_ = saves_;
+    for (Region* r : dirty_) r->retry_at = 0;
+    if (!sync_ && persistent()) sync_wanted_ = true;
+    return flush_to_;
+}
+
+bool ChunkStore::all_written(u64 mark) const {
+    for (const Region* r : dirty_)
+        if (r->oldest <= mark) return false;
+    for (const Region* r : writing_)
+        if (r->oldest_out <= mark) return false;
+    return true;
+}
+
+bool ChunkStore::flushed(u64 mark) const { return !sync_wanted_ && !syncing_ && all_written(mark); }
+
+// Of a store whose writes are left to the kernel: the files that are open are synced behind a flush. (One that was closed since
+// nobody has written to for a minute, and what was, the kernel has written by then.)
+void ChunkStore::start_sync() {
+    sync_wanted_ = false;
+    auto* job = new SyncJob{this, {}};
+    for (auto& [key, r] : regions_)
+        if (r->state == Region::kOpen) {
+            ++r->readers;  // (it stays open)
+            job->files.push_back({r, r->file->fd, {}});
+        }
+    if (job->files.empty()) return delete job;
+    syncing_ = true;
+    ++jobs_;
+    workers_.submit_long({&sync_work, &sync_done, this, job, 0, 0, 0, 0}, static_cast<u32>(4 * job->files.size()));
+}
+
+void ChunkStore::sync_work(base::Task& t) {
+    for (SyncJob::Open& f : static_cast<SyncJob*>(t.data)->files)
+        if (!base::sync_file(f.fd)) f.error = base::file_error();
+}
+
+void ChunkStore::sync_done(base::Task& t) {
+    auto* job = static_cast<SyncJob*>(t.data);
+    ChunkStore& s = *job->store;
+    --s.jobs_;
+    s.syncing_ = false;
+    for (const SyncJob::Open& f : job->files) {
+        --f.region->readers;
+        if (f.error.empty()) continue;
+        ++s.failures_;
+        LOG_ERROR("%s cannot be synced: %s", s.path_of(*f.region).c_str(), f.error.c_str());
+    }
+    delete job;
 }
 
 bool ChunkStore::written(i32 cx, i32 cz) {
@@ -480,7 +559,9 @@ void ChunkStore::hurry(i32 cx, i32 cz) {
 void ChunkStore::start_write(Region& r) {
     r.writing = true;
     r.urgent = false;
-    auto* job = new WriteJob{this, &r, r.file, {}, sync_, false, {}};
+    writing_.push_back(&r);
+    auto* job = new WriteJob{this, &r, r.file, {}, sync_ || r.oldest <= flush_to_, false, {}};
+    r.oldest_out = std::exchange(r.oldest, kNoSave);
     job->items.swap(r.pending);
     waiting_ -= job->items.size();
     // The loads that come while it is written are served from these bytes.
@@ -512,6 +593,8 @@ void ChunkStore::write_done(base::Task& t) {
     Region& r = *job->region;
     --s.jobs_;
     r.writing = false;
+    r.oldest_out = kNoSave;
+    std::erase(s.writing_, &r);
     r.last_used = s.now_;
     if (job->ok) {
         std::memcpy(r.index.get(), r.file->table, sizeof r.file->table);
@@ -528,7 +611,7 @@ void ChunkStore::write_done(base::Task& t) {
     } else {
         // Not written: the bytes wait again, behind whatever newer ones came in the meantime.
         LOG_ERROR("%s: %s - %zu chunk(s) wait to be written again", s.path_of(r).c_str(), job->error.c_str(), job->items.size());
-        s.failed_ = true;
+        ++s.failures_;
         r.retry_at = s.now_ + kRetryAfter;
         for (const Item& it : job->items) {
             std::erase_if(r.in_flight, [&](const Item& o) {
@@ -536,17 +619,15 @@ void ChunkStore::write_done(base::Task& t) {
                 s.release(o.blob);
                 return true;
             });
-            if (find(r.pending, it.index)) {
+            const auto newer =
+                std::find_if(r.pending.begin(), r.pending.end(), [&](const Item& o) { return o.index == it.index; });
+            if (newer != r.pending.end()) {
+                newer->save = std::min(newer->save, it.save);
+                r.oldest = std::min(r.oldest, it.save);
                 s.release(it.blob);
                 continue;
             }
-            if (r.pending.empty()) r.first_pending = s.now_;
-            r.pending.push_back(it);
-            ++s.waiting_;
-        }
-        if (!r.pending.empty() && !r.listed) {
-            r.listed = true;
-            s.dirty_.push_back(&r);
+            s.wait_again(r, it);
         }
     }
     delete job;
@@ -565,14 +646,19 @@ void ChunkStore::tick(u64 now) {
         }
         ++i;
         if (r.writing || now < r.retry_at) continue;
-        if (!flush_ && !r.urgent && now - r.first_pending < kWriteDelay && r.pending.size() < kWriteAtOnce) continue;
+        if (!flush_ && r.oldest > flush_to_ && !r.urgent && now - r.first_pending < kWriteDelay &&
+            r.pending.size() < kWriteAtOnce)
+            continue;
         switch (r.state) {
             case Region::kNone:
             case Region::kClosed: start_open(r, true); break;
             case Region::kOpening: break;
             case Region::kOpen: start_write(r); break;
             case Region::kFailed:
-                LOG_ERROR("%s: %zu chunk(s) are not saved", path_of(r).c_str(), r.pending.size());
+                LOG_ERROR("%s cannot be read, and is left as it is: %zu chunk(s) are not saved", path_of(r).c_str(),
+                          r.pending.size());
+                ++failures_;
+                r.oldest = kNoSave;
                 for (const Item& it : r.pending) release(it.blob);
                 waiting_ -= r.pending.size();
                 r.pending.clear();
@@ -581,6 +667,7 @@ void ChunkStore::tick(u64 now) {
         }
     }
     if (flush_ && waiting_ == 0) flush_ = false;
+    if (UNLIKELY(sync_wanted_) && !syncing_ && all_written(flush_to_)) start_sync();
     if (now % 200 == 0) {
         for (auto& [key, r] : regions_) {
             if (r->state != Region::kOpen || r->readers || r->writing || !r->pending.empty() || !r->in_flight.empty()) continue;

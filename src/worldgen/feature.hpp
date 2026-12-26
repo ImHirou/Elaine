@@ -68,11 +68,17 @@ struct FeatureWork {
     };
     std::vector<Limb> fancy;
     std::vector<u64> shape;  // the blocks of the tree, a bit a block of its box (BitSetDiscreteVoxelShape)
-    i32 tree_box[6] = {};    // ...and the box, of the last tree that was placed: x0, y0, z0, x1, y1, z1
     // The tree is placed in a copy of the live world (server/blocks/trees.cpp): what its blocks and the ones beside them
     // become of each other (StructureTemplate.updateShapeAtEdge) is for the game to say, by its own hooks. (A structure that is
     // placed there may fill the block at the world's floor, which one that generates leaves alone: placing.hpp.)
     bool edge_is_callers = false;
+    // ...of every tree that was placed so - by its feature, by one that picks a tree, by a pool's -, in their order: the box (x0,
+    // y0, z0, x1, y1, z1) and which of its blocks are the tree's (`shape`).
+    struct Edge {
+        i32 box[6];
+        std::vector<u64> shape;
+    };
+    std::vector<Edge> edges;
     base::ByteBuf tag;  // a block entity's tag while it is written (a nest's bees)
 
     // Caves (cave.cpp).
