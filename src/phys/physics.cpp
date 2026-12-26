@@ -1228,15 +1228,22 @@ bool can_fall(World& w, const Kind& k, const Motion& m, const Body& b, double dx
 // Player.maybeBackOffFromEdge, of a move that does not go up: who stands, or is no deeper over the ground than a step, goes on
 // only as far as there is something to step down to - a twentieth of a block less, again and again, along x, along z, and
 // then along both. What it would have gone it keeps as its velocity: it has run into nothing.
-void back_off_from_edge(World& w, const Kind& k, const Motion& m, const Body& b, double& dx, double& dz) {
+//
+// `enough`: no more of the way, squared, than this has to be taken off to know what comes of it - what a packet says is "wrongly"
+// by then (player_moved). Else each twentieth of a block of a way as long as a client likes is asked for, along x, along z and
+// along both.
+void back_off_from_edge(World& w, const Kind& k, const Motion& m, const Body& b, double& dx, double& dz,
+                        double enough = std::numeric_limits<double>::infinity()) {
     const double step = static_cast<double>(k.max_up_step);
     // isAboveGround(maxDownStep)
     if (!b.on_ground && (b.fall_distance >= step || can_fall(w, k, m, b, 0, 0, step - b.fall_distance))) return;
     const double x = std::copysign(0.05, dx), z = std::copysign(0.05, dz);  // "Math.signum(deltaX) * 0.05"
     const auto less = [](double d, double by) { return std::fabs(d) <= 0.05 ? 0.0 : d - by; };
-    while (dx != 0 && can_fall(w, k, m, b, dx, 0, step)) dx = less(dx, x);
-    while (dz != 0 && can_fall(w, k, m, b, 0, dz, step)) dz = less(dz, z);
-    while (dx != 0 && dz != 0 && can_fall(w, k, m, b, dx, dz, step)) dx = less(dx, x), dz = less(dz, z);
+    const double all_x = dx, all_z = dz;
+    const auto goes_on = [&] { return (all_x - dx) * (all_x - dx) + (all_z - dz) * (all_z - dz) <= enough; };
+    while (dx != 0 && goes_on() && can_fall(w, k, m, b, dx, 0, step)) dx = less(dx, x);
+    while (dz != 0 && goes_on() && can_fall(w, k, m, b, 0, dz, step)) dz = less(dz, z);
+    while (dx != 0 && dz != 0 && goes_on() && can_fall(w, k, m, b, dx, dz, step)) dx = less(dx, x), dz = less(dz, z);
 }
 
 }  // namespace
@@ -2642,9 +2649,9 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     }
     b.on_ground = own.on_ground;
     const double far = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-    if (UNLIKELY(k.carefully) && !k.flies && !(way[1] > 0) && (way[0] != 0 || way[2] != 0) && far <= kFarthestSneak) {
+    if (UNLIKELY(k.carefully) && !k.flies && !(way[1] > 0) && (way[0] != 0 || way[2] != 0)) {
         const double x = way[0], z = way[2];
-        back_off_from_edge(w, k, at, b, way[0], way[2]);
+        back_off_from_edge(w, k, at, b, way[0], way[2], kEnoughBeside);
         as_said &= way[0] == x && way[2] == z;
     }
     double mv[3] = {way[0], way[1], way[2]};

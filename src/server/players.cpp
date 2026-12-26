@@ -145,7 +145,13 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     // of the player has it land again in the tick. So does its body's own travel here; to the rest of
     // the game the ground a teleport put it on stays under it.
     const u16 on_ground = ents_.flags[pi] & flag::kOnGround;
-    on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true, false);
+    // Its client has the question with the end of the loop it was asked in, at the soonest: an answer in the same one is guessed
+    // - the numbers go up by one -, by who has been put back and will not wait for it. It is an answer, and the place in it
+    // nobody's word: else each of the 256 packets that a client has read in a loop could be a way to be looked at, for none of
+    // them is a place of a tick of its own (receivedPositionThisTick). Vanilla looks at each.
+    const bool guessed = p.awaiting_loop == tick_;
+    const double at[3] = {guessed ? p.awaited[0] : a.x, guessed ? p.awaited[1] : a.y, guessed ? p.awaited[2] : a.z};
+    on_move(pi, sb::MovePlayer{at[0], at[1], at[2], a.yaw, a.pitch, 0}, true, true, false);
     ents_.flags[pi] |= on_ground;
 }
 
@@ -731,6 +737,7 @@ void Game::await_answer(u32 pi) {
     p.awaiting_teleport = true;
     p.awaited = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
     p.awaiting_since = p.ticks;
+    p.awaiting_loop = tick_;
 }
 
 // ServerGamePacketListenerImpl.resetPosition: where it is now is where it is - as its tick begins, and where a teleport that

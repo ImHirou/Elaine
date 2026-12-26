@@ -284,6 +284,7 @@ class Game {
         bool awaiting_teleport = false;
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
         u32 awaiting_since = 0;           // awaitingTeleportTime, of its `ticks`: asked again twenty later (Game::awaits_answer)
+        u64 awaiting_loop = kNever;  // ...and in which loop of the server's it was asked: none hears of it before that is over
         // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
         u8 view_asked = 0;
         bool keepalive_pending = false;

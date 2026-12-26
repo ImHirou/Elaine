@@ -709,9 +709,10 @@ inline constexpr double kFarthestSquared = 4.0 * (5 * 300.0 + 3 * kFastest * kFa
 // up a step then. A client's own steps are in what it says: up first, and then along.) Ten blocks askew, which is as far as a
 // client without a velocity is believed, are seven hundred.
 inline constexpr double kCellsAtOnce = 1024.0;
-// ...and further than this, squared, nobody looks whether one that sneaks goes over an edge (Player.maybeBackOffFromEdge): that
-// asks again for each twentieth of a block, along each axis. Who sneaks goes a tenth of one.
-inline constexpr double kFarthestSneak = 16.0 * 16.0;
+// ...and of the way of one that sneaks at an edge (Player.maybeBackOffFromEdge) no more is taken off, squared, than makes it
+// "wrongly"
+// - more than 0.0625 - whatever follows: five twentieths of a block are at that to the last bit, six are over it.
+inline constexpr double kEnoughBeside = 0.07;
 
 // So many jumps of one that sprints push it on in one tick of the server's, by 0.2 each (LivingEntity.jumpFromGround); any more
 // lift it, and cost what a jump costs, and push no further. Vanilla has no end to them, and nothing comes off a velocity between

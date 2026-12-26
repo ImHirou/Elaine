@@ -464,6 +464,19 @@ TEST(Moves, WhoSneaksGoesOverNoEdge) {
     TAKEN(t.goes(p, 0.75, 0, 0, true));  // as far as it still stands on it
     WRONG_AND_BACK(t.goes(p, 0.5, 0, 0, true));
     TAKEN(t.goes(p, 0.1, 0, 0, true));  // ...a tenth over it is none of the server's business
+    // As far as a packet goes at all: what is taken off is looked for no longer than until it is wrongly, along either axis or
+    // both.
+    for (const auto& [x, z] : {std::pair{9.0, 0.0}, {0.0, -9.0}, {6.0, 6.0}, {-40.0, 13.0}, {3.0e6, 0.5}}) {
+        t.stands(p, 0.5, kGround + 3.0, 0.5);
+        WRONG_AND_BACK(t.goes(p, x, 0, z, true));
+        t.excused = true;
+        TAKEN(t.goes(p, x, 0, z, false));
+        t.excused = false;
+    }
+    t.stands(p, 0.5, kGround + 3.0, 0.5);
+    TAKEN(t.goes(p, 0.98, 0, 0, true));  // four twentieths are taken off: 0.2 beside
+    t.stands(p, 0.5, kGround + 3.0, 0.5);
+    WRONG_AND_BACK(t.goes(p, 1.09, 0, 0, true));  // six
     t.kind.carefully = false;
     t.stands(p, 0.5, kGround + 3.0, 0.5);
     TAKEN(t.goes(p, 1.25, 0, 0, false));

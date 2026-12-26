@@ -345,6 +345,31 @@ def moves_before_it_has_answered_and_is_asked_again(srv: Server):
     assert _moves_says(b, (5.0, -60.0, 4.5)) == [] and _moves_near(_moves_seen(a, b), (5.0, -60.0, 4.5)), _moves_seen(a, b)
 
 
+@test(gamemode="survival")
+def moves_with_an_answer_it_cannot_have_heard_of(srv: Server):
+    """What a loop of the server's says a client hears when that is over. One that answers in the same - the next number is easily
+    guessed - has answered, and is where it was put, wherever it says that it is by then: the place in an answer is held to none a tick,
+    and is no way to have the server look at one for each packet."""
+    a, b = _moves_start(srv, "Bob")
+    _moves_blocks(srv, *(((12, y, 8), "stone") for y in (-60, -59)))
+    start = (10.5, -60.0, 8.5)
+    b.leaps = True
+    ended = []
+    for _ in range(6):          # (one write is read in one loop as a rule, and now and then in two: then the answer is none that was guessed)
+        _moves_sent(srv, b, "Bob", *start)
+        b.send("move_player_pos", struct.pack(">dddB", 13.5, -60.0, 8.5, 1))
+        (tp,) = _moves_back(b)
+        assert tp["pos"] == start, tp
+        b.send_together(("move_player_pos", struct.pack(">dddB", 13.5, -60.0, 8.5, 1)),
+                        ("accept_teleportation", varint(tp["id"] + 1) + struct.pack(">dddff", 7.5, -60.0, 8.5, 0.0, 0.0)))
+        told = _moves_back(b, answers=False)
+        assert [t["pos"] for t in told] == [start], told
+        ended.append(_moves_seen(a, b))
+    where_it_was = [at for at in ended if _moves_near(at, start)]
+    assert len(where_it_was) >= 4 and all(_moves_near(at, start) or _moves_near(at, (7.5, -60.0, 8.5)) for at in ended), ended
+    assert _moves_says(b, (9.0, -60.0, 8.5)) == [] and _moves_near(_moves_seen(a, b), (9.0, -60.0, 8.5)), "it has answered"
+
+
 def _moves_walks(srv: Server, clients: tuple, names: tuple, runs: list, ticks: int, at_once: int = 1, **size) -> int:
     """`runs`: (what it is, where it begins, how it is turned, its keys, the walls about it) of each walk; as many at a time as there are
     clients, each by a body of its own, which says what LocalPlayer.sendPosition would: nobody may be put back. How many packets
