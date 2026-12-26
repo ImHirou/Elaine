@@ -77,16 +77,25 @@ def waypoints_two_are_on_each_others_bars(srv: Server):
 @test()
 def waypoints_far_off_are_a_chunk_and_then_a_way(srv: Server):
     """Beyond the chunks of a view it is the chunk one is in, beyond 332 blocks which way it is - and of that nothing is said until it
-    has turned by half a degree. To each of the two the other is as far."""
+    has turned by half a degree. What one knows of who stands still does not change with one's own way: it is another when that one goes
+    two blocks at once, or is there anew (WaypointTransmitter.BlockConnection.isBroken asks where the source was, not who receives)."""
     (a, b), (_, jb) = _waypoints_start(srv, "Alice", "Bob")
     _waypoints_quiet(a, b)
-    walk_to_chunk(b, jb, 56.5, 8.5, 2)
+    sent_to_chunk(srv, b, jb, "Bob", 56.5, -60.0, 8.5)
     settle(a, b)
-    bob, alice = mc.offline_uuid("Bob"), mc.offline_uuid("Alice")
-    assert (a.waypoints[bob]["kind"], a.waypoints[bob]["at"]) == ("chunk", (3, 0)), a.waypoints
-    assert (b.waypoints[alice]["kind"], b.waypoints[alice]["at"]) == ("chunk", (0, 0)), b.waypoints
+    assert _waypoints_news(a, "Bob") == [("track", "Bob", "chunk", (3, 0))]
+    assert _waypoints_news(b, "Alice") == [], "she has not moved: the block she is on is known"
+    a.go(10.5, -60.0, 8.5)
+    settle(a, b)
+    assert _waypoints_news(b, "Alice") == [("track", "Alice", "chunk", (0, 0))]
+    a.go(8.5, -60.0, 8.5)
+    settle(a, b)
     sent_to_chunk(srv, b, jb, "Bob", 408.5, -60.0, 8.5)
     settle(a, b)
+    assert _waypoints_news(b, "Alice") == [], "...nor her chunk"
+    for hides in (INPUT_SHIFT, 0):
+        a.send("player_input", bytes([hides]))
+        settle(a, b)
 
     def told(c: Client, name: str, angle: float) -> None:
         news = _waypoints_news(c, name)
@@ -227,8 +236,8 @@ def waypoints_are_listed_and_painted(srv: Server):
 
     # ---- who is none, and what is none.
     run_command(a, 'summon item 9.5 -60 12.5 {PickupDelay:32767s,Item:{id:"minecraft:stone",count:1}}')
-    assert _waypoints_say(a, "waypoint modify @e[type=item,x=9,y=-60,z=12,distance=..9] color red", b) == failure(tr("argument.waypoint.invalid"))
-    assert _waypoints_say(a, "waypoint modify @e[type=pig,x=9,y=-60,z=12,distance=..9] color red", b) == failure(tr("argument.entity.notfound.entity"))
+    assert _waypoints_say(a, "waypoint modify @e[type=item,x=9,y=-60,z=12,distance=..9,limit=1] color red", b) == failure(tr("argument.waypoint.invalid"))
+    assert _waypoints_say(a, "waypoint modify @e[type=pig,x=9,y=-60,z=12,distance=..9,limit=1] color red", b) == failure(tr("argument.entity.notfound.entity"))
     for word, why in (("12", tr("argument.hexcolor.invalid", "12")), ("12G", tr("command.exception", 'Error at index 0 in: "G"')),
                       ("123x56", tr("command.exception", 'Error at index 1 in: "3x"'))):
         line = "waypoint modify Bob color hex " + word
@@ -358,6 +367,7 @@ def waypoints_are_of_a_dimension(srv: Server):
     assert _waypoints_news(a, "Bob") == [("untrack", "Bob", "empty", None)] and b.waypoints == {}
     b.recv_pending_chat()
     come_back(b)
+    b.send("player_loaded")     # (nothing hurts it before: ServerPlayer.isInvulnerableTo)
     settle(a, b)
     assert _waypoints_news(a, "Bob") == [("track", "Bob", kind, at, 0xFF5555, "minecraft:bowtie")]
     assert b.waypoints[mc.offline_uuid("Alice")]["at"] == at
@@ -446,8 +456,8 @@ def waypoints_of_who_stays_stay(srv: Server):
 
 @test(chunk_unload_seconds=1)
 def waypoints_go_with_their_chunk(srv: Server):
-    """A mob that is one is none while its chunk is out of the world - who went far away has the way to it until then -, and is there
-    again with its chunk."""
+    """A mob that is one is none while its chunk is out of the world, and is there again with its chunk. Who went far away knows the block
+    it stands on until then: it has not moved."""
     (a,), (ja,) = _waypoints_start(srv, "Alice")
     sent_to_chunk(srv, a, ja, "Alice", 408.5, SPAWN[1], 8.5)
     srv.console(f'summon pig 410.5 -60 8.5 {{PersistenceRequired:1b,attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:waypoint_transmit_range",base:1000.0d}}]}}')
@@ -458,9 +468,7 @@ def waypoints_go_with_their_chunk(srv: Server):
     assert _waypoints_news(a) == there
     sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
     pass_ticks((a,), lambda got: a.waypoints == {}, ticks=4000)
-    way, gone = _waypoints_news(a)
-    assert way[:3] == ("track", pig, "azimuth") and abs(way[3] - math.atan2(8.5 - 410.5, 0.0)) < 2e-5, way
-    assert gone == ("untrack", pig, "empty", None)
+    assert _waypoints_news(a) == [("untrack", pig, "empty", None)]
     sent_to_chunk(srv, a, ja, "Alice", 408.5, SPAWN[1], 8.5)
     pass_ticks((a,), lambda got: pig in a.waypoints, ticks=2000)
     assert _waypoints_news(a) == there
