@@ -46,7 +46,8 @@ overlays or filters.
 - A pack's `filter` takes away what the packs *below* it have, whatever kind it is, never its own.
 - Identifiers come in the order of `Identifier.compareTo`: by the path, then the namespace.
 - **The jar's own files lie among them**: they are the pack `vanilla`, which has its place in the order like any other. What a pack below it says of a name the jar has does not count; what a filter over it takes away is
-  not there. `own(resource)` says of a file that it is the jar's.
+  not there. `own(resource)` says of a file that it is the jar's. (A loot table, a predicate, a number that is the jar's still has its name in the `Library` and nothing behind it, and is
+  read when somebody asks for it: `mining-and-loot.md`.)
 
 ## The jar's own
 

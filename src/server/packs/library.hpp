@@ -6,6 +6,7 @@
 // Nothing in it is a thread's own: a stack's components are bytes here, never an item::PatchId.
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -36,11 +37,45 @@ struct FunctionTag {
     std::string id;
     std::vector<u32> functions;  // indices into Library::functions
 };
-// Something the packs have under a name.
+// Something that has a name.
 template <class T>
 struct Entry {
     std::string id;
     std::shared_ptr<const T> what;
+};
+
+// The loot tables and all they are made of (ReloadableServerRegistries). Whoever looks for one by its name asks
+// server/items/jar_loot.hpp, which knows the jar's as well.
+struct Loot {
+    // Of a registry that the packs touch (Resources::touched) all that there is, by its name: what a pack says it is, or nothing
+    // where it is the jar's still. What is not there is nowhere: a filter has taken the jar's away. Of one that no pack touches
+    // nothing, and what there is is the jar's.
+    template <class T>
+    struct Registry {
+        bool touched = false;
+        std::vector<Entry<T>> all;  // sorted by name
+
+        const Entry<T>* find(std::string_view id) const {
+            const auto at = std::lower_bound(all.begin(), all.end(), id,
+                                             [](const Entry<T>& e, std::string_view name) { return e.id < name; });
+            return at != all.end() && at->id == id ? &*at : nullptr;
+        }
+        // What a pack says it is; null: no pack does.
+        const T* named(std::string_view id) const {
+            const Entry<T>* const at = find(id);
+            return at ? at->what.get() : nullptr;
+        }
+    };
+    Registry<LootTable> tables;
+    Registry<LootCondition> predicates;
+    Registry<ItemModifier> modifiers;
+    Registry<SlotSource> slot_sources;
+    Registry<LootNumber> ints, floats;  // context_int_provider/, context_float_provider/
+    // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
+    // this, when all above is in it. Empty: none is.
+    std::vector<bool> tables_changed;
+
+    static const std::shared_ptr<const Loot>& none();  // no pack has any
 };
 
 // What a client is told of the packs as it joins, and has to be told anew where it is another than it was: of each part the
@@ -59,30 +94,11 @@ struct Library {
     // Each sorted by its id.
     std::vector<Function> functions;
     std::vector<FunctionTag> function_tags;
-    std::vector<Entry<LootCondition>> predicates;
-    std::vector<Entry<ItemModifier>> modifiers;
-    std::vector<Entry<LootTable>> loot_tables;       // (the packs' own: the jar's are read by server/items/jar_loot.hpp)
-    std::vector<Entry<SlotSource>> slot_sources;     // slot_source/
-    std::vector<Entry<LootNumber>> int_providers;    // context_int_provider/
-    std::vector<Entry<LootNumber>> float_providers;  // context_float_provider/
-    // What a pack's filter has taken away of the jar's own, "predicate/minecraft:tool/can_shear", and no pack has another of:
-    // there is none of that name (server/items/jar_loot.cpp asks). Of a loot table one that makes nothing is above, for the game
-    // to draw from.
-    std::vector<std::string> gone;
-    // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
-    // this, when all above is in it. Empty: none is.
-    std::vector<bool> tables_changed;
+    std::shared_ptr<const Loot> loot = Loot::none();  // never null
 
     // By an id in full; null: there is none.
     const Function* function(std::string_view id) const;
     const FunctionTag* function_tag(std::string_view id) const;
-    const LootCondition* predicate(std::string_view id) const;
-    const ItemModifier* modifier(std::string_view id) const;
-    const LootTable* loot_table(std::string_view id) const;
-    const SlotSource* slot_source(std::string_view id) const;
-    const LootNumber* number(std::string_view id, bool whole) const;  // of int_providers, or of float_providers
-    // Asked by whoever would ask the jar, having found nothing above.
-    bool took_away(std::string_view registry, std::string_view id) const;
 };
 
 // Library::parts of `now`, which comes after `last`.

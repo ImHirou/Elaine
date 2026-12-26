@@ -88,4 +88,21 @@ std::string_view OwnPack::text(u32 kind, u32 file) const {
     return t.each[file];
 }
 
+OwnFiles OwnPack::take(u32 kind) {
+    const std::vector<std::string_view>& names = kinds_[kind].names;
+    usize size = 0;
+    for (const std::string_view name : names) size += name.size();
+    OwnFiles out;
+    out.names = std::make_unique_for_overwrite<char[]>(size);
+    out.all.reserve(names.size());
+    char* to = out.names.get();
+    for (u32 i = 0; i < names.size(); ++i) {
+        out.all.push_back({{to, names[i].size()}, text(kind, i)});
+        to = std::copy(names[i].begin(), names[i].end(), to);
+    }
+    out.texts = std::move(texts_[kind].all);
+    texts_[kind].each.clear();
+    return out;
+}
+
 }  // namespace server::packs

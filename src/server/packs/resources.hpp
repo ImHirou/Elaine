@@ -90,7 +90,6 @@ class Resources {
         return open_[r.pack]->read(r.file, may_, bytes, why);
     }
 
-    bool has_own() const { return own_ >= 0; }  // the jar's are among them (a test may leave them out)
     // It is the jar's own file: what stands in it is what this server's tables were made of.
     bool own(const Resource& r) const { return static_cast<i32>(r.pack) == own_; }
     // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or has touched one of the

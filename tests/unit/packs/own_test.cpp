@@ -64,3 +64,20 @@ TEST(OwnPack, ItsEntriesAreInTheOrderOfTheirNumbers) {
     same("worldgen/biome", reg::worldgen_biome::kNames);
     same("dimension_type", reg::dimension_type::kNames);
 }
+
+// server/items/jar_loot.cpp asks the jar for four of the six registries of loot.
+TEST(OwnPack, HasNoLootOfTheOthers) {
+    OwnPack jar;
+    for (const char* none : {"item_modifier", "slot_source"}) EXPECT_EQ(jar.kind_of(none), OwnPack::kNone) << none;
+    // A kind is handed over whole, and stays when the pack is gone.
+    const OwnFiles predicates = [&] {
+        OwnPack another;
+        return another.take(another.kind_of("predicate"));
+    }();
+    const u32 kind = jar.kind_of("predicate");
+    ASSERT_EQ(predicates.all.size(), jar.kinds()[kind].names.size());
+    for (u32 i = 0; i < predicates.all.size(); ++i) {
+        EXPECT_EQ(predicates.all[i].name, jar.kinds()[kind].names[i]);
+        EXPECT_EQ(predicates.all[i].text, jar.text(kind, i));
+    }
+}

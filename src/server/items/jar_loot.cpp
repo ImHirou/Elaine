@@ -6,12 +6,14 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <unordered_set>
 
 #include "item/components.hpp"
 #include "proto/gen/current.hpp"
-#include "proto/wire.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/packs/json.hpp"
 #include "server/packs/library.hpp"
+#include "server/packs/own.hpp"
 
 #include PROTO_GEN_LOOT_DATA_HPP
 
@@ -21,18 +23,16 @@ namespace data = proto::gen::loot_data;
 
 namespace {
 
-constexpr std::string_view kSpace = "minecraft:";
-
-// Those of one registry the jar has: where each lies, and what it was read as.
+// Those of one registry the jar has: what stands in the file of each, and what it was read as.
 struct Jar {
     struct One {
-        std::string_view name;
-        std::span<const u8> tag;  // the network form
+        std::string_view name, text;  // JSON
         mutable std::atomic<const void*> read{nullptr};
         mutable std::atomic<bool> unread{false};  // it was tried, and is not read here
-        One() = default;
-        One(One&& o) noexcept : name(o.name), tag(o.tag) {}
+        One(std::string_view of, std::string_view json) : name(of), text(json) {}
+        One(One&& o) noexcept : name(o.name), text(o.text) {}
     };
+    packs::OwnFiles files;
     std::vector<One> all;  // sorted by name
 
     const One* named(std::string_view id) const {
@@ -40,24 +40,24 @@ struct Jar {
         return at != all.end() && at->name == id ? &*at : nullptr;
     }
 };
-enum Kind : u32 { kTables, kPredicates, kInts, kFloats, kKinds };  // (gen_loot_data.REGISTRIES)
+// (Of item modifiers and slot sources the jar has none: OwnPack.HasNoLootOfTheOthers looks.)
+enum Kind : u32 { kTables, kPredicates, kInts, kFloats, kKinds };
+constexpr LootRegistry kRegistries[kKinds] = {LootRegistry::kTable, LootRegistry::kPredicate, LootRegistry::kInt,
+                                              LootRegistry::kFloat};
 
+// Unpacked when somebody first asks for one of them, all four: two milliseconds.
 const Jar& jar(Kind kind) {
     // (Never taken down: what has been read of it - read_once - stays for good, and hangs in it.)
     static const std::vector<Jar>& jars = *new const std::vector<Jar>([] {
+        packs::OwnPack own;
         std::vector<Jar> made(kKinds);
-        proto::Reader in(data::kBlob, sizeof data::kBlob);
-        for (Jar& j : made) {
-            const u32 n = in.varint();
-            j.all.reserve(n);
-            for (u32 i = 0; i < n && in.ok; ++i) {
-                Jar::One& o = j.all.emplace_back();
-                o.name = in.str(~0u);
-                o.tag = in.bytes(in.varint());
-            }
+        for (u32 k = 0; k < kKinds; ++k) {
+            Jar& j = made[k];
+            j.files = own.take(own.kind_of(loot_folder(kRegistries[k])));
+            j.all.reserve(j.files.all.size());
+            for (const packs::OwnFiles::One& f : j.files.all) j.all.emplace_back(f.name, f.text);
         }
-        if (!in.ok || in.remaining() != 0 || made[kTables].all.size() != data::kTables)
-            std::abort();  // generated data is corrupt
+        if (made[kTables].all.size() != data::kTables) std::abort();  // generated data is corrupt
         return made;
     }());
     return jars[kind];
@@ -77,10 +77,14 @@ const T* read_once(const Jar::One* one, const Read& read) {
         store = std::make_unique<item::Patches>();
         lent = std::make_unique<item::ThreadPatches>(*store);
     }
+    packs::Json json;
+    base::ByteBuf tag;
     nbt::Doc doc;
     std::string why;
     auto made = std::make_unique<T>();
-    if (doc.parse(one->tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || !read(doc.root(), *made, why)) {
+    if (!json.parse(one->text, why) || !packs::to_tag(json.root(), tag, why) ||
+        doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+        !read(doc.root(), *made, why)) {
         one->unread.store(true, std::memory_order_relaxed);
         return nullptr;
     }
@@ -95,45 +99,68 @@ const LootTable* read_table(const Jar::One* one) {
 
 // The jar's of that registry; null: it has none of those.
 const Jar* jar_of(LootRegistry which) {
-    switch (which) {
-        case LootRegistry::kTable: return &jar(kTables);
-        case LootRegistry::kPredicate: return &jar(kPredicates);
-        case LootRegistry::kInt: return &jar(kInts);
-        case LootRegistry::kFloat: return &jar(kFloats);
-        default: return nullptr;
-    }
+    for (u32 k = 0; k < kKinds; ++k)
+        if (kRegistries[k] == which) return &jar(static_cast<Kind>(k));
+    return nullptr;
 }
 
-// A pack's filter lies over the jar's own pack, and has taken this one away (docs/conventions/data-packs.md, "What lies over
-// what").
-bool gone(const packs::Library* packs, LootRegistry which, std::string_view id) {
-    return packs && packs->took_away(loot_registry_name(which).substr(kSpace.size()), id);
+// fn(what the packs have of a registry), of whichever of the six it is.
+template <class F>
+decltype(auto) with(const packs::Loot& loot, LootRegistry which, F&& fn) {
+    switch (which) {
+        case LootRegistry::kTable: return fn(loot.tables);
+        case LootRegistry::kPredicate: return fn(loot.predicates);
+        case LootRegistry::kModifier: return fn(loot.modifiers);
+        case LootRegistry::kSlotSource: return fn(loot.slot_sources);
+        case LootRegistry::kInt: return fn(loot.ints);
+        default: return fn(loot.floats);
+    }
+}
+const packs::Loot& loot_of(const packs::Library* packs) { return packs ? *packs->loot : *packs::Loot::none(); }
+
+// What is called that: what a pack says, or - where the packs leave it to the jar - what `jars` gives. Null: there is none.
+template <class T, class Jars>
+const T* named(const packs::Loot::Registry<T>& of, std::string_view id, const Jars& jars) {
+    if (UNLIKELY(of.touched)) {
+        const packs::Entry<T>* const at = of.find(id);
+        if (!at) return nullptr;
+        if (at->what) return at->what.get();
+    }
+    return jars();
+}
+template <class T>
+const T* nothing() {
+    return nullptr;
 }
 
 }  // namespace
 
 const LootTable* named_loot_table(const packs::Library* packs, std::string_view id) {
-    if (const LootTable* const its = packs ? packs->loot_table(id) : nullptr) return its;
-    return read_table(jar(kTables).named(id));
+    return named(loot_of(packs).tables, id, [&] { return read_table(jar(kTables).named(id)); });
+}
+const LootTable& drawn_loot_table(const packs::Library* packs, std::string_view id) {
+    static const LootTable kEmpty;
+    const LootTable* const its = named_loot_table(packs, id);
+    return its ? *its : kEmpty;
 }
 const LootCondition* named_condition(const packs::Library* packs, std::string_view id) {
-    if (const LootCondition* const its = packs ? packs->predicate(id) : nullptr) return its;
-    if (UNLIKELY(gone(packs, LootRegistry::kPredicate, id))) return nullptr;
-    return read_once<LootCondition>(jar(kPredicates).named(id), [](nbt::Tag t, LootCondition& out, std::string& why) {
-        return read_loot_condition(t, out, why);
+    return named(loot_of(packs).predicates, id, [&] {
+        return read_once<LootCondition>(jar(kPredicates).named(id), [](nbt::Tag t, LootCondition& out, std::string& why) {
+            return read_loot_condition(t, out, why);
+        });
     });
 }
 const ItemModifier* named_modifier(const packs::Library* packs, std::string_view id) {
-    return packs ? packs->modifier(id) : nullptr;
+    return named(loot_of(packs).modifiers, id, &nothing<ItemModifier>);
 }
 const SlotSource* named_slot_source(const packs::Library* packs, std::string_view id) {
-    return packs ? packs->slot_source(id) : nullptr;
+    return named(loot_of(packs).slot_sources, id, &nothing<SlotSource>);
 }
 const LootNumber* named_number(const packs::Library* packs, std::string_view id, bool whole) {
-    if (const LootNumber* const its = packs ? packs->number(id, whole) : nullptr) return its;
-    if (UNLIKELY(gone(packs, whole ? LootRegistry::kInt : LootRegistry::kFloat, id))) return nullptr;
-    return read_once<LootNumber>(jar(whole ? kInts : kFloats).named(id), [whole](nbt::Tag t, LootNumber& out, std::string& why) {
-        return read_loot_number(t, whole, out, why);
+    return named(whole ? loot_of(packs).ints : loot_of(packs).floats, id, [&] {
+        return read_once<LootNumber>(
+            jar(whole ? kInts : kFloats).named(id),
+            [whole](nbt::Tag t, LootNumber& out, std::string& why) { return read_loot_number(t, whole, out, why); });
     });
 }
 
@@ -143,40 +170,25 @@ std::string_view loot_registry_name(LootRegistry which) {
                                                   "minecraft:context_int_provider", "minecraft:context_float_provider"};
     return kNames[static_cast<u32>(which)];
 }
-
-bool loot_name_there(const packs::Library* packs, LootRegistry which, std::string_view id) {
-    switch (which) {
-        case LootRegistry::kTable: return !gone(packs, which, id) && named_loot_table(packs, id) != nullptr;
-        case LootRegistry::kPredicate: return named_condition(packs, id) != nullptr;
-        case LootRegistry::kModifier: return named_modifier(packs, id) != nullptr;
-        case LootRegistry::kSlotSource: return named_slot_source(packs, id) != nullptr;
-        default: return named_number(packs, id, which == LootRegistry::kInt) != nullptr;
-    }
+std::string_view loot_folder(LootRegistry which) {
+    return loot_registry_name(which).substr(std::string_view("minecraft:").size());
 }
 
-bool jar_has(LootRegistry which, std::string_view id) {
-    const Jar* const of = jar_of(which);
-    return of && of->named(id);
+bool loot_name_there(const packs::Library* packs, LootRegistry which, std::string_view id) {
+    return with(loot_of(packs), which, [&](const auto& of) {
+        if (UNLIKELY(of.touched)) return of.find(id) != nullptr;
+        const Jar* const jars = jar_of(which);
+        return jars && jars->named(id);
+    });
 }
 
 void each_loot_name(const packs::Library* packs, LootRegistry which, const std::function<void(std::string_view)>& fn) {
-    const Jar* const of = jar_of(which);
-    if (of)
-        for (const Jar::One& o : of->all)
-            if (LIKELY(!gone(packs, which, o.name))) fn(o.name);
-    if (!packs) return;
-    const auto of_packs = [&](const auto& all) {  // (one that has the jar's name has been told of)
-        for (const auto& e : all)
-            if (!of || !of->named(e.id)) fn(e.id);
-    };
-    switch (which) {
-        case LootRegistry::kTable: of_packs(packs->loot_tables); break;
-        case LootRegistry::kPredicate: of_packs(packs->predicates); break;
-        case LootRegistry::kModifier: of_packs(packs->modifiers); break;
-        case LootRegistry::kSlotSource: of_packs(packs->slot_sources); break;
-        case LootRegistry::kInt: of_packs(packs->int_providers); break;
-        case LootRegistry::kFloat: of_packs(packs->float_providers); break;
-    }
+    with(loot_of(packs), which, [&](const auto& of) {
+        for (const auto& e : of.all) fn(e.id);
+        if (of.touched) return;
+        if (const Jar* const jars = jar_of(which))
+            for (const Jar::One& o : jars->all) fn(o.name);
+    });
 }
 
 // ---------------------------------------------------------------------------- the jar's tables by their place
@@ -196,57 +208,54 @@ u32 jar_table_of_type(u32 type) {
 }
 
 namespace {
-// Whether a string of that tag is that name: the whole of it, with its length ahead of it - "minecraft:gameplay/fishing" is the
-// beginning of others.
-bool stands_in(std::span<const u8> tag, std::string_view name) {
-    const std::string_view all(reinterpret_cast<const char*>(tag.data()), tag.size());
-    for (usize at = all.find(name); at != std::string_view::npos; at = all.find(name, at + 1))
-        if (at >= 2 && static_cast<usize>(tag[at - 2] << 8 | tag[at - 1]) == name.size()) return true;
-    return false;
+
+using Names = std::unordered_set<std::string_view>;
+
+// The first of these names that a file of the jar's says: a string of its JSON, the whole of it. Empty: none.
+std::string_view says_one(std::string_view json, const Names& names) {
+    for (usize at = 0; (at = json.find('"', at)) != std::string_view::npos;) {
+        usize end = ++at;
+        while (json[end] != '"') end += json[end] == '\\' ? 2 : 1;
+        if (const auto name = names.find(json.substr(at, end - at)); name != names.end()) return *name;
+        at = end + 1;
+    }
+    return {};
 }
+
+// Of the names the jar has in a registry, fn(what it has there, by its place) for each that is another with these packs, or gone.
+template <class F>
+void each_changed(const packs::Loot& loot, Kind kind, F&& fn) {
+    with(loot, kRegistries[kind], [&](const auto& of) {
+        if (!of.touched) return;
+        const Jar& jars = jar(kind);
+        for (u32 i = 0; i < jars.all.size(); ++i) {
+            const auto* const at = of.find(jars.all[i].name);
+            if (!at || at->what) fn(jars.all[i], i, at == nullptr);
+        }
+    });
+}
+
 }  // namespace
 
-std::vector<bool> tables_changed_by(const packs::Library& packs) {
-    // The names a pack has another of, or has taken away; and then those of the tables that name one of these, and so on until
-    // there are no more.
-    std::vector<std::string_view> names;
-    std::vector<bool> changed;
-    const auto take = [&](const auto& all, Kind kind) {
-        for (const auto& e : all)
-            if (jar(kind).named(e.id)) names.push_back(e.id);
-    };
-    take(packs.predicates, kPredicates), take(packs.int_providers, kInts), take(packs.float_providers, kFloats);
-    for (const std::string_view one : packs.gone)  // (of a table that is gone there is one that makes nothing: below)
-        if (!one.starts_with("loot_table/")) names.push_back(one.substr(one.find('/') + 1));
-    if (names.empty() && packs.loot_tables.empty()) return changed;
-    const Jar& tables = jar(kTables);
-    changed.resize(tables.all.size());
-    for (const auto& e : packs.loot_tables)
-        if (const u32 at = jar_table_named(e.id); at != kNoTable) changed[at] = true, names.push_back(e.id);
-    if (names.empty()) return {};
-    // (One of the jar's conditions or numbers may name another: whoever names the first has the second in it.)
+std::vector<bool> tables_changed_by(const packs::Loot& loot) {
+    // The names that say something else now; and then those of the tables that name one of these, and so on until there are no
+    // more.
+    Names names;
     for (const Kind kind : {kPredicates, kInts, kFloats})
-        for (const Jar::One& o : jar(kind).all)
-            for (usize i = 0; i < names.size(); ++i)
-                if (o.name != names[i] && stands_in(o.tag, names[i]) &&
-                    std::find(names.begin(), names.end(), o.name) == names.end()) {
-                    names.push_back(o.name);
-                    break;
-                }
-    // (A table's own name stands in it too, as its random sequence: one that a pack has changed is passed over.)
-    for (usize from = 0; from < names.size();) {
-        const usize to = names.size();
-        for (usize t = 0; t < tables.all.size(); ++t) {
-            if (changed[t]) continue;
-            const std::span<const u8> tag = tables.all[t].tag;
-            for (usize i = from; i < to; ++i) {
-                if (!stands_in(tag, names[i])) continue;
-                changed[t] = true;
-                names.push_back(tables.all[t].name);
-                break;
-            }
-        }
-        from = to;
+        each_changed(loot, kind, [&](const Jar::One& o, u32, bool) { names.insert(o.name); });
+    std::vector<bool> changed(jar_table_count());
+    each_changed(loot, kTables, [&](const Jar::One& o, u32 i, bool) { changed[i] = true, names.insert(o.name); });
+    if (names.empty()) return {};
+    for (bool more = true; more;) {
+        more = false;
+        for (const Kind kind : {kPredicates, kInts, kFloats})
+            for (const Jar::One& o : jar(kind).all)
+                if (!names.contains(o.name) && !says_one(o.text, names).empty()) more = true, names.insert(o.name);
+        // (A table says its own name too, as its random sequence.)
+        const Jar& tables = jar(kTables);
+        for (u32 t = 0; t < tables.all.size(); ++t)
+            if (!changed[t] && !says_one(tables.all[t].text, names).empty())
+                more = changed[t] = true, names.insert(tables.all[t].name);
     }
     return changed;
 }
@@ -319,6 +328,7 @@ struct NamesIn {
 }  // namespace
 
 bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
+    const packs::Loot& loot = *packs.loot;
     // Each name once, those it names before it - on a stack of its own: a pack may have a quarter of a million files, each of
     // which names the next. What one costs is what it does and what all it names cost, as often as it names them: it is that
     // which a few small files make as large as they like.
@@ -342,7 +352,6 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
     };
     // What the one of that name names; false: there is none.
     const auto of = [&](const LootName& n, NamesIn& add) {
-        if (UNLIKELY(gone(&packs, n.first, n.second))) return false;
         const auto all = [&](const auto* what) {
             if (what) add(*what);
             return what != nullptr;
@@ -398,32 +407,32 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
             }
         }
     };
-    const auto each = [&](const auto& all, LootRegistry which) {
-        for (const auto& e : all) walk({which, e.id});
-    };
-    each(packs.loot_tables, LootRegistry::kTable), each(packs.predicates, LootRegistry::kPredicate);
-    each(packs.modifiers, LootRegistry::kModifier), each(packs.slot_sources, LootRegistry::kSlotSource);
-    each(packs.int_providers, LootRegistry::kInt), each(packs.float_providers, LootRegistry::kFloat);
+    for (const LootRegistry which : {LootRegistry::kTable, LootRegistry::kPredicate, LootRegistry::kModifier,
+                                     LootRegistry::kSlotSource, LootRegistry::kInt, LootRegistry::kFloat})
+        with(loot, which, [&](const auto& there) {
+            for (const auto& e : there.all)
+                if (e.what) walk({which, e.id});
+        });
     // What a filter has taken away of the jar's is named by others of the jar's still: a name that nothing is bound to is no
     // registry ("Unbound values in registry": MappedRegistry.freeze). Each that a pack has another of, or that is gone itself, is
     // not asked.
-    for (const std::string_view one : packs.gone) {
-        const std::string_view name = one.substr(one.find('/') + 1);
-        for (const auto& [kind, which] :
-             {std::pair{kTables, LootRegistry::kTable}, std::pair{kPredicates, LootRegistry::kPredicate},
-              std::pair{kInts, LootRegistry::kInt}, std::pair{kFloats, LootRegistry::kFloat}})
-            for (const Jar::One& o : jar(kind).all) {
-                if (o.name == name || !stands_in(o.tag, name) || gone(&packs, which, o.name)) continue;
-                const bool another = which == LootRegistry::kTable ? packs.loot_table(o.name) != nullptr
-                                     : which == LootRegistry::kPredicate
-                                         ? packs.predicate(o.name) != nullptr
-                                         : packs.number(o.name, which == LootRegistry::kInt) != nullptr;
-                if (another) continue;
+    Names gone;
+    for (u32 k = 0; k < kKinds; ++k)
+        each_changed(loot, static_cast<Kind>(k), [&](const Jar::One& o, u32, bool is_gone) {
+            if (is_gone) gone.insert(o.name);
+        });
+    if (gone.empty()) return !fatal;
+    for (u32 k = 0; k < kKinds; ++k)
+        with(loot, kRegistries[k], [&](const auto& there) {
+            for (const Jar::One& o : jar(static_cast<Kind>(k)).all) {
+                if (const auto* const at = there.find(o.name); there.touched && (!at || at->what)) continue;
+                const std::string_view name = says_one(o.text, gone);
+                if (name.empty() || name == o.name) continue;
                 fatal = true;
-                out.push_back(std::string(o.name) + " (" + std::string(loot_registry_name(which)) + "): there is no " +
+                out.push_back(std::string(o.name) + " (" + std::string(loot_registry_name(kRegistries[k])) + "): there is no " +
                               std::string(name) + " any more, which a pack's filter takes away");
             }
-    }
+        });
     return !fatal;
 }
 

@@ -28,6 +28,15 @@ struct OwnKind {
     bool rows = false;
 };
 
+// A kind for whoever keeps it (OwnPack::take).
+struct OwnFiles {
+    struct One {
+        std::string_view name, text;
+    };
+    std::vector<One> all;                  // sorted by name
+    std::unique_ptr<char[]> names, texts;  // what these are views of
+};
+
 class OwnPack {
   public:
     static constexpr u32 kNone = ~0u;
@@ -41,6 +50,8 @@ class OwnPack {
     u32 kind_of(std::string_view folder) const;                   // its place there; kNone: the jar has nothing of it
     // What stands in a file: JSON, as short as it can be written. By the place of its name; of a kind that is `rows` nothing.
     std::string_view text(u32 kind, u32 file) const;
+    // All of a kind, in memory of its own: it stays when this is gone, and here there is no text of it any more.
+    OwnFiles take(u32 kind);
 
   private:
     struct Texts;  // of a kind
