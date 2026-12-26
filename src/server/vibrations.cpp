@@ -494,6 +494,7 @@ void Game::mob_hears(u32 slot, const MobListener& how, const Told& told, const E
     if (UNLIKELY(wool != 0) &&
         (!may_ask(kAskWay) || occluded(world_, told.at, {floor_int(to[0]), floor_int(to[1]), floor_int(to[2])})))
         return;
+    stir(slot);
     add_candidate(v, told.event, distance, told.x, told.y, told.z, source, static_cast<i64>(time_));
 }
 

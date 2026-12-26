@@ -505,12 +505,13 @@ void Game::throw_velocity(u32 pi, double v[3]) {
 
 // Player.createItemStackToDrop + ItemEntity.makeFakeItem: an item that is only there to be
 // seen flying into the player (/give) - never picked up, never merged, and at the end of its
-// life already: its first tick, later in this one, discards it.
+// life already ("this.age = 5999", of six thousand: here of however long they last): its first
+// tick, later in this one, discards it.
 void Game::fake_item(u32 pi, ItemStack stack) {
     const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
     double v[3];
     throw_velocity(pi, v);
-    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], kNever, 5999);
+    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], kNever, static_cast<u64>(item_life_ - 1));
 }
 
 // GiveCommand, of what the inventory had no room for: Player.createItemStackToDrop like any drop -

@@ -148,6 +148,21 @@ struct LoginFinished {
     }
 };
 
+// ClientboundCustomQueryPacket: the question's number, a channel, and whatever is asked there. (No client knows a channel:
+// ClientHandshakePacketListenerImpl.handleCustomQuery answers with nothing. A proxy knows its own.)
+struct CustomQuery {
+    static constexpr u32 kId = ids::login::cb::kCustomQuery;
+    u32 question;
+    std::string_view channel;
+    std::span<const u8> data;
+    usize bound() const { return kVarIntMaxBytes + str_bound(channel) + data.size(); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, question);
+        p = put_str(p, channel);
+        return put_bytes(p, data.data(), data.size());
+    }
+};
+
 // ---------------------------------------------------------------- configuration
 struct ConfigBrand {  // custom_payload minecraft:brand
     static constexpr u32 kId = ids::configuration::cb::kCustomPayload;
@@ -267,6 +282,7 @@ struct GameEvent {
     static constexpr u8 kThunderLevelChange = 8;
     static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
+    static constexpr u8 kImmediateRespawn = 11;      // the game rule immediate_respawn is on (param 1): no death screen
     static constexpr u8 kLimitedCrafting = 12;       // the game rule limited_crafting is on (param 1) or off (0)
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -1273,6 +1289,8 @@ struct SwingAnimation {
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
     static constexpr u8 kDeath = 3;  // EntityEvent.DEATH: it dies (LivingEntity.die)
+    // EntityEvent.REDUCED_DEBUG_INFO, FULL_DEBUG_INFO: a client's own player, by the game rule reduced_debug_info
+    static constexpr u8 kReducedDebugInfo = 22, kFullDebugInfo = 23;
     // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
     static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
     static constexpr u8 kSwapHands = 55;           // LivingEntity.handleHandSwap: main and off hand traded places
@@ -1376,6 +1394,27 @@ struct AwardStats {
     u8* encode(u8* p) const {
         p = put_varint(p, static_cast<u32>(counts.size()));
         for (const Count& c : counts) p = put_varint(put_varint(put_varint(p, c.type), c.value), static_cast<u32>(c.count));
+        return p;
+    }
+};
+
+// game_rule_values (ClientboundGameRuleValuesPacket): what the screen of the game rules shows an operator, who asked for it
+// (client_command: kRequestGameRules). "ByteBufCodecs.map(HashMap::new, ResourceKey.streamCodec(Registries.GAME_RULE),
+// STRING_UTF8)": each rule by its name, with the namespace, and what it is as a text. The screen has the rules it is told of.
+struct GameRuleValues {
+    static constexpr u32 kId = ids::play::cb::kGameRuleValues;
+    struct Rule {
+        std::string name, value;
+    };
+    std::span<const Rule> rules;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const Rule& r : rules) n += str_bound(r.name) + str_bound(r.value);
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(rules.size()));
+        for (const Rule& r : rules) p = put_str(put_str(p, r.name), r.value);
         return p;
     }
 };
@@ -2106,10 +2145,10 @@ struct Handshake {
     std::string_view host;
     u16 port;
     u32 intent;  // 1 status, 2 login, 3 transfer
-    static Handshake decode(Reader& r) {
+    static Handshake decode(Reader& r, u32 most_host = 255) {
         Handshake h;
         h.protocol = r.varint();
-        h.host = r.utf(255);
+        h.host = r.utf(most_host);
         h.port = r.be16();
         h.intent = r.varint();
         return h;
@@ -2135,6 +2174,20 @@ struct EncryptionResponse {
         e.secret = r.byte_array(512);
         e.challenge = r.byte_array(512);
         return e;
+    }
+};
+
+// ServerboundCustomQueryAnswerPacket: the number of the question, and - writeNullable - the answer, if it was understood.
+struct CustomQueryAnswer {
+    u32 question;
+    bool understood;
+    std::span<const u8> data;
+    static CustomQueryAnswer decode(Reader& r) {
+        CustomQueryAnswer a;
+        a.question = r.varint();
+        a.understood = r.boolean();
+        a.data = r.bytes(r.remaining());
+        return a;
     }
 };
 
@@ -2763,7 +2816,7 @@ struct SpectatorAction {
 // client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
 // screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
 struct ClientCommand {
-    static constexpr u32 kPerformRespawn = 0, kRequestStats = 1, kActionCount = 3;
+    static constexpr u32 kPerformRespawn = 0, kRequestStats = 1, kRequestGameRules = 2, kActionCount = 3;
     u32 action;
     static ClientCommand decode(Reader& r) {
         const ClientCommand c{r.varint()};
@@ -2839,6 +2892,26 @@ inline u32 ordinal(Reader& r, u32 count) {
     return v;
 }
 }  // namespace detail
+
+// set_game_rule (ServerboundSetGameRulePacket): what an operator has set on the screen of the game rules. A list without a bound,
+// of a rule's name (an Identifier) and what it is to be, as a text.
+struct SetGameRule {
+    struct Entry {
+        std::string_view rule, value;
+    };
+    u32 count = 0;
+    Reader entries;  // ...which begin here: next() reads one after the other
+    static SetGameRule decode(Reader& r) {
+        const u32 count = r.varint();
+        const SetGameRule p{count, r};
+        for (u32 i = 0; i < count && r.ok; ++i) next(r);
+        return p;
+    }
+    static Entry next(Reader& r) {
+        const std::string_view rule = detail::identifier(r);
+        return {rule, r.utf(32767)};
+    }
+};
 
 // ServerboundSetJigsawBlockPacket: the block, its name, target, pool, final state, joint (a name: "JointType.CODEC.byName(
 // readUtf(), ALIGNED)" - rollable, or aligned for anything else), selection priority, placement priority - in that order

@@ -84,6 +84,16 @@ inline FoodTick food_tick(Food& f, Difficulty difficulty, bool natural_regenerat
     return out;
 }
 
+// Where nobody gets hungry (the option players.hunger): everybody is as full as who is new, and stays so, for no tick and no
+// meal changes any of it. Health comes back as it does to who is full and has nothing left over from a meal - a point in eighty
+// ticks: what vanilla heals quicker is paid for in saturation, and nobody pays here.
+inline FoodTick fed_tick(Food& f, bool natural_regeneration, bool hurt) {
+    if (!(natural_regeneration && hurt)) return f.timer = 0, FoodTick{};
+    if (++f.timer < 80) return {};
+    f.timer = 0;
+    return {.heal = 1.0f};
+}
+
 // ServerPlayer.tickRegeneration, of a peaceful world where health comes back by itself, at the
 // player's tick `tick_count`: what it says of the food. True: and a point of health, if it has
 // less than it may have ("tickCount % 20 == 0").

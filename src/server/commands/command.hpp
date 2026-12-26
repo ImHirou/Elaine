@@ -20,6 +20,8 @@
 //     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
 //                         is banned): it is asked for them by that name (Registry::Asked::list)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
+//     @2<name:type>, @2word  one that asks for a permission level of its own, and all behind it: whoever has less has no such
+//                         node ("random value <range>" is anybody's, the sequence behind it a gamemaster's)
 //     [ ... ]             optional from here on: the command also runs without what follows.
 //                         Brackets nest and close at the end of the line.
 //
@@ -148,6 +150,11 @@ enum class Type : u8 {
     // server suggests the criteria of the advancement the line names.
     kAdvancement,
     kCriterion,
+    // ---- /enchant, /random, /fetchprofile, /stopwatch
+    kIntRange,     // int_range: "1..6", "3", "..5", "2.." (RangeArgument.Ints): `range`
+    kUuid,         // uuid: `uuid` (UuidArgument)
+    kEnchantment,  // enchantment: one of minecraft:enchantment, its id in `integer`
+    kStopwatch,    // stopwatch: an identifier; the server suggests the stopwatches there are
 };
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
@@ -273,6 +280,8 @@ struct Value {
     nbt::Path path;
     std::shared_ptr<const SlotSource> slots;
     std::shared_ptr<const ItemModifier> modifier;
+    Range range;
+    Uuid uuid{};
 };
 
 // A parser's complaint: CommandSyntaxException. `cursor` is where in the line (createWithContext),
@@ -285,17 +294,22 @@ struct Error {
     enum Kind : u8 { kOther, kNoSelectorType } kind = kOther;
 };
 
+class Listener;
+
 // Who runs a command: CommandSourceStack.
 struct Source {
     u32 player = kNone;  // index of the player; kNone: the console
-    u64 entity = 0;      // entity::Handle of that player, or of the cart (below); 0 for the console
-    u8 level = kAll;     // its permission level
+    // ...and it was a player, who has gone since the line was typed (Game::Gate::still_may): told as the console is, and the
+    // operators read of it as of any player's.
+    bool was_player = false;
+    u64 entity = 0;   // entity::Handle of that player, or of the cart (below); 0 for the console
+    u8 level = kAll;  // its permission level
     // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
     // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
     u8 dimension = 0;
     double x = 0, y = 0, z = 0;  // where "~" is
     float yaw = 0, pitch = 0;    // where "^" points
-    std::string name;            // getTextName(): the player's name, "Server"
+    std::string name;            // getTextName(): the player's name, "Server", "Rcon"
     // CommandSigningContext: the line came as chat_command_signed, so what its message arguments
     // say is said by the player (player_chat) and not for it (disguised_chat).
     bool signs = false;
@@ -315,6 +329,9 @@ struct Source {
     u8 home = kHere;
     Uuid uuid{};
     std::vector<u8> shown;
+    // RconConsoleSource: a console that is told what its line came to, and the log is not. It is handed on when the last copy of
+    // this source has gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
+    std::shared_ptr<Listener> listener;
 };
 
 // One entity a selector named, as the game it is in knows it at that moment (server/commands/errand.hpp). What a
@@ -335,6 +352,8 @@ struct Named {
     // Of whom a line takes stacks (`/item ... from entity`): those that lie where it says, as Game::Slots::pack writes them. Of
     // whom it reads the data (`/data ... from entity`): the tag it saves as, type and payload.
     std::vector<u8> stacks;
+    // Of whom a line reads the tags (`/tag ... list`), where that one is in another dimension: Entity.entityTags.
+    std::vector<std::string> tags;
 };
 // Whom one selector of a line names.
 struct NamedList {
@@ -394,6 +413,9 @@ struct Invocation {
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
     // as no success.
     bool failed = false;
+    // Somebody takes what the command comes to - `execute store`, `return run`, who adds up what a function did -: a handler
+    // that would answer when a worker has found out does it here and now, however long that takes, as vanilla does (/locate).
+    bool wanted = false;
 
     // ---- a line that is run for more than this game (server/commands/errand.hpp). `lists`: whom each of its selectors
     // names, everywhere - set, a selector is not asked of this game's entities again. kWhole: this run says what
@@ -550,6 +572,9 @@ bool parse_score_holder(std::string_view line, u32& cursor, bool multiple, bool 
 // offered there is the caller's to say; `offer(where, text, tip)`.
 void suggest_selector(std::string_view line, u32 from, bool allow_selectors, const std::function<void(u32)>& names,
                       const std::function<void(u32, std::string_view, std::string_view)>& offer);
+// MinMaxBounds.Ints.fromReader, UuidArgument.parse.
+bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err);
+bool parse_uuid_argument(std::string_view line, u32& cursor, Uuid& out, Error& err);
 // NbtPathArgument.parse: up to the next space.
 bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& err);
 // SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.

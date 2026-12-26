@@ -577,15 +577,13 @@ TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     EXPECT_EQ(transcode(root(7, be32(0))), kInvalid);             // an empty array: an empty list
     EXPECT_EQ(transcode(root(11, be32(1) + be32(5))), kInvalid);  // a list of a number
     EXPECT_EQ(transcode(record({s("text", "a"), l("extra", 3, {be32(1)})})), kInvalid);
-    // The contents this server does not read: unsupported - unless something it does read fits first.
-    EXPECT_EQ(transcode(record({s("object", "atlas"), s("sprite", "x")})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("sprite", "x")})), kUnsupported);
-    EXPECT_EQ(transcode(record({c("player", {s("name", "x")})})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("type", "object"), s("sprite", "x")})), kUnsupported);
+    // What this server does not read: unsupported - and of contents that fit, the first are read.
+    const Bytes dialog = record({s("text", "a"), c("click_event", {s("action", "show_dialog"), s("dialog", "x")})});
+    EXPECT_EQ(transcode(dialog), kUnsupported);
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("text", "a")})), ok(plain("a")));
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("keybind", "k")})), ok(record({s("keybind", "k")})));
     // One unsupported part spoils the whole.
-    EXPECT_EQ(transcode(root(9, list(10, {wrapped("a"), compound({s("sprite", "x")})}))), kUnsupported);
+    EXPECT_EQ(transcode(root(9, list(10, {wrapped("a"), Bytes(dialog.begin() + 1, dialog.end())}))), kUnsupported);
     // Deeper than anything real.
     Bytes deep = root(9, {});
     for (int n = 0; n < 40; ++n) deep = deep + Bytes{9} + be32(1);

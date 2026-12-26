@@ -10,13 +10,13 @@
 // vanilla server sends for it (compound entries in the order of its HashMap included). So
 // equal texts become equal bytes, and nothing a client spelled reaches another client.
 //
-// Read: plain text, translatable (with fallback and arguments), keybind, score, selector, nbt; children ("extra");
+// Read: plain text, translatable (with fallback and arguments), keybind, score, selector, nbt, object (a sprite of an atlas, a
+// player's head - whose profile the item layer reads, as it does an item's `profile`); children ("extra");
 // the whole style - colour (named or #RRGGBB), shadow colour, bold, italic, underlined,
 // strikethrough, obfuscated, insertion, font - with click events open_url, run_command,
 // suggest_command, change_page, copy_to_clipboard and the hover events show_text, show_entity
 // and show_item (its stack's components through the item layer: set_item_components).
-// Not read, and answered kUnsupported: object contents; the click
-// events show_dialog and custom; a show_item whose stack has a component the item layer does
+// Not read, and answered kUnsupported: the click events show_dialog and custom; a show_item whose stack has a component the item layer does
 // not read; a show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats;
 // a URL that is not plainly one (Java's URI parser decides those).
 #pragma once

@@ -39,6 +39,8 @@ The whole of them; AGENTS.md has the gate.
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
   grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  Whoever is new, or comes back with no place of their own, stands on the world's spawn itself (`respawn-radius=0`;
+  `@test(respawn_radius=10)`), and so in the probes, on both servers: where ten blocks about it is drawn.
   Nor does anything spawn by itself (`spawn-mobs=false`; `@test(spawn_mobs="true")`), in a scenario or in a probe's
   server of ours: a sheep that walks by is no part of what is recorded.
   A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,

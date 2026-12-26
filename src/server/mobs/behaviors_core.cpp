@@ -347,6 +347,7 @@ void Behaviors::lock_gaze_and_walk(T& t, u32 partner, float speed, i32 close_eno
     ai::Brain* theirs;
     const ai::BrainDef* def;
     if (!brain_at(t.g, partner, theirs, def)) return;
+    t.g.stir(t.g.ents_.slot[partner]);
     if (ai::Memory* m = ai::set_memory(*theirs, *def, mobs::kMemoryLookTarget)) m->v.tracker = to_me;
     if (ai::Memory* m = ai::set_memory(*theirs, *def, mobs::kMemoryWalkTarget)) m->v.walk = {to_me, speed, close_enough};
 }

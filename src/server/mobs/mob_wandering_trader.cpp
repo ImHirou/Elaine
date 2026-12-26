@@ -167,6 +167,10 @@ struct ClassCode<WanderingTrader> {
         if (--o.despawn_delay == 0) g.remove_entity(slot);
         return false;
     }
+    static bool under_way(const Game&, u32, const ai::Mind& m) {
+        return own<WanderingTraderOwn>(m, mobs::kClassWanderingTrader).despawn_delay > 0;
+    }
+    static void goes_on(T& t) { after(t.g, t.slot, t.row, t.mind); }
 
     // readAdditionalSaveData, behind AbstractVillager's: "despawnDelay = getIntOr("DespawnDelay", 0); wanderTarget =
     // read("wander_target", BlockPos.CODEC).orElse(null); setAge(Math.max(0, getAge()))".
@@ -188,6 +192,8 @@ struct ClassCode<WanderingTrader> {
 
 constinit const ClassHooks kHooksWanderingTrader = {
     .after = ClassCode<WanderingTrader>::after,
+    .under_way = ClassCode<WanderingTrader>::under_way,
+    .goes_on = ClassCode<WanderingTrader>::goes_on,
     .ambient = ClassCode<WanderingTrader>::ambient,
     .loaded = ClassCode<WanderingTrader>::loaded,
     .write = ClassCode<WanderingTrader>::write,

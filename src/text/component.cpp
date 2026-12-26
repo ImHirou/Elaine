@@ -43,8 +43,10 @@ enum Key : u32 {
     kBlock,
     kStorage,
     kObject,
+    kAtlas,
     kSprite,
     kPlayer,
+    kHat,
     kExtra,
     kColor,
     kShadowColor,
@@ -60,10 +62,10 @@ enum Key : u32 {
     kKeyCount,
 };
 constexpr std::string_view kKeyName[kKeyCount] = {
-    "type",       "text",          "translate",  "fallback",    "with",        "keybind",      "score", "selector",
-    "nbt",        "interpret",     "plain",      "separator",   "source",      "entity",       "block", "storage",
-    "object",     "sprite",        "player",     "extra",       "color",       "shadow_color", "bold",  "italic",
-    "underlined", "strikethrough", "obfuscated", "click_event", "hover_event", "insertion",    "font",
+    "type",          "text",       "translate",   "fallback",    "with",      "keybind",      "score",   "selector", "nbt",
+    "interpret",     "plain",      "separator",   "source",      "entity",    "block",        "storage", "object",   "atlas",
+    "sprite",        "player",     "hat",         "extra",       "color",     "shadow_color", "bold",    "italic",   "underlined",
+    "strikethrough", "obfuscated", "click_event", "hover_event", "insertion", "font",
 };
 
 // TextColor.NAMED_COLORS.
@@ -78,7 +80,17 @@ constexpr NamedColor kColors[] = {
     {"red", 0xFF5555},       {"light_purple", 0xFF55FF}, {"yellow", 0xFFFF55},     {"white", 0xFFFFFF},
 };
 
-enum Contents : u8 { kPlain, kTranslatable, kKeybindContents, kScoreContents, kSelectorContents, kNbtContents };
+enum Contents : u8 {
+    kPlain,
+    kTranslatable,
+    kKeybindContents,
+    kScoreContents,
+    kSelectorContents,
+    kNbtContents,
+    kSpriteContents,
+    kPlayerContents,
+};
+constexpr std::string_view kDefaultAtlas = "minecraft:blocks";  // AtlasSprite.DEFAULT_ATLAS
 enum Click : u8 { kOpenUrl, kRunCommand, kSuggestCommand, kChangePage, kCopyToClipboard };
 enum Hover : u8 { kShowText, kShowEntity, kShowItem };
 
@@ -106,11 +118,16 @@ struct Style {
 };
 struct Comp {
     Contents contents = kPlain;
-    Tag text;       // the text, the translation key or the key binding; a score: its holder; a selector; a path
-    Tag fallback;   // translatable; a score: its objective; of a path: whose data, by `source`
+    Tag text;       // the text, the translation key or the key binding; a score: its holder; a selector; a path; a sprite: which
+    Tag fallback;   // translatable; a score: its objective; of a path: whose data, by `source`; a sprite: its atlas
     u8 source = 0;  // ...kEntity, kBlock or kStorage
-    bool interpret = false, plain = false;        // ...
-    u32 separator = kNone;                        // a selector's, a path's
+    bool interpret = false, plain = false;  // ...
+    u32 separator = kNone;                  // a selector's, a path's
+    // ObjectContents: a player's head - its profile, a compound's payload in side_, and whether it has its hat - and what is
+    // shown in the place of either by who cannot show it, a component.
+    u32 player = 0, player_len = 0;
+    bool hat = true;
+    u32 instead = kNone;
     u32 first_arg = kNone;                        // translatable: its arguments, a chain through Arg::next
     u32 first_child = kNone, last_child = kNone;  // "extra", a chain through Comp::next
     u32 next = kNone;
@@ -353,7 +370,7 @@ class Transcoder {
             if (t == "score") return score(f, depth, index);
             if (t == "selector") return selector(f, depth, index);
             if (t == "nbt") return data(f, depth, index);
-            if (t == "object") return Result::kUnsupported;
+            if (t == "object") return object(f, depth, index);
             return Result::kInvalid;
         }
         // FuzzyCodec: the first type that can be read from these fields, in the order the types
@@ -364,9 +381,62 @@ class Transcoder {
         if (const Result r = score(f, depth, index); r != Result::kInvalid) return r;
         if (const Result r = selector(f, depth, index); r != Result::kInvalid) return r;
         if (const Result r = data(f, depth, index); r != Result::kInvalid) return r;
-        // Whether the last of them would take it is not this server's to say; without one of its fields it does not.
-        if (f[kObject] || f[kSprite] || f[kPlayer]) return Result::kUnsupported;
-        return Result::kInvalid;
+        return object(f, depth, index);
+    }
+
+    // ObjectContents.MAP_CODEC: ObjectInfos.CODEC - "object" says which of the two it is, or the first that can be read:
+    // AtlasSprite {atlas, sprite}, PlayerSprite {player, hat} -, and "fallback", a component.
+    Result object(const Tag* f, u32 depth, u32 index) {
+        const auto identifier = [](Tag t) {
+            proto::Identifier id;
+            return t.type == nbt::kString && proto::parse_identifier(t.str(), id);
+        };
+        const auto sprite = [&] {
+            if (!identifier(f[kSprite]) || (f[kAtlas] && !identifier(f[kAtlas]))) return Result::kInvalid;
+            Comp& c = comps_[index];
+            c.contents = kSpriteContents;
+            c.text = f[kSprite], c.fallback = f[kAtlas];
+            return Result::kOk;
+        };
+        const auto player = [&] {
+            const Tag its = f[kPlayer];
+            if (!its || (f[kHat] && !f[kHat].numeric())) return Result::kInvalid;
+            // ResolvableProfile.CODEC is what an item's `profile` is read by: the item layer has it.
+            if (!item_components) return Result::kUnsupported;
+            static constexpr std::string_view kProfile = "minecraft:profile";
+            base::ByteBuf patch;
+            nbt::Writer w(patch);
+            w.root(nbt::kCompound);
+            w.put_raw(kProfile, its.type, its.bytes());
+            w.end_compound();
+            nbt::Doc doc;
+            if (doc.parse({patch.data, patch.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+                return Result::kUnsupported;
+            const u32 at = side_.len;
+            if (const Result r = item_components(doc.root(), side_); r != Result::kOk) return r;
+            // (What was written is a compound of that one entry: its type, its name, its payload, and the end behind it.)
+            constexpr u32 kHead = 1 + 2 + kProfile.size();
+            if (side_.len < at + kHead + 2 || side_.data[at] != nbt::kCompound) return Result::kUnsupported;
+            Comp& c = comps_[index];
+            c.contents = kPlayerContents;
+            c.player = at + kHead;
+            c.player_len = side_.len - 1 - c.player;
+            c.hat = !f[kHat] || f[kHat].as_double() != 0;
+            return Result::kOk;
+        };
+        Result r;
+        if (const Tag which = f[kObject]) {
+            if (which.type != nbt::kString) return Result::kInvalid;
+            r = which.str() == "atlas" ? sprite() : which.str() == "player" ? player() : Result::kInvalid;
+        } else {
+            r = sprite();
+            if (r == Result::kInvalid) r = player();
+        }
+        if (r != Result::kOk || !f[kFallback]) return r;
+        u32 instead;
+        if (r = resolve(f[kFallback], depth + 1, instead); r != Result::kOk) return r;
+        comps_[index].instead = instead;
+        return Result::kOk;
     }
 
     // TranslatableContents.MAP_CODEC: "translate", a lenient "fallback" (a wrong one counts as
@@ -771,6 +841,14 @@ class Transcoder {
             if (c.plain) field(kPlainKey);
             if (c.separator != kNone) field(kSeparator);
             field(c.source);
+        } else if (c.contents == kSpriteContents) {
+            if (c.fallback && !default_atlas(c.fallback)) field(kAtlas);
+            field(kSprite);
+            if (c.instead != kNone) field(kFallback);
+        } else if (c.contents == kPlayerContents) {
+            field(kPlayer);
+            if (!c.hat) field(kHat);
+            if (c.instead != kNone) field(kFallback);
         } else {
             field(c.contents == kPlain ? kText : c.contents == kScoreContents ? kScore : kKeybind);
         }
@@ -803,8 +881,22 @@ class Transcoder {
                 break;
             case kEntity:
             case kBlock: w.put_string_raw(name, c.fallback.str()); break;
-            case kStorage: put_identifier(name, c.fallback.str(), w); break;
-            case kFallback: w.put_string_raw(name, c.fallback.str()); break;
+            case kStorage: put_identifier(name, c.fallback, w); break;
+            case kFallback:
+                if (c.instead == kNone) {
+                    w.put_string_raw(name, c.fallback.str());
+                } else {
+                    w.buf().commit(put_tag_header(w.buf().reserve(3 + name.size()), shape(c.instead), name));
+                    emit(c.instead, w);
+                }
+                break;
+            case kAtlas: put_identifier(name, c.fallback, w); break;
+            case kSprite: put_identifier(name, c.text, w); break;
+            case kPlayer:
+                w.entry(nbt::kCompound, name);
+                w.put_raw({side_.data + c.player, c.player_len});
+                break;
+            case kHat: w.put_byte(name, 0); break;
             case kWith: emit_args(c, w); break;
             case kScore:  // ("name" lies before "objective" in the map: below)
                 w.begin_compound(name);
@@ -818,15 +910,22 @@ class Transcoder {
             case kClickEvent: emit_click(c.style, w); break;
             case kHoverEvent: emit_hover(c.style, w); break;
             case kInsertion: w.put_string_raw(name, c.style.insertion.str()); break;
-            case kFont: put_identifier(name, c.style.font.str(), w); break;
+            case kFont: put_identifier(name, c.style.font, w); break;
             default: w.put_byte(name, static_cast<i8>((c.style.flags >> (key - kBold)) & 1)); break;  // bold .. obfuscated
         }
     }
 
-    // Identifier.toString: always with its namespace.
-    static void put_identifier(std::string_view name, std::string_view text, nbt::Writer& w) {
+    static bool default_atlas(Tag atlas) {
         proto::Identifier id;
-        proto::parse_identifier(text, id);
+        char full[kDefaultAtlas.size()];
+        if (!proto::parse_identifier(atlas.str(), id) || id.size() != sizeof full) return false;
+        id.put(reinterpret_cast<u8*>(full));
+        return std::string_view(full, sizeof full) == kDefaultAtlas;
+    }
+    // Identifier.toString: always with its namespace
+    static void put_identifier(std::string_view name, Tag value, nbt::Writer& w) {
+        proto::Identifier id;
+        proto::parse_identifier(value.str(), id);
         u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
         store_be16(p, static_cast<u16>(id.size()));
         w.buf().commit(id.put(p + 2));

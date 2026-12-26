@@ -25,7 +25,6 @@
 #include "ai/navigation.hpp"
 #include "base/buf.hpp"
 #include "base/workers.hpp"
-#include "crypto/cfb8.hpp"
 #include "entity/damage.hpp"
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
@@ -42,6 +41,7 @@
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/listener.hpp"
 #include "server/console.hpp"
 #include "server/custom_bars.hpp"
 #include "server/end/dragon.hpp"
@@ -224,8 +224,9 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
+    struct Assorted;    // /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -274,12 +275,10 @@ class Game {
 
     struct Player {
         u32 reactor = 0, slot = 0, gen = 0;
-        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as its connection's cipher)
+        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as all that is its connection's)
         Uuid uuid;
         std::string name;
         std::vector<u8> profile_wire;  // uuid + name + properties as sent in tab-list entries; encoded once
-        crypto::Cfb8 enc;
-        bool encrypted = false;
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
@@ -533,6 +532,8 @@ class Game {
             u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
+        bool refused_rules = false;    // it asked for the screen of the game rules, and may not: the log has said so
+        SpawnSearch spawn_search;      // ...of a place about the world's spawn: how far it has looked (find_spawn_place)
         // ServerPlayer.seenCredits (kept in its file) and wonGame: it went into the end's portal home for the first
         // time - out of the level, and its client shows the credits until it asks to come back (`respawn_whole`:
         // PlayerList.respawn(player, keepAllPlayerData = true, ...), which is asked again until its place is there).
@@ -661,6 +662,7 @@ class Game {
         std::unique_ptr<Traveller> traveller;
         Travel travel{};  // where to, and what this game had heard and said of what everyone hears when it left
         bool routed = false;
+        bool late = false;  // ...and the loop it left in ended before that
         // The hub's, that came for it meanwhile - a kick, something it had not heard: back to the hub, behind
         // the traveller, which says them to the game that has it then.
         std::vector<HubWord> held;
@@ -761,6 +763,7 @@ class Game {
     // ---- the hub's mail (server/mail.hpp), and who comes by it (server/travel.hpp)
     void read_mail();
     void admit_arrivals();
+    bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
     void wait_to_respawn(u32 pi);
@@ -838,6 +841,10 @@ class Game {
     static const RuleField kRuleFields[];
     i32 game_rule(u32 rule) const;
     void put_game_rule(u32 rule, i32 value);
+    void tell_game_rule(u32 pi, Setting setting);
+    void send_game_rules(u32 pi);  // ...and for the screen an operator's client has of them
+    void on_set_game_rules(u32 pi, proto::sb::SetGameRule s);
+    void refuse_game_rules(u32 pi, const char* what);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
@@ -893,6 +900,8 @@ class Game {
     // What a packet does to a view is left to the end of the loop's packets, and done once.
     void view_behind(u32 pi) { dirty_[pi] |= kViewBehind, views_behind_ = true; }
     void view_follows(u32 pi);
+    bool asks_for_chunks(u32 pi) const;
+    void view_asks_again(u32 pi);
     void update_views();
     bool views_behind_ = false;  // somebody's is (kViewBehind)
     bool reading_ = false;       // packets are being acted on (drain, run_strays)
@@ -1654,6 +1663,10 @@ class Game {
         static constexpr u8 kBootsWorn = 1, kBootsFresh = 2;
         u8 boots = 0, quick = 0;
         i32 boots_at[3] = {0, 0, 0};
+        // Of a mob at rest that nobody is near: its place in dozing_ (kNone: it is asked what it wants), and the pass over the
+        // entities, by its lower half, before which it does not doze (docs/conventions/mob-ai.md, "Who dozes").
+        u32 dozes = kNone;
+        u32 awake_until = 0;
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1729,6 +1742,28 @@ class Game {
     bool push_entities(u32 row, float width, float height);
     void sleep(u32 slot);
     void wake(u32 slot);
+    void rouse(u32 slot);
+    // Who dozes: a mob at rest that is further than mobs.awake_within from every player - or any, where mobs.think is off - is
+    // not asked what it wants. What a tick of the pass does with it is what it does with an armor stand that rests: nothing.
+    static constexpr u32 kStaysAwake = 100;  // ticks, from whatever woke it
+    static constexpr u32 kDozeTurns = 20;    // ...and in so many each of them is looked at once (tend_dozing)
+    bool may_doze(u32 slot, u32 row, const ai::Mind& m);
+    bool keeps_awake(u32 row, const ai::Mind& m);
+    bool under_way(u32 row, const ai::Mind& m) const;
+    void go_on(MobTick& t);
+    void doze(u32 slot);
+    void doze_over(u32 slot);
+    void idle_for(u32 row, ai::Mind& m, u32 ticks);
+    void tend_dozing();
+    // How many passes over the entities have begun, by the lower half: what a mob that dozes has missed is counted by it.
+    u32 passes_begun() const { return static_cast<u32>(next_pass() - 1); }
+    // Something reached the mind of a mob and left its body alone - somebody to be after, a noise, what another tells it: it
+    // is asked what it wants for a while, wherever it is. (Whatever wakes its body does that too: wake.)
+    void stir(u32 slot) {
+        if (LIKELY(awake_chunks_ == 0) || slot >= movers_.size()) return;
+        movers_[slot].awake_until = static_cast<u32>(entity_tick_) + kStaysAwake;
+        if (UNLIKELY(movers_[slot].dozes != kNone)) wake(slot);
+    }
     void wake_near(proto::BlockPos pos);
     void wake_touching(const world::Aabb& box, u32 but);
     void wake_at_players();
@@ -1889,7 +1924,8 @@ class Game {
     ai::Self self_of(u32 slot, u32 row, const phys::Kind& kind) const;
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
-    bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    // (`ticks`: for so many at once, of who is looked at once in so many.)
+    bool despawn_check(u32 slot, u32 row, ai::Mind& mind, u32 ticks = 1);
     void ambient_sound(u32 row, ai::Mind& mind);
     i32 ambient_interval(u32 row, const ai::Mind& mind) const;
     void reset_ambient_sound(u32 row, ai::Mind& mind) { mind.ambient_sound_time = -ambient_interval(row, mind); }
@@ -2875,6 +2911,8 @@ class Game {
     void llama_spit(MobTick& t, u32 target);
     u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
+    void skeleton_trap_waits(u32 row, ai::Mind& mind);
+    bool horse_under_way(u32 row, const ai::Mind& mind) const;
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
     bool touches_air(const world::Aabb& box) const;
@@ -2900,6 +2938,7 @@ class Game {
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
+        bool awake;  // one is within awake_chunks_ of it - who watches and who is dead too
     };
     Near players_near(i32 cx, i32 cz);
     void forget_near() { near_tick_ = ~0ull; }
@@ -3326,7 +3365,7 @@ class Game {
         u64 made = 0;  // which beginning of the lists it is of: near_made_
         u32 first = 0;
         u16 count = 0;
-        bool within8 = false;
+        bool within8 = false, awake = false;
     };
     static constexpr u32 kNearCells = 1024;
     std::vector<NearCell> near_cells_;
@@ -3359,8 +3398,12 @@ class Game {
     // through these and through Game::Criteria (server/records/criteria.hpp), and in no other way.
     // ServerPlayer.awardStat, resetStat: the statistic, and every objective of the scoreboard that counts it
     // (server/records/stats.cpp).
-    void award_stat(u32 pi, stat::Id id, i32 n = 1);
+    // (Where statistics are switched off there is one that is counted, which the phantoms ask: tick_stats, reset_stat.)
+    void award_stat(u32 pi, stat::Id id, i32 n = 1) {
+        if (LIKELY(has_.statistics)) count_stat(pi, id, n);
+    }
     void award_stat(u32 pi, stat::gen::Custom which, i32 n = 1) { award_stat(pi, stat::custom(which), n); }
+    void count_stat(u32 pi, stat::Id id, i32 n);
     void reset_stat(u32 pi, stat::Id id);
     void reset_stat(u32 pi, stat::gen::Custom which) { reset_stat(pi, stat::custom(which)); }
     void send_stats(u32 pi);  // ServerStatsCounter.sendStats: what changed since it asked last
@@ -3369,6 +3412,7 @@ class Game {
     // PlayerAdvancements (server/records/advancements.cpp): of who has just joined, before anything is told; award, revoke
     // (false: nothing changed); flushDirty.
     void begin_advancements(u32 pi);
+    void send_no_advancements(u32 pi);  // (...where they are switched off: an empty screen)
     bool award_criterion(u32 pi, u32 criterion);
     bool revoke_criterion(u32 pi, u32 criterion);
     void flush_advancements(u32 pi, bool show);
@@ -3490,6 +3534,7 @@ class Game {
     // "!getGameRules().get(MOB_GRIEFING) && who instanceof Mob": of who is behind a hit (DamageSource.getEntity), or by its row.
     bool spared_by_rule(const DamageSource& source) const;
     bool spared_by_rule(u32 row) const;
+    bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
@@ -3531,6 +3576,7 @@ class Game {
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
+    void tell_owner_died(u32 pi);  // ...the other games, for the pearls it has there
     void player_gone(u32 pi);
     bool end_death(u32& row);
     bool death_over(u32 pi) const;
@@ -3832,7 +3878,8 @@ class Game {
     proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
     void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)
     bool room_to_appear(proto::BlockPos at) const;
-    const double* place_spawn(bool read, bool newcomer = false);
+    bool find_spawn_place(SpawnSearch& search, proto::BlockPos about, double out[3]);
+    bool spawn_chunk_ready(proto::BlockPos at);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position(proto::BlockPos at) const;
     proto::cb::SetDefaultSpawnPosition spawn_position() const { return spawn_position(spawn_now()); }
@@ -3889,6 +3936,7 @@ class Game {
         const SlotSource* from = nullptr;
         // ...or reads all they have (`/data ... from entity`): their tags come with who they are (cmd::Named::stacks).
         bool tag = false;
+        bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
     struct Share {
@@ -3973,6 +4021,7 @@ class Game {
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
+    void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
@@ -3983,9 +4032,11 @@ class Game {
     std::vector<std::unique_ptr<Errand>> errands_in_;  // this loop's mail, until the console's lines are run
     std::vector<Held> held_;
     std::vector<Report> reports_;
+    std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
     u32 errand_ids_ = 0;
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
+    cmd::Source console_source(const cmd::ConsoleLine& line) const;
     u32 player_of(const cmd::Source& source) const;
     u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
     void send_commands(u32 pi);
@@ -4006,8 +4057,9 @@ class Game {
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
     void send_locating();
-    void answer_locating(const Locating& l);
+    i32 answer_locating(const Locating& l);
     void stop_locating();
+    void stop_telling_places();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
@@ -4614,6 +4666,7 @@ class Game {
     bool handle_portal(u32 i);
     void handle_portals(bool players, bool stands = false);
     bool by_portal(u32 slot, bool inside);
+    void open_other_side(u32 dimension, const Arrival& a);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);
@@ -5964,6 +6017,23 @@ class Game {
     void await_start();
 
     const Settings& s_;
+    // What the options leave out (server/options.hpp), for what asks it by the tick, the packet or the entity: flags that lie
+    // together. Whatever is asked seldom asks s_.options.
+    struct Has {
+        bool statistics, advancements, recipe_book, hunger, think, push, fluids;
+        explicit Has(const Options& o)
+            : statistics(o.players.statistics),
+              advancements(o.players.advancements),
+              recipe_book(o.players.recipe_book),
+              hunger(o.players.hunger),
+              think(o.mobs.think),
+              push(o.entities.push),
+              fluids(o.world.fluids) {}
+    };
+    const Has has_;
+    const i64 item_life_;                          // ItemEntity.LIFETIME: the age at which an item is discarded, in ticks...
+    const i32 arrow_life_, orb_life_;              // ...an arrow, by how long it has been in the ground; ExperienceOrb.LIFETIME
+    const i32 awake_chunks_;                       // mobs.awake_within in chunks, a part of one for a whole; 0: everywhere
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
@@ -5998,6 +6068,20 @@ class Game {
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
+    i32 max_command_forks_ = 65536;        // how many sources one line may come to (Commands.executeCommandInContext)
+    i32 max_block_modifications_ = 32768;  // how many blocks one line may change (/fill, /clone, /fillbiome)
+    bool advance_time_ = true;             // do the world's clocks run (tick_clocks)? The setting, /gamerule
+    bool water_source_conversion_ = true, lava_source_conversion_ = false;  // (fluid_rules; settings as well)
+    bool spread_vines_ = true;
+    // What hurts a player (hurt_living), and what one that dies leaves and comes back with (player_dies, respawn).
+    bool drowning_damage_ = true, fall_damage_ = true, fire_damage_ = true, freeze_damage_ = true;
+    bool keep_inventory_ = false, immediate_respawn_ = false, pearls_vanish_ = true;
+    i32 respawn_radius_ = 10;                 // how far about the world's spawn who appears there does (find_spawn_place)
+    bool reduced_debug_info_ = false;         // what a client's debug screen leaves out: the client's to do
+    bool global_sound_events_ = true;         // is the wither, the dragon, the end's portal heard all over (global_level_event)?
+    bool spectators_generate_chunks_ = true;  // are chunks loaded for who watches (asks_for_chunks)?
+    bool enters_nether_ = true;               // allow_entering_nether_using_portals
+    i32 portal_delay_ = 80, portal_delay_creative_ = 0;  // players_nether_portal_default_delay, .._creative_delay: ticks
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
@@ -6066,8 +6150,9 @@ class Game {
     std::unordered_map<u64, std::vector<u32>> portal_blocks_;
     bool portals_unsaved_ = false;
     std::vector<Ticket> tickets_;
-    std::vector<Departure> departures_;  // who is marked to leave when this loop ends
-    std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
+    std::vector<Departure> departures_;   // who is marked to leave when this loop ends
+    std::vector<Departed> departed_;      // who left, until the reactor has said that its connection is the other game's
+    u32 sent_on_ = 0, sent_on_late_ = 0;  // so many since the start; and of so many it had not by the end of that loop
     // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other
     // connections' - a u32 length before each. The next drain runs them before the ring.
     std::vector<std::vector<u8>> carry_;
@@ -6077,9 +6162,9 @@ class Game {
         u64 moved_ms = 0;
     };
     Seen seen_[kOwners];
-    std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
-    Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
-    Roster others_;                           // the roster's rows of the players that are in other games
+    std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
+    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
+    Roster others_;                                // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;
@@ -6101,9 +6186,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    world::poi::Index poi_;              // the dimension's points of interest, and its villages (docs/conventions/villages.md)
-    double spawn_[3] = {8.5, 0, 8.5};    // where a player appears, as place_spawn last found it; turned as world_spawn_ says
-    double moved_spawn_[3] = {0, 0, 0};  // ...and where one does that comes back, by spawn_moved_
+    world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
@@ -6111,7 +6194,10 @@ class Game {
 
     // hot (SoA), index = player index = entity index
     std::vector<i32> pcx_, pcz_, pview_;  // chunk the client's view is centred on, and its radius
-    std::vector<i32> ack_;                // highest block-change sequence to acknowledge this tick, -1 = none
+    // ...and how far chunks are loaded for it: the same, or 0 - which no chunk is within (viewers.hpp) - where none are
+    // (asks_for_chunks), or while it has no view.
+    std::vector<i32> pload_;
+    std::vector<i32> ack_;  // highest block-change sequence to acknowledge this tick, -1 = none
     // Chat, read for every recipient of every message: how many player_chat packets this client
     // has been sent (ServerGamePacketListenerImpl.nextChatIndex - it counts along and leaves
     // when the two disagree), and what it wants to be shown (ChatVisiblity).
@@ -6134,8 +6220,7 @@ class Game {
     base::ByteBuf scratch_;
     base::ByteBuf text_scratch_;                                      // one text component, encoded, on its way into a packet
     base::ByteBuf chat_name_, chat_target_, chat_shown_, chat_tail_;  // a chat message being encoded
-    std::vector<crypto::Cfb8Job> jobs_;
-    std::vector<u8> touched_;  // per reactor: needs a wake after flush
+    std::vector<u8> touched_;                                         // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;
     std::vector<entity::PendingChunks> pending_views_;  // what the tracker reads of senders_
     struct Nearest {                                    // send_chunks(): a pending chunk and how far it is
@@ -6354,6 +6439,11 @@ class Game {
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
     u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
+    struct Dozing {
+        u32 slot, looked;  // ...and the last pass that it had a tick in, or was looked at (passes_begun)
+    };
+    std::vector<Dozing> dozing_;  // those that doze (Mover::dozes: where in it)
+    u32 doze_turn_ = 0;           // whose turn it is of them (tend_dozing)
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;
     phys::Scratch phys_scratch_;
