@@ -25,8 +25,9 @@ std::vector<std::string> ids_of(const packs::Library& library, std::string_view 
     return out;
 }
 
+// Whoever types: a player, or the console - which is neither a command block nor what runs the functions of a pack.
 bool same_source(const cmd::Source& a, const cmd::Source& b) {
-    return a.player == cmd::kNone ? b.player == cmd::kNone : a.entity == b.entity;
+    return a.player == cmd::kNone ? b.player == cmd::kNone && a.block == b.block && a.silent == b.silent : a.entity == b.entity;
 }
 
 }  // namespace
@@ -159,15 +160,24 @@ bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view lin
         g.command_failure(source, Text::literal("Too many lines wait for the data packs to be read: this one is not done"));
         return true;
     }
-    p.lines.push_back({source, std::string(line)});
+    p.lines.push_back({source, std::string(line), p.ids});
     return true;
 }
 
 // Each as if it was typed now: its player is where it is now, and may do what it may now - vanilla reads the packet when it has
 // read the packs. (One whose player has gone is not read there either.)
+//
+// A line waits for what was asked before it, by whomever, and what one of these asks the rest wait for. What a function asks with
+// every tick is asked behind them, and holds nobody up.
 void Game::Packs::run_lines(Game& g) {
     Packs& p = *g.packs_;
-    while (!p.lines.empty() && p.asked.empty()) {
+    u32 ids = p.ids;
+    while (!p.lines.empty()) {
+        if (p.ids != ids) {  // (the line before this one has asked for something)
+            ids = p.ids;
+            for (Line& l : p.lines) l.behind = ids;
+        }
+        if (!p.asked.empty() && p.asked.front().id <= p.lines.front().behind) return;  // (they are answered in their order)
         const Line next = std::move(p.lines.front());
         p.lines.pop_front();
         if (next.source.player == cmd::kNone) {

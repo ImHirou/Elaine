@@ -63,6 +63,7 @@ struct Game::Packs {
     struct Line {
         cmd::Source source;
         std::string line;
+        u32 behind = 0;  // it waits for what was asked up to this one (Asked::id), and for nothing that is asked later
     };
 
     std::shared_ptr<const packs::Repository> repository;  // never null

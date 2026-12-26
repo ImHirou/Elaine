@@ -366,6 +366,18 @@ def packs_of_a_vanilla_world_are_what_they_were():
 
 
 @test()
+def packs_that_ask_with_every_tick_hold_nobody_up():
+    """A function that asks what packs there are with every tick is answered behind who types: a line waits for what was asked before it."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"x/function/f.mcfunction": ["datapack list"], "minecraft/tags/function/tick.json": ["x:f"]})
+        a = _packs_op(w.start())
+        for _ in range(3):
+            assert _packs_ask(a, "reload", "datapack list enabled", answers=2) == [
+                tr("commands.reload.success"), _packs_list("enabled", PACKS_VANILLA, _packs_link("file/p", True))]
+        w.srv.typed()
+
+
+@test()
 def packs_that_hold_what_is_not_read_are_named():
     """A kind that this server does not read yet is counted in the log, those a world is made of before the world is opened; what it does read
     of such a pack is there."""

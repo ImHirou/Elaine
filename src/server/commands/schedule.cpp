@@ -26,7 +26,7 @@ i32 Game::Packs::schedule(Invocation& in) {
     if (time == 0) return in.fail(tr("commands.schedule.same_tick"));
     if (function && packs::is_macro(*function)) return in.fail(tr("commands.schedule.macro"));
     TimerQueue& timers = g.shared_.timers();
-    const i64 due = timers.now() + time;
+    const i64 due = java_add(timers.now(), i64{time});  // (an imported world may be as old as a long can say)
     timers.schedule({due, (named.flag ? "#" : "") + named.text, named.text, named.flag}, !in.has("append"));
     in.success(tr(named.flag ? "commands.schedule.created.tag" : "commands.schedule.created.function")
                    .arg(named.text)
