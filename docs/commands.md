@@ -39,6 +39,8 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench 'gen view'`, `'gen flight'` = how fast a new world comes, by the number of
                                                            # workers; `bench 'gen hash'` = is it still the same world (before a change and after)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
+tools/idle_cost.py build/release/elaine                    # what a server costs that nobody is on - memory, threads, processor time -, with
+                                                           # three dimensions and fewer; `--asleep`: when it stands (pause-when-empty-seconds)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
                                                            # vanilla, or minecraft:flat - say what a world that is made new is,
@@ -51,9 +53,11 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # (`gamemode` and `force-gamemode`: what a newcomer is, and whether
                                                            # everyone who joins is; creative unless it is set)
                                                            # (and `random-tick-speed`, `advance-time`, `advance-weather`, `spawn-mobs`, `spawn-monsters`, `water-source-conversion`,
-                                                           # `lava-source-conversion` and `tick-rate`: game rules, and what
+                                                           # `lava-source-conversion`, `respawn-radius` and `tick-rate`: game rules, and what
                                                            # `/tick rate` begins at, in vanilla; what `/gamerule` has set is
-                                                           # the world's, and stands over these)
+                                                           # the world's, and stands over these. `respawn-radius` is there for the
+                                                           # tests, whose players all stand on one block: who runs a server says
+                                                           # `/gamerule respawn_radius`)
                                                            # (`generation-cache-mb`: how much of what the generator made beyond
                                                            # what was asked for is kept for the chunks beside it - without
                                                            # what is out with the workers)
@@ -61,13 +65,26 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # one of them is kept for what is short, so of two one generates;
                                                            # 0, the default: as many as there are processors for the server,
                                                            # a container's quota counted, two at least and sixteen at most)
+                                                           # (`net-threads`: threads that read, encipher and send what goes over
+                                                           # the network; 0, the default: one, and in online mode one for every
+                                                           # 250 seats begun, a quarter of the processors at the most)
                                                            # (`white-list`: only who is on the whitelist, or an operator, comes in - off
                                                            # unless it is set, where vanilla 26.3's default is on; `/whitelist on` and
                                                            # `off` stand over it until it is changed (access.json); `enforce-whitelist`:
                                                            # who is not on it is put out as well; `profile-server`: who is asked, in
                                                            # online mode, whose a name is that a command names)
+                                                           # (`enforce-secure-profile`: in online mode, who has no key that Mojang
+                                                           # signed says nothing - vanilla's default; `services-server`: who is
+                                                           # asked for the keys that is checked by)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
+                                                           # false unless it is set, as in vanilla)
+                                                           # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
+                                                           # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
+                                                           # new; `--safeMode`: no pack but the server's own)
+                                                           # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
+                                                           # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator
                                                            # the world is kept in ./world (--level-name=<dir>; --level-name= keeps
                                                            # nothing): a directory with a vanilla world in it is imported first

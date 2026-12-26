@@ -386,6 +386,7 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
+                    if (who.placing) continue;  // "if (context.isPlacement()) return Shapes.empty()"
                     // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it and does not
                     // sneak; to who is not, the floor of a piece that hangs with nothing under it - if they are above
                     // that - and nothing else.
@@ -726,16 +727,37 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
     return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
-bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who) {
-    return block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
-        if (c.shape == 0) return !intersects(c.box, old);
-        const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
-        for (u32 x = 0; x < v.n[0]; ++x)
-            for (u32 y = 0; y < v.n[1]; ++y)
-                for (u32 z = 0; z < v.n[2]; ++z)
-                    if (v.full(static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)) &&
-                        intersects({{v.at(0, x), v.at(1, y), v.at(2, z)}, {v.at(0, x + 1), v.at(1, y + 1), v.at(2, z + 1)}}, old))
-                        return false;
+bool boxes_join(const Aabb& shape, const Aabb& box) {
+    return cells_meet(shape.min[0], shape.max[0], box.min[0], box.max[0]) &&
+           cells_meet(shape.min[1], shape.max[1], box.min[1], box.max[1]) &&
+           cells_meet(shape.min[2], shape.max[2], box.min[2], box.max[2]);
+}
+
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, u32 near, Who who) {
+    BoxShape was;
+    const auto met_before = [&](const Collider& c) {
+        if (c.shape != 0) return join_is_not_empty(voxels_of(c.shape, c.x, c.y, c.z), was.v);
+        if (LIKELY(was.plain)) return boxes_join(c.box, old);
+        static constexpr unsigned long long kOneCell = 1;
+        const double coords[6] = {c.box.min[0], c.box.max[0], c.box.min[1], c.box.max[1], c.box.min[2], c.box.max[2]};
+        return join_is_not_empty({{coords, coords + 2, coords + 4}, {0.0, 0.0, 0.0}, {1, 1, 1}, &kOneCell}, was.v);
+    };
+    return block_collisions<false>(w, box, near, who, [&](const Collider& c) {
+        if (!was.made) make_box_shape(old, was);
+        if (was.empty) return true;
+        if (LIKELY(met_before(c))) return false;
+        // What a piston is moving, and a shulker box whose lid is not down, are one shape of several boxes, and each of those
+        // came here by itself: one it was in already is one of a shape it was in.
+        const BlockState s = w.block(c.x, c.y, c.z);
+        if (LIKELY(!(physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kMovingShape)))
+            return true;
+        double boxes[Dimension::kMovingBoxes][6];
+        const i32 count = w.moving_shape(c.x, c.y, c.z, s, boxes);
+        for (i32 i = 0; i < count; ++i) {
+            Collider part = c;
+            part.box = {{boxes[i][0], boxes[i][1], boxes[i][2]}, {boxes[i][3], boxes[i][4], boxes[i][5]}};
+            if (met_before(part)) return false;
+        }
         return true;
     });
 }
@@ -1088,14 +1110,21 @@ bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {
     return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) { return collision_boxes_now(w, s, x, y, z, own); });
 }
 
-bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]) {
+bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3], FallsThrough portals) {
     // Asked every tick of everything that falls fast, and there is next to never such a block
     // near: the sections the line passes through say so without a block being read.
     if (!(w.holds(floor_i(std::min(from[0], to[0])) - 1, floor_i(std::min(from[1], to[1])) - 1,
                   floor_i(std::min(from[2], to[2])) - 1, floor_i(std::max(from[0], to[0])) + 1,
                   floor_i(std::max(from[1], to[1])) + 1, floor_i(std::max(from[2], to[2])) + 1) &
-          (Dimension::kFallBlocks | Dimension::kFluids)))
+          (Dimension::kFallBlocks | Dimension::kFluids |
+           (portals == FallsThrough::kPortals ? 0 : Dimension::kEntityBlocks))))  // (a portal is told who is in it)
         return false;
+    namespace blk = proto::gen::block;
+    const auto portal = [&](BlockState s) {
+        const u32 block = block_of(s);
+        return block == block_of(blk::kEndPortal) || block == block_of(blk::kEndGateway) ||
+               (portals == FallsThrough::kNone && block == block_of(blk::kNetherPortal));
+    };
     // ClipContext.Fluid.WATER: the water of a cell is hit too, as high as it stands in it. (Vanilla
     // keeps the shape of a fluid state as it was first asked for - FlowingFluid.getShape, a map by
     // state - so whether a cell under more water counts as full there depends on what was asked
@@ -1104,6 +1133,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
     return clip_impl(w, from, to, [&](BlockState s, i32 x, i32 y, i32 z) {
         if (physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kFallResetting)
             return std::span<const Box>(kFullBlock, 1u);
+        if (UNLIKELY(portals != FallsThrough::kPortals) && portal(s)) return std::span<const Box>(kFullBlock, 1u);
         if (!holds_water(s)) return std::span<const Box>();
         water.max[1] = static_cast<double>(fluid_height(w, fluid_of(s), x, y, z));
         return std::span<const Box>(&water, 1u);

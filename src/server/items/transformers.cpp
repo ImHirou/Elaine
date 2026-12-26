@@ -107,7 +107,7 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     // its middle or out of the face that was clicked (DropStrategy) - the roots of rooted dirt.
     if (transform.loot) {
         std::vector<ItemStack> drops;
-        block_drops(old, pos, held, true, drops, loot::interact_table(transform.loot));
+        block_drops(old, pos, held, true, drops, loot::interact_table(transform.loot), nullptr, pi);
         for (ItemStack& stack : drops)
             transform.drop_at_face ? pop_resource_from_face(pos, u.direction, std::move(stack))
                                    : pop_resource(pos, std::move(stack));

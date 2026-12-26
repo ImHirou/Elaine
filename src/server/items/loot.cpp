@@ -41,6 +41,7 @@
 #include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -715,8 +716,9 @@ struct Run {
 
 // Util.shuffle
 template <typename T>
-void shuffle(std::vector<T>& list, const Context& ctx) {
-    for (usize i = list.size(); i > 1; --i) std::swap(list[i - 1], list[ctx.next_int(ctx.user, static_cast<u32>(i))]);
+void shuffle(std::vector<T>& list, const Draws& r) {
+    for (usize i = list.size(); i > 1; --i)
+        std::swap(list[i - 1], list[static_cast<usize>(r.next_int(r.user, static_cast<i32>(i)))]);
 }
 
 }  // namespace
@@ -790,17 +792,37 @@ void fill(const Context& ctx, u32 table, ItemStack* slots, u32 n) {
     // ---- getRandomItems: what the table makes, through createStackSplitter - more than a stack holds as several
     std::vector<ItemStack> stacks;
     table_stacks(ctx, rows::kChests[table].table, stacks);
+    struct Source {
+        const Context& ctx;
+    } source{ctx};
+    const Draws draws{&source,
+                      [](void* user, i32 bound) {
+                          const Context& c = static_cast<Source*>(user)->ctx;
+                          return static_cast<i32>(c.next_int(c.user, static_cast<u32>(bound)));
+                      },
+                      [](void* user) {
+                          const Context& c = static_cast<Source*>(user)->ctx;
+                          return c.next_float(c.user);
+                      }};
+    spread(
+        std::move(stacks), draws,
+        [](void* user) {
+            const Context& c = static_cast<Source*>(user)->ctx;
+            return c.next_bool(c.user);
+        },
+        slots, n);
+}
+
+void spread(std::vector<ItemStack>&& stacks, const Draws& r, bool (*next_bool)(void* user), ItemStack* slots, u32 n) {
     // ---- getAvailableSlots: the empty ones, shuffled
     std::vector<u32> available;
     for (u32 i = 0; i < n; ++i)
         if (slots[i].empty()) available.push_back(i);
-    shuffle(available, ctx);
+    shuffle(available, r);
     // ---- shuffleAndSplitItems: while there is room, a stack of several is parted in two
     std::vector<ItemStack> result, splittable;
     for (ItemStack& stack : stacks) (stack.count() > 1 ? splittable : result).push_back(std::move(stack));
-    const auto between = [&](i32 lo, i32 hi) {
-        return lo >= hi ? lo : static_cast<i32>(ctx.next_int(ctx.user, static_cast<u32>(hi - lo + 1))) + lo;
-    };
+    const auto between = [&](i32 lo, i32 hi) { return lo >= hi ? lo : r.next_int(r.user, hi - lo + 1) + lo; };
     while (static_cast<i64>(available.size()) - static_cast<i64>(result.size()) - static_cast<i64>(splittable.size()) > 0 &&
            !splittable.empty()) {
         const i32 which = between(0, static_cast<i32>(splittable.size()) - 1);
@@ -808,13 +830,13 @@ void fill(const Context& ctx, u32 table, ItemStack* slots, u32 n) {
         splittable.erase(splittable.begin() + which);
         const i32 remove = between(1, static_cast<i32>(stack.count()) / 2);
         ItemStack copy = stack.split(static_cast<u32>(remove));
-        const bool again = stack.count() > 1 && ctx.next_bool(ctx.user);
+        const bool again = stack.count() > 1 && next_bool(r.user);
         (again ? splittable : result).push_back(std::move(stack));
-        const bool copy_again = copy.count() > 1 && ctx.next_bool(ctx.user);
+        const bool copy_again = copy.count() > 1 && next_bool(r.user);
         (copy_again ? splittable : result).push_back(std::move(copy));
     }
     for (ItemStack& stack : splittable) result.push_back(std::move(stack));
-    shuffle(result, ctx);
+    shuffle(result, r);
     // ---- each into the last of the slots that are left; with none left, the rest is not put anywhere
     for (ItemStack& stack : result) {
         if (available.empty()) return;
@@ -881,7 +903,11 @@ bool never_drops(const ItemStack& stack) {
 // (`interact`), Block.dropFromBlockInteractLootTable: the same questions, another table. The block entity is the one at
 // `pos`: asked while it is still there.
 void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, std::vector<ItemStack>& out,
-                       u32 interact, const float* radius) {
+                       u32 interact, const float* radius, u32 breaker) {
+    if (UNLIKELY(Tables::any_changed(*this)))  // (a data pack has another table in the place of one of the jar's)
+        if (const LootTable* const other = interact ? Tables::in_place_of_row(*this, interact)
+                                                    : Tables::in_place_of(*this, jar_table_of_block(world::block_of(state))))
+            return Tables::block(*this, *other, state, pos, tool, breaker, interact != 0, radius, out);
     struct Asked {
         Game* game;
         BlockPos pos;
@@ -960,7 +986,13 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
-    drop_from_loot_table(row, source, player_killed, kNone);
+    const entity::Cold* const own = ents_.cold(row);
+    if (own && UNLIKELY(!own->death_table.empty())) {  // Mob.getLootTable: "this.lootTable.isPresent() ? this.lootTable : ..."
+        const LootTable* const its = named_loot_table(library_.get(), own->death_table);
+        if (its) drop_from_table_of(row, source, player_killed, *its, own->death_seed);
+    } else {
+        drop_from_loot_table(row, source, player_killed, kNone);
+    }
 
     // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance (Mob.dropChances) - if a player did it,
     // or whoever did it of what is preserved (a chance over 1).
@@ -1028,6 +1060,10 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     entity::Ref& by = vitals_of(row).by_player;
     const bool killer_player = by.some && (referred(by) < np || others_.who(by.id) != nullptr);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    if (UNLIKELY(Tables::any_changed(*this)))
+        if (const LootTable* const other = table == kNone ? Tables::in_place_of(*this, jar_table_of_type(ents_.type[row]))
+                                                          : Tables::in_place_of_row(*this, table))
+            return drop_from_table_of(row, source, player_killed, *other);
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
     ItemStack held[3];
@@ -1074,12 +1110,24 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     return made;
 }
 
+// ...of a table that is no row: a pack's, or one that the mob itself names.
+u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool player_killed, const LootTable& table, i64 seed) {
+    entity::Ref& by = vitals_of(row).by_player;
+    // (A player who is in another dimension by now is nobody a predicate can ask here.)
+    const u32 player = player_killed && by.some ? referred(by) : kNone;
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    std::vector<ItemStack> made;
+    Tables::death(*this, table, row, source, player < players_.size() ? player : kNone, seed, made);
+    for (ItemStack& stack : made) spawn_item(std::move(stack), x, y, z, 10);
+    return static_cast<u32>(made.size());
+}
+
 // Block.dropResources: what the table gives is popped out of the block, and then the block's own
 // spawnAfterBreak. `by_entity`: there is a breaker (a player's hand; nobody's, of a block that
 // breaks by itself).
-void Game::drop_resources(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity) {
+void Game::drop_resources(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, u32 breaker) {
     drops_.clear();
-    block_drops(state, pos, tool, by_entity, drops_);
+    block_drops(state, pos, tool, by_entity, drops_, 0, nullptr, breaker);
     for (ItemStack& stack : drops_) pop_resource(pos, std::move(stack));  // (which drops no block: drops_ is not come back to)
     drops_.clear();
     spawn_after_break(state, pos, tool);

@@ -497,7 +497,8 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (info.kind == block_kind::kBeehive)
                 hive_broken_by(pos, state, source);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
             drops_.clear();
-            block_drops(state, pos, ItemStack(), true, drops_, 0, decays ? &radius : nullptr);
+            block_drops(state, pos, ItemStack(), true, drops_, 0, decays ? &radius : nullptr,
+                        source == kNone ? kNone : ents_.by_slot(source));  // "THIS_ENTITY, explosion.getDirectSourceEntity()"
             for (ItemStack& stack : drops_) {
                 // addOrAppendStack: ItemEntity.areMergable / merge(.., 16) against every stack so far.
                 for (Collected& c : collected_) {

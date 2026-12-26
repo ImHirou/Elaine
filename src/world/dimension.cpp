@@ -74,7 +74,7 @@ struct Dimension::FrameJob {
 };
 
 Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 compression_threshold, base::Workers* workers,
-                     std::string dir, bool sync)
+                     std::string dir, bool sync, bool writes)
     : type_id_(type_id),
       name_(std::move(name)),
       gen_(gen),
@@ -88,7 +88,7 @@ Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 com
       layout_{min_y_, min_y_ >> 4, sections_, has_sky_},
       light_(map_, layout_),
       workers_(workers ? *workers : own_workers_),
-      store_(workers_, layout_, gen_, std::move(dir), sync),
+      store_(workers_, layout_, gen_, std::move(dir), sync, writes),
       ticks_(state::kBlockCount, min_y_, sections_ * 16),
       fluid_ticks_(kFluidTickTypes, min_y_, sections_ * 16, &Chunk::fluid_ticks) {}
 
@@ -108,6 +108,37 @@ Dimension::~Dimension() {
         std::free(c.structure_boxes.bytes);
         light_.release_chunk(c);
     });
+}
+
+void Dimension::copy_ticks(const i32 lo[3], const i32 hi[3], std::vector<LevelTicks::Copied>& out) const {
+    ticks_.running_in(lo, hi, out);
+    for (i32 cx = lo[0] >> 4; cx <= hi[0] >> 4; ++cx)
+        for (i32 cz = lo[2] >> 4; cz <= hi[2] >> 4; ++cz)
+            if (const Chunk* c = map_.find(cx, cz)) ticks_.waiting_in(*c, lo, hi, static_cast<i64>(time_), out);
+}
+
+void Dimension::paste_ticks(std::span<const LevelTicks::Copied> ticks, i32 dx, i32 dy, i32 dz) {
+    if (ticks.empty()) return;
+    i64 least = ticks[0].sub, most = ticks[0].sub;
+    for (const LevelTicks::Copied& t : ticks) least = std::min(least, t.sub), most = std::max(most, t.sub);
+    for (const LevelTicks::Copied& t : ticks) {
+        const i32 x = t.x + dx, y = t.y + dy, z = t.z + dz;
+        if (Chunk* c = map_.find(x >> 4, z >> 4)) ticks_.add_copied(*c, x, y, z, t, static_cast<i64>(time_), least, most);
+    }
+}
+
+void Dimension::put_biomes(Chunk& c, u32 section, const BiomeFill& fill) {
+    u16 one = 0;
+    const BiomeSection made = fill.take(one);
+    c.biome[section] = one;
+    if (made.count && !c.biomes) {
+        c.biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * kMaxSections));
+        if (UNLIKELY(!c.biomes)) std::abort();
+        for (u32 si = 0; si < kMaxSections; ++si) new (&c.biomes[si]) BiomeSection();
+    }
+    if (c.biomes) c.biomes[section] = made;
+    c.dirty = c.modified = true;
+    invalidate(c);
 }
 
 // ---------------------------------------------------------------------------- coming
@@ -157,6 +188,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
     large_shapes_ |= (lc.traits & 1) != 0;
     entity_blocks_ |= (lc.traits & 2) != 0;
     c->sim_refs = c->block_refs = c->random_refs = 0;  // whoever simulates says so again (Dimension::simulate)
+    c->still = false;
     c->active_sections = 0;
     c->random_slot = Chunk::kUnlisted;
     c->block_ticks = c->fluid_ticks = nullptr;
@@ -861,6 +893,13 @@ void Dimension::end_tick() {
         c->light_listed = false;
     }
     light_.changed().clear();
+}
+
+void Dimension::shrink() {
+    if (GenPipeline* generation = store_.generation()) generation->drop_kept();
+    alloc_.shrink();
+    chunk_pool_.shrink();
+    light_.layer_pool().shrink();
 }
 
 usize Dimension::memory_bytes() const {

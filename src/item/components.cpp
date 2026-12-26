@@ -2,6 +2,7 @@
 #include "item/components.hpp"
 
 #include "item/codec.hpp"
+#include "item/dialog.hpp"
 
 #include <immintrin.h>
 
@@ -16,6 +17,7 @@
 #include "proto/static_data.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ENTITIES_HPP
 
 namespace item {
@@ -769,6 +771,27 @@ Verdict t_text(Reader& in, Out& out) {
     }
 }
 
+// ItemAttributeModifiers.STREAM_CODEC: of each an attribute, AttributeModifier (id, amount, operation), the slots it is for
+// (EquipmentSlotGroup), and how it is shown (Display: as it is, not at all, or as a text).
+Verdict t_attribute_modifiers(Reader& in, Out& out) {
+    u32 n;
+    if (!read_count(in, INT32_MAX, n)) return Verdict::kMalformed;
+    out.varint(n);
+    for (u32 i = 0; i < n; ++i) {
+        if (const Verdict v = t_registry_id(in, out, proto::gen::attribute::kCount); v != Verdict::kOk) return v;
+        if (const Verdict v = t_identifier(in, out); v != Verdict::kOk) return v;
+        if (!in.need(8)) return Verdict::kMalformed;
+        out.bytes(in.bytes(8));
+        t_enum(in, out, 3);            // Operation
+        t_enum(in, out, kSlotGroups);  // EquipmentSlotGroup
+        const u32 before = out.b.len;
+        t_enum(in, out, 3);  // Display.Type: default, hidden, override
+        if (out.b.data[before] == 2)
+            if (const Verdict v = t_text(in, out); v != Verdict::kOk) return v;
+    }
+    return in.ok ? Verdict::kOk : Verdict::kMalformed;
+}
+
 // ItemLore.STREAM_CODEC: at most 256 lines.
 Verdict t_lore(Reader& in, Out& out) {
     u32 lines;
@@ -849,11 +872,12 @@ Verdict t_sign_text(Reader& in, Out& out) {
 // The components this server can vouch for, each by the codecs DataComponents registers for it
 // (26.3): `P` the persistent Codec (value ranges), `N` the network StreamCodec (layout).
 // Everything else - stacks inside stacks (containers, bundles, charged projectiles), the
-// behaviour components (food, tool, equippable, attribute_modifiers, ...), and what has only a
+// behaviour components (food, tool, equippable, ...), and what has only a
 // Codec and so travels as the tag it makes (map_decorations, lock, recipes, ...; custom_data
 // is the one of those that is read) - is kUnsupported until it is read too.
 Verdict transcode(u32 type, Reader& in, Out& out) {
     switch (type) {
+        case component::kAttributeModifiers: return t_attribute_modifiers(in, out);
         case component::kCustomName:
         case component::kItemName: return t_text(in, out);  // P ComponentSerialization.CODEC, N the same as a tag
         case component::kLore: return t_lore(in, out);
@@ -977,9 +1001,10 @@ Patches::Patches() : slots_(1, nullptr), table_(64, 0) {
     std::random_device device;
     for (u64& k : key_) k = static_cast<u64>(device()) << 32 | device();
     // A store is there before any stack is: with the first, the text codec learns to read the
-    // components of a stack that a hover event shows. Once for the process (a thread-safe static),
-    // not once a store: every game's thread makes one.
-    [[maybe_unused]] static const bool hooked = (text::set_item_components(&hover_components), true);
+    // components of a stack that a hover event shows, and a dialog that a click opens. Once for the
+    // process (a thread-safe static), not once a store: every game's thread makes one.
+    [[maybe_unused]] static const bool hooked =
+        (text::set_item_components(&hover_components), text::set_dialogs(&dialog_from_nbt), true);
 }
 
 Patches::~Patches() {

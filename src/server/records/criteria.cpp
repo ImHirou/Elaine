@@ -182,6 +182,19 @@ bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     for (u32 a = 0; a < 3; ++a) way.min[a] = std::min(from[a], to[a]), way.max[a] = std::max(from[a], to[a]);
     const world::Aabb area = world::inflated(way, 1.0, 1.0, 1.0);
     if (LIKELY(!in_the_way(row, types, area, from, to))) return false;
+    return looked_at(g, row, types) != kNobody;
+}
+
+// `types`: a set of criteria::, whoever is of none of them is nobody; ~0: whoever it is.
+u32 Game::Criteria::looked_at(const Game& g, u32 row, u32 types) {
+    constexpr double kRange = 100.0;
+    double view[3];
+    g.look_of(row, g.ents_.head_yaw[row], view);
+    const double from[3] = {g.ents_.x[row], g.eye_y(row), g.ents_.z[row]};
+    const double to[3] = {from[0] + view[0] * kRange, from[1] + view[1] * kRange, from[2] + view[2] * kRange};
+    world::Aabb way;
+    for (u32 a = 0; a < 3; ++a) way.min[a] = std::min(from[a], to[a]), way.max[a] = std::max(from[a], to[a]);
+    const world::Aabb area = world::inflated(way, 1.0, 1.0, 1.0);
 
     double nearest = std::numeric_limits<double>::max();
     u32 hit = kNobody, part = kNone;
@@ -196,7 +209,7 @@ bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
     for (const u32 who : rows)
         if (who != row) meets(g.box_of(who), who, kNone);
     g.parts_in(area, [&](u32 dragon, u32 which) { meets(g.dragon_part_box(dragon, which), dragon, which); });
-    if (hit == kNobody || !in(types, g.ents_.type[hit])) return false;  // (a part's type is its dragon's)
+    if (hit == kNobody || (types != ~0u && !in(types, g.ents_.type[hit]))) return kNobody;  // (a part's type is its dragon's)
 
     // LivingEntity.hasLineOfSight: from eye to eye, 128 blocks at the most, and no block's collision shape between them. (A
     // part's eyes: EntityDimensions.scalable has them at 0.85 of its height.)
@@ -206,8 +219,9 @@ bool Game::Criteria::World::looks_at(u32 row, u32 types) const {
         eyes[0] = its[0], eyes[1] = its[1] + static_cast<double>(phys::kDragonPart[part].height * 0.85f), eyes[2] = its[2];
     }
     const double dx = eyes[0] - from[0], dy = eyes[1] - from[1], dz = eyes[2] - from[2];
-    return std::sqrt(dx * dx + dy * dy + dz * dz) <= 128.0 &&
-           !world::clip(g.world_, from, eyes, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+    const bool seen = std::sqrt(dx * dx + dy * dy + dz * dz) <= 128.0 &&
+                      !world::clip(g.world_, from, eyes, world::ClipBlock::kCollider, world::ClipFluid::kNone).hit;
+    return seen ? hit : kNobody;
 }
 
 // Does the line meet the box of anybody of these types, or of a part of one? Nearly all are of others, so their types are looked
@@ -330,6 +344,7 @@ void Game::Criteria::inventory_changed(Game& g, u32 pi, const ItemStack& changed
 // own inventory that is found changed, in the order of the menu's slots. Those that ask for the whole inventory ask the same one
 // for every slot of a look, so they are asked with the first.
 void Game::Criteria::look(Game& g, u32 pi, bool own) {
+    if (UNLIKELY(!g.has_.advancements)) return;  // (nobody asks what a slot has, ever)
     bool first = true;
     g.players_[pi].menu.look(own, [&](const ItemStack& changed) {  // (a stack of its own: an award may move the one in the slot)
         inventory_changed(g, pi, changed, std::exchange(first, false));

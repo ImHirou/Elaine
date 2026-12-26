@@ -41,6 +41,9 @@ class SectionAllocator {
     }
     usize reserved_bytes() const;
     usize live_blocks() const;
+    void shrink() {
+        for (BlockPool& p : pools_) p.shrink();
+    }
 
   private:
     static u32 pool_of(u32 bits) { return bits <= 8 ? bits - 1 : 8; }

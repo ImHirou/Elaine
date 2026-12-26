@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Particles with their options. Ports of the codecs of (26.3) ParticleTypes, BlockParticleOption, ColorParticleOption,
-// PowerParticleOption, SpellParticleOption, DustParticleOptions, DustColorTransitionOptions, SculkChargeParticleOptions and
-// ShriekParticleOption; which type carries which is a table (gen_effects.PARTICLE_OPTIONS).
+// PowerParticleOption, SpellParticleOption, DustParticleOptions, DustColorTransitionOptions, SculkChargeParticleOptions,
+// ShriekParticleOption, ItemParticleOption, VibrationParticleOption, TrailParticleOption, GeyserParticleOptions and
+// GeyserBaseParticleOptions; which type carries which is a table (gen_effects.PARTICLE_OPTIONS).
 #include "server/save/particle_tags.hpp"
 
 #include <algorithm>
 #include <iterator>
 
+#include "item/codec.hpp"
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/wire.hpp"
@@ -48,6 +50,11 @@ bool colour_of(nbt::Tag t, bool with_alpha, u32& out) {
     out = channel(v[3]) << 24 | channel(v[0]) << 16 | channel(v[1]) << 8 | channel(v[2]);
     return true;
 }
+// ExtraCodecs.POSITIVE_INT is all that vanilla asks of `water_blocks` - and a client that is shown a geyser makes that many
+// plumes and two with every tick of its (GeyserEruptionParticle.tick), each of which is as high. A geyser of the world has four
+// at the most (PotentSulfurBlock.ALLOWED_WATER_BLOCKS_ABOVE).
+constexpr i32 kMostWater = 64;
+
 // ScalableParticleOptionsBase.SCALE: from 0.01 to 4.
 bool scale_of(nbt::Tag t, float& out) {
     if (!t.numeric()) return false;
@@ -62,41 +69,45 @@ void finish(Wire& wire, base::ByteBuf& tag, Particle& out) {
 
 }  // namespace
 
-bool read_particle(nbt::Tag tag, Particle& out) {
+item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::string& why) {
     out = {};
-    if (tag.type != nbt::kCompound) return true;
-    const nbt::Tag name = tag.get("type");
-    if (name.type != nbt::kString) return true;
-    std::string id = nbt::to_utf8(name.str());
-    if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
-    const auto* const at = std::find(std::begin(sreg::kParticleTypeNames), std::end(sreg::kParticleTypeNames), id);
-    if (at == std::end(sreg::kParticleTypeNames)) return true;
-    const u32 type = static_cast<u32>(at - std::begin(sreg::kParticleTypeNames));
+    const auto no = [&](std::string_view name) {  // a field that is not there, or is not what it is to be
+        why = "'" + std::string(name) + "' is not there, or not what it has to be";
+        return item::Verdict::kMalformed;
+    };
+    const auto of = [&](std::string_view name) { return tag.type == nbt::kCompound ? tag.get(name) : nbt::Tag{}; };
+    // ExtraCodecs.POSITIVE_INT
+    const auto positive = [&](std::string_view name, i32& v) {
+        const nbt::Tag t = of(name);
+        v = t.numeric() ? t.as_int() : 0;
+        return v > 0;
+    };
     Wire wire;
     wire.varint(type);
     base::ByteBuf text;
     nbt::Writer w(text);
     w.root(nbt::kCompound);
-    w.put_string("type", *at);
+    w.put_string("type", sreg::kParticleTypeNames[type]);
     u32 colour = 0, other = 0;
     float number = 1.0f;
+    i32 count = 0;
     switch (fx::kParticleOptions[type]) {
         case fx::kOptionNone: break;
         case fx::kOptionBlock: {  // "withAlternative(BlockState.CODEC, BLOCK.byNameCodec(), Block::defaultBlockState)"
             world::BlockState state;
-            if (!block_state_of(tag.get("block_state"), state)) return true;
+            if (!block_state_of(of("block_state"), state)) return no("block_state");
             wire.varint(state);
             put_block_state(w, "block_state", state);
             break;
         }
         case fx::kOptionColor:
-            if (!colour_of(tag.get("color"), true, colour)) return true;
+            if (!colour_of(of("color"), true, colour)) return no("color");
             wire.int32(colour);
             w.put_int("color", static_cast<i32>(colour));
             break;
         case fx::kOptionPower:  // "Codec.FLOAT ... optionalFieldOf("power", create(type, 1.0f))"
-            if (const nbt::Tag power = tag.get("power")) {
-                if (!power.numeric()) return true;
+            if (const nbt::Tag power = of("power")) {
+                if (!power.numeric()) return no("power");
                 number = power.as_float();
                 w.put_float("power", number);  // (written wherever it was said: a PowerParticleOption has no equals)
             }
@@ -104,9 +115,9 @@ bool read_particle(nbt::Tag tag, Particle& out) {
             break;
         case fx::kOptionSpell: {
             colour = 0xFFFFFFFFu;  // "optionalFieldOf("color", -1)", "optionalFieldOf("power", 1.0f)"
-            if (const nbt::Tag c = tag.get("color"); c && !colour_of(c, false, colour)) return true;
-            if (const nbt::Tag power = tag.get("power")) {
-                if (!power.numeric()) return true;
+            if (const nbt::Tag c = of("color"); c && !colour_of(c, false, colour)) return no("color");
+            if (const nbt::Tag power = of("power")) {
+                if (!power.numeric()) return no("power");
                 number = power.as_float();
             }
             wire.int32(colour);
@@ -116,16 +127,17 @@ bool read_particle(nbt::Tag tag, Particle& out) {
             break;
         }
         case fx::kOptionDust:
-            if (!colour_of(tag.get("color"), false, colour) || !scale_of(tag.get("scale"), number)) return true;
+            if (!colour_of(of("color"), false, colour)) return no("color");
+            if (!scale_of(of("scale"), number)) return no("scale");
             wire.int32(colour);
             wire.float32(number);
             w.put_int("color", static_cast<i32>(colour));
             w.put_float("scale", number);
             break;
         case fx::kOptionDustTransition:
-            if (!colour_of(tag.get("from_color"), false, colour) || !colour_of(tag.get("to_color"), false, other) ||
-                !scale_of(tag.get("scale"), number))
-                return true;
+            if (!colour_of(of("from_color"), false, colour)) return no("from_color");
+            if (!colour_of(of("to_color"), false, other)) return no("to_color");
+            if (!scale_of(of("scale"), number)) return no("scale");
             wire.int32(colour);
             wire.int32(other);
             wire.float32(number);
@@ -134,21 +146,99 @@ bool read_particle(nbt::Tag tag, Particle& out) {
             w.put_float("scale", number);
             break;
         case fx::kOptionRoll:
-            if (!tag.get("roll").numeric()) return true;
-            wire.float32(tag.get("roll").as_float());
-            w.put_float("roll", tag.get("roll").as_float());
+            if (!of("roll").numeric()) return no("roll");
+            wire.float32(of("roll").as_float());
+            w.put_float("roll", of("roll").as_float());
             break;
         case fx::kOptionDelay:
-            if (!tag.get("delay").numeric()) return true;
-            wire.varint(static_cast<u32>(tag.get("delay").as_int()));
-            w.put_int("delay", tag.get("delay").as_int());
+            if (!of("delay").numeric()) return no("delay");
+            wire.varint(static_cast<u32>(of("delay").as_int()));
+            w.put_int("delay", of("delay").as_int());
             break;
-        default: return false;
+        case fx::kOptionItem: {  // ItemStackTemplate.CODEC, whose wire form is its STREAM_CODEC's
+            const nbt::Tag stack = of("item");
+            base::ByteBuf value;
+            const item::Verdict v = stack ? item::template_from_nbt(stack, value) : item::Verdict::kMalformed;
+            if (v == item::Verdict::kUnsupported) why = "'item' has components this server does not read";
+            if (v != item::Verdict::kOk) return v == item::Verdict::kUnsupported ? v : no("item");
+            wire.buf.append(value.data, value.len);
+            item::template_to_nbt({value.data, value.len}, w, "item");
+            break;
+        }
+        case fx::kOptionVibration: {
+            // "PositionSource.CODEC.validate(e -> e instanceof EntityPositionSource ? error("Entity position sources are not
+            // allowed") : success(e))": a block it is, then - BlockPos.CODEC, three ints and no more.
+            const nbt::Tag to = of("destination"), ticks = of("arrival_in_ticks");
+            const nbt::Tag kind = to.type == nbt::kCompound ? to.get("type") : nbt::Tag{};
+            const nbt::Tag pos = to.type == nbt::kCompound ? to.get("pos") : nbt::Tag{};
+            i32 at[3];
+            if (kind.type != nbt::kString ||
+                (kind.str() != "block" && kind.str() != "minecraft:block" && kind.str() != ":block") || !pos.collection() ||
+                pos.size() != 3 || !three_ints(pos, at))
+                return no("destination");
+            if (!ticks.numeric()) return no("arrival_in_ticks");
+            wire.varint(0);  // (PositionSourceType.BLOCK)
+            wire.buf.commit(proto::put_be64(wire.buf.reserve(8), proto::pack_block_pos(at[0], at[1], at[2])));
+            wire.varint(static_cast<u32>(ticks.as_int()));
+            w.begin_compound("destination");
+            w.put_string("type", "minecraft:block");
+            w.put_int_array("pos", at);
+            w.end_compound();
+            w.put_int("arrival_in_ticks", ticks.as_int());
+            break;
+        }
+        case fx::kOptionTrail: {
+            const nbt::Tag to = of("target");  // Vec3.CODEC: three doubles and no more
+            double at[3];
+            if (!to.collection() || to.size() != 3 || !doubles_of(to, at)) return no("target");
+            if (!colour_of(of("color"), false, colour)) return no("color");
+            if (!positive("duration", count)) return no("duration");
+            for (const double v : at) wire.buf.commit(proto::put_f64(wire.buf.reserve(8), v));
+            wire.int32(colour);
+            wire.varint(static_cast<u32>(count));
+            w.begin_list("target", nbt::kDouble, 3);
+            for (const double v : at) w.put_double(v);
+            w.put_int("color", static_cast<i32>(colour));
+            w.put_int("duration", count);
+            break;
+        }
+        case fx::kOptionGeyser:
+        case fx::kOptionGeyserBase:
+            if (!positive("water_blocks", count)) return no("water_blocks");
+            if (count > kMostWater) {
+                why = "'water_blocks' is more than this server lets a client make particles of";
+                return item::Verdict::kUnsupported;
+            }
+            wire.int32(static_cast<u32>(count));
+            w.put_int("water_blocks", count);
+            if (fx::kParticleOptions[type] == fx::kOptionGeyser) break;
+            if (!of("burst_impulse_base").numeric()) return no("burst_impulse_base");
+            wire.float32(of("burst_impulse_base").as_float());
+            w.put_float("burst_impulse_base", of("burst_impulse_base").as_float());
+            break;
     }
     w.end_compound();
     finish(wire, text, out);
-    return true;
+    return item::Verdict::kOk;
 }
+
+bool read_particle(nbt::Tag tag, Particle& out) {
+    out = {};
+    if (tag.type != nbt::kCompound) return true;
+    const nbt::Tag name = tag.get("type");
+    if (name.type != nbt::kString) return true;
+    std::string id = nbt::to_utf8(name.str());
+    if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+    const u32 type = find_particle(id);
+    std::string why;
+    return type == kNoParticle || read_particle_options(type, tag, out, why) != item::Verdict::kUnsupported;
+}
+
+u32 find_particle(std::string_view id) {
+    const auto* const at = std::find(std::begin(sreg::kParticleTypeNames), std::end(sreg::kParticleTypeNames), id);
+    return at == std::end(sreg::kParticleTypeNames) ? kNoParticle : static_cast<u32>(at - std::begin(sreg::kParticleTypeNames));
+}
+std::span<const std::string_view> particle_names() { return sreg::kParticleTypeNames; }
 
 Particle particle_with(u32 type, u32 argb, float power) {
     Particle out;

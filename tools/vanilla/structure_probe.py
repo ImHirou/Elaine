@@ -773,7 +773,7 @@ def locate(exe: str, seed: int, words: list[str], places: list[tuple[int, int, i
     t1 = time.time()
     tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
     log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--white-list=false", "--spawn-mobs=false", "--view-distance=2",
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--white-list=false", "--respawn-radius=0", "--spawn-mobs=false", "--view-distance=2",
                              "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}"],
                             stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
     try:

@@ -9,8 +9,8 @@
 //                    command finds it in the other level already. Its row stays until the loop ends, and
 //                    what its connection sends behind the mark is kept for where it arrives (keep_for_arrival).
 //   leave_marked     where the loop ends, before its flush: what is kept of the player is written as a
-//                    file is (server/save/player_data.hpp), the bytes of this loop are encrypted by themselves
-//                    and posted - the last this game writes to the stream - and behind them the Route.
+//                    file is (server/save/player_data.hpp), the bytes of this loop are posted by
+//                    themselves - the last this game writes to the stream - and behind them the Route.
 //   finish_departures  behind the flush: the reactor's records are read on until it has said that the
 //                    connection is the other game's (InKind::Routed); what the connection sent until then
 //                    goes along (strays), what other connections sent is kept for the next loop's drain
@@ -28,6 +28,8 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -66,18 +68,19 @@ void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize mo
 // ---------------------------------------------------------------------------- which games tick
 
 // Every game counts its loops where any thread may read the count (Mail::Box::looped). This game
-// looks at the others' once a loop and remembers when each last moved.
+// looks at the others' once a loop and remembers when each last moved. (Of a server that was paused none did, for as long as that
+// was: that is no game that stands.)
 void Game::watch_games() {
-    for (u32 owner = 1; owner < box_.owners() && owner < kOwners; ++owner) {
-        const u32 loops = box_.loops_of(owner);
-        if (loops != seen_[owner].loops || seen_[owner].moved_ms == 0) seen_[owner] = {loops, tick_ms_};
+    for (const u32 dimension : there_) {
+        Seen& seen = seen_[owner_of_dimension(dimension)];
+        const u32 loops = box_.loops_of(owner_of_dimension(dimension));
+        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_)) seen = {loops, tick_ms_};
     }
 }
 
+// ...or there is none: nobody goes to a dimension that the server leaves out, and nothing is asked of it.
 bool Game::game_stands(u32 dimension) {
-    const u32 owner = owner_of_dimension(dimension);
-    if (owner >= box_.owners() || owner >= kOwners) return true;  // (there is none)
-    return tick_ms_ - seen_[owner].moved_ms > kStandsMs;
+    return !there_.has(dimension) || tick_ms_ - seen_[owner_of_dimension(dimension)].moved_ms > kStandsMs;
 }
 
 // ---------------------------------------------------------------------------- leaving
@@ -198,7 +201,7 @@ void Game::on_pull(Note note) {
 // A player died in another dimension: the pearls it has here are gone (ThrownEnderpearl.tick: "owner instanceof
 // ServerPlayer && !owner.isAlive() && !wonGame && ENDER_PEARLS_VANISH_ON_DEATH" - discard).
 void Game::owner_died(Uuid who) {
-    for (usize i = shot_slots_.size(); i-- > 0;) {
+    for (usize i = shot_slots_.size(); i-- > 0 && pearls_vanish_;) {
         const Shot& s = shots_[shot_slots_[i]];
         if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == who) remove_shot(shot_slots_[i]);
     }
@@ -226,6 +229,7 @@ void Game::take_out(u32 pi, Departure& d) {
     const u32 before = out(pi).len;
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();
     close_menus_to_leave(pi);
     // (What came into its inventory last - out of its grid just now - vanilla's next look finds, in the level it goes to. Its own
@@ -300,6 +304,7 @@ void Game::leave_marked() {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
                 forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
+                Locator::enters(*this, pi);
             }
             if (UNLIKELY(d.arrival.rides)) sit_again(pi, d);
             // ...and what it sent behind the mark is read here after all.
@@ -328,18 +333,15 @@ void Game::leave(u32 pi, Departure& d) {
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 
-    // ---- the stream: what this loop wrote for it is the last this game sends it, encrypted by itself
+    // ---- the stream: what this loop wrote for it is the last this game sends it, posted ahead of the flush
     // (kick() is the precedent) - and behind it the connection is the other game's. The reactor answers
     // with Routed, to this game first: until then what the connection sends is read here.
     if (base::ByteBuf* b = out_[pi]; b->len) {
-        if (p.encrypted) p.enc.encrypt(b->data, b->len);
         b->tag = net::buf_tag(owner_);
         post(p.reactor, {p.slot, p.gen, OutKind::Send, 0, b});
         out_[pi] = pool_.get(kOutInitial);
     }
     post(p.reactor, {p.slot, p.gen, OutKind::Route, d.to, nullptr});
-    t->transport.enc = p.enc;
-    t->transport.encrypted = p.encrypted;
     t->transport.threshold = p.threshold;
 
     // ---- the roster: this game's players go on seeing it in their tab lists - it is on the server - and
@@ -355,6 +357,7 @@ void Game::leave(u32 pi, Departure& d) {
     row.address = p.address;
     row.name = p.name;
     row.profile = p.profile_wire;
+    if (p.chat_session) row.chat_session.assign(p.chat_session->told().begin(), p.chat_session->told().end());
     others_.put(seat, std::move(row));
 
     // ---- the Player itself, moved - and its row out of every table (whoever saw it: remove_entities).
@@ -399,9 +402,13 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     // Its tab list is this game's roster as it is now: its own players (this one among them) and the rows of
     // those that are elsewhere.
     t->tab.reserve(players_.size() + others_.count());
-    for (u32 q = 0; q < players_.size(); ++q)
-        t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode)});
-    others_.each_seat([&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode}); });
+    for (u32 q = 0; q < players_.size(); ++q) {
+        const auto& chat = players_[q].chat_session;
+        t->tab.push_back(
+            {ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode), chat ? chat::session_id(chat->told()) : Uuid{}});
+    }
+    others_.each_seat(
+        [&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode, chat::session_id(row.chat_session)}); });
     t->bars = std::move(d.bars);
     t->scores_told = scores_told_, t->scores_seen = scores_seen_;
 
@@ -418,7 +425,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
 
     // ---- what no file holds
     c->view = pview_[pi];
-    c->chat_index = chat_index_[pi];
+    c->chat = chat_relay_.pack(chat_to_[pi], seat);
     c->chat_visibility = chat_visibility_[pi];
     c->chunks_desired = senders_[pi].desired;
     c->chunks_quota = senders_[pi].quota;
@@ -456,6 +463,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
     c->used = d.used;
+    if (UNLIKELY(!packs_->lines.empty())) Packs::send_along(*this, pi, c->waiting);
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -466,6 +474,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.steers = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
+    p.spawn_search = {};
     p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
     // (But for Player::fishing, which goes along: a handle says which dimension it is of, and there the hook is out still.)
@@ -541,9 +550,11 @@ void Game::finish_departures() {
     for (usize i = 0; i < departed_.size();) {
         Departed& d = departed_[i];
         if (!d.routed) {
+            if (!d.late) d.late = true, ++sent_on_late_;
             ++i;
             continue;
         }
+        ++sent_on_;
         box_.send_as(kHub, MailKind::kTravel, d.travel, {}, std::move(d.traveller));
         // ...and what the hub wanted of it meanwhile, back to the hub behind it: the roster then says who has it.
         for (const HubWord& word : d.held) box_.send(kHub, word.kind, word.bytes);
@@ -573,7 +584,9 @@ void Game::rebase(Player& p, const Crossing& c) const {
     if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     move(p.swing_tick);
     move(p.jump_tick);
-    move(p.quick_said);
+    move(p.quick_said.at);
+    move(p.wrong_said.at);
+    move(p.awaiting_loop);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
     move(p.copied_tick);
@@ -611,7 +624,18 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const u32 seat = t.seat;
     // (What of its advancements changed over there and nobody told it: this game's to tell.)
     if (UNLIKELY(p.records.advancements.noted)) advancements_changed_.push_back(ents_.handle(pi));
-    chat_index_[pi] = c.chat_index;
+    chat_relay_.unpack(c.chat, chat_to_[pi]);
+    // (Of whoever has another session by now its client has heard nothing.)
+    for (const chat::Carried::Heard& heard : c.chat.heard) {
+        const u32 row = ents_.by_slot(heard.seat);
+        const bool here = row < players_.size();
+        const Roster::Row* const other = here ? nullptr : others_.row(heard.seat);
+        const std::span<const u8> told = other                                ? std::span<const u8>(other->chat_session)
+                                         : here && players_[row].chat_session ? players_[row].chat_session->told()
+                                                                              : std::span<const u8>();
+        if ((here ? players_[row].uuid : other ? other->uuid : Uuid{}) == heard.player && chat::session_id(told) == heard.session)
+            chat_relay_.heard(heard, t.seat);
+    }
     senders_[pi].desired = c.chunks_desired;
     senders_[pi].quota = c.chunks_quota;
     senders_[pi].unacked = c.chunks_unacked;
@@ -729,7 +753,10 @@ void Game::arrive(Traveller& t) {
     }
     const Arrival a = t.arrival;
     const u32 pi = unpack_traveller(t, c, data);
+    t.owed_until = static_cast<u32>(owed_.size());  // (what is said to everybody from here on is said to it)
     Player& p = players_[pi];
+    if (UNLIKELY(!c.waiting.empty())) Packs::arrive(*this, pi, std::move(c.waiting));
+    if (UNLIKELY(p.packs_told != library_->parts)) packs_->telling = true;
     LOG_DEBUG("%s arrives in %.*s", p.name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data());
     // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).
@@ -794,7 +821,8 @@ void Game::arrive(Traveller& t) {
         // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".
         p.menu.send_all(out(pi), p.threshold);
         send(pi, cb::SetHeldSlot{p.menu.inv.selected});
-        send_active_effects(pi);      // PlayerList.sendActivePlayerEffects (sendPostEffects: there are none here)
+        send_active_effects(pi);      // PlayerList.sendActivePlayerEffects
+        send_post_effects(pi);        // "this.sendPostEffects()"
         after_arrival(pi, t.placed);  // "transition.postTeleportTransition().onTransition(this)"
         // "lastSentExp = -1; lastSentHealth = -1.0F; lastSentFood = -1": its next tick tells it all three.
         p.sent_xp = Player::kXpUnsent;
@@ -887,13 +915,16 @@ void Game::sit_again(u32 pi, const Departure& d) {
 // two games, each thing once and what one game said in the order it said it: what the game it left had not read
 // or said when it went - the hub's to say, in this very mail (MailKind::kFor); what this game said and the hub
 // had not read when it handed the player on; and what this game read of the hub's mail behind the arrival,
-// before the player was one. Then what its connection did on the way.
+// before the player was one, or said itself since. (What its connection did on the way comes when all who arrive in this loop
+// have been told that much: admit_arrivals.)
 void Game::settle(Traveller& t) {
-    Strays kept;  // what its connection sent this game while its player was on the way
+    Strays& kept = t.kept;
     routed_.take(t.conn, kept);
     const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
     if (UNLIKELY(pi == kNone || players_[pi].gen != t.conn.gen)) return;  // (arrive made it a moment ago)
     if (!t.after.empty()) out(pi).append(t.after.data(), t.after.size());
+    // (A line of chat is held against how far it has heard its speaker, there and in this list: chat::Relay.)
+    chat_relay_.catch_up(&static_cast<Crossing&>(*t.session).chat);
     for (const std::vector<u8>& word : t.words) {  // (the hub's, for it alone, while it waited for its place)
         For f;
         std::memcpy(&f, word.data(), sizeof f);
@@ -907,9 +938,13 @@ void Game::settle(Traveller& t) {
         say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word.bytes).subspan(sizeof f));
         word.bytes.clear();  // (said: run_hub_words passes it by)
     }
-    const u32 last = said_, unread = std::min(said_ - t.hub_read, kSaidKept);
-    for (u32 n = last - unread + 1; n - 1 != last; ++n) say_to(pi, said_log_[n % kSaidKept].kind, said_log_[n % kSaidKept].bytes);
-    for (u32 i = t.owed_from; i < owed_.size(); ++i) say_to(pi, owed_[i].kind, owed_[i].bytes);
+    // (Copies: what one of them does may have this game say something, which is put into both lists.)
+    std::vector<HubWord> missed;
+    said_log_.each(t.hub_read + 1, t.said_at, [&](const HubWord& word, u32) { missed.push_back(word); });
+    missed.insert(missed.end(), owed_.begin() + t.owed_from, owed_.begin() + t.owed_until);
+    for (const HubWord& word : missed) say_to(pi, word.kind, word.bytes);
+    chat_relay_.catch_up(nullptr);
+    chat_to_[pi].catching_up = false;
     const ConnId conn = t.conn;
     if (UNLIKELY(!t.kicks.empty())) return kick(pi, t.kicks.front());  // (the hub wanted it out while it waited)
     if (t.closed || kept.left) {
@@ -924,12 +959,7 @@ void Game::settle(Traveller& t) {
         // It sent more than is kept for one who is on its way (Strays): closed. Its Leave follows, and takes the player
         // out.
         post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, nullptr});
-        return;
     }
-    // What it sent on the way, in the order it sent it: what the game it left read, then what this one did.
-    // The gates that are there do the rest - a move is ignored while its teleport is not confirmed.
-    run_strays(conn, t.strays);
-    run_strays(conn, kept);
 }
 
 // The tab list is the server's, and a client keeps it through a change of dimension. What this one's has is
@@ -959,6 +989,12 @@ void Game::tell_tab(u32 pi, const Traveller& t) {
         } else if (is && had->mode != mode) {
             send(pi, cb::PlayerInfoGameMode{uuid, mode});
         }
+        if (!is) continue;
+        const std::span<const u8> chat = !own                       ? std::span<const u8>(row->chat_session)
+                                         : players_[q].chat_session ? players_[q].chat_session->told()
+                                                                    : std::span<const u8>();
+        const Uuid knows = had && had->uuid == uuid ? had->chat_session : Uuid{};
+        if (UNLIKELY(!(chat::session_id(chat) == knows))) tell_chat_session(pi, uuid, chat);
     }
 }
 

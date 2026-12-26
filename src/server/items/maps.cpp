@@ -915,6 +915,7 @@ void Game::map_crafted(ItemStack& stack, bool refused) {
     const i32 x = from.center_x, z = from.center_z;
     const u8 scale = from.scale;
     const bool tracking = from.tracking, unlimited = from.unlimited;
+    const u8 shows = from.shows;
     u32 id;
     if (how == 0) {  // MapPostProcessing.LOCK
         id = new_map(x, z, scale);
@@ -930,6 +931,7 @@ void Game::map_crafted(ItemStack& stack, bool refused) {
     }
     maps_[id]->tracking = tracking;
     maps_[id]->unlimited = unlimited;
+    maps_[id]->shows = shows;
     ItemStack made = map_stack(id, stack.patch());
     if (!made.empty()) {
         made.set_count(count);
@@ -955,7 +957,7 @@ void Game::load_maps() {
     const i32 last_map = shared_.last_map();
     std::error_code ec;
     const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
-    std::filesystem::create_directories(dir, ec);
+    if (info_.writes) std::filesystem::create_directories(dir, ec);
     std::vector<u8> bytes(kLargestMapFile + 1);
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = entry.path().filename().string();
@@ -971,10 +973,12 @@ void Game::load_maps() {
         if (!f) continue;
         // (Its head says whose it is: the rest of another dimension's map is that one's game's to read.)
         usize n = std::fread(bytes.data(), 1, kMapHead, f);
+        // (One of a dimension that the server leaves out is the overworld's to keep: MapData::shows.)
         const u32 whose = map_dimension({bytes.data(), n});
-        if (whose == dimension_) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
+        const bool left_out = dimension_ == kOverworldDimension && whose != kDimensionCount && !there_.has(whose);
+        if (whose == dimension_ || left_out) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
         std::fclose(f);
-        if (whose != dimension_ && whose != kDimensionCount) {
+        if (whose != dimension_ && whose != kDimensionCount && !left_out) {
             maps_elsewhere_ = true;  // (its players may carry one: tick_maps)
             continue;
         }
@@ -986,6 +990,7 @@ void Game::load_maps() {
             continue;
         }
         maps_told_ = true;
+        if (UNLIKELY(left_out)) map->shows = static_cast<u8>(whose);
         const usize at = static_cast<usize>(id);
         if (maps_.size() <= at) maps_.resize(at + 1);
         maps_[at] = std::move(map);
@@ -994,12 +999,12 @@ void Game::load_maps() {
 
 // The maps that changed since they were written, to their files (through a worker: server/save/files.hpp).
 void Game::save_maps() {
-    if (info_.dir.empty()) return;
+    if (!keeps_world()) return;
     std::vector<u8> bytes;
     for (u32 id = 0; id < maps_.size(); ++id) {
         MapData* map = maps_[id].get();
         if (!map || !map->unsaved || map->foreign) continue;
-        write_map(*map, dimension_, bytes);
+        write_map(*map, map->shows == MapData::kHere ? dimension_ : map->shows, bytes);
         files_.write(info_.dir + "/maps/" + std::to_string(id) + ".bin", bytes);
         map->unsaved = false;
     }
@@ -1058,7 +1063,7 @@ void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 i
     }
     // "if (otherPlayer.level().dimension() == this.dimension && this.trackingPosition)"
     const auto put_on = [&](MapData::Holder& h, u32 row) {
-        if (map.tracking)
+        if (map.tracking && LIKELY(map.shows == MapData::kHere))
             map.add_decoration(player_mark(), h.key, ents_.x[row], ents_.z[row],
                                map_rotation(static_cast<double>(ents_.yaw[row])), &h.mark);
     };
@@ -1206,7 +1211,8 @@ void Game::tick_maps(u32 pi) {
             continue;
         }
         carry_map(pi, *own, stack, id, hides);
-        if (!map.locked && (i == inv.selected || i == inv::kOffhand)) draw_map(pi, map, *map.find_holder(p.uuid, p.map_at[i]));
+        if (!map.locked && LIKELY(map.shows == MapData::kHere) && (i == inv.selected || i == inv::kOffhand))
+            draw_map(pi, map, *map.find_holder(p.uuid, p.map_at[i]));
     }
     if (UNLIKELY(!p.lodestones_sought.empty())) forget_lodestones(p);
     if (!any) return;
@@ -1605,11 +1611,25 @@ void Game::locate_for_map(MapWork& work) {
     search.max_radius = map.radius;
     search.zoom = map.zoom;
     search.skip_known = map.skip;
-    if (map.skip)
-        for (const MapStart& s : Shared::Held(shared_).map_starts())
-            if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
-                search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
+    if (map.skip) known_starts(search);
     queue_map_search(work, std::move(search));
+}
+void Game::known_starts(worldgen::Search& search) {
+    for (const MapStart& s : Shared::Held(shared_).map_starts())
+        if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
+            search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
+}
+void Game::claim_starts(const worldgen::Search& search) {
+    if (!search.skip_known) return;
+    const auto claim = [&](const worldgen::Search::Claim& c) {
+        const std::string name(worldgen::structure_name(c.structure));
+        Shared::Held held(shared_);
+        for (const MapStart& s : held.map_starts())
+            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
+        held.map_starts().push_back({name, c.cx, c.cz});
+    };
+    if (search.inside) claim(search.here);
+    if (search.found) claim(search.start);
 }
 
 // A map's search is back. The start it found - and the one the container stands in - are a map's
@@ -1619,17 +1639,7 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
         std::erase_if(map_work_.list, [&](const auto& w) { return w.get() == &work; });
         return;
     }
-    const auto claim = [&](const worldgen::Search::Claim& c) {
-        const std::string name(worldgen::structure_name(c.structure));
-        Shared::Held held(shared_);
-        for (const MapStart& s : held.map_starts())
-            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
-        held.map_starts().push_back({name, c.cx, c.cz});
-    };
-    if (search.skip_known) {
-        if (search.inside) claim(search.here);
-        if (search.found) claim(search.start);
-    }
+    claim_starts(search);
     MapWork::Answer answer;
     answer.found = search.found;
     std::copy_n(search.at, 3, answer.at);
@@ -1675,7 +1685,10 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
 }
 ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery) {
     const gen::loot::Map& map = gen::loot::kMaps[row];
-    const u32 id = new_map(at[0], at[2], map.zoom);
+    return found_map(stack, map.decoration, map.zoom, at, watery);
+}
+ItemStack Game::found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery) {
+    const u32 id = new_map(at[0], at[2], zoom);
     if (watery.size() == MapData::kSide * MapData::kSide) map_preview(watery.data(), *maps_[id]);
     item::PatchBuilder patch(stack.patch());
     u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
@@ -1685,7 +1698,7 @@ ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std:
     nbt::Writer w(tag);
     w.root(nbt::kCompound);
     w.begin_compound("+");
-    w.put_string("type", gen::static_registry::kMapDecorationTypeNames[map.decoration]);
+    w.put_string("type", gen::static_registry::kMapDecorationTypeNames[decoration]);
     w.put_double("x", static_cast<double>(at[0]));
     w.put_double("z", static_cast<double>(at[2]));
     w.put_float("rotation", 180.0f);

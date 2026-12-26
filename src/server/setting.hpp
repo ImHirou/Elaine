@@ -64,7 +64,29 @@ enum class Setting : u8 {
     kSpawnWanderingTraders,
     kLimitedCrafting,
     kShowAdvancementMessages,
+    kAdvanceTime,
+    kAllowEnteringNetherUsingPortals,
+    kDrowningDamage,
+    kEnderPearlsVanishOnDeath,
+    kFallDamage,
+    kFireDamage,
+    kFreezeDamage,
+    kGlobalSoundEvents,
+    kImmediateRespawn,
+    kKeepInventory,
+    kLavaSourceConversion,
+    kMaxBlockModifications,
+    kMaxCommandForks,
+    kPlayersNetherPortalCreativeDelay,
+    kPlayersNetherPortalDefaultDelay,
+    kReducedDebugInfo,
+    kRespawnRadius,
+    kSpectatorsGenerateChunks,
+    kSpreadVines,
+    kWaterSourceConversion,
+    kLocatorBar,
     kTickRate,  // `/tick rate`: a float's bits
+    kAutosave,  // MinecraftServer.setAutoSave: `/save-off`, `/save-on`. Nothing that is kept
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first
     // Where it is instead while the world border leaves it out: SetHeader, then a SpawnMoved - from the game of the dimension it

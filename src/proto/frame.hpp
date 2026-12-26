@@ -33,6 +33,10 @@ inline constexpr i32 kNoCompression = -1;
 // marker byte, and must stay below 128).
 inline constexpr usize kShortBody = 126;
 
+// How hard whatever is deflated for a client is pressed: libdeflate's 1 to 12, 4 unless somebody says so - before the first
+// thread that deflates anything is made (the option network.compression_level).
+void set_deflate_level(int level);
+
 // Body reached `threshold`: replace out[mark..] (header + raw body of n bytes) with a compressed frame. False: no frame
 // can hold it, and out[mark..] is gone.
 bool frame_compress(base::ByteBuf& out, u32 mark, u32 n);
@@ -92,15 +96,20 @@ bool frame_raw(base::ByteBuf& out, i32 threshold, std::span<const u8> body);
 // frames against the threshold. Deflating is per frame; here that would be per recipient.
 // Of a tail that no stored frame holds nothing is written: ask fits_stored first, where a count goes with the packet.
 inline constexpr bool fits_stored(usize tail) { return tail + 1 + 2 * kVarIntMaxBytes <= kMaxFrame; }
-inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, std::span<const u8> tail) {
-    if (UNLIKELY(!fits_stored(tail.size()))) return;
+inline void frame_stored(base::ByteBuf& out, i32 threshold, u32 id, u32 head, std::span<const u8> tail,
+                         std::span<const u8> more = {}, std::span<const u8> rest = {}) {
+    const usize behind =
+        tail.size() + more.size() + rest.size();  // (a tail may lie in three runs, of which one is its recipient's own)
+    if (UNLIKELY(!fits_stored(behind))) return;
     const u32 marker = threshold >= 0 ? 1u : 0u;
-    u8* const start = out.reserve(3 + 1 + 2 * kVarIntMaxBytes + tail.size());
+    u8* const start = out.reserve(3 + 1 + 2 * kVarIntMaxBytes + behind);
     u8* p = start + 3 + marker;
     p = put_varint(p, id);
     p = put_varint(p, head);
-    copy_bytes(p, tail.data(), tail.size());
-    p += tail.size();
+    for (const std::span<const u8> run : {tail, more, rest}) {
+        copy_bytes(p, run.data(), run.size());
+        p += run.size();
+    }
     DCHECK(static_cast<u32>(p - (start + 3)) <= kMaxFrame);
     put_varint3(start, static_cast<u32>(p - (start + 3)));
     if (marker) start[3] = 0;

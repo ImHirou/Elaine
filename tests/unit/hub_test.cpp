@@ -8,18 +8,22 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "base/clock.hpp"
+#include "cfb8_ref.hpp"
 #include "net/reactor.hpp"
+#include "server/commands/errand.hpp"
 #include "server/everyone.hpp"
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/note.hpp"
+#include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
@@ -124,6 +128,41 @@ struct Rig {
 
 }  // namespace
 
+// A line for a game that has been told to stop is not done, and who sent it is told so - not left with an answer of nothing,
+// which is what is said of one that was done. What another game answers goes on its way still.
+TEST(Hub, ALineForAnotherGameIsNotDoneOnceTheServerStops) {
+    Rig rig;
+    const auto errand = [](u8 kind) {
+        auto e = std::make_unique<Errand>();
+        e->kind = kind;
+        e->from = 0, e->to = 1;
+        e->source.home = 0;
+        e->line = "execute in the_nether run kill";
+        return e;
+    };
+    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
+    rig.one.send(kHub, MailKind::kStopAsked);
+    rig.pass();
+    std::vector<Got> got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 2u);  // (sent before that: that game finds it as it leaves its loop, ahead of the word to stop)
+    EXPECT_EQ(got[0].kind, MailKind::kErrand);
+    EXPECT_EQ(got[1].kind, MailKind::kStop);
+    EXPECT_EQ(read_mail(rig.one).size(), 1u);
+
+    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
+    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kSay));
+    rig.pass(2);
+    got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(static_cast<const Errand&>(*got[0].parcel).kind, Errand::kSay);
+    got = read_mail(rig.one);
+    ASSERT_EQ(got.size(), 1u);
+    const Errand& told = static_cast<const Errand&>(*got[0].parcel);
+    EXPECT_EQ(told.kind, Errand::kSay);
+    EXPECT_EQ(told.how, Errand::kFailure);
+    EXPECT_EQ(text::Text::encoded(told.text).plain(), "The server stops, and this is not done: /execute in the_nether run kill");
+}
+
 // ---------------------------------------------------------------------------- what the server is set to
 
 TEST(Hub, ASettingGoesToEveryGameInTheOrderTheHubHeardIt) {
@@ -194,7 +233,7 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     auto state = std::make_unique<WorldState>();
     state->dimension = 0;
     state->game_time = 4321;
-    state->clocks[0].total_ticks = 111;  // (the overworld's clock is the overworld's game's; the end's is not)
+    state->clocks[0].total_ticks = 111;  // (its own - and the end's, which has no game here: clock_owner)
     state->clocks[1].total_ticks = 222;
     state->weather.raining = true;
     rig.one.send(kHub, MailKind::kWorld, {}, std::move(state));
@@ -217,9 +256,9 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     EXPECT_NE(json.find("\"spawn_dimension\":\"minecraft:overworld\""), std::string::npos) << json;
     EXPECT_NE(json.find("\"game\":4321"), std::string::npos) << json;
     EXPECT_NE(json.find("\"minecraft:the_nether\":1234"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":4321"), std::string::npos) << json;  // (it has none of its own yet)
+    EXPECT_NE(json.find("\"games\":{\"minecraft:the_nether\":1234}"), std::string::npos) << json;  // (the end has none yet)
     EXPECT_NE(json.find("\"minecraft:overworld\":{\"total_ticks\":111"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":0"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":222"), std::string::npos) << json;
     EXPECT_NE(json.find("\"raining\":true,\"thundering\":false"), std::string::npos) << json;
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
 }
@@ -272,6 +311,107 @@ TEST(Hub, AWorldThatCannotBeWrittenLeavesTheFileThatIsThere) {
     const std::atomic<bool> stop{false};
     rig.hub->run(stop);
     EXPECT_EQ(slurp(path), "what it was");
+}
+
+// `/save-all flush`: the word goes from the game it was typed in to every game, and who asked hears that it is done when each has
+// said so and what they handed over is on the disk - each line by itself. What cannot be written is said at once, for that save
+// and for no later one; a game that stands is not waited for, and what is its own was not saved.
+TEST(Hub, ASaveIsDoneWhenEveryGameHasHandedOverAndTheDiskHasIt) {
+    constexpr u64 kSecond = 1'000'000'000ull;
+    Rig rig(true);
+    const std::string file = rig.tmp.path + "/world.json";
+    u64 now = kSecond;
+    // The words of that kind in a game's mail.
+    const auto words_of = [](Mail::Box& game, MailKind kind) {
+        std::vector<SaveWord> out;
+        for (const Got& g : read_mail(game))
+            if (g.kind == kind && g.bytes.size() == sizeof(SaveWord))
+                std::memcpy(static_cast<void*>(&out.emplace_back()), g.bytes.data(), sizeof(SaveWord));
+        return out;
+    };
+    const auto answer = [&] {  // ...of who asked: the disk is another thread's
+        std::vector<SaveWord> got;
+        for (u32 i = 0; i < 1'000'000 && got.empty(); ++i) {
+            rig.pass(now);
+            got = words_of(rig.one, MailKind::kSavedAll);
+            if (got.empty()) std::this_thread::yield();
+        }
+        return got;
+    };
+    const auto done = [](Mail::Box& game, SaveWord word) {
+        game.send(kHub, MailKind::kWorld, {}, std::make_unique<WorldState>());
+        word.ok = 1;
+        game.send_as(kHub, MailKind::kSavedAll, word);
+    };
+    rig.one.looped(), rig.two.looped();
+    // Two lines, one behind the other.
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{7, 0, 1, 1});
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{8, 0, 1, 1});
+    rig.pass(now);
+    for (Mail::Box* game : {&rig.one, &rig.two}) {
+        const std::vector<SaveWord> asked = words_of(*game, MailKind::kSaveAll);
+        ASSERT_EQ(asked.size(), 2u);
+        EXPECT_EQ(asked[0].id, 7u);
+        EXPECT_EQ(asked[1].id, 8u);
+        EXPECT_EQ(asked[0].from, 1u);
+        EXPECT_EQ(asked[0].flush, 1u);
+    }
+    done(rig.one, {7, 1, 1, 1});
+    for (u32 i = 0; i < 50; ++i) rig.pass(now);
+    EXPECT_TRUE(words_of(rig.one, MailKind::kSavedAll).empty());  // (the other game has not)
+    done(rig.two, {7, 1, 1, 1});
+    std::vector<SaveWord> got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 7u);
+    EXPECT_EQ(got[0].ok, 1u);
+    EXPECT_FALSE(slurp(file).empty());
+    done(rig.one, {8, 1, 1, 1});
+    done(rig.two, {8, 1, 1, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 8u);
+    EXPECT_EQ(got[0].ok, 1u);
+
+    // A disk that takes nothing: what the file is written into is a directory.
+    std::filesystem::create_directory(temporary_name(file));
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{9, 0, 1, 1});
+    rig.pass(now);
+    done(rig.one, {9, 1, 1, 1});  // (the other says nothing yet: it is said all the same)
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 9u);
+    EXPECT_EQ(got[0].ok, 0u);
+    std::filesystem::remove(temporary_name(file));
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{10, 0, 1, 1});
+    rig.pass(now);
+    done(rig.one, {10, 1, 1, 1});
+    done(rig.two, {10, 1, 1, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 10u);
+    EXPECT_EQ(got[0].ok, 1u);
+
+    // One that has not looped for more than ten seconds.
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{11, 0, 0, 1});
+    rig.pass(now);
+    done(rig.one, {11, 1, 0, 1});
+    now += 11 * kSecond;
+    rig.one.looped();
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 11u);
+    EXPECT_EQ(got[0].ok, 0u);
+    // ...and one that has left its loop is not asked at all.
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.pass(now);
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{12, 0, 0, 1});
+    rig.pass(now);
+    EXPECT_TRUE(words_of(rig.two, MailKind::kSaveAll).empty());
+    done(rig.one, {12, 1, 0, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 12u);
+    EXPECT_EQ(got[0].ok, 1u);
 }
 
 // ---------------------------------------------------------------------------- what everyone hears
@@ -592,8 +732,12 @@ std::vector<u8> frame(std::span<const u8> body) {  // a packet as it is on the w
 }
 std::vector<u8> frame(std::string_view body) { return frame({reinterpret_cast<const u8*>(body.data()), body.size()}); }
 
+// The key of whoever logs in with a "cipher" (Sink).
+constexpr u8 kKey[16] = {7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5, 2};
+
 struct Client {
     int fd = -1;
+    std::unique_ptr<Cfb8Ref> enc, dec;  // of what it sends and reads from here on (encipher)
     // `takes`: how much the system keeps for it that it has not read (SO_RCVBUF); 0: as much as it likes.
     explicit Client(u16 port, int takes = 0) {
         fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -615,7 +759,12 @@ struct Client {
         if (fd >= 0) ::close(fd);
         fd = -1;
     }
-    void send(const std::vector<u8>& bytes) const {
+    void encipher() {
+        enc = std::make_unique<Cfb8Ref>(kKey, true);
+        dec = std::make_unique<Cfb8Ref>(kKey, false);
+    }
+    void send(std::vector<u8> bytes) const {
+        if (enc) enc->run(bytes.data(), bytes.size());
         ASSERT_EQ(::send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL), static_cast<ssize_t>(bytes.size()));
     }
     // As much of it as is taken: the server may hang up over it.
@@ -644,6 +793,7 @@ struct Client {
             got += static_cast<usize>(r);
         }
         out.resize(got);
+        if (dec) dec->run(reinterpret_cast<u8*>(out.data()), got);
         return out;
     }
     // Everything the server sends until it hangs up.
@@ -659,8 +809,8 @@ struct Client {
 };
 
 // Whoever sends a frame is in play, and the frame is what its login said - but one that says "wait" waits, one that says
-// "config" waits in the configuration state, one that says "hello" is told so, and one that says "deflate" is in play with
-// compression.
+// "config" waits in the configuration state, one that says "hello" is told so, one that says "deflate" is in play with
+// compression, and with one that says "cipher" both sides encipher from there on.
 struct Sink final : net::PreSink {
     static constexpr i32 kThreshold = 256;
     void on_open(net::Reactor&, net::Conn&) override {}
@@ -673,6 +823,7 @@ struct Sink final : net::PreSink {
             return r.send_raw_frames(c, body);
         }
         if (said == "deflate") r.set_compression(c, kThreshold);
+        if (said == "cipher") r.enable_encryption(c, kKey);
         EXPECT_TRUE(r.promote_to_play(c, body));
     }
     void on_close(net::Reactor&, net::Conn&) override {}
@@ -754,6 +905,7 @@ struct Played {
     u32 slot = 0, gen = 0;
     explicit Played(Net& net, std::string_view login = "login", int takes = 0) : client(net.r().port(), takes) {
         client.send(frame(login));
+        if (login == "cipher") client.encipher();
         Record rec;
         EXPECT_TRUE(net.next(net::kHubOwner, rec));
         EXPECT_EQ(rec.h.kind, net::InKind::Join);
@@ -1330,6 +1482,45 @@ TEST(ReactorPorts, WhoIsToldToGoHasTheTimeToReadWhy) {
     }
     EXPECT_EQ(came, kPieces << 20);
     EXPECT_EQ(player.client.read(3), "why");
+}
+
+// What the hub and then a game post for a connection is one stream of its cipher, which neither of them knows of: a client with
+// the other half of the key reads all of it in its order, through the change of hands and up to the last word - while it says
+// something itself, which is read meanwhile.
+TEST(ReactorPorts, WhatItsOwnersSendIsOneStreamOfItsCipher) {
+    Net net(3);
+    constexpr u32 kOther = 2;
+    Played player(net, "cipher", kKeptForIt);
+    std::string said;
+    const auto send = [&](u32 owner, u32 n, net::OutKind kind) {
+        auto* b = new base::ByteBuf(n);
+        u8* p = b->reserve(n);
+        for (u32 i = 0; i < n; ++i) p[i] = static_cast<u8>(((said.size() + i) * 2654435761u) >> 24);
+        b->len = n;
+        b->tag = net::buf_tag(owner);
+        said.append(reinterpret_cast<const char*>(p), n);
+        net.post(owner, {player.slot, player.gen, kind, 0, b});
+    };
+    for (const u32 n : {1u, 70u, 5u << 20, 5u, 16384u, 16385u, 65536u, 65537u}) send(kGame, n, net::OutKind::Send);
+    net.post(kGame, {player.slot, player.gen, net::OutKind::Route, kOther, nullptr});
+    Record rec;
+    ASSERT_TRUE(net.next(kGame, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    EXPECT_NE(net.r().unsent(player.slot), 0u);  // (it has read none of it: some of the five megabytes waits yet)
+    player.client.send(frame("I am here"));
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.text(), "I am here");
+    for (const u32 n : {900u, 1u << 20, 2u}) send(kOther, n, net::OutKind::Send);
+    send(kOther, 40, net::OutKind::SendClose);
+    const std::string came = player.client.read(said.size() + 1);  // (...and there is no byte behind them: it hangs up)
+    EXPECT_EQ(came.size(), said.size());
+    EXPECT_TRUE(came == said);
+    player.client.hang_up();
+    ASSERT_TRUE(net.next(kOther, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Leave);
+    net.post(kOther, {player.slot, player.gen, net::OutKind::Release, 0, nullptr});
 }
 
 // What waits for all connections together has a bound too: the one with the most of it goes, and no other.

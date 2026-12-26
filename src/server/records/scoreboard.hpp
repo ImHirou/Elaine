@@ -457,6 +457,6 @@ class Scoreboard {
 
 // Where a world keeps it, and the store as it was kept: read by the thread that opens the world, before there is a game.
 std::string scoreboard_file(const std::string& world_dir);
-void load_scoreboard(const std::string& world_dir, Scoreboard& board);
+void load_scoreboard(const std::string& world_dir, Scoreboard& board, bool writes = true);
 
 }  // namespace server

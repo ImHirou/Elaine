@@ -19,15 +19,20 @@
 //            runs and hands the new table back.
 //   between  a chunk that is asked for while its bytes wait or are being written is decoded from
 //            those bytes - they are newer than the file.
+//   kept     a store that writes nothing (`writes` false: a world that is run and not changed, by many servers at once it may be)
+//            keeps what is saved for as long as it runs (`kept_`): the chunk is read from those bytes when it is asked for again.
+//            Of all of them the kMostKept bytes that were saved last.
 //   made     a generator that makes chunks in stages has its own way through the workers
 //            (world/gen_pipeline.hpp): a chunk whose blocks are its to make waits here, with
 //            whatever else was read of it, until they come.
 #pragma once
 
 #include <deque>
+#include <list>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "base/workers.hpp"
@@ -41,13 +46,25 @@ class ChunkStore {
   public:
     // `dir`: the directory of the dimension's region files, made if it is not there. Empty:
     // nothing is kept, every chunk is the generator's and save() must not be called.
-    // `sync`: fdatasync around every header switch (see world/region.hpp).
-    ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync);
+    // `sync`: fdatasync around every header switch (see world/region.hpp). Without `writes` nothing in the directory is made,
+    // written or opened for that.
+    ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync, bool writes = true);
     ~ChunkStore();
     ChunkStore(const ChunkStore&) = delete;
     ChunkStore& operator=(const ChunkStore&) = delete;
 
     bool persistent() const { return !dir_.empty(); }
+    bool writes() const { return writes_; }
+    // Of a store that writes nothing: how much it keeps of what was saved, and how much at the most. (A chunk of terrain is some
+    // tens of kilobytes: this is a map of eighty by eighty chunks. What is saved is a chunk that was changed, or made since the
+    // server runs, or that has anybody in it - Game::save_chunk -: a walk past animals is a part of it. Of more than that what
+    // was saved first is let go of: it is as the disk has it, or is made again.)
+    static constexpr usize kMostKept = usize{256} << 20;
+    usize kept_bytes() const { return kept_bytes_; }
+    void set_most_kept(usize bytes) { most_kept_ = bytes; }  // (tests)
+    bool keeps(i32 cx, i32 cz) const {
+        return kept_.contains(static_cast<u64>(static_cast<u32>(cx)) << 32 | static_cast<u32>(cz));
+    }
 
     // Ask for the chunk at (cx, cz). It arrives in loaded() after a later Workers::poll(). The
     // caller asks once and waits: there is no second request for a chunk that is on its way.
@@ -97,15 +114,23 @@ class ChunkStore {
 
     // Once a tick: start the writes that are due, close the regions nobody has used for a minute.
     void tick(u64 now);
-    // Write everything that waits as soon as its region can be written (shutdown, save-all).
-    void flush() { flush_ = true; }
-    // flush(), and wait until it is done - or cannot be (shutdown). The caller's thread sleeps.
+    // Everything that was saved up to now - of chunks that have left as well - is written as soon as its region can be, and what
+    // could not be written before is tried again with it; and it is synced, `sync` or not. (`/save-all flush`.) What it returns
+    // is what flushed() is asked about.
+    u64 flush();
+    // Is all of that on the disk? (Or was it tried, and went wrong: `failures` is another than it was.)
+    bool flushed(u64 mark) const;
+    // How many times something could not be written since the server started: what, and why, is in the log.
+    u32 failures() const { return failures_; }
+    // Everything that waits is written, and waited for - or cannot be (shutdown). The caller's thread sleeps.
     void finish();
     // Anything waiting to be written, or any job out with a worker.
     bool busy() const { return jobs_ != 0 || waiting_ != 0; }
     usize waiting() const { return waiting_; }
     u64 chunks_written() const { return written_; }
-    bool failed() const { return failed_; }  // a region could not be opened or written: see the log
+    // The chunks that the files have, the nearest of (cx, cz) first and at the most so many: for whoever looks for one as a world
+    // is opened. The tables of the regions are read here and now.
+    std::vector<std::pair<i32, i32>> nearest_in_files(i32 cx, i32 cz, usize most) const;
     // Regions something is known of: those that have a file, or are about to. (Tests.)
     usize regions() const { return regions_.size(); }
 
@@ -118,7 +143,16 @@ class ChunkStore {
     struct Item {
         u16 index;
         Blob* blob;
+        u64 save;  // the how-manieth save() it is of (saves_) - the first that is not on the disk, where a later one took its
+                   // place
     };
+    static constexpr u64 kNoSave = ~u64{0};
+    struct Kept {  // what was saved in a store that writes nothing, of a chunk
+        Blob* blob = nullptr;
+        std::list<u64>::iterator at;  // its place in kept_order_
+    };
+    static constexpr usize kKeptOverhead = 160;  // of each, beside its bytes: the tables below, and what the heap takes
+    void keep(i32 cx, i32 cz, Blob* blob);
     struct LoadJob;
     struct Region {
         enum State : u8 { kNone, kClosed, kOpening, kOpen, kFailed };
@@ -128,7 +162,9 @@ class ChunkStore {
         bool listed = false;       // in dirty_
         bool want_create = false;  // the open that is under way may make the file
         bool urgent = false;       // hurry(): what is pending does not wait for more
-        u32 readers = 0;           // load jobs that read its file
+        u32 readers = 0;           // jobs that read its file, or sync it
+        u64 oldest = kNoSave;      // the least Item::save of `pending`...
+        u64 oldest_out = kNoSave;  // ...and of `in_flight`
         RegionFile* file = nullptr;
         std::unique_ptr<RegionEntry[]> index;  // the file's table, while it is open: kRegionChunks of them, 16 KiB
         std::vector<Item> pending, in_flight;
@@ -137,6 +173,7 @@ class ChunkStore {
     };
     struct OpenJob;
     struct WriteJob;
+    struct SyncJob;
 
     Region& region(i32 rx, i32 rz);
     Region* find_region(i32 rx, i32 rz);
@@ -148,6 +185,9 @@ class ChunkStore {
     void drop_queued(LoadJob* job);
     void start_open(Region& r, bool create);
     void start_write(Region& r);
+    void wait_again(Region& r, const Item& it);
+    bool all_written(u64 mark) const;
+    void start_sync();
     static Blob* find(std::vector<Item>& items, u16 index);
     void release(Blob* b);
     void arrive(u64 seq, LoadedChunk* chunk);
@@ -160,20 +200,31 @@ class ChunkStore {
     static void open_done(base::Task& t);
     static void write_work(base::Task& t);
     static void write_done(base::Task& t);
+    static void sync_work(base::Task& t);
+    static void sync_done(base::Task& t);
 
     base::Workers& workers_;
     Layout layout_;
     ChunkGenerator& gen_;
     std::string dir_;
-    bool sync_;
-    bool flush_ = false, failed_ = false;
+    bool sync_, writes_;
+    bool flush_ = false, forgot_ = false;
     bool held_ = false, stopped_ = false;  // no load is begun: for the length of finish(); for good
     u64 now_ = 0;
     u32 jobs_ = 0;
     usize waiting_ = 0;
     u64 written_ = 0;
-    std::unordered_map<u64, Region*> regions_;  // looked at once per chunk loaded or saved, never per tick
-    std::vector<Region*> dirty_;                // regions with something pending
+    u64 saves_ = 0, flush_to_ = 0;  // how many times save() was called; as many as that were there at the last flush()
+    u32 failures_ = 0;
+    bool sync_wanted_ = false, syncing_ = false;  // of a flush where the writes themselves do not sync
+    std::vector<Region*> writing_;                // regions with a write out
+    std::unordered_map<u64, Region*> regions_;    // looked at once per chunk loaded or saved, never per tick
+    std::vector<Region*> dirty_;                  // regions with something pending
+    // Of a store that writes nothing, by place: looked at once a chunk that is loaded or saved. And their places in the order
+    // they were saved in, one that is saved again behind the others.
+    std::unordered_map<u64, Kept> kept_;
+    std::list<u64> kept_order_;
+    usize kept_bytes_ = 0, most_kept_ = kMostKept;
     std::vector<LoadedChunk*> loaded_;
     // The requests that have not been handed on, by their number: a ring, each place taken when
     // its chunk is done (or will never be: forgotten) and waiting for the ones asked for earlier.

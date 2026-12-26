@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/login/prelogin.hpp"
+#include "server/custom_click.hpp"
 
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
@@ -16,12 +17,21 @@ using net::Reactor;
 
 namespace {
 constexpr std::string_view kUnexpectedQuery = "multiplayer.disconnect.unexpected_query_response";
+constexpr u32 kWhoIsIt = 1;  // the number of the one question that is asked (Stage::Forward)
+
+// StringUtil.isValidPlayerName. (Vanilla passes one that is empty too. No client has one, and here it is none.)
+bool valid_name(std::string_view name) {
+    bool valid = !name.empty() && name.size() <= 16;
+    for (const char ch : name) valid = valid && ch > 32 && ch < 127;
+    return valid;
+}
 }  // namespace
 
 struct Prelogin::Pre {
-    enum class Stage { Hello, Key, Auth, Ack, KnownPacks, Finish } stage = Stage::Hello;
-    bool asked = false;  // it has asked for the server's status
-    u64 request = 0;     // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
+    enum class Stage { Hello, Forward, Key, Auth, Wait, Ack, KnownPacks, Finish } stage = Stage::Hello;
+    bool asked = false;   // it has asked for the server's status
+    bool unsaid = false;  // its PROXY header does not say from where it comes: Conn::remote is whoever sent the header
+    u64 request = 0;      // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
     std::string name;
     Uuid uuid;
     std::vector<Property> props;
@@ -72,8 +82,8 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door)
-    : s_(s), online_(online), door_(door), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys)
+    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
@@ -143,10 +153,46 @@ void Prelogin::disconnect(Reactor& r, Conn& c, std::string_view key, const std::
     r.close_after_flush(c);
 }
 
+// ---------------------------------------------------------------------------- a proxy (server/login/forwarding.hpp)
+
+// HAProxy's header. Only the proxy is asked for one, and whoever else connects is closed on the spot, whatever it wants.
+i32 Prelogin::on_header(Reactor&, Conn& c, std::span<const u8> got) {
+    ProxyHeader h{-1, false, {}, 0};
+    const bool trusted = proxy_.trusts(address_of_remote(c.remote));
+    if (trusted) h = read_proxy_header(got);
+    if (h.length < 0)
+        LOG_INFO(
+            "%s: closed: %s", c.remote.c_str(),
+            trusted ? "it does not begin with a PROXY header (proxy.haproxy)" : "it is not in proxy.trusted (proxy.haproxy)");
+    if (h.length > 0 && h.says) c.remote = remote_text(h.from, std::to_string(h.port));
+    if (h.length > 0 && !h.says) static_cast<Pre*>(c.pre)->unsaid = true;
+    return h.length;
+}
+
+void Prelogin::refuse(Reactor& r, Conn& c, const Denial& denial) {
+    LOG_INFO("%s: refused: %.*s", c.remote.c_str(), static_cast<int>(denial.why.size()), denial.why.data());
+    std::string json = "{\"text\":\"";
+    json_escape(json, denial.told);
+    json += "\"}";
+    r.send(c, cb::LoginDisconnect{json});
+    r.close_after_flush(c);
+}
+
+// Whom the proxy brings, if it is believed: from here on the connection is called by the address of the player - in the log, by
+// the bans, by the game -, with the port that the proxy has at our end, for it says none.
+bool Prelogin::is_brought(Reactor& r, Conn& c, const Denial& denial, Forwarded&& who) {
+    if (denial) return refuse(r, c, denial), false;
+    Pre& pre = *static_cast<Pre*>(c.pre);
+    pre.uuid = who.uuid;
+    pre.props = std::move(who.props);
+    c.remote = remote_text(who.address, std::string_view(c.remote).substr(c.remote.rfind(':') + 1));
+    return true;
+}
+
 // ---------------------------------------------------------------------------- handshake
 
 void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
-    const auto h = sb::Handshake::decode(rd);
+    const auto h = sb::Handshake::decode(rd, proxy_.in_the_handshake() ? kMostForwardedHost : 255);
     if (id != ids::handshake::sb::kIntention || !rd.done()) {
         r.close(c);
         return;
@@ -169,6 +215,14 @@ void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
             r, c,
             static_cast<i32>(h.protocol) < 754 ? "multiplayer.disconnect.outdated_client" : "multiplayer.disconnect.incompatible",
             std::string(gen::kVersionName));
+    else if (proxy_.in_the_handshake()) {
+        // (Behind a header that says nothing the address is the one of who sent the header, and he is trusted: for that, not for
+        // whomever he brings.)
+        const Address from = static_cast<Pre*>(c.pre)->unsaid ? Address{} : address_of_remote(c.remote);
+        Forwarded who;
+        const Denial denial = read_bungee(proxy_, from, h.host, who);
+        is_brought(r, c, denial, std::move(who));
+    }
 }
 
 // ---------------------------------------------------------------------------- status
@@ -194,7 +248,8 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
         json += ",\"online\":" + std::to_string(online_.load(std::memory_order_relaxed));
         json += "},\"description\":{\"text\":\"";
         json_escape(json, s_.motd);
-        json += "\"},\"enforcesSecureChat\":false}";
+        // (ServerStatus.enforcesSecureChat: "this.enforceSecureProfile()". Before Mojang's keys are here it is not.)
+        json += enforces_secure_profile(s_, keys_) ? "\"},\"enforcesSecureChat\":true}" : "\"},\"enforcesSecureChat\":false}";
         r.send(c, cb::StatusResponse{json});
     } else if (id == ids::status::sb::kPingRequest) {
         const u64 t = rd.be64();
@@ -226,19 +281,30 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         const auto hello = sb::LoginStart::decode(rd);
         if (!rd.done()) return malformed();
         if (pre.stage != Stage::Hello) return illegal("Unexpected hello packet");
-        // StringUtil.isValidPlayerName. (Vanilla passes one that is empty too. No client has one, and here it is none.)
-        bool valid = !hello.name.empty() && hello.name.size() <= 16;
-        for (const char ch : hello.name) valid = valid && ch > 32 && ch < 127;
-        if (!valid) return illegal("Invalid characters in username");
+        if (!valid_name(hello.name)) return illegal("Invalid characters in username");
         pre.name = std::string(hello.name);
         if (s_.online_mode) {
             crypto::random_bytes(pre.challenge, sizeof pre.challenge);
             r.send(c, cb::EncryptionRequest{"", key_->public_der(), pre.challenge, true});
             pre.stage = Stage::Key;
+        } else if (proxy_.mode == ProxyMode::kVelocity) {
+            r.send(c, cb::CustomQuery{kWhoIsIt, kVelocityChannel, {&kVelocityVersion, 1}});
+            pre.stage = Stage::Forward;
         } else {
-            pre.uuid = crypto::offline_uuid(pre.name);
+            if (!proxy_.in_the_handshake()) pre.uuid = crypto::offline_uuid(pre.name);  // (there it is known already)
             finish_login(r, c);
         }
+    } else if (id == sbid::kCustomQueryAnswer && pre.stage == Stage::Forward) {
+        const auto answer = sb::CustomQueryAnswer::decode(rd);
+        if (!rd.done()) return malformed();
+        if (answer.question != kWhoIsIt) return refuse(r, c, kUnexpectedQuery);
+        Forwarded who;
+        const Denial denial = read_velocity(proxy_, answer.understood ? answer.data : std::span<const u8>(), who);
+        std::string name = std::move(who.name);
+        if (!is_brought(r, c, denial, std::move(who))) return;
+        if (!valid_name(name)) return illegal("Invalid characters in username");
+        pre.name = std::move(name);
+        finish_login(r, c);
     } else if (id == sbid::kKey) {
         const auto key = sb::EncryptionResponse::decode(rd);
         if (!rd.done()) return malformed();
@@ -285,7 +351,8 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         r.send(c, cb::SelectKnownPacks{});
         pre.stage = Stage::KnownPacks;
     } else if (id == sbid::kCustomQueryAnswer || id == sbid::kCookieResponse) {
-        refuse(r, c, kUnexpectedQuery);  // handleCustomQueryPacket, handleCookieResponse: nothing asks for either
+        // handleCustomQueryPacket, handleCookieResponse: nothing asks for either - but for the one question to a proxy, above.
+        refuse(r, c, kUnexpectedQuery);
     } else {
         malformed();  // (an id that is none)
     }
@@ -315,6 +382,20 @@ bool Prelogin::may_come_in(Reactor& r, Conn& c, const Uuid& who, const std::stri
 
 void Prelogin::finish_login(Reactor& r, Conn& c) {
     Pre& pre = *static_cast<Pre*>(c.pre);
+    // Whether chat is enforced is said to a client once, in `login`, and what it shows of its key is looked at once, by Mojang's:
+    // whoever comes in as the server has only just started waits for the first word about those, whoever has said who it is.
+    if (UNLIKELY(!keys_.answered())) {
+        pre.stage = Pre::Stage::Wait;
+        r.is_ours(c, true);
+        return keys_.when_answered([this, rp = &r, slot = c.slot, gen = c.gen] {
+            rp->run_on_loop([this, rp, slot, gen] {
+                Conn* conn = rp->lookup(slot, gen);
+                if (!conn || !conn->pre || static_cast<Pre*>(conn->pre)->stage != Pre::Stage::Wait) return;
+                rp->is_ours(*conn, false);
+                finish_login(*rp, *conn);
+            });
+        });
+    }
     if (!may_come_in(r, c, pre.uuid, pre.name)) return;
     if (s_.compression_threshold >= 0) {
         r.send(c, cb::LoginCompression{s_.compression_threshold});  // itself still uncompressed
@@ -394,11 +475,15 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         refuse(r, c, "disconnect.timeout");
     } else if (id == sbid::kCookieResponse) {
         refuse(r, c, kUnexpectedQuery);
-    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack && id != sbid::kCustomClickAction) {
+    } else if (id == sbid::kCustomClickAction) {
+        const auto click = sb::CustomClickAction::decode(rd);
+        if (!rd.done() || !readable(click)) return malformed();
+    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack) {
         // An id there is not - or accept_code_of_conduct, at which finishCurrentTask throws where nobody was asked to accept one.
         malformed();
     }
-    // (custom_payload - the client's brand -, pong, resource_pack, custom_click_action: nobody reads them.)
+    // (custom_payload - the client's brand -, pong, resource_pack: nobody reads them; nor does custom_click_action come to
+    // anything, as in play.)
 }
 
 }  // namespace server

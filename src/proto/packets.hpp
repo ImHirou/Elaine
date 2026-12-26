@@ -148,6 +148,21 @@ struct LoginFinished {
     }
 };
 
+// ClientboundCustomQueryPacket: the question's number, a channel, and whatever is asked there. (No client knows a channel:
+// ClientHandshakePacketListenerImpl.handleCustomQuery answers with nothing. A proxy knows its own.)
+struct CustomQuery {
+    static constexpr u32 kId = ids::login::cb::kCustomQuery;
+    u32 question;
+    std::string_view channel;
+    std::span<const u8> data;
+    usize bound() const { return kVarIntMaxBytes + str_bound(channel) + data.size(); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, question);
+        p = put_str(p, channel);
+        return put_bytes(p, data.data(), data.size());
+    }
+};
+
 // ---------------------------------------------------------------- configuration
 struct ConfigBrand {  // custom_payload minecraft:brand
     static constexpr u32 kId = ids::configuration::cb::kCustomPayload;
@@ -267,6 +282,7 @@ struct GameEvent {
     static constexpr u8 kThunderLevelChange = 8;
     static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
+    static constexpr u8 kImmediateRespawn = 11;      // the game rule immediate_respawn is on (param 1): no death screen
     static constexpr u8 kLimitedCrafting = 12;       // the game rule limited_crafting is on (param 1) or off (0)
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -538,29 +554,40 @@ struct ChatTypeBound {
 // most 20 packed signatures of what the sender last saw), an optional component for what the
 // server made of the content, FilterMask (a VarInt type: 0 passes everything), ChatType.Bound.
 //
-// This is the message of a player without a chat session - all there are here
-// (PlayerChatMessage.unsigned): index 0, no signature, salt 0, nothing seen.
+// Of a message that is signed the list is each recipient's own too - a signature its client has by number is that number
+// (MessageSignature.Packed) -, and what stands before it and behind it is not: `before`, `behind`. One without a signature
+// (PlayerChatMessage.unsigned: index 0, salt 0, nothing seen) is the same for everybody: `encode`.
 struct PlayerChatTail {
     static constexpr u32 kId = ids::play::cb::kPlayerChat;
     Uuid sender;
     std::string_view content;
-    i64 timestamp;                         // Instant.now() of the server, in milliseconds
+    i64 timestamp;                         // when it was said, in milliseconds: by its sender's clock if signed, else by ours
     std::span<const u8> unsigned_content;  // a component's tag; empty: the content is all there is
     ChatTypeBound type;
-    usize bound() const { return 16 + 1 + 1 + str_bound(content) + 8 + 8 + 1 + 1 + unsigned_content.size() + 1 + type.bound(); }
-    u8* encode(u8* p) const {
+    u32 index = 0;                  // SignedMessageLink.index: which of its sender's session it is
+    const u8* signature = nullptr;  // 256 bytes; null: none
+    i64 salt = 0;
+    static constexpr u32 kSignature = 256;  // MessageSignature.BYTES
+
+    usize before_bound() const { return 16 + kVarIntMaxBytes + 1 + kSignature + str_bound(content) + 8 + 8; }
+    u8* before(u8* p) const {
         p = put_uuid(p, sender);
-        p = put_varint(p, 0);    // SignedMessageLink.index
-        p = put_bool(p, false);  // no signature
+        p = put_varint(p, index);
+        p = put_bool(p, signature != nullptr);
+        if (signature) p = put_bytes(p, signature, kSignature);
         p = put_str(p, content);
         p = put_be64(p, static_cast<u64>(timestamp));
-        p = put_be64(p, 0);    // salt
-        p = put_varint(p, 0);  // LastSeenMessages.Packed: no entries
+        return put_be64(p, static_cast<u64>(salt));
+    }
+    usize behind_bound() const { return 1 + unsigned_content.size() + 1 + type.bound(); }
+    u8* behind(u8* p) const {
         p = put_bool(p, !unsigned_content.empty());
         if (!unsigned_content.empty()) p = put_bytes(p, unsigned_content.data(), unsigned_content.size());
         p = put_varint(p, 0);  // FilterMask.PASS_THROUGH
         return type.encode(p);
     }
+    usize bound() const { return before_bound() + 1 + behind_bound(); }
+    u8* encode(u8* p) const { return behind(put_varint(before(p), 0)); }  // (LastSeenMessages.Packed: no entries)
 };
 
 // A chat message that is nobody's: what the console says, what a command says for a player that
@@ -597,6 +624,31 @@ struct ForgetLevelChunk {
     usize bound() const { return 8; }
     u8* encode(u8* p) const {  // ChunkPos.pack(): z in the high word
         return put_be64(p, (static_cast<u64>(static_cast<u32>(z)) << 32) | static_cast<u32>(x));
+    }
+};
+
+// ClientboundChunksBiomesPacket: the biomes of chunks the client has are others than it was sent them with (`/fillbiome`) - of
+// each its place and, behind their length, the biomes of its sections (world::put_chunk_biomes; at most 2097152 bytes a chunk).
+struct ChunksBiomes {
+    static constexpr u32 kId = ids::play::cb::kChunksBiomes;
+    struct Chunk {
+        i32 x, z;
+        std::span<const u8> biomes;
+    };
+    std::span<const Chunk> chunks;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const Chunk& c : chunks) n += 8 + kVarIntMaxBytes + c.biomes.size();
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(chunks.size()));
+        for (const Chunk& c : chunks) {
+            p = put_be64(p, (static_cast<u64>(static_cast<u32>(c.z)) << 32) | static_cast<u32>(c.x));
+            p = put_varint(p, static_cast<u32>(c.biomes.size()));
+            p = put_bytes(p, c.biomes.data(), c.biomes.size());
+        }
+        return p;
     }
 };
 
@@ -683,6 +735,30 @@ struct PlayerInfoLatency {
     u8* encode(u8* p) const {
         p = put_varint(put_u8(p, kActions), static_cast<u32>(entries.size()));
         for (const PlayerLatency& e : entries) p = put_varint(put_uuid(p, e.uuid), e.latency_ms);
+        return p;
+    }
+};
+// ...and with INITIALIZE_CHAT alone: the chat session of those in the list (RemoteChatSession.Data as chat_session_update
+// brought it - ChatSessionUpdate::encoded), or that one has none.
+struct PlayerChatSession {
+    Uuid uuid;
+    std::span<const u8> session;  // empty: none
+};
+struct PlayerInfoChat {
+    static constexpr u32 kId = ids::play::cb::kPlayerInfoUpdate;
+    static constexpr u8 kActions = 1 << 1;
+    std::span<const PlayerChatSession> entries;
+    usize bound() const {
+        usize n = 1 + 5;
+        for (const PlayerChatSession& e : entries) n += 16 + 1 + e.session.size();
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(put_u8(p, kActions), static_cast<u32>(entries.size()));
+        for (const PlayerChatSession& e : entries) {
+            p = put_bool(put_uuid(p, e.uuid), !e.session.empty());  // writeNullable
+            if (!e.session.empty()) p = put_bytes(p, e.session.data(), e.session.size());
+        }
         return p;
     }
 };
@@ -1273,6 +1349,8 @@ struct SwingAnimation {
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
     static constexpr u8 kDeath = 3;  // EntityEvent.DEATH: it dies (LivingEntity.die)
+    // EntityEvent.REDUCED_DEBUG_INFO, FULL_DEBUG_INFO: a client's own player, by the game rule reduced_debug_info
+    static constexpr u8 kReducedDebugInfo = 22, kFullDebugInfo = 23;
     // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
     static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
     static constexpr u8 kSwapHands = 55;           // LivingEntity.handleHandSwap: main and off hand traded places
@@ -1380,6 +1458,27 @@ struct AwardStats {
     }
 };
 
+// game_rule_values (ClientboundGameRuleValuesPacket): what the screen of the game rules shows an operator, who asked for it
+// (client_command: kRequestGameRules). "ByteBufCodecs.map(HashMap::new, ResourceKey.streamCodec(Registries.GAME_RULE),
+// STRING_UTF8)": each rule by its name, with the namespace, and what it is as a text. The screen has the rules it is told of.
+struct GameRuleValues {
+    static constexpr u32 kId = ids::play::cb::kGameRuleValues;
+    struct Rule {
+        std::string name, value;
+    };
+    std::span<const Rule> rules;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const Rule& r : rules) n += str_bound(r.name) + str_bound(r.value);
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(rules.size()));
+        for (const Rule& r : rules) p = put_str(put_str(p, r.name), r.value);
+        return p;
+    }
+};
+
 // set_experience (ClientboundSetExperiencePacket): a player's own experience - how far into its
 // level (the bar), its level, all it has (which a client shows nowhere). On the wire in that
 // order: "writeFloat(experienceProgress); writeVarInt(experienceLevel); writeVarInt(totalExperience)" -
@@ -1471,8 +1570,8 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail, of a
-                   // vibration and of a spell
+    u32 particle;  // particle_type id: of one without options, or with those of an item, of a block, of a trail, of a
+                   // vibration or of a spell, which are below (one of any type comes ready-made: `made`)
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1510,9 +1609,12 @@ struct LevelParticles {
         float power;
     };
     const Spell* spell = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
+    // ...or the particle whole, its type and whatever options it has, as ParticleTypes.STREAM_CODEC has them (server::Particle::
+    // wire): in place of all of the above. Empty: there is none.
+    std::span<const u8> made = {};
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5 + made.size(); }
     u8* encode(u8* p) const {
-        p = put_varint(p, particle);
+        p = made.empty() ? put_varint(p, particle) : put_bytes(p, made.data(), made.size());
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
         if (block != kNoBlock) p = put_varint(p, block);
         if (trail)
@@ -1532,6 +1634,70 @@ struct LevelParticles {
         p = put_f32(put_f32(put_f32(p, speed_x), speed_y), speed_z);
         return put_varint(put_varint(p, static_cast<u32>(count)), randomization);
     }
+};
+
+// What a command puts on a client's screen. A text is a component's tag, ready-made (TRUSTED_STREAM_CODEC).
+//
+// set_title_text, set_subtitle_text, set_action_bar_text (ClientboundSetTitleTextPacket and its two likes): the line in the
+// middle of the screen - which shows it, and the one under it, that was said before - and the one over the hotbar.
+template <u32 Id>
+struct ScreenText {
+    static constexpr u32 kId = Id;
+    std::span<const u8> text;
+    usize bound() const { return text.size(); }
+    u8* encode(u8* p) const { return put_bytes(p, text.data(), text.size()); }
+};
+using SetTitleText = ScreenText<ids::play::cb::kSetTitleText>;
+using SetSubtitleText = ScreenText<ids::play::cb::kSetSubtitleText>;
+using SetActionBarText = ScreenText<ids::play::cb::kSetActionBarText>;
+// set_titles_animation (ClientboundSetTitlesAnimationPacket): for how many ticks a title comes, stays and goes - three ints.
+struct SetTitlesAnimation {
+    static constexpr u32 kId = ids::play::cb::kSetTitlesAnimation;
+    i32 fade_in, stay, fade_out;
+    usize bound() const { return 12; }
+    u8* encode(u8* p) const {
+        return put_be32(put_be32(put_be32(p, static_cast<u32>(fade_in)), static_cast<u32>(stay)), static_cast<u32>(fade_out));
+    }
+};
+// clear_titles (ClientboundClearTitlesPacket): no title any more - and those times are what they were at first.
+struct ClearTitles {
+    static constexpr u32 kId = ids::play::cb::kClearTitles;
+    bool reset_times;
+    usize bound() const { return 1; }
+    u8* encode(u8* p) const { return put_bool(p, reset_times); }
+};
+// post_effects (ClientboundPostEffectsPacket, 26.3): the shaders its picture goes through, by their names in its resource
+// packs, all of them each time: a count, identifiers.
+struct PostEffects {
+    static constexpr u32 kId = ids::play::cb::kPostEffects;
+    std::span<const std::string> effects;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const std::string& e : effects) n += str_bound(e);
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(effects.size()));
+        for (const std::string& e : effects) p = put_str(p, e);
+        return p;
+    }
+};
+// show_dialog (ClientboundShowDialogPacket): a Holder<Dialog> - an id of minecraft:dialog + 1, or 0 and one written out, its
+// tag as item::inline_dialog_from_nbt makes it.
+struct ShowDialog {
+    static constexpr u32 kId = ids::play::cb::kShowDialog;
+    u32 id = 0;
+    std::span<const u8> written = {};  // empty: it is the registry's
+    usize bound() const { return kVarIntMaxBytes + written.size(); }
+    u8* encode(u8* p) const {
+        return written.empty() ? put_varint(p, id + 1) : put_bytes(put_varint(p, 0), written.data(), written.size());
+    }
+};
+// clear_dialog (ClientboundClearDialogPacket): nothing in it.
+struct ClearDialog {
+    static constexpr u32 kId = ids::play::cb::kClearDialog;
+    usize bound() const { return 0; }
+    u8* encode(u8* p) const { return p; }
 };
 
 // player_combat_kill (ClientboundPlayerCombatKillPacket): the player died - its death screen,
@@ -1627,6 +1793,42 @@ struct SoundEntity {
     u8* encode(u8* p) const {
         p = put_varint(put_varint(put_varint(p, sound + 1), source), entity);
         return put_be64(put_f32(put_f32(p, volume), pitch), seed);
+    }
+};
+
+// Somebody on the locator bar (ClientboundTrackedWaypointPacket): what is to be done about it - Operation, an id -, and the
+// waypoint, as TrackedWaypoint.write has it: whose it is (an Either: true and a UUID; behind false would be a name, which nobody
+// is told by here), its icon (the style's identifier; optional, a colour of three bytes: red, green, blue), of which kind it is
+// (an enum) and what that kind says - a block, three VarInts; a chunk, two; the way there, an angle in radians, a float; nothing.
+struct TrackedWaypoint {
+    static constexpr u32 kId = ids::play::cb::kWaypoint;
+    enum Operation : u8 { kTrack, kUntrack, kUpdate };
+    enum Kind : u8 { kEmpty, kBlock, kChunk, kAzimuth };  // TrackedWaypoint.Type
+    Operation operation;
+    Uuid who;
+    std::string_view style;
+    bool has_color;
+    u32 color;  // 0xRRGGBB, whatever is above that
+    Kind kind;
+    i32 x = 0, y = 0, z = 0;  // kBlock; of kChunk x and z, a chunk's
+    float angle = 0;          // kAzimuth
+    usize bound() const { return 1 + 1 + 16 + str_bound(style) + 1 + 3 + 1 + 3 * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_u8(put_u8(p, operation), 1);
+        p = put_str(put_uuid(p, who), style);
+        p = put_u8(p, has_color ? 1 : 0);
+        if (has_color)
+            for (const u32 shift : {16u, 8u, 0u}) p = put_u8(p, static_cast<u8>(color >> shift));
+        p = put_u8(p, kind);
+        switch (kind) {
+            case kEmpty: return p;
+            case kBlock:
+                p = put_varint(put_varint(p, static_cast<u32>(x)), static_cast<u32>(y));
+                return put_varint(p, static_cast<u32>(z));
+            case kChunk: return put_varint(put_varint(p, static_cast<u32>(x)), static_cast<u32>(z));
+            case kAzimuth: return put_f32(p, angle);
+        }
+        return p;
     }
 };
 
@@ -2106,10 +2308,10 @@ struct Handshake {
     std::string_view host;
     u16 port;
     u32 intent;  // 1 status, 2 login, 3 transfer
-    static Handshake decode(Reader& r) {
+    static Handshake decode(Reader& r, u32 most_host = 255) {
         Handshake h;
         h.protocol = r.varint();
-        h.host = r.utf(255);
+        h.host = r.utf(most_host);
         h.port = r.be16();
         h.intent = r.varint();
         return h;
@@ -2135,6 +2337,20 @@ struct EncryptionResponse {
         e.secret = r.byte_array(512);
         e.challenge = r.byte_array(512);
         return e;
+    }
+};
+
+// ServerboundCustomQueryAnswerPacket: the number of the question, and - writeNullable - the answer, if it was understood.
+struct CustomQueryAnswer {
+    u32 question;
+    bool understood;
+    std::span<const u8> data;
+    static CustomQueryAnswer decode(Reader& r) {
+        CustomQueryAnswer a;
+        a.question = r.varint();
+        a.understood = r.boolean();
+        a.data = r.bytes(r.remaining());
+        return a;
     }
 };
 
@@ -2581,22 +2797,19 @@ struct LastSeenUpdate {
 
 // What a player typed into the chat. ServerboundChatPacket: the message (256 chars), when it
 // was typed (ms), a salt, an optional 256-byte signature over all of it, what the sender has seen.
-// The signature is read past: without chat sessions nothing can be checked against it
-// (SignedMessageChain.Decoder.unsigned).
 struct Chat {
     static constexpr u32 kMaxChars = 256;
     std::string_view message;
     i64 timestamp = 0;
     i64 salt = 0;
-    bool has_signature = false;
+    const u8* signature = nullptr;  // 256 bytes of the packet's; null: none
     LastSeenUpdate last_seen;
     static Chat decode(Reader& r) {
         Chat c;
         c.message = r.utf(kMaxChars);
         c.timestamp = static_cast<i64>(r.be64());
         c.salt = static_cast<i64>(r.be64());
-        c.has_signature = r.boolean();
-        if (c.has_signature) r.bytes(256);
+        if (r.boolean()) c.signature = r.bytes(256).data();
         c.last_seen = LastSeenUpdate::decode(r);
         return c;
     }
@@ -2605,15 +2818,16 @@ struct Chat {
 // A command typed into the chat, without its slash. chat_command when nothing in it can be
 // signed; chat_command_signed when it has message arguments (a /say's text, a kick's reason) -
 // with a signature for each of them from a client that has a chat session, with none from one
-// that has not. The signatures are read past, their names kept: which arguments the client
-// meant is checked (handleSignedChatCommand), what it signed cannot be.
+// that has not.
 struct ChatCommand {
     static constexpr u32 kMaxChars = 32767;   // readUtf()
     static constexpr u32 kMaxSignatures = 8;  // ArgumentSignatures
     std::string_view command;
     bool is_signed = false;  // came as chat_command_signed
+    i64 timestamp = 0, salt = 0;
     u32 signatures = 0;
-    std::string_view signed_names[kMaxSignatures];
+    std::string_view signed_names[kMaxSignatures];  // the arguments it signed,
+    const u8* signature[kMaxSignatures] = {};       // and 256 bytes for each
     LastSeenUpdate last_seen;
     static ChatCommand decode(Reader& r) {
         ChatCommand c;
@@ -2626,8 +2840,8 @@ struct ChatCommand {
         ChatCommand c;
         c.command = r.utf(kMaxChars);
         c.is_signed = true;
-        r.be64();
-        r.be64();
+        c.timestamp = static_cast<i64>(r.be64());
+        c.salt = static_cast<i64>(r.be64());
         c.signatures = r.varint();
         if (c.signatures > kMaxSignatures) {
             r.ok = false;
@@ -2635,7 +2849,7 @@ struct ChatCommand {
         }
         for (u32 i = 0; i < c.signatures && r.ok; ++i) {
             c.signed_names[i] = r.utf(16);
-            r.bytes(256);
+            c.signature[i] = r.bytes(256).data();
         }
         c.last_seen = LastSeenUpdate::decode(r);
         return c;
@@ -2665,17 +2879,24 @@ struct ChatAck {
 
 // chat_session_update - RemoteChatSession.Data: a session id, and ProfilePublicKey.Data: when
 // the key expires (ms), the key (X.509, at most 512 bytes), Mojang's signature of both (at most
-// 4096). Read to be known well-formed; this server keeps none of it (no secure chat).
+// 4096). It is told to everybody in these very bytes (PlayerInfoChat): `encoded`.
 struct ChatSessionUpdate {
     Uuid session;
     i64 expires_at;
+    std::span<const u8> key, signature;
     static ChatSessionUpdate decode(Reader& r) {
         ChatSessionUpdate c;
         c.session = r.uuid();
         c.expires_at = static_cast<i64>(r.be64());
-        r.byte_array(512);
-        r.byte_array(4096);
+        c.key = r.byte_array(512);
+        c.signature = r.byte_array(4096);
         return c;
+    }
+    usize encoded_bound() const { return 16 + 8 + kVarIntMaxBytes + key.size() + kVarIntMaxBytes + signature.size(); }
+    u8* encoded(u8* p) const {
+        p = put_be64(put_uuid(p, session), static_cast<u64>(expires_at));
+        p = put_bytes(put_varint(p, static_cast<u32>(key.size())), key.data(), key.size());
+        return put_bytes(put_varint(p, static_cast<u32>(signature.size())), signature.data(), signature.size());
     }
 };
 
@@ -2763,7 +2984,7 @@ struct SpectatorAction {
 // client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
 // screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
 struct ClientCommand {
-    static constexpr u32 kPerformRespawn = 0, kRequestStats = 1, kActionCount = 3;
+    static constexpr u32 kPerformRespawn = 0, kRequestStats = 1, kRequestGameRules = 2, kActionCount = 3;
     u32 action;
     static ClientCommand decode(Reader& r) {
         const ClientCommand c{r.varint()};
@@ -2839,6 +3060,26 @@ inline u32 ordinal(Reader& r, u32 count) {
     return v;
 }
 }  // namespace detail
+
+// set_game_rule (ServerboundSetGameRulePacket): what an operator has set on the screen of the game rules. A list without a bound,
+// of a rule's name (an Identifier) and what it is to be, as a text.
+struct SetGameRule {
+    struct Entry {
+        std::string_view rule, value;
+    };
+    u32 count = 0;
+    Reader entries;  // ...which begin here: next() reads one after the other
+    static SetGameRule decode(Reader& r) {
+        const u32 count = r.varint();
+        const SetGameRule p{count, r};
+        for (u32 i = 0; i < count && r.ok; ++i) next(r);
+        return p;
+    }
+    static Entry next(Reader& r) {
+        const std::string_view rule = detail::identifier(r);
+        return {rule, r.utf(32767)};
+    }
+};
 
 // ServerboundSetJigsawBlockPacket: the block, its name, target, pool, final state, joint (a name: "JointType.CODEC.byName(
 // readUtf(), ALIGNED)" - rollable, or aligned for anything else), selection priority, placement priority - in that order
@@ -3021,6 +3262,22 @@ struct SeenAdvancements {
         s.action = detail::ordinal(r, kActionCount);
         if (s.action == kOpenedTab && !parse_identifier(r.utf(32767), s.tab)) r.ok = false;
         return s;
+    }
+};
+
+// ServerboundCustomClickActionPacket (in play and in the configuration): what a click event or a dialog's button of the type
+// `custom` has to tell the server - an identifier, and within so many bytes a tag, or the one byte of none
+// ("optionalTagCodec(...).apply(lengthPrefixed(65536))": what lies behind the tag is passed over). Whether that is a tag:
+// server/custom_click.hpp.
+struct CustomClickAction {
+    static constexpr u32 kMostBytes = 65536;
+    Identifier id;  // (views into the packet)
+    std::span<const u8> payload;
+    static CustomClickAction decode(Reader& r) {
+        CustomClickAction c;
+        if (!parse_identifier(r.utf(32767), c.id)) r.ok = false;
+        c.payload = r.byte_array(kMostBytes);
+        return c;
     }
 };
 

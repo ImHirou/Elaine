@@ -160,13 +160,13 @@ if(WIN32)
   set(OPENSSL_USE_STATIC_LIBS TRUE)
   set(MC_SYSTEM_LIBS ws2_32 mswsock winhttp synchronization winmm)
   set(MC_CRYPTO_LIBS bcrypt)  # what a static libcrypto takes its random bytes from
-  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/server/login/session_auth_winhttp.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/base/platform_sockets_win.cpp src/server/login/session_auth_winhttp.cpp)
 else()
   mc_pkg(URING liburing>=2.4 REQUIRED)
   find_package(CURL REQUIRED)
   set(MC_SYSTEM_LIBS pkg::URING)
   set(MC_HTTP_LIBS CURL::libcurl)
-  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/server/login/session_auth_curl.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/base/platform_sockets_linux.cpp src/server/login/session_auth_curl.cpp)
 endif()
 mc_pkg(DEFLATE libdeflate REQUIRED)
 mc_pkg(YYJSON yyjson REQUIRED)
@@ -255,6 +255,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/ice.cpp
   src/server/blocks/water_plants.cpp
   src/server/blocks/trees.cpp
+  src/server/structures.cpp
   src/server/blocks/bone_meal.cpp
   src/server/blocks/pots.cpp
   src/server/blocks/golems.cpp
@@ -264,6 +265,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/block_updates.cpp
   src/server/boss_bars.cpp
   src/server/chat.cpp
+  src/server/chat_session.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
   src/server/commands/bossbar.cpp
@@ -368,6 +370,7 @@ set(MC_GAME_SOURCES
   src/server/time.cpp
   src/server/weather.cpp
   src/server/world_border.cpp
+  src/server/locator.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -376,9 +379,11 @@ set(MC_GAME_SOURCES
 )
 # The mobs of a family have a file or two each (docs/conventions/mob-ai.md, "A class's hooks"): whatever is there is built, and
 # is not entered here.
-# So are the files of what is kept of what players did (docs/conventions/records.md).
-file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp src/server/records/*.cpp)
-list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp)
+# So are the files of what is kept of what players did (docs/conventions/records.md), the commands' and the data packs'.
+file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp src/server/records/*.cpp
+  src/server/commands/*.cpp src/server/packs/*.cpp)
+list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp src/server/commands/command.cpp src/server/commands/command_args.cpp
+  src/server/commands/access.cpp)
 list(APPEND MC_GAME_SOURCES ${mc_mob_sources})
 list(REMOVE_DUPLICATES MC_GAME_SOURCES)
 add_library(core STATIC
@@ -393,14 +398,22 @@ add_library(core STATIC
   src/nbt/nbt.cpp
   src/nbt/snbt.cpp
   src/nbt/ops.cpp
+  src/nbt/edit.cpp
+  src/nbt/tree.cpp
   src/text/component.cpp
   src/text/text.cpp
   src/text/nbt_text.cpp
   src/crypto/cfb8.cpp
   src/crypto/auth.cpp
+  src/crypto/rsa.cpp
+  src/net/rcon.cpp
+  src/crypto/hmac.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
+  src/server/options.cpp
+  src/server/waypoints.cpp
   src/server/login/session_auth.cpp
+  src/server/login/services_keys.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
@@ -440,6 +453,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/place.cpp
   src/worldgen/mobs.cpp
   src/worldgen/spawn_boxes.cpp
   src/worldgen/mineshaft.cpp
@@ -468,6 +482,7 @@ add_library(core STATIC
   src/item/components.cpp
   src/item/bundle.cpp
   src/item/codec.cpp
+  src/item/dialog.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
   src/item/tool.cpp
@@ -504,12 +519,19 @@ add_library(core STATIC
   src/server/items/loot.cpp
   src/server/items/item_modifier.cpp
   src/server/items/slot_source.cpp
+  src/server/items/predicates.cpp
+  src/server/items/loot_numbers.cpp
+  src/server/items/loot_conditions.cpp
+  src/server/items/loot_table.cpp
+  src/server/items/loot_level.cpp
+  src/server/items/jar_loot.cpp
   src/server/items/slots.cpp
   src/entity/store.cpp
   src/entity/purses.cpp
   src/entity/riding.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
+  src/server/login/forwarding.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
   src/server/save/import_structures.cpp
@@ -521,8 +543,10 @@ add_library(core STATIC
   src/server/commands/command.cpp
   src/server/commands/command_args.cpp
   src/server/console.cpp
+  src/server/remote_console.cpp
   src/server/access.cpp
   src/server/names.cpp
+  src/server/profiles.cpp
   src/server/commands/access.cpp
   src/server/hub.cpp
   src/server/custom_bars.cpp
@@ -532,6 +556,8 @@ target_link_libraries(core
   PUBLIC mc_flags ${MC_SYSTEM_LIBS} Threads::Threads
   PRIVATE mc_core_flags pkg::DEFLATE pkg::YYJSON OpenSSL::Crypto ${MC_CRYPTO_LIBS} ${MC_HTTP_LIBS})
 mc_needs_generated(core)
+# The file of what the server can leave out (server/options.hpp) is called after it.
+set_source_files_properties(src/server/options.cpp PROPERTIES COMPILE_DEFINITIONS "MC_OPTIONS_FILE=\"${MC_EXE}.json\"")
 if(MC_SANITIZE)
   # World generation is arithmetic by the million a chunk. Unoptimized and under ASan a scenario that
   # joins a world of terrain held the cores for 26 s (the release build: 2 s), and five scenarios beside
@@ -601,7 +627,8 @@ if(MC_TESTS)
   if(GTest_FOUND)
     enable_testing()
     # (The unit tests of a family of mobs: whatever is there - docs/testing.md, "Where a scenario goes".)
-    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp tests/unit/records/*.cpp)
+    file(GLOB mc_mob_tests RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS tests/unit/mobs/*.cpp tests/unit/records/*.cpp
+      tests/unit/commands/*.cpp tests/unit/packs/*.cpp)
     add_executable(unit_tests
       tests/unit/varint_test.cpp
       tests/unit/wire_test.cpp
@@ -613,9 +640,15 @@ if(MC_TESTS)
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
       tests/unit/platform_test.cpp
+      tests/unit/remote_console_test.cpp
+      tests/unit/options_test.cpp
+      tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
+      tests/unit/reactor_cipher_test.cpp
+      tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/dims_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
@@ -631,6 +664,7 @@ if(MC_TESTS)
       tests/unit/riding_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/moves_test.cpp
       tests/unit/amphibious_test.cpp
       tests/unit/swim_test.cpp
       tests/unit/fly_test.cpp
@@ -698,6 +732,9 @@ if(MC_TESTS)
     if(MC_PCH)
       target_precompile_headers(unit_tests PRIVATE <gtest/gtest.h>)  # a second of every test file
     endif()
+    # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
+    # is no type information of it to point to.)
+    set_source_files_properties(tests/unit/item_command_test.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)
     add_test(NAME unit COMMAND unit_tests)
@@ -734,9 +771,9 @@ mc_needs_generated(structure_dump)
 mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
-  add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
+  add_executable(bench bench/bench.cpp bench/net_bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp)
+    bench/gen_bench.cpp bench/chat_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

@@ -193,6 +193,7 @@ u32 ClassCode<Piglin>::find_brute_target(T& t) {
 // A tick of another one, which is told something.
 Game::MobTick ClassCode<Piglin>::told(Game& g, u32 row, ai::Mind& m) {
     const u32 slot = g.ents_.slot[row];
+    g.stir(slot);
     return g.tick_of(slot, row, m, g.kind_of(slot, row));
 }
 
@@ -582,8 +583,7 @@ void ClassCode<Piglin>::set_baby(Game& g, u32 row, bool baby) {
             at.add_modifier(s, attr::kMovementSpeed,
                             entity::make_modifier(kBabySpeed, 0.20000000298023224, attr::kAddMultipliedBase), false);
     });
-    if (was && !baby && slot < g.movers_.size() && !g.movers_[slot].body.first_tick)
-        g.grown(row, Game::young_size(entity_type::kPiglin));
+    if (was && !baby && g.had_ticks(slot)) g.grown(row, Game::young_size(entity_type::kPiglin));
     g.wake(slot);
 }
 

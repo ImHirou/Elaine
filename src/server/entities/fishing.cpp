@@ -34,6 +34,7 @@
 #include "item/ammo.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/note.hpp"
 #include "server/records/criteria.hpp"
 #include "server/shared.hpp"
@@ -439,7 +440,7 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
         std::vector<ItemStack> caught;
         const float luck =
             static_cast<float>(h.luck) + static_cast<float>(ents_.attrs.value(ents_.slot[pi], entity::attr::kLuck));
-        roll_fishing(rod, at, h.open_water, luck, caught);
+        roll_fishing(row, rod, at, h.open_water, luck, caught);
         Criteria::fishing_rod_hooked(*this, pi, rod, row, kNone, caught);
         for (ItemStack& stack : caught) {
             const bool fish = base::among(gen::mobs::dolphin::kFishes, stack.item());
@@ -458,7 +459,10 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
 
 // "getLootTable(BuiltInLootTables.FISHING).getRandomItems(params)": what comes out of the water at `at`, by the world's sequence
 // of the table (MinecraftServer.getRandomSequence: server/shared.hpp).
-void Game::roll_fishing(const ItemStack& rod, const double at[3], bool open_water, float luck, std::vector<ItemStack>& out) {
+void Game::roll_fishing(u32 hook_row, const ItemStack& rod, const double (&at)[3], bool open_water, float luck,
+                        std::vector<ItemStack>& out) {
+    if (const LootTable* const other = Tables::in_place_of_row(*this, gen::loot::kFishing); UNLIKELY(other != nullptr))
+        return Tables::fishing(*this, *other, hook_row, at, rod, luck, out);
     Shared::Held held(shared_);
     RandomSequence& kept = held.sequence(kSequence);
     worldgen::XoroshiroRandom random(kept.lo, kept.hi);

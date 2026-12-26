@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Micro-benchmarks: the network hot paths here, the world in world_bench.cpp, entities in
+// Micro-benchmarks: the network hot paths here (what goes out: net_bench.cpp), the world in world_bench.cpp, entities in
 // entity_bench.cpp. Usage: bench [filter-substring]
 // Numbers are only meaningful from an optimized build (preset `release` or `native`), on a quiet
 // machine; compare before/after on the same machine and report both.
@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "bench.hpp"
+#include "cfb8_batch.hpp"
 
 #include "base/buf.hpp"
 #include "crypto/cfb8.hpp"
@@ -117,12 +118,12 @@ int main(int argc, char** argv) {
         bench("cfb8 encrypt, 1 stream", kLen, "MB/s", [&] { st[0].encrypt(bufs[0].data(), kLen); });
         bench("cfb8 decrypt, 1 stream (8 blocks parallel)", kLen, "MB/s", [&] { st[0].decrypt(bufs[0].data(), kLen); });
         for (usize n : {8u, 64u}) {
-            std::vector<crypto::Cfb8Job> jobs;
+            std::vector<CipherJob> jobs;
             const std::string name = "cfb8 encrypt_batch, " + std::to_string(n) + " streams";
             bench(name.c_str(), static_cast<double>(kLen * n), "MB/s", [&] {
                 jobs.clear();
                 for (usize i = 0; i < n; ++i) jobs.push_back({&st[i], bufs[i].data(), kLen});
-                crypto::cfb8_encrypt_batch(jobs);
+                encipher_all(jobs);
             });
         }
     }
@@ -192,6 +193,7 @@ int main(int argc, char** argv) {
             bench(name.c_str(), 2.0 * clients, "M packets/s", [&] { g_sink = inbound.pass(tick); });
         }
     }
+    net_benchmarks();
     world_benchmarks();
     entity_benchmarks();
     item_benchmarks();
@@ -202,5 +204,7 @@ int main(int argc, char** argv) {
     path_benchmarks();
     mind_benchmarks();
     gen_benchmarks();
+    chat_benchmarks();
+    waypoint_benchmarks();
     return 0;
 }

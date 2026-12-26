@@ -125,7 +125,26 @@ class JigsawTables:
                     die(f"gen_jigsaw: {name} has an alias for its own start pool: src/worldgen/jigsaw.cpp looks none up for that")
             self.structures.append((name, own["start_pool"], own.get("start_jigsaw_name"), int(own["size"]), low, high, bool(own["use_expansion_hack"]),
                                     heightmap, horizontal, vertical, bottom, top, liquid == "apply_waterlogging", first_alias, len(top_level)))
-        # The pools that can be come to, in the order they are found: a pool, what its templates' jigsaws name, its fallback.
+        self.follow(open_pools, want)
+
+    def rest(self) -> None:
+        """The pools no structure comes to, behind those: `/place jigsaw` begins with any."""
+        open_pools: list[str] = []
+
+        def want(pool: str) -> None:
+            pool = pool if ":" in pool else "minecraft:" + pool
+            if pool not in self.pool_of and pool not in open_pools:
+                open_pools.append(pool)
+
+        folder = "data/minecraft/worldgen/template_pool/"
+        for path in sorted(self.vanilla.names):
+            if path.startswith(folder) and path.endswith(".json"):
+                want("minecraft:" + path[len(folder):-len(".json")])
+        self.follow(open_pools, want)
+
+    def follow(self, open_pools: list[str], want) -> None:
+        """The pools that can be come to, in the order they are found: a pool, what its templates' jigsaws name, its fallback."""
+        vanilla = self.vanilla
         while open_pools:
             name = open_pools.pop(0)
             path = f"data/minecraft/worldgen/template_pool/{strip(name)}.json"

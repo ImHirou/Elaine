@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
@@ -80,12 +81,21 @@ void Text::write(Loose& l) const {
         w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size()));
         for (const Text& child : extra_) child.write(l);
     }
-    if (color_ != Color::kNone) w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    if (rgb_ >= 0) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb_));
+        w.put_string("color", hex);
+    } else if (color_ != Color::kNone) {
+        w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    }
     if (italic_) w.put_byte("italic", 1);
     if (underlined_) w.put_byte("underlined", 1);
     if (has_click_) {
         w.begin_compound("click_event");
-        w.put_string("action", click_copies_ ? "copy_to_clipboard" : click_opens_ ? "open_url" : "suggest_command");
+        w.put_string("action", click_copies_  ? "copy_to_clipboard"
+                               : click_opens_ ? "open_url"
+                               : click_runs_  ? "run_command"
+                                              : "suggest_command");
         w.put_string(click_copies_ ? "value" : click_opens_ ? "url" : "command", click_);
         w.end_compound();
     }
@@ -199,6 +209,28 @@ void plain_of(nbt::Tag t, std::string& out) {
             i = j + 1;
         }
         out += ok ? std::string_view(made) : fmt;
+    }
+    // ObjectContents.visit: what it says is to stand in its place, or its defaultFallback - of a player's head "[<name> head]",
+    // of a sprite "[<sprite>]" or "[<sprite>@<atlas>]".
+    if (const nbt::Tag player = t.get("player"), sprite = t.get("sprite"); player || sprite) {
+        if (const nbt::Tag instead = t.get("fallback")) {
+            plain_of(instead, out);
+        } else if (sprite) {
+            const auto short_name = [](std::string_view id) {
+                static constexpr std::string_view kVanilla = "minecraft:";
+                return id.starts_with(kVanilla) ? id.substr(kVanilla.size()) : id;
+            };
+            out += '[';
+            out += short_name(sprite.str());
+            if (const nbt::Tag atlas = t.get("atlas")) out += '@', out += short_name(atlas.str());
+            out += ']';
+        } else if (const nbt::Tag name = player.get("name"); name.type == nbt::kString) {
+            out += '[';
+            out += name.str();
+            out += " head]";
+        } else {
+            out += "[unknown player head]";
+        }
     }
     if (const nbt::Tag extra = t.get("extra"); extra.type == nbt::kList)
         for (const nbt::Tag child : extra.elements()) plain_of(child, out);

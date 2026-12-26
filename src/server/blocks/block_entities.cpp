@@ -30,6 +30,7 @@
 #include "server/commands/command.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/mobs/piglins.hpp"
 #include "server/records/criteria.hpp"
 #include "text/component.hpp"
@@ -212,9 +213,8 @@ Game::Used Game::cannot_watch(u32 pi) {
 
 // RandomizableContainer.unpackLootTable: a chest that names a loot table is filled from it, once -
 // by the table's seed, or without one by the world's sequence of that table (LootContext.Builder:
-// MinecraftServer.getRandomSequence) - and names none from then on. A table the jar does not have
-// among those of containers fills nothing (vanilla: a table that does not exist is LootTable.EMPTY;
-// one of another kind it would run, which nothing here does).
+// MinecraftServer.getRandomSequence) - and names none from then on. A table that does not exist fills nothing
+// (LootTable.EMPTY). One that is no row of the jar's containers' - a data pack's, or a block's - is run by Tables::fill.
 //
 // A table that makes a map has to know where the map leads, and that is a search (server/items/maps.cpp):
 // which maps the table makes is found by running it dry, the searches go to a worker, and the chest
@@ -238,6 +238,16 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
     // though a chest that waits for its maps is filled later - by when it may be another's click, or the chest gone.
     const bool asked_before = work != nullptr;
     const i32 table = loot::chest_table(name);
+    const LootTable* const other = Tables::named(*this, name, table >= 0);
+    if (UNLIKELY(other != nullptr)) {
+        if (Tables::chest_waits(*this, pos) && !spilling) return false;  // (where its maps lead is looked for)
+        if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
+        if (finder != kNone) Criteria::player_generates_container_loot(*this, finder, name);
+        if (!Tables::fill(*this, *other, seed, pos, c.items, slots, false, finder, !spilling)) return false;
+        forget_loot_table(c, doc);
+        if (!spilling) container_changed(pos);
+        return true;
+    }
     // "if (!generateStructures) return null": in a world without structures a map leads nowhere, and is not asked about
     if (!work && table >= 0 && loot::makes_maps(static_cast<u32>(table)) && noise_generator_ && noise_generator_->has_starts() &&
         !locating_.stopped) {
@@ -264,7 +274,18 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
         if (spilling) spill_map_work(*work);
         return false;
     }
-    // ---- setLootTable(null): the rest of what is kept beside it stays
+    forget_loot_table(c, doc);
+    // (LootTable.fill takes the container's own slots: a decorated pot has one, a dispenser nine.)
+    if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
+    fill_loot(name, seed, pos, c.items, work, nullptr, slots);
+    if (work) erase_map_work(work);
+    // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
+    if (!spilling) container_changed(pos);
+    return true;
+}
+
+// setLootTable(null): the rest of what is kept beside it stays. `doc`: what is kept, as it was read.
+void Game::forget_loot_table(Chest& c, const nbt::Doc& doc) {
     base::ByteBuf rest;
     nbt::Writer w(rest);
     w.root(nbt::kCompound);
@@ -278,13 +299,6 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
     drop_kept(c.keep);
     if (entries) c.keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(c.x, c.z);
-    // (LootTable.fill takes the container's own slots: a decorated pot has one, a dispenser nine.)
-    if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
-    fill_loot(name, seed, pos, c.items, work, nullptr, slots);
-    if (work) erase_map_work(work);
-    // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
-    if (!spilling) container_changed(pos);
-    return true;
 }
 
 // The containers that had to wait for the dimension's count (unpack_loot): one begins when there is room in it, and whatever
@@ -311,6 +325,10 @@ void Game::loot_will_spill(u32 pi, BlockPos pos) {
 void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
                      u32 size, bool one) {
     const i32 table = loot::chest_table(name);
+    if (const LootTable* const other = Tables::named(*this, name, table >= 0); UNLIKELY(other != nullptr)) {
+        Tables::fill(*this, *other, seed, pos, slots, size, one);
+        return;
+    }
     if (table < 0) return;
     static const ItemStack kNoTool;
     // The source: of the seed, or the world's sequence of the table - as far as it has come, and (but
@@ -505,7 +523,7 @@ bool Game::eat_cake(u32 pi, BlockPos pos, BlockState cake) {
     Player& p = players_[pi];
     if (!((p.abilities().flags & Abilities::kInvulnerable) || p.food.needs_food())) return false;
     award_stat(pi, stat::gen::kEatCakeSlice);
-    food_eat(p.food, 2, 0.1f);
+    if (LIKELY(has_.hunger)) food_eat(p.food, 2, 0.1f);
     const u32 bites = cake - world::block_info_of(cake).first_state;  // (its one property: 0 to 6)
     game_event(events::kEat, pos, pi);
     set_block(pos, bites < 6 ? static_cast<BlockState>(cake + 1) : world::kAir);
@@ -564,7 +582,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 face == world::kUp || face == world::kDown ? world::opposite(horizontal_direction(ents_.yaw[pi])) : face;
             // "dropFromBlockInteractLootTable(CARVE_PUMPKIN, ...)": the seeds, out of the face, a little to one side.
             std::vector<ItemStack> seeds;
-            block_drops(state, pos, held, true, seeds, loot::kCarvePumpkin);
+            block_drops(state, pos, held, true, seeds, loot::kCarvePumpkin, nullptr, pi);
             for (const ItemStack& stack : seeds) {
                 const double vx = 0.05 * world::kStepX[dir] + random_double() * 0.02;
                 const double vz = 0.05 * world::kStepZ[dir] + random_double() * 0.02;

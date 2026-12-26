@@ -58,7 +58,9 @@ u64 ported_structures() {
 
 // ---------------------------------------------------------------------------- the climate of a start
 
-u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) { return biome_by_value(sampler, preset, qx, qy, qz, last); }
+u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) {
+    return only >= 0 ? static_cast<u16>(only) : biome_by_value(sampler, preset, qx, qy, qz, last);
+}
 
 bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 min_y, i32 max_y) {
     const i32 qx = x >> 2, qz = z >> 2, min_qy = min_y >> 2, max_qy = max_y >> 2;

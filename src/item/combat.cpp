@@ -8,6 +8,8 @@
 
 #include "item/codec.hpp"
 #include "item/tool.hpp"
+#include "nbt/nbt.hpp"
+#include "proto/wire.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 
@@ -61,25 +63,54 @@ const combat::Item& combat_row(const ItemStack& stack) {
     return combat::kItems[stack.empty() ? 0 : combat::kItemOf[stack.item()]];
 }
 
-void item_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
+namespace {
+
+// ItemAttributeModifiers.forEach(slot, consumer), of what the stack has: its item's, or those a patch says. fn(attribute, id,
+// amount, operation).
+template <class F>
+void each_modifier(const ItemStack& stack, u32 slot, F&& fn) {
+    if (UNLIKELY(stack.has_patch())) {
+        const Patches::Found f = patches().find(stack.patch(), component::kAttributeModifiers);
+        if (f.state == Patches::State::kRemoved) return;
+        if (f.state == Patches::State::kSet) {
+            proto::Reader in(f.value);
+            for (u32 n = in.varint(); n > 0 && in.ok; --n) {
+                const u32 attribute = in.varint();
+                const std::string_view id = in.str(32767 * 3);
+                const double amount = in.f64();
+                const u32 operation = in.varint(), group = in.varint();
+                if (in.varint() == 2) {  // Display.OverrideText: how a client writes it
+                    const std::span<const u8> rest{in.p, in.remaining()};
+                    nbt::Doc shown;
+                    if (shown.parse(rest, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+                    in.bytes(shown.size());
+                }
+                if (in.ok && (slots_of_group(group) >> slot & 1)) fn(attribute, id, amount, static_cast<u8>(operation));
+            }
+            return;
+        }
+    }
     const combat::Item& row = combat_row(stack);
-    if (LIKELY(!row.modifiers) || removed(stack, component::kAttributeModifiers)) return;
     for (u32 i = 0; i < row.modifiers; ++i) {
         const combat::Modifier& m = combat::kModifiers[row.first_modifier + i];
-        if ((m.slots >> slot) & 1) out.push_back({m.attribute, std::string(m.id), m.amount, m.operation});
+        if ((m.slots >> slot) & 1) fn(m.attribute, std::string_view(m.id), m.amount, static_cast<u8>(m.operation));
     }
 }
 
+}  // namespace
+
+void item_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
+    each_modifier(stack, slot, [&](u32 attribute, std::string_view id, double amount, u8 operation) {
+        out.push_back({static_cast<decltype(Given::attribute)>(attribute), std::string(id), amount, operation});
+    });
+}
+
 double attribute_with(const ItemStack& stack, u32 attribute, double base, u32 slot) {
-    const combat::Item& row = combat_row(stack);
     double value = base;
-    if (LIKELY(!row.modifiers) || removed(stack, component::kAttributeModifiers)) return value;
-    for (u32 i = 0; i < row.modifiers; ++i) {
-        const combat::Modifier& m = combat::kModifiers[row.first_modifier + i];
-        if (!((m.slots >> slot) & 1) || m.attribute != attribute) continue;
+    each_modifier(stack, slot, [&](u32 of, std::string_view, double amount, u8 operation) {
         // ADD_VALUE, ADD_MULTIPLIED_BASE, ADD_MULTIPLIED_TOTAL - in the order they are listed, not by operation
-        value += m.operation == 0 ? m.amount : m.amount * (m.operation == 1 ? base : value);
-    }
+        if (of == attribute) value += operation == 0 ? amount : amount * (operation == 1 ? base : value);
+    });
     return value;
 }
 

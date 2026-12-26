@@ -6,7 +6,7 @@
 //
 // As with a tool (item/tool.hpp), a stack's weapon is its item's: a patch may take one of these
 // components away, and one that sets another is no stack here (item/components.cpp refuses it).
-// The two a patch may say are read from it: ENCHANTMENTS and MINIMUM_ATTACK_CHARGE.
+// The three a patch may say are read from it: ATTRIBUTE_MODIFIERS, ENCHANTMENTS and MINIMUM_ATTACK_CHARGE.
 #pragma once
 
 #include <vector>

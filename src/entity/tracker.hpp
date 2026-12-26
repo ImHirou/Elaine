@@ -98,6 +98,9 @@ class Tracker {
     // A player's client took an entity away that it sees, and was wrong to: it is shown it anew.
     void show_again(u32 player, u32 e, base::ByteBuf& out);
 
+    // What an entity shows is what it wore as it was last looked at; of one that is new, nothing: show_equipment then finds all
+    // of it changed. (Of a player that comes back from death; nobody sees it at that moment.)
+    void wears_nothing_yet(u32 e) { drop_equipment(e), owe_no_more(e, ~0u); }
     // An entity that is created moving, right after spawn(): the ServerEntity constructor takes
     // its velocity as the one viewers know - it is in the add_entity they get.
     void created_with_velocity(u32 e) {
@@ -118,6 +121,16 @@ class Tracker {
     // onto the mob the egg has just made): the ServerEntity is made as an entity is added to its level, and takes what it is
     // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)
     void created_as_it_is(u32 e);
+
+    // The synchronized data of an entity as it is, value by value, and which of them are others by now (a bit each, by accessor):
+    // SynchedEntityData.set tells of what is set to something else, and nothing of what is set to what it is. For whoever has
+    // set all of it at once - an entity that is loaded over by a tag (Game::DataAccess).
+    struct Values {
+        std::vector<u8> bytes;
+        u32 ends[33] = {};
+    };
+    void values(u32 e, Values& out);
+    u32 changed_since(u32 e, const Values& before);
 
     // ChunkMap.getPlayerViewDistance: a player is shown nothing further than its view distance.
     void set_view_distance(u32 player, u32 chunks);

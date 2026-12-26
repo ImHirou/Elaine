@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "server/packs/packs.hpp"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/log.hpp"
+#include "proto/frame.hpp"
+#include "proto/static_data.hpp"
+#include "server/packs/functions.hpp"
+#include "server/packs/timers.hpp"
+
+namespace server {
+
+using text::Text;
+
+namespace {
+
+constexpr std::string_view kTickTag = "minecraft:tick", kLoadTag = "minecraft:load";
+
+std::vector<u32> held_by(const packs::Library& library, std::string_view tag) {
+    const packs::FunctionTag* const t = library.function_tag(tag);
+    return t ? t->functions : std::vector<u32>();
+}
+
+// A line that asks for packs, or for what they hold: it is nothing until they are read.
+bool about_packs(std::string_view line) {
+    const std::string_view word = line.substr(0, line.find(' '));
+    return word == "reload" || word == "datapack" || word == "function" || word == "schedule";
+}
+
+// Whoever types: a player, or the console - which is neither a command block nor what runs the functions of a pack.
+bool same_source(const cmd::Source& a, const cmd::Source& b) {
+    return a.player == cmd::kNone ? b.player == cmd::kNone && a.block == b.block && a.silent == b.silent : a.entity == b.entity;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- what the loop calls
+
+void Game::Packs::begin(Game& g) {
+    g.packs_ = std::make_unique<Packs>();
+    Packs& p = *g.packs_;
+    p.repository = g.info_.packs.repository ? g.info_.packs.repository : std::make_shared<const packs::Repository>();
+    if (g.info_.packs.library) g.library_ = g.info_.packs.library;
+    took(g);
+}
+
+// ServerFunctionManager.replaceLibrary: "postReload(library)".
+void Game::Packs::took(Game& g) {
+    if (g.dimension_ != kOverworldDimension) return;
+    Packs& p = *g.packs_;
+    p.loading = held_by(*g.library_, kLoadTag);
+    p.ticking = held_by(*g.library_, kTickTag);
+    p.post_reload = true;
+    g.functions_tick_ = !p.loading.empty() || !p.ticking.empty();
+}
+
+void Game::Packs::hear(Game& g, const PackWord& word) {
+    Packs& p = *g.packs_;
+    if (word.repository) p.repository = word.repository;
+    if (word.library) {
+        p.telling |= word.library->parts != g.library_->parts;
+        g.library_ = word.library;
+        const PackTaken taken{word.library->version};
+        g.box_.send_as(kHub, MailKind::kPacks, taken);
+        took(g);
+    }
+    if (word.answers == 0) return;
+    const auto at = std::find_if(p.asked.begin(), p.asked.end(), [&](const Asked& a) { return a.id == word.answers; });
+    if (at == p.asked.end()) return;
+    const Asked asked = std::move(*at);
+    p.asked.erase(at);
+    answer(g, asked, word);
+}
+
+// PlayerList.reloadResources tells every client all of it, in the tick of the reload: its advancements, whole (they come with the
+// player's next tick), the tags, what its screens ask about recipes, its recipe book. Here a client is told what is another than
+// it has - as a rule nothing -, and so many of them in a loop as leave it its time: of one, a packet of its advancements is put
+// together and deflated for it alone. (saveAll ahead of it is left out: nothing of a player is read again from its file.)
+void Game::Packs::tell(Game& g, u32 pi, const packs::Parts& had) {
+    const packs::Parts& now = g.library_->parts;
+    if (now.advancements != had.advancements && g.has_.advancements) {
+        // PlayerAdvancements.reload: read as from its file, by somebody whose client has nothing yet.
+        Advancements& mine = g.players_[pi].records.advancements;
+        base::ByteBuf kept;
+        mine.save(kept);
+        Advancements anew;
+        if (anew.load({kept.data, kept.len})) {
+            anew.noted = mine.noted;
+            mine = std::move(anew);
+            g.begin_advancements(pi);
+        }
+    }
+    if (now.tags != had.tags) {
+        // ClientboundUpdateTagsPacket: the same body as in the configuration state, under this state's number.
+        const std::span<const u8> tags = proto::tags_body();
+        proto::Reader r(tags.data(), tags.size());
+        r.varint();
+        base::ByteBuf body(tags.size() + 8);
+        body.commit(proto::put_varint(body.reserve(5), proto::ids::play::cb::kUpdateTags));
+        body.append(r.p, static_cast<usize>(r.end - r.p));
+        proto::frame_raw(g.out(pi), g.s_.compression_threshold, {body.data, body.len});
+    }
+    if (now.recipes != had.recipes) {
+        g.out(pi).append(g.recipes_frame_.data, g.recipes_frame_.len);
+        g.send_recipe_book(pi);
+    }
+}
+
+void Game::Packs::tell_some(Game& g) {
+    u32 left = kToldALoop;
+    for (u32 pi = 0; pi < g.players_.size(); ++pi) {
+        packs::Parts& told = g.players_[pi].packs_told;
+        if (LIKELY(told == g.library_->parts)) continue;
+        if (left-- == 0) return;
+        tell(g, pi, std::exchange(told, g.library_->parts));
+    }
+    g.packs_->telling = false;
+}
+
+cmd::Source Game::Packs::sender(const Game& g) {
+    cmd::Source s = g.console_source();
+    s.level = cmd::kGamemasters;
+    s.silent = true;
+    // "ServerLevel level = this.findRespawnDimension()"
+    if (g.world_spawn_.has) s.dimension = g.world_spawn_.dimension;
+    return s;
+}
+
+void Game::Packs::tick(Game& g) {
+    Packs& p = *g.packs_;
+    if (std::exchange(p.post_reload, false)) run(g, p.loading, sender(g));
+    if (!p.ticking.empty()) run(g, p.ticking, sender(g));
+    g.functions_tick_ = !p.ticking.empty();
+}
+
+// TimerQueue.tick. (A function that puts itself off again comes back in a later tick: `/schedule` takes no time of nought.)
+void Game::Packs::tick_timers(Game& g) {
+    TimerQueue& timers = g.shared_.timers();
+    const i64 now = static_cast<i64>(g.time_);
+    for (ScheduledFunction due; timers.take(now, due);) {
+        const packs::Library& library = *g.library_;
+        if (due.tag) {
+            if (const packs::FunctionTag* const tag = library.function_tag(due.function)) run(g, tag->functions, sender(g));
+        } else if (const packs::Function* const function = library.function(due.function)) {
+            const u32 at = static_cast<u32>(function - library.functions.data());
+            run(g, {&at, 1}, sender(g));
+        }
+    }
+}
+
+// (The agent `engine` runs functions: this is where its Game::run_functions is called, and nothing else of this file knows how it
+// is done. Until it is there each line is run as if it was typed - by somebody who may do what the lines may, for it is read once
+// more -, and a macro's not at all.)
+void Game::Packs::run(Game& g, std::span<const u32> functions, const cmd::Source& source) {
+    const std::shared_ptr<const packs::Library> library = g.library_;  // (whose functions these are, whatever a line brings)
+    cmd::Source as = source;
+    as.level = library->level;
+    for (const u32 at : functions) {
+        const packs::Function& f = library->functions[at];
+        if (f.macro) continue;
+        for (const std::string& line : f.lines) g.run_command(as, line);
+    }
+}
+
+// ---------------------------------------------------------------------------- lines that wait
+
+bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view line) {
+    Packs& p = *g.packs_;
+    if (LIKELY(p.asked.empty() && p.lines.empty())) return false;
+    if (line.substr(0, line.find(' ')) == "stop") return false;
+    const auto mine = [&](const auto& one) { return same_source(one.source, source); };
+    u64 until = kNever;
+    if (!about_packs(line)) {
+        // Behind what the same source has asked for, and behind its lines that wait: for two seconds from when that was typed,
+        // and what is typed later than that waits for nothing.
+        until = 0;
+        for (const Asked& a : p.asked)
+            if (mine(a)) until = std::max(until, a.since_ms + kMostWaitMs);
+        for (const Line& l : p.lines)
+            if (mine(l)) until = std::max(until, l.until_ms != kNever ? l.until_ms : l.since_ms + kMostWaitMs);
+        if (g.tick_ms_ >= until) return false;
+    }
+    const usize most = source.player == cmd::kNone ? kMostOfConsole : kMostWaiting;
+    if (static_cast<usize>(std::count_if(p.lines.begin(), p.lines.end(), mine)) >= most) {
+        g.command_failure(source, Text::literal("Too many lines wait for the data packs to be read: this one is not done"));
+        return true;
+    }
+    p.lines.push_back({source, std::string(line), p.ids, until, g.tick_ms_});
+    return true;
+}
+
+// Each as if it was typed now: its player is where it is now, and may do what it may now - vanilla reads the packet when it has
+// read the packs. (One whose player has left is not read there either; whoever went to another dimension has its lines there.)
+//
+// A line waits for what was asked before it, by whomever, and what one of these asks the rest wait for. What a function asks with
+// every tick is asked behind them, and holds nobody up.
+void Game::Packs::run_lines(Game& g) {
+    Packs& p = *g.packs_;
+    for (usize i = 0; i < p.lines.size();) {
+        // (They are answered in their order: what this one waits for is still asked where the first of them is.)
+        const Line& at = p.lines[i];
+        if (!p.asked.empty() && p.asked.front().id <= at.behind && g.tick_ms_ < at.until_ms) {
+            ++i;
+            continue;
+        }
+        const Line next = std::move(p.lines[i]);
+        p.lines.erase(p.lines.begin() + static_cast<std::ptrdiff_t>(i));
+        const u32 ids = p.ids;
+        if (next.source.player == cmd::kNone) {
+            g.run_command(g.console_source({{}, next.source.listener}), next.line);
+        } else if (const u32 pi = g.player_of(next.source); pi != Game::kNone) {
+            cmd::Source source = g.source_of(pi);
+            source.signing = next.source.signing;  // (checked as it was typed: what a client signs is one chain)
+            g.run_command(source, next.line);
+        } else {
+            LOG_INFO("%s has left, and this is not done: /%s", next.source.name.c_str(), next.line.c_str());
+        }
+        if (p.ids == ids) continue;
+        // It has asked for something: whoever is behind it waits for that, two seconds from now. (Nobody types a line while one
+        // is run, but a list may have become shorter: whoever it was about has gone.)
+        for (usize k = i; k < p.lines.size(); ++k) {
+            p.lines[k].behind = p.ids;
+            if (p.lines[k].until_ms != kNever) p.lines[k].until_ms = g.tick_ms_ + kMostWaitMs;
+        }
+    }
+}
+
+std::vector<std::pair<cmd::Source, std::string>> Game::Packs::take_lines(Game& g) {
+    std::vector<std::pair<cmd::Source, std::string>> out;
+    for (Line& l : g.packs_->lines) out.emplace_back(std::move(l.source), std::move(l.line));
+    g.packs_->lines.clear();
+    return out;
+}
+
+void Game::Packs::send_along(Game& g, u32 pi, std::vector<WaitingLine>& out) {
+    const u64 entity = g.source_of(pi).entity;
+    std::erase_if(g.packs_->lines, [&](Line& l) {
+        if (l.source.player == cmd::kNone || l.source.entity != entity) return false;
+        out.push_back({std::move(l.line), std::move(l.source.signing), l.until_ms});
+        return true;
+    });
+}
+
+// What it waits for was asked by the game it left, and is answered there. This one has what comes of it when the hub, which does
+// one thing after the other, says that all that was asked before now is done.
+void Game::Packs::arrive(Game& g, u32 pi, std::vector<WaitingLine> lines) {
+    Packs& p = *g.packs_;
+    auto request = std::make_unique<PackRequest>();
+    request->what = PackRequest::kWait;
+    Asked asked;
+    asked.what = request->what;
+    asked.id = request->id = ++p.ids;
+    asked.source = g.source_of(pi);
+    asked.since_ms = g.tick_ms_;
+    g.box_.send(kHub, MailKind::kPacks, {}, std::move(request));
+    for (WaitingLine& w : lines) {
+        cmd::Source source = asked.source;
+        source.signing = std::move(w.signing);
+        p.lines.push_back({std::move(source), std::move(w.line), asked.id, w.until_ms, g.tick_ms_});
+    }
+    p.asked.push_back(std::move(asked));
+}
+
+}  // namespace server

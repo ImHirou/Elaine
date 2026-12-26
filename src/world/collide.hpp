@@ -136,6 +136,8 @@ struct Who {
     // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
     // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
     bool lava = false;
+    // CollisionContext.isPlacement, as withPosition makes one: powder snow and scaffolding are nothing to it, whoever asks.
+    bool placing = false;
     bool operator==(const Who&) const = default;
 };
 
@@ -166,8 +168,10 @@ bool border_meets(const Border& border, double x, double z, const Aabb& box);
 bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
 // ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew, of the blocks: does the shape of one overlap `box`, and `old`
-// nowhere?
-bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
+// nowhere? (`who`: CollisionContext.withPosition(entity, where it was), so one that is `placing`.)
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, u32 near = kAskSections, Who who = {});
+// ...and of one shape of a single cell - who is a wall himself: "Shapes.joinIsNotEmpty(shape, oldShape, BooleanOp.AND)".
+bool boxes_join(const Aabb& shape, const Aabb& box);
 
 // BlockState.getCollisionShape(level, pos) of the block that stands there, to nobody in particular, as VoxelShape.min and max of
 // Axis.Y have it: from the block's own floor. Of nothing: infinity and minus infinity (VoxelShape.isEmpty). A cold path's.
@@ -240,8 +244,11 @@ double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, cons
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]);
 // The same with ClipContext.Block.FALLDAMAGE_RESETTING and Fluid.WATER: a block in
 // #fall_damage_resetting (cobweb, what can be climbed) counts as a full cube, water as the part
-// of its cell it fills, everything else as nothing.
-bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]);
+// of its cell it fills, everything else as nothing. Of a player portals count too, each as a full cube: the end's and its
+// gateways, and - where the game rule players_nether_portal_default_delay is nought - the nether's.
+enum class FallsThrough : u8 { kPortals, kNetherPortals, kNone };  // what does not break it
+bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3],
+                              FallsThrough portals = FallsThrough::kPortals);
 
 // The same answers the long way round (see top). For tests and for nothing else.
 namespace slow {

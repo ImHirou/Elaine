@@ -20,7 +20,9 @@ The whole of them; AGENTS.md has the gate.
   A packet takes a player ten blocks from where the server's tick began, five of them in one tick twenty-two, and one that names a
   place further off is put back: `Client.go()` goes there in as many ticks as it takes, `sent_to_chunk()` in run.py has the console
   send it, and a place that a tick may not take is a mistake that the client itself reports - unless the scenario means it
-  (`Client.leaps`), or the game stands still.
+  (`Client.leaps`), or the game stands still. Nor does a packet take anybody through a block, or into one: who says so is put back
+  (`docs/conventions/physics.md`, "What a client says of its place"), a creative player from where it would stand in something. What
+  a player is to be in is set where it is; and who has to go as a client goes has a body (`tests/integration/body.py`).
   And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
   told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
   `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
@@ -31,7 +33,7 @@ The whole of them; AGENTS.md has the gate.
   the steps of its probe in `tools/vanilla/record_steps/<part>.py`; everything else is in `run.py`. A family's steps of the mob probe
   are `tools/vanilla/mob_steps/<family>.py` (its `__init__.py` says what one has), its unit tests
   `tests/unit/mobs/<family>_test.cpp`: what lies there is built.
-- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` that refuses, and says `--white-list=false`.
+- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` and a `services-server` that refuse, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
@@ -39,6 +41,9 @@ The whole of them; AGENTS.md has the gate.
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
   grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  Nor is anybody put out for hanging in the air (`allow-flight=true`; `@test(allow_flight="false")`): the test client has no weight.
+  Whoever is new, or comes back with no place of their own, stands on the world's spawn itself (`respawn-radius=0`;
+  `@test(respawn_radius=10)`), and so in the probes, on both servers: where ten blocks about it is drawn.
   Nor does anything spawn by itself (`spawn-mobs=false`; `@test(spawn_mobs="true")`), in a scenario or in a probe's
   server of ours: a sheep that walks by is no part of what is recorded.
   A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,

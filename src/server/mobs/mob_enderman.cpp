@@ -485,7 +485,7 @@ void Game::enderman_drops(u32 row) {
     loot::enchant_stack(tool, gen::reg::enchantment::kSilkTouch, 1);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     std::vector<ItemStack> drops;
-    block_drops(carried, {floor_int(x), floor_int(y), floor_int(z)}, tool, true, drops);
+    block_drops(carried, {floor_int(x), floor_int(y), floor_int(z)}, tool, true, drops, 0, nullptr, row);
     for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay
 }
 

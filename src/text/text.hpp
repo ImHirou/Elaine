@@ -45,6 +45,8 @@ enum class Color : i8 {
     kYellow,
     kWhite,
 };
+// TextColor.getValue of one of them: 0xRRGGBB. (Not of kNone.)
+u32 rgb_of(Color c);
 
 class Text {
   public:
@@ -126,8 +128,14 @@ class Text {
     // ---- style (MutableComponent.withStyle)
     Text& color(Color c) & {
         color_ = c;
+        rgb_ = -1;
         return *this;
     }
+    Text& rgb(u32 value) & {  // withColor(int): TextColor.fromRgb - "#FF5555", also of a colour that has a name
+        rgb_ = static_cast<i32>(value & 0xFFFFFF);
+        return *this;
+    }
+    Text&& rgb(u32 value) && { return std::move(rgb(value)); }
     Text& italic() & {
         italic_ = true;
         return *this;
@@ -159,6 +167,12 @@ class Text {
         click_ = command;
         return *this;
     }
+    Text& run_command(std::string_view command) & {  // ClickEvent.RunCommand
+        has_click_ = click_runs_ = true;
+        click_ = command;
+        return *this;
+    }
+    Text&& run_command(std::string_view command) && { return std::move(run_command(command)); }
     Text& insertion(std::string_view s) & {
         has_insertion_ = true;
         insertion_ = s;
@@ -224,8 +238,9 @@ class Text {
 
     bool translate_ = false;
     bool italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, click_opens_ = false,
-         has_insertion_ = false;
+         click_runs_ = false, has_insertion_ = false;
     Color color_ = Color::kNone;
+    i32 rgb_ = -1;  // ...or one that is given by its value; -1: none is
     Hover hover_ = Hover::kNone;
     u32 hover_count_ = 1;
     Uuid hover_uuid_;

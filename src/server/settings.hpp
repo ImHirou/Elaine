@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Server settings: server.properties-compatible keys plus a few of our own, overridable on the
-// command line as --key=value (e.g. --server-port=25570 --online-mode=false).
+// command line as --key=value (e.g. --server-port=25570 --online-mode=false). What this server can leave out or do
+// otherwise than vanilla is a file of its own, and stands in `options` (server/options.hpp).
 #pragma once
 
 #include <string>
 
 #include "base/types.hpp"
 #include "server/game_mode.hpp"
+#include "server/options.hpp"
 
 namespace server {
 
@@ -24,7 +26,7 @@ struct Settings {
     u32 view_distance = 10;            // view-distance
     u32 simulation_distance = 10;      // simulation-distance
     u32 entity_broadcast_range = 100;  // entity-broadcast-range-percentage: scales how far entities are shown
-    u32 net_threads = 1;               // net-threads: io_uring reactors (1 is plenty for ~1000 players)
+    u32 net_threads = 0;               // net-threads: io_uring reactors; 0: as many as net_threads_for() says
     u32 login_timeout = 30;            // login-timeout: seconds a connection may take to become a player
     std::string session_server = "https://sessionserver.mojang.com";  // session-server
     std::string brand = "vanilla";                                    // server-brand: shown on the client's F3 screen
@@ -34,11 +36,20 @@ struct Settings {
     // player-idle-timeout: minutes a player may do nothing before it is thrown out; 0 or less: for ever (vanilla's
     // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
     i32 player_idle_timeout = 0;
+    // pause-when-empty-seconds: with nobody on for so long the world is saved and nothing ticks until somebody comes
+    // (Hub::watch_empty); 0 or less: never. (Vanilla's default.)
+    i32 pause_when_empty_seconds = 60;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
-    // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
-    // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
-    // one cannot yet - the log says so at startup.
+    // Is who comes in who it says it is - because this server has asked Mojang, or the proxy in front of it has? Then a name is
+    // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list
+    // of players (PlayerTabOverlay) and sends no key for its chat (ClientPacketListener.handleLogin).
+    bool authenticates() const { return online_mode || (options.proxy.mode != 0 && options.proxy.online_mode); }
+    // enforce-secure-profile: who has no key that Mojang signed says nothing. Only where Mojang's own are here to check
+    // that by (DedicatedServer.enforceSecureProfile; docs/conventions/chat.md), so never in offline mode. Vanilla's default.
     bool enforce_secure_profile = true;
+    // services-server: who is asked for them, in online mode. (Where Mojang's directory of services has it:
+    // discovery.minecraftservices.com, authentication/getPublicKeys.)
+    std::string services_server = "https://api.minecraftservices.com";
     // ops-file: the operators (vanilla's ops.json). Where it lies the other lists of who may come in do (server/access.hpp).
     std::string ops_file = "ops.json";
     // white-list: only who is on the whitelist, or an operator, may come in. `/whitelist on` and `off` stand over it until it is
@@ -97,6 +108,9 @@ struct Settings {
     // it, over solid ground or a third, become a source itself (FlowingFluid.getNewLiquid)?
     bool water_source_conversion = true;
     bool lava_source_conversion = false;  // lava-source-conversion: the same of lava
+    // respawn-radius: the game rule respawn_radius - how far about the world's spawn, in blocks, a newcomer and who has no
+    // place of its own to come back to may appear.
+    i32 respawn_radius = 10;
     // tick-rate: ticks a second, what vanilla's /tick rate sets (1 to 10000) - until there is a /tick.
     // What is counted in seconds (keep-alives, autosaves, chunk-unload-seconds) stays in seconds.
     float tick_rate = 20.0f;
@@ -116,10 +130,48 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // allow-flight: may who is no creative player hang in the air, itself or on what it steers, for as long as it likes? Else its
+    // client is put out after eighty ticks of it (Game::tick_aloft). The default is vanilla's.
+    bool allow_flight = false;
+    // The remote console (server/remote_console.hpp): enable-rcon, rcon.port, rcon.password. A port or a password that cannot be
+    // is no mistake that keeps the server from starting: it is said, and there is no remote console (RconThread.create).
+    bool enable_rcon = false;
+    i32 rcon_port = 25575;
+    std::string rcon_password;
+    // broadcast-rcon-to-ops, broadcast-console-to-ops: whether the operators read what a line that came by RCON, or was typed on
+    // the console, has done.
+    bool broadcast_rcon_to_ops = true, broadcast_console_to_ops = true;
+    // The server list's old question (UDP): enable-query, query.port.
+    bool enable_query = false;
+    i32 query_port = 25565;
+    // The data packs (docs/conventions/data-packs.md). function-permission-level: what the lines of a function may do, whoever
+    // runs it (packs::Library::level); what runs by itself - `load`, `tick`, what was put off - is a gamemaster's all the same.
+    // initial-enabled-packs, initial-disabled-packs: which are on and which are not in a world that is
+    // made new, by their ids and with commas between them; one that is in neither is switched on. `--safeMode`: none is but the
+    // program's own.
+    u32 function_permission_level = 2;
+    std::string initial_enabled_packs = "vanilla", initial_disabled_packs;
+    bool safe_mode = false;
+
+    Options options;
 };
+
+// How many reactors a server has whose settings do not say, on a machine with so many processors for it.
+//   What they read, frame and hand to the system one does for a thousand players. What asks for more is the cipher, which takes
+// 3 ms a megabyte: two and a half megabytes are what a tick tells five hundred who all see each other (docs/architecture.md,
+// "What a tick of this costs") - 8 ms, if the processor is nobody else's, until the last of them has it. So where connections are
+// enciphered there is a reactor for every 250 seats begun: such a crowd has its tick within 4 ms, and one of 250, whose bytes are
+// a quarter of that, within 2. And no more than a quarter of the processors: the games, the workers and the system have the rest,
+// and two of a core share the one unit that does this. A server that enciphers nothing has one, and so has every small one.
+//   One more costs up to 31 MiB, which the system gives as it is first used: 8 for each game's inbound ring - four times the
+// largest packet, whoever's it is, so it is no smaller for a reactor that has fewer connections -, 4 of receive buffers, 3 for
+// the rest.
+inline constexpr u32 kMostNetThreads = 64;
+u32 net_threads_for(const Settings& s, u32 processors);
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.
 bool load_properties(const std::string& path, Settings& s, std::string& err);
+// The files, then the flags, which stand over them. The options' lie beside server.properties, or where --options says.
 bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, std::string& err);
 
 }  // namespace server

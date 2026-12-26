@@ -221,12 +221,15 @@ void Game::zoglin_hurt(u32 row, const DamageSource& source) {
 }
 
 // Zoglin.setBaby: DATA_BABY_ID - a client makes it small - and one that is made a baby hits for half a point
-// ("getAttribute(ATTACK_DAMAGE).setBaseValue(0.5)": one that is made grown again keeps that).
+// ("getAttribute(ATTACK_DAMAGE).setBaseValue(0.5)": one that is made grown again keeps that). One that is made grown in the world
+// is moved to where that fits (Entity.refreshDimensions).
 void Game::set_baby_zoglin(u32 row, bool baby) {
+    const bool was = ents_.monster(row, cold::kBabyZombie);
     ents_.set_monster(row, cold::kBabyZombie, baby, ed::zoglin::kBaby);
     if (baby)
         change_attribute(row, attr::kAttackDamage,
                          [](entity::Attributes& at, u32 s) { at.set_base(s, attr::kAttackDamage, kBabyDamage); });
+    if (was && !baby && had_ticks(ents_.slot[row])) grown(row, young_size(ents_.type[row]));
     wake(ents_.slot[row]);
 }
 
@@ -408,6 +411,7 @@ void Behaviors::tell_hoglins_to_attack(Game& g, ai::Brain& b, const ai::BrainDef
         ai::Brain* its;
         const ai::BrainDef* def;
         if (!brain_at(g, row, its, def) || ai::has_memory(*its, *def, mobs::kMemoryPacified)) return;
+        g.stir(g.ents_.slot[row]);
         u32 nearest = whom;
         if (const ai::Memory* now = ai::memory_of(*its, *def, mobs::kMemoryAttackTarget)) {
             const u32 current = g.ents_.resolve(now->v.entity);
@@ -423,7 +427,9 @@ void Behaviors::tell_hoglins_to_retreat(Game& g, ai::Brain& b, const ai::BrainDe
     each_seen_hoglin(g.ents_, b, d, [&](u32 row) {
         ai::Brain* its;
         const ai::BrainDef* def;
-        if (brain_at(g, row, its, def)) hoglin_retreats(g, row, *its, *def, from);
+        if (!brain_at(g, row, its, def)) return;
+        g.stir(g.ents_.slot[row]);
+        hoglin_retreats(g, row, *its, *def, from);
     });
 }
 

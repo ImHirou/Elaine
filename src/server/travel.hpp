@@ -33,6 +33,7 @@
 #include "server/boss_bars.hpp"
 #include "server/mail.hpp"
 #include "server/records/scoreboard.hpp"
+#include "server/spawn_search.hpp"
 
 namespace server {
 
@@ -150,6 +151,9 @@ struct Arrival {
     // the search runs in the tick it arrives in, and a chunk nothing holds says nothing of its heights.
     bool looked = false;
     u16 had = 0;
+    // kHome, and a join of somebody who has never been here: how far the look for a place about the world's spawn has got
+    // (Game::find_spawn_place).
+    SpawnSearch search;
     // ---- kExact. Where it is, how it is turned and how it moves when it is there - the server's side of
     // ServerGamePacketListenerImpl.teleport (PositionMoveRotation.calculateAbsolute) and of what
     // TeleportCommand.performTeleport does behind it, worked out where it left: nothing of it needs the world ...
@@ -218,6 +222,7 @@ struct Traveller final : Parcel {
     // do with it meanwhile is kept here (MailKind::kFor, kKick).
     // Or it rides what has not come yet: `found` - where it will stand is known, and it waits for that alone, for a while
     // (`waited`).
+    // Or it joins, has never been here, and waits for the chunks it may appear in (Game::newcomer_waits).
     bool waits = false, found = false;
     u32 waited = 0;
     Placed vehicle_at;        // ...where what it rides will be,
@@ -227,7 +232,7 @@ struct Traveller final : Parcel {
     std::vector<std::vector<u8>> words;
     std::vector<std::string> kicks;
     // ---- its connection: which, the seat the hub gave it (its slot in every entity table, and the id
-    // its client is told), and the cipher of its outbound stream as the last owner left it.
+    // its client is told), and how what is written to it is framed.
     ConnId conn{};
     u32 seat = 0;
     net::JoinTransport transport{};
@@ -240,6 +245,7 @@ struct Traveller final : Parcel {
     // ---- what its connection sent on the way. `closed`: it closed before it was handed over - it
     // never was a player here, and whoever takes it lets go of its slot.
     Strays strays;
+    Strays kept;  // ...and what its connection sent the game it arrives in meanwhile
     bool closed = false;
     // ---- of one that was a player in another game (`session`; a join has none): how it comes, the player as
     // it was there - the game's own to read (Game::Crossing): nobody else looks into it - and what its client is
@@ -254,12 +260,13 @@ struct Traveller final : Parcel {
     std::vector<u8> before_position;
     std::vector<u8> after;
     // The tab list as its client has it - who the game it left had told it is on the server, each by its seat
-    // and with its game mode. The game it arrives in tells it what differs from its own: who came or went, in a
-    // dimension the other had not heard of yet.
+    // and with its game mode and its chat session. The game it arrives in tells it what differs from its own: who came or went,
+    // in a dimension the other had not heard of yet.
     struct Listed {
         u32 seat;
         Uuid uuid;
         u8 mode;
+        Uuid chat_session{};  // the id of the one it knows of that player; nought: none
     };
     std::vector<Listed> tab;
     // The bars of /bossbar on its screen, as they were when it left: a client keeps them, and is told what is otherwise by
@@ -273,6 +280,10 @@ struct Traveller final : Parcel {
     // player goes to. What that game said behind them, it said to its own players before this one was one -
     // and says to this one as it arrives (Game::arrive).
     u32 hub_read = 0;
+    // The game it arrives in: how many it had said itself when it read of this one. What it says from then on is owed to it, as
+    // what the hub says is: one list, in the order of it all (Game::owed_) - as far as it stood when this one was made a player
+    // (`owed_until`), and was told the rest as everybody.
+    u32 said_at = 0, owed_until = 0;
     // (The game it arrives in: how much of what it owes those who arrive in this loop - what everyone hears,
     // read behind their arrival and before they were made players - had been read when this one came.)
     u32 owed_from = 0;
@@ -294,7 +305,7 @@ struct Crossers final : Parcel {
     // process, which is of a portal it stands in no more, runs out by itself and is not carried.)
     struct One {
         Arrival arrival;
-        std::vector<u8> record;
+        std::vector<u8> record;  // (empty: nobody comes, and its place is found for the portal's sake: Game::open_other_side)
         // The game time it left at, by the clock of the game that wrote the record: what the record holds of game times
         // is that clock's, and is moved to the clock of the game that reads it (Game::rebase).
         u64 time = 0;
@@ -335,6 +346,12 @@ class Routed {
         if (!w) return Kept::kNo;
         w->strays.left = true;
         return Kept::kYes;
+    }
+    // It has closed, or is being closed: there is nobody to make a player of any more.
+    bool gone(ConnId conn) const {
+        for (const Waiting& w : waiting_)
+            if (w.conn == conn) return w.strays.left || w.strays.full;
+        return false;
     }
     // The player is here - made one, or turned away: what its connection sent meanwhile. False:
     // its Routed has not been read yet, and will keep nothing when it is.

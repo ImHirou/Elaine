@@ -43,6 +43,8 @@ outside of it, stops what is outside from working and being touched - and moves,
 - **Who may do something where** is `may_interact(pos)` (`Level.mayInteract`, whose other half is spawn protection: there is
   none), of a player - and of a player's shot (`shot_may_interact`). Who one may hit or touch goes by the block it is in
   (`block_of_target`).
+- **A client that says it is behind it is put back**, as from any wall (`physics.md`, "What a client says of its place") - where that is
+  "wrongly": a quarter of a block and more beyond where it is stopped. A creative player goes through, and nobody is put back for being *in* it.
 - **No block entity ticks outside of it** (`LevelChunk.isTicking`: `BoundTickingBlockEntity`): a list of those that tick here
   asks `in_border(pos)` where it asks whether the chunk ticks. A scheduled tick, a random one and a block event are not
   asked, nor is an entity.
@@ -59,14 +61,13 @@ outside of it, stops what is outside from working and being touched - and moves,
   appears there (`PrepareSpawnTask` reads the level's data). Only the game the spawn is in has the border and the ground to
   say it by: it tells the others.
 
+  How far about that place somebody appears is held to the border too (`SpawnSearch::begin`): no further than the wall is, and by one
+  block where it is less than two away, whatever `respawn_radius` says.
+
 ## What differs from vanilla
 
 - A spawn that a border has left out is elsewhere for the other dimensions' games a loop later than for its own (the fourth
   of the list in `dimensions.md`: a setting that changed).
-- `respawn_radius` is no rule here, so its last word is not either: a place less than two blocks from the border is spread by
-  one about it in vanilla.
-- A client that walks through the wall is not put back: here nothing is that goes through a wall (`docs/status.md`, "Movement
-  checks").
 
 ## Comparing
 

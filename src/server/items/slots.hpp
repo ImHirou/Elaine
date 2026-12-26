@@ -64,6 +64,7 @@ struct Game::Slots {
         ItemStack get(i32 number) override;
         bool set(i32 number, ItemStack stack) override;
         bool changed_within(i32 number, ItemStack stack) override;
+        bool takes(i32 number, const ItemStack& stack);  // Container.canPlaceItem (server/redstone/hoppers.cpp)
 
       private:
         std::span<ItemStack> stacks(u32& kind, u32& entry);  // empty: it is none any more

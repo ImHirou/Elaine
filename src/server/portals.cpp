@@ -27,6 +27,7 @@
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
 #include "world/collide.hpp"
@@ -40,10 +41,6 @@ using namespace proto;
 namespace entity_type = proto::gen::entity_type;
 
 namespace {
-
-// GameRules.PLAYERS_NETHER_PORTAL_DEFAULT_DELAY and PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, as they are made: the two
-// rules are not ones this server can be set (docs/status.md), nor is ALLOW_ENTERING_NETHER_USING_PORTALS, which is true.
-constexpr i32 kNetherDelay = 80, kNetherCreativeDelay = 0;
 
 // BlockState.hasProperty(HORIZONTAL_AXIS) && is(NETHER_PORTAL): the one block that has the property and is a
 // portal. Its two states are its axis: x, then z.
@@ -375,13 +372,17 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // ...and a player: ServerPlayer.findRespawnPositionAndUseSpawnBlock(false, DO_NOTHING) - its own place
             // to come back to, with nothing of it used up; where that is none (TeleportTransition.missingRespawnBlock)
             // or it has none (createDefault), where a newcomer stands - which may be in yet another dimension.
-            const u32 spawn_dimension = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
+            const u32 spawn_dimension = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
             bool missing = a.kind == Arrival::kHomeMissing;
+            // ServerLevel.isAllowedToEnterPortal(transition.newLevel()), of the level its place turns out to be in: without the
+            // game rule nobody comes into the nether, not home either. It goes back to where it stood in the portal.
+            const auto shut = [&](u32 dimension) { return UNLIKELY(!enters_nether_) && dimension == kNetherDimension; };
             if (!missing && who.respawn && who.respawn->set && who.respawn->dimension == dimension_) {
                 if (!respawn_chunks_ready(who.respawn->pos)) return Found::kWaits;
                 double place[3];
                 float yaw = 0, pitch = 0;
                 if (find_respawn_place(*who.respawn, place, yaw, pitch)) {
+                    if (shut(dimension_)) return Found::kBounces;
                     out.x = place[0], out.y = place[1], out.z = place[2];
                     out.yaw = out.told_yaw = yaw, out.pitch = out.told_pitch = pitch;
                     out.keep_ground = true;
@@ -389,12 +390,17 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 }
                 missing = true;
             }
+            if (shut(spawn_dimension)) return Found::kBounces;
             if (spawn_dimension != dimension_) {
                 out.on = spawn_dimension;
                 out.on_kind = missing ? Arrival::kHomeMissing : Arrival::kHome;
                 return Found::kGoesOn;
             }
-            const double* const place = place_spawn(false);
+            double place[3];
+            if (!find_spawn_place(a.search, spawn_now(), place)) {
+                if (missing) a.kind = Arrival::kHomeMissing;  // (its own place is not looked at again)
+                return Found::kWaits;
+            }
             out.x = place[0], out.y = place[1], out.z = place[2];
             out.yaw = out.told_yaw = world_spawn_.yaw, out.pitch = out.told_pitch = world_spawn_.pitch;
             out.keep_ground = true;
@@ -497,6 +503,7 @@ void Game::place_crossers(bool at_once) {
             came_across_.push_back(std::move(c));
             continue;
         }
+        if (c.one.record.empty()) continue;  // (nobody: open_other_side)
         if (found == Found::kBounces) {
             // Back the way it came, as it left - or, where that game ticks no more, it stays here, at the place it
             // left there: it is not lost.
@@ -629,11 +636,11 @@ bool Game::can_use_portal(u32 row) const {
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode
-// says ("player.getAbilities().invulnerable": the creative one), anything else not at all; the other two portals
-// have the interface's 0.
+// says (players_nether_portal_creative_delay, if "player.getAbilities().invulnerable", or .._default_delay), anything else
+// not at all; the other two portals have the interface's 0.
 i32 Game::portal_transition_time(u32 row, PortalKind kind) const {
     if (kind != PortalKind::kNether || row >= players_.size()) return 0;
-    return players_[row].abilities().flags & Abilities::kInvulnerable ? kNetherCreativeDelay : kNetherDelay;
+    return players_[row].abilities().flags & Abilities::kInvulnerable ? portal_delay_creative_ : portal_delay_;
 }
 
 // Entity.handlePortal, of the one at `i` in the list: its cooldown, then the portal it is in. True: that takes it.
@@ -744,8 +751,9 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
     switch (st.kind) {
         case PortalKind::kNether: {
             // NetherPortalBlock.getPortalDestination: "currentLevel.dimension() == Level.NETHER ? Level.OVERWORLD :
-            // Level.NETHER"; ServerLevel.isAllowedToEnterPortal asks a rule that is true.
+            // Level.NETHER".
             to = dimension_ == kNetherDimension ? kOverworldDimension : kNetherDimension;
+            if (UNLIKELY(!there_.has(to))) return;  // "if (newLevel == null) return null"
             const double scale = type_of(kDimensions[dimension_]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
             // "newWorldBorder.clampToBounds(entity.getX() * teleportationScale, entity.getY(), entity.getZ() *
             // teleportationScale)" - which is the border of the dimension it comes to, and so that game's to ask (find_place).
@@ -775,21 +783,29 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
             // anywhere else.
             if (dimension_ != kEndDimension) {
                 to = kEndDimension;
+                if (UNLIKELY(!there_.has(to))) return;  // "if (newLevel == null) return null"
                 a.kind = Arrival::kEndPortal;
             } else if (player) {
                 const Player& p = players_[row];
-                const u32 spawn = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
-                to = p.respawn.set && p.respawn.dimension < kDimensionCount ? p.respawn.dimension : spawn;
+                const u32 spawn = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
+                to = p.respawn.set && there_.has(p.respawn.dimension) ? p.respawn.dimension : spawn;
                 a.kind = Arrival::kHome;
             } else {
-                to = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
+                to = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
                 a.kind = Arrival::kWorldSpawn;
             }
             break;
         }
         case PortalKind::kGateway: return go_through_gateway(row, st);
     }
-    // Entity.teleportToPortalDestination: "newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
+    // Entity.teleportToPortalDestination: "level.isAllowedToEnterPortal(newLevel)" - the game rule
+    // allow_entering_nether_using_portals, of any portal into the nether; what comes out of there comes -...
+    // (Of a player's way home it is asked where its place is known, which may not be in the dimension it was in: find_place.)
+    if (UNLIKELY(!enters_nether_) && to == kNetherDimension && a.kind != Arrival::kHome) {
+        if (a.kind == Arrival::kNetherPortal) open_other_side(to, a);
+        return;
+    }
+    // ..."newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
     // which asks about who rides it, and of a pearl about who threw it.
     if (UNLIKELY(!can_teleport(row, to))) return;
     describe_arrival(row, a);
@@ -804,6 +820,21 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
         cross_entity(row, to, a);
 }
 
+// Nobody goes, by a game rule - which is asked behind "portalProcess.getPortalDestination(level, this)": by then the portal on
+// the other side has been found, or made. An arrival of nobody.
+void Game::open_other_side(u32 dimension, const Arrival& a) {
+    if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return;
+    std::unique_ptr<Crossers>& going = crossing_[owner_of_dimension(dimension)];
+    if (!going) {
+        going = std::make_unique<Crossers>();
+        going->version = record::kEntitiesVersion;
+        going->to = owner_of_dimension(dimension);
+    }
+    Crossers::One& one = going->list.emplace_back();
+    one.arrival = a;
+    one.arrival.from = static_cast<u8>(dimension_);
+}
+
 // ServerPlayer.showEndCredits: out of the level, and told that the game is won - once: its client shows the
 // credits and asks to come back when they are through (handleClientCommand: "if (player.wonGame)" -
 // PlayerList.respawn(player, true, CHANGED_DIMENSION): on_client_command).
@@ -816,6 +847,7 @@ void Game::show_end_credits(u32 pi) {
     stop_using(pi, true);  // (nobody hears it: showEndCredits says nothing of what it used, and who comes back is another)
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();
     close_menus_to_leave(pi);
     if (p.camera != Player::kNoCamera) set_camera(pi, pi);
@@ -1084,7 +1116,7 @@ bool Game::find_portal(BlockPos near, bool at_once, BlockPos& out, bool& waits) 
 bool Game::chunk_held(i32 cx, i32 cz) {
     const i32 far = static_cast<i32>(s_.view_distance) + 2;
     for (u32 pi = 0; pi < players_.size(); ++pi)
-        if (std::abs(pcx_[pi] - cx) <= far && std::abs(pcz_[pi] - cz) <= far) return true;
+        if (pload_[pi] != 0 && std::abs(pcx_[pi] - cx) <= far && std::abs(pcz_[pi] - cz) <= far) return true;
     return world_.find(cx, cz) && ticketed(cx, cz, true);
 }
 
@@ -1388,10 +1420,17 @@ void Game::place_locals() {
         Placed at;
         const Found found = find_place(a, who, false, at);
         if (found == Found::kWaits) {
+            l.arrival.kind = a.kind, l.arrival.search = a.search;  // (how far the look has got)
             locals_.push_back(l);
             continue;
         }
         if (InPortal* st = in_portal(row)) st->waits = false;  // it ticks again, wherever it is
+        // (Its own place was here and is none any more, and the world's spawn is in another dimension: on to that.)
+        if (UNLIKELY(found == Found::kGoesOn) && player) {
+            a.kind = at.on_kind, a.from = static_cast<u8>(dimension_);
+            mark_leaving(row, at.on, a);
+            continue;
+        }
         if (found != Found::kPlaced || at.as_saved) continue;  // (it stays where it is)
         if (player && at.missing_respawn) send(row, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
         const double moves[3] = {at.vx, at.vy, at.vz};

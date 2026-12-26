@@ -381,7 +381,7 @@ def item_says_how_many_it_did_it_to(srv: Server):
 @test()
 def item_modifies_what_lies_there(srv: Server):
     """/item modify: each stack that lies in the slots through a loot modifier, and back into its slot; an empty slot is none it is
-    about. A modifier that is a data pack's is one of none, and one this server cannot carry out is refused before anything is."""
+    about. A name no data pack has a modifier of is refused, and so is one that asks what this server does not know."""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
     ok = "entity.modify.success.single"
@@ -416,10 +416,14 @@ def item_modifies_what_lies_there(srv: Server):
     line = "item modify entity @s weapon my:pack"
     assert run_command(a, line)["said"] == [
         failure(tr("argument.resource_or_id.no_such_element", "my:pack", "minecraft:item_modifier")), here(line, 36)]
-    line = "item modify entity @s weapon {type:fill_player_head,entity:this}"
+    line = "item modify entity @s weapon {type:discard,condition:{type:environment_attribute_check}}"
     assert run_command(a, line)["said"] == [
-        failure(tr("argument.resource_or_id.failed_to_parse", "The item modifier 'minecraft:fill_player_head' is not read by this server yet")),
-        here(line, len(line))]
+        failure(tr("argument.resource_or_id.failed_to_parse",
+                   "The condition 'minecraft:environment_attribute_check' is not read by this server yet")), here(line, len(line))]
+    # Whose head it is: whoever runs the line's.
+    run_command(a, "item replace entity @s weapon with player_head")
+    assert _item(a, "modify entity @s weapon {type:fill_player_head,entity:this}") == f"{ok} 1 Alice"
+    assert set(a.slots[36][2]) == {"kProfile"}, a.slots[36]
 
 
 @test()

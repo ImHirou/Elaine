@@ -21,7 +21,6 @@
 // which way it grows, how likely, what its other block is - is its block's (BlockInfo::alt, gen_game.GROWING).
 //
 // What is NOT here:
-//   * the game rule spread_vines: vines spread;
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
@@ -471,6 +470,7 @@ BlockState Game::vine_for_placement(u32 pi, const sb::UseItemOn& u, const BlockI
 // or - while few vines are near - a vine in the air beside it, on what holds one there. Up: its top, or a
 // vine above with some of its sides. Else down: a vine below with some of its sides.
 void Game::tick_vine(BlockState state, BlockPos pos) {
+    if (!spread_vines_) return;
     if (random_int(4) != 0) return;
     const BlockInfo& info = world::block_info_of(state);
     const u32 faces = vine_faces(state, info);
@@ -732,7 +732,7 @@ void Game::pick_berries(BlockPos pos, BlockState state, u32 who) {
     const BlockState picked = static_cast<BlockState>(bush ? info.first_state + 1 : state + 1);
     const entity::Handle picker = ents_.handle(who);
     std::vector<ItemStack> berries;
-    block_drops(state, pos, ItemStack(), true, berries, table);
+    block_drops(state, pos, ItemStack(), true, berries, table, nullptr, who);
     for (ItemStack& stack : berries) pop_resource(pos, std::move(stack));
     // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
     play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 0.8f + random_float() * 0.4f);

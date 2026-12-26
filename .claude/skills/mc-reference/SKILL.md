@@ -80,6 +80,7 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `SoundEvent.STREAM_CODEC` (a `Holder`) | VarInt registry id + 1; or `0`, then the event inline: its identifier and an optional (bool-prefixed) float range - what `/playsound` sends for any name |
 | `ClientboundStopSoundPacket` | a byte: bit 0 a source (VarInt enum) follows, bit 1 a sound (identifier) follows |
 | `ClientboundPlayerChatPacket` | VarInt global index (the server's count per recipient, from 0), sender UUID, VarInt index, optional 256-byte signature (no length), `SignedMessageBody.Packed` (content of 256 chars, long ms, long salt, VarInt count of at most 20 packed signatures: VarInt id + 1, or 0 and the 256 bytes), optional component, `FilterMask` (VarInt type; 2 is followed by a `BIT_SET`), `ChatType.Bound` (holder: registry id + 1; the name; an optional target name) - `proto::cb::PlayerChatTail` |
+| `RemoteChatSession.Data` (`chat_session_update`; in `player_info_update`, `INITIALIZE_CHAT`, behind a bool) | the session's UUID, then `ProfilePublicKey.Data`: long ms until when, the key (byte array, 512 at most, X.509), Mojang's signature (byte array, 4096 at most) of UUID of the player, those ms and the key - `SHA1withRSA`, a message is `SHA256withRSA` - `sb::ChatSessionUpdate`, `cb::PlayerInfoChat` |
 | `ClientboundSetTimePacket` | long game time, then a map: VarInt count x (VarInt `world_clock` id, `ClockNetworkState`: **VarLong** total ticks, float partial tick, float rate - 0 for a clock that stands). No day time, no "tick day time" flag: 26.x has clocks - `proto::cb::SetTime` |
 | `ClientboundCommandSuggestionsPacket` | VarInt id, VarInt start, VarInt length (chars, in the line as the client sent it), VarInt count x (string, optional tooltip component) |
 | `ClientboundSoundEntityPacket` | the sound as a `Holder` (VarInt id + 1), the source (VarInt enum), VarInt entity id, float volume, float pitch, long seed - the positional one has three ints (x8) where this has the id; a client plays nothing for an entity it was not shown - `proto::cb::SoundEntity`, `Game::entity_sound` |
@@ -120,6 +121,10 @@ What was read there for 26.3 (DFU 10.0.21), and then seen to hold on a running v
 `mcgen.py pseudo` shows the arguments of an anonymous class's constructor in the order the class *uses* the
 captured variables, not in the order of the enclosing method's parameters (`ExtraCodecs.orCompressed` reads as
 if its arguments were swapped). When the order matters, look at the `aload` order in `javap --full`.
+
+A string is shown with the blanks it ends with (`", "`, `"    "`), and a concat with its words (`concat("[", time, "]
+")`): `mcgen.py pseudo` and `mcgen.py javap` take both from the class's constant pool, for javap itself leaves out
+what blanks a line ends with - never read a string off its own output, or off what is kept under `.cache/`.
 
 `pseudo` shows `x++` and `++x` used as values as what they are (`if (this.portalTime++ < n)`), and a value that was read
 before a line that writes it as x' behind that line. **It did not until 2026-12-22**: both were an increment followed by a

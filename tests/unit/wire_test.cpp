@@ -2126,6 +2126,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     check(id::kChatSessionUpdate, Widest().raw(24).var(512).raw(512).var(4096).raw(4096), sb::ChatSessionUpdate::decode);
     check(id::kChunkBatchReceived, Widest().raw(4), sb::ChunkBatchReceived::decode);
     check(id::kClientCommand, Widest().var(2), sb::ClientCommand::decode);
+    check(id::kSetGameRule, Widest().var(2).name(32767).text(32767).name(1).text(0), sb::SetGameRule::decode, false);
     check(id::kClientInformation, Widest().text(16).raw(1).var(0).raw(2).var(1).raw(2).var(2), sb::ClientInformation::decode);
     check(id::kCommandSuggestion, Widest().var(1).text(32500), sb::CommandSuggestion::decode);
     check(id::kContainerButtonClick, Widest().var(1).var(1), sb::ContainerButtonClick::decode);
@@ -2138,6 +2139,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     });
     check(id::kContainerClose, Widest().var(1), sb::ContainerClose::decode);
     check(id::kContainerSlotStateChanged, Widest().var(1).var(1).raw(1), sb::ContainerSlotStateChanged::decode);
+    check(id::kCustomClickAction, Widest().name(32767).var(65536).raw(65536), sb::CustomClickAction::decode, false);
     Widest debug;
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);

@@ -78,11 +78,15 @@ PARTICLE_OPTIONS = {
     "DustColorTransitionOptions": "kOptionDustTransition",  # from_color, to_color, scale
     "SculkChargeParticleOptions": "kOptionRoll",          # roll
     "ShriekParticleOption": "kOptionDelay",               # delay
-    "ItemParticleOption": "kOptionNotRead", "VibrationParticleOption": "kOptionNotRead", "TrailParticleOption": "kOptionNotRead",
-    "GeyserParticleOptions": "kOptionNotRead", "GeyserBaseParticleOptions": "kOptionNotRead",
+    "ItemParticleOption": "kOptionItem",                  # item
+    "VibrationParticleOption": "kOptionVibration",        # destination, arrival_in_ticks
+    "TrailParticleOption": "kOptionTrail",                # target, color, duration
+    "GeyserParticleOptions": "kOptionGeyser",             # water_blocks
+    "GeyserBaseParticleOptions": "kOptionGeyserBase",     # water_blocks, burst_impulse_base
 }
 PARTICLE_OPTION_ORDER = ["kOptionNone", "kOptionBlock", "kOptionColor", "kOptionPower", "kOptionSpell", "kOptionDust",
-                         "kOptionDustTransition", "kOptionRoll", "kOptionDelay", "kOptionNotRead"]
+                         "kOptionDustTransition", "kOptionRoll", "kOptionDelay", "kOptionItem", "kOptionVibration", "kOptionTrail",
+                         "kOptionGeyser", "kOptionGeyserBase"]
 # Entity classes with a canBeAffected of their own ("effect.is(X) ? false : super"): class -> the effects.
 CLASS_IMMUNITY = {
     "Spider": ["POISON"],

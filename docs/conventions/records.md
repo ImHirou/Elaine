@@ -40,6 +40,23 @@ On disk it is three runs of bytes near the end of the player's file (version 18;
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
+## What the options leave out
+
+`players.statistics`, `players.advancements` and `players.recipe_book` (`docs/config.md`) switch each of the three off for the server. Who says that something
+happened knows nothing of it; it ends in the function that is told, at a flag of the game (`Game::has_`):
+
+- **Statistics**: `award_stat` (inline: one test and no call), `reset_stat`, `rode_so_far`; `moved_so_far` works out only what the way costs in food; `send_stats`
+  answers with a packet of none. One is counted all the same, for the phantoms ask it: `time_since_rest`, by `tick_stats` itself.
+- **Advancements**: a player has `Advancements::none()` - one state for all of them, that is read by everything and written by nothing -, so `Player::listens`
+  is nought for good and every trigger ends at its bit test; `Criteria::look` looks at no slot. A client is told once that it has none
+  (`send_no_advancements`). `/advancement` and the selector's `advancements={...}` ask the flag.
+- **The recipe book**: `award_recipes` teaches nothing, so nobody knows any and whatever asks a book finds it empty; `may_make` lets everybody make everything.
+  `/recipe` and the knowledge book ask the flag.
+
+**What the player's file said of it** is not read, and is in `Records::kept` until the next file is written, byte for byte. The one number that goes on is
+`PlayerData::since_rest`: where the statistics are on again and it says another than theirs, it is right (`finish_join`). A new thing that is kept of a player and can be
+switched off goes the same way: a run of bytes of its own, a field of `Records::Kept`.
+
 ## Saying that something happened
 
 - **A statistic**: `award_stat(pi, stat::used(item))`, `award_stat(pi, stat::gen::kJump)`, `reset_stat(...)` - where vanilla says `awardStat`
@@ -152,7 +169,8 @@ are, the namespace `advancement` beside it says, by their numbers.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
+as rewards, for no advancement has them as long as those of a data pack are not read (`data-packs.md`). `PlayerAdvancements.reload` - a `/reload` - is `save` and `load` of a player's own (`Game::Packs::tell`), and comes only where the
+packs have changed what advancements there are: `data-packs.md`, "What a client is told".
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
@@ -315,7 +333,8 @@ goes by the objects' identities.
 names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
 line in `Game::selectors_of`.
 
-**A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
+**A score in a text** (`text::resolve`, `Scores::resolve`; whom a selector names and what somebody's data shows are filled in with it:
+`commands.md`, "In a text"): what stands in its place is put there where vanilla resolves a component - a command's
 argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
 `allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
 component calls `Scores::resolved` instead of taking the argument's tag. `"*"` is whoever the source is - who typed the line, who opens the book -,
@@ -530,7 +549,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
+- **The scoreboard**: `/execute if score`, `store ... score` and what a
   data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is

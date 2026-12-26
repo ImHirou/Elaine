@@ -56,10 +56,14 @@ inline AtanTables* make_atan_tables() {
     }
     return t;
 }
+inline const AtanTables& atan_tables() {
+    static const AtanTables* const tab = make_atan_tables();
+    return *tab;
+}
 // Mth.atan2(y, x): not the library's arc tangent but a table and one step of correction, as
 // written - an entity that is turned to look at a place (Entity.lookAt) gets these angles.
 inline double mth_atan2(double y, double x) {
-    static const AtanTables* const tab = make_atan_tables();
+    const AtanTables* const tab = &atan_tables();
     const double d2 = x * x + y * y;
     if (d2 != d2) return d2;
     const bool neg_y = y < 0.0;

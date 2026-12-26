@@ -56,6 +56,8 @@ struct Game::Teams {
     static void tell_death(Game& g, u32 pi, const text::Text& message);
     // A Tell of an audience that goes by a team, for the player `pi`; `rest`: what is behind it.
     static void hear(Game& g, u32 pi, u8 audience, std::span<const u8> rest);
+    // ...and one of kTeamChat, a player's words, for all of them.
+    static void hear_words(Game& g, std::span<const u8> rest);
     // TeamMsgCommand.sendMessage, of the entity `row`, which is of a team: how many are told.
     static i32 message(Game& g, u32 row, const ChatMessage& m, const text::Text& sender);
 

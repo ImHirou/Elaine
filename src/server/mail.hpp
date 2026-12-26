@@ -28,6 +28,7 @@
 // Nothing outside this file knows that a ring joins two owners directly: a sender names the owner.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <list>
 #include <memory>
@@ -64,6 +65,11 @@ enum class MailKind : u16 {
     kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
     kWorld,      // a WorldState (server/save/world_info.hpp): what this game keeps in world.json, as it is now
     kStopAsked,  // `/stop` was typed here: the server is to stop
+    // SaveWord: `/save-all` was typed here (server/commands/saving.cpp); from the hub, to every game: all that is its own is to
+    // go
+    // to the disk. kSavedAll: it has; from the hub, to the game that asked: everybody has, the hub too.
+    kSaveAll,
+    kSavedAll,
     // This game has left its loop for good: it sends nobody on any more. (What it sent on is in the ring before this.)
     kQuiet,
     kStopped,  // this game has put its players out and saved its world: it mails nothing more
@@ -76,14 +82,14 @@ enum class MailKind : u16 {
     // ---- a game to the hub, and the hub to every other game in the order it heard them: what
     // everyone hears (server/everyone.hpp)
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
-    kChat,       // a player_chat without its first field (PlayerChatTail): each game counts for its own players
+    kChat,       // a player's chat message in its parts (chat::Relay::record): each game counts for its own players
     kRoster,     // RosterWord (+ a name and a profile): a game's report of a player of its; the hub's word of a row
     kBar,        // SetHeader + what follows it, of one of the settings that are a bar's (server/custom_bars.hpp): to every game
     kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
     kCrossed,  // Crossers: entities that are this game's from here on
-    kConsole,  // a line typed on the server's console
+    kConsole,  // a line typed on the console; with a cmd::Listening (commands/listener.hpp): one that came by RCON
     // Kick + the reason: this connection's player is to go. From a game, the same record back: its player is not
     // here - it was sent on - and the hub says it again to the game that has it (the roster's).
     kKick,
@@ -95,8 +101,13 @@ enum class MailKind : u16 {
     // game to the hub, and the hub to the game the errand names.
     kErrand,
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
+    // A byte: whether nothing ticks from here on. Nobody is on, and has not been for long (Hub::watch_empty): each game saves its
+    // world, and is led - which it is where there is something for it to do.
+    kPause,
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
+    // The data packs (server/packs/keeper.hpp). A game to the hub: a PackRequest, or a PackTaken; the hub to a game: a PackWord.
+    kPacks,
 };
 
 class Mail {
@@ -114,12 +125,17 @@ class Mail {
     // of a megabyte holds 250 of the longest there are, and forty thousand of any length.
     static constexpr u32 kMaxBytes = 4u << 10;
 
-    explicit Mail(u32 owners, u32 ring_bytes = 1u << 20);
+    // `there`: which of the owners there are, a bit each (DimensionSet::owners) - the hub always is. One that is not has no
+    // rings: nobody may mail it, and it says nothing.
+    explicit Mail(u32 owners, u32 ring_bytes = 1u << 20, u32 there = ~0u);
     ~Mail();
     Mail(const Mail&) = delete;
     Mail& operator=(const Mail&) = delete;
 
     u32 owners() const { return owners_; }
+    // Whether there is such an owner: the one question about it, for everybody (Box::has is this), and all there are, a bit each.
+    bool has(u32 owner) const { return owner < 32 && (there_ >> owner & 1) != 0; }
+    u32 there() const { return there_; }
     // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
     // reactors' ports).
     base::Bell& bell(u32 owner) { return bells_[owner]; }
@@ -128,6 +144,8 @@ class Mail {
       public:
         u32 owner() const { return owner_; }
         u32 owners() const { return mail_->owners_; }
+        bool has(u32 owner) const { return mail_->has(owner); }
+        u32 there() const { return mail_->there_; }
         base::Bell& bell() { return mail_->bell(owner_); }
 
         // Never waits: see the top.
@@ -145,6 +163,18 @@ class Mail {
         }
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
+        // How many records it has sent, ever: another number than a moment ago is something new for somebody.
+        u32 sent() const { return sent_; }
+        // For an owner that is about to sleep, for `most_ns` at the longest, until it is rung: what still waits for room in a
+        // ring is tried again here, for nobody does that while it sleeps - and whom it waits for may be waiting for just that.
+        // How long it may sleep, then: as long as it said, or, while anything waits, a moment (a reader that makes room rings
+        // nobody).
+        u64 before_sleep(u64 most_ns) {
+            constexpr u64 kMomentNs = 2'000'000;
+            if (LIKELY(settled())) return most_ns;
+            flush();
+            return settled() ? most_ns : std::min(most_ns, kMomentNs);
+        }
         // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
         bool settled() const { return waiting() == 0; }
         // ...and how many records do.
@@ -156,9 +186,11 @@ class Mail {
 
         // The records `from` sent, in order: fn(MailKind, std::span<const u8> bytes,
         // std::unique_ptr<Parcel>&) - the bytes are the ring's until fn returns; a parcel fn leaves
-        // in place is freed. `before`: only records of an earlier loop than this (kEverything: all).
+        // in place is freed. `before`: only records of an earlier loop than this (kEverything: all). One that is not there has
+        // sent nothing.
         template <class F>
         u32 read(u32 from, u32 before, F&& fn) {
+            if (UNLIKELY(!mail_->has(from))) return 0;
             base::SpscBytes& ring = mail_->ring(from, owner_);
             const u8* rec;
             u32 n, count = 0;
@@ -228,6 +260,7 @@ class Mail {
         Mail* mail_ = nullptr;
         u32 owner_ = 0;
         u32 loop_ = 0;
+        u32 sent_ = 0;
         std::vector<Out> out_;  // by whom it is to
     };
     Box& box(u32 owner) { return boxes_[owner]; }
@@ -243,12 +276,12 @@ class Mail {
     };
     base::SpscBytes& ring(u32 from, u32 to) { return *rings_[from * owners_ + to]; }
 
-    u32 owners_;
+    u32 owners_, there_;
     std::unique_ptr<base::Bell[]> bells_;
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;
-    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none from an owner to itself
+    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none to itself, nor of one that is not there
     std::vector<Box> boxes_;
 };
 
@@ -256,7 +289,8 @@ class Mail {
 
 // MailKind::kLoopEnded.
 struct LoopEnded {
-    u64 due_ns;  // when this game's next loop is due by its own pace; 0: at once (a tick of a sprint)
+    u64 due_ns;    // when this game's next loop is due by its own pace; 0: at once (a tick of a sprint)
+    u64 busy = 0;  // 1: something here goes on that needs a loop, whether anybody asks for one or not (Game::unsettled)
 };
 
 // A connection, as the reactors know it: what names a player to whoever does not hold it.
@@ -274,6 +308,16 @@ struct Left {
 // MailKind::kSave, with a Bytes.
 struct Save {
     u64 uuid_hi, uuid_lo;
+};
+
+// MailKind::kSaveAll, kSavedAll: which of the lines of the game that asked it is, what is to be answered - and whether all went
+// well.
+struct SaveWord {
+    u32 id;
+    u8 from;   // the owner whose game asked
+    u8 flush;  // it is done when it is on the disk, and not when it is on its way there
+    u8 ok;
+    u8 pad = 0;
 };
 
 // MailKind::kKick, followed by the reason as text.

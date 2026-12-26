@@ -2,7 +2,7 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 18, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1; what each version brought is said where it is
+entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are this data version's (`world.json` says which). Whom something names is kept as a UUID, and is looked for when
 it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
@@ -36,7 +36,9 @@ same rules (a version byte, a reader that refuses, a file that is whole or new),
 file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json`, `ops.json`
 and the other lists of who may come in (`access.md`: vanilla's files, and `access.json`)
 are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written with the overworld's
-state, out of the one store every game writes (`records.md`: one that is refused is moved aside, and the scoreboard begins empty); `portals.bin`, beside a dimension's chunks, is its game's (where its nether
+state, out of the one store every game writes (`records.md`: one that is refused is moved aside, and the scoreboard begins empty), and so is
+`storages.bin`, the tags of `/data storage` (`commands.md`, "/data"; `server/commands/storages.cpp` has the layout), which an import makes of
+`data/<namespace>/command_storage.dat`; `portals.bin`, beside a dimension's chunks, is its game's (where its nether
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing
 but a search - `Game::load_portals`, `save_portals`, `index_portals`). So is `poi.bin`: every point of
 interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`, with nobody holding any (`import.hpp`). So is `raids.bin`: the raids that go on there, and the last number one was given
@@ -47,10 +49,33 @@ is in - the hub reads those two bytes to know whose player it is, and no more. `
 kind for the server (the spawn and its dimension, the weather, the sequences, the boss bars of `/bossbar`, the
 game rules somebody has set: `game_rules`, by name, the hub's copy; when a wandering trader may come: `wandering_trader`,
 the overworld's word) and one for each dimension where each
-has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name): what is
+has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name; `forced_chunks`, by the dimension's name the
+chunks of `/forceload`, each `[x, z]`, which are loaded before the first tick): what is
 added there says which of the two it is, and a game hands over only what is its own (`WorldState`).
 Its `generator` says what makes the world where the files have nothing: the overworld's `type` (flat with its `layers`,
 noise, or void), `structures` - the list the world was made with, the nether's and the end's among them - and
 `nether_and_end`: the nether and the end have their terrain. Absent, they are the void - a world from before they were
 made here, an imported one, one made with `generate-nether-and-end=false` - and stay it: nothing turns it on for a
 world that is there, whose chunks would end at a wall of what came later.
+
+**What is of a dimension that the server leaves out** (`dimensions.nether`, `dimensions.end`) nobody opens, and it stays as it is: its directory; what
+`world.json` has of it, which the hub writes again as it read it (`time.games`, `world_border`; the world's spawn, if that lies there:
+`WorldInfo::spawn_elsewhere`, until somebody sets another; the overworld begins meanwhile where a new one would, and one over nothing - an import -
+where its files have the nearest chunk to stand on: `Game::find_spawn_in_files`). Of a dimension that has never run `time.games` says nothing, and it begins at the overworld's
+time when it first does. Its clock is the server's, runs on, and is the overworld's to keep (`clock_owner`). Its maps are the overworld's to keep
+(`MapData::shows`): nobody draws on them and no player is on them, for nobody is there; a banner that is clicked and a frame mark them, as they mark a map of any
+dimension in vanilla; and their files say whose they are. A player whose file names it is put at the world's spawn
+as it joins (`Game::begin_at_spawn`), and its next file says that. The place a player comes back to is kept whatever it names.
+
+**A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
+few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the
+last 256 MB of them (`kMostKept`): of chunks that were changed or made since, and of every one that has anybody in it -, and opens no file for writing; a game's `Files` drops what it is given; the hub writes neither `world.json` nor
+`scoreboard.bin`; `open_world` makes no directory and imports nothing. What is added there that writes by another way asks `Game::keeps_world` or
+`WorldInfo::writes`. `session.lock` is held shared (`base::lock_file`): any number of such servers at once, and none that writes, whose region files would
+change under what the others know of them. (Where there is none it is not made, and the log says that nobody holds the world. `world.json` could not stand
+in: who writes it puts another file in its place, and a lock goes with the file.) What is kept of players has a `session.lock` of its own in `playerstate/`,
+which whoever keeps it holds alone (`WorldInfo::players_lock_fd`): one owner of a file, and of two servers the second is refused. Without `saving.players` there is no `player_dir`, and nothing of a player is read or written, as in a world that
+is not kept at all (`dims_two_servers_run_one_world_and_write_nothing`).
+
+**What is written beside a file on its way into its place** is this process's own (`temporary_name`: the process's number is in it), so that two servers that write
+one file - the lists of who may come in, where they share a directory - leave one or the other, never half of each.
