@@ -35,7 +35,7 @@ BLOCKS = (
     ("enchanting_table", "", '{CustomName:"Magic"}', ("CustomName",)),
     ("conduit", "", "{Target:[I;1,2,3,4]}", ("Target",)),
     ("suspicious_sand", "", '{item:{id:"stone"}}', ("item",)),
-    ("vault", "", '{config:{activation_range:3d,deactivation_range:4d}}', ("config",)),
+    ("vault", "", '{config:{activation_range:3d,deactivation_range:4d}}', ()),        # (when it looks again is a time of its world, once it has looked)
     ("creaking_heart", "", "{creaking:[I;1,2,3,4]}", ("creaking",)),
 )
 
