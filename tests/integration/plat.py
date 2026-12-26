@@ -68,6 +68,22 @@ def process_cpu_seconds(pid: int) -> float:
     return (times[2] + times[3]) / 1e7 if times else 0.0
 
 
+def thread_cpu_seconds(pid: int, names: str) -> dict[str, float]:
+    """User + system CPU time that each thread of a process whose name begins with `names` has used so far. Nothing on Windows, where
+    nobody asks."""
+    used = {}
+    if WINDOWS:
+        return used
+    for task in os.listdir(f"/proc/{pid}/task"):
+        with open(f"/proc/{pid}/task/{task}/stat") as f:
+            head, fields = f.read().rsplit(")", 1)
+        name = head.split("(", 1)[1]
+        if name.startswith(names):
+            fields = fields.split()
+            used[name] = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    return used
+
+
 def process_peak_memory(pid: int) -> int | None:
     """The most memory a process has had at a time so far, in bytes. None: nobody asks there (Windows)."""
     if WINDOWS:

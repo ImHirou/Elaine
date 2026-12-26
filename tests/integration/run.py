@@ -13158,7 +13158,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         c.send("move_player_pos", struct.pack(">dddB", SPAWN[0] - 4 + (i % 23) * 0.34375, SPAWN[1], SPAWN[2] - 4 + (i // 23) * 0.34375, 1))
     for c in watch:
         c.tick_over()
-    cpu0, t1 = srv.cpu_seconds(), time.time()
+    cpu0, net0, t1 = srv.cpu_seconds(), plat.thread_cpu_seconds(srv.proc.pid, "net-"), time.time()
     walked = 0
     for tick in range(seconds * 20):
         if time.time() - t1 > seconds + 1:
@@ -13175,6 +13175,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         time.sleep(max(0.0, t1 + (tick + 1) * 0.05 - time.time()))
     wall = time.time() - t1
     cpu = srv.cpu_seconds() - cpu0
+    net = {name: used - net0.get(name, 0.0) for name, used in plat.thread_cpu_seconds(srv.proc.pid, "net-").items()}
     for c in watch:
         c.pump(0.6)
     for c in watch:
@@ -13185,13 +13186,14 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     full = [s for s in tick_stats(srv) if int(s[6]) == n]
     print(f"    {n} players x {walked / wall:.0f} moves/s for {wall:.1f}s, each seeing {n - 1}, {'encrypted' if online else 'plain'}: "
           f"server used {100 * cpu / wall:.0f}% of one core (all threads)")
+    print("    of it the reactors, which encipher and send: " + ", ".join(f"{name} {100 * used / wall:.0f}%" for name, used in sorted(net.items())))
     for avg, worst, ent, _, flush, kib, *_ in full[-2:]:
         print(f"    tick thread: {avg} ms avg, {worst} ms worst per tick - {ent} ms the entity tracker, {flush} ms the flush "
-              f"(encryption + hand-over); {kib} KiB sent per tick")
+              f"(the hand-over to the reactors); {kib} KiB sent per tick")
     assert full, "no tick statistics in the server log"
     # The average must fit a tick with room to spare. The worst tick is only held to that without
-    # encryption: with it, this scenario is bound by AES on the tick thread (see "What a tick of
-    # this costs" in docs/architecture.md), and the bots share the machine's cores with it.
+    # encryption: with it the reactors are at work for a good part of every tick (see "What a tick of
+    # this costs" in docs/architecture.md), and they and the bots share the machine's cores with the game.
     assert all(float(s[0]) < 40.0 for s in full[-2:]), "ticks are taking too long on average"
     assert online or all(float(s[1]) < 50.0 for s in full[-2:]), "a tick took longer than a tick"
     for c in clients:
@@ -13293,7 +13295,7 @@ def crowd_500(srv: Server):
 
 @test(alone=True, slow=True)
 def crowd_500_online():
-    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the flush."""
+    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the reactors, as many as there are by default."""
     mock = MockSessionServer()
     srv = Server(EXE, online_mode="true", session_server=mock.url, max_players=500, view_distance=2, debug="true", tick_rate=20)
     try:
