@@ -3944,6 +3944,8 @@ class Game {
     Outcome run_command(const cmd::Source& source, std::string_view line, bool wanted = false);
     Outcome do_command(const cmd::Source& source, std::string_view words, u8 level);
     void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
+    // ServerFunctionManager.execute, of each by its identifier (server/commands/functions.cpp).
+    void run_functions(std::span<const std::string> ids, const cmd::Source& source);
     void run_console();
     struct Run;  // ...the lines it has read, and the run that is under way (server/commands/run.hpp)
     std::unique_ptr<Run> run_;
@@ -3956,7 +3958,7 @@ class Game {
         ~InOneGo() {
             if (--g_.in_one_go_ != 0 || g_.floor_.listens()) return;  // (it is a part of another game's)
             g_.floor_.let_go();
-            g_.gone_names_.clear();
+            g_.gone_.clear();
         }
         InOneGo(const InOneGo&) = delete;
         InOneGo& operator=(const InOneGo&) = delete;
@@ -4015,8 +4017,9 @@ class Game {
     void act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed);
     Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
-    cmd::Named named(u32 row) const;
-    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    // (`words`: with what it is called, and how that is shown.)
+    cmd::Named named(u32 row, bool words = true) const;
+    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out, bool words = true);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
     void name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
                          std::vector<cmd::NamedList>& named);
@@ -4072,11 +4075,32 @@ class Game {
         Called called;
     };
     Called called(const cmd::Source& source);
+    // PlayerList.getPlayerByName: has nobody who is online, here or in another dimension, that name, whatever its case? What a
+    // pack keeps numbers under is such a name as a rule ("$timer"), and is asked about with every line that has it. False:
+    // somebody may.
+    bool nobody_called(std::string_view name);
+    std::vector<u32> called_online_;    // of all who are online, a hash of each one's name in small letters; 0: free
+    u64 called_as_of_[2] = {~0ull, 0};  // people_changes_ and the roster's, when that was made
+    u64 people_changes_ = 0;            // another whenever players_ has others in it
     static void called_there(Game& g, CalledThere& ask);
     static void block_called_there(Game& g, CalledThere& ask);
     entity::Handle running_as_ = 0;  // the entity a command is being run by; 0: none, or by nobody
-    std::vector<std::pair<entity::Handle, Called>> gone_names_;
+    // Who was taken away while a run is under way, for as long as that is: some source of it may be that one still, and says so
+    // behind it - which vanilla, that has the entity in its hand, can. Put into words when it is asked for.
+    struct Gone {
+        entity::Handle who = 0;
+        Uuid uuid{};
+        u32 type = 0, kind = 0, team = 0;  // (`kind`: kind_of)
+        float eyes = 0;
+        std::string player;    // its name, of one
+        std::vector<u8> name;  // CustomName
+    };
+    std::vector<Gone> gone_;
     void remember_name(u32 row);
+    // What a type is called by beside its name: an item entity by its item, a falling block by its block, a villager by its
+    // trade.
+    u32 kind_of(u32 row) const;
+    static text::Text name_as(u32 type, u32 kind, std::span<const u8> custom_name);
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
@@ -4116,8 +4140,9 @@ class Game {
     // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
     // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
+    // (`one`: whoever is found first, whatever order the selector asks for: is there anybody?)
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
-                bool unsorted = false);
+                bool unsorted = false, bool one = false);
     // A TeleportTransition within this dimension: a part that `relatives` names is what is added to the entity's own.
     struct Transition {
         double x = 0, y = 0, z = 0;

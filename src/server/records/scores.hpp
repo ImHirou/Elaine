@@ -22,6 +22,8 @@ struct Game::Scores {
     // ---- whose they are
     static std::string name_of(const Game& g, u32 row);     // Entity.getScoreboardName
     static std::vector<u8> called(const Game& g, u32 row);  // Entity.getDisplayName, as a score keeps it
+    // ...of whoever has that name of these: a player's, a UUID. Nothing: nobody that this game knows of.
+    static std::vector<u8> called_now(Game& g, std::string_view name);
 
     // ---- what a game counts
     static void tick(Game& g, u32 pi);   // ServerPlayer.doTick: its health, its food, ... where one is another than it was
@@ -61,6 +63,7 @@ struct Game::Scores {
     static i32 modify(cmd::Invocation& in);
     static i32 players(cmd::Invocation& in);
     static i32 operation(cmd::Invocation& in);
+    static bool operate(u32 op, i32 a, i32 b, i32& out);
     static bool number_format(cmd::Invocation& in, NumberFormat& out);
     static i32 trigger(cmd::Invocation& in, u32 pi);
 };

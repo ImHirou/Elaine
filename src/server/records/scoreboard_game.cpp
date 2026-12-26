@@ -125,6 +125,26 @@ std::vector<u8> Game::Scores::called(const Game& g, u32 row) {
     return {shown.data, shown.data + shown.len};
 }
 
+std::vector<u8> Game::Scores::called_now(Game& g, std::string_view name) {
+    for (u32 pi = 0; pi < g.players_.size(); ++pi)
+        if (g.players_[pi].name == name) return called(g, pi);
+    const Roster::Row* away = nullptr;
+    g.others_.each([&](const Roster::Row& row) {
+        if (row.name == name) away = &row;
+    });
+    if (away) {
+        base::ByteBuf shown;
+        g.player_display_name(away->name, away->uuid).encode(shown);
+        return {shown.data, shown.data + shown.len};
+    }
+    u32 at = 0;
+    Uuid uuid;
+    cmd::Error none;
+    if (name.size() != 36 || !cmd::parse_uuid_argument(name, at, uuid, none) || at != name.size()) return {};
+    const u32 row = g.entity_with(uuid);
+    return row != kNone ? called(g, row) : std::vector<u8>{};
+}
+
 // ---------------------------------------------------------------------------- what is counted
 
 // Scoreboard.forAllObjectives(criterion, holder, ...), noted down. (What its holder is called is asked only where an objective
@@ -259,15 +279,24 @@ bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<s
     return true;
 }
 void Game::Scores::keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows) {
-    std::vector<std::string> names;
-    names.reserve(rows.size());
-    for (const u32 row : rows) names.push_back(name_of(g, row));
-    std::vector<bool> fits;
-    scored(g, sel, names, fits);
-    usize kept = 0;
-    for (usize i = 0; i < rows.size(); ++i)
-        if (fits[i]) rows[kept++] = rows[i];
-    rows.resize(kept);
+    if (rows.empty()) return;
+    const Scoreboard::Held held(g.scoreboard());
+    constexpr usize kFew = 8;
+    const Objective* few[kFew];
+    std::vector<const Objective*> many(sel.scores.size() > kFew ? sel.scores.size() : 0);
+    const Objective** const of = many.empty() ? few : many.data();
+    for (usize i = 0; i < sel.scores.size(); ++i)
+        if (!(of[i] = held.objective(sel.scores[i].first))) return rows.clear();
+    std::erase_if(rows, [&](u32 row) {
+        char uuid[36];
+        const std::string_view name =
+            row < g.players_.size() ? std::string_view(g.players_[row].name) : text::uuid_letters(g.ents_.uuid[row], uuid);
+        for (usize i = 0; i < sel.scores.size(); ++i) {
+            const Score* const score = held.score(name, *of[i]);
+            if (!score || !sel.scores[i].second.matches(score->value)) return true;
+        }
+        return false;
+    });
 }
 
 // What a client that types is offered: the objectives (ObjectiveArgument), those that somebody's `/trigger` could write
@@ -345,6 +374,7 @@ const Text* Game::Scores::holders(Game& g, const cmd::Value& v, const cmd::Sourc
     const cmd::Selector& sel = v.selector;
     if (sel.by_name) {
         // "getPlayerList().getPlayerByName(text)", whatever the case: whoever is online, in whichever dimension
+        if (g.nobody_called(sel.name)) return by_name(v.text), nullptr;
         std::vector<u32> slots;
         g.select(sel, source, false, slots);
         if (!slots.empty()) {

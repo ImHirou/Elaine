@@ -221,3 +221,360 @@ def engine_who_clicks_a_sign_is_told_by_name(srv: Server):
     collect(a)
     kinds = [entry for entry in a.chat[mark:] if entry[0] != "system"]
     assert len(kinds) == 2, a.chat[mark:]
+
+
+# ----------------------------------------------------------------------------- /execute
+
+ENGINE_PASS, ENGINE_FAIL = "commands.execute.conditional.pass", "commands.execute.conditional.fail"
+
+
+def _engine_where(c: Client, stages: str) -> tuple:
+    """Where the source of a line stands and how it is turned behind these parts of `/execute`: the marker that it puts there tells."""
+    said = run_command(c, f"execute {stages} run tp @e[tag=probe] ~ ~ ~ ~ ~")["said"]
+    assert [m.get("translate") for m in said] == ["commands.teleport.success.location.single"], (stages, said)
+    read = lambda of: [float(v) for v in re.findall(r"(-?[0-9.]+(?:E-?[0-9]+)?)[df]", shown(said_one(c, f"data get entity @e[tag=probe,limit=1] {of}")["with"][1]))]  # noqa: E731
+    return tuple(read("Pos")), tuple(read("Rotation"))
+
+
+@test()
+def engine_execute_moves_who_runs_a_line(srv: Server):
+    """The stages of `/execute` that make another source: where it stands, how it is turned, whose eyes it looks out of, who it is. (Each of them
+    in many ways is compared with vanilla: tools/vanilla/record_steps/engine.py.)"""
+    a, put, _, _ = block_start(srv)
+    run_command(a, "tp @s 8.5 -60 8.5 90 30")
+    for line in ('marker 4.5 -60 4.5 {Tags:["probe"]}', 'armor_stand 2.5 -59 8.5 {Tags:["post"],Rotation:[45f,10f],NoGravity:1b}'):
+        assert said_one(a, "summon " + line)["translate"] == "commands.summon.success", line
+    here, turned = (8.5, -60.0, 8.5), (90.0, 30.0)
+    post = (2.5, -59.0, 8.5)
+    for stages, (pos, rot) in {
+            "at @s": (here, turned), "at @e[tag=post]": (post, (45.0, 10.0)), "positioned as @e[tag=post]": (post, turned), "rotated as @e[tag=post]": (here, (45.0, 10.0)),
+            "as @e[tag=post]": (here, turned), "as @e[tag=post] at @s": (post, (45.0, 10.0)), "positioned 1 2 3": ((1.5, 2.0, 3.5), turned),
+            "positioned ~1 ~2 ~-0.5": ((9.5, -58.0, 8.0), turned), "rotated 0 0 positioned ^1 ^2 ^3": ((9.5, -58.0, 11.5), (0.0, 0.0)), "rotated 10 ~5": (here, (10.0, 35.0)),
+            "positioned 12.7 -58.2 -3.5 align xz": ((12.0, -58.2, -4.0), turned), "anchored eyes positioned ^ ^ ^": ((8.5, -60 + 1.62, 8.5), turned),
+            "anchored eyes positioned ~ ~ ~ positioned ^ ^ ^": (here, turned), "facing 8.5 -60 20.5": (here, (0.0, 0.0)), "facing 8.5 0 8.5": (here, (-90.0, -90.0)),
+            "anchored eyes facing 8.5 -60 20.5": (here, (0.0, math.degrees(math.atan2(1.62, 12)))),
+            "facing entity @e[tag=post] eyes": (here, (90.0, -math.degrees(math.atan2(1 + 1.7775, 6)))), "run": (here, turned)}.items():
+        got = _engine_where(a, stages)
+        assert all(abs(x - y) < 0.01 for x, y in zip(got[0] + got[1], pos + rot)) and len(got[0] + got[1]) == 5, (stages, got, (pos, rot))
+    # Who it is, by who speaks; and who is told what the line does, which is who typed it.
+    mark = len(a.chat)
+    run_command(a, "execute as @e[tag=post] run say it is me")
+    assert "entity.minecraft.armor_stand" in str(a.chat[mark:]) and "it is me" in str(a.chat[mark:]), a.chat[mark:]
+    # A column of what stops which height: stone, leaves and a string on them.
+    for y, block in ((-57, "stone"), (-56, "oak_leaves[persistent=true]"), (-55, "tripwire")):
+        put((12, y, 12), block)
+    for kind, y in (("world_surface", -54), ("ocean_floor", -55), ("motion_blocking", -55), ("motion_blocking_no_leaves", -56)):
+        assert _engine_where(a, f"positioned 12.25 0.0 12.75 positioned over {kind}")[0] == (12.25, float(y), 12.75), kind
+    assert said_one(a, "execute positioned 3000000 0 3000000 positioned over world_surface run say no") == failure(tr("argument.pos.unloaded"))
+    # What it makes runs the rest of the line.
+    assert said_one(a, "execute positioned 5.5 -60 5.5 summon marker run tag @s add made")["translate"] == "commands.tag.add.success.single"
+    assert said_one(a, "execute if entity @e[tag=made,x=5.5,y=-60,z=5.5,distance=..0.01]") == tr(ENGINE_PASS + "_count", 1)
+    assert said_one(a, "execute summon player run say no") == failure(tr("entity.not_summonable", "minecraft:player"))
+
+
+@test()
+def engine_execute_asks_whose_and_on_whom(srv: Server):
+    """`on`: whose it is, who leads it, on whom it sits and who sits on it, who shot it - each the one who runs the rest of the line, or nobody."""
+    a = block_start(srv)[0]
+    me = "[I;%d,%d,%d,%d]" % struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Alice")))
+    run_command(a, "tag @s add me")
+    for line in (f"wolf 2 -60 2 {{Tags:[wolf],Owner:{me},NoAI:1b}}", f"arrow 2 -50 6 {{Tags:[arrow],Owner:{me},NoGravity:1b}}",
+                 "oak_boat 6 -60 2 {Tags:[boat],Passengers:[{id:cow,Tags:[cow],NoAI:1b},{id:pig,Tags:[pig],NoAI:1b}]}", f"sheep 12 -60 2 {{Tags:[sheep],NoAI:1b,leash:{{UUID:{me}}}}}"):
+        assert said_one(a, "summon " + line)["translate"] == "commands.summon.success", line
+    settle(a)
+    run_command(a, "damage @e[tag=sheep,limit=1] 1 player_attack by Alice")
+
+    def tags(who: str, whose: str) -> list:
+        return sorted(shown(x) for m in run_command(a, f"execute as @e[tag={who}] on {whose} run tag @s list")["said"] for x in m["with"][2:])
+    assert tags("wolf", "owner") == tags("arrow", "origin") == tags("sheep", "leasher") == tags("sheep", "attacker") == ["me"]
+    assert tags("cow", "vehicle") == tags("pig", "vehicle") == ["boat"] and tags("boat", "passengers") == ["cow", "pig"]
+    for who, whose in (("boat", "controller"), ("wolf", "origin"), ("cow", "owner"), ("boat", "target"), ("wolf", "vehicle"), ("cow", "passengers"), ("arrow", "attacker")):
+        assert tags(who, whose) == [], (who, whose)
+    assert run_command(a, "execute on vehicle run say no")["said"] == []
+
+
+@test()
+def engine_execute_asks_before_it_runs(srv: Server):
+    """`if` and `unless`: all there is to a line they answer - with how many it was, where they count -, and in front of a command they let it be run
+    or not. What is wrong with one is said by the first kind alone: a condition is a fork, and an error behind a fork is told to nobody."""
+    a, put, _, _ = block_start(srv)
+    put((4, -60, 4), 'chest{Items:[{Slot:2b,id:"minecraft:diamond",count:3},{Slot:3b,id:"minecraft:stone",count:5}]}')
+    for x in (6, 9):
+        put((x, -60, 4), "oak_stairs[facing=west]")
+    for tag in ("one", "two", "two"):
+        run_command(a, f'summon marker 2 -60 2 {{Tags:["{tag}"]}}')
+    for line in ("scoreboard objectives add a dummy", "scoreboard players set #x a 5", "scoreboard players set #y a 7", "stopwatch create t:w"):
+        assert len(run_command(a, line)["said"]) == 1, line
+    yes, counts, no, wrong = lambda: tr(ENGINE_PASS), lambda n: tr(ENGINE_PASS + "_count", n), lambda: failure(tr(ENGINE_FAIL)), lambda *what: failure(tr(*what))
+    cases = {"block 4 -60 4 chest": yes(), "block 4 -60 4 stone": no(), 'block 4 -60 4 chest{Items:[{Slot:2b}]}': yes(), "block 3000000 0 3000000 stone": wrong("argument.pos.unloaded"),
+             "block 4 3000 4 stone": wrong("argument.pos.outofworld"), "biome ~ ~ ~ plains": yes(), "biome ~ ~ ~ #minecraft:is_ocean": no(), "loaded ~ ~ ~": yes(),
+             "loaded 3000000 0 3000000": no(), "dimension overworld": yes(), "dimension the_end": no(), "dimension a:b": wrong("argument.dimension.invalid", "a:b"),
+             "score #x a matches 3..5": yes(), "score #x a > #y a": no(), "score #x a <= #y a": yes(), "score #none a matches 0": no(), "score #x b matches 5": wrong("arguments.objective.notFound", "b"),
+             "blocks 6 -60 4 6 -60 5 9 -60 4 all": counts(2), "blocks 6 -60 4 6 -60 5 9 -60 4 masked": counts(1), "blocks 6 -60 4 6 -60 5 9 -60 3 all": no(),
+             "blocks 0 -60 0 31 -28 31 0 -60 0 all": wrong("commands.execute.blocks.toobig", 32768, mc.Long(33792)), "entity @e[tag=two]": counts(2), "entity @e[tag=none]": no(),
+             "stopwatch t:w 0..": yes(), "stopwatch t:w 1000..": no(), "stopwatch t:x 0..": wrong("commands.stopwatch.does_not_exist", "t:x"), "data block 4 -60 4 Items[]": counts(2),
+             "data block 4 -60 5 Items": wrong("commands.data.block.invalid"), "data entity @e[tag=one,limit=1] Tags[]": counts(1), "data entity @e[tag=none,limit=1] Tags": wrong("argument.entity.notfound.entity"),
+             "data entity @s none": no(), "items block 4 -60 4 container.* *": counts(8), "items block 4 -60 4 container.* diamond": counts(3), "items block 4 -60 4 container.* apple": no(),
+             "slots block 4 -60 4 container.*": counts(27), "slots entity @s hotbar.*": counts(9), "items block 4 -60 5 container.* *": wrong("commands.item.source.not_a_container", 4, -60, 5)}
+    unless = {tr(ENGINE_PASS)["translate"]: lambda m: failure(tr(ENGINE_FAIL)), ENGINE_PASS + "_count": lambda m: failure(tr(ENGINE_FAIL + "_count", m["with"][0]))}
+    for what, answer in cases.items():
+        got = said_one(a, "execute if " + what)
+        assert got == answer, (what, got, answer)
+        good, bad = "translate" in answer, answer.get("extra", [{}])[0].get("translate", "") not in ("", ENGINE_FAIL)
+        other = unless[answer["translate"]](answer) if good else answer if bad else tr(ENGINE_PASS)
+        got = said_one(a, "execute unless " + what)
+        assert got == other, (what, got, other)
+        for word, runs in (("if", good), ("unless", not good and not bad)):
+            mark = len(a.chat)
+            assert run_command(a, f"execute {word} {what} run say so")["said"] == [], what
+            assert len(a.chat) - mark == int(runs), (word, what, a.chat[mark:])
+
+
+@test()
+def engine_execute_stores_what_comes_of_a_line(srv: Server):
+    """`store`: what the command came to, or whether it did anything, into the score of everybody named and into a boss bar - when it is done; of a line
+    that has forked for each of its sources, and of one that nobody is left of never."""
+    a = block_start(srv)[0]
+    for line in ("scoreboard objectives add a dummy", "scoreboard players set #seven a 7", 'bossbar add t:b "x"'):
+        assert len(run_command(a, line)["said"]) == 1, line
+    for n in range(3):
+        run_command(a, 'summon marker 2 -60 2 {Tags:["three"]}')
+    score = lambda who: said_one(a, f"scoreboard players get {who} a")["with"][1]  # noqa: E731
+    for what, result, success in (("run scoreboard players get #seven a", 7, 1), ("run scoreboard players get #none a", 0, 0), ("if entity @e[tag=three]", 3, 1), ("if entity @e[tag=none]", 0, 0),
+                                  ("as @e[tag=none] run say no", -1, -1), ("run return 12", 12, 1), ("run return fail", 0, 0), ("as @e[tag=three] run scoreboard players add #n a 2", 6, 1)):
+        for who in ("#r", "#s"):
+            run_command(a, f"scoreboard players set {who} a -1")
+        run_command(a, f"execute store result score #r a store success score #s a {what}")
+        assert (score("#r"), score("#s")) == (result, success), (what, score("#r"), score("#s"))
+    run_command(a, "execute store result score @e[tag=three] a run scoreboard players get #seven a")
+    assert score("@e[tag=three,limit=1]") == 7
+    assert said_one(a, "execute store result score #r none run say no") == failure(tr("arguments.objective.notFound", "none"))
+    run_command(a, "execute store result bossbar t:b value run scoreboard players get #seven a")
+    assert said_one(a, "bossbar get t:b value")["with"][1] == 7
+    assert said_one(a, "execute store result bossbar t:c max run say no") == failure(tr("commands.bossbar.unknown", "t:c"))
+    # A score that no command may write: the run is over there, and who began it is told that it failed.
+    run_command(a, "scoreboard objectives add h health")
+    mark = len(a.chat)
+    said = run_command(a, "execute as @e[tag=three] store result score @s h run say once")["said"]
+    assert [m["extra"][0]["translate"] for m in said if "extra" in m] == ["command.failed"] and len(a.chat) - mark == 2, a.chat[mark:]
+    assert len(run_command(a, "say on")["said"]) == 0 and len(a.chat) - mark == 3
+
+
+@test()
+def engine_an_error_behind_a_fork_is_told_to_nobody(srv: Server):
+    """CommandSourceStack.handleError: of a line that has forked nobody hears what is wrong with one of its sources, and the others go on. The limit of
+    how many it may be, of which who began it is told if it has not; and the limit of how many commands a run may be, of which nobody is."""
+    a = block_start(srv)[0]
+    run_command(a, "scoreboard objectives add a dummy")
+    for n in range(3):
+        run_command(a, 'summon marker 2 -60 2 {Tags:["three"]}')
+    too_much = "give @s diamond_sword 101"
+    assert said_one(a, "execute positioned ~ ~ ~ run " + too_much)["extra"][0]["translate"] == "commands.give.failed.toomanyitems"
+    for line in ("execute as @s run " + too_much, "execute if entity @s run " + too_much, "execute as @e[tag=three] run give @s stone", "execute at @s in a:b run say no",
+                 "execute as @s store result score #r none run say no", "execute as @e[tag=three] unless entity @s"):
+        assert run_command(a, line)["said"] == [], line
+    said = run_command(a, "execute as @e[tag=three] run scoreboard players add @s a 1")["said"]
+    assert [m["translate"] for m in said] == ["commands.scoreboard.players.add.success.single"] * 3, said
+    run_command(a, "gamerule minecraft:max_command_forks 3")
+    count = lambda line: len(run_command(a, line)["said"])  # noqa: E731
+    assert count("execute as @e[tag=three] run scoreboard players add @s a 1") == 0
+    assert count("execute as @e[tag=three,limit=2] run scoreboard players add @s a 1") == 2
+    run_command(a, "gamerule minecraft:max_command_forks 1")
+    assert said_one(a, "execute positioned ~ ~ ~ run scoreboard players add @s a 1") == failure(tr("command.forkLimit", 1))
+    assert count("execute run scoreboard players add @s a 1") == 1
+    run_command(a, "gamerule minecraft:max_command_forks 65536")
+    # `as`, and two of the three.
+    run_command(a, "gamerule minecraft:max_command_sequence_length 3")
+    assert count("execute as @e[tag=three] run scoreboard players add @s a 1") == 2
+    run_command(a, "gamerule minecraft:max_command_sequence_length 65536")
+
+
+@test()
+def engine_a_command_block_counts_every_fork(srv: Server):
+    """BaseCommandBlock.performCommand's callback: "if (success) successCount++", once for each source of a line that has forked."""
+    a, put, _, _ = block_start(srv)
+    for n in range(3):
+        run_command(a, f'summon marker 2 -60 2 {{Tags:["three","n{n}"]}}')
+    for line, count in (("execute as @e[tag=three] run say hi", 3), ("execute as @e[tag=three] run kill @e[tag=none]", 0), ("execute if entity @e[tag=three]", 1), ("execute if entity @e[tag=none]", 0),
+                        ("execute as @e[tag=three] if entity @s[tag=n1] run say it", 1), ("execute as @e[tag=none] run say no", 0), ("say hi", 1), ("return fail", 0), ("return 0", 1)):
+        put((4, -60, 4), f'command_block{{Command:"{line}"}}')
+        put((4, -59, 4), "redstone_block")
+        settle(a)
+        assert block_data(srv, (4, -60, 4), "SuccessCount") == str(count), line
+        put((4, -59, 4), "air"), put((4, -60, 4), "air")
+
+
+@test()
+def engine_execute_goes_where_its_sources_are(srv: Server):
+    """A line that begins in one dimension and forks into two: whom its selectors name in either, what a stage asks of the level a source is in, or of
+    somebody who is elsewhere, and the command for each - one after the other, all of it done when it is answered."""
+    a, b = _engine_start(srv)
+    bob = player_name("Bob")
+    for x in (2, 3):
+        assert _engine_at_once(a, ENGINE_THERE + f'summon marker {x} 70 2 {{Tags:["there","all"]}}')[0]["translate"] == "commands.summon.success"
+    assert _engine_at_once(a, 'summon marker 2 -60 2 {Tags:["here","all"]}', "scoreboard objectives add n dummy")[0]["translate"] == "commands.summon.success"
+    keys = lambda *lines: [m.get("translate") or m["extra"][0]["translate"] for m in _engine_at_once(a, *lines)]  # noqa: E731
+    got = _engine_at_once(a, "execute as @e[tag=there] at @s if block ~ ~-1 ~ stone run setblock ~ ~3 ~ glass", ENGINE_THERE + "execute if block 2 73 2 glass", "execute if block 2 73 2 glass",
+                          "execute as @e[tag=all] at @s unless block ~ ~-1 ~ stone run setblock ~ ~3 ~ glass", "execute if block 2 -57 2 glass")
+    assert got == [tr("commands.setblock.success", 2, 73, 2), tr("commands.setblock.success", 3, 73, 2), tr(ENGINE_PASS), failure(tr(ENGINE_FAIL)), tr("commands.setblock.success", 2, -57, 2), tr(ENGINE_PASS)], got
+    assert _engine_at_once(a, "execute if entity @e[tag=all]", ENGINE_THERE + "execute if entity @e[tag=all,distance=..200]") == [tr(ENGINE_PASS + "_count", 3), tr(ENGINE_PASS + "_count", 2)]
+    # Of Bob, who is there: where he stands, what he is and has, his score.
+    run_command(b, "give @s diamond 5"), run_command(b, "tp @s 8.5 70 8.5 0 0")
+    got = _engine_at_once(a, "execute at Bob run setblock ~ ~-1 ~ gold_block", "execute positioned as Bob run setblock ~ ~ ~ gold_block", ENGINE_THERE + "execute if block 8 69 8 gold_block",
+                          "execute if entity Bob", "execute if items entity Bob container.* diamond", "execute if data entity Bob Inventory[]", "execute as Bob store result score @s n run experience query @s levels",
+                          "execute as Bob if score @s n matches 0..", "scoreboard players get Bob n")
+    assert [m.get("translate") for m in got] == ["commands.setblock.success"] * 2 + [ENGINE_PASS, ENGINE_PASS + "_count", ENGINE_PASS + "_count", ENGINE_PASS + "_count", "commands.experience.query.levels",
+                                                                                      ENGINE_PASS, "commands.scoreboard.players.get.success"], got
+    assert got[0]["with"] == [8, 69, 8] and got[1]["with"] == [8, 70, 8] and got[4]["with"] == [5], got
+    # A stage may be done elsewhere too.
+    got = _engine_at_once(a, "execute in minecraft:the_nether positioned 5.5 0 5.5 positioned over world_surface run setblock ~ ~ ~ diamond_block",
+                          "execute in minecraft:the_nether positioned 6 70 6 summon marker run tag @s add made", "execute at @e[tag=made] if dimension the_nether", "execute as @e[tag=made] if dimension the_nether",
+                          "execute in minecraft:the_nether if blocks 5 70 5 5 70 5 6 70 6 all")
+    assert got[0] == tr("commands.setblock.success", 5, 70, 5) and got[1]["translate"] == "commands.tag.add.success.single", got
+    assert got[2:] == [tr(ENGINE_PASS), failure(tr(ENGINE_FAIL)), failure(tr(ENGINE_FAIL))], got
+    # Everybody is asked, whoever it is about says so by name: and what each did to himself is his own.
+    assert keys("execute as @a run experience add @s 3 levels") == ["commands.experience.add.levels.success.single"] * 2
+    assert _engine_at_once(a, "execute as @a run experience query @s levels") == [tr("commands.experience.query.levels", player_name("Alice"), 3), tr("commands.experience.query.levels", bob, 3)]
+    assert keys("execute as @e[tag=there] run give @s stone", "execute as @e[tag=all] run kill @s") == ["commands.kill.success.single"] * 3
+
+
+# ----------------------------------------------------------------------------- functions: a pack on the disk (scenarios/packs.py has how)
+
+def _engine_functions(srv: Server, files: dict) -> Client:
+    """Alice, an operator, on a server with these functions, by their names in `e:` (one that begins with '#' is a tag), an objective `n`, and three markers."""
+    a = _packs_op(srv)
+    _packs_write(srv.world, "engine", {(f"e/tags/function/{name[1:]}.json" if name[0] == "#" else f"e/function/{name}.mcfunction"): lines for name, lines in files.items()})
+    _packs_ask(a, "reload", "datapack list available", answers=2)
+    run_command(a, "scoreboard objectives add n dummy")
+    for n in range(3):
+        run_command(a, f'summon marker 2 -60 2 {{Tags:["three","n{n}"]}}')
+    return a
+
+
+def _engine_calls(c: Client, line: str, *scores: str) -> tuple:
+    """What a line says, and these scores behind it (nothing: 0), which are taken away."""
+    said = run_command(c, line)["said"]
+    got = []
+    for who in scores:
+        m = said_one(c, f"scoreboard players get {who} n")
+        got.append(m["with"][1] if "translate" in m else None)
+        run_command(c, f"scoreboard players reset {who} n")
+    return said, *got
+
+
+ENGINE_ADDS = "scoreboard players add #n n "
+
+
+@test()
+def engine_a_function_runs_its_lines_where_it_is_called(srv: Server):
+    """`/function`: each line in its turn, whatever comes of the one before it, with a gamemaster's rights and nobody told what they answer; for each source
+    of a line that has forked, one function whole before the next; of a tag all it holds. What it could not find, or fill in, is said."""
+    a = _engine_functions(srv, {
+        "two": ["# nothing", ENGINE_ADDS + "1", "function e:three", ENGINE_ADDS + "100"], "three": [ENGINE_ADDS + "10"], "wrong": [ENGINE_ADDS + "1", "give @s diamond_sword 101", "kill @e[tag=none]", ENGINE_ADDS + "1"],
+        "speaks": ["say it", 'tellraw @a {"text":"and this"}'], "empty": [], "at": ["setblock ~ ~2 ~ glass"], "#pair": ["e:three", "e:two"], "#none": [],
+        "order": [f"{ENGINE_ADDS}1", "execute as @e[tag=three] run function e:doubles", ENGINE_ADDS + "1"], "doubles": ["scoreboard players operation #n n += #n n", ENGINE_ADDS + "3"],
+        "kills": ["tag @s add dying", "kill @s", ENGINE_ADDS + "1", "say gone"]})
+    one = lambda name: tr("commands.function.scheduled.single", f"e:{name}")  # noqa: E731
+    assert _engine_calls(a, "function e:two", "#n") == ([one("two")], 111)
+    assert _engine_calls(a, "function e:wrong", "#n") == ([one("wrong")], 2)
+    assert _engine_calls(a, "function e:empty", "#n") == ([one("empty")], None)
+    assert _engine_calls(a, "function #e:pair", "#n") == ([tr("commands.function.scheduled.multiple", {"text": "", "extra": ["e:three", {"text": ", ", "color": "gray"}, "e:two"]})], 121)
+    assert _engine_calls(a, "function e:order", "#n")[1] == ((1 * 2 + 3) * 2 + 3) * 2 + 3 + 1
+    assert _engine_calls(a, "execute as @e[tag=three] run function e:three", "#n") == ([one("three")] * 3, 30)
+    for line, why in (("function e:nothing", tr("arguments.function.unknown", "e:nothing")), ("function #e:none", tr("commands.function.scheduled.no_functions", "e:none")),
+                      ("function #e:nothing", tr("commands.function.scheduled.no_functions", "e:nothing"))):
+        assert said_one(a, line) == failure(why), line
+    assert run_command(a, "execute as @s run function e:nothing")["said"] == []
+    mark = len(a.chat)
+    run_command(a, "function e:speaks")
+    assert [entry[0] for entry in a.chat[mark:]].count("system") == 2 and "it" in str(a.chat[mark + 1]) and "and this" in str(a.chat[mark + 2]), a.chat[mark:]
+    assert run_command(a, "execute positioned 6 -60 6 run function e:at")["blocks"] == {(6, -58, 6): mc.BLOCK["kGlass"]}
+    # Whoever runs it may be gone before it is done.
+    mark = len(a.chat)
+    assert _engine_calls(a, "execute as @e[tag=n0] run function e:kills", "#n")[1] == 1
+    assert "entity.minecraft.marker" in str(a.chat[mark:]) and "gone" in str(a.chat[mark:]), a.chat[mark:]
+
+
+@test()
+def engine_a_function_returns(srv: Server):
+    """`/return`: the function is over there, and what it came to is told to who called it, to `store`, to `if function`; `return run` hands on what its
+    command came to - of a line that forks that of the first -, and is a failure where nobody was left to run it."""
+    a = _engine_functions(srv, {
+        "five": [ENGINE_ADDS + "1", "return 5", ENGINE_ADDS + "1"], "fails": ["return fail", ENGINE_ADDS + "1"], "none": [ENGINE_ADDS + "1"], "nought": ["return 0"],
+        "runs": ["return run function e:five", ENGINE_ADDS + "1"], "wrong": ["return run scoreboard players get #none n", ENGINE_ADDS + "1"],
+        "first": ["return run execute as @e[tag=three] run scoreboard players add #n n 1", ENGINE_ADDS + "100"], "nobody": ["return run execute as @e[tag=none] run say no", ENGINE_ADDS + "1"],
+        "not": ["execute as @e[tag=none] run return 3", ENGINE_ADDS + "1", "return 4"], "deep": ["function e:five", ENGINE_ADDS + "10", "return 6"],
+        "#all": ["e:none", "e:five", "e:fails", "e:five"], "each": ["return run function #e:all"], "is_one": ["return run execute if entity @s[tag=n1]"]})
+    result = lambda name, n: tr("commands.function.result", f"e:{name}", n)  # noqa: E731
+    for name, came, n in (("five", 5, 1), ("fails", 0, None), ("none", None, 1), ("nought", 0, None), ("runs", 5, 1), ("wrong", 0, None), ("first", 1, 1), ("nobody", 0, None), ("not", 4, 1), ("deep", 6, 11), ("each", 5, 2)):
+        said, adds = _engine_calls(a, f"function e:{name}", "#n")
+        assert said == [tr("commands.function.scheduled.single", f"e:{name}")] + ([result(name, came)] if came is not None else []), (name, said)
+        assert adds == n, (name, adds)
+        _, r, s, _ = _engine_calls(a, f"execute store result score #r n store success score #s n run function e:{name}", "#r", "#s", "#n")
+        assert (r, s) == ((None, None) if came is None else (came, int(name not in ("fails", "wrong", "nobody")))), (name, r, s)
+        for word, runs in (("if", bool(came)), ("unless", not came)):
+            mark = len(a.chat)
+            run_command(a, f"execute {word} function e:{name} run say so")
+            assert len(a.chat) - mark == int(runs), (word, name, a.chat[mark:])
+    # All that a tag holds: what they came to together. One that a condition picks by a function of its own.
+    assert _engine_calls(a, "execute store result score #r n run function #e:all", "#r")[1] == 10
+    run_command(a, "scoreboard players reset #n n")
+    assert _engine_calls(a, "execute as @e[tag=three] if function e:is_one run scoreboard players add #n n 1", "#n")[1] == 1
+
+
+@test()
+def engine_a_macro_is_filled_in(srv: Server):
+    """MacroFunction: a line with a '$' is made of what the function is called with - typed, or out of a block, an entity, a storage -, a number without
+    its letter; one that is no command then is said, and nothing of the function is run."""
+    a = _engine_functions(srv, {"says": [ENGINE_ADDS + "1", '$tellraw @a "<$(a)> <$(b)>"'], "sets": [ENGINE_ADDS + "1", "$scoreboard players set #v n $(v)", "$return $(v)"], "plain": [ENGINE_ADDS + "1"]})
+    told = lambda line: run_command(a, line)["said"]  # noqa: E731
+    one = lambda name: tr("commands.function.scheduled.single", f"e:{name}")  # noqa: E731
+    assert told("function e:says {a:1b,b:\"x y\"}") == [one("says"), "<1> <x y>"]
+    assert told("function e:says {a:0.5d,b:[1,2]}") == [one("says"), "<.5> <[1,2]>"]
+    assert _engine_calls(a, "function e:sets {v:12}", "#v")[1] == 12
+    run_command(a, "scoreboard players reset #n n")
+    # ("catch (FunctionInstantiationException)": the answer that it runs has been given by then)
+    for line, why in (("function e:says", tr("commands.function.error.missing_arguments", "e:says")), ("function e:says {a:1}", tr("commands.function.error.missing_argument", "e:says", "b"))):
+        said, n = _engine_calls(a, line, "#n")
+        assert said == [one("says"), failure(tr("commands.function.instantiationFailure", "e:says", why))] and n is None, (said, n)
+    said, n = _engine_calls(a, "function e:sets {v:x}", "#n")
+    assert said[1]["extra"][0]["with"][1]["translate"] == "commands.function.error.parse" and n is None, said
+    run_command(a, 'setblock 4 -60 4 chest{Items:[{Slot:2b,id:"minecraft:diamond",count:3}]}')
+    assert told("function e:says with block 4 -60 4 Items[0]")[1]["extra"][0]["with"][1] == tr("commands.function.error.missing_argument", "e:says", "a")
+    assert said_one(a, "function e:says with block 4 -60 4 Items") == failure(tr("commands.function.error.argument_not_compound", "LIST"))
+    assert said_one(a, "function e:says with block 4 -60 4 none") == failure(tr("arguments.nbtpath.nothing_found", "none"))
+    assert said_one(a, "function e:says with block 4 -60 5") == failure(tr("commands.data.block.invalid"))
+    assert told("function e:plain with entity @s") == [one("plain")]
+
+
+@test()
+def engine_a_function_reaches_every_dimension(srv: Server):
+    """A function that works in two dimensions, for everybody in either: every line of it finds what the one before it did, wherever that was, and all of it
+    is done when it is answered."""
+    a, b = _engine_start(srv)
+    _packs_write(srv.world, "engine", {"e/function/all.mcfunction": [
+        ENGINE_THERE + "setblock 5 72 5 gold_block", ENGINE_THERE + "execute if block 5 72 5 gold_block run setblock 5 73 5 stone", "execute at @a run setblock ~ ~4 ~ glass", "execute as @a run function e:each",
+        "execute store result score #n n if entity @e[tag=mine]", "execute as @e[tag=mine] run scoreboard players add #n n 10", "kill @e[tag=mine]"],
+        "e/function/each.mcfunction": ["experience add @s 1 levels", "execute at @s run summon marker ~ ~ ~ {Tags:[mine]}", "return 1"]})
+    _packs_ask(a, "reload", "datapack list available", answers=2)
+    run_command(a, "scoreboard objectives add n dummy"), run_command(a, "tp @s 8.5 -60 8.5")
+    before = a.xp[2] if a.xp else 0
+    got = _engine_at_once(a, "function e:all", "scoreboard players get #n n", ENGINE_THERE + "execute if block 5 73 5 stone", ENGINE_THERE + "execute if block 8 74 8 glass", "execute if block 8 -56 8 glass",
+                          "execute if entity @e[tag=mine]", "experience query Bob levels")
+    assert got[0] == tr("commands.function.scheduled.single", "e:all") and got[1]["with"][1] == 22, got
+    assert got[2:6] == [tr(ENGINE_PASS)] * 3 + [failure(tr(ENGINE_FAIL))], got
+    pass_ticks((a, b), lambda _: a.xp and a.xp[2] == before + 1 and b.xp and b.xp[2] == got[6]["with"][1])
+
+
+@test()
+def engine_a_function_that_never_ends_is_ended(srv: Server):
+    """max_command_sequence_length: so many commands, stages and calls, and all of the run is over with nobody told; the server goes on."""
+    a = _engine_functions(srv, {"ever": [ENGINE_ADDS + "1", "function e:ever"], "grows": ["execute as @e[tag=three] run function e:grows", ENGINE_ADDS + "1"], "ten": [ENGINE_ADDS + "1"] * 10})
+    for limit, n in ((10, 5), (1001, 500)):     # (the call that is typed is none of them: FunctionCommand queues it)
+        run_command(a, f"gamerule minecraft:max_command_sequence_length {limit}")
+        got = _engine_calls(a, "function e:ever", "#n")[1]
+        assert abs(got - n) <= 1, (limit, got)
+    assert _engine_calls(a, "function e:grows", "#n")[1] is None
+    run_command(a, "gamerule minecraft:max_command_sequence_length 65536")
+    assert _engine_calls(a, "function e:ever", "#n")[1] > 30_000 and _engine_calls(a, "function e:ten", "#n")[1] == 10
+    assert srv.stop() == 0

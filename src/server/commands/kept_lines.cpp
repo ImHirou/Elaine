@@ -71,7 +71,8 @@ void KeptLine::clear() {
     run = nullptr, user = nullptr;
     last = {};
     begins = 0;
-    in_turn = brings_stacks = false;
+    in_turn = brings_stacks = of_server = false;
+    quick = Quick::kNo;
     steps.clear();
     selectors.clear();
     values.clear();
@@ -136,11 +137,25 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
         static_cast<cmd::Onward&>(p) = registry_.onward(parsed.steps[to - 1].node);
         for (usize i = from, n = 0; i < to && n < std::size(p.v); ++i)
             if (at[i]) p.v[n++] = at[i];
+        if (UNLIKELY(p.stage == cmd::Stage::kIfBiome)) {
+            const cmd::Value& of = *p.v[1];
+            std::vector<u16> biomes;
+            if (of.flag)
+                cmd::tag_members("minecraft:worldgen/biome", of.text, biomes);
+            else
+                biomes.push_back(static_cast<u16>(std::min(world::find_biome(of.text), 0xFFFFu)));
+            for (const u16 b : biomes)
+                if (b < 128) p.set[b >> 6] |= u64{1} << (b & 63);
+        }
         return p;
     };
     usize first = 0;
-    for (usize i = 0; i + 1 < parsed.steps.size(); ++i)
-        if (registry_.goes_on(parsed.steps[i].node)) l.parts.push_back(part(first, i + 1)), first = i + 1;
+    for (usize i = 0; i + 1 < parsed.steps.size(); ++i) {
+        if (!registry_.goes_on(parsed.steps[i].node)) continue;
+        // (`run` does nothing to who runs the line: "if (modifier == null) continue".)
+        if (registry_.onward(parsed.steps[i].node).stage != cmd::Stage::kNothing) l.parts.push_back(part(first, i + 1));
+        first = i + 1;
+    }
     l.last = part(first, parsed.steps.size());
     l.begins = parsed.steps[first].start;
     for (usize i = first; i < parsed.steps.size(); ++i) l.steps.push_back({registry_.node_name(parsed.steps[i].node), at[i]});
@@ -150,6 +165,14 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
     l.in_turn = std::find(std::begin(kDoor), std::end(kDoor), root) != std::end(kDoor);
     l.brings_stacks = root == "item" && std::any_of(l.steps.begin(), l.steps.end(),
                                                     [](const cmd::Invocation::Step& s) { return s.value && s.name == "source"; });
+    if (root == "scoreboard" && l.steps.size() >= 4 && l.steps[1].name == "players" && l.steps[3].value) {
+        static constexpr std::pair<std::string_view, KeptLine::Quick> kQuick[] = {
+            {"set", KeptLine::Quick::kSet}, {"add", KeptLine::Quick::kAdd},     {"remove", KeptLine::Quick::kRemove},
+            {"get", KeptLine::Quick::kGet}, {"reset", KeptLine::Quick::kReset}, {"operation", KeptLine::Quick::kOperation}};
+        for (const auto& [what, quick] : kQuick)
+            if (l.steps[2].name == what) l.quick = quick;
+    }
+    l.of_server = l.quick != KeptLine::Quick::kNo || root == "stopwatch";
     return made;
 }
 

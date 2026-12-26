@@ -38,6 +38,8 @@
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/execute_tree.hpp"
+#include "server/commands/run.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -302,18 +304,27 @@ void Game::command_chat(const cmd::Source& source, const ChatMessage& m, u32 cha
 
 // ---------------------------------------------------------------------------- what a source is called
 
-// Who has gone while a command ran for it: `kill`, run by a pig, says the pig's name behind that. (Vanilla has the entity in its
-// hand.) Kept for as long as the run takes.
 void Game::remember_name(u32 row) {
-    if (LIKELY(running_as_ != ents_.handle(row))) return;
-    gone_names_.push_back({running_as_, {entity_name(row).plain(), display_name(row), size_of(row).eyes}});
+    if (LIKELY(running_as_ == 0 && (!run_ || (!run_->running && !run_->begun)))) return;
+    const bool player = row < players_.size();
+    const entity::Cold* const c = ents_.cold(row);
+    gone_.push_back({ents_.handle(row), ents_.uuid[row], ents_.type[row], kind_of(row), team_of(row), size_of(row).eyes,
+                     player ? players_[row].name : std::string(), c ? c->name : std::vector<u8>()});
 }
 
 // The entity of a source: here, gone, or asked of the game it is in. Nobody: nothing.
 Game::Called Game::called(const cmd::Source& source) {
     if (const u32 row = entity_of(source); row != kNone) return {entity_name(row).plain(), display_name(row), size_of(row).eyes};
-    for (const auto& [who, name] : gone_names_)
-        if (who == source.entity) return name;
+    for (const Gone& gone : gone_) {
+        if (gone.who != source.entity) continue;
+        if (!gone.player.empty()) return {gone.player, player_display_name(gone.player, gone.uuid), gone.eyes};
+        const Text name = name_as(gone.type, gone.kind, gone.name);
+        return {name.plain(),
+                name_in_team(team_at(gone.team), name)
+                    .hover_entity(world::entity_type_name(gone.type), gone.uuid, name)
+                    .insertion(text::uuid_string(gone.uuid)),
+                gone.eyes};
+    }
     CalledThere ask{&source, {}};
     if (elsewhere(source)) have(entity::handle_dimension(source.entity), &called_there, ask);
     return std::move(ask.called);
@@ -364,29 +375,41 @@ Text Game::player_display_name(const std::string& name, const Uuid& uuid) const 
 // Entity.getName: its custom name, if a tag gave it one, or what its type is called.
 Text Game::entity_name(u32 row) const {
     if (row < players_.size()) return Text::literal(players_[row].name);
-    if (const entity::Cold* c = ents_.cold(row); c && !c->name.empty() && fits_a_line(c->name, kMostName))
-        return Text::encoded(c->name);
-    const std::string_view type = world::entity_type_name(ents_.type[row]);
+    const entity::Cold* const c = ents_.cold(row);
+    return name_as(ents_.type[row], kind_of(row), c ? std::span<const u8>(c->name) : std::span<const u8>());
+}
+u32 Game::kind_of(u32 row) const {
+    switch (ents_.type[row]) {
+        case entity_type::kItem: return ents_.item[row].item();
+        case entity_type::kFallingBlock: return ents_.block_state[row];
+        case entity_type::kVillager: {
+            const entity::Cold* const c = ents_.cold(row);
+            return c ? c->villager_profession : 0;
+        }
+        default: return 0;
+    }
+}
+Text Game::name_as(u32 type, u32 kind, std::span<const u8> custom_name) {
+    if (!custom_name.empty() && fits_a_line(custom_name, kMostName)) return Text::encoded(custom_name);
     // EntityType.getDescription: "entity.minecraft.zombie"; an item entity is named after its stack.
     std::string key;
-    if (ents_.type[row] == entity_type::kItem) {
-        key = world::item_text_key(ents_.item[row].item());
-    } else if (ents_.type[row] == entity_type::kVillager) {
+    if (type == entity_type::kItem) {
+        key = world::item_text_key(kind);
+    } else if (type == entity_type::kVillager) {
         // Villager.getTypeName: its trade's ("entity.minecraft.villager.none", of one that has none).
-        const entity::Cold* const c = ents_.cold(row);
-        const std::string_view trade = gen::villager_profession::kNames[c ? c->villager_profession : 0];
+        const std::string_view trade = gen::villager_profession::kNames[kind];
         key = "entity.minecraft.villager.";
         key += trade.substr(trade.find(':') + 1);
     } else {
         key = "entity.";
-        key += type;
+        key += world::entity_type_name(type);
         std::replace(key.begin(), key.end(), ':', '.');
     }
     Text name = tr(key);
-    if (ents_.type[row] == entity_type::kFallingBlock) {
+    if (type == entity_type::kFallingBlock) {
         // FallingBlockEntity.getTypeName: "Falling %s", of the block it is (Block.getName).
         std::string block = "block.";
-        block += world::block_name(world::block_of(ents_.block_state[row]));
+        block += world::block_name(world::block_of(static_cast<BlockState>(kind)));
         std::replace(block.begin(), block.end(), ':', '.');
         name = tr("entity.minecraft.falling_block_type").arg(tr(block));
     }
@@ -588,15 +611,42 @@ void Game::apply_op(Uuid uuid, std::string_view name, const OpValue& value) {
 
 // ---------------------------------------------------------------------------- who a selector names
 
+bool Game::nobody_called(std::string_view name) {
+    const auto hash = [](std::string_view s) {
+        u32 h = 2166136261u;  // (FNV-1a)
+        for (const char c : s) h = (h ^ static_cast<u8>(c >= 'A' && c <= 'Z' ? c + 32 : c)) * 16777619u;
+        h ^= h >> 15;
+        return h ? h : 1;
+    };
+    if (UNLIKELY(called_as_of_[0] != people_changes_ || called_as_of_[1] != others_.changes())) {
+        called_as_of_[0] = people_changes_, called_as_of_[1] = others_.changes();
+        called_online_.assign(std::bit_ceil((players_.size() + others_.count()) * 2 + 1), 0);
+        const auto put = [&](std::string_view who) {
+            const usize mask = called_online_.size() - 1;
+            const u32 h = hash(who);
+            usize at = h & mask;
+            while (called_online_[at] != 0 && called_online_[at] != h) at = (at + 1) & mask;
+            called_online_[at] = h;
+        };
+        for (const Player& p : players_) put(p.name);
+        others_.each([&](const Roster::Row& row) { put(row.name); });
+    }
+    const usize mask = called_online_.size() - 1;
+    const u32 h = hash(name);
+    for (usize at = h & mask; called_online_[at] != 0; at = (at + 1) & mask)
+        if (called_online_[at] == h) return false;
+    return true;
+}
+
 // EntitySelector.findEntities / findPlayers: the entities, as slots, that `sel` names for this
 // source at this moment.
-void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
-                  bool unsorted) {
+void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots, bool unsorted,
+                  bool one) {
     slots.clear();
     const u32 np = static_cast<u32>(players_.size());
     const bool players = players_only || !sel.includes_entities;
     if (sel.by_name) {  // PlayerList.getPlayerByName: whatever the case
-        for (u32 pi = 0; pi < np; ++pi) {
+        for (u32 pi = 0; pi < np && !nobody_called(sel.name); ++pi) {
             if (!same_name(players_[pi].name, sel.name)) continue;
             slots.push_back(ents_.slot[pi]);
             return;
@@ -702,9 +752,12 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     if (sel.current_entity) {  // @s
         const u32 row = players ? player_of(source) : entity_of(source);
         if (row == kNone || !matches(row)) return;
-        std::vector<u32> only{row};
-        if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, only);
-        if (!only.empty()) slots.push_back(ents_.slot[row]);
+        if (UNLIKELY(!sel.scores.empty())) {
+            std::vector<u32> only{row};
+            Scores::keep_scored(*this, sel, only);
+            if (only.empty()) return;
+        }
+        slots.push_back(ents_.slot[row]);
         return;
     }
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": a selector that looks around a place
@@ -715,7 +768,10 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     rows.clear();
     // getResultLimit: an unordered search stops when it has enough.
     // (Whose scores are asked for is asked of all that are left at once, below: until then nobody knows who is one too many.)
-    const u32 limit = sel.order == cmd::Selector::kArbitrary && sel.scores.empty() ? static_cast<u32>(sel.max_results) : ~0u;
+    const u32 limit = !sel.scores.empty()                      ? ~0u
+                      : one                                    ? 1u
+                      : sel.order == cmd::Selector::kArbitrary ? static_cast<u32>(sel.max_results)
+                                                               : ~0u;
     // (`unsorted`: everybody it names, for a list that is shuffled as one with the other dimensions' - Game::choose.)
     if (players && !sel.world_limited && np > 1) {
         // "for (ServerPlayer player : sender.getServer().getPlayerList().getPlayers())": players that are looked for
@@ -1348,30 +1404,16 @@ struct Game::Commands {
         slot = g.ents_.slot[row];
         return true;
     }
-    // Coordinates.getPosition: "~" from where the source stands, "^" along where it looks - from there, or from the eyes of who
-    // runs it (its anchor).
-    static void position(const Invocation& in, const cmd::Coordinates& c, double out[3]) {
-        const cmd::Source& s = in.source;
-        if (!c.local) {
-            out[0] = c.c[0].relative ? c.c[0].value + s.x : c.c[0].value;
-            out[1] = c.c[1].relative ? c.c[1].value + s.y : c.c[1].value;
-            out[2] = c.c[2].relative ? c.c[2].value + s.z : c.c[2].value;
-            return;
-        }
-        const double y = s.from_eyes ? s.y + static_cast<double>(in.game.eyes_of(s)) : s.y;
-        cmd::local_position({s.x, y, s.z}, s.yaw, s.pitch, c, out);
+    static void position(const Invocation& in, const cmd::Coordinates& c, double (&out)[3]) {
+        Run::position(in.game, in.source, c, out);
     }
     // BlockPosArgument.getLoadedBlockPos
     static bool loaded_block_pos(Invocation& in, std::string_view name, BlockPos& out) {
         double at[3];
         position(in, in.value(name)->coords, at);
         out = {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
-        Game& g = in.game;
-        if (!g.world_.find(out.x >> 4, out.z >> 4)) return in.fail(tr("argument.pos.unloaded"));
-        if (out.y < g.world_.min_y() || out.y > g.world_.max_y() || out.x < -30000000 || out.z < -30000000 || out.x >= 30000000 ||
-            out.z >= 30000000)
-            return in.fail(tr("argument.pos.outofworld"));
-        g.world_.ticking(out.x >> 4, out.z >> 4);  // loaded, and now lit and open to changes
+        if (const char* const why = Run::not_loaded(in.game, out)) return in.fail(tr(why));
+        in.game.world_.ticking(out.x >> 4, out.z >> 4);  // loaded, and now lit and open to changes
         return true;
     }
     // BlockPosArgument.getSpawnablePos: any block a world may hold, loaded or not.
@@ -1416,17 +1458,8 @@ struct Game::Commands {
         why += " is not supported by this server yet";
         return in.fail(Text::literal(why));
     }
-    // BlockPredicateArgument's predicates: the block, and - if a tag was given - a block entity
-    // that saves as at least that (NbtUtils.compareNbt).
     static bool block_matches(Game& g, const cmd::BlockArg& filter, BlockPos pos, BlockState state) {
-        if (!filter.test(state)) return false;
-        if (filter.nbt.empty()) return true;
-        nbt::Doc want, has;
-        base::ByteBuf saved;
-        return g.save_block_entity(pos.x, pos.y, pos.z, saved) == Saved::kOk &&
-               want.parse(filter.nbt, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-               has.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-               nbt::matches(want.root(), has.root(), true);
+        return Run::matches(g, filter, pos, state);
     }
     // CommandResponseTracker.sendFeedback for the usual pair of messages: one about the single
     // element, one about how many there were.
@@ -2088,40 +2121,16 @@ struct Game::Commands {
         Game& g = in.game;
         const cmd::Value& what = *in.value("entity");
         const u32 type = static_cast<u32>(what.integer);
-        if (!world::summonable(type)) return in.fail(tr("entity.not_summonable").arg(what.text));  // getSummonableEntityType
         double at[3] = {in.source.x, in.source.y, in.source.z};
         if (const cmd::Value* pos = in.value("pos")) position(in, pos->coords, at);
-        if (!spawnable(at[0], at[1], at[2])) return in.fail(tr("commands.summon.invalidPosition"));
-        // "if (level.getDifficulty() == PEACEFUL && !type.isAllowedInPeaceful()) throw ERROR_FAILED_PEACEFUL"
-        if (!g.can_spawn(type)) return in.fail(tr("commands.summon.failed.peaceful"));
         nbt::Doc doc;
         nbt::Tag tag{};
         if (const cmd::Value* nbt_value = in.value("nbt");
             nbt_value && doc.parse(nbt_value->tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
             tag = doc.root();
-        if (tag) {  // SummonCommand.createEntity: the entity the tag describes, here
-            if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
-            std::string why;
-            const u32 slot = g.summon_with_riders(type, at[0], at[1], at[2], tag, why);
-            // "if (!level.tryAddFreshEntityWithPassengers(entity)) throw ERROR_DUPLICATE_UUID.create()"
-            if (slot == kNone && why.empty()) return in.fail(tr("commands.summon.failed.uuid"));
-            if (slot == kNone) return in.fail(Text::literal(why + " are not supported by this server yet"));
-            in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
-            return 1;
-        }
-        if (type == entity_type::kItem) {
-            // An item entity without a stack: vanilla adds it and its first tick discards it.
-            // What is left to see is the answer, naming it after the stack it does not have.
-            const Uuid uuid{(g.random() & ~0xF000ull) | 0x4000ull, (g.random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-            const std::string_view air = world::item_text_key(0);
-            in.success(tr("commands.summon.success")
-                           .arg(tr(air).hover_entity(what.text, uuid, tr(air)).insertion(text::uuid_string(uuid))));
-            return 1;
-        }
-        if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
-        const u32 slot = g.summon(type, at[0], at[1], at[2]);
-        g.loaded_without_tag(slot);  // (SummonCommand.createEntity loads {id} all the same)
-        g.finalize_spawn(slot);      // SummonCommand.createEntity: Mob.finalizeSpawn, for one that no tag describes
+        u32 slot;
+        Text why;
+        if (!Run::summon(g, type, what.text, at, tag, slot, why)) return in.fail(why);
         in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
         return 1;
     }
@@ -3536,6 +3545,7 @@ void Game::init_commands() {
     r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
     r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
           &C::attribute_modifier_value);
+    enter_execute(r);  // ExecuteCommand (server/commands/execute_tree.cpp)
     // BossBarCommands
     r.add("bossbar add <id:identifier> <name:component>", cmd::kGamemasters, &C::bossbar);
     r.add("bossbar remove <id:boss_bar>", cmd::kGamemasters, &C::bossbar);
@@ -3545,9 +3555,6 @@ void Game::init_commands() {
                                         "max <max:int(1)>", "visible <visible:bool>", "players [<targets:players>]"})
         r.add("bossbar set <id:boss_bar> " + std::string(what), cmd::kGamemasters, &C::bossbar);
     r.add("bossbar get <id:boss_bar> (value|max|visible|players)", cmd::kGamemasters, &C::bossbar);
-    // ExecuteCommand: its stages are the run's (server/commands/execute.cpp)
-    r.redirect("execute run", cmd::kGamemasters, "");
-    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", {cmd::Stage::kIn});
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.
@@ -3584,6 +3591,7 @@ void Game::init_commands() {
         "[(outline|hollow|destroy|strict)]]",
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
+    enter_function(r);  // FunctionCommand
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
     // GameRuleCommand: a rule goes by its name, and by its name with the namespace. (In the order the client is sent vanilla's
     // rules in: the tree is compared.)
@@ -3641,6 +3649,7 @@ void Game::init_commands() {
     r.add("fetchprofile name <name:greedy>", cmd::kGamemasters, &C::fetchprofile);
     r.add("fetchprofile id <id:uuid>", cmd::kGamemasters, &C::fetchprofile);
     r.add("fetchprofile entity <entity:entity>", cmd::kGamemasters, &C::fetchprofile);
+    enter_return(r);  // ReturnCommand
     r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
     r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);

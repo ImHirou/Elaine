@@ -75,6 +75,7 @@ static bool roster_says(const cmd::Selector& sel) {
 // None: whom it names is here, or nowhere - or, of a `listed` one, on the list of who is online: a line about the scores of
 // players needs nobody.
 u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed) {
+    if (LIKELY(sel.current_entity && !elsewhere(now))) return 0;
     u32 others = 0;
     for (u32 d = 0; d < kDimensionCount; ++d)
         if (d != dimension_ && floor_.is_there(owner_of_dimension(d))) others |= bit(d);
@@ -86,6 +87,7 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
     if (sel.world_limited) return now.dimension != dimension_ ? bit(now.dimension) & others : 0;
     const bool players = players_only || !sel.includes_entities;
     u32 where = 0;
+    if (sel.by_name && nobody_called(sel.name)) return 0;
     if (sel.by_name || sel.by_uuid) {
         std::vector<u32> slots;
         select(sel, now, players_only, slots);
@@ -109,18 +111,20 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
     return where;
 }
 
-cmd::Named Game::named(u32 row) const {
+cmd::Named Game::named(u32 row, bool words) const {
     cmd::Named n;
     n.uuid = ents_.uuid[row];
+    n.entity = ents_.handle(row);
     n.game = static_cast<u8>(dimension_);
     n.player = row < players_.size();
-    if (n.player) n.name = players_[row].name;
     n.slot = ents_.slot[row];
     n.order = n.player ? players_[row].listed_ns : 0;
     n.type = ents_.type[row];
     n.x = ents_.x[row], n.y = ents_.y[row], n.z = ents_.z[row];
     n.yaw = ents_.yaw[row], n.pitch = ents_.pitch[row];
     n.eyes = size_of(row).eyes;  // Entity.getEyeHeight(), as it is now
+    if (!words) return n;
+    if (n.player) n.name = players_[row].name;
     base::ByteBuf shown;
     display_name(row).encode(shown);
     n.shown.assign(shown.data, shown.data + shown.len);
@@ -129,12 +133,12 @@ cmd::Named Game::named(u32 row) const {
 
 // Whom the selector names in this game, in this game's order - sorted and cut as if there were no other (which loses nobody the
 // whole list would keep), but for a random order, of which every one is needed.
-void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out) {
+void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out, bool words) {
     std::vector<u32> slots;
     select(sel, now, players_only, slots, sel.order == cmd::Selector::kRandom);
     out.all.clear();
     out.all.reserve(slots.size());
-    for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
+    for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot), words));
 }
 
 // ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
@@ -331,10 +335,10 @@ struct Game::Saying {
 // The command at the end of a line, for one source: where whom it is about are, each game on its own - in the order of the
 // dimensions, MinecraftServer.getAllLevels - or, if it is about nobody by name, where its level is. What it is about may also be
 // who runs it (Commands::self), and only the handler knows that: one that finds its source's entity elsewhere has done nothing
-// yet, and is run there. A line about who may come in is about what the server has one of, whatever its level, and this game does
-// it.
+// yet, and is run there. A line about who may come in, or about scores, is about what the server has one of, whatever its level:
+// this game does it.
 Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted) {
-    const u32 level = line.in_turn ? dimension_ : source.dimension;
+    const u32 level = line.in_turn || line.of_server ? dimension_ : source.dimension;
     // Who may do no more than anybody has no dimension stand still for it, or everybody could (dimensions.md: "a dimension that
     // falls behind falls behind alone"): whom a name means is what the list of who is online says, and who is elsewhere is told
     // by mail (Commands::msg).

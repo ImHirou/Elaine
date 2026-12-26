@@ -5,7 +5,9 @@
 #include <utility>
 
 #include "base/log.hpp"
-#include "proto/gen/current.hpp"
+#include "proto/entity_codec.hpp"
+#include "server/custom_bars.hpp"
+#include "server/records/scores.hpp"
 
 namespace server {
 
@@ -62,21 +64,27 @@ Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool 
         told->write.came = &came;
     }
     queue.begin(std::move(read), source, std::move(told));
-    if (!running) go(source);
+    if (running) return came;
+    go();
+    if (UNLIKELY(!broken.empty())) {
+        g.command_failure(source, tr("command.failed").hover_text(Text::literal(broken)));
+        broken.clear();
+    }
     return came;
 }
 void Game::Run::begin(Begun&& what) {
-    if (UNLIKELY(begun != nullptr)) return begun->push_back(std::move(what));
-    line(what.source, what.what, false);
+    if (UNLIKELY(begun != nullptr))
+        begun->push_back(std::move(what));
+    else if (what.function)
+        call(what.what, what.source);
+    else
+        line(what.source, what.what, false);
 }
 
-void Game::Run::go(const cmd::Source& source) {
+void Game::Run::go() {
     running = true;
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
     running = false;
-    if (LIKELY(broken.empty())) return;
-    const std::string what = std::exchange(broken, {});
-    g.command_failure(source, tr("command.failed").hover_text(Text::literal(what)));
 }
 void Game::Run::broke(std::string_view what) {
     if (!running) return;  // (the command of another game's run, or none: it has failed, and that is all)
@@ -94,6 +102,8 @@ void Game::Run::out_of_room() {
 // ---------------------------------------------------------------------------- the command
 
 run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& source, bool forked, bool wanted) {
+    if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) return tested(line, source, forked);
+    if (run::Came came; line->quick != KeptLine::Quick::kNo && source.silent && quick(*line, source, came)) return came;
     if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
     const Outcome came = g.carry_out(*line, source, forked, wanted);
     return {came.success, came.result};
@@ -119,7 +129,87 @@ void Game::Run::write(Write& w, bool success, i32 result) {
         case Write::kSays:  // (whatever it returned, a failure too: of that it says nought)
             g.command_success(w.source, tr("commands.function.result").arg(w.function->id()).arg(result), true);
             break;
+        case Write::kScores: store_scores(w, w.result ? result : success ? 1 : 0); break;
+        case Write::kBar: {  // CustomBossEvent.setValue, setMax. (One that is gone by now is in vanilla's hand, and nobody's.)
+            CustomBar* const bar = g.custom_bars_.find(w.part->v[0]->text);
+            if (!bar) break;
+            const i32 to = w.result ? result : success ? 1 : 0;
+            i32& now = w.part->which == 0 ? bar->value : bar->max;
+            if (now == to) break;
+            now = to;
+            g.write_bar(*bar, w.part->which == 0 ? Setting::kBossBarValue : Setting::kBossBarMax, to);
+            break;
+        }
+        case Write::kData: {
+            DataThere there{&w, w.result ? result : success ? 1 : 0};
+            g.have(w.game, &store_there, there);
+            break;
+        }
     }
+}
+
+// ExecuteCommand.storeValue: "scoreboard.getOrCreatePlayerScore(name, objective).set(value)", of each.
+void Game::Run::store_scores(const Write& w, i32 value) {
+    const auto name = [&](usize i) { return std::string_view(w.words).substr(w.ends[i - 1], w.ends[i] - w.ends[i - 1]); };
+    bool named = false;  // displayAutoUpdate: under what its holder is called now
+    {
+        Scoreboard::Held held(g.scoreboard());
+        const Objective* const of = held.objective(w.objective());
+        if (!of) return;  // (taken away since: vanilla writes into one that nobody has)
+        named = of->auto_update;
+        if (LIKELY(!named)) {
+            for (usize i = 1; i < w.ends.size(); ++i)
+                if (UNLIKELY(!held.access(name(i), *of).set(value))) return broke("Cannot modify read-only score");
+        }
+    }
+    if (UNLIKELY(named)) {
+        std::vector<std::vector<u8>> called;
+        for (usize i = 1; i < w.ends.size(); ++i) called.push_back(Scores::called_now(g, name(i)));
+        Scoreboard::Held held(g.scoreboard());
+        const Objective* const of = held.objective(w.objective());
+        for (usize i = 1; i < w.ends.size() && of; ++i)
+            if (UNLIKELY(!held.access(name(i), *of).set(value, called[i - 1]))) return broke("Cannot modify read-only score");
+    }
+    if (!w.quiet) g.tell_scoreboard();
+}
+
+// ExecuteCommand.storeData, of what the target has now: "path.set(data, constructor.apply(value))".
+void Game::Run::store_there(Game& g, DataThere& there) {
+    const Write& w = *there.write;
+    DataTarget target = w.target;
+    if (target.kind == DataTarget::kEntity) {
+        const u32 row = g.ents_.by_slot(target.slot),
+                  now = row != kNone && g.ents_.uuid[row] == w.who ? row : g.entity_with(w.who);
+        if (now == kNone) return;
+        target.slot = g.ents_.slot[now];
+    }
+    double v = static_cast<double>(there.value) * w.part->v[2]->number;
+    u8 tag[1 + 8];
+    u8* p = tag + 1;
+    switch (static_cast<cmd::Number>(w.part->which)) {
+        case cmd::Number::kInt: tag[0] = nbt::kInt, p = proto::put_be32(p, static_cast<u32>(proto::java_int(v))); break;
+        case cmd::Number::kFloat: {
+            const float f = static_cast<float>(v);
+            tag[0] = nbt::kFloat, p = proto::put_f32(p, f == 0.0f ? 0.0f : f);  // (FloatTag.valueOf: of two noughts one)
+            break;
+        }
+        case cmd::Number::kShort:
+            tag[0] = nbt::kShort, p = proto::put_be16(p, static_cast<u16>(proto::java_int(v)));  // "(short) (int) (...)"
+            break;
+        case cmd::Number::kLong: {
+            const i64 whole = v != v                        ? 0
+                              : v >= 9223372036854775808.0  ? INT64_MAX
+                              : v <= -9223372036854775808.0 ? INT64_MIN
+                                                            : static_cast<i64>(v);
+            tag[0] = nbt::kLong, p = proto::put_be64(p, static_cast<u64>(whole));
+            break;
+        }
+        case cmd::Number::kDouble: tag[0] = nbt::kDouble, p = proto::put_f64(p, v == 0.0 ? 0.0 : v); break;
+        case cmd::Number::kByte: tag[0] = nbt::kByte, p = proto::put_u8(p, static_cast<u8>(proto::java_int(v))); break;
+    }
+    nbt::Doc doc;
+    if (doc.parse({tag, static_cast<usize>(p - tag)}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    DataAccess::store(g, target, w.part->v[1]->path, doc.root());
 }
 
 }  // namespace server

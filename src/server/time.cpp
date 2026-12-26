@@ -18,6 +18,7 @@
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
 #include "server/game.hpp"
+#include "server/packs/library.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -309,6 +310,15 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
                     out.push_back(named("#", worldgen::structure_tag_name(tag)));
         for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
+        return;
+    }
+    if (asked.type == cmd::Type::kFunction) {  // FunctionCommand.SUGGEST_FUNCTION: the tags behind a '#', then the functions
+        const packs::Library& library = *static_cast<const AskContext*>(ctx)->game->library_;
+        if (asked.typed.empty() || asked.typed[0] == '#')
+            for (const packs::FunctionTag& tag : library.function_tags)
+                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1), tag.id)) out.push_back("#" + tag.id);
+        for (const packs::Function& function : library.functions)
+            if (cmd::suggests_resource(asked.typed, function.id)) out.push_back(function.id);
         return;
     }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||

@@ -45,6 +45,7 @@ struct KeptLine {
     // What stands in front of its command: a stage and its arguments, in their order.
     struct Part : cmd::Onward {
         const cmd::Value* v[4] = {};
+        u64 set[2] = {};  // `if biome`: those it means, a bit each
     };
     LineName name;
     std::string own;  // its words, where nobody else has them
@@ -56,6 +57,11 @@ struct KeptLine {
     u32 begins = 0;        // where in the words it does
     bool in_turn = false;  // one about who may come in: those are done in the order they were typed (access.md)
     bool brings_stacks = false;  // it takes stacks from somewhere (`/item ... from`), for everybody it gives them to
+    // It is about what the server has one of and any game may write, whatever its level: whoever has the run carries it out.
+    bool of_server = false;
+    // One of those a pack runs a thousand times a tick (server/commands/quick.cpp).
+    enum class Quick : u8 { kNo, kSet, kAdd, kRemove, kGet, kReset, kOperation };
+    Quick quick = Quick::kNo;
     std::vector<cmd::Invocation::Step> steps;
     std::vector<LineSelector> selectors;
     std::vector<std::shared_ptr<const cmd::Value>> values;  // what all of it points to

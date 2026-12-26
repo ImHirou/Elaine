@@ -401,7 +401,7 @@ void Game::run() {
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
         awards_ = 0;
-        gone_names_.clear();  // (of what other games had done here since the last loop)
+        gone_.clear();  // (of what other games had done here since the last loop)
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
@@ -1182,6 +1182,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
         remove_entity(ents_.slot[other]);
     }
     const u32 pi = static_cast<u32>(players_.size());
+    ++people_changes_;
     players_.push_back(std::move(made));
     const Player& p = players_[pi];
     entity::Store::Moves moved;
@@ -1886,6 +1887,7 @@ void Game::drop_player_row(u32 pi) {
         slot_to_player_[players_[pi].reactor][players_[pi].slot] = pi;
     }
     forget_near();  // (players_near's lists are of rows)
+    ++people_changes_;
     players_.pop_back();
     pcx_.pop_back();
     pcz_.pop_back();

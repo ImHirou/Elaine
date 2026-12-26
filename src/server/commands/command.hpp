@@ -405,7 +405,8 @@ struct Source {
 // here; what it is about is acted on where it is, found again by its slot.
 struct Named {
     Uuid uuid{};
-    u8 game = 0;  // the dimension it is in
+    u64 entity = 0;  // an entity::Handle, of that game
+    u8 game = 0;     // the dimension it is in
     bool player = false;
     u32 slot = 0;   // its slot in that game's entity table
     u64 order = 0;  // a player: when it was put on the list of who is online (Player::listed_ns)
@@ -588,7 +589,12 @@ class Registry {
 
     // (Good for as long as version() is what it was.)
     std::string_view node_name(u32 node) const { return nodes_[node].name; }
-    bool goes_on(u32 node) const { return nodes_[node].redirect != kNone; }  // what stands behind it is another stage of the line
+    // What stands behind this node is a line of its own: `run`, a stage. (An alias goes on elsewhere as well, but is only another
+    // word for that command, and the first of its line.)
+    bool goes_on(u32 node) const {
+        const Node& n = nodes_[node];
+        return n.redirect == 0 || (n.redirect != kNone && n.onward.stage != Stage::kNothing);
+    }
     const Onward& onward(u32 node) const { return nodes_[node].onward; }
     // The node a path of words leads to from the root ("execute"; "execute in dimension"), kNone for none.
     u32 find(std::string_view path) const;
