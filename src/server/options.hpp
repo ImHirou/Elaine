@@ -36,6 +36,16 @@ struct Options {
     struct {
         bool world = true, players = true;
     } saving;
+    // Who stands in front of this server and says for whom it speaks (docs/conventions/proxies.md): read by open_proxy
+    // (server/login/forwarding.hpp), which makes a server::Proxy of it.
+    struct {
+        u8 mode = 0;              // a ProxyMode
+        bool online_mode = true;  // whether the proxy asks Mojang who somebody is: Settings::authenticates
+        std::string secret, secret_file;
+        std::vector<std::string> tokens;
+        std::vector<std::string> trusted = {"127.0.0.0/8", "::1"};
+        bool haproxy = false;
+    } proxy;
 };
 
 // A row for each option, in the order they are written in: those of one group (what stands before the dot)

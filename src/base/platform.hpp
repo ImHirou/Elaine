@@ -39,6 +39,7 @@ enum OpenMode : u32 {
     kOpenWrite = 2,
     kOpenCreate = 4,    // make it if it is not there
     kOpenTruncate = 8,  // empty it
+    kOpenPrivate = 16,  // if it is made, nobody but its owner may read it (Windows: whoever may in its directory)
 };
 // kNoFile when it cannot be opened; file_error() and file_missing() then speak of this call.
 File open_file(const char* path, u32 mode);

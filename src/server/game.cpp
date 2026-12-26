@@ -616,7 +616,8 @@ void Game::read_mail() {
                       case MailKind::kNote: notes_in_.emplace_back(bytes.begin(), bytes.end()); break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:
-                          console_lines_.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                          console_lines_.push_back({{reinterpret_cast<const char*>(bytes.data()), bytes.size()},
+                                                    parcel ? static_cast<cmd::Listening&>(*parcel).listener : nullptr});
                           break;
                       case MailKind::kKick: {
                           Kick kick;
@@ -723,7 +724,8 @@ void Game::stop_with_the_hub() {
         finish_departures();
         if (!departed_.empty()) std::this_thread::yield();
     }
-    mail_crossers();   // (what left in a loop that did not end)
+    mail_crossers();  // (what left in a loop that did not end)
+    stop_telling_places();
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
@@ -733,6 +735,7 @@ void Game::stop_with_the_hub() {
     for (;;) {
         const u32 seen = bell.seen();
         read_mail();
+        say_too_late();
         if (hub_last_) break;
         bell.sleep(seen, 50 * base::kNsPerMs);
     }
@@ -1309,7 +1312,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
-    login.online_mode = s_.online_mode;
+    login.online_mode = s_.authenticates();
     login.enforces_secure_chat = false;
     send(pi, login);
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});

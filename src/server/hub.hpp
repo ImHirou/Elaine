@@ -17,7 +17,7 @@
 //     that pass each other cannot read what is not written yet;
 //   * what the server is set to (server/setting.hpp): it passes every change on to every game, in
 //     one order;
-//   * the console, whose lines it hands to the overworld's game;
+//   * the console and the remote one (server/remote_console.hpp), whose lines it hands to the overworld's game;
 //   * world.json, of what each game hands it and what is the server's own (server/shared.hpp);
 //   * a game that is frozen or sprinting, which it conducts: every loop of every game begins when all
 //     have ended the one before and the slowest of them is due;
@@ -25,7 +25,7 @@
 //   * stopping.
 //
 // It does nothing per entity, per block or per tick: it has no tick. It sleeps on its bell until
-// somebody rings - a reactor with a join, a game with mail, the console, a worker that has read or
+// somebody rings - a reactor with a join, a game with mail, a console, a worker that has read or
 // written a file for it - and answers at once, so that what goes through it is held up by no dimension.
 #pragma once
 
@@ -44,6 +44,7 @@
 #include "server/everyone.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/remote_console.hpp"
 #include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
@@ -59,9 +60,10 @@ class Hub {
     // the server's own command lines come from, null for none. `io`: the hub's port of the workers,
     // which read and write its files and ring its bell. `shared`: what world.json keeps and no game
     // hands over (server/shared.hpp). `ops`: the operators as ops.json has them - what every game
-    // was given too.
+    // was given too. `remote`: where lines come from by RCON, and who is told who is online; null for none.
     Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
-        Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops);
+        Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops,
+        RemoteConsole* remote = nullptr);
     ~Hub();
     Hub(const Hub&) = delete;
     Hub& operator=(const Hub&) = delete;
@@ -124,6 +126,7 @@ class Hub {
         bool arrived = false;
         u8 mode = 0;
         u32 latency_ms = 0;
+        u64 listed_ns = 0;  // RosterWord::listed_ns
     };
     // Of what everyone hears (kTell, kChat, kSet), by game: how many such records the hub has read from it, and
     // how many it has sent it. A game counts the same two (Game::said_, heard_), and says both of a player it
@@ -209,6 +212,7 @@ class Hub {
     void pause(bool on, u64 now);
     bool sleeps() const;
     void read_console();
+    void tell_names();
     void begin_stop();
     void watch_loops(u64 now);
     void start_games();
@@ -218,6 +222,7 @@ class Hub {
     Mail::Box& box_;
     std::atomic<u32>& online_;
     Console* console_;
+    RemoteConsole* remote_;
     const WorldInfo& info_;
 
     base::Workers& io_;  // the hub's port of the workers: a join, a leave and an autosave are what it asks of them
@@ -232,6 +237,7 @@ class Hub {
     std::vector<Said> said_;  // the last kSaidKept, a ring
     u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
     u32 online_count_ = 0;
+    bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;
     std::vector<Joining> joining_;
     u64 join_seq_ = 0;

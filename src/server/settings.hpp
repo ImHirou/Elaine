@@ -40,6 +40,10 @@ struct Settings {
     // (Hub::watch_empty); 0 or less: never. (Vanilla's default.)
     i32 pause_when_empty_seconds = 60;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
+    // Is who comes in who it says it is - because this server has asked Mojang, or the proxy in front of it has? Then a name is
+    // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list
+    // of players (PlayerTabOverlay) and sends no key for its chat (ClientPacketListener.handleLogin).
+    bool authenticates() const { return online_mode || (options.proxy.mode != 0 && options.proxy.online_mode); }
     // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
     // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
     // one cannot yet - the log says so at startup.
@@ -121,6 +125,17 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // The remote console (server/remote_console.hpp): enable-rcon, rcon.port, rcon.password. A port or a password that cannot be
+    // is no mistake that keeps the server from starting: it is said, and there is no remote console (RconThread.create).
+    bool enable_rcon = false;
+    i32 rcon_port = 25575;
+    std::string rcon_password;
+    // broadcast-rcon-to-ops, broadcast-console-to-ops: whether the operators read what a line that came by RCON, or was typed on
+    // the console, has done.
+    bool broadcast_rcon_to_ops = true, broadcast_console_to_ops = true;
+    // The server list's old question (UDP): enable-query, query.port.
+    bool enable_query = false;
+    i32 query_port = 25565;
 
     Options options;
 };

@@ -106,6 +106,7 @@ struct Conn {
     u8 owner = 0;                   // in play: whose port its records go to
     bool close_after_send = false;  // flush what is queued, then linger
     bool lingering = false;         // write side shut down; waiting for the peer's FIN (or the deadline)
+    bool header_due = false;        // what stands in front of its first frame has not come yet (header_first)
     bool zombie = false;            // closed while in play; waiting for its owner's Release
     bool dirty = false;             // has staged pre-play output to flush
     bool crypt_switched = false;    // encryption was enabled while a recv buffer was being parsed
@@ -141,6 +142,10 @@ class PreSink {
     virtual void on_open(class Reactor&, Conn&) = 0;
     virtual void on_frame(class Reactor&, Conn&, std::span<const u8> body) = 0;
     virtual void on_close(class Reactor&, Conn&) = 0;  // only for connections that never reached play
+    // Where ReactorConfig::header_first is set: what has come of a connection so far. Returns how long its header is, 0 while
+    // more of it is to come, -1 to have the connection closed.
+    virtual i32 on_header(class Reactor&, Conn&, std::span<const u8>) { return -1; }
+
   protected:
     ~PreSink() = default;
 };
@@ -170,6 +175,8 @@ struct ReactorConfig {
     // How large the body of a play packet can be, and whether anybody reads it, by its id (proto/body_limits.hpp). Empty:
     // nobody looks.
     std::span<const proto::BodyLimit> play_limits;
+    u32 most_handshake = 1024;  // how large its frame can be: a proxy may say in it whom it brings
+    bool header_first = false;  // whether a connection begins with something that is no frame (PreSink::on_header)
 
     // ---- what may wait. Bounds of this server's own.
     // Of what a connection sent in play and there was no room for: with so much of it here no more is received (pace()).
@@ -293,6 +300,7 @@ class Reactor {
     u32 wait_ms() const;         // how long the loop sleeps when nothing is reported
     void on_send(Conn& c, int res);
     void process(Conn& c, u8* data, u32 n);
+    void read_header(Conn& c, const u8* data, u32 n);
     void read_kept(Conn& c);
     bool read_frames(Conn& c, const u8*& p, const u8* end);
     bool admits(Port& port, Conn& c, u32 size);

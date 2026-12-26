@@ -61,7 +61,7 @@ bool Game::Gate::known(Game& g, std::string_view name, Profile& out) {
         out = {p.uuid, std::move(p.name)};
         return true;
     }
-    if (g.s_.online_mode) return false;
+    if (g.s_.authenticates()) return false;
     for (const Op& op : g.ops_)
         if (same_name(op.name, name)) return out = {op.uuid, op.name}, true;
     for (const Ban* ban : g.access_.bans.all())
@@ -125,6 +125,7 @@ bool Game::Gate::still_may(Game& g, Held& held) {
         LOG_INFO("%s typed this and has %s since: /%s", source.name.c_str(), online ? "gone to another dimension" : "left",
                  held.line.c_str());
         source.player = cmd::kNone;
+        source.was_player = true;
         source.entity = 0;
         source.home = cmd::Source::kHere;
     }
