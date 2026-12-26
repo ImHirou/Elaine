@@ -179,7 +179,8 @@ std::vector<BlockState> every_shape() {
         if ((p & gp::kShapeMask) == gp::kShapeNone && of.inside == 0) continue;
         // (One that is dry, where there is one: who swims is not stopped by a step.)
         BlockState& of_these = seen[{static_cast<u32>(state::collision_of(static_cast<BlockState>(s))), p}];
-        if (of_these == kAir || (fluid_of(of_these) && !fluid_of(static_cast<BlockState>(s)))) of_these = static_cast<BlockState>(s);
+        if (of_these == kAir || (fluid_of(of_these) && !fluid_of(static_cast<BlockState>(s))))
+            of_these = static_cast<BlockState>(s);
     }
     std::vector<BlockState> all;
     for (const auto& [key, s] : seen) all.push_back(s);
