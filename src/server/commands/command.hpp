@@ -191,7 +191,8 @@ enum class Type : u8 {
     kLootPredicate,
     kIntProvider,
     kFloatProvider,
-    kSlot,  // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
+    kSlot,      // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
+    kHexColor,  // hex_color: "F00" or "FF0000" (HexColorArgument): 0xFFRRGGBB in `integer`
     // ---- the data packs' (docs/conventions/data-packs.md)
     // function: the name of a function, or "#" and a tag of them (FunctionArgument): the identifier in `text`, `flag` for a tag.
     // Whether there is one is asked when the line runs; the server suggests them.

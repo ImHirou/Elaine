@@ -205,5 +205,6 @@ int main(int argc, char** argv) {
     mind_benchmarks();
     gen_benchmarks();
     chat_benchmarks();
+    waypoint_benchmarks();
     return 0;
 }

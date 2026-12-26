@@ -265,6 +265,7 @@ constexpr TypeName kTypes[] = {
     {"int_provider", Type::kIntProvider},
     {"float_provider", Type::kFloatProvider},
     {"slot", Type::kSlot},
+    {"hex_color", Type::kHexColor},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -275,6 +276,29 @@ i32 java_round(float v) {
     if (v != v) return 0;
     const double r = std::floor(static_cast<double>(v) + 0.5);
     return r <= -2147483648.0 ? INT32_MIN : r >= 2147483647.0 ? INT32_MAX : static_cast<i32>(r);
+}
+
+// Integer.parseInt(s, begin, end, 16), of a word that has no other characters than an unquoted string may have - so a sign is one
+// of a number's here too: "-1+1F0" is three of them. False, with what the exception says: what stands there is none.
+bool parse_hex(std::string_view s, i32& out, std::string& why) {
+    usize at = 0;
+    const bool negative = s[0] == '-';
+    if (negative || s[0] == '+') ++at;
+    out = 0;
+    for (bool first = true; first || at < s.size(); ++at, first = false) {
+        const char c = at < s.size() ? s[at] : ' ';
+        const i32 digit = c >= '0' && c <= '9'   ? c - '0'
+                          : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                          : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                 : -1;
+        if (digit < 0) {  // NumberFormatException.forCharSequence
+            why = "Error at index " + std::to_string(at) + " in: \"" + std::string(s) + "\"";
+            return false;
+        }
+        out = out * 16 + digit;
+    }
+    if (negative) out = -out;
+    return true;
 }
 
 // TimeArgument.UNITS: how many ticks a unit is; 0 for what is none.
@@ -981,6 +1005,28 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kHexColor: {  // HexColorArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const usize digits = out.text.size() / 3;
+            if (out.text.size() != 3 && out.text.size() != 6) {
+                err = error_at(r, Text::translatable("argument.hexcolor.invalid").arg(out.text));
+                return false;
+            }
+            // "ARGB.color(Integer.parseInt(colorString, 0, 2, 16), ...)", or of three digits "duplicateDigit(...)", each * 17. A
+            // NumberFormatException is caught by nobody but ArgumentCommandNode's caller: "Could not parse command".
+            u32 color = 0xFF;
+            for (usize at = 0; at < out.text.size(); at += digits) {
+                i32 channel;
+                std::string why;
+                if (!parse_hex(std::string_view(out.text).substr(at, digits), channel, why)) {
+                    err = error_at(r, Text::translatable("command.exception").arg(why));
+                    return false;
+                }
+                color = color << 8 | (static_cast<u32>(digits == 1 ? channel * 17 : channel) & 0xFF);
+            }
+            out.integer = static_cast<i32>(color);
+            break;
+        }
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
             const std::string_view name = read_unquoted(r);
             namespace sa = proto::gen::swing_animation;
@@ -1285,6 +1331,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
                 case Type::kTeam: p = put_varint(p, argument::kTeam); break;
                 case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
+                case Type::kHexColor: p = put_varint(p, argument::kHexColor); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
@@ -1488,6 +1535,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kTeamColor) {  // TeamColorArgument.listSuggestions
             for (const std::string_view name : kTeamColors)
                 if (matches_sub_str(typed, name)) offer(start, name);
+        } else if (n.type == Type::kHexColor) {  // HexColorArgument.listSuggestions: its EXAMPLES
+            for (const std::string_view example : {"F00", "FF0000"})
+                if (matches_sub_str(typed, lower(example))) offer(start, example);
         } else if (n.type == Type::kScoreHolder || n.type == Type::kScoreHolders) {  // SUGGEST_SCORE_HOLDERS
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

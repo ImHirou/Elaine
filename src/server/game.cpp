@@ -14,6 +14,7 @@
 #include "proto/packets.hpp"
 #include "server/commands/assorted.hpp"
 #include "server/custom_click.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
@@ -551,6 +552,7 @@ void Game::run() {
             commands_sent_ = commands_.version();
         }
         tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
+        Locator::tick(*this);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
@@ -651,6 +653,7 @@ void Game::prepare_tracker() {
         const ChunkSender& cs = senders_[pi];
         pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
         elsewhere |= ents_.flags[pi] & (entity::flag::kCameraAway | entity::flag::kMounted);
+        if (ents_.flags[pi] & entity::flag::kMoved) waypoints_.nudge(pi);  // (ServerChunkCache.move, before the tracker forgets)
     }
     tracker_.set_pending_chunks(pending_views_.data());
     // Who looks through whom, or rides whom, for the tracker - which tells such a one of an entity's
@@ -1207,6 +1210,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     }
     movers_[seat].born = entity_tick_;
     movers_[seat].order = static_cast<u32>(tick_order_.size());  // (entityTickList.add: behind whoever is in the level)
+    Locator::seated(*this, body);
     pcx_.push_back(chunk_of(x));
     pcz_.push_back(chunk_of(z));
     forget_near();  // (players_near's lists are of the rows there were)
@@ -1251,6 +1255,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     // 0.1f again with every visit. A modifier on it stays.
     Reader kept(saved.attributes.data(), saved.attributes.size());
     if (!saved.attributes.empty()) ents_.attrs.load(slot, kept);
+    Locator::take_icon(*this, pi, saved.icon);
     if (joining) ents_.attrs.set_base(slot, entity::attr::kMovementSpeed, static_cast<double>(0.1f));
 }
 
@@ -1788,6 +1793,7 @@ void Game::respawn(u32 pi) {
     // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
     enter_push_grid(slot, x, z, entity_type::kInfo[entity_type::kPlayer].width);
+    Locator::enters(*this, pi);
     restart_view(pi, chunk_of(x), chunk_of(z));
     // initInventoryMenu, of a new InventoryMenu: whatever its player has kept is found once more.
     p.menu.forget_looks();
@@ -1878,6 +1884,7 @@ void Game::drop_player_row(u32 pi) {
     if (had_view && pload_[pi] != 0) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
     if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
+    Locator::unseated(*this, pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;
@@ -1983,6 +1990,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
     if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
     d.impulse_grace = p.impulse_grace;
+    if (const entity::WaypointIcon* const icon = ents_.icons.find(ents_.slot[pi])) d.icon = *icon;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
     // (What the options leave out goes back as it was read: nothing, of a player whose file had none of it.)

@@ -3,13 +3,12 @@
 // (MinecraftServer.onGameRuleChanged, 26.3).
 #include "server/game_rules.hpp"
 
-#include "base/log.hpp"
-
 #include <charconv>
 #include <utility>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
 
 namespace server {
 
@@ -72,6 +71,7 @@ constinit const Game::RuleField Game::kRuleFields[kGameRuleCount] = {
     {&Game::spectators_generate_chunks_},
     {&Game::spread_vines_},
     {&Game::water_source_conversion_},
+    {&Game::locator_bar_},
 };
 
 i32 Game::game_rule(u32 rule) const {
@@ -127,6 +127,7 @@ void Game::put_game_rule(u32 rule, i32 value) {
     // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)
     if (kGameRules[rule].setting == Setting::kMaxEntityCramming)
         for (u32 slot = 0; slot < movers_.size(); ++slot) wake(slot);
+    if (kGameRules[rule].setting == Setting::kLocatorBar) Locator::switched(*this, value != 0);
 }
 
 // ---------------------------------------------------------------------------- the screen of an operator's client
