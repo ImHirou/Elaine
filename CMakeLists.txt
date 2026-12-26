@@ -709,6 +709,9 @@ if(MC_TESTS)
     if(MC_PCH)
       target_precompile_headers(unit_tests PRIVATE <gtest/gtest.h>)  # a second of every test file
     endif()
+    # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
+    # is no type information of it to point to.)
+    set_source_files_properties(tests/unit/item_command_test.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)
     add_test(NAME unit COMMAND unit_tests)
