@@ -12,11 +12,12 @@ ctest --preset release                                     # unit tests + integr
 tools/check.py -k chest --unit 'Container*'                # build what these need, run them, print a line a step and only
                                                            # what failed; --failed: the scenarios that failed last time;
                                                            # `tools/check.py full`: everything "done" asks for (the verify skill)
-cmake --preset dev && cmake --build --preset dev           # Debug + ASan/UBSan + DCHECKs; --target server_exe is all the
-                                                           # line below needs: no tests, no benchmarks, a third fewer files
-ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"; undefined
-                                                           # behaviour stops the server and fails the scenario (run.py sets
-                                                           # UBSAN_OPTIONS=halt_on_error=1; a dev server started by hand goes on)
+cmake --preset dev && cmake --build --preset dev           # -O1 + ASan/UBSan + DCHECKs; --target server_exe is all the line
+                                                           # below needs: no tests, no benchmarks, a third fewer files.
+                                                           # (-DMC_SANITIZE_OPT=0 -DMC_DEBUG_LEVEL=2: for a debugger;
+                                                           # -DMC_SANITIZE_TRAP=OFF: a null or misaligned pointer in words)
+python3 tests/integration/run.py build/dev/elaine -j 0     # must be clean before "done"; undefined behaviour and a leak stop
+                                                           # the server and fail the scenario (so they do one started by hand)
 
 build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
 python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);
