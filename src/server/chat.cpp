@@ -229,7 +229,7 @@ std::vector<Game::Signable> Game::signable(std::string_view line, u8 level) cons
     commands_.parse(line, level, parsed);
     for (const cmd::Parsed::Step& s : parsed.steps) {
         if (s.has_value && s.value.type == cmd::Type::kMessage) out.push_back({commands_.node_name(s.node), s.value.text});
-        if (commands_.continues_at(s.node) == 0) break;
+        if (commands_.goes_to_root(s.node)) break;
     }
     return out;
 }
@@ -416,6 +416,17 @@ void Game::broadcast_chat(const ChatMessage& m, u32 chat_type, const Text& name)
 void Game::send_chat(u32 pi, const ChatMessage& m, u32 chat_type, const Text& name, const Text* target) {
     encode_chat(m, chat_type, name, target, chat::Relay::Reach::kSome);
     deliver_chat(pi, m.system());
+}
+
+// ...or to one who is in another dimension, by mail: it is there a loop later, and that dimension does not stand still for it.
+void Game::mail_chat(const cmd::Named& to, const ChatMessage& m, u32 chat_type, const Text& name) {
+    encode_chat(m, chat_type, name, nullptr, chat::Relay::Reach::kSome);
+    Note note;
+    note.kind = Note::kSays;
+    note.to = Note::kWhoHas;
+    note.who_hi = to.uuid.hi, note.who_lo = to.uuid.lo;
+    note.whole = m.system() ? Note::kFrame : Note::kWords;
+    send_note(note, m.system() ? std::span<const u8>(scratch_.data, scratch_.len) : chat_relay_.record());
 }
 
 // PlayerList.broadcastSystemMessage: the console (MinecraftServer.sendSystemMessage), and every

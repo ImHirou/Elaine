@@ -33,6 +33,12 @@ def _data_refused(a: Client, line: str, key: str, *args) -> None:
     assert got == failure(tr(key, *args)), (line, got)
 
 
+def _data_misread(a: Client, line: str, key: str, *args) -> None:
+    """A line that is refused as it is read: what is wrong, and where in the line."""
+    said = run_command(a, "data " + line)["said"]
+    assert len(said) == 2 and said[0] == failure(tr(key, *args)), (line, said)
+
+
 UNCHANGED = "commands.data.merge.failed"
 _DATA_STAND = mc._constants("entities.hpp", "armor_stand")
 
@@ -219,7 +225,7 @@ def data_changes_other_entities_that_somebody_sees(srv: Server):
     step_game(a, 1)
     assert item.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kDiamond"], 2), item.data
     _data_changed(a, f"modify {it} Motion set value [0d,1d,0d]")
-    step_game(a, 1)
+    step_game(a, 4)                                                      # (one that is on the ground moves in every fourth tick alone, unless it slides)
     assert item.pos[1] > y + 0.5, item.pos
     _data_changed(a, f"modify {it} Age set value 5995s")
     assert _data_shows(a, it, "Age") == "5995s"
@@ -283,7 +289,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     run_command(a, "setblock 8 -60 10 chest")
     run_command(a, "setblock 9 -60 10 comparator[facing=west]")
     click(a, (8, -60, 10), 1, seq=1)
-    settle(a)
+    step_game(a, 1)
     assert a.window and a.window["type"] == "kGeneric9x3", a.window
     it = "block 8 -60 10"
     assert _data(a, f'merge {it} {{Items:[{{Slot:0b,id:"stone",count:64}},{{Slot:26b,id:"dirt",count:5}}]}}') == \
@@ -292,7 +298,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     assert a.window["slots"][0] == plain("kStone", 64) and a.window["slots"][26] == plain("kDirt", 5), a.window["slots"]
     assert _data_shows(a, "block 9 -60 10", "OutputSignal") == "1"
     _data_changed(a, f"remove {it} Items[{{Slot:0b}}]")
-    settle(a)
+    step_game(a, 1)
     assert a.window["slots"][0] is None and a.window["slots"][26] == plain("kDirt", 5), a.window["slots"]
     close_window(a)
     assert _data_shows(a, it, "Items") == '[{count: 5, Slot: 26b, id: "minecraft:dirt"}]'
@@ -300,7 +306,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     run_command(a, "setblock 10 -60 10 oak_sign")
     told = len(a.block_entity_data)
     _data_changed(a, 'merge block 10 -60 10 {front_text:{messages:["a","b","",""]}}')
-    settle(a)
+    step_game(a, 1)
     assert [t[2]["front_text"]["messages"][:2] for t in a.block_entity_data[told:]] == [["a", "b"]], a.block_entity_data[told:]
     # A furnace that was cold burns from its next tick on.
     run_command(a, "setblock 12 -60 10 furnace")
@@ -323,7 +329,7 @@ def data_refuses(srv: Server):
     _data_refused(a, "merge entity Bob {}", UNCHANGED)
     _data_refused(a, "remove entity Bob Nothing", UNCHANGED)
     _data_refused(a, "remove entity Bob Health", "commands.data.entity.invalid")
-    _data_refused(a, "merge entity @a {Health:3f}", "argument.entity.toomany")
+    _data_misread(a, "merge entity @a {Health:3f}", "argument.entity.toomany")
     _data_refused(a, "merge block 8 -60 12 {a:1}", "commands.data.block.invalid")
     _data_refused(a, "get storage x:y a", "arguments.nbtpath.nothing_found", "a")
     _data_refused(a, "merge entity @e[type=pig,limit=1] {a:1}", "argument.entity.notfound.entity")
@@ -480,7 +486,8 @@ def data_makes_grown_and_moves_out_of_the_wall(srv: Server):
     run_command(a, f"fill {wall} {int(y)} {int(z) - 6} {wall} {int(y) + 3} {int(z) + 6} stone")
     for kind, young, grown, width in (("cow", "Age:-5000", "{Age:0}", 0.9), ("zombie", "IsBaby:1b", "{IsBaby:0b}", 0.6),
                                       ("zoglin", "IsBaby:1b", "{IsBaby:0b}", 1.3964844), ("piglin", "IsBaby:1b,IsImmuneToZombification:1b", "{IsBaby:0b}", 0.6)):
-        run_command(a, f"summon {kind} {wall - width / 2 + 0.1} {y} {z} {{NoAI:1b,{young},Tags:[it]}}")
+        # (No further into it than it is moved: by half of what it has grown, each way - a young zombie is a tenth of a block less wide.)
+        run_command(a, f"summon {kind} {wall - width / 2 + 0.04} {y} {z} {{NoAI:1b,{young},Tags:[it]}}")
         step_game(a, 2)
         it = "entity @e[tag=it,limit=1]"
         _data_changed(a, f"merge {it} {grown}")
@@ -589,3 +596,56 @@ def data_changes_who_rides_and_who_thinks(srv: Server):
     (villager,) = of_type(a, "kVillager").values()
     assert villager.data[mc.DATA["kCustomName"]][1] == "Farmer 3", villager.data
     assert _data_shows(a, it, "VillagerData.level") == "2" and _data_shows(a, it, "VillagerData.profession") == '"minecraft:farmer"'
+
+
+@test()
+def data_computes_what_it_puts(srv: Server):
+    """`modify ... compute`: what /compute works out, as an int or a float - nought where that says there is no such number -, of nothing, a
+    block, somebody; put in each of the five ways; and worked out where the line is typed for one that is in another dimension. (A number is
+    written "+7": "7" is a name, ResourceOrIdArgument reads an identifier first - and there is none of that name.)"""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    it = "storage a:b"
+
+    def computed(of: str, how: str = "set", path: str = "n") -> str:
+        _data_changed(a, f"modify {it} {path} {how} compute {of}")
+        return _data_shows(a, it, path)
+
+    assert computed("default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "15"
+    assert computed("default float +2.5") == "2.5f"
+    # getInt, getFloat: "catch (ArithmeticException) { return 0; }", and what is not finite is nought, too.
+    assert computed("default integer {type:div,left:1,right:0}") == "0"
+    assert computed("default float {type:div,left:1,right:0}") == "0.0f"
+    _data_refused(a, f"modify {it} n set compute default float +0", UNCHANGED)
+    _data_misread(a, f"modify {it} n set compute default integer 7", "argument.resource_or_id.no_such_element", "minecraft:7", "minecraft:context_int_provider")
+    # Each way of putting it.
+    assert computed("default integer +1", "append", "l") == "[1]"
+    assert computed("default integer +3", "append", "l") == "[1, 3]"
+    assert computed("default integer +0", "prepend", "l") == "[0, 1, 3]"
+    assert computed("default integer +2", "insert 2", "l") == "[0, 1, 2, 3]"
+    _data_refused(a, f"modify {it} l merge compute default integer +7", "commands.data.modify.expected_object", "7")
+    # Of a block - whatever kind of target the line has -, of somebody, by a name.
+    run_command(a, f"setblock {x + 2} {y} {z} oak_log")
+    log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:2}"
+    assert computed(f"block {x + 2} {y} {z} integer {log}") == "1"
+    assert computed(f"block {x + 3} {y} {z} integer {log}") == "2"
+    _data_refused(a, f"modify {it} n set compute block 1000000 64 0 integer +1", "argument.pos.unloaded")
+    run_command(a, "scoreboard objectives add coins dummy")
+    run_command(a, "scoreboard players set @s coins 12")
+    run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
+    run_command(a, "scoreboard players set @e[tag=c] coins 5")
+    assert computed("default integer {type:score,target:this,score:coins}") == "12"
+    assert computed("entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "5"
+    _data_changed(a, "modify entity @e[tag=c,limit=1] data.coins set compute default integer {type:score,target:this,score:coins}")
+    assert _data_shows(a, "entity @e[tag=c,limit=1]", "data") == "{coins: 12}"
+    _data_refused(a, f"modify {it} n set compute entity @e[tag=nobody,limit=1] integer +1", "argument.entity.notfound.entity")
+    said = run_command(a, "compute default integer brewing/uses_default")["said"][0]
+    assert computed("default integer brewing/uses_default") == str(said["with"][1]), said
+    # Another dimension's: the number is of here.
+    reaches(a, "execute in minecraft:the_nether run summon pig 8.5 70 9.5 {NoAI:1b,NoGravity:1b,Tags:[there]}")
+    a.mark_chat_read()
+    (said,) = reaches(a, "data modify entity @e[tag=there,limit=1] data.coins set compute entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}")
+    assert said["translate"] == "commands.data.entity.modified", said
+    a.mark_chat_read()
+    (said,) = reaches(a, "data get entity @e[tag=there,limit=1] data.coins")
+    assert shown(said["with"][-1]) == "5", said

@@ -2593,7 +2593,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("execute run seed")
     run("execute in minecraft:overworld run seed")    # the dimension it is in
     run("execute in minecraft:the_nether run seed")   # (ours: only /tp reaches into another dimension yet)
-    run("execute as @s run seed")                     # (ours: of /execute only `in` and `run` are here)
+    run("execute as @s run seed")
     run(f"execute in minecraft:overworld run tp @s {ox + 4}.5 {oy} {oz}.5")     # the same dimension: a teleport as any
 
     def there(k: int) -> str:
@@ -3659,9 +3659,8 @@ def _bed_rule_rows(name: str, hexdata: str, st: dict, origin, blocks: dict):
 
 
 # Section dimension: what this server refuses in words of its own where a vanilla server runs the line - of the
-# commands only /teleport reaches into another dimension, and of /execute there is `in` and `run`
-# (docs/conventions/dimensions.md, "Where this differs from vanilla"). Recorded on both; the answers are not compared.
-OWN_WORDS = {"/execute in minecraft:the_nether run seed", "/execute as @s run seed"}
+# commands none any more (docs/conventions/dimensions.md, "Where this differs from vanilla"). Recorded on both; the answers are not compared.
+OWN_WORDS: set = set()
 
 
 def _shown_once(packets: list) -> list:

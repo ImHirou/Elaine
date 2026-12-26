@@ -47,6 +47,7 @@ struct SpawnedBy {
 // nautilus, a young zombie of any kind a chicken: then that is what the chunk gets, with its rider (`Passengers`). What is no mob
 // goes in as it is.
 // False: a type this does not know how to finalize - nothing was drawn, and it went in as it is.
+// Where the region is lent the live world's chunks (Region::set_live_mobs) nothing of that is done here: the game does it.
 bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by = {});
 
 // ...of one a piece makes in code (EntityType.create, setPersistenceRequired, snapTo the middle of the block `at`,

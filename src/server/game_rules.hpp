@@ -83,6 +83,7 @@ inline constexpr GameRuleRow kGameRules[] = {
     {"spectators_generate_chunks", Setting::kSpectatorsGenerateChunks, true, 1},
     {"spread_vines", Setting::kSpreadVines, true, 1},
     {"water_source_conversion", Setting::kWaterSourceConversion, true, 1},
+    {"locator_bar", Setting::kLocatorBar, true, 1},
 };
 inline constexpr u32 kGameRuleCount = static_cast<u32>(std::size(kGameRules));
 inline constexpr u32 kFirstGameRule = static_cast<u32>(Setting::kNaturalHealthRegeneration);

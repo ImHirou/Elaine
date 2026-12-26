@@ -38,6 +38,7 @@
 #include "base/bell.hpp"
 #include "base/spsc.hpp"
 #include "base/types.hpp"
+#include "server/floor.hpp"
 
 namespace server {
 
@@ -97,15 +98,18 @@ enum class MailKind : u16 {
     // was between two games, and heard in neither - the game that has it says it to it alone. From a game, the
     // same record back, as a kick comes back: its player is not here.
     kFor,
-    // An Errand (server/commands/errand.hpp): a command line on its way between two games, or what one of them answers. A
-    // game to the hub, and the hub to the game the errand names.
-    kErrand,
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
     // A byte: whether nothing ticks from here on. Nobody is on, and has not been for long (Hub::watch_empty): each game saves its
     // world, and is led - which it is where there is something for it to do.
     kPause,
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
+    // ---- a game to a game that stands still for it (server/floor.hpp), and nothing else goes from game to game directly: what
+    // it is to do, and that it is done
+    kCall,
+    kAnswered,
+    // The data packs (server/packs/keeper.hpp). A game to the hub: a PackRequest, or a PackTaken; the hub to a game: a PackWord.
+    kPacks,
 };
 
 class Mail {
@@ -137,6 +141,8 @@ class Mail {
     // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
     // reactors' ports).
     base::Bell& bell(u32 owner) { return bells_[owner]; }
+    // Which game may have the others stand still (server/floor.hpp).
+    Floor& floor() { return floor_; }
 
     class Box {
       public:
@@ -161,6 +167,8 @@ class Mail {
         }
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
+        // ...of what was sent to one of them: a call to a game that waits for it (server/floor.hpp) is no word of this loop's.
+        void flush(u32 to);
         // How many records it has sent, ever: another number than a moment ago is something new for somebody.
         u32 sent() const { return sent_; }
         // For an owner that is about to sleep, for `most_ns` at the longest, until it is rung: what still waits for room in a
@@ -276,6 +284,7 @@ class Mail {
 
     u32 owners_, there_;
     std::unique_ptr<base::Bell[]> bells_;
+    Floor floor_;
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;

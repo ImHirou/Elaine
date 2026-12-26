@@ -10,7 +10,6 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "proto/packets.hpp"
-#include "server/commands/errand.hpp"
 #include "server/note.hpp"
 #include "server/save/player_data.hpp"
 #include "text/text.hpp"
@@ -57,6 +56,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       ops_(std::move(ops)),
       access_(shared.door().look()->access),
       access_files_(s),
+      packs_(world.packs, world.kept.packs, io_, box_),
       kept_(world.kept),
       loops_(mail.owners()) {
     for (u32 owner = kHub + 1; owner < mail.owners(); ++owner)
@@ -104,6 +104,7 @@ void Hub::run(const std::atomic<bool>& stop) {
     }
     // What the games handed over as they stopped is on the disk before the reactors stop - and what was still being read of
     // the whitelist, and the names of the last second.
+    packs_.finish();
     files_.finish();
     names_written_ns_ = 0;
     keep_access(base::now_ns());
@@ -138,6 +139,7 @@ void Hub::pass(u64 now) {
         }
     }
     if (!stop_sent_) read_console();
+    tend_packs();
     if (UNLIKELY(names_changed_)) tell_names();
     if (UNLIKELY(!started_)) start_games();
     watch_empty(now);
@@ -244,30 +246,6 @@ void Hub::read_mail(u32 game) {
                 box_.send(to, MailKind::kCrossed, {}, std::move(parcel));
                 break;
             }
-            // A command line between two games, or an answer to one: handed to the game it names.
-            case MailKind::kErrand: {
-                if (!parcel) break;
-                Errand& e = static_cast<Errand&>(*parcel);
-                // The games have been told to leave their loops: a line for another one is not done, and whoever waits for its
-                // answer - whose game has not said its last word, or it would have sent none - is told so.
-                if (UNLIKELY(stop_sent_) && is_game(owner_of_dimension(e.source.home)) &&
-                    (e.kind == Errand::kRun || (e.kind == Errand::kAct && e.voice == e.to && e.counts == 0))) {
-                    LOG_WARN("the server stops, and this is not done: /%s", e.line.c_str());
-                    base::ByteBuf text;
-                    text::Text::literal("The server stops, and this is not done: /" + e.line).encode(text);
-                    e.text.assign(text.data, text.data + text.len);
-                    e.kind = Errand::kSay, e.how = Errand::kFailure, e.to = e.source.home;
-                    box_.send(owner_of_dimension(e.to), MailKind::kErrand, {}, std::move(parcel));
-                    break;
-                }
-                const u32 to = owner_of_dimension(e.to);
-                if (!is_game(to) || to == game) {
-                    LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
-                    break;
-                }
-                box_.send(to, MailKind::kErrand, {}, std::move(parcel));
-                break;
-            }
             // A word of one game for another: to the one it names, to all the others, or to wherever the player
             // it is about is by now.
             case MailKind::kNote: {
@@ -284,6 +262,16 @@ void Hub::read_mail(u32 game) {
                         if (o.here && o.uuid == who && !loops_[o.game].stopped) box_.send(o.game, kind, bytes);
                 } else if (const u32 to = owner_of_dimension(note.to); is_game(to) && to != game && !loops_[to].stopped) {
                     box_.send(to, kind, bytes);
+                }
+                break;
+            }
+            case MailKind::kPacks: {
+                PackTaken taken;
+                if (parcel) {
+                    if (!stopping_) packs_.ask(game, std::unique_ptr<PackRequest>(static_cast<PackRequest*>(parcel.release())));
+                } else if (bytes.size() == sizeof taken) {
+                    std::memcpy(&taken, bytes.data(), sizeof taken);
+                    packs_.taken(game, taken.version);
                 }
                 break;
             }
@@ -892,6 +880,7 @@ void Hub::on_world(const WorldState& state) {
 void Hub::write_world() {
     if (info_.dir.empty() || !info_.writes) return;
     shared_.copy_to(kept_);
+    kept_.packs = packs_.config();
     const bool elsewhere = info_.spawn_elsewhere.has && (!spawn_.has || spawn_.stands_in);
     const std::string json = world_json(info_, elsewhere ? info_.spawn_elsewhere : spawn_, kept_);
     if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)
@@ -1105,6 +1094,17 @@ void Hub::start_games() {
     box_.set_loop(loop_);
 }
 
+// What a worker has read of the data packs is handed to the games, and the next that was asked for is begun.
+void Hub::tend_packs() {
+    u32 loops = 0, there = 0;
+    for (const u32 game : games_) {
+        if (loops_[game].stopped) continue;
+        there |= 1u << game;
+        if (!loops_[game].stands && !loops_[game].quiet) loops |= 1u << game;
+    }
+    packs_.tend(loops, there);
+}
+
 // A game that has not looped for ten seconds stands: the log says so, once - and again when it
 // ticks on. (Its players' clients time out; nobody else is held up: docs/conventions/dimensions.md,
 // "Stopping, and a game that stands".)
@@ -1134,6 +1134,7 @@ void Hub::watch_loops(u64 now) {
 void Hub::begin_stop() {
     if (stopping_) return;
     stopping_ = true;
+    packs_.stop();
     for (usize i = 0; i < joining_.size();) {
         Joining& j = joining_[i];
         if (j.state == Joining::kRouting) {

@@ -30,6 +30,7 @@ using base::kNsPerSec;
 void cmd::Listener::hear(const text::Text& message) {
     std::string said = nbt::to_utf8(message.plain());  // (what comes out of a tag may be Java's UTF-8)
     if (UNLIKELY(proto::utf16_units(said) < 0)) said = proto::mend_utf8(said);
+    const std::lock_guard<std::mutex> lock(mutex_);
     usize take = std::min(said.size(), kMostSaid - said_.size());
     while (take < said.size() && take > 0 && (static_cast<u8>(said[take]) & 0xC0) == 0x80) --take;  // (never half a letter)
     said_.append(said, 0, take);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <type_traits>
 
 #include "proto/gen/current.hpp"
 #include "proto/packets.hpp"
@@ -200,6 +201,9 @@ bool Scoreboard::Holder::drop(u32 number) {
 template <class P>
 u64 Scoreboard::State::log(const P& packet) {
     const u64 stands = told.add(packet);
+    // (What is no score is told where it stands among them: of an objective that is hidden and shown again the scores are said
+    // behind that.)
+    if constexpr (!std::is_same_v<P, cb::SetScore>) unheard = told.end();
     b.logged_.store(told.end(), std::memory_order_release);
     return stands;
 }
@@ -278,7 +282,6 @@ void Scoreboard::State::untrack(Kept& o) {
     for (u32 slot = 0; slot < display_slot::kCount; ++slot)
         if (shown[slot] == &o) log(cb::SetDisplayObjective{slot, o.o.name});
     o.tracked = false, --tracked;
-    unheard = told.end();  // (shown again in this very hold, its scores are said behind this)
 }
 
 // ServerScoreboard.setDisplayObjective
@@ -374,7 +377,7 @@ void Scoreboard::State::leave(std::string_view name) {
 Scoreboard::Scoreboard() : s_(std::make_unique<State>(*this)) {}
 Scoreboard::~Scoreboard() = default;
 
-Scoreboard::Held::Held(Scoreboard& board) : lock_(board.mutex_), s_(*board.s_) { s_.unheard = s_.told.end(); }
+Scoreboard::Held::Held(Scoreboard& board) : lock_(board.mutex_), s_(*board.s_) {}
 
 const Objective* Scoreboard::Held::objective(std::string_view name) const {
     const Kept* o = s_.objectives.find(name);
@@ -438,6 +441,11 @@ const Score* Scoreboard::Held::score(std::string_view holder, std::string_view o
     Holder* const who = s_.holders.find(holder);
     const Kept* const o = who ? s_.objectives.find(objective) : nullptr;
     const One* const s = o ? who->find(o->o.number) : nullptr;
+    return s ? &s->score : nullptr;
+}
+const Score* Scoreboard::Held::score(std::string_view holder, const Objective& objective) const {
+    Holder* const who = s_.holders.find(holder);
+    const One* const s = who ? who->find(objective.number) : nullptr;
     return s ? &s->score : nullptr;
 }
 u32 Scoreboard::Held::holders() const { return s_.holders.size(); }

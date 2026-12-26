@@ -85,42 +85,17 @@ void Game::Assorted::tend(Game& g) {
 void Game::Assorted::stop(Game& g) {
     const std::shared_ptr<Waits> w = std::static_pointer_cast<Waits>(g.assorted_);
     if (!w) return;
-    for (const Question& q : w->questions) g.not_done(found_again(g, q.source, q.who), q.line);
+    for (const Question& q : w->questions) g.not_done(q.source, q.line);
     stop_spreads(g, *w);
     g.assorted_.reset();
 }
 
-// (Of a line that another dimension has sent here - `execute in` - its source says who it is.)
-Uuid Game::Assorted::told(const Game& g, const cmd::Source& source) {
-    if (g.remote(source)) return source.player != cmd::kNone ? source.uuid : Uuid{};
-    const u32 pi = g.player_of(source);
-    return pi != kNone ? g.players_[pi].uuid : Uuid{};
-}
-
-// The source as it can be told something now: its player may have gone to another dimension since, and that one's game has it
-// (Game::on_errand finds it there by its UUID). Of nobody, and of somebody who has left: as it was.
-cmd::Source Game::Assorted::found_again(Game& g, const cmd::Source& source, const Uuid& who) {
-    cmd::Source now = source;
-    if (who == Uuid{}) return now;
-    if (const u32 row = g.ents_.find(who); row < g.players_.size()) {
-        now.home = cmd::Source::kHere;
-        now.player = row;
-        now.entity = g.ents_.handle(row);
-    } else if (const Roster::Row* const away = g.others_.who(who)) {
-        now.home = away->dimension;
-        now.uuid = who;
-    }
-    return now;
-}
-
-// CommandSourceStack.sendSuccess, sendFailure, some time after the line was run: to who ran it, wherever that is by then, and -
-// of what was done - to the operators.
-void Game::Assorted::answer(Game& g, const cmd::Source& source, const Uuid& who, const Text& text, bool success, bool broadcast) {
-    const cmd::Source now = found_again(g, source, who);
+// CommandSourceStack.sendSuccess, sendFailure, some time after the line was run - and, of what was done, to the operators.
+void Game::Assorted::answer(Game& g, const cmd::Source& source, const Text& text, bool success, bool broadcast) {
     if (success)
-        g.command_success(now, text, broadcast);
+        g.command_success(source, text, broadcast);
     else
-        g.command_failure(now, text);
+        g.command_failure(source, text);
 }
 
 }  // namespace server

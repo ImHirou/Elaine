@@ -119,6 +119,8 @@ void put_uuid(nbt::Writer& w, std::string_view name, Uuid id);
 // False: no block of that name. (Where a file is older than 26.x the two are its "Name" and its "Properties".)
 bool block_state_of(nbt::Tag state, world::BlockState& out, std::string_view id_key = "id",
                     std::string_view properties_key = "properties");
+// EntityType.CODEC, of an `id`: an identifier, minecraft's own where it names no namespace. world::kNoId: none is called that.
+u32 entity_type_of(nbt::Tag id);
 bool uuid_of(nbt::Tag tag, Uuid& out);  // false: no four ints
 // UUIDUtil.CODEC_SET and CODEC_LINKED_SET where a field is lenientOptionalFieldOf: a list of UUIDs, each kept once. False - and
 // none - as soon as the codec complains: of one that is not four ints exactly, of what is no list.

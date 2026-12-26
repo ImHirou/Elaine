@@ -118,10 +118,21 @@ struct Game::Tables {
     static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked);
     static bool chest_waits(Game& g, proto::BlockPos pos);
     static bool again(const Game& g);  // what is carried out now has waited: the places are known
+    // The lines whose places are known by now, where a game's lines are run (Game::run); and when the server stops: they are not
+    // done.
+    static void run_lines(Game& g);
+    static bool lines_ready(const Game& g);
+    static void stop_lines(Game& g);
+    // What is carried out from here on has not waited: another game's, that this one does in the middle of its own
+    // (Game::ForAnother). What it was: to be given back.
+    static const void* carrying_out(Game& g, const void* what);
 
     // ---- /loot and /compute (server/commands/loot.cpp)
     static i32 loot(cmd::Invocation& in);
     static i32 compute(cmd::Invocation& in);
+    // ...and what `/data modify ... compute` puts there: an int or a float, as a tag (type, payload). False: Invocation::fail has
+    // said why not.
+    static bool computed(cmd::Invocation& in, base::ByteBuf& out);
     // What `/loot` drops, for a line that several games carry out (Game::line_stacks), and by which table it says it was.
     static bool drops(cmd::Invocation& in, std::vector<ItemStack>& out, std::string& table);
     static bool pack_drops(cmd::Invocation& in, std::vector<u8>& out);
@@ -144,6 +155,8 @@ struct Game::Tables {
         static bool container(cmd::Invocation& in, proto::BlockPos pos);  // BlockItemAccessor.getContainer, of a target
         static i32 say(cmd::Invocation& in, u32 n, text::Text single, std::string_view multiple, const std::string* table);
     };
+
+    static bool compute_from(cmd::Invocation& in, Asked& asked);
 
     friend struct TableWaits;
     struct Waiting;

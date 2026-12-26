@@ -34,7 +34,7 @@ def _advancements_rest(*clients: Client, ticks: int = 4) -> None:
 
 
 def _advancements_say(c: Client, line: str, *others: Client) -> dict:
-    """/advancement, and the one thing it answers - some loops later, if it is about somebody in another dimension. What comes of it
+    """/advancement, and the one thing it answers. What comes of it, of somebody in another dimension with that one's loop,
     has come by then, to `others` too."""
     mark = len(c.chat)
     c.send("chat_command", mc.mc_str("advancement " + line))

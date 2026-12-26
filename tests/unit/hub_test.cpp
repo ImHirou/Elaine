@@ -17,7 +17,6 @@
 #include "base/clock.hpp"
 #include "cfb8_ref.hpp"
 #include "net/reactor.hpp"
-#include "server/commands/errand.hpp"
 #include "server/everyone.hpp"
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
@@ -127,41 +126,6 @@ struct Rig {
 };
 
 }  // namespace
-
-// A line for a game that has been told to stop is not done, and who sent it is told so - not left with an answer of nothing,
-// which is what is said of one that was done. What another game answers goes on its way still.
-TEST(Hub, ALineForAnotherGameIsNotDoneOnceTheServerStops) {
-    Rig rig;
-    const auto errand = [](u8 kind) {
-        auto e = std::make_unique<Errand>();
-        e->kind = kind;
-        e->from = 0, e->to = 1;
-        e->source.home = 0;
-        e->line = "execute in the_nether run kill";
-        return e;
-    };
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
-    rig.one.send(kHub, MailKind::kStopAsked);
-    rig.pass();
-    std::vector<Got> got = read_mail(rig.two);
-    ASSERT_EQ(got.size(), 2u);  // (sent before that: that game finds it as it leaves its loop, ahead of the word to stop)
-    EXPECT_EQ(got[0].kind, MailKind::kErrand);
-    EXPECT_EQ(got[1].kind, MailKind::kStop);
-    EXPECT_EQ(read_mail(rig.one).size(), 1u);
-
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kSay));
-    rig.pass(2);
-    got = read_mail(rig.two);
-    ASSERT_EQ(got.size(), 1u);
-    EXPECT_EQ(static_cast<const Errand&>(*got[0].parcel).kind, Errand::kSay);
-    got = read_mail(rig.one);
-    ASSERT_EQ(got.size(), 1u);
-    const Errand& told = static_cast<const Errand&>(*got[0].parcel);
-    EXPECT_EQ(told.kind, Errand::kSay);
-    EXPECT_EQ(told.how, Errand::kFailure);
-    EXPECT_EQ(text::Text::encoded(told.text).plain(), "The server stops, and this is not done: /execute in the_nether run kill");
-}
 
 // ---------------------------------------------------------------------------- what the server is set to
 
@@ -402,6 +366,9 @@ TEST(Hub, ASaveIsDoneWhenEveryGameHasHandedOverAndTheDiskHasIt) {
     EXPECT_EQ(got[0].id, 11u);
     EXPECT_EQ(got[0].ok, 0u);
     // ...and one that has left its loop is not asked at all.
+    std::vector<SaveWord> before = words_of(rig.two, MailKind::kSaveAll);  // (which it was until now: nobody has read that)
+    ASSERT_EQ(before.size(), 3u);
+    EXPECT_EQ(before.back().id, 11u);
     rig.two.send(kHub, MailKind::kStopped);
     rig.pass(now);
     rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{12, 0, 0, 1});

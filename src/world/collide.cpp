@@ -386,6 +386,7 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     kind = own_box ? physics::kShapeBox : physics::kShapeCube;
                 } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
                            UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
+                    if (who.placing) continue;  // "if (context.isPlacement()) return Shapes.empty()"
                     // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it and does not
                     // sneak; to who is not, the floor of a piece that hangs with nothing under it - if they are above
                     // that - and nothing else.
@@ -726,16 +727,37 @@ bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
     return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
-bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who) {
-    return block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
-        if (c.shape == 0) return !intersects(c.box, old);
-        const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
-        for (u32 x = 0; x < v.n[0]; ++x)
-            for (u32 y = 0; y < v.n[1]; ++y)
-                for (u32 z = 0; z < v.n[2]; ++z)
-                    if (v.full(static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)) &&
-                        intersects({{v.at(0, x), v.at(1, y), v.at(2, z)}, {v.at(0, x + 1), v.at(1, y + 1), v.at(2, z + 1)}}, old))
-                        return false;
+bool boxes_join(const Aabb& shape, const Aabb& box) {
+    return cells_meet(shape.min[0], shape.max[0], box.min[0], box.max[0]) &&
+           cells_meet(shape.min[1], shape.max[1], box.min[1], box.max[1]) &&
+           cells_meet(shape.min[2], shape.max[2], box.min[2], box.max[2]);
+}
+
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, u32 near, Who who) {
+    BoxShape was;
+    const auto met_before = [&](const Collider& c) {
+        if (c.shape != 0) return join_is_not_empty(voxels_of(c.shape, c.x, c.y, c.z), was.v);
+        if (LIKELY(was.plain)) return boxes_join(c.box, old);
+        static constexpr unsigned long long kOneCell = 1;
+        const double coords[6] = {c.box.min[0], c.box.max[0], c.box.min[1], c.box.max[1], c.box.min[2], c.box.max[2]};
+        return join_is_not_empty({{coords, coords + 2, coords + 4}, {0.0, 0.0, 0.0}, {1, 1, 1}, &kOneCell}, was.v);
+    };
+    return block_collisions<false>(w, box, near, who, [&](const Collider& c) {
+        if (!was.made) make_box_shape(old, was);
+        if (was.empty) return true;
+        if (LIKELY(met_before(c))) return false;
+        // What a piston is moving, and a shulker box whose lid is not down, are one shape of several boxes, and each of those
+        // came here by itself: one it was in already is one of a shape it was in.
+        const BlockState s = w.block(c.x, c.y, c.z);
+        if (LIKELY(!(physics::kMaterials[physics::kState[s] >> physics::kMaterialShift].flags & physics::kMovingShape)))
+            return true;
+        double boxes[Dimension::kMovingBoxes][6];
+        const i32 count = w.moving_shape(c.x, c.y, c.z, s, boxes);
+        for (i32 i = 0; i < count; ++i) {
+            Collider part = c;
+            part.box = {{boxes[i][0], boxes[i][1], boxes[i][2]}, {boxes[i][3], boxes[i][4], boxes[i][5]}};
+            if (met_before(part)) return false;
+        }
         return true;
     });
 }

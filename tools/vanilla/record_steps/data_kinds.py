@@ -35,7 +35,7 @@ BLOCKS = (
     ("enchanting_table", "", '{CustomName:"Magic"}', ("CustomName",)),
     ("conduit", "", "{Target:[I;1,2,3,4]}", ("Target",)),
     ("suspicious_sand", "", '{item:{id:"stone"}}', ("item",)),
-    ("vault", "", '{config:{activation_range:3d,deactivation_range:4d}}', ("config",)),
+    ("vault", "", '{config:{activation_range:3d,deactivation_range:4d}}', ()),        # (when it looks again is a time of its world, once it has looked)
     ("creaking_heart", "", "{creaking:[I;1,2,3,4]}", ("creaking",)),
 )
 
@@ -147,11 +147,11 @@ def record(p) -> dict:
             def shows() -> dict:
                 return dict(seen[0].data) if seen else {}
 
-            def step(name: str, line: str) -> None:
+            def step(name: str, line: str, also: tuple = ()) -> None:
                 """The line, what is read of it, and what of its data B was told is another by the end of the next tick."""
                 before = shows()
                 said = p.said(a, "data " + line)
-                then = asked(target, asks)
+                then = asked(target, (*asks, *also))
                 p.run(1)
                 now = shows()
                 out[part].append((name, {"said": said, "then": then, "told": {i: v for i, v in sorted(now.items()) if before.get(i) != v},
@@ -161,8 +161,7 @@ def record(p) -> dict:
             step(f"{kind}, again", f"merge {target} {merge}")
             for path in gone:
                 step(f"{kind} without {path}", f"remove {target} {path}")
-            step(f"{kind}, somewhere else", f"merge {target} {{Pos:[{x + 2.5}d,{y}d,{z + 2.5}d],Rotation:[90f,10f],Motion:[0d,0d,0d]}}")
-            out[part].append((f"{kind}: there", asked(target, ("Pos[0]", "Rotation"))))
+            step(f"{kind}, somewhere else", f"merge {target} {{Pos:[{x + 2.5}d,{y}d,{z + 2.5}d],Rotation:[90f,10f],Motion:[0d,0d,0d]}}", ("Pos[0]", "Rotation"))
         p.console("kill @e[type=!player]")
         p.run(22)
         untold(part)

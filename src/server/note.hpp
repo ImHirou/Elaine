@@ -22,8 +22,13 @@
 //   kMapPart    ...which is this: a MapPart and its bytes (server/items/maps.hpp), for the game that watches.
 //   kMapBanner  a map that is not game `from`'s was used on a banner there (MapItem.useOn): a MapBannerSaid and its name
 //               (server/items/maps.hpp), for the game whose map it is - for every other, while `from` does not know whose.
-//   kSays       a system message for the player `who`, who is elsewhere (ServerPlayer.sendSystemMessage): its text, encoded
-//               (TamableAnimal.die: what an animal of its died of - server/mobs/tame.cpp).
+//   kSays       something for the player `who`, who is elsewhere to read. `whole`: a system message, its text encoded
+//               (ServerPlayer.sendSystemMessage; TamableAnimal.die: what an animal of its died of - server/mobs/tame.cpp), or a
+//               chat message (sendChatMessage; `/msg`): the frame of one that is nobody's, or, of a player's, what
+//               MailKind::kChat has.
+//   kSeeks      a spectator, `who`, wants to be where the entity is whose UUID follows (teleport_to_entity), and that is not in
+//               its dimension: to the game that has it, if it is a player, or to every other.
+//   kSeen       ...here it is: `x`, `y`, `z`, and its yaw and its pitch behind the note. To the game that asked.
 //   kHookGone   the fishing hook `hook` is no more (server/entities/fishing.cpp). To the game that has it: its player, who is
 //               elsewhere, has drawn it in from there. To the game that has its player `who`: it went by itself.
 //   kPlaceFree  who held a point of interest of dimension `to` gives it back from another one: a villager whose bed or workplace
@@ -34,7 +39,20 @@
 namespace server {
 
 struct Note {
-    enum Kind : u8 { kPull, kOwnerDied, kMapWatch, kMapPart, kMapBanner, kHookGone, kSeesCredits, kSays, kPlaceFree };
+    enum Kind : u8 {
+        kPull,
+        kOwnerDied,
+        kMapWatch,
+        kMapPart,
+        kMapBanner,
+        kHookGone,
+        kSeesCredits,
+        kSays,
+        kPlaceFree,
+        kSeeks,
+        kSeen,
+    };
+    enum Says : u8 { kText, kFrame, kWords };             // kSays, `whole`
     enum To : u8 { kEveryOther = 0xFF, kWhoHas = 0xFE };  // ...or a dimension's index
     u8 kind = 0;
     u8 from = 0;  // the dimension that wrote it
@@ -48,7 +66,7 @@ struct Note {
     double x = 0, y = 0, z = 0;
     u8 home = 0;
     u8 mite = 0, cooldown = 0;
-    u8 whole = 0;  // kMapWatch
+    u8 whole = 0;  // kMapWatch, kSays
     u8 pad[4] = {};
     u64 hook = 0;  // kHookGone: an entity::Handle, which names the dimension it is one of
 };

@@ -255,6 +255,7 @@ constexpr TypeName kTypes[] = {
     {"template", Type::kTemplate},
     {"template_rotation", Type::kTemplateRotation},
     {"template_mirror", Type::kTemplateMirror},
+    {"function", Type::kFunction},
     {"int_range", Type::kIntRange},
     {"uuid", Type::kUuid},
     {"enchantment", Type::kEnchantment},
@@ -264,6 +265,10 @@ constexpr TypeName kTypes[] = {
     {"int_provider", Type::kIntProvider},
     {"float_provider", Type::kFloatProvider},
     {"slot", Type::kSlot},
+    {"hex_color", Type::kHexColor},
+    {"float_range", Type::kFloatRange},
+    {"swizzle", Type::kSwizzle},
+    {"heightmap", Type::kHeightmap},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -274,6 +279,29 @@ i32 java_round(float v) {
     if (v != v) return 0;
     const double r = std::floor(static_cast<double>(v) + 0.5);
     return r <= -2147483648.0 ? INT32_MIN : r >= 2147483647.0 ? INT32_MAX : static_cast<i32>(r);
+}
+
+// Integer.parseInt(s, begin, end, 16), of a word that has no other characters than an unquoted string may have - so a sign is one
+// of a number's here too: "-1+1F0" is three of them. False, with what the exception says: what stands there is none.
+bool parse_hex(std::string_view s, i32& out, std::string& why) {
+    usize at = 0;
+    const bool negative = s[0] == '-';
+    if (negative || s[0] == '+') ++at;
+    out = 0;
+    for (bool first = true; first || at < s.size(); ++at, first = false) {
+        const char c = at < s.size() ? s[at] : ' ';
+        const i32 digit = c >= '0' && c <= '9'   ? c - '0'
+                          : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                          : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                 : -1;
+        if (digit < 0) {  // NumberFormatException.forCharSequence
+            why = "Error at index " + std::to_string(at) + " in: \"" + std::string(s) + "\"";
+            return false;
+        }
+        out = out * 16 + digit;
+    }
+    if (negative) out = -out;
+    return true;
 }
 
 // TimeArgument.UNITS: how many ticks a unit is; 0 for what is none.
@@ -503,7 +531,7 @@ u32 Registry::find(std::string_view path) const {
     return node;
 }
 
-bool Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain, std::string& err) {
+bool Registry::redirect(std::string_view path, Level level, std::string_view target, Onward how, Handler run, std::string& err) {
     const u32 to = find(target);
     if (to == kNone) {
         err = "there is no '" + std::string(target) + "' to go on at";
@@ -513,24 +541,31 @@ bool Registry::redirect(std::string_view path, Level level, std::string_view tar
         err = "a line that redirects is one path";
         return false;
     }
-    if (!add(path, level, nullptr, nullptr, err)) return false;
+    if (!add(path, level, run, nullptr, err)) return false;
     const u32 from = find(path);
     if (from == kNone || from == 0 || !nodes_[from].children.empty()) {
         err = "'" + std::string(path) + "' has more behind it: it cannot go on elsewhere";
         return false;
     }
     nodes_[from].redirect = to;
-    nodes_[from].chain = chain;
+    nodes_[from].onward = how;
     ++version_;
     return true;
 }
 
-void Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain) {
+void Registry::redirect(std::string_view path, Level level, std::string_view target, Onward how, Handler run) {
     std::string err;
-    if (!redirect(path, level, target, chain, err)) {
+    if (!redirect(path, level, target, how, run, err)) {
         LOG_ERROR("command '%.*s': %s", static_cast<int>(path.size()), path.data(), err.c_str());
         std::abort();
     }
+}
+
+void Registry::end(std::string_view path, Level level, Stage what) {
+    add(path, level, [](Invocation&) -> i32 { return 0; });
+    const u32 at = find(path);
+    DCHECK(at != kNone && at != 0);
+    nodes_[at].onward.stage = what;
 }
 
 bool Registry::remove(std::string_view name) {
@@ -553,6 +588,7 @@ struct Registry::Reading {
     void* user = nullptr;
     u32 cursor = 0;
     u32 last_node = 0;
+    u32 goes_on = kNone;  // it ends at a node that redirects, with more behind it: the node to go on at (read_on)
     std::vector<Error> errors;
 };
 
@@ -741,6 +777,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(at);
             break;
         }
+        case Type::kFunction:     // FunctionArgument.parse, the same way
         case Type::kStructure: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
@@ -957,6 +994,30 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kIntRange: ok = parse_int_range(line, r.at, out.range, err); break;
+        case Type::kFloatRange: ok = parse_float_range(line, r.at, out.range, err); break;
+        case Type::kSwizzle: {  // SwizzleArgument.parse: the error stands behind the letter that is none, or that came before
+            out.integer = 0;
+            while (r.can_read() && r.peek() != ' ') {
+                const char letter = r.s[r.at++];
+                const i32 bit = letter >= 'x' && letter <= 'z' ? 1 << (letter - 'x') : 0;
+                if (bit == 0 || (out.integer & bit)) {
+                    err = error_at(r, Text::translatable("arguments.swizzle.invalid"));
+                    return false;
+                }
+                out.integer |= bit;
+            }
+            break;
+        }
+        case Type::kHeightmap: {  // StringRepresentableArgument.parse: the error stands behind the word
+            const std::string_view name = read_unquoted(r);
+            const auto at = std::find(std::begin(kHeightmaps), std::end(kHeightmaps), name);
+            if (at == std::end(kHeightmaps)) {
+                err = error_at(r, Text::translatable("argument.enum.invalid").arg(name));
+                return false;
+            }
+            out.integer = static_cast<i32>(at - std::begin(kHeightmaps));
+            break;
+        }
         case Type::kUuid: ok = parse_uuid_argument(line, r.at, out.uuid, err); break;
         case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
@@ -977,6 +1038,28 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
                 return false;
             }
             out.integer = static_cast<i32>(id);
+            break;
+        }
+        case Type::kHexColor: {  // HexColorArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const usize digits = out.text.size() / 3;
+            if (out.text.size() != 3 && out.text.size() != 6) {
+                err = error_at(r, Text::translatable("argument.hexcolor.invalid").arg(out.text));
+                return false;
+            }
+            // "ARGB.color(Integer.parseInt(colorString, 0, 2, 16), ...)", or of three digits "duplicateDigit(...)", each * 17. A
+            // NumberFormatException is caught by nobody but ArgumentCommandNode's caller: "Could not parse command".
+            u32 color = 0xFF;
+            for (usize at = 0; at < out.text.size(); at += digits) {
+                i32 channel;
+                std::string why;
+                if (!parse_hex(std::string_view(out.text).substr(at, digits), channel, why)) {
+                    err = error_at(r, Text::translatable("command.exception").arg(why));
+                    return false;
+                }
+                color = color << 8 | (static_cast<u32>(digits == 1 ? channel * 17 : channel) & 0xFF);
+            }
+            out.integer = static_cast<i32>(color);
             break;
         }
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
@@ -1035,7 +1118,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
 }
 
 // CommandDispatcher.parseNodes
-void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, const Reading& so_far, Reading& out) const {
+void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const {
     const Node& parent = nodes_[node];
     // CommandNode.getRelevantNodes: a literal child spelled exactly like the next word is the
     // only candidate; otherwise the arguments are, in the order they were added.
@@ -1045,14 +1128,21 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
     u32 literal = kNone;
     for (const u32 c : parent.children)
         if (nodes_[c].kind == Node::kLiteral && nodes_[c].name == word) literal = c;
+    const auto tried = [&](u32 c) {
+        const Node& n = nodes_[c];
+        return (literal != kNone ? c == literal : n.kind == Node::kArgument) && n.level <= level;  // canUse
+    };
+    // (What was read so far is the last one's own that is tried - the only one, as a rule: a copy for each node of a line would
+    // be the square of them, and a step is eight hundred bytes.)
+    u32 last = kNone;
+    for (const u32 c : parent.children)
+        if (tried(c)) last = c;
 
     std::vector<Error> errors;
     std::vector<Reading> potentials;
     for (const u32 c : parent.children) {
+        if (!tried(c)) continue;
         const Node& n = nodes_[c];
-        if (literal != kNone ? c != literal : n.kind != Node::kArgument) continue;
-        if (n.level > level) continue;  // canUse
-        Reading reading = so_far;
         u32 at = cursor;
         Error err;
         bool ok = true;
@@ -1072,6 +1162,7 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
             continue;
         }
         step.end = at;
+        Reading reading = c == last ? std::move(so_far) : Reading(so_far);
         reading.steps.push_back(std::move(step));
         reading.run = n.run;  // withCommand: also when the node has none
         reading.user = n.user;
@@ -1081,28 +1172,24 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
         if (at + (n.redirect == kNone ? 2u : 1u) <= line.size()) {
             ++at;  // the separator
             if (n.redirect != kNone) {
-                // A new context under the node redirected to; its command is the one that counts.
-                Reading child;
-                child.cursor = at;
-                Reading deeper;
-                parse_nodes(n.redirect, line, at, level, child, deeper);
-                reading.steps.insert(reading.steps.end(), std::make_move_iterator(deeper.steps.begin()),
-                                     std::make_move_iterator(deeper.steps.end()));
-                reading.run = deeper.run;
-                reading.user = deeper.user;  // (last_node stays the redirecting node: the top context ends there)
-                reading.cursor = deeper.cursor;
-                reading.errors = std::move(deeper.errors);
+                // A new context under the node redirected to; its command is the one that counts. (Vanilla reads on in here, a
+                // call inside of a call for each stage of the line. This one is ended, and gone on with by who asked: read_on.)
+                reading.cursor = at;
+                reading.goes_on = n.redirect;
                 out = std::move(reading);
                 return;
             }
             Reading deeper;
-            parse_nodes(c, line, at, level, reading, deeper);
+            parse_nodes(c, line, at, level, std::move(reading), deeper);
             potentials.push_back(std::move(deeper));
         } else {
             potentials.push_back(std::move(reading));
         }
     }
     if (!potentials.empty()) {
+        // (Of several the one is taken that comes further, so each is read to its end. No line of the server's own has that.)
+        if (UNLIKELY(potentials.size() > 1))
+            for (Reading& p : potentials) read_on(line, level, p);
         // The reading that used the whole line comes first, then one without errors; otherwise
         // the first that was tried.
         std::stable_sort(potentials.begin(), potentials.end(), [&](const Reading& a, const Reading& b) {
@@ -1113,14 +1200,38 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
         out = std::move(potentials[0]);
         return;
     }
-    out = so_far;
+    out = std::move(so_far);
     out.cursor = cursor;
     out.errors = std::move(errors);
 }
 
+// ...and on: one context behind the other, each from the node that the one before it goes on at. Whether it can be run, and what
+// is wrong with it, is the last one's to say; `last_node` stays where the first ended (ParseResults.getContext().getNodes()).
+void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
+    for (u32 stages = 1; r.goes_on != kNone; ++stages) {
+        const u32 from = std::exchange(r.goes_on, kNone);
+        if (stages > kMostStages) {
+            r.run = nullptr;
+            r.errors.clear();
+            r.errors.push_back({Text::literal("This line has more parts than this server reads"), -1});
+            return;
+        }
+        Reading begin, next;
+        begin.cursor = r.cursor;
+        parse_nodes(from, line, r.cursor, level, std::move(begin), next);
+        r.steps.insert(r.steps.end(), std::make_move_iterator(next.steps.begin()), std::make_move_iterator(next.steps.end()));
+        r.run = next.run;
+        r.user = next.user;
+        r.cursor = next.cursor;
+        r.goes_on = next.goes_on;
+        r.errors = std::move(next.errors);
+    }
+}
+
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
     Reading start, got;
-    parse_nodes(0, line, 0, level, start, got);
+    parse_nodes(0, line, 0, level, std::move(start), got);
+    read_on(line, level, got);
     out.steps = std::move(got.steps);
     out.any = !out.steps.empty();
     out.last_node = got.last_node;
@@ -1141,6 +1252,23 @@ void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
         return;
     }
     out.run = got.run;
+}
+
+std::string error_text(const Error& error, std::string_view line) {
+    std::string out = error.message.plain();
+    if (error.cursor < 0) return out;
+    // (Java's characters are UTF-16 units: ten of those, and as many before the place are its number.)
+    const usize cursor = std::min(line.size(), static_cast<usize>(error.cursor));
+    usize from = cursor;
+    for (u32 units = 0; from > 0 && units < 10;) {
+        do --from;
+        while (from > 0 && (static_cast<u8>(line[from]) & 0xC0) == 0x80);
+        units += (static_cast<u8>(line[from]) & 0xF8) == 0xF0 ? 2 : 1;
+    }
+    out += " at position " + std::to_string(proto::utf16_length(line.substr(0, cursor))) + ": ";
+    if (from > 0) out += "...";
+    out += line.substr(from, cursor - from);
+    return out + "<--[HERE]";
 }
 
 // Commands.finishParsing: "...stone extra<--[HERE]" - grey, clickable back into the chat box.
@@ -1197,6 +1325,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
                                              : !n.offers.empty()           ? "minecraft:ask_server"
                                              : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+                                             : n.type == Type::kFunction   ? "minecraft:ask_server"
                                              : n.type == Type::kSound      ? "minecraft:available_sounds"
                                              : n.type == Type::kSummonable ? "minecraft:summonable_entities"
                                              : n.type == Type::kPostEffect ? "minecraft:post_effects"
@@ -1282,6 +1411,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
                 case Type::kTeam: p = put_varint(p, argument::kTeam); break;
                 case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
+                case Type::kHexColor: p = put_varint(p, argument::kHexColor); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
@@ -1295,6 +1425,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kDamageType: p = put_str(put_varint(p, argument::kResource), "minecraft:damage_type"); break;
                 case Type::kEnchantment: p = put_str(put_varint(p, argument::kResource), "minecraft:enchantment"); break;
                 case Type::kIntRange: p = put_varint(p, argument::kIntRange); break;
+                case Type::kFloatRange: p = put_varint(p, argument::kFloatRange); break;
+                case Type::kSwizzle: p = put_varint(p, argument::kSwizzle); break;
+                case Type::kHeightmap: p = put_varint(p, argument::kHeightmap); break;
                 case Type::kUuid: p = put_varint(p, argument::kUuid); break;
                 case Type::kMobEffect: p = put_str(put_varint(p, argument::kResource), "minecraft:mob_effect"); break;
                 case Type::kStructure:
@@ -1333,6 +1466,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTemplate: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
                 case Type::kTemplateMirror: p = put_varint(p, argument::kTemplateMirror); break;
+                case Type::kFunction: p = put_varint(p, argument::kFunction); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1354,7 +1488,8 @@ bool suggests_word(std::string_view typed, std::string_view word) { return match
 // children offers for that word, and all of it as one list (Suggestions.merge).
 void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const {
     Reading begin, got;
-    parse_nodes(0, line, 0, level, begin, got);
+    parse_nodes(0, line, 0, level, std::move(begin), got);
+    read_on(line, level, got);
     const std::vector<Parsed::Step>& steps = got.steps;
     const u32 cursor = static_cast<u32>(line.size());
     u32 parent = 0, start = 0;
@@ -1405,7 +1540,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
             for (const std::string& text : asked)
-                if (matches_sub_str(typed, lower(text))) offer(start, text);
+                // (An identifier is held against what is typed as one: suggestResource.)
+                if (n.type == Type::kIdentifier ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text)))
+                    offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
@@ -1422,9 +1559,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement || n.type == Type::kStorage || n.type == Type::kStopwatch ||
-                   n.type == Type::kFeature || n.type == Type::kStructureKey || n.type == Type::kTemplatePool ||
-                   n.type == Type::kTemplate ||
+                   n.type == Type::kAdvancement || n.type == Type::kFunction || n.type == Type::kStorage ||
+                   n.type == Type::kStopwatch || n.type == Type::kFeature || n.type == Type::kStructureKey ||
+                   n.type == Type::kTemplatePool || n.type == Type::kTemplate ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1482,6 +1619,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kTeamColor) {  // TeamColorArgument.listSuggestions
             for (const std::string_view name : kTeamColors)
                 if (matches_sub_str(typed, name)) offer(start, name);
+        } else if (n.type == Type::kHexColor) {  // HexColorArgument.listSuggestions: its EXAMPLES
+            for (const std::string_view example : {"F00", "FF0000"})
+                if (matches_sub_str(typed, lower(example))) offer(start, example);
         } else if (n.type == Type::kScoreHolder || n.type == Type::kScoreHolders) {  // SUGGEST_SCORE_HOLDERS
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1503,6 +1643,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kDisplaySlot) {
             for (const std::string_view slot : display_slot::kNames)
                 if (matches_sub_str(typed, slot)) offer(start, slot);
+        } else if (n.type == Type::kHeightmap) {
+            for (const std::string_view kind : kHeightmaps)
+                if (matches_sub_str(typed, kind)) offer(start, kind);
         } else if (n.type == Type::kParticle || n.type == Type::kDialog) {  // suggestResource: the registry's elements
             for (const std::string_view name : n.type == Type::kParticle ? particle_names() : item::dialog_names())
                 if (suggests_resource(typed, name)) offer(start, name);

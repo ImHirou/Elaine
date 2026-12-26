@@ -105,13 +105,13 @@ bool Game::block_entity_shows(BlockPos pos, cb::BlockEntityData& out) const {
 }
 
 // Level.getEntities(null, box): every entity whose box meets `box` - what lies, flies, stands, hangs or is dying - but who
-// watches (NO_SPECTATORS), as rows, in no order that anybody asks about.
-void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows) const {
+// watches (NO_SPECTATORS), as rows, in no order that anybody asks about. (`spectators`: they too - a selector finds them.)
+void Game::entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators) const {
     rows.clear();
     const u32 np = static_cast<u32>(players_.size());
     const auto add = [&](u32 slot) {
         const u32 row = ents_.by_slot(slot);
-        if (row < np && players_[row].spectator()) return;
+        if (row < np && !spectators && players_[row].spectator()) return;
         if (in_search(row, box) && world::intersects(box_of(row), box)) rows.push_back(row);
     };
     const auto of_pushed = [&](const PushGrid& grid, float half_width) {
@@ -310,8 +310,11 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         };
         item_took_ = u.hand != 0 || only_takes_items(block.kind);  // (the off hand is asked useItemOn alone)
         put_out_of_hand_.reset();
+        const entity::Handle who = ents_.handle(pi);
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
         using_ = nullptr;
+        // (A sign's command may have taken players out, this one or one whose row it has now: the click is over.)
+        if (UNLIKELY(ents_.resolve(who) != pi)) return;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
         // (Whoever is none is told of: with the stack as it was before, "usedItemStack = itemStack.copy()".)

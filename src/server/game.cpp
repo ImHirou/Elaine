@@ -13,8 +13,12 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/run.hpp"
 #include "server/custom_click.hpp"
+#include "server/items/loot_level.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
@@ -239,6 +243,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
@@ -344,6 +349,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
+    run_ = std::make_unique<Run>(*this);
+    Packs::begin(*this);
 }
 
 Game::~Game() {
@@ -397,6 +404,7 @@ void Game::run() {
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
         awards_ = 0;
+        gone_.clear();  // (of what other games had done here since the last loop)
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
@@ -404,7 +412,12 @@ void Game::run() {
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
         reading_ = true;
-        for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        {
+            // (Where a line of these needs another dimension, that one stands until the last of them is done: ten wait for it
+            // once.)
+            const InOneGo packets(*this);
+            for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        }
         reading_ = false;
         if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
         if (UNLIKELY(!strongholds_.waiting.empty()) && strongholds_known()) throw_waiting_eyes();
@@ -422,6 +435,7 @@ void Game::run() {
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
+        listen();                                     // (behind this loop's own commands, with everybody here who has come)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -433,6 +447,8 @@ void Game::run() {
         // what somebody typed.)
         if (LIKELY(!paused_)) rate_.tick();
         const bool runs = rate_.runs_normally() && !paused_;
+        // MinecraftServer.tickChildren begins with "getFunctions().tick()": what the packs' `load` and `tick` name.
+        if (UNLIKELY(functions_tick_) && runs) Packs::tick(*this);
         tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
         tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
         if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
@@ -446,6 +462,9 @@ void Game::run() {
             // (ServerChunkCache.tickChunks) the random ticks.
             world_.set_time(++time_);
             handling_tick_ = true;
+            // (tickTime ends with it: "this.server.getScheduledEvents().tick(this.server, time)" - of the one level whose time it
+            // is.)
+            if (dimension_ == kOverworldDimension && shared_.timers().due(static_cast<i64>(time_))) Packs::tick_timers(*this);
             run_block_ticks();
             // (By the option world.fluids nothing flows: what asked for its tick waits for it, in its chunk's file too.)
             if (LIKELY(has_.fluids)) run_fluid_ticks();
@@ -525,7 +544,10 @@ void Game::run() {
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
-        run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
+        listen();
+        run_held();  // (the lines that waited for Mojang: server/commands/errands.cpp)
+        if (UNLIKELY(Tables::lines_ready(*this))) Tables::run_lines(*this);  // (...and for the places of their maps)
+        say_owed();
         if (UNLIKELY(assorted_ != nullptr)) Assorted::tend(*this);
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
@@ -545,6 +567,7 @@ void Game::run() {
             commands_sent_ = commands_.version();
         }
         tell_scoreboard();  // what this loop counted, and what the other dimensions wrote of it since the last
+        Locator::tick(*this);
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
@@ -606,11 +629,7 @@ void Game::run() {
             await_begin(due);
             if (UNLIKELY(paused_)) next = base::now_ns();  // (that was no tick that took long: nothing is made up for)
         } else if (due) {
-            // Until the next tick. What the workers finish meanwhile is taken as it comes: a chunk
-            // that is made in stages goes on to its next stage now, not a tick later - which would
-            // be a tick a stage, with the workers idle in between.
-            while (workers_.in_flight() != 0 && workers_.wait(next)) workers_.poll(next);
-            if (base::now_ns() < next) base::sleep_until_ns(next);
+            rest(next);
         }
     }
     stop_with_the_hub();
@@ -646,6 +665,7 @@ void Game::prepare_tracker() {
         const ChunkSender& cs = senders_[pi];
         pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
         elsewhere |= ents_.flags[pi] & (entity::flag::kCameraAway | entity::flag::kMounted);
+        if (ents_.flags[pi] & entity::flag::kMoved) waypoints_.nudge(pi);  // (ServerChunkCache.move, before the tracker forgets)
     }
     tracker_.set_pending_chunks(pending_views_.data());
     // Who looks through whom, or rides whom, for the tracker - which tells such a one of an entity's
@@ -672,9 +692,6 @@ void Game::read_mail() {
                           break;
                       case MailKind::kCrossed:
                           if (parcel) take_crossers(std::unique_ptr<Crossers>(static_cast<Crossers*>(parcel.release())));
-                          break;
-                      case MailKind::kErrand:
-                          if (parcel) errands_in_.emplace_back(static_cast<Errand*>(parcel.release()));
                           break;
                       case MailKind::kNote: notes_in_.emplace_back(bytes.begin(), bytes.end()); break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
@@ -722,6 +739,8 @@ void Game::read_mail() {
                               save_all_ = true;
                           else
                               look_at_the_date();  // (it may be another day by now)
+                      case MailKind::kPacks:
+                          if (parcel) Packs::hear(*this, static_cast<const PackWord&>(*parcel));
                           break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
@@ -730,15 +749,35 @@ void Game::read_mail() {
               });
 }
 
+// Until the next tick. What the workers finish meanwhile is taken as it comes: a chunk that is made in stages goes on to its next
+// stage now, not a tick later - which would be a tick a stage, with the workers idle in between.
+void Game::rest(u64 until_ns) {
+    base::Bell& bell = box_.bell();
+    for (;;) {
+        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        // (Ahead of whoever may ask for this game: one that is asked for again and again has its own tick between.)
+        if (base::now_ns() >= until_ns) return;
+        floor_.wait(seen, until_ns, true);
+    }
+}
+
+// FloorEnd::Meanwhile. A worker stands where a game has not taken what it finished, so whoever stands still takes it.
+bool Game::take_finished(void* game, u64 until_ns) {
+    base::Workers& workers = static_cast<Game*>(game)->workers_;
+    if (LIKELY(workers.in_flight() == 0 || !workers.ready())) return false;
+    workers.poll(until_ns);
+    return true;
+}
+
 // This game is ready to tick: the hub is told, and begins every game's first loop together.
 void Game::await_start() {
     box_.send(kHub, MailKind::kReady);
     box_.flush();
     base::Bell& bell = box_.bell();
     for (;;) {
-        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        const u32 seen = bell.seen();
         if (box_.begun() != begun_) break;
-        bell.sleep(seen, 250 * base::kNsPerMs);
+        floor_.wait(seen, base::now_ns() + 250 * base::kNsPerMs, true);
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);
@@ -757,18 +796,15 @@ void Game::await_begin(u64 due_ns) {
     box_.flush();
     base::Bell& bell = box_.bell();
     for (;;) {
-        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        const u32 seen = bell.seen();
         if (box_.begun() != begun_) break;
         const u64 now = base::now_ns();
-        if (now < due_ns && workers_.in_flight() != 0 && workers_.ready()) {
-            workers_.poll(due_ns);
-            continue;
-        }
         // (That this loop has ended may stand behind more than the hub's ring had room for: what this loop said is flushed until
         // the hub has all of it, or it would never hear that, and begin nobody.)
-        bell.sleep(seen, box_.before_sleep(now < due_ns       ? due_ns - now
+        const u64 most = box_.before_sleep(now < due_ns       ? due_ns - now
                                            : paused_ && !busy ? base::Bell::kUntilRung
-                                                              : 250 * base::kNsPerMs));
+                                                              : 250 * base::kNsPerMs);
+        floor_.wait(seen, now + most, true);
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);  // (what this game mails from here on is this loop's)
@@ -777,10 +813,13 @@ void Game::await_begin(u64 due_ns) {
 // Something is under way here that a later loop has to go on with - a chunk is asked for or is being written, a line waits for
 // its answer, somebody waits for a place: a server that nobody is on loops for it until it is done (Hub::sleeps).
 bool Game::unsettled() {
-    return workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ ||
-           (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !errands_in_.empty() || !held_.empty() ||
-           !reports_.empty() || !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() ||
-           !gateway_searches_.empty() || !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr;
+    // (What the others did for a line of this one - mail, what they asked their workers for - they see to in a loop: one more is
+    // begun for all, behind which each says for itself. Asked first: it is asked once.)
+    return floor_.had() || workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ ||
+           (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !held_.empty() || !owed_words_.empty() ||
+           !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
+           !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr || !packs_->lines.empty() ||
+           Tables::lines_ready(*this);
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -790,6 +829,7 @@ bool Game::unsettled() {
 // last word, when every game is quiet), and who came is turned away - with what is kept of it, which the hub
 // writes: nobody is lost between two dimensions.
 void Game::stop_with_the_hub() {
+    floor_.leave();  // (before anything else: nobody waits for a game that has no loop)
     // (Who was marked to leave when this loop ended has left; who was marked in a loop that did not end stays - with what it
     // rides -, and is put out with the others.)
     for (const Departure& d : departures_)
@@ -803,7 +843,9 @@ void Game::stop_with_the_hub() {
     stop_telling_places();
     stop_saves();
     Assorted::stop(*this);
+    Tables::stop_lines(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
+    say_owed();
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
     box_.flush();
@@ -814,6 +856,7 @@ void Game::stop_with_the_hub() {
         read_mail();
         say_too_late();
         if (hub_last_) break;
+        if (take_finished(this, 0)) continue;
         bell.sleep(seen, box_.before_sleep(50 * base::kNsPerMs));
     }
     for (const auto& t : arrivals_) turn_away(*t, kServerStops);
@@ -915,6 +958,9 @@ void Game::turn_away(const Traveller& t, std::string_view key) {
         b->tag = net::buf_tag(owner_);
     }
     post(t.conn.reactor, {t.conn.slot, t.conn.gen, OutKind::SendClose, 0, b});
+    if (t.session)
+        for (const Crossing& c = static_cast<const Crossing&>(*t.session); const WaitingLine& w : c.waiting)
+            LOG_INFO("%s has left, and this is not done: /%s", c.player.name.c_str(), w.line.c_str());
     // One that was a player in another dimension a loop ago has a file that no disk holds: it is written as it
     // left there - it never arrived. (One that joins has what the disk has.)
     std::unique_ptr<Bytes> kept;
@@ -1180,6 +1226,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
         remove_entity(ents_.slot[other]);
     }
     const u32 pi = static_cast<u32>(players_.size());
+    ++people_changes_;
     players_.push_back(std::move(made));
     const Player& p = players_[pi];
     entity::Store::Moves moved;
@@ -1196,6 +1243,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     }
     movers_[seat].born = entity_tick_;
     movers_[seat].order = static_cast<u32>(tick_order_.size());  // (entityTickList.add: behind whoever is in the level)
+    Locator::seated(*this, body);
     pcx_.push_back(chunk_of(x));
     pcz_.push_back(chunk_of(z));
     forget_near();  // (players_near's lists are of the rows there were)
@@ -1240,6 +1288,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     // 0.1f again with every visit. A modifier on it stays.
     Reader kept(saved.attributes.data(), saved.attributes.size());
     if (!saved.attributes.empty()) ents_.attrs.load(slot, kept);
+    Locator::take_icon(*this, pi, saved.icon);
     if (joining) ents_.attrs.set_base(slot, entity::attr::kMovementSpeed, static_cast<double>(0.1f));
 }
 
@@ -1451,6 +1500,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send_permission_level(pi);  // its permission level, and the commands it may use
     send_recipe_book(pi);
     if (UNLIKELY(!has_.advancements)) send_no_advancements(pi);
+    p.packs_told = library_->parts;  // (the tags it was told as it was configured)
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.
@@ -1776,6 +1826,7 @@ void Game::respawn(u32 pi) {
     // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
     enter_push_grid(slot, x, z, entity_type::kInfo[entity_type::kPlayer].width);
+    Locator::enters(*this, pi);
     restart_view(pi, chunk_of(x), chunk_of(z));
     // initInventoryMenu, of a new InventoryMenu: whatever its player has kept is found once more.
     p.menu.forget_looks();
@@ -1807,6 +1858,7 @@ void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
     slot_to_player_[p.reactor][p.slot] = kNone;
+    remember_name(pi);  // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     if (LIKELY(s_.options.players.join_messages))
         broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
@@ -1866,6 +1918,7 @@ void Game::drop_player_row(u32 pi) {
     if (had_view && pload_[pi] != 0) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
     if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
+    Locator::unseated(*this, pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;
@@ -1888,6 +1941,7 @@ void Game::drop_player_row(u32 pi) {
         slot_to_player_[players_[pi].reactor][players_[pi].slot] = pi;
     }
     forget_near();  // (players_near's lists are of rows)
+    ++people_changes_;
     players_.pop_back();
     pcx_.pop_back();
     pcz_.pop_back();
@@ -1971,6 +2025,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
     if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
     d.impulse_grace = p.impulse_grace;
+    if (const entity::WaypointIcon* const icon = ents_.icons.find(ents_.slot[pi])) d.icon = *icon;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
     // (What the options leave out goes back as it was read: nothing, of a player whose file had none of it.)

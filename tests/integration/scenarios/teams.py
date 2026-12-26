@@ -45,7 +45,7 @@ def _teams_uuid(e) -> str:
 
 
 def _team(a: Client, line: str) -> dict:
-    """The one answer to `/team <line>` - which comes some loops later where it names somebody who may be in another dimension."""
+    """The one answer to `/team <line>`."""
     (said,) = reaches(a, "team " + line)
     a.mark_chat_read()
     return said

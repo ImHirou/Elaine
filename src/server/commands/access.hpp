@@ -32,10 +32,9 @@ struct Game::Gate {
     static i32 op(cmd::Invocation& in);
     static i32 deop(cmd::Invocation& in);
 
-    // It is one of the lines above: those are run in the order they were typed, one that waits before those behind it.
-    static bool in_turn(const Game& g, const cmd::Parsed& parsed, usize first);
-    // Whom the line names and only Mojang knows; empty: nobody.
-    static std::string_view stranger(Game& g, const cmd::Parsed& parsed, usize first);
+    // Whom one of the lines above (KeptLine::in_turn: they are run in the order they were typed, one that waits before those
+    // behind it) names and only Mojang knows; empty: nobody.
+    static std::string_view stranger(Game& g, const KeptLine& line);
     // The line's source may have no more of them wait: a player kMostWaiting. (Each may take Mojang ten seconds, and everybody's
     // stand in one row.)
     static bool too_many(const Game& g, const Uuid& who);

@@ -363,6 +363,7 @@ class Scoreboard {
 
         // ---- scores, by their holders' names (Entity.getScoreboardName: a player's name, a UUID; or any name)
         const Score* score(std::string_view holder, std::string_view objective) const;  // getPlayerScoreInfo
+        const Score* score(std::string_view holder, const Objective& objective) const;
         u32 holders() const;
         std::vector<std::string> tracked() const;  // getTrackedPlayers: whoever has a score, or had one
         void scores_of(std::string_view holder, const std::function<void(const Objective&, const Score&)>& fn) const;

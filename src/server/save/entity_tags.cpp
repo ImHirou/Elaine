@@ -23,6 +23,7 @@
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
 #include "server/items/predicates.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/records/teams.hpp"
@@ -51,6 +52,12 @@ u32 sound_event_id(std::string name, u32 otherwise) {
     const auto& names = proto::gen::static_registry::kSoundEventNames;
     const auto it = std::find(std::begin(names), std::end(names), name);
     return it == std::end(names) ? otherwise : static_cast<u32>(it - std::begin(names));
+}
+
+u32 entity_type_of(nbt::Tag id) {
+    proto::Identifier name;
+    if (id.type != nbt::kString || !proto::parse_identifier(id.str(), name)) return world::kNoId;
+    return world::find_entity_type(std::string(name.ns) + ":" + std::string(name.path));
 }
 
 // BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
@@ -239,6 +246,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric()) c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
+        Locator::read_icon(tag.get("locator_bar_icon"), out.icon);
         // "input.read("sleeping_pos", BlockPos.CODEC).ifPresentOrElse(.., this::clearSleepingPos)": it lies there from its first
         // tick on. (One so far off that no packet could say it is no bed's place: vanilla has it up again a tick later.)
         if (i32 bed[3]; three_ints(tag.get("sleeping_pos"), bed))
@@ -485,7 +493,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
     } else if (type == entity_type::kItem) {
         // (Whom a sculk shrieker warns: Game::player_behind. Who picks it up asks for it too, for an advancement
-        // (Game::item_picked_up) - and `/execute on origin`, which is not here.)
+        // (Game::item_picked_up), and so does `/execute on origin`.)
         if (!uuid_of(tag.get("Thrower"), out.item_thrower)) out.item_thrower = {};
         c.has_taker = uuid_of(tag.get("Owner"), c.taker);
         if (const nbt::Tag stack = tag.get("Item")) {
@@ -735,6 +743,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
     else
         clear_home(slot);
+    Locator::take_icon(*this, row, t.icon);  // "orElseGet(Waypoint.Icon::new)"
     if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
         const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
         set_beam_target(row, t.has_beam ? &beam : nullptr);
@@ -1094,8 +1103,7 @@ u32 Game::summon_with_riders(u32 type, double x, double y, double z, nbt::Tag ta
         if (riders.type != nbt::kList || (gen::riding::kRows[next.type].flags & gen::riding::kCarriesNobody)) continue;
         const usize first = left.size();
         for (const nbt::Tag rider : riders.elements()) {
-            const nbt::Tag id = rider.get("id");
-            const u32 its = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+            const u32 its = entity_type_of(rider.get("id"));
             if (its != world::kNoId && world::summonable(its) && can_spawn(its)) left.push_back({rider, its, at});
         }
         std::reverse(left.begin() + static_cast<std::ptrdiff_t>(first), left.end());  // (the first of them is the next)
@@ -1290,6 +1298,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c && (c->bits & cold::kInvisible) && !hangs(row)) w.put_byte("Invisible", 1);  // (a frame's: write_hung_tag)
     write_effects_tag(row, w);
     write_leash_tag(row, w);
+    Locator::write_icon(*this, row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:
     // read back without one, it would be given all it may have (apply_entity_tag).

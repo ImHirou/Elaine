@@ -28,6 +28,8 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -69,10 +71,15 @@ void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize mo
 // looks at the others' once a loop and remembers when each last moved. (Of a server that was paused none did, for as long as that
 // was: that is no game that stands.)
 void Game::watch_games() {
+    // (Nor does one that this game has not seen loop while it stood still for the other's line, or the other for one of its own.)
+    const u64 stood_ms = floor_.stood() / base::kNsPerMs;
     for (const u32 dimension : there_) {
         Seen& seen = seen_[owner_of_dimension(dimension)];
         const u32 loops = box_.loops_of(owner_of_dimension(dimension));
-        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_)) seen = {loops, tick_ms_};
+        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_))
+            seen = {loops, tick_ms_};
+        else
+            seen.moved_ms += stood_ms;
     }
 }
 
@@ -162,6 +169,8 @@ void Game::run_notes(bool stopping) {
             case Note::kHookGone: on_hook_gone(note); break;
             case Note::kSeesCredits: holder_is_lost({note.who_hi, note.who_lo}); break;
             case Note::kSays: say_to(note, tail); break;
+            case Note::kSeeks: on_seeks(note, tail); break;
+            case Note::kSeen: on_seen(note, tail); break;
             case Note::kPlaceFree: on_place_free(note); break;
             default: break;
         }
@@ -227,6 +236,7 @@ void Game::take_out(u32 pi, Departure& d) {
     const u32 before = out(pi).len;
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();
     close_menus_to_leave(pi);
     // (What came into its inventory last - out of its grid just now - vanilla's next look finds, in the level it goes to. Its own
@@ -301,6 +311,7 @@ void Game::leave_marked() {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
                 forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
+                Locator::enters(*this, pi);
             }
             if (UNLIKELY(d.arrival.rides)) sit_again(pi, d);
             // ...and what it sent behind the mark is read here after all.
@@ -459,6 +470,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
     c->used = d.used;
+    if (UNLIKELY(!packs_->lines.empty())) Packs::send_along(*this, pi, c->waiting);
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -579,7 +591,9 @@ void Game::rebase(Player& p, const Crossing& c) const {
     if (p.back_pass != kNever) p.back_pass = p.back_pass - c.entity_tick + entity_tick_;
     move(p.swing_tick);
     move(p.jump_tick);
-    move(p.quick_said);
+    move(p.quick_said.at);
+    move(p.wrong_said.at);
+    move(p.awaiting_loop);
     move(p.drop_spam_tick);
     move(p.heavy_inflow_tick);
     move(p.copied_tick);
@@ -748,6 +762,8 @@ void Game::arrive(Traveller& t) {
     const u32 pi = unpack_traveller(t, c, data);
     t.owed_until = static_cast<u32>(owed_.size());  // (what is said to everybody from here on is said to it)
     Player& p = players_[pi];
+    if (UNLIKELY(!c.waiting.empty())) Packs::arrive(*this, pi, std::move(c.waiting));
+    if (UNLIKELY(p.packs_told != library_->parts)) packs_->telling = true;
     LOG_DEBUG("%s arrives in %.*s", p.name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data());
     // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).

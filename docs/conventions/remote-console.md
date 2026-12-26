@@ -31,13 +31,14 @@ game, which runs it where it runs the console's (`Game::run_console`), at the wo
 ## How a line's answer comes back
 
 **The source has a share of its listener (`cmd::Source::listener`), and the answer goes out when the last copy of that source has gone.** Nobody
-says "the line is done", because nobody knows: a line may be held for another dimension's answer, for Mojang's, for a search that goes on - and all
-of those hold a copy of its source, since they still have something to tell it. So:
+says "the line is done", because nobody knows: a line may be held for Mojang's answer, or go on in a search - and those hold a copy of its
+source, since they still have something to tell it. So:
 
 - Whoever keeps a `cmd::Source` keeps it for as long as something may still be said to it, and **no longer**: one that is left lying in a list
-  is an admin who waits for ever.
+  is an admin who waits for ever. What a run keeps its memory for lets go of its sources when it is over.
 - What a source is told is `Game::command_success`, `command_failure`, `command_message` and nothing else; each has its line for a listener, as it
-  has one for a command block. A source of another dimension is told by its own game (`relay`), so one thread alone writes the answer.
+  has one for a command block. Every dimension that a line reaches tells it by itself, one after the other (`command-execution.md`), and a search that
+  ends in another one later (`Listener::hear` has a mutex for that).
 - `getString` of each message, one straight behind the other, without a line's end: vanilla's (`buffer.append(message.getString())`). The log
   has nothing of it but what `log_admin_commands` writes of any source that is not the console: "[Rcon: ...]".
 - `broadcast-rcon-to-ops` and `broadcast-console-to-ops` are `shouldInformAdmins`: off, neither the operators nor the log read what was done.
@@ -87,14 +88,14 @@ machine's name stands for; it is looked for by a thread that nobody waits for, a
 
 `RemoteConsole` is stopped when the games and the hub have ended: what was answered - `/stop` among it - is sent and read before the connection
 is closed, within half a second. A line that nobody has answered by then is not waited for. **No line that was not done is answered with nothing**, which is what is said of one
-that was: what the game had not come to when it left its loop, what comes behind that (`Game::say_too_late`), a search for a place, and a line for
-another dimension that the hub gets when the games have been told to stop (`Hub::read_mail`) are answered "The server stops, and this is not done".
+that was: what the game had not come to when it left its loop, what comes behind that (`Game::say_too_late`) and a search for a place are answered "The server stops,
+and this is not done".
 What the hub had not taken yet has no answer: its connection is closed.
 
-## A game that stands
+## A game that hangs
 
-A line that was sent to a dimension to be done there, and whose game then stands, is answered when that game ticks again: it holds the line's source,
-and with it the answer. The console reads of such a line that it was gone on without (`kErrandWaitsMs`); RCON waits.
+A line that has to be done in a dimension that does not tick waits for it ten seconds, as a line of anybody's does, and is then answered "That dimension does not tick:
+no command is run there" (`command-execution.md`, "Who does not answer").
 
 ## Where this differs from vanilla
 

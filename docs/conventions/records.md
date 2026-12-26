@@ -169,7 +169,8 @@ are, the namespace `advancement` beside it says, by their numbers.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
+as rewards, for no advancement has them as long as those of a data pack are not read (`data-packs.md`). `PlayerAdvancements.reload` - a `/reload` - is `save` and `load` of a player's own (`Game::Packs::tell`), and comes only where the
+packs have changed what advancements there are: `data-packs.md`, "What a client is told".
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
@@ -283,7 +284,8 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
   mutex, and what counts itself (a kill looks up two teams, which nothing that is counted changes) or reads the teams alone (`follow_teams`).
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
   and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
-  something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
+  something tells it at once, before its answer, as in vanilla - but where nobody hears an answer, which is every line of a function, it is
+  told as the loop ends, the last of what a score was in it; the players of other dimensions hear it with their game's next loop
   (difference 4 of `dimensions.md`) - of a frozen server, whose games begin a loop together, in the same loop or in the next, as the threads
   fall: a scenario or a probe step across dimensions waits for it and counts no loops.
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
@@ -298,25 +300,20 @@ sends no packet and looks up no row, so names and displays are made before it is
 that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
 everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
 and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written behind what anybody has
-been handed (`State::unheard`), and is held by whoever reads it. A score that one hold writes a thousand times is one record, written over in its
-place, or a line of `operation` would go past the 4 MiB by itself.
+been handed (`State::unheard`), and is held by whoever reads it. A score that is written a thousand times before anybody has read the log is one
+record, written over in its place - or a line of `operation` would go past the 4 MiB by itself, and a pack that counts in a hundred lines of a tick
+would tell every player of each. Whatever else is told in between (an objective that is hidden, a team) stands where it was said: no score is
+written ahead of it.
 
 **How long it is held.** Every dimension that counts or tells something waits for whoever holds it. So a line looks each holder up once and not
 once for each pair (`operation`), who wants all the scores of an objective stops at the last (`Kept::scores`), the file is written with the
 overworld's state alone, and **what a loop walks is taken before the loop**: `for (x : Scoreboard::Held(b).tracked())` holds the mutex to the
 loop's end, since C++23. What is left are tens of milliseconds where a hundred thousand names have a score: a newcomer, `players set *`, the file.
 
-**The order of lines.** With somebody in another dimension a line may wait for that game's answer (`dimensions.md`, "Commands"), and one behind
-it may not. A line about the scores of players waits for nobody, if its selector asks only what the list of who is online says (`roster_says`:
-name, game mode, type, `scores`): it is done in its turn. One that waits, and is about something else - `/give @a[scores={coins=10..}]` - is
-about who had them when it was typed (`Selector::scored`): the line behind it that takes the coins has been done by the time it is. One about
-scores that has to wait - `@e`, a tag, a level - asks for them again as it is run, behind the lines that wait ahead of it. That is what
-`dimensions.md`'s difference 5 leaves: such a line writes later than one that was typed behind it.
-
-**Who dies while a line that names it is on its way** (`Game::named_for_another`, `named_is_gone`, `strike_named`): the line would write a score,
-or a team, by the UUID of nobody, for ever. So a game remembers whom it has named for such a line, for as long as that may wait, and strikes off
-again whoever went meanwhile. Whatever takes an entity out of the world for good says `named_is_gone`, first of all - before it asks
-`knows_uuids()`, which the line has yet to make true.
+**The order of lines.** A line is done when it is answered, whichever dimensions it is about (`command-execution.md`): one about the scores of
+somebody who is elsewhere, and the one behind it, are done in the order they were typed, and nobody that is named dies between the
+naming and the writing. One about the scores of players needs nobody to stand still for it, if its selector asks only what the list of who is
+online says (`roster_says`: name, game mode, type, `scores`).
 
 **Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
 written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees
@@ -329,8 +326,12 @@ told), its `up()` a stream (`*`, the file). One list has no order in vanilla eit
 goes by the objects' identities.
 
 **Whom an argument means** (`score_holders.hpp`): a score holder is any name, so an argument of it is only read - one game runs the line, whomever it
-names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
-line in `Game::selectors_of`.
+names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask - with what each is called, as an answer shows it; where nobody
+reads an answer `Game::Run::score_names` has the names alone, as `/execute store score` and `if score` take them. A new argument that is a selector which
+is only read gets a line in `selectors_of` (`server/commands/kept_lines.cpp`).
+
+**A pack's lines** - `players set | add | remove | get | reset | operation` of a line whose source is silent - are carried out by
+`server/commands/quick.cpp`, not by `scoreboard.cpp`: the same, less every text. **Whoever changes what one of them does changes both.**
 
 **A score in a text** (`text::resolve`, `Scores::resolve`; whom a selector names and what somebody's data shows are filled in with it:
 `commands.md`, "In a text"): what stands in its place is put there where vanilla resolves a component - a command's
@@ -548,8 +549,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
-  data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
+- **The scoreboard**: a text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
   in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is

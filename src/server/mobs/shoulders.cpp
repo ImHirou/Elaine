@@ -27,10 +27,7 @@ namespace entity_type = proto::gen::entity_type;
 namespace {
 
 // "tag.read("id", EntityType.CODEC)": world::kNoId, where it names none.
-u32 type_in(nbt::Tag tag) {
-    const nbt::Tag id = tag.get("id");
-    return id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
-}
+u32 type_in(nbt::Tag tag) { return entity_type_of(tag.get("id")); }
 
 }  // namespace
 

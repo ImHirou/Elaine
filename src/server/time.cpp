@@ -19,6 +19,7 @@
 #include "server/commands/assorted.hpp"
 #include "server/commands/land.hpp"
 #include "server/game.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -288,13 +289,17 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    const AskContext& who = *static_cast<const AskContext*>(ctx);
     if (asked.type == cmd::Type::kStopwatch || !asked.list.empty()) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         if (Assorted::suggest(*who.game, who.player, asked, out)) return;
     }
-    if (!asked.list.empty()) return Gate::suggest(*static_cast<const AskContext*>(ctx)->game, asked.list, out);
+    if (!asked.list.empty()) {
+        if (!Packs::suggest(*who.game, asked.list, out)) Gate::suggest(*who.game, asked.list, out);
+        return;
+    }
+    if (asked.type == cmd::Type::kFunction) return Packs::suggest_functions(*who.game, asked.typed, out);
     if (asked.type == cmd::Type::kDimension) {  // "server.levelKeys()"
-        for (const u32 d : static_cast<const AskContext*>(ctx)->game->there_) out.emplace_back(kDimensions[d].name);
+        for (const u32 d : who.game->there_) out.emplace_back(kDimensions[d].name);
         return;
     }
     if (asked.type == cmd::Type::kStructure) {
@@ -319,7 +324,6 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
     }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||
         asked.type == cmd::Type::kScoreHolder || asked.type == cmd::Type::kScoreHolders) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         return Scores::suggest(*who.game, who.player, asked, out);
     }
     if (asked.type == cmd::Type::kAdvancement) {  // suggestRegistryElements(ELEMENTS)
@@ -361,7 +365,6 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kAttributeModifier) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;
         const cmd::Value* target = nullptr;
         i32 a = -1;

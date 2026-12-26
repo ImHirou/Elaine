@@ -81,13 +81,13 @@ def _chat_heard(c: Client) -> list:
 
 
 def _chat_new(*clients: Client) -> list:
-    """...of each of these, since it was last asked; four ticks later."""
-    settle(*clients)
+    """...of each of these, since it was last asked; four ticks later, whatever else they bring (a portal lights what is about it)."""
+    hears(4, *clients)
     out = []
     for c in clients:
         heard = _chat_heard(c)
-        out.append(heard[getattr(c, "heard", 0):])
-        c.heard = len(heard)
+        out.append(heard[getattr(c, "chat_read", 0):])
+        c.chat_read = len(heard)
     return out
 
 
@@ -128,6 +128,7 @@ def chat_is_signed():
 
         # Dave has no numbers yet: what the others had seen comes to him in full, and is a number the next time.
         d, = _chat_join(srv, mock, "Dave")
+        settle(a)       # (she was told of him, and has not read it yet)
         assert set(d.signed.sessions) == {a.uuid, b.uuid, c.uuid, d.uuid} == set(a.signed.sessions)
         b.say("hello Dave")
         assert _chat_new(a, d) == [[("Bob", "hello Dave", "secure")]] * 2
@@ -194,6 +195,7 @@ def chat_who_has_no_key_says_nothing():
         assert not a.secure and not e.secure
         e.say("hello?")
         e.command("me waves")
+        settle(e)       # (what two say at once has no order: it comes by two connections)
         a.say("hello")
         assert _chat_new(a, e) == [[("Eve", "hello?", "not secure"), ("Eve", "waves", "not secure"), ("Alice", "hello", "secure")]] * 2
         a.send("chat", chat_body("unsigned", seen=a.signed.update()[1], stamp=int(time.time() * 1000)))
@@ -310,6 +312,7 @@ def chat_a_key_is_mojangs():
         b.begin_chat_session(b.uuid, mock.key, key, until)
         b.say("one")
         # The same key under another session: nobody is told, and his chain goes on where it was.
+        settle(a, b)    # (his packets and her ping come by two connections: her first answer may be ahead of his key)
         told = dict(a.signed.sessions[b.uuid])
         was = b.signed.session, b.signed.index
         b.begin_chat_session(b.uuid, mock.key, key, until)
@@ -366,6 +369,7 @@ def chat_commands_are_signed():
         b.command("teammsg go", message="go")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("go", "secure")]] * 2 + [[]]
         c.say("what?")
+        settle(c)
         b.say("nothing")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("what?", "secure"), ("nothing", "secure")]] * 3
         # No client signs these, and nobody is held to it.
@@ -396,7 +400,7 @@ def chat_goes_through_dimensions():
             names = {id(a): "Alice", id(b): "Bob", id(c): "Carol"}
             want = [(names[id(who)], text, "secure") for who, text in lines]
             for x in everybody:
-                pass_ticks(tuple(everybody), lambda got, x=x: len(_chat_heard(x)) - getattr(x, "heard", 0) >= len(want))
+                pass_ticks(tuple(everybody), lambda got, x=x: len(_chat_heard(x)) - getattr(x, "chat_read", 0) >= len(want))
                 got = _chat_new(x)[0]
                 assert sorted(got) == sorted(want), (names.get(id(x)), got)
 
@@ -421,7 +425,7 @@ def chat_goes_through_dimensions():
         a.send("player_loaded")
         b.say("are you there?")
         want = [("Bob", f"on her way {n}", "secure") for n in range(6)] + [("Bob", "are you there?", "secure")]
-        pass_ticks(tuple(everybody), lambda got: all(len(_chat_heard(x)) - x.heard >= len(want) for x in everybody))
+        pass_ticks(tuple(everybody), lambda got: all(len(_chat_heard(x)) - x.chat_read >= len(want) for x in everybody))
         assert _chat_new(*everybody) == [want] * 3
         all_hear((a, "here"), (c, "me too"), (b, "good"))
         # She gets another key in the nether: Bob is told in the overworld, and so is Dave, who joins him there.
@@ -438,7 +442,7 @@ def chat_goes_through_dimensions():
             a.send("chat_command", mc.mc_str(line))
         pass_ticks((a, b, c, d), lambda got: len(b.teams.get("reds", {"members": ()})["members"]) == 2)
         a.command("teammsg to the reds", message="to the reds")
-        pass_ticks((a, b, c, d), lambda got: len(_chat_heard(b)) > b.heard)
+        pass_ticks((a, b, c, d), lambda got: len(_chat_heard(b)) > b.chat_read)
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c, d)] == [[("to the reds", "secure")]] * 2 + [[], []]
         for line in ("team leave Alice", "team leave Bob"):
             a.send("chat_command", mc.mc_str(line))
@@ -467,7 +471,7 @@ def chat_a_whisper_crosses():
         c.send("player_loaded")
         _chat_new(*everybody)
         a.command("msg Carol alone", message="alone")
-        pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.heard and len(_chat_heard(a)) > a.heard)
+        pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.chat_read and len(_chat_heard(a)) > a.chat_read)
         assert _chat_new(*everybody) == [[("Alice", "alone", "secure")], [], [("Alice", "alone", "secure")]]
         first = {id(x): len(_chat_heard(x)) for x in everybody}
         for n in range(8):
@@ -487,7 +491,7 @@ def chat_a_whisper_crosses():
         a.command("msg Carol one", message="one")
         a.command("msg Bob two", message="two")
         b.command("msg Alice three", message="three")
-        pass_ticks(everybody, lambda got: len(_chat_heard(a)) - a.heard >= 3 and len(_chat_heard(c)) > c.heard)
+        pass_ticks(everybody, lambda got: len(_chat_heard(a)) - a.chat_read >= 3 and len(_chat_heard(c)) > c.chat_read)
         assert [sorted(h[1] for h in x) for x in _chat_new(*everybody)] == [["one", "three", "two"], ["three", "two"], ["one"]]
         # A line that names whoever there is waits for what the other dimensions know of them; what is said meanwhile does not.
         srv.console("op Alice")
@@ -495,13 +499,13 @@ def chat_a_whisper_crosses():
         for n in range(4):
             a.command("say to @a[limit=1]", message="to @a[limit=1]")
             a.say(f"at once {n}")
-        pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - x.heard >= 8 for x in everybody))
+        pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - x.chat_read >= 8 for x in everybody))
         for got in _chat_new(*everybody):
             assert len(got) == 8 and [h[1] for h in got if isinstance(h[1], str)] == [f"at once {n}" for n in range(4)], got
         for x in everybody:
             assert not {"error", "not secure"} & set(x.signed.trust), x.signed.trust
         a.say("still me")
-        pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.heard)
+        pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.chat_read)
         assert _chat_new(*everybody) == [[("Alice", "still me", "secure")]] * 3
 
 
@@ -522,7 +526,7 @@ def chat_a_new_key_on_the_way():
             a.begin_chat_session(a.uuid, mock.key, mc.RsaKey.of(f"Alice {keys}"), until + keys)
 
         def hear(n: tuple) -> list:
-            pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - getattr(x, "heard", 0) >= k for x, k in zip(everybody, n)))
+            pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - getattr(x, "chat_read", 0) >= k for x, k in zip(everybody, n)))
             return _chat_new(*everybody)
         for n in range(4):
             # Bob is on his way...
@@ -571,7 +575,7 @@ def chat_who_waits_at_a_portal():
                        _chat_answers_teleport(who, got))
 
         def hears(*clients: Client, n: int) -> list:
-            pass_ticks(clients, lambda got: all(len(_chat_heard(x)) - getattr(x, "heard", 0) >= n for x in clients), ticks=6000)
+            pass_ticks(clients, lambda got: all(len(_chat_heard(x)) - getattr(x, "chat_read", 0) >= n for x in clients), ticks=6000)
             return _chat_new(*clients)
 
         # Bob and Carol side by side in one portal: what she says while both wait, he hears when both are there.
@@ -647,12 +651,12 @@ def chat_said_before_a_key_was_shown():
             crossed(b)
             b.order = None
             b.send("player_loaded")
-            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) - x.heard >= 2 for x in everybody))
+            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) - x.chat_read >= 2 for x in everybody))
             got = _chat_new(*everybody)
             assert got[0] == [(name, "hi", "not secure"), (name, "signed", "secure")], got[0]
             assert got[1] in (got[0], [(name, "hi", "nobody's"), (name, "signed", "secure")]), got[1]
             e.say("again")
-            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) > x.heard for x in everybody))
+            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) > x.chat_read for x in everybody))
             assert _chat_new(*everybody) == [[(name, "again", "secure")]] * 2
             e.close()
 
@@ -713,6 +717,7 @@ def chat_behind_a_proxy():
         settle(a, b)
         assert a.secure and b.secure and a.uuid == _proxy_uuid("Alice")
         a.say("hello")
+        settle(a)
         b.say("hello yourself")
         assert _chat_new(a, b) == [[("Alice", "hello", "secure"), ("Bob", "hello yourself", "secure")]] * 2
     finally:
@@ -760,7 +765,8 @@ def chat_without_mojangs_keys():
         if h.path == "/publickeys":
             waits.set()
             go.wait(20)
-        answer(h)
+        with contextlib.suppress(OSError):      # (whoever asked has stopped by then, and hung up)
+            answer(h)
     mock.httpd.RequestHandlerClass.do_GET = slow
     srv = Server(EXE, online_mode="true", session_server=mock.url, services_server=mock.url)
     try:

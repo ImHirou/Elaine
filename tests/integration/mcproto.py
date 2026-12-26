@@ -92,6 +92,7 @@ def load_structures() -> dict[str, int]:
 
 
 IDS = load_ids()
+NAMES = {state: {i: name for name, i in ways["cb"].items()} for state, ways in IDS.items() if "cb" in ways}     # ...and what comes, by its id
 META = load_meta()
 BLOCK = _constants("blocks.hpp", "proto::gen::block")   # default block state id per block: BLOCK["kStone"]
 ITEM = _constants("items.hpp", "proto::gen::item")      # item registry id: ITEM["kStone"]
@@ -244,18 +245,26 @@ def mc_str(s: str) -> bytes:
 
 
 class Reader:
+    # (A run of all scenarios reads some hundred million numbers with these: the ones that packets are made of are written out.)
+    __slots__ = ("d", "i")
+
     def __init__(self, data: bytes):
         self.d = data
         self.i = 0
 
     def take(self, n: int) -> bytes:
-        if self.i + n > len(self.d):
-            raise AssertionError(f"short packet: want {n} bytes at {self.i}, have {len(self.d)}")
-        out = self.d[self.i:self.i + n]
-        self.i += n
-        return out
+        i = self.i
+        end = i + n
+        if end > len(self.d):
+            raise AssertionError(f"short packet: want {n} bytes at {i}, have {len(self.d)}")
+        self.i = end
+        return self.d[i:end]
 
     def varint(self) -> int:
+        d, i = self.d, self.i
+        if i < len(d) and d[i] < 0x80:      # (one byte: nearly every one)
+            self.i = i + 1
+            return d[i]
         v = 0
         for shift in range(0, 35, 7):
             b = self.take(1)[0]
@@ -273,10 +282,16 @@ class Reader:
                 return v - (1 << 64) if v >> 63 else v
         raise AssertionError("varlong too long")
 
-    def u8(self) -> int: return self.take(1)[0]
+    def u8(self) -> int:
+        i = self.i
+        if i >= len(self.d):
+            self.take(1)        # (which says how short it is)
+        self.i = i + 1
+        return self.d[i]
+
     def i8(self) -> int: return struct.unpack(">b", self.take(1))[0]
     def u32(self) -> int: return struct.unpack(">I", self.take(4))[0]
-    def bool(self) -> bool: return self.take(1)[0] != 0
+    def bool(self) -> bool: return self.u8() != 0
     def i16(self) -> int: return struct.unpack(">h", self.take(2))[0]
     def i32(self) -> int: return struct.unpack(">i", self.take(4))[0]
     def i64(self) -> int: return struct.unpack(">q", self.take(8))[0]
@@ -333,6 +348,22 @@ class Reader:
         assert self.i == len(self.d), f"{len(self.d) - self.i} trailing bytes"
 
 
+_READ: dict[tuple, object] = {}
+
+
+def read_once(read, r: Reader):
+    """read(r), of a packet that is the same for thousands of clients - the registries, the tags, the tree of commands: most of what a
+    join costs one -, and nothing of it left. The same bytes are read once: whoever comes after is given what was made of them
+    then, and so nobody may change it. (run.py has read them before it forks for its scenarios.)"""
+    body = bytes(r.d[r.i:])
+    if (read, body) not in _READ:
+        made = read(r)
+        r.done()
+        _READ[(read, body)] = made
+    r.i = len(r.d)
+    return _READ[(read, body)]
+
+
 # ----------------------------------------------------------------------------- NBT
 #
 # Tags as Python values, both ways, written from NbtIo and the TagTypes of the jar. A string is
@@ -352,7 +383,7 @@ class LongArray(tuple): pass
 
 def _mutf8_decode(b: bytes) -> str:
     """DataInput.readUTF: UTF-16 units in one, two or three bytes each."""
-    if not b or (max(b) < 0xED and 0xC0 not in b):      # as in UTF-8, but for NUL and from the surrogates' bytes on
+    if b.isascii() or (max(b) < 0xED and 0xC0 not in b):      # as in UTF-8, but for NUL and from the surrogates' bytes on
         return b.decode()
     units = []
     i = 0
@@ -805,6 +836,10 @@ class Client:
         self.latency_log: list[dict] = []
         self.border: dict | None = None
         self.border_log: list[tuple[str, dict]] = []
+        # Who is on its locator bar (ClientWaypointManager): {uuid: {"style", "color" (0xRRGGBB, or None), "kind", "at"}} - and each
+        # packet as it came: (operation, uuid, style, color, kind, at).
+        self.waypoints: dict[str, dict] = {}
+        self.waypoint_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
@@ -1101,6 +1136,8 @@ class Client:
             self.apply_tick_packet(name, r)
         elif name in BORDER_PACKETS:
             self.apply_border_packet(name, r)
+        elif name == "waypoint":
+            self.apply_waypoint_packet(r)
         elif name in HEALTH_PACKETS:
             self.apply_health_packet(name, r)
         elif name == "boss_event":
@@ -1321,6 +1358,28 @@ class Client:
         self.border.update(got)
         self.border_log.append((name, got))
 
+    def apply_waypoint_packet(self, r: Reader) -> None:
+        """handleWaypoint (ClientboundTrackedWaypointPacket): what to do, whose - a UUID; a name, behind false, no server sends -, the
+        icon, and what its kind says. An update of one it does not know is nothing to it, of one it knows it takes the place and not the
+        icon, and of one it knows as another kind it complains ("Unsupported Waypoint update operation") and takes nothing."""
+        does = WAYPOINT_OPERATIONS[r.varint()]
+        assert r.bool(), "a waypoint by a name"
+        who, style = r.uuid(), r.str()
+        color = int.from_bytes(r.take(3), "big") if r.bool() else None
+        kind = WAYPOINT_KINDS[r.varint()]
+        at = {"empty": lambda: None, "block": lambda: (r.svarint(), r.svarint(), r.svarint()), "chunk": lambda: (r.svarint(), r.svarint()),
+              "azimuth": r.f32}[kind]()
+        r.done()
+        self.waypoint_log.append((does, who, style, color, kind, at))
+        if does == "untrack":
+            assert (style, color, kind) == ("minecraft:default", None, "empty"), self.waypoint_log[-1]
+            self.waypoints.pop(who, None)
+        elif does == "track":
+            self.waypoints[who] = {"style": style, "color": color, "kind": kind, "at": at}
+        elif who in self.waypoints:
+            assert self.waypoints[who]["kind"] == kind, f"an update of a {self.waypoints[who]['kind']}: {self.waypoint_log[-1]}"
+            self.waypoints[who]["at"] = at
+
     def apply_weather_packet(self, r: Reader) -> None:
         """handleGameEvent, of the weather: "it rains" puts the rain at none and "it stopped" at all of it
         (the levels that follow say how much it is); the two levels are taken as they come."""
@@ -1383,7 +1442,7 @@ class Client:
             own.push(list(known), m["signature"])
             trust, counts = own.judge(m, known)
             own.trust.append(trust)
-            if m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
+            if own.answers and m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
                 self.send("chat_ack", varint(offset))
         r.done()
 
@@ -1643,6 +1702,8 @@ class Client:
                     self.apply_tick_packet(name, r)
                 elif name in BORDER_PACKETS:
                     self.apply_border_packet(name, r)
+                elif name == "waypoint":
+                    self.apply_waypoint_packet(r)
                 elif name in RECORD_PACKETS:
                     self.apply_record_packet(name, r)
                 elif name == "keep_alive":
@@ -1708,10 +1769,9 @@ class Client:
             body = frame
         r = Reader(body)
         pid = r.varint()
-        names = IDS[self.state]["cb"]
-        name = next((k for k, v in names.items() if v == pid), None)
+        name = NAMES[self.state].get(pid)
         assert name is not None, f"unknown {self.state} packet id {pid:#x}"
-        if self.order is not None and self.state == "play":
+        if self.order is not None and self.state == "play" and name != "waypoint":     # (a bar's come as a tick ends: waypoint_log)
             self.order.append(name)
         return name, r
 
@@ -1836,24 +1896,11 @@ class Client:
         while True:
             got, r = self.recv()
             if got == "registry_data":
-                key = r.str()
-                entries = []
-                for _ in range(r.varint()):
-                    entries.append(r.str())
-                    assert not r.bool(), f"{key}: unexpected inline NBT"
-                r.done()
+                key, entries = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key] = entries
             elif got == "update_tags":
-                tags = {}
-                for _ in range(r.varint()):
-                    key = r.str()
-                    tags[key] = {}
-                    for _ in range(r.varint()):
-                        tname = r.str()
-                        tags[key][tname] = [r.varint() for _ in range(r.varint())]
-                r.done()
-                cfg["tags"] = tags
+                cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":
                 r.done()
                 break
@@ -1864,6 +1911,29 @@ class Client:
         self.send("finish_configuration")
         self.state = "play"
         return cfg
+
+
+def read_tags(r) -> dict:
+    """update_tags (TagNetworkSerialization): of each registry its tags, and of each the ids of what it holds. As a client configures,
+    and again in play when the server has read its data packs anew."""
+    tags = {}
+    for _ in range(r.varint()):
+        key = r.str()
+        tags[key] = {}
+        for _ in range(r.varint()):
+            name = r.str()
+            tags[key][name] = [r.varint() for _ in range(r.varint())]
+    return tags
+
+
+def _read_registry(r: Reader) -> tuple[str, list]:
+    """registry_data: the registry, and its entries by name - each without its value, which is the client's own (select_known_packs)."""
+    key = r.str()
+    entries = []
+    for _ in range(r.varint()):
+        entries.append(r.str())
+        assert not r.bool(), f"{key}: unexpected inline NBT"
+    return key, entries
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did
@@ -2221,6 +2291,9 @@ CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
 BORDER_PACKETS = {"initialize_border", "set_border_center", "set_border_lerp_size", "set_border_size", "set_border_warning_delay",
                   "set_border_warning_distance"}
+# ClientboundTrackedWaypointPacket.Operation and TrackedWaypoint.Type, by their ordinals.
+WAYPOINT_OPERATIONS = ("track", "untrack", "update")
+WAYPOINT_KINDS = ("empty", "block", "chunk", "azimuth")
 # ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
 BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
 BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")
@@ -2301,6 +2374,7 @@ class ChunkCache(dict):
 SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (registries.json of the 26.3 jar)
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
+                "update_tags",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
                  "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
@@ -2602,6 +2676,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert self.window and cid == self.window["id"], (cid, self.window)
         self.window = None
         self.menu_log.append((name, cid))
+    elif name == "update_tags":     # ClientCommonPacketListenerImpl.handleUpdateTags
+        self.tags = read_tags(r)
     elif name == "update_recipes":
         for _ in range(r.varint()):
             key = r.str()
@@ -2714,7 +2790,7 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         r.i64()  # seed
         r.done()
     elif name == "commands":
-        self.commands = parse_commands(r)
+        self.commands = read_once(parse_commands, r)
         return
     elif name == "stop_sound":   # ClientboundStopSoundPacket: bit 0 a source follows, bit 1 a sound
         flags = r.u8()

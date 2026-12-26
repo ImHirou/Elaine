@@ -86,6 +86,7 @@
 #include "server/shared.hpp"
 #include "server/tick_rate.hpp"
 #include "server/travel.hpp"
+#include "server/waypoints.hpp"
 #include "world/collide.hpp"
 #include "world/dimension.hpp"
 #include "world/fluid.hpp"
@@ -109,6 +110,8 @@ struct Drop;
 namespace pickup {
 struct Bases;
 }  // namespace pickup
+struct KeptLine;  // (server/commands/kept_lines.hpp)
+struct LineSelector;
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -214,6 +217,8 @@ class Game {
     // The command tree: where a command is added (server/commands/command.hpp says how). Players are
     // sent the tree again at the end of the tick in which it changed.
     cmd::Registry& commands() { return commands_; }
+    // The server's own commands, into any registry: a function of a data pack is held against one before a game has it.
+    static void fill_commands(cmd::Registry& r);
 
     // One mob's tick, to its mind (server/mobs/goals.hpp): what a goal - the server's, later a plugin's - works on.
     struct MobTick;
@@ -237,7 +242,9 @@ class Game {
     struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
     struct Structures;  // a structure template in the live world (server/structures.hpp)
     struct TestBlocks;  // a test instance block, and the room its test has (server/tests/instance.hpp)
+    struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
+    struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -293,6 +300,8 @@ class Game {
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
+        u32 awaiting_since = 0;           // awaitingTeleportTime, of its `ticks`: asked again twenty later (Game::awaits_answer)
+        u64 awaiting_loop = kNever;  // ...and in which loop of the server's it was asked: none hears of it before that is over
         // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
         u8 view_asked = 0;
         bool keepalive_pending = false;
@@ -529,9 +538,19 @@ class Game {
         u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
         // "receivedMovePacketCount - knownMovePacketCount": its movement packets since that tick, as far as a byte counts.
         u8 moves = 0;
-        // It moved too quickly: when the log last said so, and how often it did since (Game::moved_too_quickly).
-        u64 quick_said = kNever;
-        u32 quick_unsaid = 0;
+        // It moved too quickly, or wrongly - itself or what it steers -: when the log last said so, and how often it did since
+        // (Game::may_say).
+        struct Said {
+            u64 at = kNever;
+            u32 unsaid = 0;
+        } quick_said, wrong_said;
+        // clientIsFloating and aboveGroundTickCount: by its client's last word it hangs in the air, and for so many ticks it has
+        // - and clientVehicleIsFloating, aboveGroundVehicleTickCount, of what it steers (Game::tick_aloft).
+        struct Aloft {
+            bool floats = false, vehicle_floats = false;
+            i32 ticks = 0, vehicle_ticks = 0;
+            bool any() const { return floats || vehicle_floats || (ticks | vehicle_ticks) != 0; }
+        } aloft;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -583,6 +602,7 @@ class Game {
         i64 shouldered_at = 0;
         // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
         Records records;
+        packs::Parts packs_told;  // what its client was last told of the packs (Packs::tell_some)
         // ...and what it is in the middle of, of which a trigger asks how far it went (Game::Tracks: server/records/tracks.hpp).
         Deeds deeds;
         // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
@@ -597,6 +617,11 @@ class Game {
     // What of it no file holds, on its way to the game it goes to: the Player as it was - moved, without a
     // stack (item::Patches is a thread's: its inventory is in the file, and comes out of it there) - and what
     // the tables beside it held.
+    struct WaitingLine {
+        std::string line;
+        std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
+        u64 until_ms = 0;                                      // Packs::Line's
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -635,7 +660,8 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
-        Player::Use used;  // (Departure::used)
+        Player::Use used;                  // (Departure::used)
+        std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -816,7 +842,7 @@ class Game {
     Arrival exact_arrival(u32 pi, double x, double y, double z, u32 relatives, float yaw, float pitch) const;
     void take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival);
     void drop_camera(u32 pi);
-    // What another game says that is no command's (server/note.hpp): this loop's, run behind the errands.
+    // What another game says that is no command's (server/note.hpp): this loop's, run behind the console's lines.
     void send_note(const Note& note, std::span<const u8> tail);
     void run_notes(bool stopping = false);
     void on_pull(Note note);
@@ -845,6 +871,14 @@ class Game {
     void close_menus_to_leave(u32 pi);
     // A loop of a game that stands or sprints begins when the hub says so (server/hub.hpp, "conducting").
     void await_begin(u64 due_ns);
+    // The safe places of this game's loop, where a command may run and so may another game's (server/floor.hpp): between two
+    // loops - whatever it waits for there -, behind a loop's packets, and where the console's lines are run. One that is led has
+    // the first alone: what another game does here in a loop is then there behind that loop's own, on every run.
+    void rest(u64 until_ns);
+    void listen() {
+        if (floor_.asked() && !led_) floor_.listen();
+    }
+    static bool take_finished(void* game, u64 until_ns);
     bool unsettled();
     void stop_with_the_hub();
     // What the server is set to (server/setting.hpp): this game has changed its copy, and says so;
@@ -930,7 +964,10 @@ class Game {
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
     void set_acting(u32 pi) {
         acting_ = pi;
-        const entity::Handle who = pi == kNone ? 0 : ents_.handle(pi);
+        set_payer(pi == kNone ? 0 : ents_.handle(pi));
+    }
+    void set_payer(entity::Handle who) {
+        pays_ = who;
         tracker_.set_acting(who);
         world_.set_acting(who);
     }
@@ -949,6 +986,7 @@ class Game {
     bool may_be_loud(u32 weight = 1) { return LIKELY(acting_ >= players_.size()) || count_loud(players_[acting_], weight); }
     bool count_loud(Player& p, u32 weight);
     u32 acting_ = kNone;  // the player whose packet is being handled, and no command of its
+    entity::Handle pays_ = 0;
     void keep_for_arrival(u32 pi, const u8* body, u32 n);
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
@@ -1020,7 +1058,7 @@ class Game {
     void tick_players();
     void update_swimming(u32 pi);
     void update_pose(u32 pi);
-    bool fits(u32 pi, float height) const;
+    bool fits(u32 pi, float height);
     world::Aabb touch_area(u32 pi) const;  // Player.aiStep: where the items, the arrows and the orbs lie that it touches
 
     // ---- the inventory (server/items/inventory_actions.cpp)
@@ -1099,6 +1137,8 @@ class Game {
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
     void on_teleport_to_entity(u32 pi, Uuid uuid);
     void jump_to_entity(u32 pi, Uuid uuid);
+    void on_seeks(const Note& note, std::span<const u8> tail);
+    void on_seen(const Note& note, std::span<const u8> tail);
     void run_waiting_jumps();
     bool jumps_wait_ = false;  // somebody's does (Player::jump_waits)
     // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
@@ -1643,7 +1683,7 @@ class Game {
     void grow_up_due();
     bool growing_up_ = false;  // ...is making somebody grown up, whose tick that ends is still to come
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
-    bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
+    bool find_free_position(const double centre[3], const double reach[3], const double size[3], world::Who who, double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
     struct GrowingUp {
         u64 at;  // entity::Cold::grows_entered: when it is grown, as it was as this was entered (it may have waited since)
@@ -1695,7 +1735,7 @@ class Game {
         // that was made once), and has one changed that its tick is to look at
         // (LivingEntity.refreshDirtyAttributes) - which: what follows of the most health it may have, or the
         // most absorption, follows where that changed and nowhere else? Both are attribute_changed()'s to set.
-        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4;
+        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4, kRanges = 8;  // (kRanges: Locator::changed)
         bool own_physics = false;
         u8 attr_update = 0;
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
@@ -2596,6 +2636,7 @@ class Game {
     void dismount_location(u32 vehicle, u32 row, double at[3]);
     double floor_height(proto::BlockPos at, bool climbs = false) const;
     bool can_dismount_to(u32 row, const double at[3], u32 pose, float width = 0.0f) const;
+    world::Who who_asks(u32 row) const;
     void dismount_to(u32 row, const double at[3]);  // dismountTo: a player's client is told, and its rotation kept
     // The tick of who sits on something is its vehicle's to begin (ServerLevel.tickPassenger): behind the vehicle's own, in
     // order. `slot`: a vehicle that has had its tick.
@@ -3999,6 +4040,7 @@ class Game {
     void deliver_chat(u32 pi, bool system);
     void broadcast_chat(const ChatMessage& m, u32 chat_type, const text::Text& name);
     void send_chat(u32 pi, const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target);
+    void mail_chat(const cmd::Named& to, const ChatMessage& m, u32 chat_type, const text::Text& name);
     void broadcast_system(const text::Text& message, u32 except = kNone);
     static text::Text chat_content(const ChatMessage& m);
     static text::Text decorate_chat(u32 chat_type, const text::Text& name, const text::Text* target, const text::Text& content);
@@ -4007,127 +4049,173 @@ class Game {
     // ---- commands (server/commands/commands.cpp)
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
-    bool run_command(const cmd::Source& source, std::string_view line);
+    // `wanted`: somebody asks what it comes to, which is what this returns then - unless another command runs this one: it comes
+    // behind that, and nothing is known of it yet (server/commands/run.cpp).
+    Outcome run_command(const cmd::Source& source, std::string_view line, bool wanted = false);
+    // The command at the end of a line, for who it is run by behind what stands in front: here and now, and a part of no run.
+    Outcome do_command(const cmd::Source& source, std::string_view words, u8 level, bool forked = false);
+    void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
+    // ServerFunctionManager.execute, of each: by their places in this game's library, as its tags have them - or by their
+    // identifiers (server/commands/functions.cpp).
+    void run_functions(std::span<const u32> functions, const cmd::Source& source);
+    void run_functions(std::span<const std::string> ids, const cmd::Source& source);
     void run_console();
+    struct Run;  // ...the lines it has read, and the run that is under way (server/commands/run.hpp)
+    std::unique_ptr<Run> run_;
 
-    // ---- a line that reaches into another dimension (server/commands/errands.cpp; server/commands/errand.hpp says how)
-    // One selector of a line, as its place in the line has it.
-    struct LineSelector {
-        cmd::Selector* sel = nullptr;
-        bool players_only = false;  // EntityArgument.getPlayer, getPlayers
-        bool single = false;        // ...getEntity, getPlayer: more than one is an error
-        // The command is about whom it names: it is run where they are. Else it reads them - where a destination
-        // stands, the names in a message - and whoever runs it is handed that (cmd::Named).
-        bool about = false;
-        // It reads no more of them than who they are, and what the roster knows of who is between two games does (name_listed).
-        bool listed = false;
-        // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
-        const SlotSource* from = nullptr;
-        // ...or reads all they have (`/data ... from entity`): their tags come with who they are (cmd::Named::stacks).
-        bool tag = false;
-        bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
+    // ---- what is done in several dimensions as one (server/floor.hpp)
+    // The other games that this one needs stand still for as long as one of these is there: a command line is one, and so is
+    // whatever else has more than one thing done elsewhere that nothing may come between. The last of them lets the floor go.
+    struct InOneGo {
+        explicit InOneGo(Game& g) : g_(g) { ++g_.in_one_go_; }
+        ~InOneGo() {
+            if (--g_.in_one_go_ != 0 || g_.floor_.listens()) return;  // (it is a part of another game's)
+            g_.floor_.let_go();
+            g_.gone_.clear();
+        }
+        InOneGo(const InOneGo&) = delete;
+        InOneGo& operator=(const InOneGo&) = delete;
+
+      private:
+        Game& g_;
     };
-    // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
-    struct Share {
-        const std::vector<cmd::NamedList>* named = nullptr;
-        u8 share = cmd::Invocation::kWhole;
-        u8 voice = 0, counts = 0;
-        u8 from = 0;
-        u32 id = 0;
-        const std::vector<u8>* stacks = nullptr;  // Errand::stacks
+    u32 in_one_go_ = 0;
+    // `work(that game, what)`, over there and now: what it was to do is done when this returns. False, and nothing was done: that
+    // dimension does not tick. `what` is the caller's: plain things and bytes, of which nothing is a row, a handle to be looked
+    // up there, a stack or a pool's buffer (FloorEnd::Work). No mutex is held by who calls this, and what it had found out about
+    // its own world is looked up again behind it: another game's command may have been done here while this one waited for the
+    // floor.
+    template <class T>
+    bool have(u32 dimension, void (*work)(Game& there, T& what), T& what) {
+        if (dimension == dimension_) return work(*this, what), true;
+        struct Asked {
+            void (*work)(Game&, T&);
+            T* what;
+        } asked{work, &what};
+        return call_there(
+            dimension,
+            [](void* there, void* at) {
+                const Asked& a = *static_cast<const Asked*>(at);
+                const ForAnother doing(*static_cast<Game*>(there));
+                a.work(*static_cast<Game*>(there), *a.what);
+            },
+            &asked);
+    }
+    bool call_there(u32 dimension, FloorEnd::Work work, void* what);
+    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
+    struct ForAnother {
+        explicit ForAnother(Game& g);
+        ~ForAnother();
+        Game& g_;
+        const u32 acting_;
+        const entity::Handle pays_;
+        const void* const waited_;  // Tables::carrying_out
     };
-    // A line whose selectors are asked of other games, until every one has answered (kFound).
+
+    // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
+    // A line about who may come in (KeptLine::in_turn) that waits for Mojang to say whose a name is, or behind one that does:
+    // they are run in the order they were typed, whoever typed them.
     struct Held {
-        u32 id = 0;
         cmd::Source source;
         std::string line;
-        u32 waits = 0;  // a bit for each dimension that has not answered
-        u64 since_ms = 0;
-        std::vector<cmd::NamedList> found[kDimensionCount];
-        std::vector<std::shared_ptr<const std::vector<std::string>>> scored;  // Errand::scored
-        bool sent = false;  // the other games have been asked: what is left is run_found
-        // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
-        // first of them waits for what it asks itself, the rest behind it.
-        bool in_turn = false;
-        // It names somebody whom only Mojang knows: what it was asked (Names::ask), and of whom. Run when that is answered.
-        u64 question = 0;
+        u8 level = 0;      // what it is read with
+        u64 question = 0;  // what was asked (Names::ask), and of whom; 0: nothing, it stands behind another
         std::string asked;
         // Who typed it, wherever that player is by now; nobody: the console, a command block.
         Uuid who{};
         Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
+        std::string name;
     };
-    // What the voice's handler counted, until the other games' counts are in (kActed).
-    struct Report {
-        u8 from = 0;
-        u32 id = 0;
-        cmd::Source source;
-        u32 count = 0, own = 0, waits = 0;  // of all so far; of this game; the games that have not said
-        u32 amount = 0;                     // what is summed beside the count, of all so far (text::Text::kSumHole)
-        u64 since_ms = 0;
-        text::Text single, multiple;  // (multiple: with text::Text::kHole where the count goes)
-        std::vector<u8> one;          // what another game would say of the one it counted
-        bool has_failed = false, has_none = false;
-        text::Text failed;  // what is said when nobody was counted, if that is a failure
-        text::Text none;    // ...and where what is summed is nought too, if that is another
-    };
-    bool remote(const cmd::Source& source) const { return source.home != cmd::Source::kHere && source.home != dimension_; }
-    bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
-                   bool say);
-    void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
-    // `asked`: whom it names has been asked for (Held::question), and is not again.
-    bool run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked = false);
-    bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
-                    const std::vector<LineSelector>& selectors, const Share* share);
+    bool waits_its_turn(const KeptLine& line, const cmd::Source& source);
+    Outcome carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted);
+    void act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed);
+    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
-    cmd::Named named(u32 row) const;
-    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    // (`words`: with what it is called, and how that is shown.)
+    cmd::Named named(u32 row, bool words = true) const;
+    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out, bool words = true);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
-    bool brings_stacks(const cmd::Parsed& parsed, usize first) const;
-    // Coordinates.getPosition, getBlockPos (server/commands/commands.cpp)
-    static void position_of(const cmd::Source& source, const cmd::Coordinates& c, double out[3]);
-    static proto::BlockPos block_pos_of(const cmd::Source& source, const cmd::Coordinates& c);
+    void name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
+                         std::vector<cmd::NamedList>& named);
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
-    cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
-                               const std::vector<LineSelector>& selectors, const Share* share);
+    cmd::Invocation invocation(const KeptLine& line, const std::vector<LineSelector>& selectors, const DeedThere& deed);
     void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
-    void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
-    void run_errands();
-    void on_errand(Errand& e);
-    // Whom of this game, that are no players, another game's line may give a score or a team yet, by their UUIDs. Whatever
-    // strikes off somebody who is gone for good says so (named_is_gone), and strike_named does it once more behind that line.
-    struct NamedAway {
-        u64 until_ms = 0;
-        bool gone = false;
-    };
-    std::unordered_map<Uuid, NamedAway, UuidHash> named_away_;
-    u64 strikes_at_ms_ = 0;
-    void named_for_another(const cmd::NamedList& list);
-    void named_is_gone(const Uuid& who);
-    void strike_named();
-    void run_found(Held& held);
-    void carry_on(Held held);
+    // ...and what another game has this one do of it.
+    static void find_there(Game& g, NamesThere& ask);
+    static void stacks_there(Game& g, StacksThere& ask);
+    static void do_there(Game& g, DeedThere& deed);
+    static void say_there(Game& g, Said& said);
+    // What a source is told that is in another dimension. While a command runs it is put here, and said behind the command: a
+    // handler waits for nobody. Null: no command runs, and it is owed (say_owed) until the loop comes to where commands are run.
+    std::vector<Said>* saying_ = nullptr;
+    std::vector<Said> owed_words_;
+    struct Saying;
+    void tell_elsewhere(Said&& said);
+    void say_all(std::vector<Said>& said);
+    void say_owed();
+    // The lines that wait for Mojang.
+    std::vector<Held> held_;
+    void run_held();
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
     void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
-    void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
-    void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
-                 const text::Text* none = nullptr);
-    void relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
-                    const text::Text* target);
-    void say_report(Report& report);
-    std::vector<std::unique_ptr<Errand>> errands_in_;  // this loop's mail, until the console's lines are run
-    std::vector<Held> held_;
-    std::vector<Report> reports_;
     std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
-    u32 errand_ids_ = 0;
+    // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
     cmd::Source console_source(const cmd::ConsoleLine& line) const;
+    // CommandSourceStack.getEntity and getPlayer, as rows; kNone: it is nobody (or, of the second, no player) - or it is
+    // `elsewhere`, or has gone since.
+    u32 entity_of(const cmd::Source& source) const;
     u32 player_of(const cmd::Source& source) const;
-    u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
+    bool elsewhere(const cmd::Source& source) const;
+    proto::BlockPos block_pos_of(const cmd::Source& source, const cmd::Coordinates& c);
+    u32 told_row(const cmd::Source& source);
+    u32 told_in(const cmd::Source& source);
+    // getTextName, getDisplayName, and Entity.getEyeHeight of its entity - wherever that is, or was when the command took it
+    // away.
+    std::string text_name(const cmd::Source& source);
+    text::Text shown_name(const cmd::Source& source);
+    float eyes_of(const cmd::Source& source);
+    struct Called {
+        std::string plain;
+        text::Text shown;
+        float eyes = 0;
+    };
+    struct CalledThere {
+        const cmd::Source* source = nullptr;
+        Called called;
+    };
+    Called called(const cmd::Source& source);
+    // PlayerList.getPlayerByName: has nobody who is online, here or in another dimension, that name, whatever its case? What a
+    // pack keeps numbers under is such a name as a rule ("$timer"), and is asked about with every line that has it. False:
+    // somebody may.
+    bool nobody_called(std::string_view name);
+    std::vector<u32> called_online_;    // of all who are online, a hash of each one's name in small letters; 0: free
+    u64 called_as_of_[2] = {~0ull, 0};  // people_changes_ and the roster's, when that was made
+    u64 people_changes_ = 0;            // another whenever players_ has others in it
+    static void called_there(Game& g, CalledThere& ask);
+    static void block_called_there(Game& g, CalledThere& ask);
+    entity::Handle running_as_ = 0;  // the entity a command is being run by; 0: none, or by nobody
+    // Who was taken away while a run is under way, for as long as that is: some source of it may be that one still, and says so
+    // behind it - which vanilla, that has the entity in its hand, can. Put into words when it is asked for.
+    struct Gone {
+        entity::Handle who = 0;
+        Uuid uuid{};
+        u32 type = 0, kind = 0, team = 0;  // (`kind`: kind_of)
+        float eyes = 0;
+        std::string player;    // its name, of one
+        std::vector<u8> name;  // CustomName
+    };
+    std::vector<Gone> gone_;
+    void remember_name(u32 row);
+    // What a type is called by beside its name: an item entity by its item, a falling block by its block, a villager by its
+    // trade.
+    u32 kind_of(u32 row) const;
+    static text::Text name_as(u32 type, u32 kind, std::span<const u8> custom_name);
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
@@ -4135,6 +4223,9 @@ class Game {
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
     void command_message(const cmd::Source& source, const text::Text& message);
+    void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
+                      const text::Text* target);
+    void to_its_ear(const cmd::Source& source, const text::Text& message);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {
@@ -4175,8 +4266,9 @@ class Game {
     // (`most`: the bytes of its components, as a tag, that a line may have; the default is for whoever typed a command - a
     // shulker box of 27 banners of 16 layers each is 27 KiB -, a line for everyone gives less.)
     static text::Text item_display_name(const ItemStack& stack, usize most = 32u << 10);
+    // (`one`: whoever is found first, whatever order the selector asks for: is there anybody?)
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
-                bool unsorted = false);
+                bool unsorted = false, bool one = false);
     // A TeleportTransition within this dimension: a part that `relatives` names is what is added to the entity's own.
     struct Transition {
         double x = 0, y = 0, z = 0;
@@ -4194,8 +4286,7 @@ class Game {
     Seat carried(u32 row, u32 vehicle) const;
     bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
-    static bool reaches_across(cmd::Handler run);
-    void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
+    void look_at(u32 row, double x, double y, double z, bool from_eyes, u32 at_slot = kNone, bool at_eyes = false);
     void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/save/entity_tags.cpp)
@@ -4230,6 +4321,7 @@ class Game {
         Uuid hurt_by{};  // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
         bool has_hurt_by = false;
         i32 hurt_by_ticks = 0;
+        entity::WaypointIcon icon;   // ...its `locator_bar_icon`
         entity::Ref hurt_by_player;  // ...its `last_hurt_by_player` and `last_hurt_by_player_memory_time`
         i32 hurt_by_player_time = 0;
         i32 hurt_time = 0, death_time = 0;  // ...its `HurtTime` and `DeathTime`
@@ -5512,9 +5604,9 @@ class Game {
     void command_block_record(u32 gadget, base::ByteBuf& out) const;
     void load_command_block(proto::BlockPos pos, nbt::Tag tag, bool in_world);
     void command_block_from_stack(proto::BlockPos pos, const ItemStack& stack);
-    // The BaseCommandBlock a source is of: a block's, a cart's (cmd::Source::cart) - null once that is gone.
+    // The BaseCommandBlock that is told what its command says: a block's, a cart's - null once that is gone.
     CommandBlockState* command_block_of(const cmd::Source& source);
-    text::Text command_block_name(const cmd::Source& source) const;
+    text::Text command_block_name(const cmd::Source& source);
     void command_block_said(const cmd::Source& source, const text::Text& message);
     void command_block_schedule(proto::BlockPos pos);
     void command_block_set_automatic(proto::BlockPos pos, bool automatic, bool in_world);
@@ -5700,6 +5792,16 @@ class Game {
     void reset_position(u32 pi);
     void go_back(u32 pi);
     bool moved_too_quickly(u32 pi, const double to[3]);
+    bool may_say(Player::Said& said, std::string& more);
+    void say_moved(u32 pi, Player::Said& said, const char* how);
+    void say_moved(u32 pi, Player::Said& said, const char* how, double x, double y, double z);
+    bool awaits_answer(u32 pi);
+    void put_back(u32 pi, const phys::Motion& goes, const double from[3], bool up_or_down, bool jumped, bool sprinting);
+    void pay_jump(u32 pi, bool sprinting);
+    void came_down(u32 pi);
+    bool floats(u32 pi, double up, bool stood, bool glides);
+    double gravity_of(u32 row) const;
+    void tick_aloft();
     // ...and whoever else sleeps: a villager, and what a tag says does.
     double sleep_height(proto::BlockPos at) const;
     bool put_to_bed(u32 row, proto::BlockPos bed);
@@ -6096,7 +6198,7 @@ class Game {
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
     void placement_directions(u32 pi, u32 face, bool replacing_clicked, u32 out[6]) const;
-    void entities_in(const world::Aabb& box, std::vector<u32>& rows) const;
+    void entities_in(const world::Aabb& box, std::vector<u32>& rows, bool spectators = false) const;
     bool anybody_in(std::span<const world::Box> boxes, const double origin[3]) const;
     bool obstructed(world::BlockState s, proto::BlockPos pos) const;
     world::BlockState state_for_client(proto::BlockPos pos) const;
@@ -6191,6 +6293,7 @@ class Game {
     bool show_death_messages_ = true;
     bool spawn_patrols_ = true, spawn_phantoms_ = true, spawn_wandering_traders_ = true;
     bool show_advancement_messages_ = true;
+    bool locator_bar_ = true;  // (Game::Locator)
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
@@ -6208,6 +6311,9 @@ class Game {
     bool spectators_generate_chunks_ = true;  // are chunks loaded for who watches (asks_for_chunks)?
     bool enters_nether_ = true;               // allow_entering_nether_using_portals
     i32 portal_delay_ = 80, portal_delay_creative_ = 0;  // players_nether_portal_default_delay, .._creative_delay: ticks
+    // Who is on whose locator bar (server/locator.hpp); and by entity slot its column there + 1, 0: it is on nobody's.
+    Waypoints waypoints_;
+    std::vector<u32> waypoint_of_;
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
@@ -6223,6 +6329,8 @@ class Game {
     Shared& shared_;
     // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
+    std::unique_ptr<Packs> packs_;
+    bool functions_tick_ = false;  // there is something for Packs::tick to run in the next tick
     // Which of the jar's loot tables are others by what those packs have (server/items/jar_loot.hpp: tables_changed_by) - empty:
     // none is -, and for which version of them that was asked (Tables::any_changed).
     std::vector<bool> tables_changed_;
@@ -6235,13 +6343,14 @@ class Game {
     const DimensionSet there_;
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
-    u32 owner_;                   // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
-    u32 begun_ = 0;               // the last loop the hub told it to begin (Mail::Box::begun)
-    bool led_ = false;            // this loop was begun by the hub: only what was mailed before it is read
-    bool paused_ = false;         // nobody is on, and nothing ticks (MailKind::kPause): it is led, and rarely
-    bool save_all_ = false;       // ...and all that is loaded is to be written, now (tend_chunks)
-    bool hub_stop_ = false;       // the hub has said that the server stops (MailKind::kStop)
-    bool hub_last_ = false;       // ...and that nothing more comes (MailKind::kLast)
+    u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
+    FloorEnd floor_;         // what it has of the floor: whom it has stand still for it, and for whom it does (server/floor.hpp)
+    u32 begun_ = 0;          // the last loop the hub told it to begin (Mail::Box::begun)
+    bool led_ = false;       // this loop was begun by the hub: only what was mailed before it is read
+    bool paused_ = false;    // nobody is on, and nothing ticks (MailKind::kPause): it is led, and rarely
+    bool save_all_ = false;  // ...and all that is loaded is to be written, now (tend_chunks)
+    bool hub_stop_ = false;  // the hub has said that the server stops (MailKind::kStop)
+    bool hub_last_ = false;  // ...and that nothing more comes (MailKind::kLast)
     bool respawn_waits_ = false;  // some player's respawn_waiting may be set: looked at among the next loop's packets
     Routed routed_;               // the connections that are this game's and whose players are on their way
     std::vector<std::unique_ptr<Traveller>> arrivals_;  // who came by this loop's mail, until they are made players
@@ -6664,6 +6773,7 @@ class Game {
     u32 command_frames_version_[cmd::kOwners + 1] = {~0u, ~0u, ~0u, ~0u, ~0u};
     u32 commands_sent_ = 0;  // the tree version the players have
     std::vector<u32> select_scratch_;
+    std::vector<u32> select_near_;   // ...who is in the box it looks in
     std::vector<u32> select_order_;  // the rows of the players in the order of who is online (Game::select)
 };
 

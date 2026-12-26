@@ -90,15 +90,15 @@ own examples have one). `Gate::known` is asked first: the cache (whoever has joi
 
 ## Lines that wait
 
-- **They keep their order.** While one of the eight commands waits in a game - for Mojang, or for whom a selector names elsewhere -, every other of
-  the eight that is typed there, by whomever, waits behind it (`Held::in_turn`, `Gate::in_turn`), one about an address or a list too; they are
-  run in the order they came. Other commands go on, `/stop` and `/kick` among them. One name is asked for once, however many lines name it.
+- **They keep their order.** While one of the eight commands waits in a game for Mojang, every other of
+  the eight that is typed there, by whomever, waits behind it (`Gate::in_turn`, `Game::waits_its_turn`), one about an address or a list too; they are
+  run in the order they came (`Game::run_held`). Other commands go on, `/stop` and `/kick` among them. One name is asked for once, however many lines name it.
 - **Between two dimensions there is no order**: each game has its own row, so `/op Bob` typed in the nether, which waits, and `/deop Bob`
   typed behind it on the console (the overworld's) may end with an operator. Every copy of the lists still ends the same: as the hub heard it.
 - **Rights are asked again** when a line that waited is run (`Gate::still_may`): it has the lower of the level it was typed with and the one its
   player has now by `ops.json` - with none left it is no command, as if typed behind the `/deop`. One whose player has only gone is done (vanilla
-  has done it before anybody can go), and what it answers goes where the console's does: to the log, and to the operators under that player's name.
-  It is not done if its player is banned, by profile or by address, or has gone and is no operator any more. The log says each. The console stays
+  has done it before anybody can go), and what it answers goes where the console's does: to the log, and to the operators under that player's name (one that is in another dimension by
+  then is told there). It is not done if its player is banned, by profile or by address, or has gone and is no operator any more. The log says each. The console stays
   what it is; a command block's level is below all of these.
 - **A player has eight waiting at the most**, the console a thousand; the next is refused, and says so. (Mojang has ten seconds for each name and is
   asked two at a time: what one operator types can hold up another's `/ban` for forty seconds, not for ever.)

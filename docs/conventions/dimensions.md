@@ -88,6 +88,8 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The command storages (`server/commands/storages.hpp`) | `server::Shared`'s, behind a mutex of their own: each is changed where it lies, and what is read of one is copied (`commands.md`, "/data") | read and write them there |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
+| Which data packs there are and which are on (`packs::Repository`, `WorldKept::packs`), and what they hold (`packs::Library`) | the hub, which has a worker read them (`packs::Keeper`: `data-packs.md`) | every game the same two, whole and never written again; a new library is taken over between two ticks, by the overworld's game last |
+| What `/schedule` has put off (`TimerQueue`) | `server::Shared`'s, behind a mutex of its own | any game writes it; the overworld's runs it, by its own game time |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
 | The command tree | each game has the same one, made the same way | - |
 | Generated tables, item defaults, the seed, the directories | nobody's: made before the threads start, never changed | read |
@@ -127,8 +129,8 @@ more than short ones, and a sender whose records a client can ask for with a pac
 `kMaxSaid` (`server/everyone.hpp`: the hub and the games keep the last of them), the marks of a map by
 `MapData::kMostBrought`.
 
-- A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's, then the games'
-  in the order of dimensions. Nothing in a game waits for mail but a conducted game for its next loop.
+- A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's.
+  Nothing in a game waits for mail but a conducted game for its next loop.
 - **A sender never waits for a reader.** A ring that is full keeps the record on a list of the sender's (cold) and
   the next flush tries again, in its place: the order of one owner's records to another never changes. Of what
   backs up there for a game that has stopped reading, what was addressed to everyone is dropped (built, and not at
@@ -136,9 +138,11 @@ more than short ones, and a sender whose records a client can ask for with a pac
   "Stopping, and a game that stands"); a traveller never is.
 - Every owner has a bell (built: `base::Bell` - a count to sleep on and "I sleep"): whoever fills one of its rings
   rings it if it sleeps. The hub always sleeps on its bell - rung by a reactor that has a join for it, a game's
-  mail, the console, a signal, its worker. A game sleeps on its own while it waits for its workers
-  (`Workers` rings the bell it is given) and while it waits to be led; a reactor does not ring a game, which
-  reads its ports at the top of every loop.
+  mail, the console, a signal, its worker. A game sleeps on its own between two loops - to its next tick (`Game::rest`), or
+  until it is led -, and is rung by its workers (`Workers` has the bell it is given), by the hub, and by a game that needs it
+  to stand still (`server/floor.hpp`); a reactor does not ring a game, which reads its ports at the top of every loop.
+- **Two games talk directly in one way**: the one calls something in the other, which stands still and does it
+  (`MailKind::kCall`, `kAnswered`: `command-execution.md`, "The floor"). Everything else between them goes through the hub.
 
 **The workers are one pool with a port for each owner** (built: `base/workers.hpp`, `tests/unit/workers_test.cpp`).
 The threads are `base::WorkerPool`'s; an owner's port - a task ring and an answer ring to every worker, and the
@@ -394,7 +398,8 @@ is put.
   vehicle goes as that one is (`Arrival::beside`, `riders_cross`). `/spectate` of what is in another
   dimension sends the spectator there (`ServerPlayer.setCamera`: `Arrival::camera`, a UUID looked for when it
   stands), and so does a spectator's `teleport_to_entity` for a UUID that is not here ("for (ServerLevel level :
-  server.getAllLevels())": `/teleport <uuid>` run for it, with nobody told).
+  server.getAllLevels())"): asked by mail (`Note::kSeeks`, `kSeen`), since any spectator may ask twice a tick and no dimension
+  stands still for that.
 - A game does not send a traveller to a game that stands: every game counts its loops in a number the others may
   read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
   is null does nothing in vanilla. (Built: `Game::watch_games`, `game_stands`; a command says so, one that died
@@ -592,8 +597,8 @@ back in the next; here it is always the next.
   mail for a player it has sent on gives it back to the hub - behind the traveller, if that is not mailed yet
   (`Game::Departed::held`) - and the hub says it again to the game its roster names by then (built for the two
   there are: the kick of a second login, `Hub::on_kick_returned`, and `kFor` below, `on_for_returned`. Not as
-  first written, where the game was to remember where each went: the roster knows). `/msg` to one who is
-  elsewhere comes with the commands that reach across, step 7, and is refused until then as every such command.
+  first written, where the game was to remember where each went: the roster knows). So does what somebody without rights whispers
+  to one who is elsewhere (`/msg`: `Game::mail_chat`, `Note::kSays`).
 - **Who is on its way hears everything once** (built with step 5). A player is in no game for a loop, and what
   the server is told in that loop would reach it from neither. It hears it from the game it left as long as it
   was there, from the game it arrives in from then on, and what lies between is said to it alone:
@@ -686,57 +691,57 @@ back in the next; here it is always the next.
 ## Commands
 
 A command runs in the game of its source: a player's dimension, a command block's, and the overworld for the
-console (the hub reads the console and hands the line on). `cmd::Source` has the dimension (built:
-`Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another).
+console (the hub reads the console and hands the line on). `cmd::Source` has the dimension of its level (built:
+`Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another; the
+console's is the one the world's spawn is in, that of the remote console always the overworld).
 
-**Built** (step 7: `server/commands/errand.hpp` says what an errand is, `server/commands/errands.cpp` is the game's side). A line is
-run by one game, and vanilla runs it for the whole server; no game reads another's entities, so the line travels -
-as itself: every game has the same commands, reads the same line and comes to the same handler.
+**Built** (step 7, and again on 2026-12-26: `docs/conventions/command-execution.md`; `server/commands/errand.hpp` says what
+one game asks another, `server/commands/errands.cpp` is the game's side). A line is carried out by the game it began in, and
+vanilla does it for the whole server. No game reads another's entities: the others **stand still for as long as the
+line takes** (the floor), and the one that has it asks them, one after the other - every game has the same commands,
+reads the same line and comes to the same handler. So a line is done everywhere when it is answered, as in vanilla: the
+one behind it finds what it did, `run_command` returns what it came to, and a command block counts it. (Until then a
+line that reached further was held, mailed, and answered a loop or two later.) **That is for who may run commands**; what anybody
+may do goes by mail, as ever (`command-execution.md`, "Who may have a dimension stand still").
 
 - **The level of a command** is its source's (`cmd::Source::dimension`), which `execute in <dimension>` makes
-  another (`CommandSourceStack.withLevel`; `Game::read_line` does to the source what each part of `/execute` in
-  front of the command says, in every game alike). A line whose level is another game's is that game's to run
-  (`Errand::kRun`), which is its *coordinator* from there on - as the game a line is typed in is of every other
-  line. `/teleport` alone is run where it is typed whatever its level: it sends its targets there itself
-  (`teleport_across`, step 5).
+  another (`CommandSourceStack.withLevel`).
 - **A selector reaches every dimension unless it is world-limited** (`EntitySelector.findEntities`: every level;
   `Selector::world_limited`, which a position, a distance or a volume sets - then it is the source's level alone).
   `Game::asks` says which games could have somebody a selector names: the one the roster has a named player in;
-  those with players, for `@a`; those that hold anything at all, for `@e` (every game says once a loop how many
-  entities it has - `Mail::Box::holds`, a number the others may read); the source's own game, for `@s`. None:
-  the line is this game's alone and runs in the tick it is typed, as ever - which is every line of a server
+  those with players, for `@a`; those that hold anything at all, for `@e` (every game says once a loop, and behind what it
+  did for another, how many entities it has - `Mail::Box::holds`, a number the others may read); the one its entity is
+  in, for `@s`. None: the line is this game's alone and nobody stands for it - which is every line of a server
   whose players are in one dimension and whose other dimensions hold nothing.
-- **Else the line is held** (`Game::Held`) and those games are asked whom its selectors name there (`kFind`,
-  `kFound`: `cmd::Named` - who, where, how it is turned, what it is called). The lists of all are made one in the
-  order vanilla walks them (the levels, the overworld first; players that are looked for anywhere in the order of
-  the list of who is online), then sorted and cut as one (`Game::choose`: `sortAndLimit`).
-- **The handler is run where those it is about are**: here, if they all are; else by every game that has some of
-  them (`kAct`), each on its own - `Commands::entities`, `players`, `entity` hand it the slots of those that are
-  here. Whom a command is *about* and whom it only *reads* - a teleport's destination, what somebody is turned to
-  face, who dealt a `/damage`, the names in a message - is its argument's name (`Game::selectors_of`); what is
-  read comes with the errand (`Commands::entity_read`), so a destination in a third dimension is a place like
-  any. A command that is about its own source (`execute in the_nether run kill`) and finds it elsewhere says
-  nothing and is run there (`Invocation::away`).
-- **One game says what was done** - the *voice*: the coordinator if it has targets, else the first that has.
-  `Commands::feedback` is the one way a handler says "did it to N": of one by its name, of more by their number.
-  The other games tell the voice their counts (`kActed`), and the sentence is made when all are in
-  (`Game::put_off`, `say_report`; the count is a hole in the text until then, `text::Text::kHole`). What a
-  handler says of each target by itself (`/gamemode`, `/msg`) each game says for its own.
-- **What a command answers goes to the game its source is of** (`cmd::Source::home`; `Game::relay`, `kSay`):
-  `CommandSourceStack.sendSuccess`, `sendFailure` and `sendSystemMessage` are that game's to carry out - its player
-  is told, its operators read it, the console logs it, its command block keeps it.
+- **Else those games are asked whom its selectors name there** (`NamesThere`: `cmd::Named` - who, where, how it is turned,
+  what it is called), the lists of all are made one in the order vanilla walks them (the levels, the overworld first;
+  players that are looked for anywhere in the order of the list of who is online), then sorted and cut as one
+  (`Game::choose`: `sortAndLimit`).
+- **The handler is run where those it is about are** - here, over there, or by every game that has some of them, each on its
+  own (`DeedThere`) - `Commands::entities`, `players`, `entity` hand it the slots of those that are
+  here -, and where the command's level is if it is about nobody by name. Whom a command is *about* and whom it only
+  *reads* - a teleport's destination, what somebody is turned to face, who dealt a `/damage`, the names in a message - is
+  its argument's name (`selectors_of`, `server/commands/kept_lines.cpp`); what is read is handed to whoever runs it (`Commands::entity_read`), so a
+  destination in a third dimension is a place like any. A command that is about who runs it (`execute in the_nether run
+  kill`) and finds them elsewhere says nothing and is run there (`Invocation::away`: a handler asks `Commands::self`
+  before it does anything).
+- **One sentence is said of what several did**: the game that has the line adds up what each counted, in the order of the
+  dimensions (`cmd::Part`, `Game::say_parts`; the count is a hole in the text until then, `text::Text::kHole`).
+  `Commands::feedback` is the one way a handler says "did it to N": of one by its name, of more by their number. What a
+  handler says of each target by itself (`/gamemode`, `/msg`) is said for each; what every game says in the same words, and
+  what is wrong with the line, once.
+- **What a command answers goes to who is told** (`cmd::Source::told`, `ear`): `CommandSourceStack.sendSuccess`,
+  `sendFailure` and `sendSystemMessage` are that game's to carry out - its player is told, its operators read it, the
+  console logs it, its command block keeps it. While a handler runs it is collected (`Said`) and carried out behind it.
 - A handler acts on targets that are here and reports through `Invocation` only; it must not look a target up in
   the entity table to say something about it, and what it writes of the command's level it reads from the source
   (`in.source.dimension`), never from the game it happens to run in (`/spawnpoint`).
-- **Later than vanilla** (difference 5): a line that is held or sent on is answered a loop or two after it was
-  typed - and `run_command` has returned by then: a command block counts no success for it, and a chain's
-  conditional block behind it sees none.
-- What needs no reach was whole before: `/list`, `/op` and `/deop` of one who is elsewhere (the roster has the
+- What needs no reach: `/list`, `/op` and `/deop` of one who is elsewhere (the roster has the
   profile; the permission is a setting), `/time` of any clock, `/weather`, `/setworldspawn` wherever it is typed
-  (the world's spawn is a place in one dimension, any).
-- Of `/execute` there are `in` and `run` (`cmd::Registry::redirect`, `cmd::Chain`; a client is sent them as
-  vanilla's); the parts that are not here (`as`, `at`, `if`, `store`...) are refused in words of our own, which to
-  a client's eye are no command at all.
+  (the world's spawn is a place in one dimension, any). What the server has one of and every game a copy (a game rule, a
+  clock, a bar) is set in the copy of the game that runs the command, and is there in the others a loop later, as ever.
+- A part of `/execute` is asked where what it is about is (`Game::Run`, `command-execution.md`, "A run"): of as many sources as stand in one
+  dimension at once, so that a line that forks into hundreds costs a question a stage and not one for each.
 
 ## A map held where it is not drawn (built, step 8: `server/items/maps.cpp`)
 
@@ -787,7 +792,7 @@ own (`update`: "level.dimension() == data.dimension"). Here a map is the game's 
   others while it does not know whose the map is. That the map has no room for another is known there alone: the arm swings.
   The names of its banners go to a game that watches once, and again when a banner comes or goes (`put_marks`, `MapData::banner_changes`):
   the marks alone go with every step of who is on the map.
-- Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later. And of
+- Later than vanilla (difference 4): what is drawn in the map's dimension is on a copy a loop or two later. And of
   two players who lay the same map down in two dimensions, within as many loops of each other, the second may not have
   seen that the first did.
 
@@ -864,9 +869,13 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    it comes back a loop or two later.
 3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs
    at the pace of the dimension that owns it.
-4. What everyone is told, a setting that changed, and whatever a command does in another dimension, are there a
-   loop later than where they were typed.
-5. A command that reaches into other dimensions answers a loop or two after it was typed.
+4. What everyone is told and a setting that changed are there a loop later than where they were said or set, and so is what
+   somebody without rights whispers to a player in another dimension; a spectator that asks for an entity of another one is on
+   its way there a loop or two later. (What a command does in another dimension is done when it is answered since 2026-12-26: the
+   dimensions it reaches stand still for it.)
+5. Somebody that a command sends to another dimension is in neither until the loop after that (difference 1): a line behind it finds
+   them in none. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
+   (`command-execution.md`, "Where this differs from vanilla").
 6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
@@ -1056,7 +1065,7 @@ Each step leaves the server whole and the gate green. Steps 1 to 8 are built (20
    `dimension` - a new portal on ground nobody is near, back by the one that is there, what flies into one and
    the wall behind it, a golem that has no room in the middle of a portal, the end's platform, the credits and
    back - and the blocks by `block_probe -k portal`.)
-7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`,
+7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`, `engine_*`,
    and the probe's steps.)
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn. (Built: `server/note.hpp`,
    and where each is described. `a_pearl_brings_its_owner_from_another_dimension`,

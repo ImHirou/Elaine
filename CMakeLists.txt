@@ -16,6 +16,8 @@ option(MC_BENCH "Build micro-benchmarks" ON)
 option(MC_FRAME_POINTERS "Keep frame pointers (cheap, makes perf call graphs reliable)" OFF)
 set(MC_SANITIZE "" CACHE STRING "Sanitizers for dev builds, e.g. address,undefined")
 option(MC_SANITIZE_WORLDGEN "With MC_SANITIZE: the terrain's arithmetic too, which is slow and left out else" OFF)
+option(MC_SANITIZE_TRAP "With MC_SANITIZE: a null pointer, a misaligned one, one past its object is a trap - place and stack, no words" ON)
+set(MC_SANITIZE_OPT "1" CACHE STRING "With MC_SANITIZE: the -O level; 0 for a debugger")
 set(MC_DEBUG_LEVEL "1" CACHE STRING
     "-g level of sanitizer builds: 1 = functions and lines, all a sanitizer report reads; 2 = locals and types too, for gdb")
 
@@ -78,9 +80,26 @@ if(MC_SANITIZE)
   # -g1 unless asked otherwise: a report's frames need functions and line tables, and the rest of -g is
   # 7-20% of a compile (game.cpp 6.8 -> 6.3 s, entity_test.cpp 10.0 -> 8.0 s). It stands after the -g of
   # CMAKE_CXX_FLAGS_DEBUG on the command line, and of several -g options the last is the one that counts.
+  # -O1: every scenario runs on this build, and at -O0 it was seven eighths of what they cost. (The compiler does a third more
+  # for it - 47 to 36 thousand million instructions, three files of the game -, and two thirds more again for -O2.)
   target_compile_options(mc_flags INTERFACE
-    -fsanitize=${MC_SANITIZE} -fno-sanitize=vptr -fno-omit-frame-pointer -g${MC_DEBUG_LEVEL})
+    -fsanitize=${MC_SANITIZE} -fno-sanitize=vptr -fno-omit-frame-pointer -g${MC_DEBUG_LEVEL} -O${MC_SANITIZE_OPT})
   target_link_options(mc_flags INTERFACE -fsanitize=${MC_SANITIZE})
+  if(MC_SANITIZE_TRAP AND MC_SANITIZE MATCHES "undefined" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # UBSan's words need a record of every place where it looks, in writable memory, which ASan then guards one by one: a million
+    # of them were 158 MB of the server, relocated by the loader at every start, registered one after the other, and read
+    # through for leaks at every end - and a quarter of the compiler's work at -O1. Nearly all are of the checks that are made
+    # wherever a pointer is followed, and what those say is the place. So they are traps: they find the same, and ASan says "ILL"
+    # with the stack, line and column. What is about a number - an overflow, a shift, an index, a bool that is none - keeps its
+    # words. (-DMC_SANITIZE_TRAP=OFF: words for all of it.) With -O1 and the fixed address below: 0.70 -> 0.28 s of a core for a
+    # server that starts and stops, 463 -> 113 MB of binary, and the most memory a scenario's server had 585 -> 244 MB.
+    target_compile_options(mc_flags INTERFACE
+      -fsanitize-trap=null,alignment,object-size,pointer-overflow,nonnull-attribute,returns-nonnull-attribute)
+  endif()
+  if(MC_SANITIZE MATCHES "address")  # at a fixed address: nothing for the loader to relocate, and what is not written stays the file's
+    target_compile_options(mc_flags INTERFACE -fno-pie)
+    target_link_options(mc_flags INTERFACE -no-pie)
+  endif()
 endif()
 target_include_directories(mc_flags INTERFACE ${CMAKE_SOURCE_DIR}/src)
 
@@ -354,6 +373,7 @@ set(MC_GAME_SOURCES
   src/server/time.cpp
   src/server/weather.cpp
   src/server/world_border.cpp
+  src/server/locator.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -394,6 +414,7 @@ add_library(core STATIC
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
+  src/server/waypoints.cpp
   src/server/login/session_auth.cpp
   src/server/login/services_keys.cpp
   src/world/block.cpp
@@ -532,6 +553,7 @@ add_library(core STATIC
   src/server/commands/access.cpp
   src/server/hub.cpp
   src/server/custom_bars.cpp
+  src/server/floor.cpp
   src/server/mail.cpp
 )
 target_link_libraries(core
@@ -583,6 +605,9 @@ endif()
 function(mc_executable target)
   if(WIN32)
     target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/base/windows.rc)
+  endif()
+  if(MC_SANITIZE)
+    target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/base/sanitizers.cpp)  # (what they do at what they find)
   endif()
 endfunction()
 
@@ -643,6 +668,7 @@ if(MC_TESTS)
       tests/unit/riding_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/moves_test.cpp
       tests/unit/amphibious_test.cpp
       tests/unit/swim_test.cpp
       tests/unit/fly_test.cpp
@@ -710,6 +736,10 @@ if(MC_TESTS)
     if(MC_PCH)
       target_precompile_headers(unit_tests PRIVATE <gtest/gtest.h>)  # a second of every test file
     endif()
+    # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
+    # is no type information of it to point to.)
+    set_source_files_properties(tests/unit/item_command_test.cpp tests/unit/commands/loot_test.cpp  # (loot_world.hpp)
+      PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)
     add_test(NAME unit COMMAND unit_tests)
@@ -748,7 +778,7 @@ mc_lto_cache(structure_dump)
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/net_bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp bench/chat_bench.cpp)
+    bench/gen_bench.cpp bench/chat_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

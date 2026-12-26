@@ -8,7 +8,6 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "nbt/snbt.hpp"
-#include "server/commands/assorted.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/commands/land.hpp"
 #include "server/live_features.hpp"
@@ -421,7 +420,6 @@ struct Game::Structures::Writing {
     bool good = false;
     std::string why;
     std::optional<cmd::Source> source;  // who is told
-    Uuid who{};
 };
 
 void Game::Structures::write_work(base::Task& t) {
@@ -438,13 +436,13 @@ void Game::Structures::write_done(base::Task& t) {
     if (!w->good) LOG_WARN("Failed to save structure file %s: %s", w->name.c_str(), w->why.c_str());
     if (!w->source) return;
     g.command_message(
-        Assorted::found_again(g, *w->source, w->who),
+        *w->source,
         text::Text::translatable(w->good ? "structure_block.save_success" : "structure_block.save_failure").arg(w->name));
 }
 
 void Game::Structures::to_disk(Game& g, const std::string& name, Templates::Ptr what, u32 who) {
-    auto* w = new Writing{&g, name, g.shared_.templates().begin_save(name, std::move(what)), false, {}, {}, {}};
-    if (who != kNone) w->source = g.source_of(who), w->who = g.players_[who].uuid;
+    auto* w = new Writing{&g, name, g.shared_.templates().begin_save(name, std::move(what)), false, {}, {}};
+    if (who != kNone) w->source = g.source_of(who);
     ++g.structures_out_;
     g.workers_.submit({&write_work, &write_done, &g, w, 0, 0, 0, 0}, 2);
     g.workers_.kick();

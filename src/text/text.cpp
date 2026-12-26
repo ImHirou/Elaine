@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
@@ -80,7 +81,13 @@ void Text::write(Loose& l) const {
         w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size()));
         for (const Text& child : extra_) child.write(l);
     }
-    if (color_ != Color::kNone) w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    if (rgb_ >= 0) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb_));
+        w.put_string("color", hex);
+    } else if (color_ != Color::kNone) {
+        w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    }
     if (italic_) w.put_byte("italic", 1);
     if (underlined_) w.put_byte("underlined", 1);
     if (has_click_) {
@@ -312,16 +319,19 @@ std::string java_format_double(double v) { return base::java_format_fixed(v, 6);
 std::string java_float(float v) { return base::java_float(v); }
 std::string java_double(double v) { return base::java_double(v); }
 
-std::string uuid_string(Uuid u) {
+std::string_view uuid_letters(Uuid u, char (&out)[36]) {
     static constexpr char kHex[] = "0123456789abcdef";
-    std::string s;
-    s.reserve(36);
+    char* p = out;
     for (u32 i = 0; i < 32; ++i) {
-        if (i == 8 || i == 12 || i == 16 || i == 20) s += '-';
+        if (i == 8 || i == 12 || i == 16 || i == 20) *p++ = '-';
         const u64 half = i < 16 ? u.hi : u.lo;
-        s += kHex[(half >> (60 - 4 * (i & 15))) & 15];
+        *p++ = kHex[(half >> (60 - 4 * (i & 15))) & 15];
     }
-    return s;
+    return {out, 36};
+}
+std::string uuid_string(Uuid u) {
+    char out[36];
+    return std::string(uuid_letters(u, out));
 }
 
 }  // namespace text

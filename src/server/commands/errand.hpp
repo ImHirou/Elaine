@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A command that reaches into another dimension - docs/conventions/dimensions.md, "Commands".
+// A command that reaches into other dimensions - docs/conventions/command-execution.md, "A line, with the floor".
 //
-// A command line is run by one game, and vanilla runs it for the whole server: its level may be another
-// dimension (`execute in`), and whom its selectors name may be anywhere (EntitySelector.findEntities walks every
-// level). No game reads another's entities, so the line travels - as itself: every game has the same commands,
-// reads the same line and comes to the same handler. An Errand is one leg of that way, mailed through the hub:
+// A line is carried out by the game it began in, and vanilla does it for the whole server: its level may be another dimension
+// (`execute in`), and whom its selectors name may be anywhere (EntitySelector.findEntities walks every level). No game reads
+// another's entities. So the others stand still for as long as the run takes (server/floor.hpp), and the game that has it asks
+// them, one after the other and each at once - every game has the same commands, has read the same line (KeptLines) and comes to
+// the same handler:
 //
-//   kRun     the line is another game's to run: its level is that game's (`execute in`). That game is the
-//            coordinator from there on, as the game a line is typed in is of every other line.
-//   kFind    the coordinator asks whom the line's selectors name there; kFound: they, in that game's order.
-//   kAct     the coordinator has chosen (sorted and cut as one list: EntitySelector.sortAndLimit) and every game
-//            that has some of those the command is about runs the handler on its own. One of them is the voice:
-//            it says what vanilla says of the whole.
-//   kActed   a game that is not the voice, to the voice: how many it did the thing to, and what would be said
-//            of one.
-//   kSay     what a handler answers its source, to the game the source is in (CommandSourceStack.sendSuccess,
-//            sendFailure, sendSystemMessage are that game's to carry out).
+//   NamesThere   whom do the line's selectors name there?
+//   StacksThere  what does the line take from there, for everybody it is given to (`/item ... from`)?
+//   DeedThere    run the handler on those it is about that are there - or on the level, which is there. What it says comes back
+//                with it, and so does what it came to; where several games do their part, the parts are made one sentence
+//                (cmd::Part, Game::say_parts).
+//   Said         tell a player who is there - whom `execute as` made the one who runs the line.
 //
-// Server/errands.cpp is the game's side of all of it; the hub hands an Errand to the game it names and reads
-// nothing of it.
+// Each lies still on the stack of the game that asks while the other one works on it. The game's side is
+// server/commands/errands.cpp.
 #pragma once
 
 #include <memory>
@@ -26,47 +23,93 @@
 #include <vector>
 
 #include "server/commands/command.hpp"
-#include "server/mail.hpp"
 
 namespace server {
+
+namespace packs {
+struct Library;
+}
 
 using cmd::Named;
 using cmd::NamedList;
 
-struct Errand final : Parcel {
-    enum Kind : u8 { kRun, kFind, kFound, kAct, kActed, kSay };
-    enum How : u8 { kSuccess, kFailure, kMessage, kChat };  // kSay: which of CommandSourceStack's sends
-    u8 kind = kRun;
-    u8 from = 0, to = 0;  // dimensions
-    u8 asker = 0;         // kAct, kActed: the coordinator, whose `id` it is
-    u32 id = 0;           // the coordinator's count of what it asks (kFind, kFound; kAct, kActed)
-    cmd::Source source;   // as the line was typed with: what `execute` makes of it, every game works out again
-    std::string line;
-    std::vector<NamedList> named;  // kFound: who is there; kAct: who was chosen, everywhere
-    // kFind: of each selector that asks for scores, who had them when the line was typed (Selector::scored); null: ask for them.
-    std::vector<std::shared_ptr<const std::vector<std::string>>> scored;
-    // kAct: the game that says what was done, and how many games' counts it waits for (the others: none).
-    u8 voice = 0;
-    u8 counts = 0;
-    // ...and what the line brings along (`/item ... from`): stacks that the coordinator found and changed, once for all that are
-    // given them (Game::Slots::pack) - or tags (`/data modify ... from`: Game::DataAccess::sources).
-    std::vector<u8> stacks;
-    // kActed
-    u32 count = 0;
-    i32 amount = 0;          // what is summed beside the count (text::Text::kSumHole), where there is that
-    std::vector<u8> single;  // what the handler would have said of one
-    // kSay
+// What a line came to: what its callback is told (CommandResultCallback.onResult).
+struct Outcome {
+    bool success = false;
+    i32 result = 0;
+    // Of a line that forks its callback is told once for each source: how often it was a success (BaseCommandBlock.successCount).
+    i32 count = 0;
+};
+
+// What somebody is told who is not here: which of CommandSourceStack's sends it was, of which source.
+struct Said {
+    enum How : u8 { kSuccess, kFailure, kMessage, kChat };
+    cmd::Source source;
     u8 how = kSuccess;
-    bool broadcast = false;
-    std::vector<u8> text;
-    // kSay with kChat: CommandSourceStack.sendChatMessage - a chat message for the source's player (`/msg`'s "You
-    // whisper to"), counted as that player's client counts what it is sent. `line` is its content, `text` what is
-    // shown of it where `decorated` (MessageArgument: its selectors replaced by names).
-    Uuid sender{};  // all zero: nobody's (Game::ChatMessage)
-    std::shared_ptr<const chat::Signed> proof;
+    bool broadcast = false;  // kSuccess
+    text::Text text;
+    // kChat: CommandSourceStack.sendChatMessage - a chat message for the player (`/msg`'s "You whisper to"), counted as that
+    // player's client counts what it is sent. `text` is what is shown of `content` where `decorated` (MessageArgument: its
+    // selectors replaced by names).
+    Uuid sender{};                                   // all zero: nobody's (Game::ChatMessage)
+    std::shared_ptr<const chat::Signed> proof = {};  // ...and what was signed, if it was
     bool decorated = false;
     u32 chat_type = 0;
-    std::vector<u8> name, target;  // the chat type's sender and target, as they are sent
+    std::string content = {};
+    text::Text name = {};  // the chat type's sender, and its target if it has one
+    bool has_target = false;
+    text::Text target = {};
+};
+
+// Which line it is: what one game calls it by to another, which has read it as well, or does now (KeptLines::find). Good while
+// the one that says it stands and waits.
+struct LineName {
+    std::string_view words;  // without the slash
+    u8 level = 0;            // the permission it is read with
+    // Of a function: the packs' version it is of, and its place there. Null: of none, or filled in - then its words are its name.
+    const packs::Library* library = nullptr;
+    u32 function = 0, number = 0;
+};
+// The line as every game has it, and the source the command at its end is run by: what the stages in front of that made of who
+// began it.
+struct LineThere {
+    LineName name;
+    const cmd::Source* source = nullptr;
+    bool forked = false, wanted = false;  // (Invocation's)
+};
+
+// A line or a function that something begins while a command runs: it comes behind that command and in front of what waits
+// (Commands.executeCommandInContext, where a context is there already) - in the queue of the game that has the run.
+struct Begun {
+    cmd::Source source;
+    std::string what;  // the line without its slash, or the function's identifier
+    bool function = false;
+};
+
+struct NamesThere {
+    LineThere at;
+    std::vector<NamedList> named;  // (answered) by the line's selectors, in their order (Game::selectors_of)
+};
+
+struct StacksThere {
+    LineThere at;
+    const std::vector<NamedList>* named = nullptr;
+    bool found = false;  // (answered)
+    std::vector<u8> stacks;
+    std::vector<Said> said;
+};
+
+struct DeedThere {
+    LineThere at;
+    // Whom its selectors name, everywhere. Null: it has none, or they name nobody who is anywhere else.
+    const std::vector<NamedList>* named = nullptr;
+    const std::vector<u8>* stacks = nullptr;
+    cmd::Part* part = nullptr;  // several games do their part of it
+    // ---- answered
+    Outcome came;
+    bool away = false;  // it is about who runs it, who is in another dimension than its level: nothing was done
+    std::vector<Said> said;
+    std::vector<Begun> begun;
 };
 
 }  // namespace server
