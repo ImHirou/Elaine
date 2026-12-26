@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A world's packs, found and read (server/packs/repository.hpp, reader.hpp), and handed to games by the hub's keeper
+// (keeper.hpp). The packs are written into a directory of the test's own.
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+
+#include "../temp_dir.hpp"
+#include "server/packs/keeper.hpp"
+#include "server/packs/kinds.hpp"
+#include "server/packs/reader.hpp"
+#include "server/packs/repository.hpp"
+#include "server/packs/resources.hpp"
+#include "server/packs/start.hpp"
+#include "server/save/world_info.hpp"
+#include "server/settings.hpp"
+#include "world/region.hpp"
+
+using namespace server;
+using namespace server::packs;
+namespace fs = std::filesystem;
+
+namespace {
+
+const std::string kMeta = "{\"pack\":{\"description\":\"a pack\",\"min_format\":121,\"max_format\":121}}";
+using Strings = std::vector<std::string>;
+
+struct Packs : testing::Test {
+    TempDir dir;
+    Place place{dir.path + "/datapacks", dir.path + "/allowed_symlinks.txt"};
+
+    void put(const std::string& path, const std::string& text) const {
+        const fs::path at = place.folder + "/" + path;
+        fs::create_directories(at.parent_path());
+        std::ofstream(at, std::ios::binary) << text;
+    }
+    Repository look() const {
+        Repository all;
+        all.available = discover(place);
+        return all;
+    }
+    static Strings ids(const Repository& all) {
+        Strings out;
+        for (const Pack& p : all.available) out.push_back(p.id);
+        return out;
+    }
+    std::shared_ptr<const Library> read(const Strings& on, u32* broken = nullptr) const {
+        const Resources all(look().those(on));
+        u32 wrong = 0;
+        std::shared_ptr<const Library> library = read_library(all, {}, 1, wrong);
+        if (broken) *broken = wrong;
+        return library;
+    }
+    // The files a view has of a folder: "id = what stands in each of its stack, the lowest first".
+    static Strings view(const Resources& all, std::string_view folder, std::string_view ending = ".json") {
+        Strings out;
+        all.each(folder, ending, [&](const std::string& id, std::span<const Resources::Resource> stack) {
+            std::string line = id + " =";
+            for (const Resources::Resource& r : stack) {
+                std::string bytes, why;
+                EXPECT_TRUE(all.read(r, bytes, why)) << why;
+                line += " " + bytes;
+            }
+            out.push_back(line);
+        });
+        return out;
+    }
+    static Strings lines(const std::shared_ptr<const Library>& l, std::string_view id) {
+        const Function* const f = l->function(id);
+        return f ? f->lines : Strings{"(none)"};
+    }
+};
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- what there is
+
+TEST_F(Packs, AWorldWithoutAnyHasTheProgramsOwn) {
+    const Repository all = look();
+    EXPECT_EQ(ids(all), (Strings{"minecart_improvements", "redstone_experiments", "trade_rebalance", "vanilla"}));
+    EXPECT_TRUE(fs::is_directory(place.folder));  // (createDirectoriesSafe)
+}
+
+TEST_F(Packs, WhatIsNoPackIsPassedOver) {
+    put("good/pack.mcmeta", kMeta);
+    put("no_meta/data/a/function/x.mcfunction", "");
+    put("bad_meta/pack.mcmeta", "{");
+    put("a_file.txt", "");
+    put("no_archive.zip", "this is no archive");
+    EXPECT_EQ(ids(look()), (Strings{"file/good", "minecart_improvements", "redstone_experiments", "trade_rebalance", "vanilla"}));
+}
+
+TEST_F(Packs, ALinkIsFollowedOnlyWhereThatIsAllowed) {
+    put("good/pack.mcmeta", kMeta);
+    fs::create_directories(dir.path + "/elsewhere/pack");
+    std::ofstream(dir.path + "/elsewhere/pack/pack.mcmeta") << kMeta;
+    std::error_code ec;
+    fs::create_directory_symlink(dir.path + "/elsewhere/pack", place.folder + "/linked", ec);
+    if (ec) GTEST_SKIP() << "no links here";
+    fs::create_directories(place.folder + "/inside/data");
+    std::ofstream(place.folder + "/inside/pack.mcmeta") << kMeta;
+    fs::create_symlink(dir.path + "/elsewhere/pack/pack.mcmeta", place.folder + "/inside/data/linked.json", ec);
+    const auto worlds = [&] {
+        Strings out = ids(look());
+        std::erase_if(out, [](const std::string& id) { return !id.starts_with("file/"); });
+        return out;
+    };
+    EXPECT_EQ(worlds(), (Strings{"file/good"}));
+    std::ofstream(place.links) << "# where packs may lie\n" << dir.path << "/elsewhere/\n";
+    EXPECT_EQ(worlds(), (Strings{"file/good", "file/inside", "file/linked"}));
+    std::ofstream(place.links) << "[glob]" << dir.path << "/else*/pack\n";
+    EXPECT_EQ(worlds(), (Strings{"file/good", "file/linked"}));
+    std::ofstream(place.links) << "[regex].*/(pack|other)\n";
+    EXPECT_EQ(worlds(), (Strings{"file/good", "file/linked"}));
+    std::ofstream(place.links) << dir.path << "/elsewhere/\n[what]is this\n";  // with a mistake in it nothing is
+    EXPECT_EQ(worlds(), (Strings{"file/good"}));
+}
+
+TEST(PackRepository, WhichAreOnAsAWorldIsOpened) {
+    Repository all;
+    for (const char* id : {"file/a", "file/b", "file/c", "minecart_improvements", "vanilla"}) {
+        Pack p;
+        p.id = id;
+        if (p.id == "vanilla") p.source = Pack::kBuiltIn;
+        if (p.id == "minecart_improvements") p.source = Pack::kFeature, p.features = {"minecraft:minecart_improvements"};
+        if (p.id == "file/c") p.features = {"minecraft:trade_rebalance"};
+        all.available.push_back(p);
+    }
+    configure(all, {{"vanilla"}, {}}, false);
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "file/a", "file/b"}));  // what is new is switched on, what needs a feature is not
+    EXPECT_EQ(all.config(), (Config{{"vanilla", "file/a", "file/b"}, {"file/c", "minecart_improvements"}}));
+    configure(all, {{"file/b", "file/gone", "vanilla", "minecart_improvements"}, {"file/a"}}, false);
+    EXPECT_EQ(all.selected, (Strings{"file/b", "vanilla"}));
+    EXPECT_EQ(with_new(all, {{}, {"file/c", "minecart_improvements"}}), (Strings{"file/b", "vanilla", "file/a"}));
+    configure(all, {{"file/a"}, {"vanilla"}}, false);
+    EXPECT_EQ(all.selected, (Strings{"vanilla", "file/a", "file/b"}));  // never without its own
+    configure(all, {{"file/a"}, {}}, true);
+    EXPECT_EQ(all.selected, (Strings{"vanilla"}));
+}
+
+TEST(PackRepository, ANameAsItIsTyped) {
+    EXPECT_EQ(as_typed("vanilla"), "vanilla");
+    EXPECT_EQ(as_typed("file/a b.zip"), "\"file/a b.zip\"");
+    EXPECT_EQ(as_typed("a\"b\\"), "\"a\\\"b\\\\\"");
+}
+
+// ---------------------------------------------------------------------------- all of it as one
+
+// Kinds that nobody reads here yet: the packs are laid over one another whatever a file is.
+TEST_F(Packs, AViewHasWhateverLiesUnderData) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/recipe/stick.json", "a");
+    put("a/data/x/recipe/deep/er.json", "a");
+    put("a/data/a/recipe/stick.json", "a");
+    put("a/data/x/worldgen/biome/b.json", "a");
+    put("a/data/x/tags/block/logs.json", "a");
+    put("a/data/x/tags/worldgen/biome/hot.json", "a");
+    put("a/data/x/structure/house.nbt", "a");
+    put("a/data/x/recipe/stick.txt", "a");
+    put("a/data/x/recipes/stick.json", "no such folder");
+    put("a/data/x/recipe/Upper.json", "no identifier");
+    put("a/data/X/recipe/stick.json", "no namespace");
+    put("b/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
+        "{\"directory\":\"o\",\"min_format\":121,\"max_format\":121}]}}");
+    put("b/data/x/recipe/stick.json", "b");
+    put("b/data/x/tags/block/logs.json", "b");
+    put("b/o/data/x/tags/block/logs.json", "o");
+    put("b/o/data/x/recipe/new.json", "o");
+    const Resources all(look().those({"file/a", "vanilla", "file/b"}));
+    // By the path, then the namespace (Identifier.compareTo).
+    EXPECT_EQ(view(all, "recipe"), (Strings{"x:deep/er = a", "x:new = o", "a:stick = a", "x:stick = a b"}));
+    EXPECT_EQ(view(all, "worldgen/biome"), (Strings{"x:b = a"}));
+    EXPECT_EQ(view(all, "tags/block"), (Strings{"x:logs = a o"}));
+    EXPECT_EQ(view(all, "tags/worldgen/biome"), (Strings{"x:hot = a"}));
+    EXPECT_EQ(view(all, "structure", ".nbt"), (Strings{"x:house = a"}));
+    EXPECT_TRUE(view(all, "structure").empty());
+    EXPECT_TRUE(view(all, "rec").empty());
+    ASSERT_EQ(all.stack("x", "recipe/stick.json").size(), 2u);
+    EXPECT_FALSE(all.over_own(all.stack("x", "recipe/stick.json")[0]));  // under the jar's
+    EXPECT_TRUE(all.over_own(all.stack("x", "recipe/stick.json")[1]));
+    EXPECT_TRUE(all.stack("x", "recipe/none.json").empty());
+    EXPECT_FALSE(all.filters_own());
+}
+
+TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
+    const auto filter = [](const char* path) {
+        return "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":\"" +
+               std::string(path) + "\"}]}}";
+    };
+    put("low/pack.mcmeta", filter("^recipe/"));
+    put("low/data/x/recipe/a.json", "low");
+    put("low/data/x/tags/item/t.json", "low");
+    put("mid/pack.mcmeta", kMeta);
+    put("mid/data/x/tags/item/t.json", "mid");
+    put("top/pack.mcmeta", filter("^tags/item/"));
+    put("top/data/x/tags/item/t.json", "top");
+    const Resources all(look().those({"file/low", "vanilla", "file/mid", "file/top"}));
+    EXPECT_EQ(view(all, "recipe"), (Strings{"x:a = low"}));
+    EXPECT_EQ(view(all, "tags/item"), (Strings{"x:t = top"}));
+    EXPECT_TRUE(all.filters_own());
+    EXPECT_TRUE(all.own_is_blocked("minecraft", "tags/item/logs.json"));
+    EXPECT_FALSE(all.own_is_blocked("minecraft", "recipe/stick.json"));  // (the lowest's filter lies under the jar's)
+}
+
+TEST(PackKinds, WhichFolderAPathIsOf) {
+    std::string folder;
+    When when{};
+    bool read = false;
+    EXPECT_TRUE(kind_of("function/a/b.mcfunction", &folder, &when, &read));
+    EXPECT_EQ(folder, "function");
+    EXPECT_TRUE(when == When::kReload && read);
+    EXPECT_TRUE(kind_of("worldgen/biome/a/b.json", &folder, &when, &read));
+    EXPECT_EQ(folder, "worldgen/biome");
+    EXPECT_EQ(when, When::kOnce);
+    EXPECT_TRUE(kind_of("tags/worldgen/biome/a/b.json", &folder, &when, &read));
+    EXPECT_EQ(folder, "tags/worldgen/biome");
+    EXPECT_TRUE(when == When::kReload && !read);
+    EXPECT_TRUE(kind_of("tags/function/tick.json", &folder, &when, &read) && read);
+    for (const char* none : {"function/a.json", "recipes/a.json", "worldgen/a.json", "tags/a.json", "recipe.json", "recipe/.txt",
+                             "", "structure/a.json"})
+        EXPECT_FALSE(kind_of(none)) << none;
+}
+
+// ---------------------------------------------------------------------------- what is read of it
+
+TEST_F(Packs, TheOneAboveIsTheOneThatIsRead) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/both.mcfunction", "say a");
+    put("a/data/x/function/deep/er.mcfunction", "say deep");
+    put("a/data/x/function/not.txt", "say no");
+    put("a/data/x/Function/not.mcfunction", "say no");
+    put("a/data/x/function/Bad.mcfunction", "say no");
+    put("a/data/x/tags/function/t.json", "{\"values\":[\"x:both\"]}");
+    put("b/pack.mcmeta", kMeta);
+    put("b/data/x/function/both.mcfunction", "say b");
+    put("b/data/x/tags/function/t.json", "{\"values\":[\"x:deep/er\"]}");
+    std::shared_ptr<const Library> l = read({"vanilla", "file/a", "file/b"});
+    ASSERT_EQ(l->functions.size(), 2u);
+    EXPECT_EQ(lines(l, "x:both"), (Strings{"say b"}));
+    EXPECT_EQ(lines(l, "x:deep/er"), (Strings{"say deep"}));
+    ASSERT_NE(l->function_tag("x:t"), nullptr);  // a tag is what all of them say of it
+    EXPECT_EQ(l->function_tag("x:t")->functions, (std::vector<u32>{0, 1}));
+    l = read({"file/b", "vanilla", "file/a"});
+    EXPECT_EQ(lines(l, "x:both"), (Strings{"say a"}));
+    EXPECT_EQ(l->function_tag("x:t")->functions, (std::vector<u32>{1, 0}));
+    put("b/data/x/tags/function/t.json", "{\"values\":[],\"replace\":true}");
+    EXPECT_TRUE(read({"file/a", "file/b"})->function_tag("x:t")->functions.empty());
+    put("b/data/x/tags/function/t.json", "{\"values\":[1]}");  // one that is wrong takes nothing of the others away
+    EXPECT_EQ(read({"file/a", "file/b"})->function_tag("x:t")->functions.size(), 1u);
+}
+
+TEST_F(Packs, OverlaysLieOverThePackAndAFilterOverThoseBelow) {
+    put("a/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
+        "{\"directory\":\"low\",\"min_format\":121,\"max_format\":121},{\"directory\":\"high\",\"min_format\":121,\"max_format\":"
+        "121},"
+        "{\"directory\":\"other\",\"min_format\":88,\"max_format\":88}]}}");
+    put("a/data/x/function/f.mcfunction", "say pack");
+    put("a/data/x/function/g.mcfunction", "say pack");
+    put("a/low/data/x/function/f.mcfunction", "say low");
+    put("a/low/data/x/function/g.mcfunction", "say low");
+    put("a/high/data/x/function/f.mcfunction", "say high");
+    put("a/high/data/y/function/h.mcfunction", "say high");
+    put("a/other/data/x/function/f.mcfunction", "say other");
+    std::shared_ptr<const Library> l = read({"file/a"});
+    EXPECT_EQ(lines(l, "x:f"), (Strings{"say high"}));
+    EXPECT_EQ(lines(l, "x:g"), (Strings{"say low"}));
+    EXPECT_EQ(lines(l, "y:h"), (Strings{"say high"}));
+    put("b/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},"
+        "\"filter\":{\"block\":[{\"namespace\":\"^x$\",\"path\":\"function/[fg]\\\\.\"}]}}");
+    put("b/data/x/function/g.mcfunction", "say b");
+    l = read({"file/a", "file/b"});
+    EXPECT_EQ(lines(l, "x:f"), (Strings{"(none)"}));
+    EXPECT_EQ(lines(l, "x:g"), (Strings{"say b"}));  // its own is not meant
+    EXPECT_EQ(lines(l, "y:h"), (Strings{"say high"}));
+    EXPECT_EQ(lines(read({"file/b", "file/a"}), "x:f"), (Strings{"say high"}));  // nor what lies over it
+}
+
+// ---------------------------------------------------------------------------- the start
+
+// Which are on is known before the world is opened: from its world.json, from the level.dat of one that is vanilla's, or, where
+// there is no world, from the settings - and what they hold is there then.
+TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
+    for (const char* name : {"a", "b"}) {
+        put(std::string(name) + "/pack.mcmeta", kMeta);
+        put(std::string(name) + "/data/x/worldgen/biome/" + name + ".json", "{}");
+    }
+    Settings s;
+    s.level_name = dir.path;
+    s.initial_enabled_packs = "file/b, vanilla";
+    s.initial_disabled_packs = "file/a";
+    std::string err;
+    {
+        WorldInfo world;
+        find_packs(s, world);
+        EXPECT_EQ(world.kept.packs, (Config{{"file/b", "vanilla"},
+                                            {"file/a", "minecart_improvements", "redstone_experiments", "trade_rebalance"}}));
+        ASSERT_TRUE(world.packs.resources);
+        EXPECT_EQ(view(*world.packs.resources, "worldgen/biome"), (Strings{"x:b = {}"}));
+        EXPECT_TRUE(world.dir.empty());  // nothing of the world has been opened
+        EXPECT_TRUE(read_once(world, err));
+        read_first(world, nullptr);
+        EXPECT_TRUE(world.packs.library && !world.packs.resources);
+    }
+    std::ofstream(dir.path + "/level.dat", std::ios::binary) << [] {
+        // {Data:{DataPacks:{Enabled:["vanilla","file/a"],Disabled:["file/b"]}}}, a named root, in one stored block of a gzip.
+        const auto str = [](std::string_view t) { return std::string{'\0', static_cast<char>(t.size())} + std::string(t); };
+        const std::string lists = '\x09' + str("Enabled") + std::string("\x08\0\0\0\x02", 5) + str("vanilla") + str("file/a") +
+                                  '\x09' + str("Disabled") + std::string("\x08\0\0\0\x01", 5) + str("file/b");
+        const std::string tag =
+            '\x0a' + str("") + '\x0a' + str("Data") + '\x0a' + str("DataPacks") + lists + std::string(3, '\0');
+        const u32 n = static_cast<u32>(tag.size()), crc = world::crc32_of({reinterpret_cast<const u8*>(tag.data()), tag.size()});
+        std::string out("\x1f\x8b\x08\0\0\0\0\0\0\xff\x01", 11);
+        for (const u32 v : {n, ~n}) out += {static_cast<char>(v), static_cast<char>(v >> 8)};
+        out += tag;
+        for (const u32 v : {crc, n})
+            out += {static_cast<char>(v), static_cast<char>(v >> 8), static_cast<char>(v >> 16), static_cast<char>(v >> 24)};
+        return out;
+    }();
+    WorldInfo of_vanilla;
+    find_packs(s, of_vanilla);
+    EXPECT_EQ(of_vanilla.kept.packs.enabled, (Strings{"vanilla", "file/a"}));
+    std::ofstream(dir.path + "/world.json") << "{\"data_packs\":{\"enabled\":[\"file/a\",\"vanilla\"],\"disabled\":[]}}";
+    WorldInfo of_ours;
+    find_packs(s, of_ours);
+    EXPECT_EQ(of_ours.kept.packs.enabled, (Strings{"file/a", "vanilla", "file/b"}));  // (b is in neither list: it is new)
+    s.safe_mode = true;
+    WorldInfo safe;
+    find_packs(s, safe);
+    EXPECT_EQ(safe.kept.packs, Config{});
+}
+
+// ---------------------------------------------------------------------------- the keeper
+
+namespace {
+
+// The hub's end and three games' of the mail.
+struct Desk {
+    Mail mail{kOwners};
+    base::Workers io{0};
+    std::unique_ptr<Keeper> keeper;
+    static constexpr u32 kAll = ((1u << kOwners) - 1) & ~1u;
+
+    explicit Desk(const Opened& opened, const Config& kept = {}) {
+        keeper = std::make_unique<Keeper>(opened, kept, io, mail.box(kHub));
+    }
+    void ask(u32 game, PackRequest::What what, u32 id, const std::string& name = {}) {
+        auto r = std::make_unique<PackRequest>();
+        r->what = what, r->id = id, r->name = name;
+        r->description = {8, 0, 4, 'm', 'i', 'n', 'e'};  // ("mine", a string's tag)
+        keeper->ask(game, std::move(r));
+    }
+    void pass(u32 loops = kAll, u32 there = kAll) {
+        io.poll();
+        keeper->tend(loops, there);
+        io.poll();
+        keeper->tend(loops, there);
+        mail.box(kHub).flush();
+    }
+    std::vector<std::unique_ptr<PackWord>> read(u32 game) {
+        std::vector<std::unique_ptr<PackWord>> out;
+        mail.box(game).read(kHub, Mail::kEverything, [&](MailKind kind, std::span<const u8>, std::unique_ptr<Parcel>& parcel) {
+            ASSERT_EQ(kind, MailKind::kPacks);
+            out.emplace_back(static_cast<PackWord*>(parcel.release()));
+        });
+        return out;
+    }
+};
+constexpr u32 kOver = owner_of_dimension(kOverworldDimension);
+
+}  // namespace
+
+TEST_F(Packs, ANewLibraryIsTheRunnersWhenEveryOtherHasIt) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    put("b/pack.mcmeta", kMeta);
+    put("b/data/x/function/f.mcfunction", "say b");
+    desk.ask(2, PackRequest::kReload, 7);
+    desk.pass();
+    EXPECT_TRUE(desk.read(kOver).empty());
+    for (const u32 game : {2u, 3u}) {
+        const auto got = desk.read(game);
+        ASSERT_EQ(got.size(), 1u) << game;
+        ASSERT_TRUE(got[0]->library && got[0]->repository);
+        EXPECT_EQ(got[0]->library->version, 2u);
+        EXPECT_EQ(lines(got[0]->library, "x:f"), (Strings{"say b"}));
+        EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla", "file/a", "file/b"}));
+        EXPECT_EQ(got[0]->answers, game == 2 ? 7u : 0u);
+        EXPECT_EQ(got[0]->outcome, PackWord::kDone);
+    }
+    desk.keeper->taken(2, 2);
+    desk.pass();
+    EXPECT_TRUE(desk.read(kOver).empty());  // the third has not said so yet
+    desk.keeper->taken(3, 1);               // (of another version)
+    desk.pass();
+    EXPECT_TRUE(desk.read(kOver).empty());
+    desk.keeper->taken(3, 2);
+    desk.pass();
+    const auto got = desk.read(kOver);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0]->library->version, 2u);
+    EXPECT_EQ(desk.keeper->config().enabled, (Strings{"vanilla", "file/a", "file/b"}));
+    // A game that stands is not waited for.
+    desk.ask(kOver, PackRequest::kDisable, 1, "file/a");
+    desk.pass();
+    EXPECT_TRUE(desk.read(kOver).empty());
+    desk.keeper->taken(2, 3);
+    desk.pass(Desk::kAll & ~(1u << 3));
+    const auto last = desk.read(kOver);
+    ASSERT_EQ(last.size(), 1u);
+    EXPECT_EQ(last[0]->answers, 1u);
+    EXPECT_EQ(last[0]->repository->selected, (Strings{"vanilla", "file/b"}));
+    EXPECT_EQ(desk.keeper->config().disabled,
+              (Strings{"file/a", "minecart_improvements", "redstone_experiments", "trade_rebalance"}));
+}
+
+TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    put("a/data/x/predicate/p.json", "{");
+    desk.ask(kOver, PackRequest::kReload, 1);
+    desk.pass();
+    const auto got = desk.read(kOver);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0]->outcome, PackWord::kFailed);
+    EXPECT_EQ(got[0]->library, nullptr);
+    EXPECT_EQ(got[0]->answers, 1u);
+}
+
+TEST_F(Packs, LookingAndMakingOne) {
+    look();  // (which makes the folder they lie in, as the start of a server does)
+    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr});
+    desk.ask(2, PackRequest::kCreate, 1, "mine");
+    desk.pass();
+    auto got = desk.read(2);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0]->outcome, PackWord::kDone);
+    EXPECT_TRUE(desk.read(3).empty());
+    EXPECT_TRUE(fs::is_directory(place.folder + "/mine/data"));
+    desk.ask(2, PackRequest::kCreate, 2, "mine");
+    desk.ask(3, PackRequest::kLook, 1);
+    desk.pass();
+    desk.pass();
+    got = desk.read(2);
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_EQ(got[0]->outcome, PackWord::kExists);
+    ASSERT_TRUE(got[1]->repository);  // what there is is told to every game
+    EXPECT_NE(got[1]->repository->pack("file/mine"), nullptr);
+    EXPECT_FALSE(got[1]->repository->on("file/mine"));
+    EXPECT_EQ(got[1]->answers, 0u);
+    EXPECT_EQ(desk.read(3)[0]->answers, 1u);
+}

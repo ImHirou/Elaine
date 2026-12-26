@@ -20,6 +20,8 @@
 //     <name:type=@list>   ...or the texts of a list the game has at that moment ("pardon" offers who
 //                         is banned): it is asked for them by that name (Registry::Asked::list)
 //     (a|b|c)             one literal of several, each followed by the rest of the line
+//     @2<name:type>, @2word  one that asks for a permission level of its own, and all behind it: whoever has less has no such
+//                         node ("random value <range>" is anybody's, the sequence behind it a gamemaster's)
 //     [ ... ]             optional from here on: the command also runs without what follows.
 //                         Brackets nest and close at the end of the line.
 //
@@ -148,6 +150,10 @@ enum class Type : u8 {
     // server suggests the criteria of the advancement the line names.
     kAdvancement,
     kCriterion,
+    // ---- the data packs' (docs/conventions/data-packs.md)
+    // function: the name of a function, or "#" and a tag of them (FunctionArgument): the identifier in `text`, `flag` for a tag.
+    // Whether there is one is asked when the line runs; the server suggests them.
+    kFunction,
 };
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};

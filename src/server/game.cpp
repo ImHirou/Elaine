@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
@@ -281,6 +282,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
+    Packs::begin(*this);
     // DedicatedServer.enforceSecureProfile is true only for a server that can check the keys
     // players sign their chat with. This one cannot yet, and says so rather than pretend.
     if (s.online_mode && s.enforce_secure_profile && dimension == kOverworldDimension)
@@ -370,6 +372,8 @@ void Game::run() {
         // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
         rate_.tick();
         const bool runs = rate_.runs_normally();
+        // MinecraftServer.tickChildren begins with "getFunctions().tick()": what the packs' `load` and `tick` name.
+        if (UNLIKELY(functions_tick_) && runs) Packs::tick(*this);
         tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
         tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
         if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
@@ -383,6 +387,9 @@ void Game::run() {
             // (ServerChunkCache.tickChunks) the random ticks.
             world_.set_time(++time_);
             handling_tick_ = true;
+            // (tickTime ends with it: "this.server.getScheduledEvents().tick(this.server, time)" - of the one level whose time it
+            // is.)
+            if (dimension_ == kOverworldDimension && shared_.timers().due(static_cast<i64>(time_))) Packs::tick_timers(*this);
             run_block_ticks();
             run_fluid_ticks();
             tick_raids();                                     // ("if (runs) raids.tick(this)", ahead of the chunks')
@@ -634,6 +641,9 @@ void Game::read_mail() {
                       case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
+                      case MailKind::kPacks:
+                          if (parcel) Packs::hear(*this, static_cast<const PackWord&>(*parcel));
+                          break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
                       default: break;
@@ -691,7 +701,8 @@ void Game::stop_with_the_hub() {
         finish_departures();
         if (!departed_.empty()) std::this_thread::yield();
     }
-    mail_crossers();   // (what left in a loop that did not end)
+    mail_crossers();  // (what left in a loop that did not end)
+    Packs::drop_lines(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);

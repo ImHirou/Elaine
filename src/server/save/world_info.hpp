@@ -10,6 +10,7 @@
 //                                      been drawn: written again with every autosave
 //     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
 //                                      overworld, the_nether, the_end (server/dimensions.hpp)
+//     datapacks/                       its data packs, as vanilla has them (server/packs/repository.hpp)
 //     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp)
 //
 // A directory that holds a vanilla world (level.dat) and no world.json is imported: every chunk of
@@ -31,6 +32,8 @@
 #include "server/game_rules.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
+#include "server/packs/repository.hpp"
+#include "server/packs/timers.hpp"
 #include "server/settings.hpp"
 #include "world/border.hpp"
 #include "world/generator.hpp"
@@ -79,6 +82,8 @@ struct WorldKept {
     TraderVisits trader;                             // WanderingTraderData: when the next trader may come
     KeptRules rules;                                 // GameRuleMap: the game rules somebody has set
     world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
+    packs::Config packs;                             // DataPackConfig: which data packs are on
+    std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
@@ -128,6 +133,7 @@ struct WorldInfo {
     WorldSpawn spawn;       // as the world was opened with it
     bool imported = false;  // made from a vanilla world
     WorldKept kept;         // what it kept when it was last saved
+    packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;

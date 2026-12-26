@@ -22,6 +22,7 @@
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/packs/start.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/shared.hpp"
@@ -73,11 +74,19 @@ int main(int argc, char** argv) {
     if (!server::load_ops(s.ops_file, ops)) access.unreadable.push_back(s.ops_file);
     s.spare_seats = static_cast<u32>(std::ranges::count_if(ops, [](const server::Op& op) { return op.bypasses_player_limit; }));
 
+    // WorldLoader.load, and its two moments (server/packs/start.hpp): which data packs are on is the world's to say, and what a
+    // world is made of may be a pack's - so both come ahead of the world; what a `/reload` reads again comes behind it.
     server::WorldInfo world;
+    server::packs::find_packs(s, world);
+    if (!server::packs::read_once(world, err)) {
+        LOG_ERROR("%s", err.c_str());
+        return 1;
+    }
     if (!server::open_world(s, *workers[server::kHub], world, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }
+    server::packs::read_first(world, &server::Game::fill_commands);
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard());
     shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);

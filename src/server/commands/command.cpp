@@ -239,6 +239,7 @@ constexpr TypeName kTypes[] = {
     {"recipe", Type::kRecipe},
     {"advancement", Type::kAdvancement},
     {"criterion", Type::kCriterion},
+    {"function", Type::kFunction},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -336,6 +337,11 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             token.remove_prefix(1);
         }
         while (token.ends_with(']')) token.remove_suffix(1);
+        u8 asks = kAll;  // "@2...": a requirement of the node's own (ArgumentBuilder.requires)
+        if (token.size() > 2 && token[0] == '@' && token[1] >= '0' && token[1] <= '4') {
+            asks = static_cast<u8>(token[1] - '0');
+            token.remove_prefix(2);
+        }
         if (token.empty()) continue;
 
         std::vector<Node> wanted;
@@ -405,7 +411,7 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             for (Node& n : wanted) {
                 const bool is_new = first && std::none_of(nodes_[0].children.begin(), nodes_[0].children.end(),
                                                           [&](u32 c) { return nodes_[c].name == n.name; });
-                if (first) n.level = level;
+                n.level = first ? static_cast<u8>(level) : asks;
                 const u32 c = child(parent, n, err);
                 if (c == kNone) return false;
                 if (first && !is_new && nodes_[c].level != level) {
@@ -656,6 +662,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(types);
             break;
         }
+        case Type::kFunction:  // FunctionArgument.parse, the same way
         case Type::kStructure:
         case Type::kBiomeOrTag: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
@@ -1094,7 +1101,8 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
             // saying so: the argument's own suggestions are a registry's the client lacks.)
             : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
                     n.type == Type::kAttributeModifier || n.type == Type::kBossBar || n.type == Type::kCriterion ||
-                    n.type == Type::kTriggerObjective || n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
+                    n.type == Type::kTriggerObjective || n.type == Type::kScoreHolder || n.type == Type::kScoreHolders ||
+                    n.type == Type::kFunction
                 ? "minecraft:ask_server"  // (Registry::suggest answers)
                 : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
@@ -1196,6 +1204,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kScoreHolder: p = put_u8(put_varint(p, argument::kScoreHolder), 0); break;
                 case Type::kScoreHolders: p = put_u8(put_varint(p, argument::kScoreHolder), 1); break;
                 case Type::kRecipe: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:recipe"); break;
+                case Type::kFunction: p = put_varint(p, argument::kFunction); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1263,7 +1272,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
             for (const std::string& text : asked)
-                if (matches_sub_str(typed, lower(text))) offer(start, text);
+                // (An identifier is held against what is typed as one: suggestResource.)
+                if (n.type == Type::kIdentifier ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text)))
+                    offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
@@ -1280,7 +1291,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement ||
+                   n.type == Type::kAdvancement || n.type == Type::kFunction ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

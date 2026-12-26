@@ -34,13 +34,15 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:team", "minecraft:team_color",
                   # (the scoreboard's: server/commands/scoreboard.cpp)
                   "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
-                  "minecraft:scoreboard_slot", "minecraft:style"]
+                  "minecraft:scoreboard_slot", "minecraft:style",
+                  # (/schedule, /function)
+                  "minecraft:function"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
 LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "chat", "multiplayer", "disconnect", "entity",
                  "item", "block", "permissions", "snbt", "gameMode", "spectator", "attribute", "death", "effect", "sleep", "clear",
-                 "recipe", "advancement", "advancements", "team")
+                 "recipe", "advancement", "advancements", "team", "pack", "dataPack")
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 

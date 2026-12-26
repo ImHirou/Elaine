@@ -65,6 +65,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # online mode, whose a name is that a command names)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
+                                                           # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
+                                                           # new; `--safeMode`: no pack but the server's own)
                                                            # its stdin is the console: `op <name>` there makes the first operator
                                                            # the world is kept in ./world (--level-name=<dir>; --level-name= keeps
                                                            # nothing): a directory with a vanilla world in it is imported first

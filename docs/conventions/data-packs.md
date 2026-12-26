@@ -1,0 +1,127 @@
+# Data packs: what a world's packs hold, who has it, and what a reload does
+
+A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
+there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
+their tags, predicates, item modifiers, loot tables**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+
+## Where things are
+
+| Where | What |
+|---|---|
+| `src/server/packs/library.hpp` | `packs::Library`: what the packs that are on hold, whole, never changed once it is made. `Game::library_` |
+| `src/server/packs/repository.*` | Which packs there are, which are on and in what order (`PackRepository`, `DataPackConfig`), what one is called in chat, which links may be followed |
+| `src/server/packs/metadata.*` | `pack.mcmeta`: formats, overlays, features, the filter |
+| `src/server/packs/files.*` | The files of one pack: a folder, or an archive read by a reader of our own |
+| `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
+| `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
+| `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
+| `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
+| `src/server/packs/keeper.*` | `packs::Keeper`, the hub's: one request after the other, a worker for each, and what came of it to every game |
+| `src/server/packs/packs.*` | `Game::Packs`: a game's part - taking a library over, `load` and `tick`, lines that wait |
+| `src/server/packs/timers.*` | `TimerQueue`: what `/schedule` has put off (`Shared::timers`) |
+| `src/server/commands/datapack.cpp`, `schedule.cpp` | `/datapack`, `/reload`; `/schedule` |
+
+## Whose it is
+
+- **What there is and what is on is the hub's** (`Keeper`), and every game has the same `Repository`, as it was when it was last looked at: that is what
+  a command answers by. `world.json` keeps which are on (`data_packs`: vanilla's `DataPacks` of `level.dat`, from where an import takes it), and which were
+  there and off: a pack in neither list is new to the world, and is switched on.
+- **The Library is one for all games**, by a `shared_ptr` to what nobody writes. Nothing in it is a thread's own: a stack's components are bytes there, never an
+  `item::PatchId`. It has a number (`version`): whoever keeps something worked out of one compares that.
+- **What `/schedule` puts off is the server's one**, behind a mutex of its own, for any game may write it; the time it goes by is the overworld's, and the overworld's
+  game runs it. A tick asks one number whether anything is due, and takes the mutex only then.
+
+## What lies over what
+
+`packs::Resources` answers, for any folder of any kind, "all that is under `data/<namespace>/<folder>/`": `each(folder, ending, fn)` calls `fn(id, stack)` for every identifier, `stack` being
+the files that say something of it, the lowest first, and `read` has the bytes of one. **Whoever reads a kind asks this and nothing else of a pack**: no other code knows of order,
+overlays or filters.
+
+- The packs that are on lie over one another, the last on top. Of anything but a tag the last of a stack is the one that counts (`stack.back()`); a tag is what the whole stack
+  says, from the last on that says `replace`.
+- Within a pack its overlays for this version lie over it, the last on top: a pack has one file of a name.
+- A pack's `filter` takes away what the packs *below* it have, whatever kind it is, never its own.
+- Identifiers come in the order of `Identifier.compareTo`: by the path, then the namespace.
+- **What the jar holds is no file here** but tables of the program. It is the pack `vanilla`, and has its place in the order: `over_own(resource)` says whether a file lies over the jar's of that
+  name, `own_is_blocked(space, path)` whether the filter of a pack over it has taken the jar's away. So a loot table of a pack below `vanilla` is not read where the jar has one of that name, and a filter
+  that names one of the jar's leaves an empty table in its place. A tag of the jar's lies in the stack where `over_own` changes from no to yes.
+
+## Two moments
+
+Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs to one of them (`kinds.cpp`: `When`):
+
+- **Once, before the world is opened**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
+  dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. The place is `packs::read_once` (`start.cpp`), which `main` calls ahead of `open_world`: it
+  has the `Resources` in its hand (`WorldInfo::packs.resources`), and what it makes is `WorldInfo`'s to keep. For that, which packs are on is known before the world is opened: `find_packs` looks for it in
+  `world.json`, in the `level.dat` of a world that is to be imported, or in the settings.
+- **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
+  tags of every registry, the templates. The place is `read_library`, which the start (`read_first`) and the keeper's worker call with a `Resources` each; what it makes is the `Library`.
+
+## A kind of its own
+
+A reader is a function that goes through a folder of a `Resources` and makes something of each file. To add one: write it (`reader.cpp` for what a reload reads, called from `read_library` in vanilla's order; a file
+of its own, called from `read_once`, for what is read once), put what it makes where its games find it - the `Library`, or `WorldInfo` -, and set the `read` of its row in `kinds.cpp`: that takes it out of the
+warning. A row that is there and not read is counted in one line a pack ("The data pack file/x holds what this server does not read yet: 12 of recipe, 3 of tags/block").
+
+## What is read
+
+`function/*.mcfunction`, `tags/function/*.json`, `predicate/*.json`, `item_modifier/*.json`, `loot_table/*.json`, at any depth, in every namespace.
+
+- **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
+  `Game::fill_commands`), with the rights of `function-permission-level`. The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against
+  `StringTemplate` alone: what they come to is known when they are run.
+- **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
+  and named; vanilla does not start then.
+- JSON becomes the tag that `JsonOps` over `NbtOps` makes of it, and is read by what reads the same thing typed as SNBT: `read_loot_table`, `read_loot_condition`,
+  `read_item_modifier` (`mining-and-loot.md`).
+
+**Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla and cannot be switched on: "required flags are not enabled in this world",
+which is what vanilla says in a world that was not made with them. None is made with them here, for none of the three is built; a world of vanilla's that has one goes on
+without, and the log says so. `vanilla` cannot be switched off: what it holds is in the program.
+
+## A reload, in its order
+
+1. `/reload` (or `enable`, `disable`) answers in vanilla's words and asks the hub (`PackRequest`). A line returns what vanilla's returns.
+2. The hub has a worker do it: look at the folder again (`/reload` alone), work out which are on, lay them over one another, read what a reload reads. One request at a time.
+3. It failed: the game that asked says so. Else the new library goes to **every game but the overworld's**; each takes it over at the top of its next loop, tells its
+   players what `PlayerList.reloadResources` tells them (their advancements anew, the tags, the recipes' properties, their recipe book), and says that it has it.
+4. When the last has said so, **the overworld's game takes it over**: it is the one that runs functions, so what they do in another dimension finds the same packs there. (A
+   game that stands is not waited for.)
+5. Its next tick of a game that runs begins with `#minecraft:load`, then `#minecraft:tick` (`ServerFunctionManager.tick`, the first thing of `tickChildren`), at
+   `getGameLoopSender`: the world's spawn, a gamemaster's rights, nobody told. What `/schedule` put off runs right behind the overworld's game time (`ServerLevel.tickTime`).
+
+**Lines that wait.** Vanilla stands still while it reads; here everything goes on. So that a line that is typed behind a `/reload` finds what the packs hold then, the
+lines of whoever asked, and every line about packs by whomever (`reload`, `datapack`, `function`, `schedule`), wait in that game until the answer is there, and are run in their order, each as if typed then
+(`Packs::waits`). `/stop` waits for nothing. A player has 32 waiting at the most, the console a thousand. What still waits when the server stops is named in the log.
+**Whoever has another way in for typed lines asks `Packs::waits` first.**
+
+`/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run.
+
+## What it costs
+
+- No pack: a listing of an empty folder at the start; one test of a flag in the overworld's tick (`functions_tick_`), a store and a comparison of a number (`TimerQueue::due`).
+- A reload costs no tick anything but the taking over: a pointer, and for each player what it is told, as in vanilla.
+
+## Limits
+
+What stands in a pack is somebody else's number, so each has an end: a file 64 MiB unpacked and all of a reading 512 MiB, 250 000 files a pack, a name 1024 bytes, folders 64 deep, JSON as deep as a
+tag (512), a line 2 000 000 characters (vanilla's), a regular expression 20 000 steps and two million tries, what is put off a million, what one
+game has asked of the hub and has no answer to 32. A name in an archive that would leave the pack (`..`, an absolute one) is
+none. No link is followed, and a pack that has one is none, unless `allowed_symlinks.txt` beside the world's folder allows its target (`DirectoryValidator`; prefixes,
+`[glob]`, `[regex]`): then a link *to* a pack is one, and links within a pack are passed over.
+
+## Where this differs from vanilla
+
+- Between a reload and its end the game goes on. A line of the *same function* or command block tick behind a `/reload` still finds what was there before; in vanilla it finds the new.
+- The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
+- `/datapack list`, `create`: above. `vanilla` cannot be disabled.
+- A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting.
+- An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs). A pattern that takes more than two million tries matches nothing.
+- While a tag of functions is put off, vanilla suggests nothing for `/schedule clear`; here the functions are suggested.
+- A link that is not absolute is followed from where it lies; vanilla looks from where the server was started.
+
+## Compared by
+
+`compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world); scenarios `packs_*`; unit suites `Pack*`, `Packs`,
+`TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

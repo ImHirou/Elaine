@@ -156,6 +156,13 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.pvp);
     } else if (k == "force-gamemode")
         ok = parse_bool(v, s.force_gamemode);
+    else if (k == "function-permission-level") {
+        ok = parse_num(v, s.function_permission_level, INT32_MIN, INT32_MAX);  // (PermissionLevel.byId: the nearest there is)
+        s.function_permission_level = static_cast<u32>(std::clamp(static_cast<i32>(s.function_permission_level), 0, 4));
+    } else if (k == "initial-enabled-packs")
+        s.initial_enabled_packs = std::string(v);
+    else if (k == "initial-disabled-packs")
+        s.initial_disabled_packs = std::string(v);
     else
         return true;  // unknown keys (vanilla has many we do not implement yet) are ignored
     if (!ok) err = "invalid value for " + std::string(k) + ": '" + std::string(v) + "'";
@@ -201,6 +208,10 @@ bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, st
             return false;
         }
         a.remove_prefix(2);
+        if (a == "safeMode") {  // (vanilla's own flag, as its log names it)
+            s.safe_mode = true;
+            continue;
+        }
         if (a.starts_with("config=") || a.starts_with("options=")) continue;
         const auto eq = a.find('=');
         if (eq == std::string_view::npos) {

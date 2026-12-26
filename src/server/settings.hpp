@@ -118,6 +118,13 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // The data packs (docs/conventions/data-packs.md). function-permission-level: what the lines of a function may do, and the
+    // packs' `load` and `tick`. initial-enabled-packs, initial-disabled-packs: which are on and which are not in a world that is
+    // made new, by their ids and with commas between them; one that is in neither is switched on. `--safeMode`: none is but the
+    // program's own.
+    u32 function_permission_level = 2;
+    std::string initial_enabled_packs = "vanilla", initial_disabled_packs;
+    bool safe_mode = false;
 
     Options options;
 };

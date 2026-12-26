@@ -29,6 +29,7 @@
 #include "server/access.hpp"
 #include "server/commands/stopwatches.hpp"
 #include "server/names.hpp"
+#include "server/packs/timers.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
 #include "worldgen/random.hpp"
@@ -40,7 +41,9 @@ class Shared {
     // `seed`: the world's, which a sequence nobody drew from yet begins from. `kept`: what
     // world.json had of all this when the world was opened.
     Shared(i64 seed, const WorldKept& kept)
-        : seed_(seed), sequences_(kept.sequences), last_map_(kept.last_map), map_starts_(kept.map_starts) {}
+        : seed_(seed), sequences_(kept.sequences), last_map_(kept.last_map), map_starts_(kept.map_starts) {
+        timers_.load(kept.scheduled, kept.time.game_time);
+    }
     Shared(const Shared&) = delete;
     Shared& operator=(const Shared&) = delete;
 
@@ -94,8 +97,12 @@ class Shared {
     // The stopwatches of `/stopwatch`, behind a mutex of their own.
     Stopwatches& stopwatches() { return stopwatches_; }
 
+    // What `/schedule` has put off, behind a mutex of its own.
+    TimerQueue& timers() { return timers_; }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
+        out.scheduled = timers_.all();
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         out.sequences = sequences_;
         out.last_map = last_map();
@@ -112,6 +119,7 @@ class Shared {
     Door door_;
     Names names_;
     Stopwatches stopwatches_;
+    TimerQueue timers_;
 };
 
 }  // namespace server

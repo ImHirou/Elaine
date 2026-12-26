@@ -17,6 +17,7 @@
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
 #include "server/game.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -281,7 +282,12 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
-    if (!asked.list.empty()) return Gate::suggest(*static_cast<const AskContext*>(ctx)->game, asked.list, out);
+    Game& game = *static_cast<const AskContext*>(ctx)->game;
+    if (!asked.list.empty()) {
+        if (!Packs::suggest(game, asked.list, out)) Gate::suggest(game, asked.list, out);
+        return;
+    }
+    if (asked.type == cmd::Type::kFunction) return Packs::suggest_functions(game, asked.typed, out);
     if (asked.type == cmd::Type::kStructure) {
         // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
