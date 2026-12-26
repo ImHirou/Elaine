@@ -38,7 +38,7 @@ u32 max_frame_for(Phase p) {
 
 Reactor::Reactor(const ReactorConfig& cfg, PreSink& sink, u32 index)
     : cfg_(cfg), sink_(sink), index_(index), conns_(cfg.max_conns) {
-    DCHECK(cfg.owners >= 1 && cfg.owners <= 250);
+    DCHECK(cfg.owners >= 1 && cfg.owners <= 32);  // (a bit each: ReactorConfig::there)
     for (u32 owner = 0; owner < cfg.owners; ++owner)
         ports_.push_back(owner != kHubOwner && !(cfg.there >> owner & 1)
                              ? nullptr

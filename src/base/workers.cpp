@@ -17,6 +17,7 @@ constexpr u32 kRing = 4096;  // tasks queued per owner and worker; a full ring m
 }  // namespace
 
 WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name, u32 there) : owners_(owners) {
+    DCHECK(owners <= 32);  // (a bit each: `there`)
     for (u32 i = 0; i < threads; ++i) {
         workers_.push_back(std::make_unique<Worker>());
         Worker* w = workers_.back().get();
