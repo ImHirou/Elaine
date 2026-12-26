@@ -41,7 +41,9 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:loot_table", "minecraft:loot_predicate", "minecraft:context_int_provider",
                   "minecraft:context_float_provider", "minecraft:item_slot",
                   # (what a command shows: /particle, /dialog)
-                  "minecraft:particle", "minecraft:dialog"]
+                  "minecraft:particle", "minecraft:dialog",
+                  # (those of the land: server/commands/forceload.cpp, place.cpp)
+                  "minecraft:column_pos", "minecraft:template_mirror", "minecraft:template_rotation", "minecraft:feature"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.

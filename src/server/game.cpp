@@ -322,6 +322,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     // (The spawn's chunk is here before anybody is, and so waited for by nobody who comes soon.)
     if (world_spawn_.dimension == dimension_) world_.load(world_begins().x >> 4, world_begins().z >> 4);
+    load_forced(world.kept.forced[dimension]);
     pump_chunks(0);  // (what it holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
@@ -458,7 +459,9 @@ void Game::run() {
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
         settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
-        tend_chunks();   // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        if (UNLIKELY(!saves_.waiting.empty())) begin_saves();
+        tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        if (UNLIKELY(!saves_.running.empty())) tend_saves();
         const u64 t1 = base::now_ns();
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
@@ -703,6 +706,14 @@ void Game::read_mail() {
                       case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
+                      case MailKind::kSaveAll:
+                      case MailKind::kSavedAll: {
+                          SaveWord word;
+                          if (bytes.size() != sizeof word) break;
+                          std::memcpy(&word, bytes.data(), sizeof word);
+                          hear_save(kind, word);
+                          break;
+                      }
                       case MailKind::kPause:
                           paused_ = !bytes.empty() && bytes[0] != 0;
                           if (paused_)
@@ -764,10 +775,10 @@ void Game::await_begin(u64 due_ns) {
 // Something is under way here that a later loop has to go on with - a chunk is asked for or is being written, a line waits for
 // its answer, somebody waits for a place: a server that nobody is on loops for it until it is done (Hub::sleeps).
 bool Game::unsettled() {
-    return workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ || save_now_ ||
-           !console_lines_.empty() || !errands_in_.empty() || !held_.empty() || !reports_.empty() || !notes_in_.empty() ||
-           !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
-           !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr;
+    return workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ ||
+           (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !errands_in_.empty() || !held_.empty() ||
+           !reports_.empty() || !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() ||
+           !gateway_searches_.empty() || !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr;
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -788,6 +799,7 @@ void Game::stop_with_the_hub() {
     }
     mail_crossers();  // (what left in a loop that did not end)
     stop_telling_places();
+    stop_saves();
     Assorted::stop(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
@@ -2020,6 +2032,9 @@ void Game::autosave_players() {
     if (UNLIKELY(!ents_.riding.none()) && tick_ % ticks_of(1) == 0) keep_vehicles();
     if (++autosave_at_ >= players_.size()) autosave_at_ = 0;
     if (tick_ - players_[autosave_at_].saved_tick < ticks_of(s_.autosave_seconds)) return;
+    // (While saving is off no chunk is written that could have the vehicle first, and nobody's file waits for it:
+    // PlayerList.saveAll asks for no level's noSave. Where the server is lost then, what was got off is where the disk had it
+    // last.)
     if (LIKELY(vehicle_let_go(autosave_at_))) mail_player(autosave_at_);
 }
 
@@ -2053,6 +2068,7 @@ void Game::keep_vehicles() {
 // loop, whose own ask again. (In both for a while, then: whoever is read second is passed over, for there is one of a UUID.
 // And one that walks from chunk to chunk meanwhile is kept as any other that does.)
 bool Game::vehicle_let_go(u32 pi) {
+    if (!writes_level()) return true;
     Player& p = players_[pi];
     const u64 asked = std::exchange(p.let_go_tick, 0);
     for (const Uuid& id : p.kept_vehicle) {
@@ -2299,6 +2315,7 @@ void Game::hear_number(Setting setting, i64 value) {
                 for (u32 pi = 0; pi < players_.size(); ++pi) set_game_mode(pi, default_mode_);
             break;
         case Setting::kIdleTimeout: idle_timeout_ = static_cast<i32>(value); break;
+        case Setting::kAutosave: autosave_ = value != 0; break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});

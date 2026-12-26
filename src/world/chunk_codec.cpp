@@ -141,6 +141,16 @@ usize biomes_size(u32 biome, const BiomeSection* b) {
 
 }  // namespace
 
+usize biomes_wire_size(const Chunk& c) {
+    usize n = 0;
+    for (u32 si = 0; si < c.sections_count; ++si) n += biomes_size(c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+    return n;
+}
+u8* put_chunk_biomes(u8* p, const Chunk& c) {
+    for (u32 si = 0; si < c.sections_count; ++si) p = put_biomes(p, c.biome[si], c.biomes ? &c.biomes[si] : nullptr);
+    return p;
+}
+
 usize section_wire_size(const Section& s, u32 biome, const BiomeSection* biomes) {
     return 4 + block_states_size(s) + biomes_size(biome, biomes);
 }

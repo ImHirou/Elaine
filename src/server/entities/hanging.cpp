@@ -299,7 +299,7 @@ void Game::tick_hung() {
     for (usize i = 0; i < due.size();) {
         const u32 slot = due[i], row = ents_.by_slot(slot);
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-        if (chunk && chunk->ticking) {
+        if (chunk && chunk->entity_ticking()) {
             if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
                 remove_entity(slot);  // Entity.onBelowWorld
             else if (!(is_cushion(row) && check_cushion(slot)) && !hung_survives(row))

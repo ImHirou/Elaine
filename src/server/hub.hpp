@@ -198,6 +198,9 @@ class Hub {
     void write_scoreboard();
     void write_storages();
 
+    void on_save(u32 from, MailKind kind, std::span<const u8> bytes);
+    void tend_savings();
+
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);
     void reload_whitelist();
@@ -269,6 +272,17 @@ class Hub {
     std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
+
+    // `/save-all`, as it was asked for (server/commands/saving.cpp), and which games are not done with it: a bit an owner.
+    struct Saving {
+        SaveWord word;
+        u32 waits_for;
+        u32 failures;  // how many of the hub's own writes had gone wrong before it
+        bool handed;   // every game has: what is left is in `files_`
+        u64 files;     // ...up to that write
+    };
+    u32 playing() const;  // the games that are there and read their mail, a bit each
+    std::vector<Saving> savings_;
 
     bool started_ = false;    // every game has been told to begin its first loop
     bool stopping_ = false;   // the server stops: nobody joins any more

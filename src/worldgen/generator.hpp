@@ -39,6 +39,8 @@ class NoiseGenerator final : public world::ChunkGenerator {
     // ChunkGenerator.findNearestMapStructure, a step of it (worldgen/locate.hpp): until `search.done`.
     // A function of the seed and the search, like everything here: any worker may take any step.
     void locate(Search& search);
+    // BiomeSource.findClosestBiome3d, likewise: until `search.done`.
+    void locate_biome(BiomeSearch& search);
     // ...and of those that stand in rings, once for whoever asks again and again (worldgen/locate.hpp): the next of their
     // places, until `rings.done` - which it is with the first step where this world has none.
     void find_ring(RingStarts& rings);

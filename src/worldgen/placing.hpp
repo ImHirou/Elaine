@@ -44,20 +44,42 @@ inline u16 turned(u16 state, st::Turn by) { return load_le<u16>(st::kTurnBytes +
 
 // ---------------------------------------------------------------------------- how a structure starts
 
-// ChunkGenerator.getFirstOccupiedHeight
-inline i32 first_occupied(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
-    return base_height(ctx.world, ctx.column, x, z, heightmap) - 1;
+// ChunkGenerator.getBaseHeight, getBaseColumn: of the noise's terrain (terrain.hpp), or of the layers of a world without.
+inline i32 base_height(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
+    if (LIKELY(!ctx.ground)) return base_height(ctx.world, ctx.column, x, z, heightmap);
+    const std::span<const u16> layers = ctx.ground->layers;
+    for (usize i = std::min(layers.size(), static_cast<usize>(ctx.world.level_height())); i-- > 0;)
+        if (wg::kHeightmaps[layers[i]] & heightmap) return ctx.world.level_min_y() + static_cast<i32>(i) + 1;
+    return ctx.world.level_min_y();
+}
+inline void base_column(StartContext& ctx, i32 x, i32 z, u16* out) {
+    if (LIKELY(!ctx.ground)) return base_column(ctx.world, ctx.column, x, z, out);
+    const std::span<const u16> layers = ctx.ground->layers;
+    const i32 under = ctx.world.min_y() - ctx.world.level_min_y();  // (nothing: every world's noise begins at its bottom)
+    for (i32 i = 0; i < ctx.world.height(); ++i) {
+        const usize at = static_cast<usize>(i + under);
+        out[i] = at < layers.size() ? layers[at] : u16{world::kAir};
+    }
 }
 
+inline i32 sea_level(const StartContext& ctx) { return ctx.ground ? ctx.ground->sea : ctx.world.sea_level(); }
+
+// ChunkGenerator.getFirstOccupiedHeight
+inline i32 first_occupied(StartContext& ctx, i32 x, i32 z, u8 heightmap) { return base_height(ctx, x, z, heightmap) - 1; }
+
+// Structure.GenerationContext.couldStructureExistInColumn
+inline bool could_exist_in_column(StartContext& ctx, const u64* biomes, i32 x, i32 z, i32 min_y, i32 max_y) {
+    return ctx.any_biome || ctx.climate.could_exist_in_column(biomes, x, z, min_y, max_y);
+}
 // Structure.GenerationContext.couldValidBiomeExistOnTopOfChunkCenter
 inline bool could_exist_on_chunk_centre(StartContext& ctx, const u64* biomes) {
-    return ctx.climate.could_exist_in_column(biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, ctx.world.level_min_y() - 1,
-                                             ctx.world.level_min_y() + ctx.world.level_height() - 1);
+    return could_exist_in_column(ctx, biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, ctx.world.level_min_y() - 1,
+                                 ctx.world.level_min_y() + ctx.world.level_height() - 1);
 }
 
 // Structure.GenerationContext.isValidBiome: the biome of the cell the place is in.
 inline bool valid_biome(StartContext& ctx, const u64* biomes, i32 x, i32 y, i32 z) {
-    return has(biomes, ctx.climate.biome(x >> 2, y >> 2, z >> 2));
+    return ctx.any_biome || has(biomes, ctx.climate.biome(x >> 2, y >> 2, z >> 2));
 }
 
 // StructurePiece.getRandomHorizontalDirection
@@ -101,17 +123,18 @@ struct Placing {
     // StructurePiece.canBeReplaced, for a class that has a say: the states a block of the piece does
     // not take the place of (a bit a state), or null.
     const u64* keep = nullptr;
+    // What is placed here a chunk at a time and is one thing in vanilla (`/place jigsaw`: "BoundingBox.infinite()"): what does
+    // not go by the chunk - a pool's feature - is placed in the chunk it is in, and in no other.
+    bool once = false;
 
     Placing(Region& r, FeatureWork& thread, FeatureRandom& source, const Piece& piece)
         : region(r),
           work(thread),
           random(source),
           chunk{r.center_x() * 16,
-                region.min_y() + 1,
-                r.center_z() * 16,
-                r.center_x() * 16 + 15,
-                region.min_y() + region.world_height() - 1,
-                r.center_z() * 16 + 15},
+                // (PlaceCommand's box begins at the world's floor.)
+                region.min_y() + (thread.edge_is_callers ? 0 : 1), r.center_z() * 16, r.center_x() * 16 + 15,
+                region.min_y() + region.world_height() - 1, r.center_z() * 16 + 15},
           box(piece.box),
           orientation(piece.orientation),
           mirror(piece.orientation == kSouth || piece.orientation == kWest),
