@@ -326,8 +326,9 @@ is put.
   (vanilla: "Unable to create a portal", and the entity never left). An arrival may be sent on (*respawn*).
 - What the place needs of the world - chunks for a portal's search, the blocks about a bed - is waited for as
   `respawn_waiting` waits today: the chunks are asked for (vanilla's `PORTAL` ticket, which also keeps the place
-  loaded behind the arrival), and the admit of a later loop asks again. (So does somebody who joins and was never here, while the
-  chunks about the world's spawn are looked at: `Game::newcomer_waits`.) A portal's search must not need 17 x 17
+  loaded behind the arrival), and the admit of a later loop asks again. (So does somebody who joins and was never here - or whose file is no
+  good -, while the chunks about the world's spawn are looked at: `Game::newcomer_waits`. It is nobody's player until then: a second login of its
+  profile, a ban, a closed connection or a stop lets it go at once, with its seat, and nobody hears of it and no file is written.) A portal's search must not need 17 x 17
   chunks in the world: the places of portals are kept per region, as vanilla keeps them as points of interest (to
   be designed with the portal).
 - **A player that arrives is a player at once and has no body yet** - `flag::kGone`, as one that died and waits
@@ -403,7 +404,9 @@ is put.
   too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) Three game rules are
   asked by a portal: how long it lets a survival player be in the nether's (80 ticks as they are made), and a creative one (none);
   and `allow_entering_nether_using_portals` - which comes behind the search for the other side, so that without it nobody goes
-  and the portal over there is made all the same (`Game::open_other_side`: an arrival of nobody). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  and the portal over there is made all the same (`Game::open_other_side`: an arrival of nobody). Of a player's way home out of the
+  end it is asked where the place turns out to be (`find_place`: its own in the nether may be none any more, and then it is the
+  world's spawn that counts), and who may not go there is a *bounce*: back in the end, where vanilla never let it leave. It is the count as it was that is held against them ("portalTime++ >= ..."): of
   80 the eighty-first tick in the portal takes a player, of none the first.
 - **Who may go** is asked twice: `can_use_portal` before anything counts (it lives, does not sleep, and rides nothing: who does
   goes where that goes; the types that answer for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and

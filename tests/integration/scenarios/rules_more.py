@@ -261,6 +261,17 @@ def rules_more_who_dies_keeps_what_it_carries(srv: Server):
     _more_comes_back(a, b)
     assert server_menu(b) == [None] * 46 and b.xp[2] == 7, (b.slots, b.xp)
 
+    # ---- it dies in the nether, and comes back in the overworld with all of it
+    has = fitted()
+    _more_in_the_nether(a, b)
+    _more_dies(a, b)
+    b.send("client_command", varint(0))
+    home = by_portal(b, (a,))
+    assert home["respawn"]["dimension"] == "minecraft:overworld" and home["teleport"]["pos"] == SPAWN, home
+    b.send("player_loaded")
+    hears(4, a, b)
+    assert server_menu(b) == has and b.xp[2] == 7 and armor() == 8.0, (b.slots, b.xp)
+
 
 @test()
 def rules_more_a_client_is_told_of(srv: Server):
@@ -527,3 +538,223 @@ def rules_more_are_set_on_a_screen(srv: Server):
     now = asks(a)
     assert {name: v for name, v in now.items() if every[name] != v} == {"minecraft:keep_inventory": "true", "minecraft:respawn_radius": "7"}, now
     assert reaches(a, "execute in minecraft:the_nether run gamerule respawn_radius", (b,)) == [tr("commands.gamerule.query", "respawn_radius", "7")]
+
+
+@test()
+def rules_more_who_is_on_its_way_is_told_when_it_arrives(srv: Server):
+    """A rule a client is told of (immediate_respawn, reduced_debug_info), set while a player is between two dimensions - it has left the
+    one, and the portal on the other side is looked for yet: it is told as it arrives, and has what everybody has."""
+    a, b = _more_start(srv)
+    types(a, "tp @s 44.5 -60 34.5", b)
+    types(a, "fill 40 -61 40 43 -57 40 minecraft:obsidian", b)
+    types(a, "fill 41 -60 40 42 -58 40 minecraft:air", b)
+    types(a, "setblock 41 -60 40 minecraft:fire", b)
+    types(a, "tp Bob 42.0 -60 44.5", b)
+    for n in range(8):
+        value = ("true", "false")[n % 2]
+        before, mark, events = len(b.respawns), len(b.entity_log), []
+        a.send("chat_command", mc.mc_str("tp Bob 42.0 -60 40.5"))
+        hears_until(lambda: b.entity_id not in a.entities, a, ticks=400, what="Bob gone from the overworld")
+        a.send("chat_command", mc.mc_str(f"gamerule immediate_respawn {value}"))
+        a.send("chat_command", mc.mc_str(f"gamerule reduced_debug_info {value}"))
+        for _ in range(400):
+            hears(1, a)
+            hears(1, b, events=events)
+            if len(b.respawns) > before and (13, 0.0) in events:
+                break
+        for _ in range(6):
+            hears(1, a)
+            hears(1, b, events=events)
+        told = [what for name, eid, what in b.entity_log[mark:] if name == "entity_event" and eid == b.entity_id and what in (22, 23)]
+        assert b.respawns[-1]["dimension"] == "minecraft:the_nether", (n, b.respawns)
+        assert [v for e, v in events if e == 11][-1:] == [1.0 if value == "true" else 0.0], (n, events)
+        assert told[-1:] == [22 if value == "true" else 23], (n, told)
+        b.send("player_loaded")
+        a.mark_chat_read()
+        a.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp Bob 42.0 -60 44.5"))
+        hears_until(lambda: b.respawns[-1]["dimension"] == "minecraft:overworld", b, a, ticks=400, what="Bob back")
+        b.send("player_loaded")
+        hears(16, a, b)
+        a.mark_chat_read()
+
+
+@test()
+def rules_more_the_way_home_from_the_end_asks_where_home_is(srv: Server):
+    """allow_entering_nether_using_portals off, and the end's portal, which leads a player to its own place (EndPortalBlock: the place is
+    looked for, and then the rule is asked of the level it is in): one whose place in the nether is none any more goes to the world's
+    spawn, and is told so; one whose place there is good stays in the end. On again, it goes there."""
+    a, b = _more_start(srv)
+
+    def to_the_end() -> None:
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 49 0.5"))
+        hears_until(lambda: b.respawns and b.respawns[-1]["dimension"] == "minecraft:the_end", b, a, ticks=400, what="Bob in the end")
+        b.send("player_loaded")
+        hears(16, a, b)
+        a.mark_chat_read()
+
+    def steps_in(ticks: int = 60) -> tuple:
+        """What it was told of levels and events since, and where it is."""
+        before, events = len(b.respawns), []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 49 2.5"))
+        for _ in range(ticks):
+            hears(1, a)
+            hears(1, b, events=events)
+        a.mark_chat_read()
+        return [r["dimension"] for r in b.respawns[before:]], events, tuple(b.teleported[:3])
+    _more_in_the_nether(a, b, "8.5 70 4.5")
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run setblock 8 70 8 minecraft:stone"))
+    hears(10, a, b)
+    to_the_end()
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run setblock 100 49 2 minecraft:end_portal"))
+    hears(10, a, b)
+    went, events, _ = steps_in()                # (the first time there are the credits)
+    assert went == [] and (4, 0.0) in events, (went, events)
+    b.send("client_command", varint(0))
+    hears_until(lambda: b.respawns[-1]["dimension"] == "minecraft:overworld", b, a, ticks=400, what="Bob back from the credits")
+    b.send("player_loaded")
+    hears(6, a, b)
+    a.mark_chat_read()
+    _more_rule(a, "allow_entering_nether_using_portals", "false", b)
+
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run spawnpoint Bob 8 70 8"))
+    hears(10, a, b)
+    to_the_end()
+    went, events, at = steps_in()
+    assert went[-1:] == ["minecraft:overworld"] and at == SPAWN and (0, 0.0) in events, (went, events, at)
+    b.send("player_loaded")
+
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run spawnpoint Bob 8 90 8"))
+    hears(10, a, b)
+    to_the_end()
+    went, _, at = steps_in()
+    assert "minecraft:the_nether" not in went and b.respawns[-1]["dimension"] == "minecraft:the_end", went
+    assert abs(at[0] - 100.5) < 1 and abs(at[1] - 49.0) < 1 and abs(at[2] - 2.5) < 1, at
+    b.send("player_loaded")
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 49 0.5"))
+    hears(20, a, b)
+    a.mark_chat_read()
+    _more_rule(a, "allow_entering_nether_using_portals", "true", b)
+    went, _, at = steps_in()
+    assert went[-1:] == ["minecraft:the_nether"] and at[0] == at[2] == 8.5 and 90.0 <= at[1] < 90.2, (went, at)
+
+
+@test()
+def rules_more_who_watches_has_the_chunks_it_comes_into(srv: Server):
+    """spectators_generate_chunks off: a spectator that left where nobody is has, as it comes back, the chunks about it that every join
+    holds for a moment (PrepareSpawnTask: TicketType.PLAYER_SPAWN) - five by five of them -, and none where it goes from there."""
+    a, b = _more_start(srv)
+    types(a, "gamemode spectator Bob", b)
+    _more_rule(a, "spectators_generate_chunks", "false", b)
+    types(a, "tp Bob 1000.5 -60 1000.5", b)
+    hears(10, a, b)
+    b.close()
+    srv.wait_log("Bob left the game")
+    hears(4, a)
+    b = srv.client()
+    b.login("Bob", False)
+    b.configure(view_distance=2)
+    told = mc.parse_login(b.expect("login"))
+    b.entity_id, b.dimension = told["entity_id"], told["dimension"]
+    near = {(62 + dx, 62 + dz) for dx in range(-2, 3) for dz in range(-2, 3)}
+    hears_until(lambda: near <= set(b.chunks), b, a, ticks=2000, what="the chunks about Bob")
+    b.send("player_loaded")
+    a.mark_chat_read()
+    types(a, "tp Bob 3000.5 -60 1000.5", b)
+    hears(60, a, b)
+    assert b.chunk_center == (187, 62) and not b.chunks, sorted(b.chunks)
+
+
+def _more_joined(srv: Server, name: str) -> bool:
+    return re.search(rf"\b{name} \(\S+\) joined \[", srv.read_log()) is not None
+
+
+def _more_held_up(srv: Server) -> tuple:
+    """A world of terrain whose one worker has Alice's view to make, far from everything: whoever comes for the first time waits for the
+    chunk of the world's spawn, which is on the other side. Alice, how somebody comes, and how the worker is let go."""
+    a = srv.client()
+    home = join(a, "Alice")["teleport"]["pos"]
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+
+    def looks_so_far(chunks: int) -> None:
+        a.send("client_information", mc.mc_str("en_us") + struct.pack(">b", chunks) + varint(0) + b"\x01\x7f" + varint(1) + b"\x00\x01" + varint(0))
+    types(a, "setworldspawn -20000 100 -20000")
+    looks_so_far(16)
+    types(a, "tp @s 20000 200 20000")
+
+    def comes(name: str) -> Client:
+        c = srv.client(timeout=120.0)
+        c.login(name, False)
+        c.configure(view_distance=2)
+        hears(10, a)
+        assert not _more_joined(srv, name), f"{name} was held up by nothing"
+        return c
+
+    def free() -> None:
+        looks_so_far(2)
+        types(a, "tp @s {} {} {}".format(*home))
+    return a, comes, free
+
+
+def _more_put_out(c: Client) -> dict:
+    """The first a client is told in the game is why it is not to be there."""
+    name, r = c.recv()
+    assert name == "disconnect", name
+    why = r.nbt()
+    return why if isinstance(why, dict) else {"text": why}
+
+
+def _more_of_nobody(srv: Server, a: Client, *names: str) -> None:
+    """Nobody has heard of them, and nothing is kept of them."""
+    lines = [json.dumps(m[1]) for m in a.chat if m[0] == "system"]
+    log = srv.read_log()
+    for name in names:
+        assert not [line for line in lines if "multiplayer.player." in line and name in line], (name, lines)
+        assert not _more_joined(srv, name) and f"{name} left" not in log, name
+        kept = [f for _, _, files in os.walk(srv.world) for f in files if mc.offline_uuid(name) in f.replace("-", "")]
+        assert kept == [], (name, kept)
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", generate_nether_and_end="false",
+      worker_threads=1, max_players=2, view_distance=16)
+def rules_more_who_waits_for_a_place_is_nobody(srv: Server):
+    """Somebody who has never been here waits for the chunks it may appear in, and is nobody's player until then (PrepareSpawnTask): no
+    line of an operator's finds it; when its connection closes, its seat - the last there is - is the next one's at once; when its
+    profile logs in once more, or is banned, it is told that and nothing else, and the other has its turn. Nobody hears of any of
+    them, and nothing is kept. Once the chunks can be made, who still waits comes in."""
+    a, comes, free = _more_held_up(srv)
+    c = comes("Carol")
+    assert types(a, "kick Carol") == [failure(tr("argument.entity.notfound.player"))]
+    c.close()
+    hears(10, a)
+    first = comes("Dave")                       # (else: "multiplayer.disconnect.server_full")
+    second = comes("Dave")
+    assert _more_put_out(first) == tr("multiplayer.disconnect.duplicate_login")
+    first.close()
+    said = types(a, "ban Dave")
+    assert said[0]["translate"] == "commands.ban.success", said
+    hears(10, a)
+    assert _more_put_out(second)["translate"].startswith("multiplayer.disconnect.banned")
+    second.close()
+    hears(10, a)
+    last = comes("Erin")
+    _more_of_nobody(srv, a, "Carol", "Dave", "Erin")
+    free()
+    hears_until(lambda: any("multiplayer.player.joined" in line and "Erin" in line for line in map(json.dumps, (m[1] for m in a.chat))), a,
+                what="Erin in the world")
+    assert mc.parse_login(last.expect("login"))["dimension"] == "minecraft:overworld"
+    _more_of_nobody(srv, a, "Carol", "Dave")
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", generate_nether_and_end="false",
+      worker_threads=1, view_distance=16)
+def rules_more_who_waits_for_a_place_is_put_out_by_a_stop(srv: Server):
+    """The server stops while somebody waits for a place: it is told so, as anybody, and nothing is kept of it."""
+    a, comes, _ = _more_held_up(srv)
+    c = comes("Carol")
+    srv.console("stop")
+    assert _more_put_out(c) == tr("multiplayer.disconnect.server_shutdown")
+    srv.proc.wait(timeout=30)
+    _more_of_nobody(srv, a, "Carol")
+    assert srv.stop() == 0

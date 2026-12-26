@@ -341,6 +341,12 @@ class Routed {
         w->strays.left = true;
         return Kept::kYes;
     }
+    // It has closed, or is being closed: there is nobody to make a player of any more.
+    bool gone(ConnId conn) const {
+        for (const Waiting& w : waiting_)
+            if (w.conn == conn) return w.strays.left || w.strays.full;
+        return false;
+    }
     // The player is here - made one, or turned away: what its connection sent meanwhile. False:
     // its Routed has not been read yet, and will keep nothing when it is.
     bool take(ConnId conn, Strays& out) {

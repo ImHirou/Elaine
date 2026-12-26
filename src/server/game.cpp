@@ -97,12 +97,12 @@ bool Game::room_to_appear(BlockPos at) const {
 // order SpawnSearch has them in: on the ground of the first that has some and room on it (getLevelRespawnPos); where none
 // has, and where players are adventurers from the start, on what is under the first place with room from the spawn itself up
 // (fixupSpawnHeight). False: the chunk of the column it has come to is not in the world - it is asked for, and `search` goes on
-// with it when it is asked again (vanilla waits for each where it stands). `at_once`: it is read here and now.
+// with it when it is asked again (vanilla waits for each where it stands).
 //
 // `about`: whoever has never been here appears where the spawn was set, though the world border may leave that out by now
 // (PrepareSpawnTask: "server.getWorldData().overworldData().getRespawnData()": world_begins); who comes back, where it is
 // within it (spawn_now).
-bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3], bool at_once) {
+bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3]) {
     // The world's spawn is a place in one dimension: who is new, and who comes back without a place of its own, is that
     // dimension's game's (Hub::game_of, Game::respawn). A game of another has one use for it - a player whose file names this
     // dimension and cannot be read begins anew here - and reads no chunk for that: the same column, at the spawn's own height.
@@ -119,9 +119,13 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3], 
         for (; !search.over(); ++search.next) {
             BlockPos at{};
             search.column(at.x, at.z);
-            if (!spawn_chunk_ready(at, at_once)) return false;
+            if (!spawn_chunk_ready(at)) return false;
+            const world::Chunk& c = *world_.find(at.x >> 4, at.z >> 4);
+            const u32 column = (static_cast<u32>(at.x) & 15) | (static_cast<u32>(at.z) & 15) << 4;
+            const worldgen::ColumnTops tops{world_.min_y() + static_cast<i32>(c.motion_blocking.get(column)) - 1,
+                                            world_.min_y() + static_cast<i32>(c.world_surface.get(column)) - 1};
             if (!worldgen::spawn_in_column(at.x, at.z, world_.min_y(), static_cast<i32>(world_.sections() * 16), under_ceiling,
-                                           block, at.y) ||
+                                           block, at.y, tops) ||
                 !room_to_appear(at))
                 continue;
             out[0] = at.x + 0.5, out[1] = at.y, out[2] = at.z + 0.5;
@@ -129,7 +133,7 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3], 
         }
         about = search.about;
     }
-    if (!spawn_chunk_ready(about, at_once)) return false;
+    if (!spawn_chunk_ready(about)) return false;
     BlockPos at = about;
     // (The way down from a spawn that somebody put a million blocks over the world begins where there is anything in it: over
     // what reaches out of the highest block that is nobody but who is a wall.)
@@ -151,14 +155,10 @@ bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3], 
 }
 
 // The chunk of that column is in the world; if not, it is asked for - in every loop, as whoever waits for one does: a view
-// that goes takes with it what it wanted too (forget_view) - or read.
-bool Game::spawn_chunk_ready(BlockPos at, bool at_once) {
+// that goes takes with it what it wanted too (forget_view).
+bool Game::spawn_chunk_ready(BlockPos at) {
     const i32 cx = at.x >> 4, cz = at.z >> 4;
     if (world_.find(cx, cz)) return true;
-    if (at_once) {
-        world_.load(cx, cz);
-        return true;
-    }
     world_.request(cx, cz);
     return false;
 }
@@ -878,9 +878,11 @@ void Game::admit_arrivals() {
 
 // A join of somebody who has never been here: it waits until its place is found (PrepareSpawnTask: "loadedPosition.position()
 // ... .orElseGet(() -> PlayerSpawnFinder.findSpawn(spawnLevel, respawnData.pos()))", for whose future the configuration
-// waits). Not one that is turned away, or gone, in any case (admit).
+// waits). It is nobody's player meanwhile: whom the hub wants out - its profile logs in once more, is banned -, and one whose
+// connection is gone, waits for nothing, and admit lets go of it (PrepareSpawnTask.close; handleConfigurationFinished asks
+// whether it may be here behind that task, and nobody ever hears that it was).
 bool Game::newcomer_waits(Traveller& t) {
-    if (t.has_file || t.closed || t.strays.full || t.found) return false;
+    if (t.has_file || t.closed || t.strays.full || t.found || !t.kicks.empty() || routed_.gone(t.conn)) return false;
     double at[3];
     if (!find_spawn_place(t.arrival.search, world_begins(), at)) return true;
     t.found = true;
@@ -937,7 +939,19 @@ void Game::run_waiting_respawns() {
 
 void Game::admit(Traveller& t) {
     if (t.session) return arrive(t);  // from another dimension (server/travel.cpp)
-    Strays kept;                      // what its connection sent this game while its player was on the way
+    const bool gone = t.closed || !t.kicks.empty() || routed_.gone(t.conn);
+    JoinInfo info;
+    const bool known = decode_join(t.join.data(), static_cast<u32>(t.join.size()), info);
+    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
+    // anew, and the file is replaced when it is next saved.
+    PlayerData data;
+    const bool has_data = t.has_file && known && !gone && read_player(t.file, data);
+    if (t.has_file && known && !gone && !has_data) {
+        LOG_WARN("what is kept of %s cannot be read: it joins as a new player", info.name.c_str());
+        t.has_file = false;
+        if ((t.waits = newcomer_waits(t))) return;  // (...and as one it waits for its place, among the arrivals)
+    }
+    Strays kept;  // what its connection sent this game while its player was on the way
     routed_.take(t.conn, kept);
     if (t.closed || kept.left) {
         // Gone before anybody held it: it never was a player. The slot is this game's to give back.
@@ -945,29 +959,11 @@ void Game::admit(Traveller& t) {
         box_.send_as(kHub, MailKind::kLeft, Left{t.seat, t.conn});
         return;
     }
-    if (t.strays.full || kept.full) return turn_away(t, {});  // it sent more than is kept for one who is no player yet
-    JoinInfo info;
-    if (!decode_join(t.join.data(), static_cast<u32>(t.join.size()), info)) return turn_away(t, "multiplayer.disconnect.generic");
-    // PlayerList.loadPlayerData. A file that cannot be read is not half taken: the player starts
-    // anew, and the file is replaced when it is next saved.
-    PlayerData data;
-    const bool has_data = t.has_file && read_player(t.file, data);
-    if (t.has_file && !has_data) LOG_WARN("what is kept of %s cannot be read: it joins as a new player", info.name.c_str());
-    if (!has_data && !t.found) {  // (its file is no good, which nobody knew before: its place is looked for here and now)
-        double at[3];
-        find_spawn_place(t.arrival.search, world_begins(), at, true);
-        t.placed.x = at[0], t.placed.y = at[1], t.placed.z = at[2];
-    }
+    if (!t.kicks.empty()) return turn_away(t, t.kicks.front());  // (the hub wanted it out while it waited for its place)
+    if (t.strays.full || kept.full) return turn_away(t, {});     // it sent more than is kept for one who is no player yet
+    if (!known) return turn_away(t, "multiplayer.disconnect.generic");
+    DCHECK(has_data || t.found);
     finish_join(t, info, has_data ? &data : nullptr);
-    if (UNLIKELY(!t.words.empty() || !t.kicks.empty())) {  // (the hub's, for it alone, while it waited for its place)
-        const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
-        for (const std::vector<u8>& word : t.words) {
-            For f;
-            std::memcpy(&f, word.data(), sizeof f);
-            say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word).subspan(sizeof f));
-        }
-        if (!t.kicks.empty()) return kick(pi, t.kicks.front());
-    }
     // What it sent before it was a player here, in the order it sent it: what the hub read of it,
     // then what this game did.
     run_strays(t.conn, t.strays);
@@ -1057,13 +1053,15 @@ void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
         case MailKind::kSet: {
             // Of what the server is set to, a player is told by the level it arrives in (its difficulty, its
             // clocks, how it ticks: Game::arrive) and by its game's copy (who is an operator). What is left is what
-            // a setting does to every player there is: a default game mode that is forced on everyone.
+            // a setting does to every player there is - a default game mode that is forced on everyone - and what a game rule
+            // tells every client.
             SetHeader h;
             i64 number;
             if (record.size() != sizeof h + sizeof number) break;
             std::memcpy(&h, record.data(), sizeof h);
             std::memcpy(&number, record.data() + sizeof h, sizeof number);
             if (h.setting == Setting::kDefaultGameMode && s_.force_gamemode) set_game_mode(pi, static_cast<GameType>(number));
+            tell_game_rule(pi, h.setting);
             break;
         }
         default: break;
@@ -1354,6 +1352,10 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+    // PrepareSpawnTask.Ready.keepAlive: the chunks about whoever comes are held for it as it comes and for a second more
+    // (TicketType.PLAYER_SPAWN, three about the one it stands in) - which who watches has of them without the game rule
+    // spectators_generate_chunks, and its client keeps what it is sent. (Vanilla's ticket loads, and runs nothing in them.)
+    if (UNLIKELY(!asks_for_chunks(pi))) place_ticket(pcx_[pi], pcz_[pi], 3, 20);
     bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu - and first, as its listener is added, everything that is in it.

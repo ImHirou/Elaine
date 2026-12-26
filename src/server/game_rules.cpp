@@ -4,6 +4,7 @@
 #include "server/game_rules.hpp"
 
 #include <charconv>
+#include <utility>
 
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -77,6 +78,23 @@ i32 Game::game_rule(u32 rule) const {
     return f.flag ? this->*f.flag : this->*f.number;
 }
 
+// ...what a change of it says to a client, of one that a client hears of and no level tells it as it comes into that (login has
+// all three): what the rule is now. So also to who was between two games as it was set (say_to).
+void Game::tell_game_rule(u32 pi, Setting setting) {
+    using proto::cb::EntityEvent;
+    using proto::cb::GameEvent;
+    switch (setting) {
+        case Setting::kLimitedCrafting:  // (no client does anything with this one)
+            return send(pi, GameEvent{GameEvent::kLimitedCrafting, limited_crafting_ ? 1.0f : 0.0f});
+        case Setting::kImmediateRespawn:  // does its player wait for a click before it asks to come back?
+            return send(pi, GameEvent{GameEvent::kImmediateRespawn, immediate_respawn_ ? 1.0f : 0.0f});
+        case Setting::kReducedDebugInfo:  // what its debug screen shows: an event of its own player, "(byte)(value ? 22 : 23)"
+            return send(pi, EntityEvent{ents_.net_id(pi),
+                                        reduced_debug_info_ ? EntityEvent::kReducedDebugInfo : EntityEvent::kFullDebugInfo});
+        default: return;
+    }
+}
+
 // This game's copy of a rule, and what comes of it here. (That it was set is the caller's to say, and to hand to the other
 // games.)
 void Game::put_game_rule(u32 rule, i32 value) {
@@ -87,17 +105,8 @@ void Game::put_game_rule(u32 rule, i32 value) {
     else
         this->*f.number = value;
     if (kGameRules[rule].setting == Setting::kSpawnMonsters) update_mob_spawning_flags();
-    // (MinecraftServer.onGameRuleChanged: every client is told of it. None does anything with this one.)
-    if (kGameRules[rule].setting == Setting::kLimitedCrafting)
-        broadcast(proto::cb::GameEvent{proto::cb::GameEvent::kLimitedCrafting, value ? 1.0f : 0.0f});
-    // ...whether its player waits for a click before it asks to come back,
-    if (kGameRules[rule].setting == Setting::kImmediateRespawn)
-        broadcast(proto::cb::GameEvent{proto::cb::GameEvent::kImmediateRespawn, value ? 1.0f : 0.0f});
-    // ...what its debug screen shows: an event of each one's own player, "(byte)(value ? 22 : 23)",
-    if (kGameRules[rule].setting == Setting::kReducedDebugInfo)
-        for (u32 pi = 0; pi < players_.size(); ++pi)
-            send(pi, proto::cb::EntityEvent{ents_.net_id(pi), value ? proto::cb::EntityEvent::kReducedDebugInfo
-                                                                    : proto::cb::EntityEvent::kFullDebugInfo});
+    // MinecraftServer.onGameRuleChanged: every client is told of these -
+    for (u32 pi = 0; pi < players_.size(); ++pi) tell_game_rule(pi, kGameRules[rule].setting);
     // ...and how fast its clocks run: "broadcastAll(clockManager().createFullSyncPacket())".
     if (kGameRules[rule].setting == Setting::kAdvanceTime)
         for (u32 pi = 0; pi < players_.size(); ++pi) send_clocks(pi);
@@ -137,12 +146,15 @@ bool read_value(u32 rule, std::string_view text, i32& value) {
 
 }  // namespace
 
+// (Said once of a player: vanilla writes a line for each such packet, and that is three bytes from anybody.)
+void Game::refuse_game_rules(u32 pi, const char* what) {
+    if (std::exchange(players_[pi].refused_rules, true)) return;
+    LOG_WARN("Player %s tried to %s game rule values without required permissions", players_[pi].name.c_str(), what);
+}
+
 // ServerGamePacketListenerImpl.sendGameRuleValues: what every rule is, to an operator.
 void Game::send_game_rules(u32 pi) {
-    if (players_[pi].level < cmd::kGamemasters) {
-        LOG_WARN("Player %s tried to request game rule values without required permissions", players_[pi].name.c_str());
-        return;
-    }
+    if (players_[pi].level < cmd::kGamemasters) return refuse_game_rules(pi, "request");
     std::vector<proto::cb::GameRuleValues::Rule> all;
     for (u32 rule = 0; rule < kGameRuleCount; ++rule)
         all.push_back({"minecraft:" + std::string(kGameRules[rule].name), shown(kGameRules[rule], game_rule(rule))});
@@ -153,10 +165,7 @@ void Game::send_game_rules(u32 pi) {
 // parsedValue, this.server)"); one that is none, or is what it may not be, is passed over. Every operator reads of it, who set it
 // as well (broadcastGameRuleChangeToOperators: a system message, which no rule and no colour is asked about).
 void Game::on_set_game_rules(u32 pi, proto::sb::SetGameRule s) {
-    if (players_[pi].level < cmd::kGamemasters) {
-        LOG_WARN("Player %s tried to set game rule values without required permissions", players_[pi].name.c_str());
-        return;
-    }
+    if (players_[pi].level < cmd::kGamemasters) return refuse_game_rules(pi, "set");
     // (The screen sends each rule once at the most. Vanilla takes a list of any length: here what is behind so many is not read.)
     constexpr u32 kMostEntries = 256;
     for (u32 n = 0; n < std::min(s.count, kMostEntries); ++n) {

@@ -533,6 +533,7 @@ class Game {
             u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
+        bool refused_rules = false;    // it asked for the screen of the game rules, and may not: the log has said so
         SpawnSearch spawn_search;      // ...of a place about the world's spawn: how far it has looked (find_spawn_place)
         // ServerPlayer.seenCredits (kept in its file) and wonGame: it went into the end's portal home for the first
         // time - out of the level, and its client shows the credits until it asks to come back (`respawn_whole`:
@@ -840,8 +841,10 @@ class Game {
     static const RuleField kRuleFields[];
     i32 game_rule(u32 rule) const;
     void put_game_rule(u32 rule, i32 value);
+    void tell_game_rule(u32 pi, Setting setting);
     void send_game_rules(u32 pi);  // ...and for the screen an operator's client has of them
     void on_set_game_rules(u32 pi, proto::sb::SetGameRule s);
+    void refuse_game_rules(u32 pi, const char* what);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
@@ -3838,8 +3841,8 @@ class Game {
     proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
     void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)
     bool room_to_appear(proto::BlockPos at) const;
-    bool find_spawn_place(SpawnSearch& search, proto::BlockPos about, double out[3], bool at_once = false);
-    bool spawn_chunk_ready(proto::BlockPos at, bool at_once);
+    bool find_spawn_place(SpawnSearch& search, proto::BlockPos about, double out[3]);
+    bool spawn_chunk_ready(proto::BlockPos at);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position(proto::BlockPos at) const;
     proto::cb::SetDefaultSpawnPosition spawn_position() const { return spawn_position(spawn_now()); }

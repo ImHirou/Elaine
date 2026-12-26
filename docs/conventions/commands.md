@@ -78,7 +78,8 @@ and the screen of an operator's client, which asks for all of them and sets some
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
 and stands over `server.properties`, which says what a rule is until then (a key of ours for those the tests want otherwise:
-`respawn-radius`, `advance-time`...). Who reads a rule in vanilla is not to be guessed: every class of the jar whose constant pool
+`respawn-radius`, `advance-time`...). What a client is told of a rule as it changes and no level tells it is a case of `Game::tell_game_rule`, which
+whoever was between two games then hears as well (`say_to`). Who reads a rule in vanilla is not to be guessed: every class of the jar whose constant pool
 names the field `GameRules.X` is - and a method that asks for it may have callers of its own (`Player.getBaseExperienceReward`: the
 death, and the catalyst that hears of it).
 

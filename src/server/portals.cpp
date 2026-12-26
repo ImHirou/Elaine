@@ -373,11 +373,15 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // or it has none (createDefault), where a newcomer stands - which may be in yet another dimension.
             const u32 spawn_dimension = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
             bool missing = a.kind == Arrival::kHomeMissing;
+            // ServerLevel.isAllowedToEnterPortal(transition.newLevel()), of the level its place turns out to be in: without the
+            // game rule nobody comes into the nether, not home either. It goes back to where it stood in the portal.
+            const auto shut = [&](u32 dimension) { return UNLIKELY(!enters_nether_) && dimension == kNetherDimension; };
             if (!missing && who.respawn && who.respawn->set && who.respawn->dimension == dimension_) {
                 if (!respawn_chunks_ready(who.respawn->pos)) return Found::kWaits;
                 double place[3];
                 float yaw = 0, pitch = 0;
                 if (find_respawn_place(*who.respawn, place, yaw, pitch)) {
+                    if (shut(dimension_)) return Found::kBounces;
                     out.x = place[0], out.y = place[1], out.z = place[2];
                     out.yaw = out.told_yaw = yaw, out.pitch = out.told_pitch = pitch;
                     out.keep_ground = true;
@@ -385,13 +389,14 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 }
                 missing = true;
             }
+            if (shut(spawn_dimension)) return Found::kBounces;
             if (spawn_dimension != dimension_) {
                 out.on = spawn_dimension;
                 out.on_kind = missing ? Arrival::kHomeMissing : Arrival::kHome;
                 return Found::kGoesOn;
             }
             double place[3];
-            if (!find_spawn_place(a.search, spawn_now(), place, at_once)) {
+            if (!find_spawn_place(a.search, spawn_now(), place)) {
                 if (missing) a.kind = Arrival::kHomeMissing;  // (its own place is not looked at again)
                 return Found::kWaits;
             }
@@ -792,7 +797,11 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
     }
     // Entity.teleportToPortalDestination: "level.isAllowedToEnterPortal(newLevel)" - the game rule
     // allow_entering_nether_using_portals, of any portal into the nether; what comes out of there comes -...
-    if (UNLIKELY(!enters_nether_) && to == kNetherDimension) return open_other_side(to, a);
+    // (Of a player's way home it is asked where its place is known, which may not be in the dimension it was in: find_place.)
+    if (UNLIKELY(!enters_nether_) && to == kNetherDimension && a.kind != Arrival::kHome) {
+        if (a.kind == Arrival::kNetherPortal) open_other_side(to, a);
+        return;
+    }
     // ..."newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
     // which asks about who rides it, and of a pearl about who threw it.
     if (UNLIKELY(!can_teleport(row, to))) return;
@@ -1412,6 +1421,12 @@ void Game::place_locals() {
             continue;
         }
         if (InPortal* st = in_portal(row)) st->waits = false;  // it ticks again, wherever it is
+        // (Its own place was here and is none any more, and the world's spawn is in another dimension: on to that.)
+        if (UNLIKELY(found == Found::kGoesOn) && player) {
+            a.kind = at.on_kind, a.from = static_cast<u8>(dimension_);
+            mark_leaving(row, at.on, a);
+            continue;
+        }
         if (found != Found::kPlaced || at.as_saved) continue;  // (it stays where it is)
         if (player && at.missing_respawn) send(row, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
         const double moves[3] = {at.vx, at.vy, at.vz};
