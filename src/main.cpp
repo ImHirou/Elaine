@@ -22,6 +22,7 @@
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/remote_console.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/shared.hpp"
@@ -125,7 +126,10 @@ int main(int argc, char** argv) {
     {
         server::Console console;
         console.start(&mail.bell(server::kHub));
-        server::Hub hub(s, reactors, mail, online, &console, world, *workers[server::kHub], shared, ops);
+        // RCON and the query: gone when the games and the hub are - whoever typed `/stop` there reads what it said.
+        server::RemoteConsole remote;
+        remote.start(s, &mail.bell(server::kHub));
+        server::Hub hub(s, reactors, mail, online, &console, world, *workers[server::kHub], shared, ops, &remote);
         // A game is made on its own thread - its pools, the first touch of its pages - and never
         // touched by this one.
         std::vector<std::thread> games;

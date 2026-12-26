@@ -18,6 +18,7 @@ Windows" of those, and of whatever you add there, until somebody ran it.
 |---|---|
 | `src/base/platform.hpp` | The interface: files (open, positional read and write, size, sync, lock, replace), `wait_on` / `wake_one`, `sleep_until_ns`, `set_thread_name`, `set_thread_background` (a thread that gives way to the others: a niceness, or a priority below normal), `usable_processors` (how many the process may keep busy; what Linux's files say of a quota is read by `base/cgroup.hpp`, which knows no system), `local_time`, `Stdin`, `on_stop_request`, the types `File` and `Socket` |
 | `src/base/platform_linux.cpp`, `platform_win.cpp` | Its two implementations; CMake compiles one |
+| `src/base/platform_sockets.hpp`, `platform_sockets_linux.cpp`, `platform_sockets_win.cpp` | Sockets for what is asked seldom - the remote console, the query (`remote-console.md`): open, accept, send, receive, sleep on several (`poll`, `WSAPoll`), the machine's own address. Not for players. The Windows half compiles (2026-12-26) and has not been run |
 | `src/base/aligned.hpp` | `aligned_new` / `aligned_delete` / `aligned_realloc` (apart, because everything includes it) |
 | `src/net/reactor_uring.inl`, `reactor_iocp.inl` | The reactor's backend, with `reactor_*_members.inl` (what it adds to the class) and three `#if`s in `reactor.hpp` |
 | `src/server/login/session_auth_curl.cpp`, `session_auth_winhttp.cpp` | The session server's request, behind `server/login/session_http.hpp` |

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Server settings: server.properties-compatible keys plus a few of our own, overridable on the
-// command line as --key=value (e.g. --server-port=25570 --online-mode=false).
+// command line as --key=value (e.g. --server-port=25570 --online-mode=false). What this server can leave out or do
+// otherwise than vanilla is a file of its own, and stands in `options` (server/options.hpp).
 #pragma once
 
 #include <string>
 
 #include "base/types.hpp"
 #include "server/game_mode.hpp"
+#include "server/options.hpp"
 
 namespace server {
 
@@ -119,10 +121,24 @@ struct Settings {
     // allow-flight: may who is no creative player hang in the air, itself or on what it steers, for as long as it likes? Else its
     // client is put out after eighty ticks of it (Game::tick_aloft). The default is vanilla's.
     bool allow_flight = false;
+    // The remote console (server/remote_console.hpp): enable-rcon, rcon.port, rcon.password. A port or a password that cannot be
+    // is no mistake that keeps the server from starting: it is said, and there is no remote console (RconThread.create).
+    bool enable_rcon = false;
+    i32 rcon_port = 25575;
+    std::string rcon_password;
+    // broadcast-rcon-to-ops, broadcast-console-to-ops: whether the operators read what a line that came by RCON, or was typed on
+    // the console, has done.
+    bool broadcast_rcon_to_ops = true, broadcast_console_to_ops = true;
+    // The server list's old question (UDP): enable-query, query.port.
+    bool enable_query = false;
+    i32 query_port = 25565;
+
+    Options options;
 };
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.
 bool load_properties(const std::string& path, Settings& s, std::string& err);
+// The files, then the flags, which stand over them. The options' lie beside server.properties, or where --options says.
 bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, std::string& err);
 
 }  // namespace server

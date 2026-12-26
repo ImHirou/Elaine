@@ -42,6 +42,7 @@
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/listener.hpp"
 #include "server/console.hpp"
 #include "server/custom_bars.hpp"
 #include "server/end/dragon.hpp"
@@ -69,6 +70,7 @@
 #include "server/mobs/raids.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
+#include "server/packs/library.hpp"
 #include "server/precipitation.hpp"
 #include "server/records/deeds.hpp"
 #include "server/records/records.hpp"
@@ -223,8 +225,9 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
+    struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -3975,6 +3978,7 @@ class Game {
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
+    void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
@@ -3988,6 +3992,7 @@ class Game {
     u32 errand_ids_ = 0;
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
+    cmd::Source console_source(const cmd::ConsoleLine& line) const;
     u32 player_of(const cmd::Source& source) const;
     u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
     void send_commands(u32 pi);
@@ -4010,6 +4015,7 @@ class Game {
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();
+    void stop_telling_places();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
@@ -6011,6 +6017,8 @@ class Game {
     // What the server has one of and this game writes in the tick it needs it: the random sequences,
     // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
     Shared& shared_;
+    // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
+    std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
     u32 dimension_;
@@ -6075,9 +6083,9 @@ class Game {
         u64 moved_ms = 0;
     };
     Seen seen_[kOwners];
-    std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
-    Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
-    Roster others_;                           // the roster's rows of the players that are in other games
+    std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
+    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
+    Roster others_;                                // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;
