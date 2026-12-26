@@ -428,6 +428,38 @@ TEST(ItemModifiers, AMapIsOfAScaleThereIs) {
     EXPECT_EQ(read(",search_radius:-1").radius, -1);
 }
 
+// "isEmpty() ? ... : ..." is asked by who reads a stack, and by five of the functions. Every other draws what it draws and
+// sets what it sets, whatever the count: a stack that had none, and is given one, has it all.
+TEST(ItemModifiers, OfAStackThatHasNoCountDrawAndSetAllTheSame) {
+    const ItemStack stone = of("stone", 3);
+    EXPECT_EQ(made(R"([{type:set_count,count:0},{type:set_name,name:"x"},{type:set_count,count:1}])", stone),
+              R"(stone*1{"minecraft:custom_name":"x"})");
+    // What was on it is not seen while it has no count: the lore is begun anew.
+    EXPECT_EQ(made(R"([{type:set_count,count:0},{type:set_lore,mode:append,lore:["b"]},{type:set_count,count:1}])",
+                   of(R"(stone[lore=["a"]])")),
+              R"(stone*1{"minecraft:lore":["b"]})");
+    // nextInt(5), of a bottle there is none of; the count is the draw behind it.
+    const std::string two =
+        "[{type:set_count,count:0},{type:set_ominous_bottle_amplifier,amplifier:{type:uniform,min:0,max:4}},"
+        "{type:set_count,count:{type:uniform,min:1,max:9}}]";
+    EXPECT_EQ(made(two, of("ominous_bottle"), {{3, 6}, {}}), R"(ominous_bottle*7{"minecraft:ominous_bottle_amplifier":3})");
+    EXPECT_EQ(made("[{type:set_count,count:0},{type:enchant_randomly,options:[sharpness],only_compatible:false},{type:set_count,"
+                   "count:{type:uniform,min:1,max:9}}]",
+                   stone, {{0, 1, 4}, {}}),
+              "stone*5");  // (which enchantment, which level, and then the count)
+    // Those that ask first do nothing: no table is rolled for what lies in a box that is none.
+    EXPECT_EQ(
+        made("[{type:set_count,count:0},{type:set_contents,component:container,entries:[{type:item,name:dirt,modifier:{type:"
+             "set_count,count:{type:uniform,min:1,max:9}}}]},{type:set_count,count:{type:uniform,min:1,max:9}}]",
+             stone, {{4}, {}}),
+        "stone*5");
+    // No enchantments to add to: no level is asked for ("if (oldEnchantments == null) return").
+    EXPECT_EQ(made("[{type:set_count,count:0},{type:set_enchantments,enchantments:{sharpness:{type:uniform,min:1,max:5}}},{type:"
+                   "set_count,count:{type:uniform,min:1,max:9}}]",
+                   stone, {{4}, {}}),
+              "stone*5");
+}
+
 TEST(ItemModifiers, AreOnCondition) {
     const ItemStack stone = of("stone");
     const auto on = [&](const std::string& condition, Script script = {}, bool raining = false) {
