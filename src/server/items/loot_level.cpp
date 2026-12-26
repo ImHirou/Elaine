@@ -3,9 +3,10 @@
 // answers it for the rest of the game, so that a predicate says of a cow what the tracker shows of it. From the 26.3 jar, what is
 // asked and of whom: LootParams and LootContext.Builder; Entity.get(DataComponentType) and its overrides (Chicken, Cow, Pig,
 // Wolf, Cat, Frog, MushroomCow, Sheep, Shulker, Horse, Llama, Fox, Axolotl, Salmon, TropicalFish, ZombieNautilus, Villager,
-// ZombieVillager, Parrot, Rabbit, Painting, Cushion, AreaEffectCloud, Mannequin, SulfurCube), Entity.getOnPos, NbtPredicate.getEntityTagToCompare, Nameable;
-// ExecuteCommand.checkCustomPredicate, EntitySelectorOptions ("predicate"); BlockBehaviour.getDrops, ShulkerBoxBlock.getDrops,
-// DecoratedPotBlock.getDrops, BeehiveBlock's is Game::explode's; LivingEntity.dropFromLootTable.
+// ZombieVillager, Parrot, Rabbit, Painting, Cushion, AreaEffectCloud, Mannequin, SulfurCube), Entity.getOnPos,
+// NbtPredicate.getEntityTagToCompare, Nameable; ExecuteCommand.checkCustomPredicate, EntitySelectorOptions ("predicate");
+// BlockBehaviour.getDrops, ShulkerBoxBlock.getDrops, DecoratedPotBlock.getDrops, BeehiveBlock's is Game::explode's;
+// LivingEntity.dropFromLootTable.
 //
 // An entity is its slot in the entity table here, and is found again by it at every question.
 #include "server/items/loot_level.hpp"
@@ -61,9 +62,17 @@ struct Game::TableWaits::State {
 // ---------------------------------------------------------------------------- the level
 
 struct Game::Tables::Level final : LootLevel {
-    explicit Level(Game& game) : g(game) {}
+    // `line`: it is paid by the line that asks, together with all else it asks (Budget); else by itself, as a draw of the game's
+    // own.
+    Level(Game& game, bool line) : g(game) {
+        if (line && g.loot_work_)
+            work = g.loot_work_;
+        else if (!line)
+            own.left = kWorkOfTheGame;
+    }
     Game& g;
-    std::optional<BlockPos> gone;                   // a block that is mined and stands there still: to who asks, `left` does
+    std::unique_ptr<DataBudget> budget;  // what the texts and the storages that are asked for have had of it
+    std::optional<BlockPos> gone;        // a block that is mined and stands there still: to who asks, `left` does
     world::BlockState left = world::kAir;
     std::vector<MapPlace> wanted;                   // maps whose places nobody has looked for
     const std::vector<MapPlace>* places = nullptr;  // ...and those that are known, for a line that is run again
@@ -81,9 +90,7 @@ struct Game::Tables::Level final : LootLevel {
     bool loaded(BlockPos p) override {
         return p.y >= g.world_.min_y() && p.y <= g.world_.max_y() && g.world_.find(p.x >> 4, p.z >> 4) != nullptr;
     }
-    world::BlockState state(BlockPos p) override {
-        return UNLIKELY(gone == p) ? left : g.world_.block(p.x, p.y, p.z);
-    }
+    world::BlockState state(BlockPos p) override { return UNLIKELY(gone == p) ? left : g.world_.block(p.x, p.y, p.z); }
     u32 fluid(BlockPos p, i32& level, bool& falling) override {
         const u32 f = gen::state::kFluid[state(p)];
         level = gen::fluid::kAmount[f], falling = (gen::fluid::kFlags[f] & gen::fluid::kIsFalling) != 0;
@@ -92,7 +99,7 @@ struct Game::Tables::Level final : LootLevel {
     u32 biome(BlockPos p) override { return g.biome_at(p.x, p.y, p.z); }
     bool in_structure(BlockPos p, const std::vector<u16>& of) override {
         const world::Chunk* const c = g.world_.find(p.x >> 4, p.z >> 4);
-        if (!c) return false;
+        if (!c || !work->pay(static_cast<i64>(8 + of.size()))) return false;
         const auto boxes = world::boxes_of(*c);
         return std::any_of(boxes.begin(), boxes.end(), [&](const world::StructureBox& b) {
             return b.whole == 0 && std::find(of.begin(), of.end(), b.structure) != of.end() &&
@@ -104,10 +111,21 @@ struct Game::Tables::Level final : LootLevel {
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }
 
     bool block_entity(BlockPos p) override { return gone != p && g.world_.block_entity(p.x, p.y, p.z) != nullptr; }
-    bool block_tag(BlockPos p, base::ByteBuf& out) override { return g.save_block_entity(p.x, p.y, p.z, out) == Saved::kOk; }
-    bool block_component(BlockPos p, u32 type, base::ByteBuf& value) override { return g.block_entity_component(p, type, value); }
-    // "maybeNameable instanceof Nameable": what is a BaseContainerBlockEntity, a banner, a beacon, an enchanting table. (A head that
-    // has a name, a command block, are none.)
+    // (What somebody saves as, or has under a component, is as large as it is: it is known, and paid for, when it is there.)
+    bool had(base::ByteBuf& out, usize before) {
+        const i64 bytes = static_cast<i64>(out.len - before);
+        return work->pay(bytes / 8);
+    }
+    bool block_tag(BlockPos p, base::ByteBuf& out) override {
+        const usize before = out.len;
+        return work->pay(cost::kSaved) && g.save_block_entity(p.x, p.y, p.z, out) == Saved::kOk && had(out, before);
+    }
+    bool block_component(BlockPos p, u32 type, base::ByteBuf& value) override {
+        const usize before = value.len;
+        return work->pay() && g.block_entity_component(p, type, value) && had(value, before);
+    }
+    // "maybeNameable instanceof Nameable": what is a BaseContainerBlockEntity, a banner, a beacon, an enchanting table. (A head
+    // that has a name, a command block, are none.)
     bool block_name(BlockPos p, std::vector<u8>& text) override {
         const u32 kind = world::block_info_of(g.world_.block(p.x, p.y, p.z)).kind;
         text.clear();
@@ -215,9 +233,14 @@ struct Game::Tables::Level final : LootLevel {
     }
     bool entity_tag(u32 who, base::ByteBuf& out) override {
         const u32 r = row(who);
-        return r != kNone && g.save_entity(r, out) == Saved::kOk;
+        const usize before = out.len;
+        return r != kNone && work->pay(cost::kSaved) && g.save_entity(r, out) == Saved::kOk && had(out, before);
     }
-    bool entity_component(u32 who, u32 type, base::ByteBuf& value) override;
+    bool entity_component(u32 who, u32 type, base::ByteBuf& value) override {
+        const usize before = value.len;
+        return work->pay() && component_of(who, type, value) && had(value, before);
+    }
+    bool component_of(u32 who, u32 type, base::ByteBuf& value);
     bool entity_name(u32 who, std::vector<u8>& text) override {
         const u32 r = row(who);
         if (r == kNone) return false;
@@ -297,9 +320,11 @@ struct Game::Tables::Level final : LootLevel {
         const u32 of = advancement::criterion(number, *criterion);
         return of == advancement::kNone ? -1 : has.met(of) ? 1 : 0;
     }
+    static constexpr i64 kLook = 256;  // a ray through a hundred blocks, and all that stand beside it
     u32 looked_at(u32 who) override {
         const u32 pi = player_row(who);
-        return pi == kNone ? kNobody : slot_of(Criteria::looked_at(g, pi));
+        if (pi == kNone || !work->pay(kLook)) return kNobody;
+        return slot_of(Criteria::looked_at(g, pi));
     }
     bool profile(u32 who, base::ByteBuf& value) override {
         const u32 pi = player_row(who);
@@ -321,12 +346,40 @@ struct Game::Tables::Level final : LootLevel {
         if (s) value = s->value;
         return s != nullptr;
     }
-    bool storage(std::string_view id, base::ByteBuf& out) override {
+    // What is read of the server's data is paid for as `/data` and a text count it (DataBudget), out of what there is here.
+    template <class F>
+    bool with_data(F&& read) {
+        if (!budget) budget = std::make_unique<DataBudget>();
+        const u64 before = std::min(work->tags(), DataBudget::kMostWork);
+        budget->work = before;
+        const bool is = read();
+        work->paid_to(
+            budget->work == 0 ? 0 : work->tags() - (before - budget->work));  // (what is not found for want of it is not read)
+        return is && !work->spent;
+    }
+    bool storage(std::string_view id, const nbt::Path& path, base::ByteBuf& out) override {
         DataTarget target;
         target.kind = DataTarget::kStorage;
         target.storage = id;
         text::Text why;
-        return DataAccess::get(g, target, out, why);
+        DataRead found;
+        if (!work->pay(4) || !with_data([&] {
+                const usize most = static_cast<usize>(work->left) * 16;
+                return DataAccess::read(g, target, &path, DataAccess::Want::kTags, found, why, &budget->work, most);
+            }))
+            return false;
+        nbt::Writer w(out);
+        w.root(nbt::kList);
+        w.begin_list(nbt::kCompound, static_cast<u32>(found.found.size()));
+        usize bytes = 0;
+        for (const nbt::Tag t : found.found) {
+            bytes += t.bytes().size();
+            w.entry(t.type, {});  // (wrapped, whatever it is: Elements takes that off)
+            w.put_raw(t.bytes());
+            w.end_compound();
+        }
+        // (Not all of them, where those that are together were longer than what is left to pay.)
+        return found.found.size() == found.count ? work->pay(cost::of_bytes(bytes)) : work->pay(work->left + 1);
     }
     bool resolve(u32 who, std::vector<u8>& text) override {
         const u32 r = row(who);
@@ -337,7 +390,10 @@ struct Game::Tables::Level final : LootLevel {
         source.x = g.ents_.x[r], source.y = g.ents_.y[r], source.z = g.ents_.z[r];
         source.yaw = g.ents_.yaw[r], source.pitch = g.ents_.pitch[r];
         source.entity = g.ents_.handle(r);
-        return Scores::resolve(g, text, source, r, nullptr);
+        return with_data([&] {
+            budget->count = 0;  // (a ResolutionContext of its own, each)
+            return Scores::resolve(g, text, source, r, nullptr, nullptr, budget.get());
+        });
     }
     ItemStack make_map(const ItemStack& stack, const MapWanted& map, const double (&at)[3]) override {
         // (Anywhere, by a line: held to where every place the search may come to is an int still, as `/locate` holds it.)
@@ -357,8 +413,7 @@ struct Game::Tables::Level final : LootLevel {
         if (places) {
             usize n = 0;
             for (const MapPlace& p : *places)
-                if (same(p) && n++ == nth)
-                    return p.found ? g.found_map(stack, map.decoration, map.zoom, p.at, p.watery) : stack;
+                if (same(p) && n++ == nth) return p.found ? g.found_map(stack, map.decoration, map.zoom, p.at, p.watery) : stack;
             nth -= n;
         }
         if (static_cast<usize>(std::count_if(wanted.begin(), wanted.end(), same)) <= nth) wanted.push_back(mine);
@@ -369,7 +424,7 @@ struct Game::Tables::Level final : LootLevel {
 
 // Entity.get(type), of its class: what a mob is one of, as an item's component has it. (Of what a class has no component for it
 // is null, and so it is of the ones a type has by itself: EntityType.components() is empty for all of the jar's.)
-bool Game::Tables::Level::entity_component(u32 who, u32 type, base::ByteBuf& value) {
+bool Game::Tables::Level::component_of(u32 who, u32 type, base::ByteBuf& value) {
     const u32 r = row(who);
     if (r == kNone) return false;
     const entity::Cold* const c = g.ents_.cold(r);
@@ -443,8 +498,7 @@ bool Game::Tables::Level::entity_component(u32 who, u32 type, base::ByteBuf& val
             }
             const item::Patches::Found has = item::effective(cloud.potion, comp::kPotionContents);
             constexpr u8 kNoPotion[] = {0, 0, 0, 0};  // PotionContents.EMPTY: no potion, no colour, no effects, no name
-            const std::span<const u8> its =
-                has.state == item::Patches::State::kSet ? has.value : std::span<const u8>(kNoPotion);
+            const std::span<const u8> its = has.state == item::Patches::State::kSet ? has.value : std::span<const u8>(kNoPotion);
             value.append(its.data(), its.size());
             return true;
         }
@@ -470,15 +524,15 @@ bool Game::Tables::Level::entity_component(u32 who, u32 type, base::ByteBuf& val
 struct Game::Tables::Asked::Source {
     Game& g;
     enum By : u8 { kLevel, kSequence, kSeed } by = kLevel;
-    std::optional<Shared::Held> held;
-    std::string name;
+    Shared::Taken taken;  // kSequence: as it was when it was taken out
     worldgen::XoroshiroRandom sequence{1, 1};
     worldgen::LegacyRandom seeded{0};
 };
 
-Game::Tables::Asked::Asked(Game& game)
-    : level_(std::make_unique<Level>(game)),
-      source_(new Source{game, Source::kLevel, {}, {}}),
+Game::Tables::Asked::Asked(Game& game, Payer payer)
+    : level_(std::make_unique<Level>(game, payer == kTheLine)),
+      source_(new Source{game, Source::kLevel, {}}),
+      outer_(std::exchange(game.loot_work_, level_->work)),  // (a selector in a text it resolves asks conditions too)
       ctx{*level_,
           {source_.get(),
            [](void* user, i32 bound) {
@@ -503,11 +557,11 @@ Game::Tables::Asked::Asked(Game& game)
 }
 
 Game::Tables::Asked::~Asked() {
-    // (Found again: a table that was run on the way may have begun another sequence. What a line that waits for its maps has
-    // drawn is drawn again when it is run again.)
-    if (source_->by != Source::kSequence || put_off_) return;
-    RandomSequence& kept = source_->held->sequence(source_->name);
-    kept.lo = source_->sequence.lo, kept.hi = source_->sequence.hi;
+    level_->g.loot_work_ = outer_;
+    if (source_->by != Source::kSequence) return;
+    // (What a line that waits for its maps has drawn is drawn again when it is run again.)
+    if (!put_off_) source_->taken.its.lo = source_->sequence.lo, source_->taken.its.hi = source_->sequence.hi;
+    Shared::Held(source_->g.shared_).put_back(source_->taken);
 }
 
 void Game::Tables::Asked::draws_of(const LootTable& table, i64 seed) {
@@ -516,11 +570,25 @@ void Game::Tables::Asked::draws_of(const LootTable& table, i64 seed) {
         source_->seeded = worldgen::LegacyRandom(seed);
     } else if (!table.random_sequence.empty()) {
         source_->by = Source::kSequence;
-        source_->name = table.random_sequence;
-        source_->held.emplace(source_->g.shared_);
-        const RandomSequence& kept = source_->held->sequence(source_->name);
-        source_->sequence = worldgen::XoroshiroRandom(kept.lo, kept.hi);
+        source_->taken = Shared::Held(source_->g.shared_).take_out(table.random_sequence);
+        source_->sequence = worldgen::XoroshiroRandom(source_->taken.its.lo, source_->taken.its.hi);
     }
+}
+
+// ---- a line's work
+
+Game::Tables::Line::Line(Game& g, const cmd::Source* source) : g_(g), source_(source), outer_(g.loot_work_) {
+    if (!source) work_.left = kWorkOfTheGame;
+    if (source || !outer_) g.loot_work_ = &work_;
+}
+Game::Tables::Line::~Line() {
+    g_.loot_work_ = outer_;
+    if (UNLIKELY(source_ && work_.spent && !work_.told)) g_.command_failure(*source_, text::Text::literal(kTooMuch));
+}
+
+i32 Game::Tables::too_much(cmd::Invocation& in) {
+    if (in.game.loot_work_) in.game.loot_work_->told = true;
+    return in.fail(text::Text::literal(kTooMuch));
 }
 
 void Game::Tables::Asked::who(LootTarget as, u32 row) { ctx.of(as) = level_->slot_of(row); }
@@ -563,32 +631,25 @@ void Game::Tables::source_of(Asked& asked, const cmd::Source& source) {
 bool Game::Tables::alone(const cmd::Invocation& in) { return in.share == cmd::Invocation::kWhole && !in.stacks; }
 
 bool Game::Tables::holds(Game& g, const LootCondition& condition, const cmd::Source& source) {
-    Asked asked(g);
+    Asked asked(g, kTheLine);
     source_of(asked, source);
     return server::holds(condition, asked.ctx);
 }
 
 bool Game::Tables::selects(Game& g, std::string_view predicate, bool inverted, u32 row) {
     const LootCondition* const condition = named_condition(g.library_.get(), predicate);
-    if (!condition) return false;
-    Asked asked(g);
+    if (!condition || (g.loot_work_ && !g.loot_work_->pay(4))) return false;
+    Asked asked(g, kTheLine);
     asked.origin(g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);
     asked.who(LootTarget::kThis, row);
-    return server::holds(*condition, asked.ctx) != inverted;
+    const bool is = server::holds(*condition, asked.ctx) != inverted;
+    return is && !asked.ctx.spent();  // (nobody is chosen for want of time to ask)
 }
 
 // ---------------------------------------------------------------------------- where the game draws
 
-bool Game::Tables::look_again(Game& g) {
-    if (g.tables_version_ != g.library_->version) {
-        g.tables_version_ = g.library_->version;
-        g.tables_changed_ = tables_changed_by(*g.library_);
-    }
-    return !g.tables_changed_.empty();
-}
-
 const LootTable* Game::Tables::in_place_of(Game& g, u32 table) {
-    if (LIKELY(!any_changed(g)) || table == kNoTable || !g.tables_changed_[table]) return nullptr;
+    if (LIKELY(!any_changed(g)) || table == kNoTable || !g.library_->tables_changed[table]) return nullptr;
     return named_loot_table(g.library_.get(), jar_table_name(table));
 }
 const LootTable* Game::Tables::in_place_of_row(Game& g, u32 row) {
@@ -609,7 +670,7 @@ const LootTable* Game::Tables::named(Game& g, std::string_view id, bool rows) {
 // BlockBehaviour.getDrops(state, params): ORIGIN, TOOL, BLOCK_STATE, BLOCK_ENTITY, THIS_ENTITY and EXPLOSION_RADIUS.
 void Game::Tables::block(Game& g, const LootTable& table, world::BlockState state, BlockPos pos, const ItemStack& tool,
                          u32 breaker, bool interact, const float* radius, bool gone, std::vector<ItemStack>& out) {
-    Asked asked(g);
+    Asked asked(g, kTheGame);
     asked.middle_of(pos);
     asked.block(pos, state);
     asked.drops_of_block();
@@ -626,7 +687,7 @@ void Game::Tables::block(Game& g, const LootTable& table, world::BlockState stat
 // ("params.withParameter(LAST_DAMAGE_PLAYER, player).withLuck(player.getLuck())"); kNone: nobody's.
 void Game::Tables::death(Game& g, const LootTable& table, u32 row, const DamageSource& source, u32 player, i64 seed,
                          std::vector<ItemStack>& out) {
-    Asked asked(g);
+    Asked asked(g, kTheGame);
     const auto row_of = [&](u32 slot) { return slot == entity::kNoEntity ? kNone : g.ents_.by_slot(slot); };
     asked.origin(g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);
     asked.who(LootTarget::kThis, row);
@@ -642,7 +703,7 @@ void Game::Tables::death(Game& g, const LootTable& table, u32 row, const DamageS
 
 void Game::Tables::roll(Game& g, const LootTable& table, LootDraws by, const loot::Params& given, i64 seed,
                         std::vector<ItemStack>& out, bool empties) {
-    Asked asked(g);
+    Asked asked(g, kTheGame);
     asked.given(given);
     if (by != LootDraws::kLevel) asked.draws_of(table, by == LootDraws::kSeed ? seed : 0);
     random_items(table, asked.ctx, out);
@@ -651,7 +712,7 @@ void Game::Tables::roll(Game& g, const LootTable& table, LootDraws by, const loo
 
 bool Game::Tables::fill(Game& g, const LootTable& table, i64 seed, const loot::Params& given, ItemStack* slots, u32 n,
                         const BlockPos* waits, u32 by) {
-    Asked asked(g);
+    Asked asked(g, kTheGame);
     asked.given(given);
     asked.draws_of(table, seed);
     std::vector<ItemStack> filled(slots, slots + n);
@@ -685,11 +746,11 @@ bool Game::Tables::wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked) {
     return true;
 }
 
-// "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)", of the first place that is not known:
-// one after the other, for what one map leads to the next is not led to.
+// "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)", of the first place that is not
+// known: one after the other, for what one map leads to the next is not led to.
 void Game::Tables::look_for_next(Game& g, Waiting& what) {
-    const usize i = static_cast<usize>(std::find_if(what.places.begin(), what.places.end(), [](const MapPlace& p) { return !p.done; }) -
-                                       what.places.begin());
+    const usize i = static_cast<usize>(
+        std::find_if(what.places.begin(), what.places.end(), [](const MapPlace& p) { return !p.done; }) - what.places.begin());
     const MapPlace& p = what.places[i];
     worldgen::Search search;
     search.wanted = p.wanted.structures;
@@ -719,7 +780,8 @@ void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& 
             return kNone;
         };
         const world::BlockEntityRef* const ref = g.world_.block_entity(what->pos.x, what->pos.y, what->pos.z);
-        if (ref && !(ref->data & kOpaqueBlockEntity) && chest_kind(world::block_info_of(g.world_.block(what->pos.x, what->pos.y, what->pos.z)).kind) &&
+        if (ref && !(ref->data & kOpaqueBlockEntity) &&
+            chest_kind(world::block_info_of(g.world_.block(what->pos.x, what->pos.y, what->pos.z)).kind) &&
             g.has_loot_table(ref->data) &&
             g.unpack_loot(ref->data, false, 0, kNone, what->has_finder ? row_of(what->finder) : kNone) && what->has_opener)
             g.open_waited(what->pos, what->opener, what->hand, what->face);

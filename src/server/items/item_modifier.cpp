@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <map>
 
 #include "item/bundle.hpp"
@@ -19,6 +20,7 @@
 #include "item/components.hpp"
 #include "item/recipes.hpp"
 #include "item/tool.hpp"
+#include "nbt/edit.hpp"
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/entity_codec.hpp"
@@ -27,12 +29,6 @@
 #include "text/component.hpp"
 #include "world/block.hpp"
 #include "worldgen/locate.hpp"
-
-// (NBT that is changed along a path: `copy_custom_data`. It comes with `/data modify`; until it is there nothing is copied.)
-#if __has_include("nbt/tree.hpp")
-#include "nbt/edit.hpp"
-#define MC_NBT_EDIT 1
-#endif
 
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
@@ -52,7 +48,8 @@ namespace {
 constexpr i32 kMostRounds = 65536;  // SetRandomDyesFunction draws a dye as often as it is told to
 constexpr usize kMostLines = 256;   // ItemLore.MAX_LINES
 constexpr usize kMostExplosions = 256, kMostPages = 100;
-constexpr usize kAnyMany = 1 << 20;  // (ListOperation.UNLIMITED_CODEC: what a patch holds is the end of it)
+constexpr usize kMostData = 8u << 20;  // what CUSTOM_DATA may weigh on the way (nbt::Tree::weight): a patch is a mebibyte
+constexpr usize kAnyMany = 1 << 20;    // (ListOperation.UNLIMITED_CODEC: what a patch holds is the end of it)
 
 // ---------------------------------------------------------------------------- what is set on a stack
 
@@ -76,10 +73,11 @@ std::span<const u8> value_of(const ItemStack& s, u32 type) {
     const item::Patches::Found found = item::effective(s, type);
     return found.state == State::kSet ? found.value : std::span<const u8>{};
 }
-// ...as a function asks a stack in the making: "getComponents() { return !this.isEmpty() ? this.components : EMPTY; }". So one that
-// has no count - and may get one from the next function - has nothing on it for who asks, and keeps what is set on it all the same
+// ...as a function asks a stack in the making: "getComponents() { return !this.isEmpty() ? this.components : EMPTY; }". So one
+// that has no count - and may get one from the next function - has nothing on it for who asks, and keeps what is set on it all
+// the same
 // ("set(type, value) { return this.components.set(type, value); }").
-std::span<const u8> value_of(const LootStack& w, u32 type) { return w.empty() ? std::span<const u8>{} : value_of(w, type); }
+std::span<const u8> value_of(const LootStack& w, u32 type) { return w.empty() ? std::span<const u8>{} : value_of(w.one, type); }
 
 // ItemStack.transmuteCopy: the same stack of another item.
 ItemStack transmuted(const ItemStack& s, u32 item) {
@@ -194,7 +192,7 @@ void set_components(const ItemModifier& f, LootStack& w) {  // ItemStack.applyCo
     // validateStrict: what is not right is as it was ("restorePatch"). (Of a stack that has no count nothing is wrong.)
     u32 held, most;
     if (!w.empty() && (now.damageable_and_stackable() || !item::contained_sizes_fit(now, held, most) ||
-        w.count > static_cast<i32>(now.max_stack())))
+                       w.count > static_cast<i32>(now.max_stack())))
         return;
     w.one = std::move(now);
 }
@@ -247,18 +245,19 @@ void copy_components(const ItemModifier& f, LootStack& w, LootContext& ctx) {
     if (patch.build(id) == item::Verdict::kOk) w.one = ItemStack(w.one.item(), 1, item::sanitized(w.one.item(), id));
 }
 
+// CopyCustomDataFunction: "sourceTag = source.get(context); if (sourceTag == null) return stack; ... operations.forEach(op ->
+// op.apply(result, sourceTag))".
 void copy_data(const ItemModifier& f, LootStack& w, LootContext& ctx) {
+    const bool stored = f.source == ItemModifier::kOfStorage;
     base::ByteBuf source;
     const u32 who = ctx.of(f.target);
-    const bool there = f.source == ItemModifier::kOfStorage ? ctx.level.storage(f.name, source)
-                       : f.source == ItemModifier::kOfBlock ? ctx.has_entity && ctx.level.block_tag(ctx.block, source)
-                                                            : who != LootLevel::kNobody && ctx.level.entity_tag(who, source);
-    if (!there) return;
-#ifdef MC_NBT_EDIT
+    if (f.source == ItemModifier::kOfBlock ? !ctx.has_entity || !ctx.level.block_tag(ctx.block, source)
+                                           : !stored && (who == LootLevel::kNobody || !ctx.level.entity_tag(who, source)))
+        return;
     constexpr u8 kEmptyTag[] = {nbt::kCompound, nbt::kEnd};
     std::span<const u8> had = value_of(w, component::kCustomData);
     nbt::Doc from, to;
-    if (from.parse({source.data, source.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+    if ((!stored && from.parse({source.data, source.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) ||
         to.parse(had.empty() ? std::span<const u8>(kEmptyTag) : had, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
         return;
     usize weighs = 0;
@@ -266,21 +265,49 @@ void copy_data(const ItemModifier& f, LootStack& w, LootContext& ctx) {
     bool any = false;
     for (const ItemModifier::Copy& c : f.copies) {
         std::vector<nbt::Tag> found;
-        std::string_view missing;
         // ("sourceTags = sourcePath.get(source); if (!sourceTags.isEmpty()) op.merge(target.get(), targetPath, sourceTags)", and
         // what a path throws is caught, and that one operation is not done.)
-        if (!nbt::find(c.from, from.root(), found, missing) || found.empty()) continue;
+        base::ByteBuf part;
+        nbt::Doc parts;
+        if (stored) {  // (what the path names of a storage is copied out, and no more)
+            if (!ctx.level.storage(f.name, c.from, part) ||
+                parts.parse({part.data, part.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+                continue;
+            for (const nbt::Tag t : parts.root().elements()) found.push_back(t);
+        } else {
+            std::string_view missing;
+            u64 tags = ctx.level.work->tags();
+            nbt::find(c.from, from.root(), found, missing, &tags);
+            ctx.level.work->paid_to(tags);
+        }
+        if (found.empty()) continue;
         any = true;
+        usize bytes = 0;
+        for (const nbt::Tag t : found) bytes += t.bytes().size();
+        if (c.op == ItemModifier::Copy::kMerge) {  // (all of them over each there is: nothing need grow for that to be much)
+            std::vector<nbt::Spot> over;
+            std::deque<nbt::Tree> loose;
+            std::string_view missing;
+            u64 tags = ctx.level.work->tags();
+            nbt::find(c.to, data, over, loose, missing, &tags);
+            ctx.level.work->paid_to(tags);
+            bytes *= std::max<usize>(over.size(), 1);
+        }
+        if (!ctx.pay(cost::of_bytes(bytes))) return;
+        // It grows by no more than there is left to pay, and than comes near what a stack may hold.
+        const usize before = weighs;
         nbt::Edit edit;
-        edit.begin(data, weighs);
+        edit.begin(data, weighs, std::min(kMostData, weighs + static_cast<usize>(ctx.level.work->left) * 16));
         switch (c.op) {
             case ItemModifier::Copy::kReplace: edit.set(c.to, found.back()); break;
             case ItemModifier::Copy::kAppend: edit.insert(c.to, -1, found); break;
             case ItemModifier::Copy::kMerge: edit.merge(c.to, found); break;
         }
         weighs = edit.weighs();
+        if (edit.fault() == nbt::Edit::Fault::kTooLarge) return ctx.stop();
+        if (weighs > before && !ctx.pay(cost::of_bytes(weighs - before))) return;
     }
-    if (!any) return;
+    if (!any || !ctx.pay(cost::of_bytes(weighs))) return;
     base::ByteBuf made;
     *made.reserve(1) = nbt::kCompound;
     ++made.len;
@@ -289,9 +316,6 @@ void copy_data(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         remove_component(w.one, component::kCustomData);
     else
         set_value(w.one, component::kCustomData, {made.data, made.len});
-#else
-    (void)w;
-#endif
 }
 
 // CopyBlockState: "itemStack.update(BLOCK_STATE, EMPTY, c -> for (property : properties) if (state.hasProperty(property)) c =
@@ -422,14 +446,53 @@ i32 java_round(float v) {  // Math.round(float)
     return v != v ? 0 : r >= 2147483647.0 ? INT32_MAX : r <= -2147483648.0 ? INT32_MIN : static_cast<i32>(r);
 }
 
+// What carrying one out costs beside the numbers, draws and stacks it asks for, which are paid where they are had: by what is
+// written in it, and by what the stack has that is read, and written anew with every change of it.
+i64 price_of(const ItemModifier& f, const LootStack& w) {
+    using M = ItemModifier;
+    const auto listed = [&](u32 type) {  // how many are in the list the component is, or begins with
+        proto::Reader in(value_of(w, type));
+        return in.remaining() ? static_cast<i64>(in.varint()) : 0;
+    };
+    const auto bytes = [&](u32 type) { return static_cast<i64>(value_of(w, type).size()); };
+    const i64 dress = cost::kDress + cost::of_bytes(item::patch_bytes(w.one));
+    switch (f.kind) {
+        case M::kSequence:
+        case M::kNamed:
+        case M::kSetCount:
+        case M::kLimitCount:
+        case M::kExplosionDecay:
+        case M::kApplyBonus:
+        case M::kFiltered:
+        case M::kDiscard: return 1;
+        case M::kEnchantedCountIncrease: return 8;
+        case M::kSetEnchantments: return 1 + static_cast<i64>(f.each.size()) * dress;
+        case M::kEnchantWithLevels: return 2 * dress + f.weight;  // (all of those there are, and a patch for each it chose)
+        case M::kSetLore: return dress + f.weight + cost::kElement * listed(component::kLore);
+        case M::kSetWritableBookPages: return dress + f.weight + cost::kElement * listed(component::kWritableBookContent);
+        // (each of those there are held against each that comes)
+        case M::kSetAttributes:
+            return dress + f.weight +
+                   listed(component::kAttributeModifiers) * (cost::kElement + static_cast<i64>(f.attributes.size() / 8));
+        // ...and of those whose lists stand behind something else, by how long they are
+        case M::kSetBookCover:
+        case M::kSetWrittenBookPages: return dress + f.weight + bytes(component::kWrittenBookContent) / 2;
+        case M::kSetFireworks: return dress + f.weight + bytes(component::kFireworks) / 2;
+        case M::kSetCustomModelData: return dress + f.weight + bytes(component::kCustomModelData) / 2;
+        default: return dress + f.weight;
+    }
+}
+
 void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
     using M = ItemModifier;
+    if (!ctx.pay(price_of(f, w))) return;
     switch (f.kind) {
         case M::kSequence:
             for (const M& each : f.terms) apply_modifier(each, w, ctx);
             return;
         case M::kNamed: {
-            const M* const of = ctx.names < LootContext::kMostNames ? named_modifier(ctx.level.packs(), f.name) : nullptr;
+            const M* const of =
+                ctx.names < LootContext::kMostNames && ctx.pay(cost::kName) ? named_modifier(ctx.level.packs(), f.name) : nullptr;
             if (!of) return;
             ++ctx.names;
             apply_modifier(*of, w, ctx);
@@ -462,12 +525,13 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             } else if (f.formula == M::kUniformBonus) {
                 const i32 bound = java_add(java_mul(f.extra, level), 1);
                 if (bound <= 0) {  // ("random.nextInt(bound)": an exception, and an error of who asked)
-                    ctx.spent = true;
+                    ctx.stop();
                     return;
                 }
                 count = java_add(count, ctx.next_int(bound));
             } else {
-                for (i32 i = 0, n = java_add(level, f.extra); i < n && ctx.pay(); ++i) count += ctx.next_float() < f.probability;
+                for (i32 i = 0, n = java_add(level, f.extra); i < n && ctx.pay(); ++i)
+                    count = java_add(count, ctx.next_float() < f.probability);
             }
             w.count = count;
             return;
@@ -482,7 +546,7 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             return;
         }
         case M::kFiltered: {
-            const bool passes = f.filter.test(w.empty() ? ItemStack() : w.one, w.shown());
+            const bool passes = f.filter.test(w.empty() ? ItemStack() : w.one, w.shown(), ctx.level.work);
             const usize fail = f.has_pass ? 1 : 0;
             if (passes ? f.has_pass : f.terms.size() > fail) apply_modifier(f.terms[passes ? 0 : fail], w, ctx);
             return;
@@ -490,7 +554,8 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         case M::kDiscard: w.one = {}, w.count = 0; return;
         default: break;
     }
-    // "if (itemStack.isEmpty()) return itemStack", which five of them ask; every other draws what it draws, and sets what it sets.
+    // "if (itemStack.isEmpty()) return itemStack", which five of them ask; every other draws what it draws, and sets what it
+    // sets.
     const bool nothing = w.empty();
     if (nothing && (f.kind == M::kExplorationMap || f.kind == M::kModifyContents || f.kind == M::kSetContents ||
                     f.kind == M::kSetLootTable || f.kind == M::kSmelt))
@@ -515,7 +580,8 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
             const u32 n = loot::select_enchantments(ctx.draws, item, value, cost, f.any ? all : f.ids, chosen);
             if (item == gen::item::kBook) w.become(ItemStack(gen::item::kEnchantedBook, 1));
             for (u32 i = 0; i < n; ++i) loot::enchant_stack(w.one, chosen[i].enchantment, chosen[i].level);
-            if (f.priced && ctx.priced && !w.empty() && cost > 0) set_number(w.one, component::kAdditionalTradeCost, static_cast<u32>(cost));
+            if (f.priced && ctx.priced && !w.empty() && cost > 0)
+                set_number(w.one, component::kAdditionalTradeCost, static_cast<u32>(cost));
             break;
         }
         case M::kEnchantRandomly: {
@@ -628,12 +694,13 @@ void run(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         case M::kSetContents: {
             std::vector<ItemStack> contents;
             items_of(f.entries, ctx, contents);
+            if (!ctx.pay(cost::kElement * static_cast<i64>(contents.size()))) break;
             put_contents(w.one, f.id, contents);
             break;
         }
         case M::kModifyContents: {  // ContainerComponentManipulator.modifyItems
             std::vector<ItemStack> held;
-            if (!stacks_within(w.one, f.id, held)) break;
+            if (!stacks_within(w.one, f.id, held) || !ctx.pay(2 * cost::kElement * static_cast<i64>(held.size()))) break;
             for (ItemStack& s : held)
                 if (!s.empty()) s = modified(f.terms[0], s, ctx);
             put_contents(w.one, f.id, held);
@@ -1249,7 +1316,6 @@ bool fields_of(LootReading& r, nbt::Tag in, std::string_view type, const std::st
         out.kind = M::kSetRandomDyes;
         if (!number("number_of_dyes", true)) return false;
         if (!out.number.bounded) return true;
-        out.rounds = std::max<i64>(out.number.most, 0);
         return out.number.most <= kMostRounds || r.no(not_here("A mixture of more than 65536 dyes"));
     }
     if (type == "set_instrument") return out.kind = M::kSetInstrument, options("minecraft:instrument", false);
@@ -1348,16 +1414,23 @@ bool fields_of(LootReading& r, nbt::Tag in, std::string_view type, const std::st
     return r.no("Unknown type of item modifier '" + name + "'");
 }
 
-// ContainerComponentManipulator: no component holds more stacks than ChargedProjectiles.MAX_SIZE.
-constexpr i64 kMostWithin = 1024;
-constexpr i64 kManyRounds = i64{1} << 40;  // (as good as any more: a sum of them stays a number)
-
-i64 rounds_of(const ItemModifier& f) {
-    i64 n = f.rounds + f.number.rounds;
-    for (const LootNumber& b : f.bounds) n += b.rounds;
-    for (const auto& [id, number] : f.each) n += number.rounds;
-    for (const ItemModifier& t : f.terms) n += t.rounds;
-    return std::min(f.kind == ItemModifier::kModifyContents ? n * kMostWithin : n, kManyRounds);
+// What is written in one, by its bytes and by how many there are of what it goes through one by one.
+i64 weight_of(const ItemModifier& f) {
+    usize bytes = f.bytes.size() + f.author.size();
+    usize each = f.each.size() + f.shown.size() + f.attributes.size() + f.copies.size() + f.names.size() + f.without.size() +
+                 (f.ids.size() + f.colors[0].size() + f.colors[1].size()) / 8;
+    for (const std::string& name : f.names) bytes += name.size();
+    for (const ItemModifier::Listed& l : f.list) {
+        each += l.values.size() + l.numbers.size();
+        for (const std::vector<u8>& v : l.values) bytes += v.size();
+    }
+    i64 all = cost::of_bytes(bytes) + cost::kElement * static_cast<i64>(each);
+    if (f.kind == ItemModifier::kSetComponents) {  // (each of them read as its codec does, whenever it is laid on a stack)
+        nbt::Doc components;
+        if (components.parse(f.bytes, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+            all += cost::kDress * static_cast<i64>(components.root().size());
+    }
+    return all;
 }
 
 // LootItemFunctions.TYPED_CODEC: what a list of them holds - itself no list.
@@ -1374,7 +1447,7 @@ bool typed_modifier(LootReading& r, nbt::Tag tag, ItemModifier& out) {
     if (const nbt::Tag condition = tag.get("condition"))
         if (!read_condition(r, condition, out.condition.emplace_back())) return false;
     if (!fields_of(r, tag, plain_loot_name(name), name, out)) return false;
-    out.rounds = rounds_of(out);
+    out.weight = weight_of(out);
     return true;
 }
 
@@ -1391,9 +1464,7 @@ bool read_item_modifier(LootReading& r, nbt::Tag tag, ItemModifier& out) {
     if (!deeper) return false;
     if (!tag.collection()) return typed_modifier(r, tag, out);
     out.kind = ItemModifier::kSequence;  // SequenceFunction.INLINE_CODEC
-    if (!read_functions(r, tag, out)) return false;
-    out.rounds = rounds_of(out);
-    return true;
+    return read_functions(r, tag, out);
 }
 bool read_item_modifier(nbt::Tag tag, ItemModifier& out, std::string& why) {
     LootReading r{nullptr, why};

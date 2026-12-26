@@ -53,6 +53,9 @@ struct Library {
     std::vector<Entry<SlotSource>> slot_sources;     // slot_source/
     std::vector<Entry<LootNumber>> int_providers;    // context_int_provider/
     std::vector<Entry<LootNumber>> float_providers;  // context_float_provider/
+    // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
+    // this, when all above is in it. Empty: none is.
+    std::vector<bool> tables_changed;
 
     // By an id in full; null: there is none.
     const Function* function(std::string_view id) const;

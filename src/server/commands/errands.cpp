@@ -20,6 +20,7 @@
 #include "server/commands/errand.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
 #include "server/names.hpp"
 #include "server/records/scores.hpp"
@@ -206,7 +207,7 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
-        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr}).copies(stacks);
+        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr, loot_work_}).copies(stacks);
         if (!Slots::pack(stacks, n.stacks, left)) break;
         left -= n.stacks.size();
     }
@@ -342,6 +343,7 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
 // goes there, kRun) - and it is held when whom it names may be elsewhere (kFind), until the others have said.
 // `share`: it was neither typed nor sent here to be run whole - whom its selectors name is known (run_found, kAct).
 bool Game::run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked) {
+    const Tables::Line pays(*this, &source);
     cmd::Parsed parsed;
     cmd::Source now;
     usize first = 0;
@@ -488,6 +490,7 @@ bool Game::run_parsed(const cmd::Source& source, const cmd::Source& now, std::st
 // handler is run where those it is about are - here, if they all are (or there is nobody: it says so); else in
 // each such game, and one of them says what was done.
 void Game::run_found(Held& held) {
+    const Tables::Line pays(*this, &held.source);
     cmd::Parsed parsed;
     cmd::Source now;
     usize first = 0;
@@ -665,6 +668,7 @@ void Game::on_errand(Errand& e) {
             cmd::Source now;
             usize first = 0;
             if (read_line(e.source, e.line, parsed, now, first, false)) {
+                const Tables::Line pays(*this, &e.source);
                 std::vector<LineSelector> selectors;
                 selectors_of(parsed, first, selectors);
                 found->named.resize(selectors.size());

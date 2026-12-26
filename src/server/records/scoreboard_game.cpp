@@ -8,6 +8,7 @@
 #include "nbt/snbt.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/score_holders.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -411,6 +412,7 @@ bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard
 bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& source, u32 reader, const cmd::Invocation* in,
                            Text* why, DataBudget* budget) {
     if (LIKELY(!text::needs_resolving(text))) return true;
+    const Tables::Line pays(g, nullptr);  // (what a selector in it asks of the packs' conditions)
     nbt::Doc doc;
     if (doc.parse(text, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return true;
     const char* wrong = nullptr;  // what vanilla throws, at the first that is wrong: the text stays as it was

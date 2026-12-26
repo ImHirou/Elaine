@@ -5,6 +5,7 @@
 // stack, is ChestLoot's (chest_loot_test.cpp) - and what an item predicate is that a line writes: ItemPredicates, below.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "../loot_world.hpp"
@@ -13,6 +14,7 @@
 #include "server/commands/command.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/items/slot_source.hpp"
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -224,7 +226,7 @@ TEST(LootTables, RollAndChooseAsTheyAreWritten) {
 TEST(LootTables, ComeToAnEnd) {
     Case c;
     EXPECT_FALSE(c.drops("{pools:[{rolls:2000000000,entries:[{type:item,name:stone}]}]}").empty());
-    EXPECT_TRUE(c.ctx.spent);
+    EXPECT_TRUE(c.ctx.spent());
 
     Case round;
     round.level.library = std::make_shared<packs::Library>();
@@ -240,6 +242,165 @@ TEST(LootTables, ComeToAnEnd) {
     std::vector<std::string> problems;
     EXPECT_FALSE(loot_problems(*round.level.library, problems));  // vanilla takes no such pack
     EXPECT_FALSE(problems.empty());
+}
+
+// A pack's file of each kind, as its reader makes it.
+template <class T, class Read>
+std::shared_ptr<const T> file(const std::string& text, Read&& read) {
+    auto made = std::make_shared<T>();
+    std::string why;
+    nbt::Doc doc;
+    const std::vector<u8> tag = tag_of(text);
+    EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone) << text;
+    EXPECT_TRUE(read(doc.root(), *made, why)) << text << ": " << why;
+    return made;
+}
+std::string numbered(usize i) {
+    const std::string n = std::to_string(i);
+    return "p:" + std::string(6 - n.size(), '0') + n;
+}
+// `n` files of each kind, each of which names the next `times` times over; the last draws.
+std::shared_ptr<packs::Library> fanned(usize n, usize times) {
+    auto all = std::make_shared<packs::Library>();
+    for (usize i = 0; i < n; ++i) {
+        std::string next, entries;
+        for (usize k = 0; k < times; ++k) {
+            next += (k ? ",\"" : "\"") + numbered(i + 1) + "\"";
+            entries += std::string(k ? "," : "") + "{rolls:1,entries:[{type:loot_table,value:\"" + numbered(i + 1) + "\"}]}";
+        }
+        const bool last = i + 1 == n;
+        const std::string id = numbered(i);
+        all->predicates.push_back(
+            {id, file<LootCondition>(last ? "{type:random_chance,chance:2f}" : "{type:all_of,terms:[" + next + "]}",
+                                     [](auto t, auto& o, auto& w) { return read_loot_condition(t, o, w); })});
+        all->int_providers.push_back(
+            {id, file<LootNumber>(last ? "{type:uniform,min:0,max:1}" : "{type:max,inputs:[" + next + "]}",
+                                  [](auto t, auto& o, auto& w) { return read_loot_number(t, true, o, w); })});
+        all->modifiers.push_back(
+            {id, file<ItemModifier>(last ? "{type:set_count,count:{type:uniform,min:1,max:2}}" : "[" + next + "]",
+                                    [](auto t, auto& o, auto& w) { return read_item_modifier(t, o, w); })});
+        all->slot_sources.push_back({id, file<SlotSource>(last ? "{type:empty}" : "[" + next + "]",
+                                                          [](auto t, auto& o, auto& w) { return read_slot_source(t, o, w); })});
+        all->loot_tables.push_back(
+            {id, file<LootTable>(
+                     last ? "{pools:[{rolls:{type:uniform,min:1,max:2},entries:[{type:empty}]}]}" : "{pools:[" + entries + "]}",
+                     [](auto t, auto& o, auto& w) { return read_loot_table(t, o, w); })});
+    }
+    return all;
+}
+
+// Four small files say what takes days: each names the next a thousand times. It comes to an end after as much as a line may cost
+// - counted in what was done, not by a clock -, and no such pack is taken.
+TEST(LootWork, NamesThatFanOutComeToAnEnd) {
+    const auto wide = fanned(4, 1000), narrow = fanned(5, 3);
+    const auto asked = [](const std::shared_ptr<packs::Library>& packs, u32 kind, bool& spent) {
+        LootWorld level;
+        level.library = packs;
+        u64 draws = 0;
+        LootContext ctx{level,
+                        {&draws, [](void* n, i32) { return ++*static_cast<u64*>(n), 0; },
+                         [](void* n) { return ++*static_cast<u64*>(n), 0.5f; }}};
+        const std::string first = numbered(0);
+        std::vector<ItemStack> out;
+        switch (kind) {
+            case 0: holds(*packs->predicate(first), ctx); break;
+            case 1: int_of(*packs->number(first, true), ctx); break;
+            case 2: modified(*packs->modifier(first), of("stone"), ctx); break;
+            case 3: random_items(*packs->loot_table(first), ctx, out); break;
+            default: {
+                SlotOwners owners;
+                owners.packs = packs.get(), owners.work = level.work;
+                SlotCollection(*packs->slot_source(first), owners).copies(out);
+            }
+        }
+        spent = ctx.spent();
+        return draws;
+    };
+    for (u32 kind = 0; kind < 5; ++kind) {
+        bool spent = false;
+        EXPECT_LT(asked(wide, kind, spent), static_cast<u64>(kWorkOfALine)) << kind;
+        EXPECT_TRUE(spent) << kind;
+        const u64 draws = asked(narrow, kind, spent);  // (3 to the fourth: each of them drawn, and none too many)
+        EXPECT_FALSE(spent) << kind;
+        if (kind < 4) {
+            EXPECT_EQ(draws, 81u) << kind;
+        }
+    }
+    std::vector<std::string> problems;
+    EXPECT_TRUE(loot_problems(*narrow, problems));
+    EXPECT_EQ(problems, std::vector<std::string>{});
+    EXPECT_FALSE(loot_problems(*wide, problems));
+    EXPECT_EQ(problems.size(), 5u);  // (one of each kind: what names what is too much is not said to be so again)
+}
+
+// A quarter of a million files may be in a pack, and each may name the next: that is gone through on no stack of ours.
+TEST(LootWork, AChainOfNamesIsAsLongAsItLikes) {
+    packs::Library all;
+    constexpr usize kMany = 200000;
+    for (usize i = 0; i < kMany; ++i) {
+        auto c = std::make_shared<LootCondition>();
+        if (i + 1 < kMany) c->kind = LootCondition::kNamed, c->name = numbered(i + 1);
+        all.predicates.push_back({numbered(i), std::move(c)});
+    }
+    std::vector<std::string> problems;
+    EXPECT_TRUE(loot_problems(all, problems)) << problems.size();
+    auto back = std::make_shared<LootCondition>();
+    back->kind = LootCondition::kNamed, back->name = numbered(0);
+    all.predicates.back().what = std::move(back);
+    EXPECT_FALSE(loot_problems(all, problems));
+    EXPECT_EQ(problems.size(), 1u);
+}
+
+// Whatever is done is paid for: what a function writes, by how long what it writes it to is; each stack that is made; and all
+// that one line asks, of whomever, out of one purse.
+TEST(LootWork, IsPaidForWhereItIsDone) {
+    const auto cost = [](std::string_view modifier, const ItemStack& stack) {
+        cmd::Value how;
+        std::string why;
+        EXPECT_TRUE(read(modifier, cmd::Type::kLootModifier, how, why)) << why;
+        LootWorld level;
+        Script script;
+        LootContext ctx{level, script.draws()};
+        modified(*how.modifier, stack, ctx);
+        return kWorkOfALine - level.own.left;
+    };
+    const std::string page(60000, 'a');
+    const ItemStack plain = of("stone"), heavy = of("stone[custom_data={a:\"" + page + "\"}]");
+    const i64 light = cost("{type:set_components,components:{damage:1}}", plain);
+    EXPECT_GE(light, cost::kDress);
+    EXPECT_LT(light, 100);
+    EXPECT_GE(cost("{type:set_components,components:{damage:1}}", heavy), 60000 / 16);
+    EXPECT_GE(cost("{type:set_custom_data,tag:{b:\"" + page + "\"}}", plain), 60000 / 16);
+    EXPECT_EQ(cost("{type:set_count,count:3}", heavy), 1);  // (which writes nothing)
+    // 65 536 stacks for one roll are as many to pay for: four rolls of them are more than a line has.
+    Case c;
+    const std::string many = "{pools:[{rolls:%,entries:[{type:item,name:stone,modifier:{type:set_count,count:4194304}}]}]}";
+    const auto rolls = [&](const char* n) { return std::string(many).replace(many.find('%'), 1, n); };
+    c.drops(rolls("1"));
+    EXPECT_FALSE(c.ctx.spent());
+    EXPECT_LT(c.level.own.left, kWorkOfALine - 65536);
+    // ...and what is put into a box is made as well.
+    Case box;
+    box.drops(
+        "{pools:[{rolls:9,entries:[{type:item,name:chest,modifier:{type:set_contents,component:container,entries:[{type:item,"
+        "name:"
+        "stone,modifier:{type:set_count,count:4194304}}]}}]}]}");
+    EXPECT_TRUE(box.ctx.spent());
+    // Two who are asked by one line have one purse: the level has it, whoever's context it is.
+    LootWorld level;
+    LootWork line{1000};
+    level.work = &line;
+    Script script;
+    LootContext one{level, script.draws()}, other{level, script.draws()};
+    cmd::Value draws;
+    std::string why;
+    ASSERT_TRUE(read("{type:int_value_check,value:{type:binomial,n:1500,p:0.5f},test:0}", cmd::Type::kLootPredicate, draws, why))
+        << why;
+    holds(*draws.condition, one);
+    EXPECT_FALSE(one.spent());
+    holds(*draws.condition, other);
+    EXPECT_TRUE(other.spent());
+    EXPECT_EQ(level.own.left, kWorkOfALine);
 }
 
 // A pack's table in the place of one of the jar's: that one is another, and so is whatever names it; nothing else.
@@ -265,7 +426,9 @@ TEST(JarLoot, KnowsWhichTablesAPackChanges) {
 
 TEST(LootNumbers, OfInts) {
     Case c;
-    EXPECT_EQ(c.whole("7"), "7");
+    // (To a line a bare number is a name: an identifier may be of digits, and is what the argument looks for first.)
+    EXPECT_EQ(c.whole("7"), "Can't find element 'minecraft:7' in registry 'minecraft:context_int_provider' @1");
+    EXPECT_EQ(c.whole("{type:constant,value:7}"), "7");
     EXPECT_EQ(c.whole("{type:constant,value:-3}"), "-3");
     c.script.ints = {2};
     EXPECT_EQ(c.whole("{type:uniform,min:2,max:5}"), "4");
@@ -302,7 +465,7 @@ TEST(LootNumbers, OfInts) {
 
 TEST(LootNumbers, OfFloats) {
     Case c;
-    EXPECT_EQ(c.part("0.5"), 0.5f);
+    EXPECT_EQ(c.part("{type:constant,value:0.5}"), 0.5f);
     c.script.floats = {0.25f};
     EXPECT_EQ(c.part("{type:uniform,min:2,max:6}"), 3.0f);
     EXPECT_EQ(c.part("{type:length,inputs:[3,4]}"), 5.0f);

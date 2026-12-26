@@ -400,11 +400,11 @@ TEST(ItemModifiers, DrawNoMoreThanALineMay) {
         Script script;
         LootContext ctx{level, script.draws()};
         for (u32 i = 0; i < times; ++i) modified(*how.modifier, stack, ctx);
-        return ctx.spent;
+        return ctx.spent();
     };
     const std::string_view kMany = "{type:set_count,count:{type:binomial,n:{type:uniform,min:60000,max:60000},p:0.5}}";
-    EXPECT_FALSE(spent(kMany, of("stone"), 60));
-    EXPECT_TRUE(spent(kMany, of("stone"), 80));  // 4.8 of 4.2 millions
+    EXPECT_FALSE(spent(kMany, of("stone"), 8));
+    EXPECT_TRUE(spent(kMany, of("stone"), 9));  // two draws are one's worth, and a line has 262 144
     EXPECT_FALSE(spent("{type:set_count,count:9}", of("stone"), 1000));
 }
 

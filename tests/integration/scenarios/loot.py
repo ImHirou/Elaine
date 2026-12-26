@@ -183,16 +183,71 @@ def loot_a_stack_of_too_many_modifiers_stops_nobody(srv: Server):
 
 
 @test()
+def loot_comes_to_an_end(srv: Server):
+    """What a line may cost has an end: a table that rolls for ever, a modifier that draws for ever, stacks past counting to put down are
+    refused in words of ours, nobody is given a part of it, and the game goes on. What a player may carry is what /give gives."""
+    a = wet_start(srv)
+    much = "! That is more to draw than one command may here"
+    for table in ("{pools:[{rolls:2147483647,entries:[{type:item,name:stone}]}]}",
+                  "{pools:[{rolls:2147483647,entries:[{type:empty,condition:{type:all_of,terms:[%s]}}]}]}" % ",".join(["{type:random_chance,chance:2f}"] * 300),
+                  "{pools:[{rolls:9,entries:[{type:item,name:stone,modifier:{type:set_count,count:4194304}}]}]}"):
+        assert _loot(a, f"loot give @s loot {table}") == much, table
+    # (Sixty-five thousand stacks are made, and are too many to lie about.)
+    assert _loot(a, "loot spawn ~ ~ ~ loot {pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:4194304}}]}]}") == much
+    assert a.slots[36:45] == [None] * 9, a.slots[36:45]
+    run_command(a, "item fill entity @s hotbar.* with stone 5")
+    draws = "{type:set_count,count:{type:binomial,n:{type:uniform,min:60000,max:60000},p:0.5f}}"
+    assert _loot(a, f"item modify entity @s hotbar.* [{','.join([draws] * 5)}]") == much
+    assert a.slots[36:45] == [plain("kStone", 5)] * 9, a.slots[36:45]
+    assert _loot(a, "compute default integer {type:add,inputs:[%s]}" % ",".join(["{type:binomial,n:60000,p:0.5f}"] * 10)) == much
+    # Four hundred stacks of thirty thousand letters: more than a client is given to hold.
+    heavy = "{type:set_components,components:{custom_data:{a:\"%s\"}}}" % ("a" * 30000)
+    line = "loot give @s loot {pools:[{rolls:400,entries:[{type:item,name:stick,modifier:%s}]}]}" % heavy
+    assert _loot(a, line) == "! Alice cannot carry that much data in items on this server"
+    assert _loot(a, "compute default integer {type:constant,value:1}") == "unnamed.exact 1"
+
+
+@test()
+def loot_goes_to_two_dimensions(srv: Server):
+    """/loot for players who are in two: the table is run once, each is given what it made, and one of the games says how many stacks
+    that were. (A stack is counted for each who took it.)"""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    got = reaches(a, f"loot give @a loot {_loot_table('stone*3', 'dirt')}", (b,))
+    assert [_loot_words(m) for m in got] == ["success.multiple 4"], got
+    both = [plain("kStone", 3), plain("kDirt")]
+    pass_ticks((a, b), lambda _: a.slots[36:38] == both and b.slots[36:38] == both)
+    # What has no count may be drawn by one alone: the same for both.
+    reaches(a, "clear @a", (b,))
+    pass_ticks((a, b), lambda _: not a.slots[36] and not b.slots[36])
+    reaches(a, "loot give @a loot {pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:{type:uniform,min:1,max:64}}}]}]}", (b,))
+    pass_ticks((a, b), lambda _: a.slots[36] and b.slots[36])
+    assert a.slots[36] == b.slots[36], (a.slots[36], b.slots[36])
+
+
+@test()
 def compute_works_a_number_out(srv: Server):
     """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
-    assert _loot(a, "compute default integer 7") == "unnamed.exact 7"
+    # A bare number is a name to the argument (createGrammar: an identifier first, and one may be of digits): it has to be written out.
+    assert _loot(a, "compute default integer 7") == "! argument.resource_or_id.no_such_element minecraft:7 minecraft:context_int_provider"
+    assert _loot(a, "compute default integer {type:constant,value:7}") == "unnamed.exact 7"
     assert _loot(a, "compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "unnamed.exact 15"
     assert _loot(a, "compute default integer {type:div,left:1,right:0}") == "! unnamed.invalid / by zero"
-    assert _loot(a, "compute default float 2.5") == "unnamed.rounded 2.5 2"
-    assert _loot(a, "compute default float 2.0") == "unnamed.exact 2"
-    assert _loot(a, "compute default float 2.5 10") == "unnamed.rounded 2.5 25"
+    assert _loot(a, "compute default float {type:constant,value:2.5}") == "unnamed.rounded 2.5 2"
+    assert _loot(a, "compute default float {type:constant,value:2.0}") == "unnamed.exact 2"
+    assert _loot(a, "compute default float {type:constant,value:2.5} 10") == "unnamed.rounded 2.5 25"
     assert _loot(a, "compute default float {type:div,left:1,right:0}") == "! unnamed.invalid Infinity"
     assert _loot(a, "compute default float {type:ceil,input:3000000000.0f}") == "unnamed.exact 2147483647"
     assert _loot(a, 'compute default integer "brewing/uses_default"').startswith("! argument.resource_or_id.failed_to_parse ")
@@ -295,11 +350,20 @@ def loot_gives_a_map_when_its_place_is_found(srv: Server):
         assert [_loot_words(m).split()[0] for m in a.said(mark)] == ["success.multiple" if rolls > 1 else "success.single"], a.said(mark)
 
     given(2)
+    # Who has gone when the place is found gets nothing, and holds nobody up.
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    make_op(srv, b, "Bob")
+    b.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:1,entries:[{one}]}}]}}"))
+    settle(b)  # (it is read: a search takes longer than this answer, or it has his map)
+    b.close()
     given(1)
     maps = [s for s in a.slots[36:45] if s]
     places = [(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps]
     assert len(places) == 3 and len(set(places)) == 3, maps
-    assert sorted(s[2]["kMapId"] for s in maps) == [0, 1, 2], maps
+    numbers = sorted(s[2]["kMapId"] for s in maps)
+    assert numbers in ([0, 1, 2], [0, 1, 3]), maps
 
 
 @test()

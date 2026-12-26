@@ -234,7 +234,7 @@ def numbers(p) -> list:
                  "{type:pow,base:10,exponent:10}", "{type:from_float,input:3.9}", "{type:from_float,input:-3.9}", "{type:from_float,input:1e20}",
                  "{type:from_float,input:{type:div,left:0,right:0}}", "{type:uniform,min:5,max:5}", "{type:uniform,min:5,max:2}", "{type:binomial,n:4,p:1.0}", "{type:binomial,n:4,p:0.0}",
                  "{type:score,target:{type:fixed,name:nobody},score:nonsense}", "{type:score,target:{type:fixed,name:nobody},score:nonsense,fallback:5}",
-                 "{type:storage,storage:\"a:b\",path:c}", "{type:storage,storage:\"a:b\",path:c,fallback:5}", "{type:storage,storage:\"a:b\",path:\"[\"}",
+                 "{type:storage,storage:\"a:b\",path:c}", "{type:storage,storage:\"a:b\",path:c,fallback:5}", "{type:storage,storage:\"a:b\",path:\"a..b\"}",
                  "{type:conditional,condition:{type:killed_by_player},on_true:1}", "{type:number_dispatcher,cases:[]}", "{type:number_dispatcher,cases:[],default:4}",
                  "{type:weighted_list,distribution:[{data:3,weight:1}]}", "{type:weighted_list,distribution:[]}", "{type:nonsense}", "{}", "nonsense", "minecraft:brewing/uses_default", "\"minecraft:brewing/uses_default\""):
         played(p, out, (f"compute default integer {text}",))

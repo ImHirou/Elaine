@@ -128,7 +128,7 @@ struct ItemModifier {
     std::vector<i32> colors[2];
     bool trail = false, twinkle = false;
 
-    i64 rounds = 0;  // how many draws one stack may cost that no word of the line stands for: a binomial's rounds, dyes
+    i64 weight = 0;  // what is written in it, as LootWork counts: a stack that takes it on pays for that
 };
 bool read_item_modifier(LootReading& r, nbt::Tag tag, ItemModifier& out);  // LootItemFunctions.CODEC: a name, one, or a list
 // ...DIRECT_CODEC, as a pack's file or a line has it: names in it are taken as they are.

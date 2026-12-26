@@ -230,14 +230,20 @@ bool StackComponents::has(u32 type) const {
     return said == State::kSet || (said == State::kInherit && item::default_of(stack.item(), type).has);
 }
 
-bool ComponentsFilter::test(const Components& of) const {
+namespace {
+bool paid(LootWork* work, usize n) { return !work || work->pay(static_cast<i64>(n)); }
+}  // namespace
+
+bool ComponentsFilter::test(const Components& of, LootWork* work) const {
     base::ByteBuf scratch;
     std::span<const u8> value;
     for (const auto& [type, want] : exact) {  // "Objects.equals(expected.value(), actual)"
         scratch.clear();
-        if (!of.get(type, scratch, value) || !std::equal(value.begin(), value.end(), want.begin(), want.end())) return false;
+        if (!paid(work, 1 + want.size() / 16) || !of.get(type, scratch, value) ||
+            !std::equal(value.begin(), value.end(), want.begin(), want.end()))
+            return false;
     }
-    return std::all_of(partial.begin(), partial.end(), [&](const ComponentTest& t) { return t.matches(of); });
+    return std::all_of(partial.begin(), partial.end(), [&](const ComponentTest& t) { return t.matches(of, work); });
 }
 
 bool read_exact_components(LootReading& r, nbt::Tag map, ComponentsFilter& out) {
@@ -269,9 +275,10 @@ bool read_components_filter(LootReading& r, nbt::Tag in, ComponentsFilter& out) 
     return (!exact || read_exact_components(r, exact, out)) && (!partial || read_partial_components(r, partial, out));
 }
 
-bool ItemFilter::test(const ItemStack& stack, i32 n) const {
+bool ItemFilter::test(const ItemStack& stack, i32 n, LootWork* work) const {
+    if (!paid(work, 1)) return false;
     if (!any_item && !std::binary_search(items.begin(), items.end(), static_cast<u16>(stack.item()))) return false;
-    return count.matches(n) && (components.empty() || components.test(StackComponents(stack)));
+    return count.matches(n) && (components.empty() || components.test(StackComponents(stack), work));
 }
 bool read_item_filter(LootReading& r, nbt::Tag tag, ItemFilter& out) {
     const LootReading::Deeper deeper(r);
@@ -430,7 +437,9 @@ bool read_collection(LootReading& r, nbt::Tag in, std::string_view key, Test::Ki
 
 // CollectionPredicate.test, of `n` things: `is(part, i)`.
 template <class Is>
-bool holds_of(const Test::Collection& c, usize n, Is&& is) {
+bool holds_of(const Test::Collection& c, usize n, LootWork* work, Is&& is) {
+    // (Each has been taken out of the component, and each is asked about for each test.)
+    if (!paid(work, 2 * n + (c.contains.size() + c.counts.size()) * (1 + n / 8))) return false;
     if (!c.asked) return true;
     // CollectionContentsPredicate: each of the tests is of one of them.
     const auto some = [&](const Test::Part& p) {
@@ -565,11 +574,13 @@ bool read_component_test(LootReading& r, nbt::Tag tag, ComponentTest& out) {
     }
 }
 
-bool ComponentTest::matches(const Components& of) const {
+bool ComponentTest::matches(const Components& of, LootWork* work) const {
+    if (!paid(work, 2)) return false;
     if (kind == kHas) return of.has(type);
     base::ByteBuf scratch;
     std::span<const u8> value;
     const bool there = of.get(type, scratch, value);
+    if (!paid(work, (value.size() + tag.size()) / 16)) return false;
     if (kind == kCustomData) {  // "components.getOrDefault(CUSTOM_DATA, EMPTY).matchedBy(tag)"
         constexpr u8 kEmpty[] = {nbt::kCompound, nbt::kEnd};
         nbt::Doc want, has;
@@ -594,7 +605,8 @@ bool ComponentTest::matches(const Components& of) const {
                 const u32 id = in.varint();
                 has.emplace_back(static_cast<u16>(id), static_cast<u8>(in.varint()));
             }
-            return std::all_of(enchantments.begin(), enchantments.end(),
+            return paid(work, has.size() + enchantments.size()) &&
+                   std::all_of(enchantments.begin(), enchantments.end(),
                                [&](const EnchantmentFilter& e) { return e.contained_in(has); });
         }
         case kPotions: {
@@ -618,21 +630,22 @@ bool ComponentTest::matches(const Components& of) const {
                 in.u8v(), in.u8v();  // (its icon, and what lies under it: not kept)
                 effects.push_back(e);
             }
-            return holds_of(all, effects.size(), [&](const Part& p, usize i) { return of_effect(p.effects, effects[i]); });
+            return holds_of(all, effects.size(), work, [&](const Part& p, usize i) { return of_effect(p.effects, effects[i]); });
         }
         case kStacks: {
             std::vector<item::Contained> held;
             item::contained(type, value, held);
             std::vector<ItemStack> stacks;
             for (const item::Contained& c : held) stacks.push_back(item::stack_of(c));
-            return holds_of(all, stacks.size(), [&](const Part& p, usize i) { return p.item[0].test(stacks[i]); });
+            return holds_of(all, stacks.size(), work, [&](const Part& p, usize i) { return p.item[0].test(stacks[i], work); });
         }
         case kFireworkExplosion: return is_shape(one, explosion_of(in));
         case kFireworks: {
             const i32 flight = static_cast<i32>(in.varint());
             std::vector<Explosion> each;
             for (u32 n = in.varint(); n > 0 && in.ok; --n) each.push_back(explosion_of(in));
-            return holds_of(all, each.size(), [&](const Part& p, usize i) { return is_shape(p, each[i]); }) && a.matches(flight);
+            return holds_of(all, each.size(), work, [&](const Part& p, usize i) { return is_shape(p, each[i]); }) &&
+                   a.matches(flight);
         }
         case kWritableBook: {
             std::vector<std::string_view> pages;
@@ -640,7 +653,7 @@ bool ComponentTest::matches(const Components& of) const {
                 pages.push_back(in.str(kAnyLength));
                 if (in.u8v()) in.str(kAnyLength);
             }
-            return holds_of(all, pages.size(), [&](const Part& p, usize i) {
+            return holds_of(all, pages.size(), work, [&](const Part& p, usize i) {
                 return std::equal(p.page.begin(), p.page.end(), pages[i].begin(), pages[i].end(),
                                   [](u8 x, char y) { return x == static_cast<u8>(y); });
             });
@@ -657,7 +670,8 @@ bool ComponentTest::matches(const Components& of) const {
             }
             const bool is_resolved = in.u8v() != 0;
             return (!has_author || author == its_author) && (!has_title || title == its_title) && a.matches(generation) &&
-                   (resolved < 0 || (resolved != 0) == is_resolved) && holds_of(all, pages.size(), [&](const Part& p, usize i) {
+                   (resolved < 0 || (resolved != 0) == is_resolved) &&
+                   holds_of(all, pages.size(), work, [&](const Part& p, usize i) {
                        return std::equal(p.page.begin(), p.page.end(), pages[i].begin(), pages[i].end());
                    });
         }
@@ -672,7 +686,7 @@ bool ComponentTest::matches(const Components& of) const {
                 if (in.varint() == 2) tag_in(in);  // ItemAttributeModifiers.Display: an override has a text
                 each.push_back(std::move(m));
             }
-            return holds_of(all, each.size(), [&](const Part& p, usize i) {
+            return holds_of(all, each.size(), work, [&](const Part& p, usize i) {
                 const Modifier& m = each[i];
                 return (p.any_attribute || in_set(p.attributes, m.attribute)) && (p.any_id || p.id == m.id) &&
                        p.amount.matches(m.amount) && (p.operation < 0 || static_cast<u32>(p.operation) == m.operation) &&
@@ -817,10 +831,11 @@ bool BlockFilter::matches_entity(LootLevel& level, BlockPos pos, bool there) con
         base::ByteBuf saved;
         if (!there || !level.block_tag(pos, saved) || !tag_matches(nbt, saved)) return false;
     }
-    return components.empty() || (there && components.test(BlockComponents(level, pos)));
+    return components.empty() || (there && components.test(BlockComponents(level, pos), level.work));
 }
 bool BlockFilter::matches(LootLevel& level, BlockPos pos) const {
-    if (!level.loaded(pos) || !matches_state(level.state(pos))) return false;
+    if (!level.work->pay(1 + static_cast<i64>(state.each.size())) || !level.loaded(pos) || !matches_state(level.state(pos)))
+        return false;
     return !asks_the_entity() || matches_entity(level, pos, level.block_entity(pos));
 }
 
@@ -879,6 +894,7 @@ bool read_location_filter(LootReading& r, nbt::Tag tag, LocationFilter& out) {
 }
 
 bool LocationFilter::matches(LootLevel& level, double x, double y, double z) const {
+    if (!level.work->pay(2 + static_cast<i64>(biomes.size() / 16))) return false;
     if (!position[0].matches(x) || !position[1].matches(y) || !position[2].matches(z)) return false;
     if (!any_dimension && dimension != level.dimension()) return false;
     const BlockPos pos{proto::floor_int(x), proto::floor_int(y), proto::floor_int(z)};
@@ -1145,6 +1161,9 @@ bool flags_match(const E::Part& p, const LootLevel::Flags& f) {
 bool player_matches(const E::Part& p, LootLevel& level, u32 who) {
     LootLevel::PlayerFacts f;
     if (!level.player(who, f)) return false;
+    usize asked = p.stats.size() + 2 * p.recipes.size();
+    for (const E::PlayerAdvancement& a : p.advancements) asked += 2 + 2 * a.criteria.size();
+    if (!level.work->pay(static_cast<i64>(asked))) return false;
     if (!p.number[0].matches(f.level) || !p.number[1].matches(f.food) ||
         !p.number[2].matches(static_cast<double>(f.saturation)) || (!p.any_mode && !(p.modes >> f.mode & 1)))
         return false;
@@ -1174,6 +1193,7 @@ bool player_matches(const E::Part& p, LootLevel& level, u32 who) {
 }
 
 bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 who) {
+    if (!level.work->pay()) return false;
     double at[3];
     const auto middle = [&](BlockPos pos) {  // Vec3.atCenterOf
         return p.location[0].matches(level, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
@@ -1203,6 +1223,7 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
             if (!level.flags(who).living) return false;
             std::vector<EffectFacts> has;
             level.effects(who, has);
+            if (!level.work->pay(static_cast<i64>(has.size() + p.effects.each.size()))) return false;
             return std::all_of(p.effects.each.begin(), p.effects.each.end(), [&](const EffectsFilter::Each& e) {
                 const auto its = std::find_if(has.begin(), has.end(), [&](const EffectFacts& f) { return f.id == e.effect; });
                 return its != has.end() && e.matches(*its);
@@ -1214,8 +1235,9 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
         }
         case E::kFlags: return flags_match(p, level.flags(who));
         case E::kEquipment:
-            return level.flags(who).living && std::all_of(p.equipment.begin(), p.equipment.end(),
-                                                          [&](const auto& e) { return e.second.test(level.worn(who, e.first)); });
+            return level.flags(who).living && std::all_of(p.equipment.begin(), p.equipment.end(), [&](const auto& e) {
+                       return e.second.test(level.worn(who, e.first), level.work);
+                   });
         case E::kPeriodicTick: return level.ticks(who) % p.period == 0;
         case E::kVehicle: return other(level.vehicle(who));
         case E::kPassenger: {
@@ -1232,13 +1254,15 @@ bool part_matches(const E::Part& p, LootLevel& level, const double* from, u32 wh
             const std::unique_ptr<SlotHolder> has = level.slots(who);
             return std::all_of(p.slots.begin(), p.slots.end(), [&](const auto& s) {
                 return has && std::any_of(s.first.begin(), s.first.end(),
-                                          [&](i32 n) { return has->has(n) && s.second.test(has->get(n)); });
+                                          [&](i32 n) { return has->has(n) && s.second.test(has->get(n), level.work); });
             });
         }
         case E::kComponents:
-        case E::kPredicates: return p.components.test(EntityComponents(level, who));
+        case E::kPredicates: return p.components.test(EntityComponents(level, who), level.work);
         case E::kEntityTags: {
             const std::vector<std::string>* const has = level.tags(who);
+            const usize sought = p.tags[0].size() + p.tags[1].size() + p.tags[2].size();
+            if (!level.work->pay(static_cast<i64>(sought * (1 + (has ? has->size() / 4 : 0))))) return false;
             const auto there = [&](const std::string& t) { return has && std::find(has->begin(), has->end(), t) != has->end(); };
             return (!p.has_tags[0] || std::any_of(p.tags[0].begin(), p.tags[0].end(), there)) &&
                    (!p.has_tags[2] || std::none_of(p.tags[2].begin(), p.tags[2].end(), there)) &&

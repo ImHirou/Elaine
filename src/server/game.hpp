@@ -103,6 +103,7 @@ class Decorator;    // (worldgen/feature.hpp, which is large)
 struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
 }  // namespace worldgen
 namespace server {
+struct LootWork;  // server/items/loot_context.hpp
 namespace loot {
 struct Who;
 struct Drop;
@@ -6244,10 +6245,9 @@ class Game {
     Shared& shared_;
     // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
-    // Which of the jar's loot tables are others by what those packs have (server/items/jar_loot.hpp: tables_changed_by) - empty:
-    // none is -, and for which version of them that was asked (Tables::any_changed).
-    std::vector<bool> tables_changed_;
-    u32 tables_version_ = ~0u;
+    // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables (Tables::Line,
+    // Tables::Asked): null while nothing asks.
+    LootWork* loot_work_ = nullptr;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
     u32 dimension_;
