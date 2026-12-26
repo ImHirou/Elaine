@@ -84,6 +84,7 @@
 #include "server/shared.hpp"
 #include "server/tick_rate.hpp"
 #include "server/travel.hpp"
+#include "server/waypoints.hpp"
 #include "world/collide.hpp"
 #include "world/dimension.hpp"
 #include "world/fluid.hpp"
@@ -226,6 +227,7 @@ class Game {
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
     struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Locator;  // the locator bar, and /waypoint (server/locator.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -1627,7 +1629,7 @@ class Game {
         // that was made once), and has one changed that its tick is to look at
         // (LivingEntity.refreshDirtyAttributes) - which: what follows of the most health it may have, or the
         // most absorption, follows where that changed and nowhere else? Both are attribute_changed()'s to set.
-        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4;
+        static constexpr u8 kMostHealth = 1, kMostAbsorption = 2, kOther = 4, kRanges = 8;  // (kRanges: Locator::changed)
         bool own_physics = false;
         u8 attr_update = 0;
         // ...and nothing moves: is it in effects_pending_, to have its effects ticked (queue_effects)?
@@ -4066,6 +4068,7 @@ class Game {
         Uuid hurt_by{};  // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
         bool has_hurt_by = false;
         i32 hurt_by_ticks = 0;
+        entity::WaypointIcon icon;   // ...its `locator_bar_icon`
         entity::Ref hurt_by_player;  // ...its `last_hurt_by_player` and `last_hurt_by_player_memory_time`
         i32 hurt_by_player_time = 0;
         Uuid uuid{};  // Entity's `UUID`, which a new one takes where vanilla's caller lets it: summon's `named`
@@ -5976,9 +5979,13 @@ class Game {
     bool show_death_messages_ = true;
     bool spawn_patrols_ = true, spawn_phantoms_ = true, spawn_wandering_traders_ = true;
     bool show_advancement_messages_ = true;
+    bool locator_bar_ = true;  // (Game::Locator)
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
+    // Who is on whose locator bar (server/locator.hpp); and by entity slot its column there + 1, 0: it is on nobody's.
+    Waypoints waypoints_;
+    std::vector<u32> waypoint_of_;
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.

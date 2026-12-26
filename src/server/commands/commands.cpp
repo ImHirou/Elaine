@@ -39,6 +39,7 @@
 #include "server/commands/access.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
@@ -1151,6 +1152,7 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
         mount_gone(slot);
     if (UNLIKELY(merchants_.find(slot) != nullptr)) merchant_gone(slot);
     if (UNLIKELY(!fights_.none())) fights_.drop(slot);
+    Locator::gone(*this, slot);  // LivingEntity.onRemoval
     stop_ticking(slot);
     leave_push_grid(slot);
     leave_still_grid(slot);
@@ -3400,6 +3402,11 @@ struct Game::Commands {
 
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
+    // ---- /waypoint (server/commands/waypoint.cpp)
+    static i32 waypoint_modify(Invocation& in) {
+        u32 slot;
+        return entity(in, "waypoint", slot) ? Locator::modify(in, slot) : 0;
+    }
 
     // ---- /scoreboard, /trigger (server/commands/scoreboard.cpp)
     static i32 scoreboard(Invocation& in) { return Scores::scoreboard(in); }
@@ -3649,6 +3656,11 @@ void Game::init_commands() {
     }
     r.add("trigger <objective:trigger_objective>", cmd::kAll, &C::trigger);
     r.add("trigger <objective:trigger_objective> (add|set) <value:int>", cmd::kAll, &C::trigger);
+    // WaypointCommand
+    r.add("waypoint list", cmd::kGamemasters, &Locator::list);
+    for (const std::string_view what : {"color <color:team_color>", "color hex <color:hex_color>", "color reset", "style reset",
+                                        "style set <style:identifier>"})
+        r.add("waypoint modify <waypoint:entity> " + std::string(what), cmd::kGamemasters, &C::waypoint_modify);
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);

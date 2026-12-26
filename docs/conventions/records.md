@@ -530,7 +530,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here). `/execute if score`, `store ... score` and what a
+- **The scoreboard**: `/execute if score`, `store ... score` and what a
   data pack's functions and predicates ask of it: those are not here. A text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is

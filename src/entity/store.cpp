@@ -186,6 +186,7 @@ void Store::destroy(u32 ei, Moves& moved) {
     }
     attrs.destroy(s);
     effects.destroy(s);
+    icons.drop(s);
     leads.drop(s), homes.drop(s);  // (nobody is told: a knot stays where who was tied to it is gone, as in vanilla)
     riding.forget(s);
     hulls.drop(s);

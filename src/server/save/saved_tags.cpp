@@ -25,6 +25,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
@@ -1582,6 +1583,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
                 if (!c.worn[slot_i].empty()) stack(equipment::kSlotNames[slot_i], c.worn[slot_i]);
             w.end_compound();
         }
+        Locator::write_icon(*this, row, w);  // "if (locatorBarIcon.hasData())"
     }
     if (info.mob) {                                     // ---- Mob
         const auto picks_up = hooks_of(type).picks_up;  // ("canPickUpLoot()": an allay's goes by what it holds)

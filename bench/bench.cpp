@@ -202,5 +202,6 @@ int main(int argc, char** argv) {
     path_benchmarks();
     mind_benchmarks();
     gen_benchmarks();
+    waypoint_benchmarks();
     return 0;
 }

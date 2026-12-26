@@ -27,6 +27,7 @@
 #include "phys/mth.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/save/persist.hpp"
 #include "world/collide.hpp"
@@ -816,6 +817,7 @@ void Game::show_end_credits(u32 pi) {
     stop_using(pi, true);  // (nobody hears it: showEndCredits says nothing of what it used, and who comes back is another)
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();
     close_menus_to_leave(pi);
     if (p.camera != Player::kNoCamera) set_camera(pi, pi);

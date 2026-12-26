@@ -6,6 +6,7 @@
 
 #include "entity/attributes.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
 
@@ -115,7 +116,15 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     for (const Deeds::Place* place : {&d.left_for_nether, &d.thrown_at, &d.impulse})
         if (place->set)
             for (const double v : place->at) p = proto::put_f64(p, v);
-    out.commit(proto::put_u8(p, d.impulse_grace));
+    p = proto::put_u8(p, d.impulse_grace);
+    out.commit(p);
+    const entity::WaypointIcon& icon = d.icon;
+    p = out.reserve(1 + proto::str_bound(icon.style) + 4);
+    p = proto::put_u8(p, static_cast<u8>((icon.style.empty() ? 0 : record::kPlayerIconStyle) |
+                                         (icon.has_color ? record::kPlayerIconColor : 0)));
+    if (!icon.style.empty()) p = proto::put_str(p, icon.style);
+    if (icon.has_color) p = proto::put_be32(p, static_cast<u32>(icon.color));
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -372,6 +381,20 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             place->put(x, y, z);
         }
         out.impulse_grace = r.u8v();
+    }
+    out.icon = {};
+    if (version >= 21) {
+        const u8 has = r.u8v();
+        if (has & ~(record::kPlayerIconStyle | record::kPlayerIconColor)) return false;
+        if (has & record::kPlayerIconStyle) {
+            const std::span<const u8> style = r.bytes(r.varint());
+            const std::string_view name(reinterpret_cast<const char*>(style.data()), style.size());
+            proto::Identifier id;
+            if (!r.ok || style.size() > entity::WaypointIcon::kMostStyle || !proto::parse_identifier(name, id)) return false;
+            out.icon.set_style(name);
+        }
+        out.icon.has_color = (has & record::kPlayerIconColor) != 0;
+        if (out.icon.has_color) out.icon.color = static_cast<i32>(r.be32());
     }
     return r.done();
 }

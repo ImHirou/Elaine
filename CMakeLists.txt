@@ -349,6 +349,7 @@ set(MC_GAME_SOURCES
   src/server/time.cpp
   src/server/weather.cpp
   src/server/world_border.cpp
+  src/server/locator.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -384,6 +385,7 @@ add_library(core STATIC
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
+  src/server/waypoints.cpp
   src/server/login/session_auth.cpp
   src/world/block.cpp
   src/world/section.cpp
@@ -721,7 +723,7 @@ mc_lto_cache(structure_dump)
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp)
+    bench/gen_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

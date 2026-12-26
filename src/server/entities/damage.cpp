@@ -45,6 +45,7 @@
 #include "server/entities/combat.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -1683,6 +1684,7 @@ void Game::player_gone(u32 pi) {
     if (chest_open && UNLIKELY(p.open_entity != 0)) hold_closed(p.open_entity, pi);
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();                  // (players_near: it is nobody's nearest player any more)
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
 }

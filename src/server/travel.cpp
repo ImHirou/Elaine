@@ -28,6 +28,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -226,6 +227,7 @@ void Game::take_out(u32 pi, Departure& d) {
     const u32 before = out(pi).len;
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    Locator::leaves(*this, pi);
     forget_near();
     close_menus_to_leave(pi);
     // (What came into its inventory last - out of its grid just now - vanilla's next look finds, in the level it goes to. Its own
@@ -300,6 +302,7 @@ void Game::leave_marked() {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
                 forget_near();
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
+                Locator::enters(*this, pi);
             }
             if (UNLIKELY(d.arrival.rides)) sit_again(pi, d);
             // ...and what it sent behind the mark is read here after all.

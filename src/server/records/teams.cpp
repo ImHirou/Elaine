@@ -16,6 +16,7 @@
 
 #include "base/log.hpp"
 #include "server/commands/command.hpp"
+#include "server/locator.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -102,6 +103,7 @@ void Game::follow_teams() {
             if (players_[pi].name == news.member) ents_.teams.put(ents_.slot[pi], news.team);
     }
     if (UNLIKELY(teams_hold_ || held) && (players || was != teams_.view)) teams_wake(was == teams_.view);
+    Locator::teams_changed(*this);  // ServerScoreboard.updatePlayerWaypoint, updateTeamWaypoints
 }
 
 // Two that stand in one another and were held apart push each other from here on, and the other way about: who rests is asked

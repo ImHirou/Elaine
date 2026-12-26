@@ -1630,6 +1630,42 @@ struct SoundEntity {
     }
 };
 
+// Somebody on the locator bar (ClientboundTrackedWaypointPacket): what is to be done about it - Operation, an id -, and the
+// waypoint, as TrackedWaypoint.write has it: whose it is (an Either: true and a UUID; behind false would be a name, which nobody
+// is told by here), its icon (the style's identifier; optional, a colour of three bytes: red, green, blue), of which kind it is
+// (an enum) and what that kind says - a block, three VarInts; a chunk, two; the way there, an angle in radians, a float; nothing.
+struct TrackedWaypoint {
+    static constexpr u32 kId = ids::play::cb::kWaypoint;
+    enum Operation : u8 { kTrack, kUntrack, kUpdate };
+    enum Kind : u8 { kEmpty, kBlock, kChunk, kAzimuth };  // TrackedWaypoint.Type
+    Operation operation;
+    Uuid who;
+    std::string_view style;
+    bool has_color;
+    u32 color;  // 0xRRGGBB, whatever is above that
+    Kind kind;
+    i32 x = 0, y = 0, z = 0;  // kBlock; of kChunk x and z, a chunk's
+    float angle = 0;          // kAzimuth
+    usize bound() const { return 1 + 1 + 16 + str_bound(style) + 1 + 3 + 1 + 3 * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_u8(put_u8(p, operation), 1);
+        p = put_str(put_uuid(p, who), style);
+        p = put_u8(p, has_color ? 1 : 0);
+        if (has_color)
+            for (const u32 shift : {16u, 8u, 0u}) p = put_u8(p, static_cast<u8>(color >> shift));
+        p = put_u8(p, kind);
+        switch (kind) {
+            case kEmpty: return p;
+            case kBlock:
+                p = put_varint(put_varint(p, static_cast<u32>(x)), static_cast<u32>(y));
+                return put_varint(p, static_cast<u32>(z));
+            case kChunk: return put_varint(put_varint(p, static_cast<u32>(x)), static_cast<u32>(z));
+            case kAzimuth: return put_f32(p, angle);
+        }
+        return p;
+    }
+};
+
 // A sound that is named, not looked up (Holder.direct of SoundEvent.createVariableRangeEvent:
 // what /playsound sends, whatever the name): holder id 0, then the event itself - its
 // identifier and no fixed range.
