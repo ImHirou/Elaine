@@ -1594,6 +1594,8 @@ class Game {
     // box_of, never of its type.)
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
+    // Entity.firstTick is over: what is made larger from then on is moved to where that fits.
+    bool had_ticks(u32 slot) const { return slot < movers_.size() && !movers_[slot].body.first_tick; }
     i32 age_of(u32 row) const;
     void set_age(u32 row, i32 age, bool loaded = false);
     void grown(u32 row, PoseSize small);
@@ -1868,7 +1870,7 @@ class Game {
     bool brush_armadillo(proto::BlockPos at, const ItemStack& tool);  // a dispenser's
     void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
     static u32 armadillo_state_named(std::string_view name);
-    void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time);
+    void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time, bool entered = true);
     // The zoglin and the hoglin, and HoglinBase (server/mobs/mob_hoglins.cpp).
     void zoglin_step(MobTick& t);
     void hoglin_throw(u32 row, u32 target);
@@ -1968,6 +1970,7 @@ class Game {
     i32 love_time(u32 row) const;
     bool love_cause(u32 row, Uuid& cause) const;
     void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr, bool aged = false);
+    void forget_love_cause(u32 row);
     void set_in_love(u32 row, u32 pi);
     void reset_love(u32 row);
     bool panicking(u32 row) const;
@@ -2388,7 +2391,8 @@ class Game {
         i32 anger_time = 0;
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
-        i32 lifetime = 0;  // Endermite's `Lifetime`
+        i32 lifetime = 0;       // Endermite's `Lifetime`
+        bool was_baby = false;  // (Entity.load of one that is in the world: it was a young one until now)
     };
     void monster_loaded(u32 row, const MonsterTag& tag);
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
@@ -3980,6 +3984,8 @@ class Game {
         bool listed = false;
         // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
         const SlotSource* from = nullptr;
+        // ...or reads all they have (`/data ... from entity`): their tags come with who they are (cmd::Named::stacks).
+        bool tag = false;
         bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
@@ -4038,6 +4044,9 @@ class Game {
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
     bool brings_stacks(const cmd::Parsed& parsed, usize first) const;
+    // Coordinates.getPosition, getBlockPos (server/commands/commands.cpp)
+    static void position_of(const cmd::Source& source, const cmd::Coordinates& c, double out[3]);
+    static proto::BlockPos block_pos_of(const cmd::Source& source, const cmd::Coordinates& c);
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
     cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
                                const std::vector<LineSelector>& selectors, const Share* share);
@@ -4083,6 +4092,7 @@ class Game {
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
+    bool command_heard(const cmd::Source& source, bool broadcast) const;  // is somebody told, if it is said?
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
     void command_message(const cmd::Source& source, const text::Text& message);
@@ -4166,8 +4176,13 @@ class Game {
         bool has_beam = false, show_bottom = true;  // EndCrystal's `beam_target` and `ShowBottom`
         i32 beam[3] = {0, 0, 0};
         bool has_cold = false;
-        i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
-        i32 scute_time = 0;             // Armadillo's `scute_time` (its `state` is Cold::state)
+        // Entity.load of one that is in the world (Game::DataAccess::set_entity) and not of one that was just made: it has had
+        // ticks, somebody may see it, and what no tag says of it stays what it is. What it was told as then is not what it is
+        // now.
+        bool live = false;
+        bool has_pose = false, has_villager = false;  // an armor stand's `Pose`, a villager's `VillagerData` is there
+        i32 in_love = 0, egg_time = 0;                // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
+        i32 scute_time = 0;                           // Armadillo's `scute_time` (its `state` is Cold::state)
         bool has_scute_time = false;
         // LivingEntity's `Brain`: with one, its brain is made anew (makeBrain(packed)) with the memories it kept.
         bool has_brain = false;
@@ -4177,6 +4192,7 @@ class Game {
         i32 hurt_by_ticks = 0;
         entity::Ref hurt_by_player;  // ...its `last_hurt_by_player` and `last_hurt_by_player_memory_time`
         i32 hurt_by_player_time = 0;
+        i32 hurt_time = 0, death_time = 0;  // ...its `HurtTime` and `DeathTime`
         Uuid uuid{};  // Entity's `UUID`, which a new one takes where vanilla's caller lets it: summon's `named`
         bool has_uuid = false;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
@@ -4221,6 +4237,9 @@ class Game {
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
         bool has_falling = false, drop_item = true, cancel_drop = false;
         i32 falling_time = 0;
+        bool falling_hurts = false;  // ...HurtEntities, FallHurtAmount and FallHurtMax
+        float falling_per_distance = 0;
+        i32 falling_most = 40;
         // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`, and so has
         // a fireball (its acceleration_power is cold); an arrow's: item (in `item` too), weapon, inGround, crit, shake,
         // life, pickup, damage, inBlockState, PierceLevel, SoundEvent; a spectral one's Duration.
@@ -4257,7 +4276,11 @@ class Game {
     static void rebase(EntityTag& tag, i64 ahead);  // (of a record another game wrote: server/portals.cpp)
     void apply_entity_tag(u32 slot, EntityTag&& tag);
     void take_gravity(u32 slot);
+    void give_gravity(u32 slot);
+    static void keep_untold(const entity::Cold& had, u32 type, EntityTag& tag);
+    void keep_untold_trade(u32 row, EntityTag& read) const;
     void apply_shot_tag(u32 slot, EntityTag& tag);
+    void falling_told(u32 slot, const EntityTag& tag);
     static bool read_hung_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     void apply_hung_tag(u32 slot, EntityTag& tag);
     static bool hung_near(const i32 stored[3], proto::BlockPos at);
@@ -5684,7 +5707,7 @@ class Game {
         bool alive = false;
         bool hurts = false;             // hurtEntities (setHurtsEntities): a stalactite's tip
         float damage_per_distance = 0;  // fallDamagePerDistance
-        i32 damage_max = 0;             // fallDamageMax
+        i32 damage_max = 40;            // fallDamageMax
     };
     void falling_hurts(u32 slot, const double pos[3], world::BlockState on, double distance);
     u32 fall(proto::BlockPos pos, world::BlockState state);

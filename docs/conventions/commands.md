@@ -21,8 +21,8 @@ game (`Game::remote`): it is answered through `Invocation` / `command_success` a
 `/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
 So is `/scoreboard` about scores and `/team` about teams: whose, an argument of the type `score_holder(s)` says, and `score_holders()`
-(`server/records/score_holders.hpp`) answers. A component that is typed may hold a score: a handler takes it by `Game::Scores::resolved`, not
-by its tag (`records.md`, "A score in a text").
+(`server/records/score_holders.hpp`) answers. A component that is typed may ask for a score, for whom a selector names or for somebody's data:
+a handler takes it by `Game::Scores::resolved`, not by its tag (`records.md`, "A score in a text"; "/data", below).
 `/item ... from` reads more of whom it names than a `cmd::Named` says, and gives it to others: what lies in their slots comes with the
 answer (`Named::stacks`), the game that has the line puts it together - a block's too, and through the modifier - and sends it with the
 line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
@@ -156,3 +156,54 @@ differ from vanilla: a spread over chunks that are not there, or of very many, i
 suggestions of tags are those of this dimension; what Mojang could not be asked is asked again after five seconds (vanilla remembers "nobody" for ten minutes).
 
 Compared by `compare.py records_probe -k small`; scenarios `small_*`; units `Small*`.
+
+## /data
+
+`server/commands/data.cpp` is the command (`DataCommands`: merge, get, modify, remove), `data_access.*` what it reads and writes -
+`Game::DataAccess`, which `/execute if data`, `/execute store` and a function's arguments go by too -, `nbt/tree.*` a tag that is changed where it
+lies, `nbt/edit.*` what a path does to one (`NbtPathArgument.NbtPath`), `storages.*` the storages. A `DataTarget` says what is meant. **`read`** says what a path
+names in it - how many, and of one how much it is, which costs no copy (`Want::kSize`: `/execute if data`, the result of `/data get`), or the tags themselves
+(`kTags`) -; **`change`** has something done to it along a path, as one; **`store`** is `/execute store`'s. `get` and `set` take and put all of it: not for who wants a part.
+
+- **A path changes a tag as vanilla's nodes do**, half done where vanilla leaves it half done: what a path leads through is made on the way
+  (`getOrCreate`), and a change that then comes to nothing leaves it. Of an entity or a block nobody sees that; a storage is changed itself. **Where the
+  end is ours** - a tag weighs 16 MiB at the most (`Edit::kMost`; `Tree::weight` says what is counted, and the sum is kept, not worked out) - nothing of the change
+  has been done: `Edit` notes each step and takes it back. Whoever adds a kind of step to it adds how it is undone (`Edit::done`).
+- **A block entity** is loaded by `load_block_entity` (`server/save/saved_tags.cpp`), the function that reads the tag of `/setblock`; what follows - the
+  chunk is to be written, comparators look again, whoever sees it is sent the block and its data - is `DataAccess::set_block`'s, whatever kind it is.
+  A menu on it reads the entry it has open, so nothing has to be told. A new kind of block entity needs its case there and nothing here.
+- **An entity that lives** is loaded over by `DataAccess::set_entity`: the same two functions that read a summoned one's tag
+  (`read_entity_tag`, `apply_entity_tag`), with `EntityTag::live`. All of the tag is read before anything is done: what this server does not read is
+  refused, and nothing has changed. **What a tag is the whole of is replaced** - a key that is missing is its default, as in `Entity.load` -, and what no
+  tag says of it stays: `Game::keep_untold` has the list, and **whoever gives an entity a new thing to show that no tag has enters it there** (a bit of
+  `Cold::monster`, a field of `Cold`). A hook `loaded` (`ClassHooks`) is run for it as for a new one: it sets everything it reads, whatever was there.
+  What a class keeps beside its row and its maker sets of a tag (a stack, a fuse, how long it has fallen) has its case in `set_entity`, beside the
+  one in `make_tagged`.
+- **Who sees it is told what is another, and no more**: the values of its data before and after are compared (`Tracker::values`, `changed_since`),
+  so no loader has to know that somebody is looking. What is sent as something else than data (its equipment, its lead, its attributes) the
+  functions that set it send. It is put where the tag says by `DataAccess::put`, which knows every grid an entity may stand in, and it is woken.
+- Its UUID, and whom it carries (`Passengers`), are not the tag's to change. A player is refused, once there is something to write.
+- **What a load leaves alone is left alone**: whom a cloud has reached, who is seen of an effect the tag has no more. What it takes away or turns on may take
+  an entity out of the world or put one there (the knot of a lead, what a turtle drops that is grown), and rows move: `apply_entity_tag` asks for the row again
+  behind each. A list that an entity is entered in with a time (`growing_`, `laying_`) is not entered again by who stands in it and is looked at in time.
+- **A storage** (`Shared::storages()`) is an `nbt::Tree` behind the mutex all of them share. Who changes one works with it held (`Storages::change`), and
+  what is done there asks nothing of a game; who reads one copies what its path names, and not the storage. So a number in a storage of megabytes is changed
+  in half a microsecond, as one in a small one (2026-12-26: 0.4 to 0.6 us by name or index, at 4 KB, 400 KB and 4 MB; `list[{id:..}]` 80 to 100 ns an element it
+  looks at; a build at -O3 on a machine that was busy). The save takes them one at a time: whoever wants one meanwhile waits for one to be written (10 ms at 4 MB).
+  One weighs at most 16 MiB, all of them 48: ours, and said in words. They are suggested from the namespaces that were asked for since the server began, as
+  vanilla opens a namespace's file when it is named.
+- **An answer that nobody hears is not made** (`Invocation::heard`, vanilla's Supplier): in a function a text of a large tag would cost more than the command.
+  What is too large for one message is said to be, in words of ours, and `/data get` has succeeded with its size all the same.
+- **Across dimensions**: `target` is whom the line is about, `source` is only read. An entity that is a source and elsewhere comes as its tag
+  (`Named::stacks`); a line whose target is elsewhere has its source found where the line is read, whatever that is - a block of that level, a storage -,
+  and takes it along (`Game::line_stacks`, `Invocation::stacks`: a list of tags).
+
+**In a text** (`text/component.*`: `SelectorContents`, `NbtContents`; `server/commands/data_text.cpp`): a component keeps a selector and a path as they are
+written, and is none where they cannot be read (`text::set_compilers`). Where a text is resolved - and nowhere else - `Game::Scores::resolve` puts something in
+their place: the names, the tag in its colours, `plain`, or `interpret`ed as a text of its own, whose own scores, selectors and data are resolved as
+well, twelve deep. **What one text may cost has an end** (`DataBudget`: ours; a book is one text, a sign is one): 64 KiB of tags are shown, an entity or a block is
+read once however often it is asked for, and what is looked at on the way is counted (`left`, of `nbt::find` and `matches`) - a player in creative mode writes a
+book of ten thousand such pages. A text of a command shows entities of every dimension, one of a sign or a book those of its own.
+
+`tools/vanilla/record_steps/data.py` (the forms, the errors, the paths, the texts) and `data_kinds.py` (what there is of each kind, behind a merge) have the
+steps against vanilla (`compare.py records_probe -k data`), `component_probe.py` what a component with one of them is read as.

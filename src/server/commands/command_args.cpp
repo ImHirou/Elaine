@@ -1301,6 +1301,7 @@ bool path_node(Reader& r, bool first, nbt::Path::Node& node, Error& err) {
     // readObjectNode
     if (name.empty()) return invalid();
     node.name = mutf8(name);
+    if (node.name.size() > nbt::kMaxStringBytes) return invalid();  // (no tag can be saved with such a name: writeUTF throws)
     node.kind = Node::kChild;
     if (r.can_read() && r.peek() == '{') {
         node.kind = Node::kMatchObject;
@@ -1332,10 +1333,51 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
             }
         }
     }
+    // "nodeToOriginalPosition.put(node, ...)": a map by the node itself, and every "[]" is one (AllElementsNode.INSTANCE) - so
+    // each of them ends, where an error names it, where the last one does.
+    u32 last_all = 0;
+    for (const nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) last_all = n.end;
+    for (nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) n.end = last_all;
     out.text.assign(line.substr(cursor, r.at - cursor));
     cursor = r.at;
     return true;
 }
+
+// ---------------------------------------------------------------------------- what a text component is read with
+
+namespace {
+
+// CompilableString.CommandParserHelper: a string that is an argument, and nothing behind it (SelectorContents, NbtContents and
+// its sources: text/component.hpp).
+template <class Read>
+bool whole(std::string_view text, Read&& read) {
+    u32 cursor = 0;
+    Error none;
+    return read(cursor, none) && cursor == text.size();
+}
+[[maybe_unused]] const bool compilers_set =
+    (text::set_compilers(
+         {.selector =
+              [](std::string_view text) {
+                  Selector s;
+                  return whole(text,
+                               [&](u32& at, Error& err) { return parse_selector(text, at, Type::kEntities, true, s, err); });
+              },
+          .path =
+              [](std::string_view text) {
+                  nbt::Path p;
+                  return whole(text, [&](u32& at, Error& err) { return parse_nbt_path(text, at, p, err); });
+              },
+          .position =
+              [](std::string_view text) {
+                  Coordinates c;
+                  return whole(text, [&](u32& at, Error& err) { return parse_coordinates(text, at, Type::kBlockPos, c, err); });
+              }}),
+     true);
+
+}  // namespace
 
 // ---------------------------------------------------------------------------- what a data pack would have, or written out
 

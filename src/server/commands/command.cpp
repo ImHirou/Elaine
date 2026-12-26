@@ -722,22 +722,26 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
                 return false;
             }
             out.tag.assign(encoded.data, encoded.data + encoded.len);
-            // Whose scores are in it: of each that is written as a selector, whom it names is asked as of a message's.
-            // (ScoreContents: "Codec.either(EntitySelector.COMPILABLE_CODEC, Codec.STRING)" - one that has nothing behind it, and
-            // any other string is a name.)
-            if (UNLIKELY(text::holds_score(out.tag))) {
+            // Whom it speaks of: of each selector in it - of a score's holder, of whom it names, of whose data it shows - whom
+            // that names is asked as of a message's. (ScoreContents: "Codec.either(EntitySelector.COMPILABLE_CODEC,
+            // Codec.STRING)" - one that has nothing behind it, and any other string is a name.)
+            if (UNLIKELY(text::needs_resolving(out.tag))) {
                 base::ByteBuf ignored;
-                text::resolve_scores(
+                text::resolve(
                     doc.root(),
-                    [&](const std::string& of, const std::string&, base::ByteBuf& instead) {
+                    [&](const text::Hole& hole, base::ByteBuf& instead) {
                         static constexpr u8 kNothing[] = {nbt::kString, 0, 0};
                         instead.append(kNothing, sizeof kNothing);
+                        const bool data = hole.kind == text::Hole::kData;
+                        if (data && hole.source != text::Hole::kEntity) return;
+                        const std::string& of = data ? hole.where : hole.of;
+                        if (hole.kind == text::Hole::kScore && !of.starts_with('@')) return;
                         MessagePart part;
                         Error none;
                         u32 at = 0;
-                        if (of.starts_with('@') && parse_selector(of, at, Type::kEntities, true, part.selector, none) &&
-                            at == of.size()) {
+                        if (parse_selector(of, at, Type::kEntities, true, part.selector, none) && at == of.size()) {
                             part.text = of;
+                            part.tag = data;
                             out.parts.push_back(std::move(part));
                         }
                     },
@@ -1355,7 +1359,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement || n.type == Type::kStopwatch ||
+                   n.type == Type::kAdvancement || n.type == Type::kStorage || n.type == Type::kStopwatch ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

@@ -281,12 +281,13 @@ struct ItemArg {
     bool test(const item::ItemStack& s) const;
 };
 
-// MessageArgument.Part: a selector inside a message, and where it stands in the text. Or one that stands for the holder of a
-// score in a text component: `text`, as it is written there (ScoreContents).
+// MessageArgument.Part: a selector inside a message, and where it stands in the text. Or one in a text component - the holder of
+// a score, whom it names, whose data it shows -: `text`, as it is written there.
 struct MessagePart {
     u32 start = 0, end = 0;
     Selector selector;
     std::string text;
+    bool tag = false;  // the text shows what they have (NbtContents, EntityDataSource), and not only who they are
 };
 
 struct Value {
@@ -379,7 +380,8 @@ struct Named {
     u32 type = 0;           // its entity type
     std::string name;       // a player: its profile's name
     std::vector<u8> shown;  // Entity.getDisplayName, as it is sent
-    // Of whom a line takes stacks (`/item ... from entity`): those that lie where it says, as Game::Slots::pack writes them.
+    // Of whom a line takes stacks (`/item ... from entity`): those that lie where it says, as Game::Slots::pack writes them. Of
+    // whom it reads the data (`/data ... from entity`): the tag it saves as, type and payload.
     std::vector<u8> stacks;
     // Of whom a line reads the tags (`/tag ... list`), where that one is in another dimension: Entity.entityTags.
     std::vector<std::string> tags;
@@ -437,6 +439,9 @@ struct Invocation {
     // hears what (CommandSourceStack.sendSuccess / sendFailure).
     // `broadcast`: operators and the console are told too ("[Steve: Gave 1 [Stone] to Alex]").
     void success(const text::Text& message, bool broadcast = true);
+    // Somebody would be told that: for a message that costs something to make (vanilla's sendSuccess takes a Supplier). Not so in
+    // a function, or where `sendCommandFeedback` is off.
+    bool heard(bool broadcast) const;
     // The reason for returning 0. Returns 0, to be returned.
     i32 fail(const text::Text& message);
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
@@ -462,7 +467,8 @@ struct Invocation {
     u8 errand_from = 0;
     u32 errand_id = 0;
     bool reported = false;  // what was counted has been said, or is kept until it can be
-    // The stacks the line brings, where it is run by a game that cannot look for them itself (Errand::stacks).
+    // The stacks the line brings, where it is run by a game that cannot look for them itself (Errand::stacks) - or, of `/data`,
+    // the tags: a list of them, type and payload.
     const std::vector<u8>* stacks = nullptr;
     // The entity the command is about is its source's, which is in another dimension: nothing was done here,
     // and the line goes there (Game::run_line).

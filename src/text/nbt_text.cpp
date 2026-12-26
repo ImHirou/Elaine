@@ -21,10 +21,16 @@ constexpr Color kKey = Color::kAqua, kString = Color::kGreen, kNumber = Color::k
 
 struct Visitor {
     Text result;  // Component.empty(): everything is appended to it, nothing nests
+    bool colours = true;
     u32 depth = 0;
 
     void plain(std::string_view s) { result.append(Text::literal(s)); }  // a Token without a style, a quote
-    void styled(std::string_view s, Color c) { result.append(Text::literal(s).color(c)); }
+    void styled(std::string_view s, Color c) {
+        if (colours)
+            result.append(Text::literal(s).color(c));
+        else
+            plain(s);
+    }
     void folded() { styled("<...>", Color::kGray); }
 
     // handleEscapePretty: a name of "[A-Za-z0-9._+-]+" as it is, any other in quotes.
@@ -40,7 +46,9 @@ struct Visitor {
         std::string quoted;
         nbt::quote_and_escape(name, quoted);
         Text t = Text::literal(quoted.substr(0, 1));
-        t.append(Text::literal(quoted.substr(1, quoted.size() - 2)).color(kKey));
+        Text inner = Text::literal(quoted.substr(1, quoted.size() - 2));
+        if (colours) inner.color(kKey);
+        t.append(std::move(inner));
         t.append(std::string_view(quoted).substr(0, 1));
         result.append(std::move(t));
     }
@@ -188,8 +196,9 @@ struct Visitor {
 
 }  // namespace
 
-Text pretty_nbt(nbt::Tag tag) {
+Text pretty_nbt(nbt::Tag tag, bool plain) {
     Visitor v;
+    v.colours = !plain;
     v.visit(tag);
     return std::move(v.result);
 }

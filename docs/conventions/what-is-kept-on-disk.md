@@ -2,7 +2,7 @@
 
 A chunk's bytes are `world/chunk_io.*`'s, the game's part of them `server/save/persist.cpp`'s;
 both begin with a version byte, and a change of layout is a new version that still reads the old (now: a chunk 5, its block
-entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1; what each version brought is said where it is
+entities 8, its entities 8, a player's file 20, a map's 4, `portals.bin` 1, `poi.bin` 1, `raids.bin` 1, `dragon_fight.bin` 1, `scoreboard.bin` 1, `storages.bin` 1; what each version brought is said where it is
 declared: `world/chunk_io.cpp`, `server/save/persist.hpp`, `player_data.hpp`). Ids in them
 are this data version's (`world.json` says which). Whom something names is kept as a UUID, and is looked for when
 it is asked for, not only as it is read: that one's chunk may be the next to come (`entity::Ref`;
@@ -36,7 +36,9 @@ same rules (a version byte, a reader that refuses, a file that is whole or new),
 file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json`, `ops.json`
 and the other lists of who may come in (`access.md`: vanilla's files, and `access.json`)
 are the hub's, which a game hands bytes; so is `scoreboard.bin`, beside `world.json` and written with the overworld's
-state, out of the one store every game writes (`records.md`: one that is refused is moved aside, and the scoreboard begins empty); `portals.bin`, beside a dimension's chunks, is its game's (where its nether
+state, out of the one store every game writes (`records.md`: one that is refused is moved aside, and the scoreboard begins empty), and so is
+`storages.bin`, the tags of `/data storage` (`commands.md`, "/data"; `server/commands/storages.cpp` has the layout), which an import makes of
+`data/<namespace>/command_storage.dat`; `portals.bin`, beside a dimension's chunks, is its game's (where its nether
 portal blocks are: an index that the chunks correct as they come, so a file that is lost or refused costs nothing
 but a search - `Game::load_portals`, `save_portals`, `index_portals`). So is `poi.bin`: every point of
 interest of the dimension and who holds it (`villages.md`) - what blocks there are the chunks say again, who holds them only this; an import makes it of vanilla's `poi/*.mca`, with nobody holding any (`import.hpp`). So is `raids.bin`: the raids that go on there, and the last number one was given

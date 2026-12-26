@@ -1512,7 +1512,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     if (c.bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c.bits & cold::kSilent) w.put_byte("Silent", 1);
     // (What stands still because nothing here moves it has the flag too; that is not vanilla's NoGravity.)
-    if ((ents_.flags[row] & entity::flag::kNoGravity) && body) w.put_byte("NoGravity", 1);
+    if ((ents_.flags[row] & entity::flag::kNoGravity) && (body || is_shot(slot) || is_cloud(slot) || is_item_spawner(slot)))
+        w.put_byte("NoGravity", 1);
     if (c.bits & cold::kGlowing) w.put_byte("Glowing", 1);  // "if (hasGlowingTag)": not what an effect makes glow
     if (c.ticks_frozen > 0) w.put_int("TicksFrozen", c.ticks_frozen);
     if (!c.tags.empty()) {
@@ -1660,9 +1661,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         put_block_state(w, "BlockState", ents_.block_state[row]);
         w.put_int("Time", f.time);
         w.put_byte("DropItem", f.drop_item);
-        w.put_byte("HurtEntities", 0);
-        w.put_float("FallHurtAmount", 0.0f);
-        w.put_int("FallHurtMax", 40);
+        w.put_byte("HurtEntities", f.hurts);
+        w.put_float("FallHurtAmount", f.damage_per_distance);
+        w.put_int("FallHurtMax", f.damage_max);
         w.put_byte("CancelDrop", f.cancel_drop);
     } else if (slot < orbs_.size() && orbs_[slot].alive) {  // ---- ExperienceOrb
         const Orb& orb = orbs_[slot];

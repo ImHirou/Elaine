@@ -377,6 +377,8 @@ add_library(core STATIC
   src/nbt/nbt.cpp
   src/nbt/snbt.cpp
   src/nbt/ops.cpp
+  src/nbt/edit.cpp
+  src/nbt/tree.cpp
   src/text/component.cpp
   src/text/text.cpp
   src/text/nbt_text.cpp

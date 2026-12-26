@@ -89,14 +89,16 @@ bool equal(Tag a, Tag b) {
     }
 }
 
-bool matches(Tag expected, Tag actual, bool partial_lists) {
+bool matches(Tag expected, Tag actual, bool partial_lists, u64* left) {
     if (!expected) return true;
+    if (spent(left)) return false;
     if (!actual || expected.type != actual.type) return false;
     if (expected.type == kCompound) {
+        if (spent(left, expected.size() + actual.size() / 4)) return false;
         // (compareNbt first asks whether `actual` has as many names: one with fewer lacks one of those that are asked for.)
         const ByName asked(expected), have(actual, expected.size());
         for (const Tag e : expected.entries())
-            if (asked.kept(e) && !matches(e, have.get(e.name()), partial_lists)) return false;
+            if (asked.kept(e) && !matches(e, have.get(e.name()), partial_lists, left)) return false;
         return true;
     }
     if (expected.type == kList && partial_lists) {
@@ -105,7 +107,7 @@ bool matches(Tag expected, Tag actual, bool partial_lists) {
         for (const Tag asked : expected.elements()) {
             bool found = false;
             for (const Tag have : actual.elements()) {
-                if (matches(asked, have, partial_lists)) {
+                if (matches(asked, have, partial_lists, left)) {
                     found = true;
                     break;
                 }
@@ -229,7 +231,8 @@ void write_map_order(Tag tag, base::ByteBuf& out) {
 namespace {
 
 // Node.getTag: what the node names under `parent`.
-void step(const Path::Node& node, Tag pattern, Tag parent, std::vector<Tag>& out) {
+void step(const Path::Node& node, Tag pattern, Tag parent, std::vector<Tag>& out, u64* left) {
+    if (spent(left, parent.type == kCompound ? 1 + parent.size() / 4 : 1)) return;
     switch (node.kind) {
         case Path::Node::kChild:
             if (const Tag child = parent.get(node.name)) out.push_back(child);
@@ -237,11 +240,11 @@ void step(const Path::Node& node, Tag pattern, Tag parent, std::vector<Tag>& out
         case Path::Node::kMatchObject:
             if (parent.type == kCompound) {
                 const Tag child = parent.get(node.name);
-                if (matches(pattern, child, true)) out.push_back(child);
+                if (matches(pattern, child, true, left)) out.push_back(child);
             }
             break;
         case Path::Node::kMatchRoot:
-            if (parent.type == kCompound && matches(pattern, parent, true)) out.push_back(parent);
+            if (parent.type == kCompound && matches(pattern, parent, true, left)) out.push_back(parent);
             break;
         case Path::Node::kIndex: {
             if (!parent.collection()) break;
@@ -250,28 +253,29 @@ void step(const Path::Node& node, Tag pattern, Tag parent, std::vector<Tag>& out
             if (at < 0 || at >= size) break;
             i64 i = 0;
             for (const Tag e : parent.elements()) {
-                if (i++ == at) {
-                    out.push_back(e);
-                    break;
-                }
+                if (i++ == at) out.push_back(e);
+                if (i > at || spent(left)) break;
             }
             break;
         }
         case Path::Node::kAll:
             if (parent.collection())
-                for (const Tag e : parent.elements()) out.push_back(e);
+                for (const Tag e : parent.elements()) {
+                    if (spent(left)) break;
+                    out.push_back(e);
+                }
             break;
         case Path::Node::kMatchElement:
             if (parent.type == kList)
                 for (const Tag e : parent.elements())
-                    if (matches(pattern, e, true)) out.push_back(e);
+                    if (matches(pattern, e, true, left)) out.push_back(e);
             break;
     }
 }
 
 }  // namespace
 
-bool find(const Path& path, Tag root, std::vector<Tag>& out, std::string_view& missing) {
+bool find(const Path& path, Tag root, std::vector<Tag>& out, std::string_view& missing, u64* left) {
     std::vector<Tag> found{root}, next;
     Doc pattern_doc;
     for (const Path::Node& node : path.nodes) {
@@ -279,7 +283,7 @@ bool find(const Path& path, Tag root, std::vector<Tag>& out, std::string_view& m
         if (!node.pattern.empty() && pattern_doc.parse(node.pattern, Form::kNameless, kTrusted) == Error::kNone)
             pattern = pattern_doc.root();
         next.clear();
-        for (const Tag t : found) step(node, pattern, t, next);
+        for (const Tag t : found) step(node, pattern, t, next, left);
         if (next.empty()) {
             missing = std::string_view(path.text).substr(0, node.end);
             return false;

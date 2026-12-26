@@ -332,7 +332,8 @@ goes by the objects' identities.
 names wherever they are, as with `/bossbar`. `score_holders()` is the one way to ask. A new argument that is a selector which is only read gets a
 line in `Game::selectors_of`.
 
-**A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
+**A score in a text** (`text::resolve`, `Scores::resolve`; whom a selector names and what somebody's data shows are filled in with it:
+`commands.md`, "In a text"): what stands in its place is put there where vanilla resolves a component - a command's
 argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
 `allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
 component calls `Scores::resolved` instead of taking the argument's tag. `"*"` is whoever the source is - who typed the line, who opens the book -,

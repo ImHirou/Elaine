@@ -20,6 +20,7 @@
 
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/data_access.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 
@@ -119,8 +120,9 @@ void Game::lectern_reset(BlockPos pos, BlockState state, bool has_book, u32 by) 
 // LecternBlockEntity.setBook, and what loadAdditional does with a book: resolved, at its first page.
 void Game::lectern_set_book(u32 chest, ItemStack book, i32 page, const cmd::Source* as) {
     Chest& c = chests_[chest];
+    DataBudget budget;
     if (as)
-        resolve_book(book, [&](std::vector<u8>& text) { Scores::resolve(*this, text, *as, kNone, nullptr); });
+        resolve_book(book, [&](std::vector<u8>& text) { Scores::resolve(*this, text, *as, kNone, nullptr, nullptr, &budget); });
     else
         resolve_book(book);
     c.items[0] = std::move(book);

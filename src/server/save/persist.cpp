@@ -856,14 +856,14 @@ void Game::write_entity(u32 slot, base::ByteBuf& out) {
         // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing. Whoever lives is asked
         // for all of it, and has nothing to say when nothing was written: what a class keeps behind its mind is known to
         // its own writer, and to no list here that a new one could be left out of. (Of the rest only what is cold, what
-        // burns, what a boat or a cart carries, and what a projectile's record has no place for - shot_tells -: an item, an orb
-        // and an arrow have their records.)
+        // burns, what a boat or a cart carries, what a falling block hurts, and what a projectile's record has no place for -
+        // shot_tells -: an item, an orb and an arrow have their records.)
         base::ByteBuf& told = record_scratch_;
         told.clear();
         const bool living = entity_type::kInfo[type].living;
         if (living || ents_.cold(row) || is_cloud(slot) || is_item_spawner(slot) || fire_of(row) != 0 || hangs(row) ||
             type == entity_type::kEndCrystal || type == entity_type::kEvokerFangs || entity::is_hull(type) ||
-            (shot && shot_tells(slot)) || tnt_lit_.find(slot) != nullptr ||
+            (shot && shot_tells(slot)) || tnt_lit_.find(slot) != nullptr || (is_falling && falling_[slot].hurts) ||
             (is_item && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
@@ -1151,6 +1151,10 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot, i64 a
                 if (at) tag.hung.has_pos = false;  // (one that hangs is where it is put: teleportSetPosition)
                 if (along) tag.kept_attributes = attributes;
                 if (is_shot(slot)) shot_told(slot, tag);
+                if (record == kFalling) {  // (whether it drops its record says; what it hurts, only where it does)
+                    tag.drop_item = falling_[slot].drop_item, tag.cancel_drop = falling_[slot].cancel_drop;
+                    falling_told(slot, tag);
+                }
                 CloudTag cloud = std::move(tag.cloud);
                 ItemSpawnerTag item_spawner = std::move(tag.item_spawner);
                 apply_entity_tag(slot, std::move(tag));
