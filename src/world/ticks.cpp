@@ -238,6 +238,36 @@ void LevelTicks::collect(i64 now, u32 max) {
     queue_.clear();
 }
 
+namespace {
+
+bool within(const LevelTicks::Due& d, const i32 lo[3], const i32 hi[3]) {
+    return d.x >= lo[0] && d.x <= hi[0] && d.y >= lo[1] && d.y <= hi[1] && d.z >= lo[2] && d.z <= hi[2];
+}
+
+}  // namespace
+
+void LevelTicks::running_in(const i32 lo[3], const i32 hi[3], std::vector<Copied>& out) const {
+    for (const Due& d : run_)
+        if (within(d, lo, hi)) out.push_back({d.x, d.y, d.z, d.type, 0, priority_of(d.order), sub_tick_of(d.order)});
+}
+
+void LevelTicks::waiting_in(const Chunk& c, const i32 lo[3], const i32 hi[3], i64 now, std::vector<Copied>& out) const {
+    const ChunkTicks* t = c.*slot_;
+    if (!t) return;
+    for (u32 i = 0; i < t->n; ++i)
+        if (const Due d = due_of(c, t->heap[i]); within(d, lo, hi))
+            out.push_back({d.x, d.y, d.z, d.type, t->heap[i].trigger - now, priority_of(d.order), sub_tick_of(d.order)});
+}
+
+void LevelTicks::add_copied(Chunk& c, i32 x, i32 y, i32 z, const Copied& tick, i64 now, i64 least, i64 most) {
+    if (static_cast<u32>(y - min_y_) >= height_ || tick.type >= types_) return;
+    ChunkTicks& t = container(c);
+    const u32 what = pack(x, y, z, tick.type);
+    if (!set_add(t, what)) return;
+    push(c, t, {now + tick.delay, order_of(tick.priority, tick.sub - least + most + 1), what, 0});
+    c.dirty = true;
+}
+
 void LevelTicks::unpack(Chunk& c, i64 now) {
     ChunkTicks* t = c.*slot_;
     if (!t || !t->saved_n) return;

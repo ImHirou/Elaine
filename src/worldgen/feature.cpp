@@ -445,6 +445,9 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kEndSpike: return place_end_spike(f.a != 0, random, at);
         case ft::FeatureType::kChorusPlant: return place_chorus_plant(f.a, static_cast<u16>(f.b), random, at);
         case ft::FeatureType::kEndPlatform: return place_end_platform(at);
+        case ft::FeatureType::kEndPodium: return place_end_podium(f.a != 0, at);
+        case ft::FeatureType::kBonusChest: return place_bonus_chest(random, at);
+        case ft::FeatureType::kVoidStartPlatform: return place_void_start_platform(at);
     }
     return false;
 }
@@ -1468,7 +1471,7 @@ bool Decorator::place_blue_ice(FeatureRandom& random, Pos o) {
     Region& region = region_;
     static constexpr i32 kStep[6][3] = {{0, -1, 0}, {0, 1, 0},  {0, 0, -1},
                                         {0, 0, 1},  {-1, 0, 0}, {1, 0, 0}};  // Direction.values()
-    if (o.y > region.world().sea_level() - 1) return false;
+    if (o.y > region.sea_level() - 1) return false;
     if (!is_water(region.block(o.x, o.y, o.z)) && !is_water(region.block(o.x, o.y - 1, o.z))) return false;
     bool packed = false;
     for (u32 d = 1; d < 6 && !packed; ++d)
@@ -1588,7 +1591,7 @@ bool is_iceberg(u16 state) { return state == blk::kPackedIce || state == blk::kS
 // one below it, smoothed, and sometimes with a bay cut out of it.
 bool Decorator::place_iceberg(u16 main, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    origin.y = region.world().sea_level();
+    origin.y = region.sea_level();
     const bool snow_on_top = random.next_double() > 0.7;
     const double shape_angle = random.next_double() * 2.0 * 3.141592653589793;
     const i32 shape_ellipse_a = 11 - random.next_int(5);
@@ -1788,6 +1791,61 @@ void Decorator::decorate() {
             }
     }
     if (!record_) region.center().decorated = true;  // (ChunkStatus.FEATURES)
+}
+
+// ---------------------------------------------------------------------------- what no biome has
+
+// BonusChestFeature: a chest somewhere in the chunk of the origin - its columns in an order that is drawn, the first with room
+// on its ground - and a torch on each side of it where one can stand.
+bool Decorator::place_bonus_chest(FeatureRandom& random, Pos origin) {
+    Region& region = region_;
+    i32 xs[16], zs[16];
+    const auto shuffled = [&](i32(&list)[16], i32 first) {  // Util.toShuffledList(IntStream.rangeClosed(...), random)
+        for (i32 i = 0; i < 16; ++i) list[i] = first + i;
+        for (i32 i = 16; i > 1; --i) std::swap(list[i - 1], list[random.next_int(i)]);
+    };
+    shuffled(xs, origin.x >> 4 << 4);
+    shuffled(zs, origin.z >> 4 << 4);
+    for (const i32 x : xs)
+        for (const i32 z : zs) {
+            const Pos chest{x, region.height(world::heightmap::kMotionBlockingNoLeaves, x, z), z};
+            const u16 there = region.block(x, chest.y, z);
+            bool dynamic = false;
+            if (!world::is_air(there) && (!world::collision_boxes(there, dynamic).empty() || dynamic)) continue;
+            region.set_block(x, chest.y, z, static_cast<u16>(blk::kChest), 2);
+            if (region.block_entity(x, chest.y, z)) {  // RandomizableContainer.setBlockEntityLootTable
+                const i64 seed = random.next_long();
+                base::ByteBuf& tag = work_.tag;
+                tag.clear();
+                nbt::Writer w(tag);
+                w.root(nbt::kCompound);
+                w.put_string("LootTable", "minecraft:chests/spawn_bonus_chest");
+                if (seed != 0) w.put_long("LootTableSeed", seed);
+                end_block_entity(w, "minecraft:chest", chest);
+                region.set_block_entity_tag(x, chest.y, z, {tag.data, tag.len});
+            }
+            for (const u32 d : kHorizontal) {
+                const Pos torch{x + world::kStepX[d], chest.y, z + world::kStepZ[d]};
+                // BaseTorchBlock.canSurvive: "canSupportCenter(level, pos.below(), Direction.UP)"
+                if (world::face_sturdy_center(region.block(torch.x, torch.y - 1, torch.z), world::kUp))
+                    region.set_block(torch.x, torch.y, torch.z, static_cast<u16>(blk::kTorch), 2);
+            }
+            return true;
+        }
+    return false;
+}
+
+// VoidStartPlatformFeature: the part that lies in the origin's chunk of a platform of stone about (8, 8) - three blocks over the
+// origin -, with a block of cobblestone in its middle. (Elsewhere nothing is placed, and that is no failure.)
+bool Decorator::place_void_start_platform(Pos origin) {
+    const i32 cx = origin.x >> 4, cz = origin.z >> 4;
+    if (std::max(std::abs(cx), std::abs(cz)) > 1) return true;
+    for (i32 z = cz * 16; z <= cz * 16 + 15; ++z)
+        for (i32 x = cx * 16; x <= cx * 16 + 15; ++x) {
+            if (std::max(std::abs(8 - x), std::abs(8 - z)) > 16) continue;
+            region_.set_block(x, origin.y + 3, z, static_cast<u16>(x == 8 && z == 8 ? blk::kCobblestone : blk::kStone), 2);
+        }
+    return true;
 }
 
 }  // namespace worldgen

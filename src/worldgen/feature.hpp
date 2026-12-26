@@ -70,7 +70,8 @@ struct FeatureWork {
     std::vector<u64> shape;  // the blocks of the tree, a bit a block of its box (BitSetDiscreteVoxelShape)
     i32 tree_box[6] = {};    // ...and the box, of the last tree that was placed: x0, y0, z0, x1, y1, z1
     // The tree is placed in a copy of the live world (server/blocks/trees.cpp): what its blocks and the ones beside them
-    // become of each other (StructureTemplate.updateShapeAtEdge) is for the game to say, by its own hooks.
+    // become of each other (StructureTemplate.updateShapeAtEdge) is for the game to say, by its own hooks. (A structure that is
+    // placed there may fill the block at the world's floor, which one that generates leaves alone: placing.hpp.)
     bool edge_is_callers = false;
     base::ByteBuf tag;  // a block entity's tag while it is written (a nest's bees)
 
@@ -219,6 +220,9 @@ class Decorator {
     bool place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin);
     bool place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos origin);
     bool place_end_platform(Pos origin);
+    // The game's own (feature.cpp).
+    bool place_bonus_chest(FeatureRandom& random, Pos origin);
+    bool place_void_start_platform(Pos origin);
     friend struct TreeBuilder;  // (tree.cpp)
     u16 noise_state(const ft::NoiseProvider& provider, FeatureRandom& random, Pos at);
     i32 optional_state(const ft::Provider& provider, FeatureRandom& random, Pos at);

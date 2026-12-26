@@ -110,6 +110,37 @@ Dimension::~Dimension() {
     });
 }
 
+void Dimension::copy_ticks(const i32 lo[3], const i32 hi[3], std::vector<LevelTicks::Copied>& out) const {
+    ticks_.running_in(lo, hi, out);
+    for (i32 cx = lo[0] >> 4; cx <= hi[0] >> 4; ++cx)
+        for (i32 cz = lo[2] >> 4; cz <= hi[2] >> 4; ++cz)
+            if (const Chunk* c = map_.find(cx, cz)) ticks_.waiting_in(*c, lo, hi, static_cast<i64>(time_), out);
+}
+
+void Dimension::paste_ticks(std::span<const LevelTicks::Copied> ticks, i32 dx, i32 dy, i32 dz) {
+    if (ticks.empty()) return;
+    i64 least = ticks[0].sub, most = ticks[0].sub;
+    for (const LevelTicks::Copied& t : ticks) least = std::min(least, t.sub), most = std::max(most, t.sub);
+    for (const LevelTicks::Copied& t : ticks) {
+        const i32 x = t.x + dx, y = t.y + dy, z = t.z + dz;
+        if (Chunk* c = map_.find(x >> 4, z >> 4)) ticks_.add_copied(*c, x, y, z, t, static_cast<i64>(time_), least, most);
+    }
+}
+
+void Dimension::put_biomes(Chunk& c, u32 section, const BiomeFill& fill) {
+    u16 one = 0;
+    const BiomeSection made = fill.take(one);
+    c.biome[section] = one;
+    if (made.count && !c.biomes) {
+        c.biomes = static_cast<BiomeSection*>(std::malloc(sizeof(BiomeSection) * kMaxSections));
+        if (UNLIKELY(!c.biomes)) std::abort();
+        for (u32 si = 0; si < kMaxSections; ++si) new (&c.biomes[si]) BiomeSection();
+    }
+    if (c.biomes) c.biomes[section] = made;
+    c.dirty = c.modified = true;
+    invalidate(c);
+}
+
 // ---------------------------------------------------------------------------- coming
 
 namespace {

@@ -97,7 +97,7 @@ struct Layout {
 // The biomes of one section when they are not all one: vanilla keeps a biome per 4x4x4 cell
 // (QuartPos), 64 to a section, index = y<<4 | z<<2 | x - the layout of its PalettedContainer. The
 // palette is in order of first appearance, which is the order vanilla writes one in, to disk and to
-// a client. Nothing here changes biomes yet; they come with a chunk that was imported.
+// a client. (`/fillbiome` changes them: world/biomes.hpp.)
 struct BiomeSection {
     u8 count = 0;  // palette entries, 2..64; 0: the section has the one biome Chunk::biome names
     u8 index[64] = {};

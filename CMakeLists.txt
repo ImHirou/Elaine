@@ -424,6 +424,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/place.cpp
   src/worldgen/mobs.cpp
   src/worldgen/spawn_boxes.cpp
   src/worldgen/mineshaft.cpp

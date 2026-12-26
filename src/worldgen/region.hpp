@@ -98,6 +98,9 @@ class Region {
     i32 center_x() const { return center_x_; }
     i32 center_z() const { return center_z_; }
     const NoiseWorld& world() const { return world_; }
+    // LevelReader.getSeaLevel: the generator's - which in a world that no noise makes is not this NoiseWorld's.
+    i32 sea_level() const { return sea_; }
+    void set_sea_level(i32 y) { sea_ = y; }
     const Counts& counts() const { return counts_; }
     void note_unported_shapes(u64 count) { counts_.unported_shapes += count; }
 
@@ -223,8 +226,12 @@ class Region {
     // LevelLightEngine.getRawBrightness.
     i32 raw_brightness(i32 x, i32 y, i32 z) {
         if (UNLIKELY(asked_ != nullptr)) asked_->push_back({x, y, z});
+        if (UNLIKELY(light_ != nullptr)) return light_(lit_, x, y, z);
         return brightness_;
     }
+    // For chunks that are copies of the live world's, which is lit: whoever has that is asked (server/blocks/trees.cpp).
+    using Light = i32 (*)(const void* of, i32 x, i32 y, i32 z);
+    void set_light(Light light, const void* of) { light_ = light, lit_ = of; }
     // For a stand that replays a server's run: what it is told, and where every block it asked about goes.
     void set_brightness(i32 value, std::vector<Pos>* asked) {
         brightness_ = value;
@@ -256,7 +263,8 @@ class Region {
     void set_trace(std::vector<i32>* trace) { trace_ = trace; }
     // ...with, of each, the flags it was set with - and kDestroyed where it was not set but broken
     // (destroy_block). For whoever sets them again in a level (server/blocks/trees.cpp).
-    static constexpr u32 kDestroyed = 1u << 31;
+    // kBare: a section's own block (put_raw), of which nothing followed.
+    static constexpr u32 kDestroyed = 1u << 31, kBare = 1u << 30;
     void set_trace_flags(std::vector<u32>* flags) { trace_flags_ = flags; }
     // Level.destroyBlock(pos, true): the block gives way to the fluid it held. A chunk in the making has
     // nobody to see it break and nothing to drop into: that is the caller's, by the trace.
@@ -306,6 +314,7 @@ class Region {
     u32 width_, depth_;
     i32 min_y_;              // the dimension's lowest block...
     u32 height_, sections_;  // ...its height, and the sections a chunk of it has
+    i32 sea_;
     i32 center_x_ = 0, center_z_ = 0;
     u32 nine_ = 0;                   // the slot of the chunk at (center - 1, center - 1)
     i32 highest_floor_ = INT32_MIN;  // of the nine, once asked
@@ -315,6 +324,8 @@ class Region {
     u32 dirty_[RegionWork::kChunks];      // a bit a section: written to
     i32 brightness_ = 0;
     std::vector<Pos>* asked_ = nullptr;
+    Light light_ = nullptr;
+    const void* lit_ = nullptr;
     u64* log_ = nullptr;
     std::vector<i32>* trace_ = nullptr;
     std::vector<u32>* trace_flags_ = nullptr;

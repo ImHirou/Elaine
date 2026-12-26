@@ -76,6 +76,47 @@ float wrap_degrees(float degrees) {
     return f;
 }
 
+// StructureTemplate.placeEntities: the tag of an entity of a template, with where it comes to stand - `at` - and how it is turned
+// by then (Entity.rotate, Entity.mirror). `from`: its place in the template; `block`: the block it is saved with, where that is
+// now.
+void entity_tag(const double (&from)[3], Pos block, float saved_yaw, float saved_pitch, bool hangs, std::span<const u8> entries,
+                Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag, double (&at)[3]) {
+    at[0] = from[0], at[2] = from[2];
+    transform(at[0], at[2], mirror, rotation, pivot);
+    at[0] += static_cast<double>(position.x);
+    at[1] = from[1] + static_cast<double>(position.y);
+    at[2] += static_cast<double>(position.z);
+    const float angle = wrap_degrees(saved_yaw);
+    float turned = angle;
+    switch (rotation) {
+        case kClockwise180: turned = angle + 180.0f; break;
+        case kCounterclockwise90: turned = angle + 270.0f; break;
+        case kClockwise90: turned = angle + 90.0f; break;
+        default: break;
+    }
+    float mirrored = angle;
+    switch (mirror) {
+        case kMirrorFrontBack: mirrored = -angle; break;
+        case kMirrorLeftRight: mirrored = 180.0f - angle; break;
+        default: break;
+    }
+    const float yaw = turned + (mirrored - saved_yaw);
+    const float pitch = std::clamp(std::fmod(saved_pitch, 360.0f), -90.0f, 90.0f);
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    w.put_raw(entries);
+    w.begin_list("Pos", nbt::kDouble, 3);
+    for (const double v : at) w.put_double(v);
+    w.begin_list("Rotation", nbt::kFloat, 2);
+    w.put_float(yaw);
+    w.put_float(pitch);
+    if (hangs) {
+        const i32 where[3] = {block.x, block.y, block.z};
+        w.put_int_array("block_pos", where);
+    }
+    w.end_compound();
+}
+
 // RuleTest.test, of a structure processor's rule: with the source of the block it is asked about.
 bool rule_holds(const ft::Rule& rule, u32 state, i32 y, LegacyRandom& random) {
     if (rule.op == ft::RuleOp::kRandomStateIn)
@@ -302,46 +343,14 @@ struct Placer {
             const Pos local = transform(Pos{e.block_x, e.block_y, e.block_z}, s.mirror, s.rotation, s.pivot);
             const Pos block{local.x + position.x, local.y + position.y, local.z + position.z};
             if (s.boxed && !s.box.contains(block.x, block.y, block.z)) continue;
-            double x = e.x, z = e.z;
-            transform(x, z, s.mirror, s.rotation, s.pivot);
-            x += static_cast<double>(position.x);
-            const double y = e.y + static_cast<double>(position.y);
-            z += static_cast<double>(position.z);
-            const float angle = wrap_degrees(e.yaw);
-            float turned = angle;
-            switch (s.rotation) {
-                case kClockwise180: turned = angle + 180.0f; break;
-                case kCounterclockwise90: turned = angle + 270.0f; break;
-                case kClockwise90: turned = angle + 90.0f; break;
-                default: break;
-            }
-            float mirrored = angle;
-            switch (s.mirror) {
-                case kMirrorFrontBack: mirrored = -angle; break;
-                case kMirrorLeftRight: mirrored = 180.0f - angle; break;
-                default: break;
-            }
-            const float yaw = turned + (mirrored - e.yaw);
-            const float pitch = std::clamp(std::fmod(e.pitch, 360.0f), -90.0f, 90.0f);
             base::ByteBuf& tag = work.tag;
             tag.len = 0;
-            nbt::Writer w(tag);
-            w.root(nbt::kCompound);
-            w.put_raw({tpl::kBytes + e.bytes, e.len});
-            w.begin_list("Pos", nbt::kDouble, 3);
-            w.put_double(x);
-            w.put_double(y);
-            w.put_double(z);
-            w.begin_list("Rotation", nbt::kFloat, 2);
-            w.put_float(yaw);
-            w.put_float(pitch);
-            if (e.block_pos) {
-                const i32 at[3] = {block.x, block.y, block.z};
-                w.put_int_array("block_pos", at);
-            }
-            w.end_compound();
+            double stands[3];
+            entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.block_pos, {tpl::kBytes + e.bytes, e.len}, position, s.mirror,
+                       s.rotation, s.pivot, tag, stands);
             // (Its blockPosition: the block it stands in, which is not the template's block it was saved with.)
-            const Pos at{static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(y)), static_cast<i32>(std::floor(z))};
+            const Pos at{static_cast<i32>(std::floor(stands[0])), static_cast<i32>(std::floor(stands[1])),
+                         static_cast<i32>(std::floor(stands[2]))};
             const u32 type = s.finalize_entities ? world::find_entity_type(tpl::kNames[e.id]) : world::kNoId;
             if (type == world::kNoId) {
                 region.add_entity(at.x, at.z, {tag.data, tag.len});
@@ -477,6 +486,66 @@ Pos template_size(u32 id) {
 }
 
 std::string_view template_name(u32 id) { return tpl::kTemplates[id].name; }
+u32 template_count() { return tpl::kTemplateCount; }
+// (A pool names a template there is no file of: it has a row, and no palette - StructureTemplateManager.get finds none.)
+bool has_template(u32 id) { return tpl::kTemplates[id].palettes != 0; }
+u32 find_template(std::string_view name) {
+    for (u32 id = 0; id < tpl::kTemplateCount; ++id)
+        if (tpl::kTemplates[id].name == name) return has_template(id) ? id : ~0u;
+    return ~0u;
+}
+u16 template_word(std::string_view word) {
+    for (usize i = 0; i < std::size(tpl::kNames); ++i)
+        if (tpl::kNames[i] == word) return static_cast<u16>(i);
+    return 0xFFFF;
+}
+
+void take_template(u32 id, LooseTemplate& out) {
+    const tpl::Template& t = tpl::kTemplates[id];
+    out = {};
+    out.size = {t.size_x, t.size_y, t.size_z};
+    std::vector<i32> tag_at;  // by a tag's number in the template
+    out.palettes.resize(t.palettes);
+    for (u32 p = 0; p < t.palettes; ++p) {
+        const tpl::Palette& palette = tpl::kPalettes[t.palette + p];
+        const tpl::Block* const of = blocks_of(palette);
+        out.palettes[p].reserve(palette.count);
+        for (u32 i = 0; i < palette.count; ++i) {
+            LooseTemplate::Block b{{of[i].x, of[i].y, of[i].z}, of[i].state, -1};
+            if (const u32 number = of[i].tag; number != 0) {
+                if (tag_at.size() < number) tag_at.resize(number, -1);
+                if (tag_at[number - 1] < 0) {
+                    tag_at[number - 1] = static_cast<i32>(out.tags.size());
+                    const tpl::Tag& made = tpl::kTags[t.tag + number - 1];
+                    base::ByteBuf tag;
+                    nbt::Writer w(tag);
+                    w.root(nbt::kCompound);
+                    w.put_raw({tpl::kBytes + made.bytes, made.len});
+                    if (made.kind == tpl::TagKind::kBlockEntity) w.put_string("id", tpl::kNames[made.name]);
+                    w.end_compound();
+                    out.tags.push_back({{tag.data, tag.data + tag.len}, made.draws});
+                }
+                b.tag = tag_at[number - 1];
+            }
+            out.palettes[p].push_back(b);
+        }
+    }
+    for (u32 i = t.entity; i < t.entity + u32{t.entities}; ++i) {
+        const tpl::Entity& e = tpl::kEntities[i];
+        const u8* const bytes = tpl::kBytes + e.bytes;
+        out.entities.push_back(
+            {e.x, e.y, e.z, {e.block_x, e.block_y, e.block_z}, e.yaw, e.pitch, e.block_pos, {bytes, bytes + e.len}});
+    }
+}
+
+void template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
+                         Pos& block, double at[3]) {
+    const Pos local = transform(e.block, mirror, rotation, pivot);
+    block = {local.x + position.x, local.y + position.y, local.z + position.z};
+    double stands[3];
+    entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.hangs, e.entries, position, mirror, rotation, pivot, tag, stands);
+    std::copy_n(stands, 3, at);
+}
 
 namespace {
 
