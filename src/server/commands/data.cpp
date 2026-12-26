@@ -94,6 +94,8 @@ bool Game::DataAccess::sources(cmd::Invocation& in, At at, Sources& out) {
     else if (!read(in.game, source, path, Want::kTags, out.read, why))
         return in.fail(why);
     if (out.read.count == 0) return in.fail(tr("arguments.nbtpath.nothing_found").arg(out.read.missing));
+    // (What is found is all handed over, or it is an error: whoever takes the last of these takes one.)
+    if (out.read.found.size() != out.read.count) return in.fail(Text::literal("What was found could not be read"));
     out.tags = std::move(out.read.found);
     if (!in.has("string")) return true;
     // stringifyTagList: "StringTag.valueOf(stringProcessor.process(getAsText(tag)))", of each
