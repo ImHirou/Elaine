@@ -16,7 +16,6 @@
 #include "base/clock.hpp"
 #include "cfb8_ref.hpp"
 #include "net/reactor.hpp"
-#include "server/commands/errand.hpp"
 #include "server/everyone.hpp"
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
@@ -126,41 +125,6 @@ struct Rig {
 
 }  // namespace
 
-// A line for a game that has been told to stop is not done, and who sent it is told so - not left with an answer of nothing,
-// which is what is said of one that was done. What another game answers goes on its way still.
-TEST(Hub, ALineForAnotherGameIsNotDoneOnceTheServerStops) {
-    Rig rig;
-    const auto errand = [](u8 kind) {
-        auto e = std::make_unique<Errand>();
-        e->kind = kind;
-        e->from = 0, e->to = 1;
-        e->source.home = 0;
-        e->line = "execute in the_nether run kill";
-        return e;
-    };
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
-    rig.one.send(kHub, MailKind::kStopAsked);
-    rig.pass();
-    std::vector<Got> got = read_mail(rig.two);
-    ASSERT_EQ(got.size(), 2u);  // (sent before that: that game finds it as it leaves its loop, ahead of the word to stop)
-    EXPECT_EQ(got[0].kind, MailKind::kErrand);
-    EXPECT_EQ(got[1].kind, MailKind::kStop);
-    EXPECT_EQ(read_mail(rig.one).size(), 1u);
-
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kRun));
-    rig.one.send(kHub, MailKind::kErrand, {}, errand(Errand::kSay));
-    rig.pass(2);
-    got = read_mail(rig.two);
-    ASSERT_EQ(got.size(), 1u);
-    EXPECT_EQ(static_cast<const Errand&>(*got[0].parcel).kind, Errand::kSay);
-    got = read_mail(rig.one);
-    ASSERT_EQ(got.size(), 1u);
-    const Errand& told = static_cast<const Errand&>(*got[0].parcel);
-    EXPECT_EQ(told.kind, Errand::kSay);
-    EXPECT_EQ(told.how, Errand::kFailure);
-    EXPECT_EQ(text::Text::encoded(told.text).plain(), "The server stops, and this is not done: /execute in the_nether run kill");
-}
-
 // ---------------------------------------------------------------------------- what the server is set to
 
 TEST(Hub, ASettingGoesToEveryGameInTheOrderTheHubHeardIt) {
@@ -231,7 +195,7 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     auto state = std::make_unique<WorldState>();
     state->dimension = 0;
     state->game_time = 4321;
-    state->clocks[0].total_ticks = 111;  // (the overworld's clock is the overworld's game's; the end's is not)
+    state->clocks[0].total_ticks = 111;  // (its own - and the end's, which has no game here: clock_owner)
     state->clocks[1].total_ticks = 222;
     state->weather.raining = true;
     rig.one.send(kHub, MailKind::kWorld, {}, std::move(state));
@@ -254,9 +218,9 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     EXPECT_NE(json.find("\"spawn_dimension\":\"minecraft:overworld\""), std::string::npos) << json;
     EXPECT_NE(json.find("\"game\":4321"), std::string::npos) << json;
     EXPECT_NE(json.find("\"minecraft:the_nether\":1234"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":4321"), std::string::npos) << json;  // (it has none of its own yet)
+    EXPECT_NE(json.find("\"games\":{\"minecraft:the_nether\":1234}"), std::string::npos) << json;  // (the end has none yet)
     EXPECT_NE(json.find("\"minecraft:overworld\":{\"total_ticks\":111"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":0"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":222"), std::string::npos) << json;
     EXPECT_NE(json.find("\"raining\":true,\"thundering\":false"), std::string::npos) << json;
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
 }

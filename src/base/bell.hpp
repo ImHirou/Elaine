@@ -29,6 +29,8 @@ class Bell {
     }
     // The owner: the count to sleep on, read before it looks at what it could be rung for.
     u32 seen() const { return rings_.load(std::memory_order_seq_cst); }
+    // For an owner that has nothing to do until it is: an hour, for the case that a ring was lost, which none is.
+    static constexpr u64 kUntilRung = 3600ull * 1'000'000'000ull;
     // The owner: until it is rung or `timeout_ns` have passed - not at all if it was rung since
     // `seen` was read. May return early.
     void sleep(u32 seen, u64 timeout_ns) {

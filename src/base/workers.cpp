@@ -16,14 +16,16 @@ namespace {
 constexpr u32 kRing = 4096;  // tasks queued per owner and worker; a full ring makes the owner wait for room
 }  // namespace
 
-WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name) : owners_(owners) {
+WorkerPool::WorkerPool(u32 threads, u32 owners, const char* name, u32 there) : owners_(owners) {
+    DCHECK(owners <= 32);  // (a bit each: `there`)
     for (u32 i = 0; i < threads; ++i) {
         workers_.push_back(std::make_unique<Worker>());
         Worker* w = workers_.back().get();
         w->index = i;
         w->name = name;
         w->background = threads > 1 && i < long_threads_of(threads);
-        for (u32 owner = 0; owner < owners; ++owner) w->lanes.push_back(std::make_unique<Lane>(kRing));
+        for (u32 owner = 0; owner < owners; ++owner)
+            w->lanes.push_back(there >> owner & 1 ? std::make_unique<Lane>(kRing) : nullptr);
     }
     // Started when every one of them is whole: nothing a thread reads is written after it runs
     // but through the rings.
@@ -64,7 +66,7 @@ void WorkerPool::run(Worker& w) {
         // hold up the one chunk of another, nor a player's file.
         for (auto& lane : w.lanes) {
             Task t;
-            if (!lane->in.pop(t)) continue;
+            if (!lane || !lane->in.pop(t)) continue;
             any = true;
             t.work(t);
             while (UNLIKELY(!lane->out.push(t))) std::this_thread::yield();  // the owner is behind with poll()
@@ -90,6 +92,7 @@ Workers::Workers(u32 threads, Bell* bell, const char* name) : bell_(bell ? bell 
 Workers::Workers(WorkerPool& pool, u32 owner, Bell* bell) : owner_(owner), bell_(bell ? bell : &own_bell_) {
     DCHECK(owner < pool.owners());
     if (pool.threads() == 0) return;
+    DCHECK(pool.workers_[0]->lanes[owner]);
     pool_ = &pool;
     load_.assign(pool.threads(), 0);
     touched_.assign(pool.threads(), 0);
@@ -116,7 +119,7 @@ void Workers::submit_to(Task& t, u32 weight, u32 workers) {
         if (owners > 1) {
             const auto& lanes = pool_->workers_[i]->lanes;
             for (u32 o = 0; o < owners; ++o)
-                if (o != owner_) in_hand += lanes[o]->load.load(std::memory_order_relaxed);
+                if (o != owner_ && lanes[o]) in_hand += lanes[o]->load.load(std::memory_order_relaxed);
         }
         if (in_hand < least) least = in_hand, best = i;
     }

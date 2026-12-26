@@ -188,6 +188,11 @@ struct MapData {
     // drawn"): nobody draws on it here and it is no file of this game's; what it shows is what the game that
     // owns it sends (MapPart) for as long as somebody here carries it. `known`: something came.
     bool foreign = false, known = false;
+    // The dimension it shows, of a map that this game keeps for one the server leaves out (elaine.json: the overworld's game
+    // does): it is as it was, whoever carries it - nobody draws on it, and nobody is on it, for nobody is there. kHere: this
+    // game's own.
+    static constexpr u8 kHere = 0xFF;
+    u8 shows = kHere;
     bool listed = false;  // on the list of the maps that somebody carries (Game::carried_maps_)
     // The last look at everybody who carries it, if it found all of them there (Game::carry_map): in which loop - and who
     // of them wears what hides one from maps, two of them at most, by their keys (0: there is no more). Such a one is on

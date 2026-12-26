@@ -15,19 +15,22 @@ std::vector<u8> joined(std::span<const u8> bytes, std::span<const u8> more) {
 
 }  // namespace
 
-Mail::Mail(u32 owners, u32 ring_bytes)
+Mail::Mail(u32 owners, u32 ring_bytes, u32 there)
     : owners_(owners),
+      there_((there | 1u << kHub) & ((1u << owners) - 1)),
       bells_(new base::Bell[owners]),
-      floor_(owners, bells_.get()),
+      floor_(owners, bells_.get(), there_),
       begun_(new Count[owners]),
       looped_(new Count[owners]),
       held_(new Count[owners]),
       boxes_(owners) {
     DCHECK(ring_bytes >= 4 * kMaxBytes);  // (a record is at most half a ring: base::SpscBytes::alloc)
+    DCHECK(owners < 32);
     rings_.resize(static_cast<usize>(owners) * owners);
     for (u32 from = 0; from < owners; ++from)
         for (u32 to = 0; to < owners; ++to)
-            if (from != to) rings_[from * owners + to] = std::make_unique<base::SpscBytes>(ring_bytes);
+            if (from != to && (there_ >> from & there_ >> to & 1))
+                rings_[from * owners + to] = std::make_unique<base::SpscBytes>(ring_bytes);
     for (u32 owner = 0; owner < owners; ++owner) {
         boxes_[owner].mail_ = this;
         boxes_[owner].owner_ = owner;
@@ -40,7 +43,7 @@ Mail::Mail(u32 owners, u32 ring_bytes)
 Mail::~Mail() {
     for (u32 from = 0; from < owners_; ++from) {
         for (u32 to = 0; to < owners_; ++to) {
-            if (from == to) continue;
+            if (!rings_[from * owners_ + to]) continue;
             boxes_[from].flush();
             boxes_[to].read(from, kEverything, [](MailKind, std::span<const u8>, std::unique_ptr<Parcel>&) {});
         }
@@ -70,7 +73,9 @@ bool Mail::Box::push(u32 to, MailKind kind, Form form, u32 loop, std::span<const
 }
 
 void Mail::Box::send(u32 to, MailKind kind, std::span<const u8> bytes, std::span<const u8> more, std::unique_ptr<Parcel> parcel) {
-    DCHECK(to != owner_ && to < mail_->owners_);
+    DCHECK(to != owner_ && has(to) && has(owner_));
+    if (UNLIKELY(!has(to))) return;  // (a mistake of the sender's: what it sent is nobody's)
+    ++sent_;
     Form form = parcel ? Form::kParcel : Form::kBytes;
     if (UNLIKELY(bytes.size() + more.size() > kMaxBytes)) {
         auto whole = std::make_unique<Whole>();

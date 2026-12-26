@@ -6,6 +6,8 @@
 
 namespace server {
 
+std::string temporary_name(const std::string& path) { return path + "." + std::to_string(base::process_id()) + ".tmp"; }
+
 struct Files::ReadJob {
     std::string path;
     void* ctx;
@@ -35,6 +37,7 @@ void Files::read(const std::string& path, void* ctx, u64 tag, Done done) {
 }
 
 void Files::write(const std::string& path, std::span<const u8> bytes) {
+    if (UNLIKELY(!writes_)) return;
     const auto [it, fresh] = writing_.try_emplace(path);
     Entry& e = it->second;
     e.latest.assign(bytes.begin(), bytes.end());
@@ -87,7 +90,7 @@ void Files::read_done(base::Task& t) {
 
 void Files::write_work(base::Task& t) {
     auto* job = static_cast<WriteJob*>(t.data);
-    const std::string tmp = job->path + ".tmp";
+    const std::string tmp = temporary_name(job->path);
     const base::File fd = base::open_file(tmp.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
     if (fd < 0) {
         job->error = base::file_error();

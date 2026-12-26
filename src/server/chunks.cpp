@@ -559,7 +559,11 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
 // ChunkMap.tick's unloading and saving, a few chunks a tick. Called where no list of this tick
 // names a chunk: right after the block and light changes have gone out.
 void Game::tend_chunks() {
-    if (!world_.persistent()) return;  // a world that is not kept: nothing leaves, there is nowhere to
+    // (MinecraftServer.autoSave of a server that is paused: everything, in this loop.)
+    const bool all = std::exchange(save_all_, false);
+    if (UNLIKELY(all)) save_time();
+    if (!world_.persistent()) return;             // a world that is not kept: nothing leaves, there is nowhere to
+    const bool writes = world_.store().writes();  // (else what leaves is kept in memory, and what stays need not be)
     const u32 n = static_cast<u32>(players_.size());
     leaving_.clear();
     saving_.clear();
@@ -579,8 +583,14 @@ void Game::tend_chunks() {
             if (may(c)) leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every && may(c)) saving_.push_back(&c);
+        if (tick_ - c.saved_tick >= save_every && writes && !all && may(c)) saving_.push_back(&c);
     });
+    if (UNLIKELY(all) && writes) {
+        world_.for_each([&](world::Chunk& c) {
+            if (may(c) && std::find(leaving_.begin(), leaving_.end(), &c) == leaving_.end()) saving_.push_back(&c);
+        });
+        world_.store().flush();  // (as soon as each region can be: it is these that it is about, for they are saved below)
+    }
     // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is.
     if (UNLIKELY(save_now_)) {
         save_now_ = false;
@@ -624,10 +634,10 @@ void Game::tend_chunks() {
 
 // Everything that is loaded goes to disk, and the caller waits until it is there: the server stops.
 void Game::save_world() {
+    if (!keeps_world()) return files_.finish();
     save_time();  // (the hub writes world.json, and the players' files, which leaving has just handed it)
     finish_poi();
     files_.finish();  // the maps' files, and that one
-    if (!world_.persistent()) return;
     const u64 t0 = base::now_ns();
     saving_.clear();
     world_.for_each([&](world::Chunk& c) { saving_.push_back(&c); });
