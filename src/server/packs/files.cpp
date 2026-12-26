@@ -250,6 +250,13 @@ bool PackFiles::find(std::string_view path, PackFile& out) const {
     return true;
 }
 
+u64 PackFiles::length(const PackFile& file) const {
+    if (archive_ >= 0) return file.packed;
+    std::error_code ec;
+    const auto size = fs::file_size(root_ + "/" + file.path, ec);
+    return ec ? 0 : static_cast<u64>(size);
+}
+
 bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std::string& why, u64 most) const {
     const auto no = [&](std::string what) {
         why = std::move(what);

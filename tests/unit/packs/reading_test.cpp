@@ -18,6 +18,7 @@
 #include "server/packs/repository.hpp"
 #include "server/packs/resources.hpp"
 #include "server/packs/start.hpp"
+#include "server/packs/templates.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "world/region.hpp"
@@ -207,6 +208,56 @@ TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
     EXPECT_TRUE(all.filters_own());
     EXPECT_TRUE(all.own_is_blocked("minecraft", "tags/item/logs.json"));
     EXPECT_FALSE(all.own_is_blocked("minecraft", "recipe/stick.json"));  // (the lowest's filter lies under the jar's)
+}
+
+// Structures are listed and not opened: of each name the one above, but where that is the jar's, and what a filter takes of
+// those.
+TEST_F(Packs, StructuresAreFoundWhereTheyLie) {
+    put("low/pack.mcmeta", kMeta);
+    put("low/data/x/structure/house.nbt", "low");
+    put("low/data/x/structure/deep/er.nbt", "low");
+    put("low/data/minecraft/structure/igloo/top.nbt", "beneath the jar's");
+    put("low/data/minecraft/structure/no/such.nbt", "low");
+    put("top/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":"
+        "\"^structure/igloo/(middle|bottom)\"}]}}");
+    put("top/data/x/structure/house.nbt", "top");
+    put("top/data/minecraft/structure/igloo/bottom.nbt", "top");
+    put("top/data/minecraft/structure/readme.txt", "none");
+    const std::shared_ptr<const Library> library = read({"file/low", "vanilla", "file/top"});
+    ASSERT_TRUE(library->templates);
+    const std::shared_ptr<const server::Templates::Packs> all = source_of(library->templates);
+    using Has = server::Templates::Packs::Has;
+    std::vector<u8> bytes;
+    std::string pack;
+    const auto has = [&](std::string_view id) {
+        bytes.clear(), pack.clear();
+        const Has what = all->read(id, bytes, pack);
+        return what == Has::kNone      ? "none"
+               : what == Has::kBlocked ? "blocked"
+                                       : pack + ": " + std::string(bytes.begin(), bytes.end());
+    };
+    EXPECT_EQ(has("x:house"), "file/top: top");
+    EXPECT_EQ(has("x:deep/er"), "file/low: low");
+    EXPECT_EQ(has("minecraft:no/such"), "file/low: low");
+    EXPECT_EQ(has("minecraft:igloo/top"), "none");
+    EXPECT_EQ(has("minecraft:igloo/middle"), "blocked");
+    EXPECT_TRUE(all->took_away("minecraft:igloo/middle"));
+    EXPECT_EQ(has("minecraft:igloo/bottom"), "file/top: top");
+    EXPECT_EQ(has("x:none"), "none");
+    EXPECT_EQ(all->length("x:house"), 3u);
+    EXPECT_EQ(all->length("minecraft:igloo/top"), 0u);
+    Strings names;
+    all->each([&](std::string_view id) { names.emplace_back(id); });
+    EXPECT_EQ(names, (Strings{"minecraft:igloo/bottom", "minecraft:no/such", "x:deep/er", "x:house"}));
+    // It is read as it is when it is asked for; one that has gone meanwhile is there no more, and nor is the jar's in its place.
+    put("top/data/x/structure/house.nbt", "another");
+    EXPECT_EQ(has("x:house"), "file/top: another");
+    fs::remove(place.folder + "/top/data/minecraft/structure/igloo/bottom.nbt");
+    EXPECT_EQ(has("minecraft:igloo/bottom"), "blocked");
+    // No pack touches any: nobody asks.
+    EXPECT_FALSE(read({"vanilla"})->templates);
+    EXPECT_FALSE(source_of(nullptr));
 }
 
 TEST(PackKinds, WhichFolderAPathIsOf) {

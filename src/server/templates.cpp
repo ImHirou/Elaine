@@ -9,6 +9,7 @@
 #include "base/platform.hpp"
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
+#include "nbt/upgrade/upgrade.hpp"
 #include "proto/identifier.hpp"
 #include "server/save/files.hpp"
 #include "server/save/tag_values.hpp"
@@ -343,34 +344,54 @@ void Templates::open(const std::string& dir, bool writes) {
 
 // tryLoad: "for (TemplateSource source : this.sources)" - the world's `generated/`, then the resources: the packs' and, below
 // them, the jar's. What is there and cannot be read is said ("Couldn't load structure"), and the next is asked.
-Templates::Ptr Templates::load(std::string_view id) {
-    const auto read = [&](std::span<const u8> gzipped, const char* where) -> Ptr {
-        std::vector<u8> bytes;
-        std::string why;
-        nbt::Doc doc;
-        auto made = std::make_shared<LooseTemplate>();
-        if (!world::inflate_gzip(gzipped, bytes, limits::kBytes))
-            why = "it is no gzipped file, or larger than one of these may be";
-        else if (doc.parse(bytes, nbt::Form::kNamed, {limits::kWeight, 512}) != nbt::Error::kNone)
-            why = "it is no tag, or larger than one of these may be";
-        // (Here an older one is brought up to date: a tag in, the bytes of another out, and `doc` made anew of those.)
-        else if (read_template(doc.root(), *made, why))
-            return made;
-        LOG_ERROR("Couldn't load structure from %s:%.*s: %s", where, static_cast<int>(id.size()), id.data(), why.c_str());
-        return nullptr;
-    };
+// TemplateSource.readStructure: a file of any version, brought up to this one (DataFixTypes.STRUCTURE.updateToCurrentVersion).
+// `from`: whose it is, for the log.
+Templates::Ptr Templates::read(std::string_view id, std::span<const u8> gzipped, const std::string& from) {
+    std::vector<u8> bytes;
+    base::ByteBuf now;
+    std::string why;
+    nbt::Doc doc;
+    nbt::upgrade::Said said;
+    auto made = std::make_shared<LooseTemplate>();
+    constexpr nbt::Limits kMost{limits::kWeight, 512};
+    if (!world::inflate_gzip(gzipped, bytes, limits::kBytes))
+        why = "it is no gzipped file, or larger than one of these may be";
+    else if (doc.parse(bytes, nbt::Form::kNamed, kMost) != nbt::Error::kNone)
+        why = "it is no tag, or larger than one of these may be";
+    else if (nbt::upgrade::structure(doc.root(), nbt::upgrade::version_of(doc.root()), now, said) &&
+             (now.len > limits::kBytes || doc.parse({now.data, now.len}, nbt::Form::kNameless, kMost) != nbt::Error::kNone))
+        why = "it is of an older version, and larger in this one than one of these may be";
+    else if (read_template(doc.root(), *made, why))
+        why.clear();
+    // What was not understood is placed as it stands, as vanilla has it: once a pack and kind.
+    for (const nbt::upgrade::Said::Line& line : said.lines()) {
+        const std::string kind(nbt::upgrade::name_of(line.kind));
+        {
+            std::lock_guard lock(mutex_);
+            if (!said_.insert(from + "/" + kind).second) continue;
+        }
+        std::string what = line.what;
+        for (char& c : what)
+            if (static_cast<u8>(c) < 0x20 || c == 0x7f) c = '?';  // (a stranger's: no line of its own in the log)
+        LOG_WARN("Structures of %s are of an older version, and what they say of some %s is not understood: \"%s\", in %.*s",
+                 from.c_str(), kind.c_str(), what.c_str(), static_cast<int>(id.size()), id.data());
+    }
+    if (why.empty()) return made;
+    LOG_ERROR("Couldn't load structure %.*s from %s: %s", static_cast<int>(id.size()), id.data(), from.c_str(), why.c_str());
+    return nullptr;
+}
+
+Templates::Ptr Templates::load(std::string_view id, const Packs* packs) {
     std::string path, why;
     std::vector<u8> bytes;
     if (!dir_.empty() && file_of(dir_, id, path, why) && file_there(path, bytes, limits::kBytes))
-        if (Ptr made = read(bytes, "generated")) return made;
-    {
-        std::lock_guard lock(packs_mutex_);
-        if (packs_) {
-            bytes.clear();
-            const Packs::Has has = packs_->read(id, bytes);
-            if (has == Packs::Has::kOne) return read(bytes, "a data pack");
-            if (has == Packs::Has::kBlocked) return nullptr;
-        }
+        if (Ptr made = read(id, bytes, "generated")) return made;
+    if (packs) {
+        std::string pack;
+        bytes.clear();
+        const Packs::Has has = packs->read(id, bytes, pack);
+        if (has == Packs::Has::kOne) return read(id, bytes, "the data pack " + pack);
+        if (has == Packs::Has::kBlocked) return nullptr;
     }
     if (!id.starts_with("minecraft:")) return nullptr;
     const u32 own = worldgen::find_template(id.substr(10));
@@ -378,6 +399,23 @@ Templates::Ptr Templates::load(std::string_view id) {
     auto made = std::make_shared<LooseTemplate>();
     worldgen::take_template(own, *made);
     return made;
+}
+
+bool Templates::takes_long(std::string_view id) {
+    std::shared_ptr<const Packs> packs;
+    {
+        const std::string name(id);
+        std::lock_guard lock(mutex_);
+        if (kept_.contains(name) || out_.contains(name)) return false;
+        packs = packs_;
+    }
+    std::string path, why;
+    if (!dir_.empty() && file_of(dir_, id, path, why)) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        if (!ec && size > kLong) return true;
+    }
+    return packs && packs->length(id) > kLong;
 }
 
 void Templates::drop(const std::string& name) {
@@ -397,6 +435,7 @@ void Templates::keep(const std::string& name, Ptr what, bool own) {
 
 Templates::Ptr Templates::get(std::string_view id) {
     const std::string name(id);
+    std::shared_ptr<const Packs> packs;
     u64 forgets;
     {
         std::lock_guard lock(mutex_);
@@ -406,9 +445,9 @@ Templates::Ptr Templates::get(std::string_view id) {
         }
         // (On its way to the disk: that is what its file has.)
         if (const auto it = out_.find(name); it != out_.end()) return it->second.latest;
-        forgets = forgets_;
+        forgets = forgets_, packs = packs_;
     }
-    Ptr made = load(id);
+    Ptr made = load(id, packs.get());
     std::lock_guard lock(mutex_);
     if (const auto it = kept_.find(name); it != kept_.end()) return it->second.what;  // (another thread asked at the same time)
     // (Meanwhile the packs may be others: it is what was asked for, and is not kept.)
@@ -441,10 +480,12 @@ void Templates::clear() {
     for (auto& [name, out] : out_) out.forgotten = true;
 }
 
-void Templates::set_packs(std::shared_ptr<Packs> packs) {
+void Templates::set_packs(std::shared_ptr<const Packs> packs) {
     {
-        std::lock_guard lock(packs_mutex_);
-        packs_ = std::move(packs);
+        std::lock_guard lock(mutex_);
+        packs_.swap(packs);
+        said_.clear();
+        ++forgets_;  // (what is read of the packs that were is not kept from here on)
     }
     clear();
 }
@@ -490,12 +531,16 @@ std::vector<std::string> Templates::list() {
             }
         }
     }
+    std::shared_ptr<const Packs> packs;
     {
-        std::lock_guard lock(packs_mutex_);
-        if (packs_) packs_->each([&](std::string_view id) { add(std::string(id)); });
+        std::lock_guard lock(mutex_);
+        packs = packs_;
     }
-    for (u32 i = 0; i < worldgen::template_count(); ++i)
-        if (worldgen::has_template(i)) add("minecraft:" + std::string(worldgen::template_name(i)));
+    if (packs) packs->each([&](std::string_view id) { add(std::string(id)); });
+    for (u32 i = 0; i < worldgen::template_count(); ++i) {
+        std::string id = "minecraft:" + std::string(worldgen::template_name(i));
+        if (worldgen::has_template(i) && !(packs && packs->took_away(id))) add(std::move(id));
+    }
     return out;
 }
 

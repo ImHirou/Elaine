@@ -5702,7 +5702,7 @@ class Game {
     void on_set_structure_block(u32 pi, const proto::sb::SetStructureBlock& p);
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
-    u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk)
+    u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk), or reading (Packs::reads_first)
     struct SignalLoads {      // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
         u64 tick = 0;
         u32 count = 0;

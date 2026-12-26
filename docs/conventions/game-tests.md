@@ -12,23 +12,29 @@ were read and written again, 2026-12-26: 1499 the same, twelve with the entries 
 thread's own, and none is changed once somebody else has it: `Templates::Ptr` is shared by every game. A worker may read and write one.
 
 - **By name**: `Shared::templates()` (`server/templates.hpp`), which is `StructureTemplateManager`: what is in memory, then the world's
-  `generated/<namespace>/structure/<path>.nbt`, then the packs' (`Templates::Packs`, which whoever reads packs hands over with `set_packs` -
-  that is `onResourceManagerReload` too, and forgets what was in memory), then the jar's. That there is none is remembered as well, so a
+  `generated/<namespace>/structure/<path>.nbt`, then the packs' (`Templates::Packs`, which is `packs::Library::templates`; the overworld's game, the last to take a library
+  over, hands it to `set_packs` - that is `onResourceManagerReload` too, and forgets what was in memory), then the jar's. That there is none is remembered as well, so a
   file that is laid into the folder by hand is found after a reload or not before the name is asked for. World generation does not ask here:
   its templates are the jar's rows until the data packs' wave gives it others.
 - **A file is a stranger's**: `template_limits` says how large one may be - bytes, blocks, how far from its corner - and `read_template`
   refuses the rest in words for the log. Vanilla has no end of any of it. What it says wrongly is taken as vanilla takes it: no number is
   nought, a state there is not is air.
-- **An older file** is read as it is, but for the two names of a block state's entries (`Name`, `Properties` before 5006). Whoever brings one
-  up to date does it to the tag, ahead of `read_template`, in `Templates::load`: a tag in, the bytes of another out.
+- **An older file** is brought up to this version ahead of `read_template` (`Templates::read`, `old-versions.md`), whether it is the world's or a
+  pack's. What of it is not understood is in the log once a pack and kind, and is placed as it stands. (`read_template` itself knows of an
+  older version the two names of a block state's entries: a template goes on calling itself what it was, as `StructureTemplate.load` reads it.)
 - **What is kept in memory has an end** (vanilla's has none): what would be found again goes when there is more than 64 MiB of it; what is in no
   file - saved by a signal (`Structures::remember`) - stays, up to 256 MiB, and then nothing more is saved so. What a screen saves does not ask for
   that room: it is in memory because it is on its way to the disk, then because its file is there.
 - **What was forgotten is not kept by who was looking for it** (`forgets_`): a reload may come between.
 - **To the disk** goes one by a worker (`Structures::to_disk`; 48 x 48 x 48 mixed blocks take one 0.12 to 0.14 s, -O2, 2026-12-26): the screen of a
-  structure block is told that it is saved when it is, some ticks later. Read is one where it is asked for, once - the same structure 0.05 s of a
-  tick -, for what a signal asks for has to be there at once. Of two of one name the later stays (`begin_save` numbers them). A world that is only read writes none, and says so - and so does
+  structure block is told that it is saved when it is, some ticks later. Of two of one name the later stays (`begin_save` numbers them). A world that is only read writes none, and says so - and so does
   one that is more than `template_limits` would let be read again: nothing is said to be saved that is not there after a restart.
+- **Read is one where it is asked for, once a name**, which is in a tick: what a signal, a function or a screen wants is to be there for what comes
+  next. That is 2 to 3 ms for a file of 4 KiB as it lies there of 1.20.1 (1000 blocks, five full chests), 3 ms for 5000 blocks
+  of it without a chest and 19 with fifty full ones (22 KiB), 100 ms for 48 x 48 x 48 blocks with a hundred; 50 ms for as many blocks as this version
+  writes them (no release build, a laptop with other work on it, 2026-12-26). **Who types `/place template` waits for
+  a worker to read it**, where the file is of more than 4 KiB (`Templates::takes_long`, `Packs::reads_first`): the line, and what the same source
+  types behind it, is done when it is in memory, after two seconds in any case. Behind `execute`, in a function and in a block it is read in the tick.
 
 **Into the world**: `Game::Structures::place`, which is `StructureTemplate.placeInWorld` block by block; there is no second one. Every chunk it
 reaches into is brought and made to tick first - but not where a signal asks (`Settings::bring`): a structure that holds the block that loads

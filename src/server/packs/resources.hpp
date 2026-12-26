@@ -81,6 +81,8 @@ class Resources {
     // ResourceManager.getResourceStack of one file. Empty: there is none.
     std::span<const Resource> stack(std::string_view space, std::string_view path) const;
 
+    // Whose files it is one of, for who reads it later than this is there (server/packs/templates.hpp).
+    std::shared_ptr<const PackFiles> files_of(const Resource& r) const { return open_[r.pack]; }
     // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's.)
     bool read(const Resource& r, std::string& bytes, std::string& why) const {
         may_.of(r.pack);
@@ -104,7 +106,7 @@ class Resources {
 
     std::vector<Pack> packs_;
     i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them, and all lie over it
-    std::vector<std::unique_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
+    std::vector<std::shared_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
     std::map<Key, std::vector<Resource>> files_;
     struct OverOwn {
         u32 pack;

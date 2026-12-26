@@ -11,6 +11,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -35,9 +37,9 @@ inline constexpr usize kEntities = 65536;
 }  // namespace template_limits
 
 // StructureTemplate.load, of the tag of a file of any version: what it says is taken as vanilla takes it - what is no number is
-// nought, a state that is none is air. What an older file calls otherwise is not brought up to date (DataFixTypes.STRUCTURE),
-// but for the two names of a block state's entries, without which there would be no block at all. False, with `why`: it is more
-// than template_limits has.
+// nought, a state that is none is air. What an older version wrote is brought up to date ahead of this (Templates::read); what is
+// here of it is the two names of a block state's entries, which go by the version the file calls itself, before and after. False,
+// with `why`: it is more than template_limits has.
 bool read_template(nbt::Tag root, worldgen::LooseTemplate& out, std::string& why);
 // StructureTemplate.save, behind the empty name of a file (NbtIo.writeUnnamedTagWithFallback): byte for byte what vanilla writes
 // of it, inflated. Returns what NbtAccounter counts it for: whoever writes a file asks whether it could be read again.
@@ -75,17 +77,26 @@ class Templates {
     u64 begin_save(std::string_view id, Ptr what);
     bool save(std::string_view id, u64 number, std::string& why);
 
-    // The data packs' templates, `data/<namespace>/structure/<path>.nbt`: asked by any game's thread, one at a time. **Where the
-    // topmost pack that has a name is the jar's own (`vanilla`) the answer is kNone**: its templates are the tables' (kOne with
-    // no bytes would be "there is none").
+    // The data packs' templates, `data/<namespace>/structure/<path>.nbt` (server/packs/templates.hpp): asked by any thread, by
+    // several at once. **Where the topmost pack that has a name is the jar's own (`vanilla`) the answer is kNone**: its templates
+    // are the tables'.
     struct Packs {
         virtual ~Packs() = default;
-        enum class Has : u8 { kNone, kOne, kBlocked };  // kBlocked: a pack's filter has taken the jar's away, and has no other
-        virtual Has read(std::string_view id, std::vector<u8>& gzipped) = 0;
-        virtual void each(const std::function<void(std::string_view id)>& fn) = 0;
+        // kBlocked: there is none, whatever the jar has - a pack's filter has taken that away, or a pack's own cannot be read
+        // (which is in the log).
+        enum class Has : u8 { kNone, kOne, kBlocked };
+        virtual Has read(std::string_view id, std::vector<u8>& gzipped, std::string& pack) const = 0;  // `pack`: whose it is
+        virtual u64 length(std::string_view id) const = 0;  // of its file as it lies there; nought: no pack has it
+        virtual bool took_away(std::string_view id) const = 0;
+        virtual void each(const std::function<void(std::string_view id)>& fn) const = 0;
     };
-    // onResourceManagerReload: from now on these are the packs, and what was in memory is forgotten.
-    void set_packs(std::shared_ptr<Packs> packs);
+    // onResourceManagerReload: from now on these are the packs - null: there are none -, and what was in memory is forgotten.
+    void set_packs(std::shared_ptr<const Packs> packs);
+
+    // Whether `get` would read a file, and one that takes a tick more than it has for that: of more than kLong bytes as it lies
+    // there. Who can wait has a worker `get` it first (Game::Packs::reads_first).
+    bool takes_long(std::string_view id);
+    static constexpr u64 kLong = 4096;
 
     // `<dir>/generated/<namespace>/structure/<path>.nbt` (TemplatePathFactory.createAndValidatePathToStructure). False: a name
     // that leads out of the folder, or is no file's.
@@ -105,7 +116,8 @@ class Templates {
         u32 flying = 0;
         bool forgotten = false;  // it was told to be, meanwhile
     };
-    Ptr load(std::string_view id);
+    Ptr load(std::string_view id, const Packs* packs);
+    Ptr read(std::string_view id, std::span<const u8> gzipped, const std::string& from);
     void keep(const std::string& name, Ptr what, bool own);  // with the mutex held, as what is below
     void drop(const std::string& name);
     void trim();
@@ -121,9 +133,10 @@ class Templates {
     std::unordered_map<std::string, Out> out_;
     usize kept_bytes_ = 0, own_bytes_ = 0;
     u64 clock_ = 0, saves_ = 0;
-    u64 forgets_ = 0;         // how often something was forgotten: what was looked for before that is not kept
-    std::mutex packs_mutex_;  // (while a pack's file is read; taken with no other)
-    std::shared_ptr<Packs> packs_;
+    u64 forgets_ = 0;  // how often something was forgotten: what was looked for before that is not kept
+    std::shared_ptr<const Packs> packs_;
+    std::set<std::string>
+        said_;  // of which pack it is in the log what of its older templates was not understood, and of what kind
 };
 
 }  // namespace server

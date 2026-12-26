@@ -3,6 +3,7 @@
 # and what their screens send (server/structures.hpp, server/templates.hpp, server/tests/instance.hpp). What each answers is held to
 # a vanilla server by tools/vanilla/record_steps/test.py.
 import gzip
+import random
 
 SAVE, LOAD, CORNER, DATA = range(4)              # StructureMode
 UPDATE, SAVE_AREA, LOAD_AREA, SCAN_AREA = range(4)   # StructureBlockEntity.UpdateType
@@ -166,6 +167,92 @@ def test_a_signal_works_a_structure_block(srv: Server):
     # One in data mode does nothing, and nothing is there to load by a name that is none.
     signal((8, -60, 10), "data", '{mode:"DATA",name:"nugget"}')
     signal((12, -60, 10), "load", '{mode:"LOAD",name:""}')
+
+
+def _write_pack(srv: Server, structures: dict) -> None:
+    """The pack `built`, which holds these templates."""
+    _packs_write(srv.world, "built", {})
+    for name, tag in structures.items():
+        space, path = name.split(":")
+        at = os.path.join(srv.world, "datapacks", "built", "data", space, "structure", path + ".nbt")
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        with open(at, "wb") as f:
+            f.write(gzip.compress(b"\x0a\x00\x00" + mc.nbt(tag)[1:]))
+
+
+@test()
+def test_a_structure_of_a_pack_is_brought_up_to_this_version(srv: Server):
+    """A pack's structure as 1.20.1 wrote it: its blocks by their names of today, its chest with its stack, its sign with its text. A pack
+    has the jar's place where it has one of the jar's names; what was read stays until the packs are read anew."""
+    a = _test_start(srv)
+    B = mc.BLOCK
+    line = lambda text: json.dumps({"text": text})
+    side = lambda *texts: {"messages": [line(t) for t in (*texts, "", "", "", "")][:4], "color": "black", "has_glowing_text": mc.Byte(0)}
+    hut = {
+        "DataVersion": 3465, "size": [3, 1, 1], "entities": [],
+        "palette": [{"Name": "minecraft:chest", "Properties": {"facing": "east", "type": "single", "waterlogged": "false"}},
+                    {"Name": "minecraft:oak_sign", "Properties": {"rotation": "3", "waterlogged": "false"}}, {"Name": "minecraft:grass"}],
+        "blocks": [{"pos": [2, 0, 0], "state": 2},
+                   {"pos": [0, 0, 0], "state": 0, "nbt": {"id": "minecraft:chest", "Items": [
+                       {"Slot": mc.Byte(4), "id": "minecraft:diamond_sword", "Count": mc.Byte(1), "tag": {"Damage": 7}}]}},
+                   {"pos": [1, 0, 0], "state": 1, "nbt": {"id": "minecraft:sign", "is_waxed": mc.Byte(0), "front_text": side("Old", "times"),
+                                                         "back_text": side()}}]}
+    of_one = lambda name: {"DataVersion": mc.META["world_version"], "size": [1, 1, 1], "entities": [], "palette": [{"id": name}],
+                           "blocks": [{"pos": [0, 0, 0], "state": 0}]}
+    assert said_one(a, "place template built:hut 8 -60 8") == failure(tr("commands.place.template.invalid", "built:hut"))
+    _write_pack(srv, {"built:hut": hut, "minecraft:igloo/top": of_one("minecraft:gold_block")})
+    _packs_ask(a, "reload")
+    assert said_one(a, "place template built:hut 8 -60 8") == tr("commands.place.template.success", "built:hut", 8, -60, 8)
+    assert said_one(a, "execute if block 8 -60 8 chest[facing=east]") == tr("commands.execute.conditional.pass")
+    assert said_one(a, "execute if block 9 -60 8 oak_sign[rotation=3]") == tr("commands.execute.conditional.pass")
+    assert said_one(a, "execute if block 10 -60 8 short_grass") == tr("commands.execute.conditional.pass")
+    stack = block_data(srv, (8, -60, 8), "Items[0]")
+    assert '"minecraft:diamond_sword"' in stack and 'Slot: 4b' in stack and '"minecraft:damage": 7' in stack and "count: 1" in stack, stack
+    assert block_data(srv, (9, -60, 8), "front_text.messages") == '["Old", "times", "", ""]'
+    log = srv.read_log()
+    assert "does not read yet" not in log and "is not understood" not in log, log
+    # In the place of the jar's.
+    got = run_command(a, "place template igloo/top 8 -60 4")
+    assert got["said"] == [tr("commands.place.template.success", "minecraft:igloo/top", 8, -60, 4)] and got["blocks"] == {(8, -60, 4): B["kGoldBlock"]}
+    # What was read is in memory until the packs are read anew; what an older one says that nobody understands is in the log, once.
+    _write_pack(srv, {"built:hut": of_one("minecraft:iron_block"), "built:odd": {
+        "DataVersion": 3465, "size": [1, 1, 1], "palette": [{"Name": "minecraft:stone"}], "blocks": [{"pos": [0, 0, 0], "state": 0}],
+        "entities": [{"pos": [0.5, 1.0, 0.5], "blockPos": [0, 1, 0], "nbt": {"id": f"other:{who}"}} for who in ("one", "two")]}})
+    assert said_one(a, "place template built:odd 12 -60 8") == failure(tr("commands.place.template.invalid", "built:odd"))
+    run_command(a, "place template built:hut 8 -60 6")
+    assert said_one(a, "execute if block 8 -60 6 chest") == tr("commands.execute.conditional.pass")
+    _packs_ask(a, "reload")
+    assert run_command(a, "place template built:hut 8 -60 6")["blocks"][8, -60, 6] == B["kIronBlock"]
+    assert run_command(a, "place template built:odd 12 -60 8")["blocks"] == {(12, -60, 8): B["kStone"]}
+    said = [entry for entry in srv.read_log().splitlines() if "is not understood" in entry]
+    assert len(said) == 1 and "the data pack file/built" in said[0] and '"other:one"' in said[0], said
+
+
+@test()
+def test_a_large_structure_is_read_ahead_of_its_line(srv: Server):
+    """A structure of a large file is read by a worker, and the line that places it waits for that, with what is typed behind it: a block
+    that is set in the middle of it stands there in the end. A function's line reads it where it stands, and the next finds it placed."""
+    a = _test_start(srv)
+    side, high = 24, 6
+    names = [f"minecraft:{color}_{kind}" for color in ("white", "red", "blue", "lime", "black", "cyan", "pink", "gray")
+             for kind in ("concrete", "wool", "terracotta", "stained_glass")]
+    dice = random.Random(26)
+    blocks = [{"pos": [x, y, z], "state": dice.randrange(len(names))} for y in range(high) for x in range(side) for z in range(side)]
+    tag = {"DataVersion": mc.META["world_version"], "size": [side, high, side], "entities": [], "palette": [{"id": n} for n in names],
+           "blocks": blocks}
+    for name in ("big", "bigger"):
+        _write_template(srv, "minecraft", name, tag)
+        assert os.path.getsize(os.path.join(srv.world, "generated", "minecraft", "structure", name + ".nbt")) > 4096
+    middle = 3 * side * side + 5 * side + 5
+    _packs_write(srv.world, "p", {"p/function/lay.mcfunction": [
+        "place template bigger 0 -50 0", f"execute if block 5 -47 5 {names[blocks[middle]['state']]} run setblock 5 -47 5 gold_block"]})
+    _packs_ask(a, "reload")
+    placed, set_, there = _packs_ask(a, "place template big 0 -60 0", "setblock 5 -57 5 gold_block", "execute if block 5 -57 5 gold_block", answers=3)
+    assert placed == tr("commands.place.template.success", "minecraft:big", 0, -60, 0), placed
+    assert set_ == tr("commands.setblock.success", 5, -57, 5) and there == tr("commands.execute.conditional.pass"), (set_, there)
+    assert said_one(a, f"execute if block 6 -57 5 {names[blocks[middle + side]['state']]}") == tr("commands.execute.conditional.pass")
+    run_command(a, "function p:lay")
+    assert said_one(a, "execute if block 5 -47 5 gold_block") == tr("commands.execute.conditional.pass")
 
 
 @test()

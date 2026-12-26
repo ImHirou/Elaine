@@ -291,15 +291,17 @@ TEST(Templates, ANameIsAFileOfTheFolderOrNone) {
 
 TEST(Templates, TheWorldsOwnComeBeforeThePacksAndTheJars) {
     struct Pack final : Templates::Packs {
-        Has read(std::string_view id, std::vector<u8>& gzipped) override {
+        Has read(std::string_view id, std::vector<u8>& gzipped, std::string&) const override {
             ++asked;
             if (id == "minecraft:igloo/middle") return Has::kBlocked;
             if (id != "minecraft:igloo/top" && id != "pack:hut") return Has::kNone;
             world::deflate_gzip(saved(*of_one(blk::kDirt)), gzipped);
             return Has::kOne;
         }
-        void each(const std::function<void(std::string_view)>& fn) override { fn("pack:hut"), fn("minecraft:igloo/top"); }
-        u32 asked = 0;
+        u64 length(std::string_view id) const override { return id == "pack:hut" ? Templates::kLong + 1 : 0; }
+        bool took_away(std::string_view id) const override { return id == "minecraft:igloo/middle"; }
+        void each(const std::function<void(std::string_view)>& fn) const override { fn("pack:hut"), fn("minecraft:igloo/top"); }
+        mutable u32 asked = 0;
     };
     TempDir dir;
     Templates all;
@@ -314,7 +316,9 @@ TEST(Templates, TheWorldsOwnComeBeforeThePacksAndTheJars) {
     const auto pack = std::make_shared<Pack>();
     all.set_packs(pack);
     EXPECT_EQ(state_of(all.get("minecraft:igloo/top")), blk::kDirt);
+    EXPECT_TRUE(all.takes_long("pack:hut"));
     EXPECT_EQ(state_of(all.get("pack:hut")), blk::kDirt);
+    EXPECT_FALSE(all.takes_long("pack:hut"));
     EXPECT_FALSE(all.get("minecraft:igloo/middle"));  // (its filter has taken the jar's away)
     EXPECT_TRUE(all.get("minecraft:igloo/bottom"));
     const u32 asked = pack->asked;
@@ -339,6 +343,7 @@ TEST(Templates, TheWorldsOwnComeBeforeThePacksAndTheJars) {
     EXPECT_EQ(std::ranges::count(names, "minecraft:igloo/top"), 1);
     EXPECT_EQ(std::ranges::count(names, "pack:hut"), 1);
     EXPECT_EQ(std::ranges::count(names, "minecraft:igloo/bottom"), 1);
+    EXPECT_EQ(std::ranges::count(names, "minecraft:igloo/middle"), 0);  // (a filter has it)
     EXPECT_LT(std::ranges::find(names, "minecraft:broken"), std::ranges::find(names, "minecraft:igloo/bottom"));
     EXPECT_EQ(std::ranges::count_if(names, [](const std::string& n) { return n.contains("ame") && n.contains("No"); }), 0);
 }
@@ -385,6 +390,57 @@ TEST(Templates, WhatIsSavedIsThereAndOnlyTheLast) {
     ASSERT_TRUE(loose.put("minecraft:hut", of_one(blk::kStone)));
     EXPECT_TRUE(loose.save("minecraft:hut", loose.begin_save("minecraft:hut", loose.get("minecraft:hut")), why));
     EXPECT_EQ(state_of(loose.get("minecraft:hut")), blk::kStone);
+}
+
+// TemplateSource.readStructure: DataFixTypes.STRUCTURE.updateToCurrentVersion, whatever of an older version it is.
+TEST(Templates, AnOlderFileIsBroughtUpToThisVersion) {
+    TempDir dir;
+    Templates all;
+    all.open(dir.path, true);
+    const Bytes stick = compound({s("id", "minecraft:stick"), entry(1, "Count", {5}), entry(1, "Slot", {3})});
+    put_file(dir.path + "/generated/minecraft/structure/old.nbt",
+             file({i("DataVersion", 3465), ints("size", 1, 1, 1),
+                   l("palette", 10,
+                     {compound({s("Name", "minecraft:chest"),
+                                c("Properties", {s("facing", "east"), s("type", "single"), s("waterlogged", "false")})})}),
+                   l("blocks", 10, {tagged(0, 0, 0, 0, {s("id", "minecraft:chest"), l("Items", 10, {stick})})})}));
+    const Templates::Ptr t = all.get("minecraft:old");
+    ASSERT_TRUE(t);
+    ASSERT_EQ(t->palettes.at(0).size(), 1u);
+    const LooseTemplate::Block& chest = t->palettes[0][0];
+    EXPECT_EQ(world::block_of(chest.state), world::block_of(blk::kChest));
+    ASSERT_NE(chest.tag, -1);
+    nbt::Doc doc;
+    ASSERT_EQ(doc.parse(t->tags.at(static_cast<usize>(chest.tag)), nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    const nbt::Tag item = *doc.root().get("Items").elements().begin();
+    EXPECT_EQ(item.get("count").type, nbt::kInt);
+    EXPECT_EQ(item.get("count").as_int(), 5);
+    EXPECT_FALSE(item.get("Count"));
+}
+
+// What takes more of a tick than it has: a file of some size, that nobody has read yet.
+TEST(Templates, WhichOnesTakeLongToRead) {
+    TempDir dir;
+    Templates all;
+    all.open(dir.path, true);
+    Bytes noise(8192);
+    u32 x = 1;
+    for (u8& b : noise) b = static_cast<u8>((x = x * 1664525 + 1013904223) >> 24);
+    auto t = of_one(blk::kStone);
+    t->palettes[0][0].tag = 0;
+    t->tags.push_back(root(10, compound({entry(7, "x", be32(static_cast<u32>(noise.size())) + noise)})));
+    put_file(dir.path + "/generated/minecraft/structure/big.nbt", saved(*t));
+    put_file(dir.path + "/generated/minecraft/structure/small.nbt", saved(*of_one(blk::kStone)));
+    EXPECT_TRUE(all.takes_long("minecraft:big"));
+    EXPECT_FALSE(all.takes_long("minecraft:small"));
+    EXPECT_FALSE(all.takes_long("minecraft:igloo/top"));
+    EXPECT_FALSE(all.takes_long("minecraft:none"));
+    ASSERT_TRUE(all.get("minecraft:big"));
+    EXPECT_FALSE(all.takes_long("minecraft:big"));  // in memory
+    all.clear();
+    EXPECT_TRUE(all.takes_long("minecraft:big"));
+    all.begin_save("minecraft:big", of_one(blk::kStone));
+    EXPECT_FALSE(all.takes_long("minecraft:big"));  // on its way to the disk
 }
 
 // What is written can be read again: at the limit it is there, one byte over it there is no file, and what was there stays.
@@ -449,12 +505,14 @@ TEST(Templates, TwoThreadsSaveOneName) {
 // onResourceManagerReload while somebody looks for one: what the old packs had is that answer, and is not kept.
 TEST(Templates, ATemplateOfTheOldPacksIsNotKeptOverAReload) {
     struct Pack final : Templates::Packs {
-        Has read(std::string_view, std::vector<u8>& gzipped) override {
+        Has read(std::string_view, std::vector<u8>& gzipped, std::string&) const override {
             if (then) then();
             world::deflate_gzip(saved(*of_one(state)), gzipped);
             return Has::kOne;
         }
-        void each(const std::function<void(std::string_view)>&) override {}
+        u64 length(std::string_view) const override { return 0; }
+        bool took_away(std::string_view) const override { return false; }
+        void each(const std::function<void(std::string_view)>&) const override {}
         u16 state = blk::kStone;
         std::function<void()> then;
     };

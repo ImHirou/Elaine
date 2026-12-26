@@ -55,6 +55,9 @@ class PackFiles {
     // `most`: how large it may be, there and unpacked.
     bool read(const PackFile& file, Allowance& may, std::string& out, std::string& why, u64 most = kMostFile) const;
 
+    // How long it is as it lies there; nought: that cannot be told.
+    u64 length(const PackFile& file) const;
+
   private:
     bool walk(const std::string& under, u32 deep, Allowance& may, std::vector<PackFile>& out, std::string& why) const;
 

@@ -50,6 +50,8 @@ struct Parts {
     bool operator==(const Parts&) const = default;
 };
 
+struct Templates;  // where the templates of `structure/` lie (server/packs/templates.hpp)
+
 struct Library {
     u32 version = 0;  // another for each that is made: whoever keeps something worked out of one compares it
     // function-permission-level: what the lines of its functions may do. They were read with it, a macro's line is read with it
@@ -72,6 +74,7 @@ struct Library {
     // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
     // this, when all above is in it. Empty: none is.
     std::vector<bool> tables_changed;
+    std::shared_ptr<const Templates> templates;  // null: no pack touches any, and what there is is the jar's
 
     // By an id in full; null: there is none.
     const Function* function(std::string_view id) const;
