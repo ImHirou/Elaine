@@ -26,6 +26,7 @@
 #include "server/items/jar_loot.hpp"
 #include "text/component.hpp"
 #include "world/block.hpp"
+#include "worldgen/locate.hpp"
 
 // (NBT that is changed along a path: `copy_custom_data`. It comes with `/data modify`; until it is there nothing is copied.)
 #if __has_include("nbt/tree.hpp")
@@ -961,8 +962,10 @@ bool read_map(LootReading& r, nbt::Tag in, ItemModifier& out) {
     const nbt::Tag to = in.get("destination"), zoom = in.get("zoom"), radius = in.get("search_radius");
     if (!to) return r.missing("destination");
     if ((zoom && !zoom.numeric()) || (radius && !radius.numeric())) return r.no("Not a number: zoom, search_radius");
-    out.map.zoom = zoom ? static_cast<i8>(zoom.as_int()) : 2;
-    out.map.radius = radius ? radius.as_int() : 50;
+    // (Any byte and any int in vanilla. A map of more than MapItemSavedData.MAX_SCALE is none this server draws or keeps, and one
+    // search keeps all that wait behind it waiting: no further than `/locate` looks.)
+    out.map.zoom = std::clamp<i32>(zoom ? static_cast<i8>(zoom.as_int()) : 2, 0, 4);
+    out.map.radius = std::min(radius ? radius.as_int() : 50, worldgen::Search::kMaxRadius);
     const i32 mansion = registry_entry("minecraft:map_decoration_type", "minecraft:mansion");
     out.map.decoration = static_cast<u32>(std::max(mansion, 0));
     return read_entries(r, to, "minecraft:worldgen/structure", out.map.structures) &&

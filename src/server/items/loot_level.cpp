@@ -329,7 +329,10 @@ struct Game::Tables::Level final : LootLevel {
         return Scores::resolve(g, text, source, r, nullptr);
     }
     ItemStack make_map(const ItemStack& stack, const MapWanted& map, const double (&at)[3]) override {
-        const BlockPos from{floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
+        // (Anywhere, by a line: held to where every place the search may come to is an int still, as `/locate` holds it.)
+        constexpr i32 kFarthest = 2'000'000'000;
+        const BlockPos from{std::clamp(floor_int(at[0]), -kFarthest, kFarthest), floor_int(at[1]),
+                            std::clamp(floor_int(at[2]), -kFarthest, kFarthest)};
         const auto same = [&](const MapPlace& p) {
             return p.from == from && p.wanted.structures == map.structures && p.wanted.radius == map.radius &&
                    p.wanted.skip == map.skip;

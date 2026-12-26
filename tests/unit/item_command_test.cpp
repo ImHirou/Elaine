@@ -408,6 +408,26 @@ TEST(ItemModifiers, DrawNoMoreThanALineMay) {
     EXPECT_FALSE(spent("{type:set_count,count:9}", of("stone"), 1000));
 }
 
+// A map is of a scale from 0 to 4, wherever its number comes from: `128 * (1 << 25)` is nought, and something is divided by it.
+TEST(ItemModifiers, AMapIsOfAScaleThereIs) {
+    const auto read = [](std::string_view more) {
+        cmd::Value how;
+        cmd::Error err;
+        u32 cursor = 0;
+        const std::string text = "{type:exploration_map,destination:mansion" + std::string(more) + "}";
+        EXPECT_TRUE(cmd::parse_loot(text, cursor, nullptr, cmd::Type::kLootModifier, how, err)) << err.message.plain();
+        return how.modifier->map;
+    };
+    EXPECT_EQ(read("").zoom, 2);
+    EXPECT_EQ(read(",zoom:4").zoom, 4);
+    EXPECT_EQ(read(",zoom:25").zoom, 4);
+    EXPECT_EQ(read(",zoom:-1").zoom, 0);
+    EXPECT_EQ(read(",zoom:200").zoom, 0);  // (a byte: -56)
+    EXPECT_EQ(read("").radius, 50);
+    EXPECT_EQ(read(",search_radius:2147483647").radius, 100);
+    EXPECT_EQ(read(",search_radius:-1").radius, -1);
+}
+
 TEST(ItemModifiers, AreOnCondition) {
     const ItemStack stone = of("stone");
     const auto on = [&](const std::string& condition, Script script = {}, bool raining = false) {
