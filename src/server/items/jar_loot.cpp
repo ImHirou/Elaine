@@ -41,7 +41,8 @@ struct Jar {
 enum Kind : u32 { kTables, kPredicates, kInts, kFloats, kKinds };  // (gen_loot_data.REGISTRIES)
 
 const Jar& jar(Kind kind) {
-    static const std::vector<Jar> jars = [] {
+    // (Never taken down: what has been read of it - read_once - stays for good, and hangs in it.)
+    static const std::vector<Jar>& jars = *new const std::vector<Jar>([] {
         std::vector<Jar> made(kKinds);
         proto::Reader in(data::kBlob, sizeof data::kBlob);
         for (Jar& j : made) {
@@ -56,7 +57,7 @@ const Jar& jar(Kind kind) {
         if (!in.ok || in.remaining() != 0 || made[kTables].all.size() != data::kTables)
             std::abort();  // generated data is corrupt
         return made;
-    }();
+    }());
     return jars[kind];
 }
 
