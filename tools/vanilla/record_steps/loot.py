@@ -226,7 +226,7 @@ def modifiers(p) -> list:
 
 def numbers(p) -> list:
     out: list = []
-    for text in ("7", "-3", "2.9", "{type:abs,input:-4}", "{type:abs,input:-2147483648}", "{type:negate,input:4}", "{type:negate,input:-2147483648}", "{type:add,inputs:[1,2,3]}",
+    for text in ("7", "-3", "2.9", "+7", "+2.9", "7b", "[7]", "{type:abs,input:-4}", "{type:abs,input:-2147483648}", "{type:negate,input:4}", "{type:negate,input:-2147483648}", "{type:add,inputs:[1,2,3]}",
                  "{type:add,inputs:[2147483647,1]}", "{type:mul,inputs:[2,3,4]}", "{type:mul,inputs:[]}", "{type:avg,inputs:[1,2,4]}", "{type:avg,inputs:[]}", "{type:max,inputs:[1,9]}",
                  "{type:max,inputs:[]}", "{type:min,inputs:[]}", "{type:sub,left:1,right:9}", "{type:sub,left:-2147483648,right:1}", "{type:div,left:-7,right:2}",
                  "{type:div,left:-2147483648,right:-1}", "{type:floor_div,left:-7,right:2}", "{type:floor_div,left:-2147483648,right:-1}", "{type:mod,left:-7,right:2}",
@@ -238,7 +238,7 @@ def numbers(p) -> list:
                  "{type:conditional,condition:{type:killed_by_player},on_true:1}", "{type:number_dispatcher,cases:[]}", "{type:number_dispatcher,cases:[],default:4}",
                  "{type:weighted_list,distribution:[{data:3,weight:1}]}", "{type:weighted_list,distribution:[]}", "{type:nonsense}", "{}", "nonsense", "minecraft:brewing/uses_default", "\"minecraft:brewing/uses_default\""):
         played(p, out, (f"compute default integer {text}",))
-    for text in ("{type:ceil,input:3000000000.0f}", "{type:floor,input:3000000000.0f}", "{type:round,input:3000000000.0f}", "2.5", "2", "-2.5", "2.5 10", "0.1 3", "{type:sqrt,input:2}", "{type:sqrt,input:-1}", "{type:length,inputs:[3,4]}", "{type:round,input:-2.5}", "{type:round,input:2.5}",
+    for text in ("{type:ceil,input:3000000000.0f}", "{type:floor,input:3000000000.0f}", "{type:round,input:3000000000.0f}", "2.5", "2", "-2.5", "2.5 10", "0.1 3", "+2.5", "+2", "+2.5 10", "+0.1 3", "{type:sqrt,input:2}", "{type:sqrt,input:-1}", "{type:length,inputs:[3,4]}", "{type:round,input:-2.5}", "{type:round,input:2.5}",
                  "{type:truncate,input:-2.7}", "{type:floor,input:-2.2}", "{type:ceil,input:2.2}", "{type:cos,input:1}", "{type:sin,input:1}", "{type:div,left:1,right:0}",
                  "{type:mod,left:5.5,right:2}", "{type:mod,left:1,right:0}", "{type:pow,base:2,exponent:0.5}", "{type:pow,base:0,exponent:0}", "{type:from_int,input:7}",
                  "{type:avg,inputs:[]}", "{type:max,inputs:[]}", "{type:mul,inputs:[1e30,1e30]}", "1e20", "nonsense", "minecraft:cooking/fast_speed_multiplier"):
