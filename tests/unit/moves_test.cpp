@@ -11,7 +11,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -376,6 +378,109 @@ TEST_P(Shapes, NobodyWhoStoopsIsPutBack) {
     }
     EXPECT_GT(low, 500u);
 }
+namespace {
+
+// What comes up under somebody: a shulker box's lid, a piston's head - as the server has it, or a client some ticks behind.
+struct Rises {
+    const bool lid;
+    Place p;
+    float progress = 0;
+
+    explicit Rises(bool is_lid) : lid(is_lid) {
+        p.put(0, 0, 0, lid ? "minecraft:shulker_box" : "minecraft:piston[extended=false,facing=up]");
+        p.dim.set_moving_shapes(
+            [](const void* self, i32, i32, i32, BlockState, double out[][6]) {
+                const Rises& r = *static_cast<const Rises*>(self);
+                const double up = static_cast<double>(r.progress);
+                const double box[6] = {0.0, kGround + (r.lid ? 0.0 : up), 0.0, 1.0, kGround + 1.0 + (r.lid ? 0.5 * up : up), 1.0};
+                for (u32 a = 0; a < 6; ++a) out[0][a] = box[a];
+                return 1;
+            },
+            this);
+    }
+    void begins() {
+        if (!lid) p.put(0, 0, 0, "minecraft:piston[extended=true,facing=up]"), p.put(0, 1, 0, "minecraft:moving_piston");
+    }
+    // ShulkerBoxBlockEntity.moveCollidedEntities, PistonMovingBlockEntity's: how far it takes who stands at `y`.
+    double tick(double y) {
+        if (progress >= 1.0f) return 0;
+        const float was = progress;
+        progress = std::min(progress + (lid ? 0.1f : 0.5f), 1.0f);
+        const double by = static_cast<double>(progress - was), top = kGround + 1.0 + static_cast<double>(progress);
+        progress = was;  // (it goes on when it has pushed)
+        return lid ? by + 0.01 : top > y ? std::min(top - y, by) + 0.01 : 0.0;
+    }
+    void goes_on() { progress = std::min(progress + (lid ? 0.1f : 0.5f), 1.0f); }
+};
+
+// Who is told, and where, that it is not where it says: in which tick of the server's.
+std::string put_back_on(bool lid, int behind) {
+    Rises server(lid), client(lid);
+    Told t;
+    Client c;
+    t.stands(server.p, 0.5, kGround + 1.0, 0.5);
+    c.walks(false, false, false);
+    c.keys.zza = 0;
+    c.put(0.5, kGround + 1.0, 0.5);
+    for (int i = 0; i < 3; ++i) c.tick(client.p);
+    server.begins();
+    std::string out;
+    std::optional<std::array<double, 3>> said;  // (what is on its way: LocalPlayer.sendPosition)
+    bool stands = true;
+    for (int tick = 0; tick < 14; ++tick) {
+        bool back = false;
+        if (said) {  // what came since the tick before
+            back = t.says(server.p, (*said)[0], (*said)[1], (*said)[2], stands).put_back;
+            if (back) t.own.on_ground = t.own.stands = false;  // (...and it has answered)
+        }
+        t.tick(server.p);
+        const double at[3] = {t.m.pos[0], t.m.pos[1], t.m.pos[2]};
+        if (const double up = server.tick(at[1]); up > 0) {  // Game::move_entity
+            phys::Body b = t.b;
+            b.on_ground = t.own.on_ground;
+            phys::World w = server.p.around();
+            phys::move(w, t.kind, t.m, b, 0, up, 0);
+            t.own.on_ground = b.on_ground, t.own.stands = false, t.b.vertical_collision_below = b.vertical_collision_below;
+        }
+        server.goes_on();
+        if (back) {
+            char line[32];
+            std::snprintf(line, sizeof line, "%d:%.4f ", tick, at[1] - kGround);
+            out += line;
+            c.put(at[0], at[1], at[2]);
+        }
+        if (tick < behind) continue;
+        if (tick == behind) client.begins();
+        c.tick(client.p);
+        said.reset();
+        if (std::fabs(c.m.pos[1] - c.said[1]) > 2.0e-4)
+            said = {c.m.pos[0], c.m.pos[1], c.m.pos[2]}, c.said[1] = c.m.pos[1];
+        else if (stands != c.b.on_ground)
+            said = {t.m.pos[0], t.m.pos[1], t.m.pos[2]};
+        stands = c.b.on_ground;
+        if (const double up = client.tick(c.m.pos[1]); up > 0) {
+            phys::World w = client.p.around();
+            phys::move(w, c.kind, c.m, c.b, 0, up, 0);
+        }
+        client.goes_on();
+    }
+    return out;
+}
+
+}  // namespace
+
+// Who stands on what comes up is lifted by the server and by its own client, some ticks apart, and says what the client makes of
+// it: a vanilla server puts it back all the same, wherever the way it says ends in what has come up further here by then. As
+// often as here, and to the same places: recorded there (record_steps/moves.py, "moves_lifted").
+TEST(Moves, WhoIsLiftedIsPutBackAsOftenAsByVanilla) {
+    const char* const lid[] = {"2:1.2200 5:1.3616 8:1.5032 ", "3:1.3300 7:1.4264 10:1.5680 ", "4:1.4400 8:1.5364 12:1.5227 ",
+                               "5:1.5500 9:1.6464 ", "6:1.6600 11:1.5258 "};
+    for (int behind = 0; behind < 5; ++behind) {
+        EXPECT_EQ(put_back_on(true, behind), lid[behind]) << behind;
+        EXPECT_EQ(put_back_on(false, behind), std::to_string(behind + 2) + ":2.0100 ") << behind;
+    }
+}
+
 INSTANTIATE_TEST_SUITE_P(Moves, Shapes, testing::Range(0u, 8u));
 
 namespace {

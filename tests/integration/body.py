@@ -107,12 +107,19 @@ def meet(a: tuple, b: tuple, by: float = 0.0) -> bool:
 
 
 class Blocks:
-    """What stands about a client: `block(pos)` is the state there (None: no chunk)."""
+    """What stands about a client: `asks(pos)` is the state there (None: no chunk) - asked once a tick at the most."""
 
-    def __init__(self, block):
-        self.block = block
+    def __init__(self, asks):
+        self.asks = asks
+        self.known: dict = {}
         self.walls: list[tuple] = []        # the boxes of who is a wall himself: a boat, a shulker
         self.water: tuple = ()              # the states that are a source of water (all the water that a body knows)
+
+    def block(self, pos: tuple) -> int | None:
+        state = self.known.get(pos, -1)
+        if state == -1:
+            state = self.known[pos] = self.asks(pos)
+        return state
 
     def shapes(self, box: tuple, who: "Body | None" = None) -> list:
         """BlockCollisions: (its y coordinates, its boxes) of every shape that `box` meets, where they stand."""
@@ -222,10 +229,13 @@ class Body:
 
     def take_pose(self) -> None:
         """Player.updatePlayerPose, the last thing of its tick: what it would be in, or crouching if that has no room, or lying."""
-        if not self.poses or not self._has_room(LIES):
+        if not self.poses:
             return
         wants = LIES if self.swims else CROUCHES if self.sneaks else STANDS
-        self.pose = wants if self._has_room(wants) else CROUCHES if self._has_room(CROUCHES) else LIES
+        if self._has_room(wants):       # (and so for the lower ones)
+            self.pose = wants
+        elif self._has_room(LIES):
+            self.pose = CROUCHES if self._has_room(CROUCHES) else LIES
 
     def water(self) -> tuple[float, bool]:
         """EntityFluidInteraction.update: how deep it is in water that stands, and whether its eyes are."""
@@ -363,6 +373,7 @@ class Body:
     def tick(self) -> None:
         """A tick of LocalPlayer's: baseTick (updateFluidInteraction, updateSwimming), aiStep with applyInput in it, updatePlayerPose. (Who
         sprints goes on: what stops a sprint is no matter of where one goes.)"""
+        self.blocks.known.clear()
         under = self.eyes_in_water      # (isUnderWater goes by what the tick before found: wasEyeInWater)
         deep, self.eyes_in_water = self.water() if self.blocks.water else (0.0, False)
         wet = deep > 0
@@ -370,9 +381,10 @@ class Body:
             self.fell = 0.0
         self.swims = self.poses and self.sprints and wet and (self.swims or under and self._is_water(*(math.floor(v) for v in self.pos)))
         # "crouching = !flying && !isSwimming() && !isPassenger() && canPlayerFit...(CROUCHING) && (isShiftKeyDown() || ...!canPlayerFit...(STANDING))"
-        slowly = self.sneaks
-        if self.poses and not self.swims:
-            slowly = (self._has_room(CROUCHES) and (self.sneaks or not self._has_room(STANDS))) or self.pose is LIES and not wet
+        # - or it crawls (isVisuallyCrawling). (What there is room for its last tick has found: its pose says it.)
+        slowly = self.sneaks or self.pose is CROUCHES
+        if self.pose is LIES:
+            slowly = not wet or not self.swims and self._has_room(CROUCHES) and (self.sneaks or not self._has_room(STANDS))
         if wet and self.sneaks:         # goDownInWater
             self.vel[1] -= 0.03999999910593033
         self.delay = max(self.delay - 1, 0)

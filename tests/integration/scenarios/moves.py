@@ -496,7 +496,7 @@ def _moves_walks(srv: Server, clients: tuple, names: tuple, runs: list, ticks: i
             assert [tp["pos"] for tp in told] == [at], (what, told)
             one = client_body.Body(client_body.Blocks(c.block_at), at, **size)
             one.blocks.walls += walls
-            one.blocks.water = (mc.BLOCK["kWater"],)
+            one.blocks.water = tuple(state for state in [mc.BLOCK["kWater"]] if c.block_at(tuple(map(math.floor, at))) == state)
             client_body.keys(one, turned, held)
             c.send("player_input", bytes([(0x20 if one.sneaks else 0) | (0x10 if one.jumps else 0) | (0x40 if one.sprints else 0) | 1]))
             c.send("player_command", varint(c.entity_id) + varint(1 if one.sprints else 2) + varint(0))

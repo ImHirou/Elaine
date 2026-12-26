@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What a client says of its place, and what a server says to that (docs/conventions/physics.md, "What a client says of its place"): walks
-by the client's own rules over a block of every kind (tests/integration/body.py) - nobody may be put back on one server who is not on the
-other -, claims that no body makes good, who hangs in the air, and the same of what a player steers. `compare.py records_probe -k moves`."""
+by the client's own rules over a block of every kind (tests/integration/body.py), where it is low and under water - nobody may be put back on
+one server who is not on the other -, claims that no body makes good, who is lifted by a piston or a lid some ticks before its client knows,
+who hangs in the air, and the same of what a player steers. `compare.py records_probe -k moves`."""
 import json
+import math
 import struct
 
 import body as client_body
 import mcproto as mc
 
-PARTS = {"moves_walks", "moves_claims", "moves_aloft", "moves_steered"}
+PARTS = {"moves_walks", "moves_low", "moves_claims", "moves_lifted", "moves_aloft", "moves_steered"}
 
 STOPPED = 0.30000001192092896       # half as wide as a player is: how near its middle comes to a wall
 TWO = [((3, 0, 0), "stone"), ((3, 1, 0), "stone")]              # a wall two high, west to east at 3
@@ -122,57 +124,92 @@ def record(p) -> dict:
         goes(client, at, stands)
         p.sync()
 
+    def b_is_high(at: tuple) -> dict:
+        """How high B stands to the server, by a box that finds only an entity that it meets (EntitySelectorOptions: dx, dy, dz)."""
+        x, y, z = at
+        return {top: "notfound" not in where(f"@e[name={b.name},x={x - 0.1},y={y + top},z={z - 0.1},dx=0,dy=0,dz=0,limit=1]") for top in (0.3, 1.0, 1.7)}
+
     home = {c: place(-2, 0, 2 * i) for i, c in enumerate((a, b))}
 
     # ---------------------------------------------------------------- by the rules
-    if wants("moves_walks"):
-        steps = out["moves_walks"]
-        lines("effect give @a minecraft:resistance infinite 4 true", *(f"gamemode survival {c.name}" for c in (a, b)))
-        seen = {c: watched(c) for c in (a, b)}
-        for first in range(0, len(client_body.LED_OVER), 44):
-            swept()
-            corners = {name: (-28 + 5 * (i % 11), -28 + 13 * (i // 11)) for i, name in enumerate(client_body.LED_OVER[first:first + 44])}
-            put([((x + dx, dy, z + dz), what) for name, (x, z) in corners.items() for (dx, dy, dz), what in client_body.track(name)])
+    def begin_walks() -> dict:
+        lines("effect give @a minecraft:resistance infinite 4 true", "effect give @a minecraft:water_breathing infinite 0 true",
+              *(f"gamemode survival {c.name}" for c in (a, b)))
+        return {c: watched(c) for c in (a, b)}
+
+    def walks(steps: list, seen: dict, runs: list, ticks: int = 42) -> None:
+        """(what it is led through, how, from where, how it is turned, its keys) of each: two at a time, each by a body of its own."""
+        for two in zip(runs[::2], runs[1::2]):
+            bodies = []
+            for c, (_, _, at, turned, held) in zip((a, b), two):
+                p.lock.console("tp %s %r %r %r 0 0" % (c.name, *place(*at)))
             p.sync()
-            runs = [(name, way, (x + dx, dy, z + dz), turned, held) for name, (x, z) in corners.items()
-                    for way, (dx, dy, dz), turned, held in client_body.WAYS]
-            for two in zip(runs[::2], runs[1::2]):
-                bodies = []
-                for c, (_, _, at, turned, held) in zip((a, b), two):
-                    p.lock.console("tp %s %r %r %r 0 0" % (c.name, *place(*at)))
-                p.sync()
-                for c, (_, _, at, turned, held) in zip((a, b), two):
-                    one = client_body.Body(client_body.Blocks(block), place(*at))
-                    client_body.keys(one, turned, held)
-                    c.send("player_input", bytes([1 | (0x10 if one.jumps else 0) | (0x20 if one.sneaks else 0) | (0x40 if one.sprints else 0)]))
-                    c.send("player_command", mc.varint(c.entity_id) + mc.varint(1 if one.sprints else 2) + mc.varint(0))
-                    bodies.append(one)
-                    seen[c].clear()
-                p.sync()
-                back: list = [[], []]
-                for tick in range(42):
-                    for c, one, log in zip((a, b), bodies, back):
-                        if seen[c]:
-                            log.append((tick, *(round(v, 4) for v in seen[c][-1])))
-                            one.put(seen[c][-1])
-                            seen[c].clear()
-                        one.tick()
-                        packet = one.packet()
-                        if packet:
-                            c.pos = list(one.pos)
-                            c.send(*packet)
-                        c.tick_end()
-                    p.lock.mark()
-                p.sync()
-                for c, one, log, (name, way, *_) in zip((a, b), bodies, back, two):
-                    steps.append((f"{name}: {way}", {"put back": log + [("behind it", *spot) for spot in seen[c]], "where": where(c)}))
+            for c, (_, _, at, turned, held) in zip((a, b), two):
+                one = client_body.Body(client_body.Blocks(block), place(*at))
+                one.blocks.water = tuple(state for state in [mc.BLOCK["kWater"]] if block(tuple(math.floor(v) for v in place(*at))) == state)
+                client_body.keys(one, turned, held)
+                c.send("player_input", bytes([1 | (0x10 if one.jumps else 0) | (0x20 if one.sneaks else 0) | (0x40 if one.sprints else 0)]))
+                c.send("player_command", mc.varint(c.entity_id) + mc.varint(1 if one.sprints else 2) + mc.varint(0))
+                bodies.append(one)
+                seen[c].clear()
+            p.sync()                # (it stoops as its place has it, on either side: a player's ticks are the connection's)
+            back: list = [[], []]
+            for tick in range(ticks):
+                for c, one, log in zip((a, b), bodies, back):
+                    if seen[c]:
+                        log.append((tick, *(round(v, 4) for v in seen[c][-1])))
+                        one.put(seen[c][-1])
+                        seen[c].clear()
+                    one.tick()
+                    packet = one.packet()
+                    if packet:
+                        c.pos = list(one.pos)
+                        c.send(*packet)
+                    c.tick_end()
+                p.lock.mark()
+            p.sync()
+            for c, one, log, (name, way, *_) in zip((a, b), bodies, back, two):
+                steps.append((f"{name}: {way}", {"put back": log + [("behind it", *spot) for spot in seen[c]], "where": where(c)}))
+
+    def end_walks() -> None:
         for c in (a, b):
             c.send("player_input", b"\x00")
+            c.send("player_command", mc.varint(c.entity_id) + mc.varint(2) + mc.varint(0))
             del c._put
             p.console(f"gamemode creative {c.name}")
             sent(c, home[c])
         lines("effect clear @a")
         swept()
+
+    if wants("moves_walks"):
+        seen = begin_walks()
+        for first in range(0, len(client_body.LED_OVER), 44):
+            swept()
+            corners = {name: (-28 + 5 * (i % 11), -28 + 13 * (i // 11)) for i, name in enumerate(client_body.LED_OVER[first:first + 44])}
+            put([((x + dx, dy, z + dz), what) for name, (x, z) in corners.items() for (dx, dy, dz), what in client_body.track(name)])
+            p.sync()
+            walks(out["moves_walks"], seen, [(name, way, (x + dx, dy, z + dz), turned, held) for name, (x, z) in corners.items()
+                                             for way, (dx, dy, dz), turned, held in client_body.WAYS])
+        end_walks()
+
+    if wants("moves_low"):
+        # Each tick of a client's has one of the server's behind it here (mark): who stoops does so by both of them.
+        seen = begin_walks()
+        swept()
+        low = {name: (-28 + 5 * (i % 11), -28 + 15 * (i // 11)) for i, name in enumerate(client_body.LOW_OVER)}
+        wet = {name: (-28 + 5 * i, 6) for i, name in enumerate(("stone", "oak_slab[type=top]"))}
+        put([((x + dx, dy, z + dz), what) for lay, corners in ((client_body.passage, low), (client_body.basin, wet)) for name, (x, z) in corners.items()
+             for (dx, dy, dz), what in lay(name)])
+        p.sync()
+        walks(out["moves_low"], seen, [(name, way, (x + dx, dy, z + dz), turned, held) for ways, corners in ((client_body.STOOPS, low), (client_body.SWIMS, wet))
+                                       for name, (x, z) in corners.items() for way, (dx, dy, dz), turned, held in ways], 50)
+        for y in (0, 1):
+            swept()
+            put([((1, i, 0), "scaffolding[distance=0]") for i in range(4)])
+            sent(b, place(1.5, y, 0.5))
+            p.run(2)
+            out["moves_low"].append((f"in a scaffold, {y} up", {"where": where(b), "as high as": b_is_high(place(1.5, y, 0.5))}))
+        end_walks()
 
     # ---------------------------------------------------------------- what no body makes good
     if wants("moves_claims"):
@@ -294,6 +331,109 @@ def record(p) -> dict:
         steps.append(("the answer to a teleport is behind the wall", {"put back": len(seen_b), "where": where(b)}))
         del b._put
         p.console(f"gamemode creative {b.name}")
+        sent(b, home[b])
+        swept()
+
+    # ---------------------------------------------------------------- what lifts it, before its client knows
+    if wants("moves_lifted"):
+        steps = out["moves_lifted"]
+        lines(f"gamemode survival {b.name}", f"effect give {b.name} minecraft:resistance infinite 4 true")
+        seen_b = watched(b)
+        sequence = [0]
+
+        def opens() -> None:                    # A looks into the box
+            sequence[0] += 1
+            a.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*p.at(1, 0, 0)) + mc.varint(4) + struct.pack(">fff", 0.0, 0.5, 0.5) + b"\x00\x00" +
+                   mc.varint(sequence[0]))
+            p.sync()
+
+        def powers() -> None:
+            put([((0, 0, 0), "redstone_block")])
+
+        class Lifted(client_body.Body):
+            """A client on what comes up under it: its own piston's head, or lid, begins when it hears of it, and pushes it when it has been and
+            has said where it is (ClientLevel: tickEntities, then the block entities': PistonMovingBlockEntity.moveCollidedEntities,
+            ShulkerBoxBlockEntity's)."""
+
+            def __init__(self, y: float, lid: bool, throws: bool):
+                x, self.floor, z = place(1, 0, 0)
+                grass = mc.BLOCK["kGrassBlock"]
+                super().__init__(client_body.Blocks(lambda at: grass if at[1] < self.floor else 0), place(1.5, y, 0.5))
+                self.from_y, self.lid, self.throws, self.progress = y, lid, throws, 0.0
+                self.blocks.walls = [(x, self.floor, z, x + 1.0, self.floor + y, z + 1.0)]
+                self.take_pose()
+
+            def _rises(self, to: float) -> None:
+                x0, y0, z0, x1, _, z1 = self.blocks.walls[0]
+                self.blocks.walls = [(x0, y0, z0, x1, self.floor + self.from_y + to, z1)]
+
+            def comes_up(self) -> None:
+                if self.progress >= 1.0:
+                    return
+                was, self.progress = self.progress, min(client_body.f32(self.progress + (client_body.f32(0.1) if self.lid else 0.5)), 1.0)
+                up = self.progress - was
+                if not self.lid:
+                    up = min(self.floor + self.from_y + self.progress - self.pos[1], up)
+                if self.lid or up > 0:
+                    own = self.vel
+                    self.vel = [0.0, up + 0.01, 0.0]        # (Entity.move, of what is pushed: its speed is what it was)
+                    self.move()
+                    self.vel = [own[0], 1.0 if self.throws else own[1], own[2]]
+                self._rises(self.progress * 0.5 if self.lid else self.progress)
+        for name, blocks, y, starts, throws in (
+                ("the lid of a box", [((1, 0, 0), "shulker_box")], 1.0, opens, False),
+                ("a piston", [((1, 0, 0), "piston[facing=up]")], 1.0, powers, False),
+                ("a stone on a piston", [((1, 0, 0), "piston[facing=up]"), ((1, 1, 0), "stone")], 2.0, powers, False),
+                ("a slime block on a piston", [((1, 0, 0), "piston[facing=up]"), ((1, 1, 0), "slime_block")], 2.0, powers, True)):
+            for behind in range(-1, 5):
+                swept()
+                put(blocks)
+                sent(a, home[a])
+                sent(b, place(1.5, y, 0.5))
+                p.run(2)
+                seen_b.clear()
+                one = Lifted(y, starts is opens, throws)
+                for _ in range(3):              # (it stands: as fast as who does)
+                    one.tick()
+                starts()
+                back, up = [], []
+                for tick in range(14 if not throws else max(behind, 0) + 7):    # (a tick of this is some of the server's loops: eighty of them in
+                    # the air, on its way up, and it would be out)
+                    p.run(1)
+                    if seen_b:
+                        back.append((tick, round(seen_b[-1][1] - one.floor, 6)))
+                        one.put(seen_b[-1])
+                        seen_b.clear()
+                    if tick < behind or behind < 0:
+                        continue
+                    one.tick()
+                    up.append(round(one.pos[1] - one.floor, 6))
+                    packet = one.packet()
+                    if packet:
+                        b.pos = list(one.pos)
+                        b.send(*packet)
+                    b.tick_end()
+                    one.comes_up()
+                p.sync()
+                steps.append((f"{name}, " + ("and its client says nothing" if behind < 0 else f"{behind} ticks before its client knows"),
+                              {"said": up, "put back": back + [round(at[1] - one.floor, 6) for at in seen_b], "where": where(b)}))
+                goes(b, (one.pos[0], one.pos[1] - 0.3, one.pos[2]), 0)          # (...and it comes down)
+        # The top of a boat: a client knows its place as it was last told, to a four thousandth of a block and more as it glides there.
+        for off in (-0.003, -0.0005, -0.000009, 0.0, 0.0005, 0.003):
+            swept()
+            sent(b, place(1.5, 1.2, 0.5), 0)
+            x, y, z = place(1.5, 0, 0.5)
+            p.console(f"summon oak_boat {x} {y} {z} {{Tags:[t]}}")
+            p.run(2)
+            seen_b.clear()
+            for to in ((1.5, 0.5625 + off, 0.5), (1.6, 0.5625 + off, 0.5), (1.7, 0.5625 + off, 0.6)):
+                goes(b, place(*to), 1)
+                p.sync()
+            steps.append((f"on a boat, {off} over its top", {"put back": len(seen_b), "where": where(b)}))
+            p.console("kill @e[tag=t]")
+            p.run(22)
+        del b._put
+        lines(f"gamemode creative {b.name}", f"effect clear {b.name}")
         sent(b, home[b])
         swept()
 
