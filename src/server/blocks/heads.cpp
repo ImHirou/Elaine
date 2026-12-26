@@ -157,9 +157,9 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     // (A campfire, a chiseled bookshelf, a shelf and a pot have CONTAINER of themselves; an ender chest, a jukebox and a lectern
     // have not.)
-    const bool container = (chest_kind(kind) && kind != block_kind::kEnderChest && kind != block_kind::kJukebox &&
-                            kind != block_kind::kLectern) ||
-                           kind == block_kind::kFurnace;
+    const bool container =
+        (chest_kind(kind) && kind != block_kind::kEnderChest && kind != block_kind::kJukebox && kind != block_kind::kLectern) ||
+        kind == block_kind::kFurnace;
     const u32 keep = kept_of(*ref, kind);
     nbt::Doc doc;
     const auto read = [&](nbt::Tag t) { return t && item::value_from_nbt(type, t, out) == item::Verdict::kOk; };
@@ -200,7 +200,8 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
         return true;
     }
     // (BeaconBlockEntity's and EnchantingTableBlockEntity's: its name)
-    if ((base_container(kind) || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) && type == comp::kCustomName)
+    if ((base_container(kind) || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) &&
+        type == comp::kCustomName)
         return read(kept_entry(keep, "CustomName", doc));
     if (kind == block_kind::kBeacon && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
     // BaseContainerBlockEntity.collectImplicitComponents besides: its lock, if it has one ("lockKey.equals(NO_LOCK)":

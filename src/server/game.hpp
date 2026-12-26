@@ -331,7 +331,8 @@ class Game {
         std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
         bool went_across = false;
         u32 vehicle_told = 0;
-        bool heavy_modifiers = false;  // the log has said that what it wears has more modifiers than count (change_worn_modifiers)
+        bool heavy_modifiers =
+            false;                    // the log has said that what it wears has more modifiers than count (change_worn_modifiers)
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
         bool flying = false;          // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
@@ -4399,8 +4400,9 @@ class Game {
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit, u32 by = kNone);
     // ---- what a block drops (server/items/loot.cpp)
     // `radius`: that of an explosion whose drops decay (LootContextParams.EXPLOSION_RADIUS); null: none. `breaker`: the row of
-    // who breaks it - or, of a table that is named, of who has to do with it -, which only a data pack's table can ask about. `gone`:
-    // it is a player's to mine, and what is asked of its place is asked of what is left there (ServerPlayerGameMode.destroyBlock).
+    // who breaks it - or, of a table that is named, of who has to do with it -, which only a data pack's table can ask about.
+    // `gone`: it is a player's to mine, and what is asked of its place is asked of what is left there
+    // (ServerPlayerGameMode.destroyBlock).
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
                      std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr, u32 breaker = kNone,
                      bool gone = false);
@@ -6002,8 +6004,7 @@ class Game {
     // `one`: LootTable.getRandomItems instead - what the table makes, unsplit and in its order, of which the first
     // stack is slots[0] (what a brush brings out).
     void fill_loot(std::string_view name, i64 seed, const loot::Params& given, ItemStack* slots, MapWork* work,
-                   std::vector<u32>* dry,
-                   u32 size = Chest::kSlots, bool one = false);
+                   std::vector<u32>* dry, u32 size = Chest::kSlots, bool one = false);
     ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
     i32 map_id_of(const ItemStack& stack) const;
     Used use_empty_map(u32 pi, u32 hand);

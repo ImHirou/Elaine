@@ -807,7 +807,8 @@ void Game::shear_mooshroom(u32 row, const ItemStack& tool, u32 source) {
     entity_sound_now(row, gen::sound::kEntityMooshroomShear, source, 1.0f, 1.0f);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     const PoseSize size = size_of(row);
-    const std::vector<ItemStack> mushrooms = mob_loot(row, gen::loot::kShearMooshroom, &tool);  // (asked of the mooshroom: its colour)
+    const std::vector<ItemStack> mushrooms =
+        mob_loot(row, gen::loot::kShearMooshroom, &tool);  // (asked of the mooshroom: its colour)
     if ((row = ents_.by_slot(slot)) == kNone || convert_mob(row, entity_type::kCow) == kNone) return;
     // "level.sendParticles(ParticleTypes.EXPLOSION, getX(), getY(0.5), getZ(), 1, 0.0, 0.0, 0.0, 0.0)"
     send_particles(gen::particle::kExplosion, x, y + static_cast<double>(size.height) * 0.5, z, 1, 0.0, 0.0, 0.0, 0.0);

@@ -1384,10 +1384,10 @@ bool whole(std::string_view text, Read&& read) {
 
 namespace {
 
-// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is then
-// that name and nothing else, and what is behind it is found when the line runs -, or one written out as its DIRECT_CODEC reads
-// it: which has no name in quotes, but for a modifier and a slot source (each a list of one, then). What is wrong is said in words
-// of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
+// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is
+// then that name and nothing else, and what is behind it is found when the line runs -, or one written out as its DIRECT_CODEC
+// reads it: which has no name in quotes, but for a modifier and a slot source (each a list of one, then). What is wrong is said
+// in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
 template <class T, class Read>
 bool resource_or_id(Reader& r, const packs::Library* packs, LootRegistry registry, Read&& read, std::shared_ptr<const T>& out,
                     Error& err) {

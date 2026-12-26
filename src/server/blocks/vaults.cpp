@@ -217,8 +217,8 @@ void Game::show_vault(BlockPos pos) {
 // LootTable.getRandomItems of a table that something names - a container's, or what a mob is dressed from: of the world's
 // sequence of the table (getRandomItems(params): what a reward is), of the level's source (what a vault shows), or of a seed
 // (getRandomItems(params, seed): what an ominous trial spawner drops; a seed of nought is none, and the sequence's) - each
-// stack no larger than its item stacks. `given`: LootParams, as far as the caller has them; the jar's own tables ask for the biome of
-// the ORIGIN alone.
+// stack no larger than its item stacks. `given`: LootParams, as far as the caller has them; the jar's own tables ask for the
+// biome of the ORIGIN alone.
 void Game::roll_table(std::string_view name, LootDraws by, const loot::Params& given, std::vector<ItemStack>& out, i64 seed) {
     out.clear();
     const u32 table = loot::named_table(name);

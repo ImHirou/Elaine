@@ -1067,14 +1067,14 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     entity::Ref& by = vitals_of(row).by_player;
     const bool killer_player = by.some && (referred(by) < np || others_.who(by.id) != nullptr);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    // A pack's table - or the jar's as it is written, where the mob has a seed of its own (getLootTableSeed): what a seed gives is
-    // vanilla's to the last draw, and the rows do not draw as it does.
+    // A pack's table - or the jar's as it is written, where the mob has a seed of its own (getLootTableSeed): what a seed gives
+    // is vanilla's to the last draw, and the rows do not draw as it does.
     const entity::Cold* const own = ents_.cold(row);
     const bool seeded = own && own->death_seed != 0;
     if (UNLIKELY(seeded || Tables::any_changed(*this))) {
         const u32 jar = table == kNone ? jar_table_of_type(ents_.type[row]) : Tables::jar_table_of_row(table);
-        const LootTable* const other = seeded && jar != kNoTable ? named_loot_table(library_.get(), jar_table_name(jar))
-                                                                 : Tables::in_place_of(*this, jar);
+        const LootTable* const other =
+            seeded && jar != kNoTable ? named_loot_table(library_.get(), jar_table_name(jar)) : Tables::in_place_of(*this, jar);
         if (other) return drop_from_table_of(row, source, player_killed, *other);
     }
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
@@ -1123,8 +1123,8 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     return made;
 }
 
-// ...of a table that is no row: a pack's, or one that the mob itself names. "table.getRandomItems(params, this.getLootTableSeed(),
-// itemStackConsumer)": by the seed it has, whichever the table is.
+// ...of a table that is no row: a pack's, or one that the mob itself names. "table.getRandomItems(params,
+// this.getLootTableSeed(), itemStackConsumer)": by the seed it has, whichever the table is.
 u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool player_killed, const LootTable& table) {
     const entity::Cold* const own = ents_.cold(row);
     const i64 seed = own ? own->death_seed : 0;

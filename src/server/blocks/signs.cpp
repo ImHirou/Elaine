@@ -256,9 +256,21 @@ u32 Game::sign_rotation(BlockState s) {
 
 // (A side nobody has written on: SignText.EMPTY - four lines of nothing, no other text for who has a filter, black, and dark.)
 std::span<const u8> Game::sign_side(const Sign& sign, u32 side) {
-    static constexpr u8 kEmpty[] = {
-        kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], kEmptyLine[0], kEmptyLine[1],
-        kEmptyLine[2], kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], 0,             kBlack,        0};
+    static constexpr u8 kEmpty[] = {kEmptyLine[0],
+                                    kEmptyLine[1],
+                                    kEmptyLine[2],
+                                    kEmptyLine[0],
+                                    kEmptyLine[1],
+                                    kEmptyLine[2],
+                                    kEmptyLine[0],
+                                    kEmptyLine[1],
+                                    kEmptyLine[2],
+                                    kEmptyLine[0],
+                                    kEmptyLine[1],
+                                    kEmptyLine[2],
+                                    0,
+                                    kBlack,
+                                    0};
     return sign.text[side].empty() ? std::span<const u8>(kEmpty) : std::span<const u8>(sign.text[side]);
 }
 
