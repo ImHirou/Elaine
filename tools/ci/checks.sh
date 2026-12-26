@@ -69,6 +69,11 @@ EOF
 
 python3 tools/mcgen/mcgen.py check || fail=1
 
+# Every option of the server's own (src/server/options.cpp: kRows) stands in its manual.
+grep -oE '\{"[a-z_]+(\.[a-z_]+)+", FIELD' src/server/options.cpp | sed -E 's/^\{"(.*)", FIELD$/\1/' | while IFS= read -r option; do
+    grep -qF "| \`$option\` |" docs/config.md || echo "docs/config.md has no line for the option $option"
+done | grep . && fail=1
+
 # The roadmap - docs/blocks-roadmap.md, README.md's Roadmap, site/roadmap.html's lists - and the site's lists of
 # items and commands are generated from the jar and tools/mcgen/site_areas.py: they need the cache
 # `mcgen.py setup` leaves.
