@@ -505,7 +505,7 @@ bool Game::eat_cake(u32 pi, BlockPos pos, BlockState cake) {
     Player& p = players_[pi];
     if (!((p.abilities().flags & Abilities::kInvulnerable) || p.food.needs_food())) return false;
     award_stat(pi, stat::gen::kEatCakeSlice);
-    food_eat(p.food, 2, 0.1f);
+    if (LIKELY(has_.hunger)) food_eat(p.food, 2, 0.1f);
     const u32 bites = cake - world::block_info_of(cake).first_state;  // (its one property: 0 to 6)
     game_event(events::kEat, pos, pi);
     set_block(pos, bites < 6 ? static_cast<BlockState>(cake + 1) : world::kAir);

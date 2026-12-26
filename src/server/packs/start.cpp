@@ -104,6 +104,7 @@ void find_packs(const Settings& s, WorldInfo& world) {
     Config kept = of_settings(s);
     if (!s.level_name.empty()) {
         o.place.folder = s.level_name + "/datapacks";
+        o.place.writes = s.options.saving.world;
         o.place.links = (fs::path(s.level_name).parent_path() / "allowed_symlinks.txt").string();
         std::string bytes;
         if (file_of(s.level_name, "world.json", bytes))

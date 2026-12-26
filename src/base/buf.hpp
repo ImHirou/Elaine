@@ -104,11 +104,13 @@ struct BufPool {
         head = b;
         ++count;
     }
-    ~BufPool() {
+    ~BufPool() { drop(); }
+    void drop() {  // all it holds
         while (ByteBuf* b = head) {
             head = b->next;
             delete b;
         }
+        count = 0;
     }
 };
 

@@ -11,7 +11,8 @@
 //     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
 //                                      overworld, the_nether, the_end (server/dimensions.hpp)
 //     datapacks/                       its data packs, as vanilla has them (server/packs/repository.hpp)
-//     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp)
+//     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp), and a session.lock of their
+//                                      own: a world that is only read may have many servers, its players one
 //
 // A directory that holds a vanilla world (level.dat) and no world.json is imported: every chunk of
 // its region files - the overworld's, the nether's, the end's - is written into ours, once, before
@@ -27,6 +28,7 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
+#include "server/commands/stopwatches.hpp"
 #include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
 #include "server/game_rules.hpp"
@@ -49,6 +51,9 @@ namespace server {
 struct WorldSpawn {
     bool has = false;
     u8 dimension = kOverworldDimension;
+    // It is where the overworld begins, in place of one that lies in a dimension this server leaves out
+    // (WorldInfo::spawn_elsewhere).
+    bool stands_in = false;
     i32 pos[3] = {0, 0, 0};
     float yaw = 0.0f, pitch = 0.0f;
 };
@@ -59,6 +64,12 @@ struct WorldSpawn {
 struct RandomSequence {
     std::string name;
     u64 lo = 0, hi = 0;
+};
+// What a sequence that nobody drew from yet begins from beside its name (RandomSequences.setSeedDefaults: `/random reset *`).
+struct SequenceSeeds {
+    i32 salt = 0;
+    bool world_seed = true, sequence_id = true;  // includeWorldSeed, includeSequenceId
+    bool operator==(const SequenceSeeds&) const = default;
 };
 // A structure a map was made to (StructureStart.references, which is one at most): by its name and
 // the chunk it starts in. The next map of the kind leads elsewhere.
@@ -76,6 +87,8 @@ struct WorldKept {
     // (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and it begins at the overworld's.
     i64 other_time[kDimensionCount] = {-1, -1, -1};
     std::vector<RandomSequence> sequences;
+    SequenceSeeds sequence_seeds;
+    std::vector<KeptStopwatch> stopwatches;  // Stopwatches: those of /stopwatch
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
     CustomBars bars;                                 // CustomBossEvents: the bars of /bossbar
@@ -108,6 +121,7 @@ struct WorldState final : Parcel {
 struct WorldInfo {
     std::string dir;         // empty: nothing is kept
     std::string player_dir;  // where players' files are; empty: nothing of a player is kept
+    bool writes = true;  // elaine.json's saving.world: not so, and `dir` is read and nothing in it is made, changed or taken away
     // The generator. Flat: `layers` from the bottom of the world up, in `biome`. Noise: the
     // overworld's terrain, from the seed (worldgen::NoiseGenerator). Neither: nothing
     // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
@@ -130,13 +144,17 @@ struct WorldInfo {
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
     u64 structures = 0;
-    WorldSpawn spawn;       // as the world was opened with it
+    WorldSpawn spawn;  // as the world was opened with it
+    // Where the world's spawn is, if that is a dimension this server leaves out: `spawn` is none then, and the overworld says
+    // where it begins. world.json has this one until somebody sets another.
+    WorldSpawn spawn_elsewhere;
     bool imported = false;  // made from a vanilla world
     WorldKept kept;         // what it kept when it was last saved
     packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
-    base::File lock_fd = base::kNoFile;
+    base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it
+    base::File players_lock_fd = base::kNoFile;  // ...and that of `player_dir`, always alone
 
     // A dimension's regions; empty with `dir`.
     std::string chunk_dir(u32 dimension) const {

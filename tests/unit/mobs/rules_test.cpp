@@ -32,13 +32,10 @@ TEST(GameRules, AreFoundByTheirNames) {
 
 TEST(GameRules, AreMadeAsVanillaMakesThem) {
     const auto made = [](std::string_view name) { return kGameRules[game_rule_named(name)].standard; };
-    // registerBoolean(id, category, 0): of those that are here, these three alone.
-    for (const GameRuleRow& r : kGameRules) {
-        if (!r.flag) continue;
-        EXPECT_EQ(r.standard != 0,
-                  r.name != "universal_anger" && r.name != "tnt_explosion_drop_decay" && r.name != "limited_crafting")
-            << r.name;
-    }
+    // (All of them, each with what it may be: Rules.AreAllOfTheJarsAsItMakesThem.)
+    EXPECT_EQ(made("mob_griefing"), 1);
+    EXPECT_EQ(made("universal_anger"), 0);
+    EXPECT_EQ(made("tnt_explosion_drop_decay"), 0);
     EXPECT_EQ(made("max_entity_cramming"), 24);
     EXPECT_EQ(made("random_tick_speed"), 3);
     EXPECT_EQ(made("fire_spread_radius_around_player"), 128);

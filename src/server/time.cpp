@@ -16,6 +16,7 @@
 // clocks of a client that fell behind catch up by.
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/assorted.hpp"
 #include "server/game.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
@@ -33,16 +34,16 @@ constexpr u32 kSyncEvery = 20;  // MinecraftServer.tickChildren: tickCount % 20 
 // is one with rate 0 to a client.
 cb::SetTime::Clock Game::clock_state(u32 clock) const {
     const Clock& c = clocks_[clock];
-    return {clock, c.total_ticks, c.partial_tick, c.paused || !s_.advance_time ? 0.0f : c.rate};
+    return {clock, c.total_ticks, c.partial_tick, c.paused || !advance_time_ ? 0.0f : c.rate};
 }
 
 // ServerClockManager.tick - of a game that runs (`runs`: not one that is frozen) - then, on every
 // twentieth tick, forceGameTimeSynchronization: the game time, as it is before this tick counts
 // it on, and no clock. (Level.updateSkyBrightness follows in ServerLevel.tick, behind the weather.)
 void Game::tick_clocks(bool runs) {
-    if (runs && s_.advance_time)
+    if (runs && advance_time_)
         for (Clock& c : clocks_) c.tick();
-    if ((tick_ + 1) % kSyncEvery != 0) return;
+    if ((tick_ + 1) % kSyncEvery != 0 || paused_) return;
     if (!players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});
     sync_clocks();
 }
@@ -52,7 +53,7 @@ void Game::tick_clocks(bool runs) {
 // behind - or ran ahead - to set its copy right by (docs/conventions/dimensions.md, "Who owns what").
 void Game::sync_clocks() {
     for (u32 clock = 0; clock < kClocks; ++clock) {
-        if (clock_owner(clock) != dimension_) continue;
+        if (clock_owner(clock, there_) != dimension_) continue;
         const Clock& c = clocks_[clock];
         box_.send_as(kHub, MailKind::kClockSync,
                      ClockSync{clock, clock_changes_[clock], {c.total_ticks, c.partial_tick, c.rate, c.paused, {}}});
@@ -107,7 +108,7 @@ void Game::clock_changed(u32 clock) {
 // which writes the file (server/hub.cpp) with what the other games keep there and what is the
 // server's own (server/shared.hpp) - and the maps' own files, which are this game's.
 void Game::save_time() {
-    if (info_.dir.empty()) return;
+    if (!keeps_world()) return;
     write_counted();  // (the hub writes the scoreboard as it hears of this)
     auto state = std::make_unique<WorldState>();
     state->dimension = dimension_;
@@ -282,12 +283,19 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
-    Game& game = *static_cast<const AskContext*>(ctx)->game;
+    const AskContext& who = *static_cast<const AskContext*>(ctx);
+    if (asked.type == cmd::Type::kStopwatch || !asked.list.empty()) {
+        if (Assorted::suggest(*who.game, who.player, asked, out)) return;
+    }
     if (!asked.list.empty()) {
-        if (!Packs::suggest(game, asked.list, out)) Gate::suggest(game, asked.list, out);
+        if (!Packs::suggest(*who.game, asked.list, out)) Gate::suggest(*who.game, asked.list, out);
         return;
     }
-    if (asked.type == cmd::Type::kFunction) return Packs::suggest_functions(game, asked.typed, out);
+    if (asked.type == cmd::Type::kFunction) return Packs::suggest_functions(*who.game, asked.typed, out);
+    if (asked.type == cmd::Type::kDimension) {  // "server.levelKeys()"
+        for (const u32 d : who.game->there_) out.emplace_back(kDimensions[d].name);
+        return;
+    }
     if (asked.type == cmd::Type::kStructure) {
         // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
         // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
@@ -310,7 +318,6 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
     }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||
         asked.type == cmd::Type::kScoreHolder || asked.type == cmd::Type::kScoreHolders) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         return Scores::suggest(*who.game, who.player, asked, out);
     }
     if (asked.type == cmd::Type::kAdvancement) {  // suggestRegistryElements(ELEMENTS)
@@ -344,7 +351,6 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kAttributeModifier) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;
         const cmd::Value* target = nullptr;
         i32 a = -1;

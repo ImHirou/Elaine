@@ -710,33 +710,13 @@ void region_done(base::Task& t) {
     delete job;
 }
 
-// The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp). One
-// that the world has set to something else is lost with the import, which is done once: said in one line.
+// The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp): the
+// one of the experiment minecart_improvements, whose carts are not here either, and the locator bar's until that is. One that
+// the world has set to something else is lost with the import, which is done once: said in one line.
 constexpr struct {
     std::string_view name;
     i32 standard;
-} kRulesNotHere[] = {{"advance_time", 1},
-                     {"allow_entering_nether_using_portals", 1},
-                     {"drowning_damage", 1},
-                     {"ender_pearls_vanish_on_death", 1},
-                     {"fall_damage", 1},
-                     {"fire_damage", 1},
-                     {"freeze_damage", 1},
-                     {"global_sound_events", 1},
-                     {"immediate_respawn", 0},
-                     {"keep_inventory", 0},
-                     {"lava_source_conversion", 0},
-                     {"locator_bar", 1},
-                     {"max_block_modifications", 32768},
-                     {"max_command_forks", 65536},
-                     {"max_minecart_speed", 8},
-                     {"players_nether_portal_creative_delay", 0},
-                     {"players_nether_portal_default_delay", 80},
-                     {"reduced_debug_info", 0},
-                     {"respawn_radius", 10},
-                     {"spectators_generate_chunks", 1},
-                     {"spread_vines", 1},
-                     {"water_source_conversion", 1}};
+} kRulesNotHere[] = {{"locator_bar", 1}, {"max_minecart_speed", 8}};
 void warn_of_rules(nbt::Tag rules) {
     std::string lost;
     for (const auto& rule : kRulesNotHere) {

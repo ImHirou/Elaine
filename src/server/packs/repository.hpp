@@ -67,6 +67,7 @@ struct Repository {
 struct Place {
     std::string folder;  // <world>/datapacks
     std::string links;   // allowed_symlinks.txt, beside the world's folder
+    bool writes = true;  // elaine.json's saving.world: not so, and nothing is made in `folder`, nor the folder itself
 };
 
 // What a server is started with: made by the thread that opens the world, before any other is there (server/packs/start.hpp).

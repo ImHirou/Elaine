@@ -330,6 +330,7 @@ void Game::Criteria::inventory_changed(Game& g, u32 pi, const ItemStack& changed
 // own inventory that is found changed, in the order of the menu's slots. Those that ask for the whole inventory ask the same one
 // for every slot of a look, so they are asked with the first.
 void Game::Criteria::look(Game& g, u32 pi, bool own) {
+    if (UNLIKELY(!g.has_.advancements)) return;  // (nobody asks what a slot has, ever)
     bool first = true;
     g.players_[pi].menu.look(own, [&](const ItemStack& changed) {  // (a stack of its own: an award may move the one in the slot)
         inventory_changed(g, pi, changed, std::exchange(first, false));

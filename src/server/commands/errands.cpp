@@ -41,11 +41,13 @@ constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 // The selectors of a line in the order they stand in it, a message's own among them - the same count in every
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
 // name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
-// players of a bar are, whose stacks `/item` takes a copy of.
+// players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
+// sends them there itself).
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
     const std::string_view root = commands_.node_name(parsed.steps[first].node);
+    const bool lists_tags = root == "tag" && commands_.node_name(parsed.steps.back().node) == "list";
     for (usize i = first; i < parsed.steps.size(); ++i) {
         cmd::Parsed::Step& s = parsed.steps[i];
         if (!s.has_value) continue;
@@ -57,10 +59,11 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source");
+                                  (root == "item" && name == "source") || root == "spreadplayers" || lists_tags;
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
+                out.back().tags = lists_tags;
                 if (root == "item" && name == "source")  // (its slots stand behind it)
                     for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
                         if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
@@ -176,6 +179,9 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
+    if (UNLIKELY(s.tags))
+        for (cmd::Named& n : out.all)
+            if (const entity::Cold* c = ents_.cold(ents_.by_slot(n.slot))) n.tags = c->tags;
     if (!s.from) return;
     usize left = Slots::kMostPacked;
     for (cmd::Named& n : out.all) {
@@ -304,6 +310,8 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
             e->source.uuid = ents_.uuid[cart];
         }
     }
+    // Who is only asked whom it has tells the source nothing: its answer does not wait for a game that is slow to read this.
+    if (e->kind == Errand::kFind) e->source.listener.reset();
     box_.send(kHub, MailKind::kErrand, {}, std::move(e));
 }
 
@@ -542,7 +550,7 @@ void Game::carry_on(Held held) {
 
 void Game::not_done(const cmd::Source& source, std::string_view line) {
     LOG_WARN("the server stops, and this is not done: /%.*s", static_cast<int>(line.size()), line.data());
-    if (source.player != cmd::kNone)
+    if (source.player != cmd::kNone || source.listener)
         command_failure(source, Text::literal("The server stops, and this is not done: /" + std::string(line)));
 }
 
@@ -564,11 +572,15 @@ void Game::run_last_lines() {
     };
     std::vector<std::unique_ptr<Errand>> errands;
     errands.swap(errands_in_);
-    for (const std::unique_ptr<Errand>& e : errands)
-        if (e->kind == Errand::kRun) last(e->source, e->line);
-    std::vector<std::string> lines;
+    for (std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kRun)
+            last(e->source, e->line);
+        else
+            errands_in_.push_back(std::move(e));
+    }
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) last(console_source(), line);
+    for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
 
     std::vector<Held> held;
     held.swap(held_);
@@ -586,6 +598,34 @@ void Game::run_last_lines() {
         else
             run_found(h);  // (whom a selector names: those that are here, and whom the list of who is online tells of)
     }
+    say_too_late();
+    // What was done here of a line that others did too is said as far as they have told of it.
+    std::vector<Report> reports;
+    reports.swap(reports_);
+    for (Report& r : reports) say_report(r);
+}
+
+// This game has done its last line. What another answers one of its sources is said still, and whoever sends one more is told
+// that it is not done: an answer of nothing is what a line gets that was. (A line for another game the hub hands on no more:
+// Hub::read_mail.)
+void Game::say_too_late() {
+    if (errands_in_.empty() && console_lines_.empty()) return;
+    std::vector<std::unique_ptr<Errand>> errands;
+    errands.swap(errands_in_);
+    for (const std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kSay || e->kind == Errand::kActed)
+            on_errand(*e);
+        else if (e->kind == Errand::kAct && e->voice == dimension_)
+            not_done(e->source, e->line);
+    }
+    std::vector<cmd::ConsoleLine> lines;
+    lines.swap(console_lines_);
+    for (const cmd::ConsoleLine& l : lines) {
+        std::string_view line = l.line;
+        if (line.starts_with('/')) line.remove_prefix(1);
+        if (line != "stop") not_done(console_source(l), line);
+    }
+    box_.flush();
 }
 
 // ---------------------------------------------------------------------------- what comes by mail
@@ -669,6 +709,10 @@ void Game::on_errand(Errand& e) {
                 send_chat(pi, m, e.chat_type, Text::encoded(e.name), e.target.empty() ? nullptr : &target);
                 break;
             }
+            // (Its player has come here since the line was typed: Assorted::found_again.)
+            if (e.source.player != cmd::kNone && e.source.uuid != Uuid{} && player_of(e.source) == kNone)
+                if (const u32 row = ents_.find(e.source.uuid); row < players_.size())
+                    e.source.player = row, e.source.entity = ents_.handle(row);
             const Text message = Text::encoded(e.text);
             if (e.how == Errand::kSuccess)
                 command_success(e.source, message, e.broadcast);

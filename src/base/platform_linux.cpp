@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <fcntl.h>
 #include <linux/futex.h>
+#include <malloc.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -29,7 +30,7 @@ File open_file(const char* path, u32 mode) {
     flags |= (mode & kOpenWrite) ? ((mode & kOpenRead) ? O_RDWR : O_WRONLY) : O_RDONLY;
     if (mode & kOpenCreate) flags |= O_CREAT;
     if (mode & kOpenTruncate) flags |= O_TRUNC;
-    return ::open(path, flags, 0644);
+    return ::open(path, flags, mode & kOpenPrivate ? 0600 : 0644);
 }
 
 void close_file(File f) { ::close(f); }
@@ -64,9 +65,9 @@ i64 file_size(File f) {
 
 bool sync_file(File f) { return ::fdatasync(f) == 0; }
 
-bool lock_file(File f) {
+bool lock_file(File f, bool shared) {
     struct flock fl{};
-    fl.l_type = F_WRLCK;
+    fl.l_type = shared ? F_RDLCK : F_WRLCK;
     fl.l_whence = SEEK_SET;
     return ::fcntl(f, F_SETLK, &fl) == 0;
 }
@@ -129,6 +130,14 @@ long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
     return syscall(SYS_futex, reinterpret_cast<u32*>(&word), op, value, timeout, nullptr, 0);
 }
 }  // namespace
+
+u32 process_id() { return static_cast<u32>(::getpid()); }
+
+void give_memory_back() {
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     const timespec timeout{static_cast<time_t>(timeout_ns / kNsPerSec), static_cast<long>(timeout_ns % kNsPerSec)};

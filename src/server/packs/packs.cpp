@@ -84,15 +84,18 @@ void Game::Packs::tell_players(Game& g) {
     body.append(r.p, static_cast<usize>(r.end - r.p));
     if (!proto::frame_raw(frame, g.s_.compression_threshold, {body.data, body.len})) return;
     for (u32 pi = 0; pi < g.players_.size(); ++pi) {
-        Advancements& mine = g.players_[pi].records.advancements;
-        // PlayerAdvancements.reload: read as from its file, by somebody whose client has nothing yet.
-        base::ByteBuf kept;
-        mine.save(kept);
-        Advancements anew;
-        if (anew.load({kept.data, kept.len})) {
-            anew.noted = mine.noted;
-            mine = std::move(anew);
-            g.begin_advancements(pi);
+        // PlayerAdvancements.reload: read as from its file, by somebody whose client has nothing yet. (Of a server without them -
+        // the option players.advancements - a client was told that there are none, and that is still so.)
+        if (LIKELY(g.has_.advancements)) {
+            Advancements& mine = g.players_[pi].records.advancements;
+            base::ByteBuf kept;
+            mine.save(kept);
+            Advancements anew;
+            if (anew.load({kept.data, kept.len})) {
+                anew.noted = mine.noted;
+                mine = std::move(anew);
+                g.begin_advancements(pi);
+            }
         }
         g.out(pi).append(frame.data, frame.len);
     }
@@ -181,7 +184,7 @@ void Game::Packs::run_lines(Game& g) {
         const Line next = std::move(p.lines.front());
         p.lines.pop_front();
         if (next.source.player == cmd::kNone) {
-            g.run_command(g.console_source(), next.line);
+            g.run_command(g.console_source({{}, next.source.listener}), next.line);
             continue;
         }
         const u32 pi = g.player_of(next.source);

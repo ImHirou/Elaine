@@ -215,9 +215,10 @@ std::vector<Pack> discover(const Place& place) {
     built_in(out);
     if (!place.folder.empty()) {
         std::error_code ec;
-        fs::create_directories(place.folder, ec);
+        if (place.writes) fs::create_directories(place.folder, ec);
         fs::directory_iterator it(place.folder, ec);
-        if (ec) LOG_WARN("Failed to list packs in %s: %s", place.folder.c_str(), ec.message().c_str());
+        if (ec && (place.writes || ec != std::errc::no_such_file_or_directory))
+            LOG_WARN("Failed to list packs in %s: %s", place.folder.c_str(), ec.message().c_str());
         const AllowedLinks links = allowed_links(place.links);
         for (const fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
             Pack pack;

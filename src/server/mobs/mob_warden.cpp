@@ -346,6 +346,17 @@ struct ClassCode<Warden> {
     }
     static void emerging_stop(T& t, const Row&, void*) { stands_up(t, pose::kEmerging); }
 
+    // It comes up, and that has an end; and where nobody is it goes down again within a minute, unless it is to stay: but that is
+    // its mind's to do.
+    static bool under_way(const Game& g, u32 row, const ai::Mind&) {
+        return digs_or_emerges(g, row) || (g.has_.think && !g.persistent(row));
+    }
+    // (By its own ticks: its brain has it begin with the second, and has it stand in the one behind its hundred and thirty-four.
+    // None begins to dig without being asked.)
+    static void goes_on(T& t) {
+        if (static_cast<i64>(t.g.tick_count_in_turn(t.slot)) >= kEmergeTicks + 3) stands_up(t, pose_of(t.g, t.row));
+    }
+
     static bool unmount_can_start(T& t, const Row&, void*) { return t.g.is_passenger(t.row); }
     static void unmount_start(T& t, const Row&, void*) {  // "body.unRide()"
         Game& g = t.g;
@@ -660,6 +671,8 @@ using Code = ClassCode<Warden>;
 
 constinit const ClassHooks kHooksWarden = {.before = Code::before,
                                            .step = Code::step,
+                                           .under_way = Code::under_way,
+                                           .goes_on = Code::goes_on,
                                            .ambient = Code::ambient,
                                            .ear = Code::ear,
                                            .can_hear = Code::can_hear,

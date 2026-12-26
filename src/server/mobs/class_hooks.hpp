@@ -73,6 +73,11 @@ struct ClassHooks {
     // What its aiStep() and tick() do behind "super.". True: its next tick finds something that this one did not - it is not at
     // rest. (Of one that rests, too: what it counts down is counted here.) It may remove the mob.
     bool (*after)(Game& g, u32 slot, u32 row, ai::Mind& m) = nullptr;
+    // (Ours: docs/conventions/mob-ai.md, "Who dozes".) Whether something of it has to come to its end whoever is about, that is
+    // counted in its own tick - a wither gathers its strength, a trader's time is running out: it does not doze. And one tick of
+    // that and nothing else, of one that is not asked what it wants (the option mobs.think): it may remove the mob.
+    bool (*under_way)(const Game& g, u32 row, const ai::Mind& m) = nullptr;
+    void (*goes_on)(Game::MobTick& t) = nullptr;
 
     // ---- how it swims (server/mobs/swimming.cpp; docs/conventions/physics.md, "What swims")
     // travelInWater, of a class that sinks: what it asks beside "getTarget() == null", which `b.keeps_up` answers as it comes -

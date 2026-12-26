@@ -74,7 +74,7 @@ struct Dimension::FrameJob {
 };
 
 Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 compression_threshold, base::Workers* workers,
-                     std::string dir, bool sync)
+                     std::string dir, bool sync, bool writes)
     : type_id_(type_id),
       name_(std::move(name)),
       gen_(gen),
@@ -88,7 +88,7 @@ Dimension::Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 com
       layout_{min_y_, min_y_ >> 4, sections_, has_sky_},
       light_(map_, layout_),
       workers_(workers ? *workers : own_workers_),
-      store_(workers_, layout_, gen_, std::move(dir), sync),
+      store_(workers_, layout_, gen_, std::move(dir), sync, writes),
       ticks_(state::kBlockCount, min_y_, sections_ * 16),
       fluid_ticks_(kFluidTickTypes, min_y_, sections_ * 16, &Chunk::fluid_ticks) {}
 
@@ -861,6 +861,13 @@ void Dimension::end_tick() {
         c->light_listed = false;
     }
     light_.changed().clear();
+}
+
+void Dimension::shrink() {
+    if (GenPipeline* generation = store_.generation()) generation->drop_kept();
+    alloc_.shrink();
+    chunk_pool_.shrink();
+    light_.layer_pool().shrink();
 }
 
 usize Dimension::memory_bytes() const {

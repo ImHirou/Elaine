@@ -32,6 +32,7 @@ PackWord::Outcome create(const Place& place, const PackRequest& what) {
         return PackWord::kFailed;
     };
     if (place.folder.empty()) return no("the world is not kept");
+    if (!place.writes) return no("the world is read and never written (saving.world)");
     if (!fs::create_directory(folder, ec) || !fs::create_directory(folder / "data", ec))
         return no(ec ? ec.message() : std::string("it is there already"));
     const std::string meta = new_metadata(what.description), path = (folder / "pack.mcmeta").string();

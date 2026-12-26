@@ -169,8 +169,13 @@ void Game::create_portal_blocks(const PortalShape& shape) {
             for (i32 x = x0; x <= x1; ++x) set_block({x, y, z}, portal, kUpdateClients | kUpdateKnownShape);
 }
 
-// BaseFireBlock.inPortalDimension: "level.dimension() == Level.OVERWORLD || level.dimension() == Level.NETHER".
-bool Game::in_portal_dimension() const { return dimension_ == kOverworldDimension || dimension_ == kNetherDimension; }
+// BaseFireBlock.inPortalDimension: "level.dimension() == Level.OVERWORLD || level.dimension() == Level.NETHER". On a server
+// without the nether no dimension is one of them: a fire in a frame is a fire. (In vanilla, which has a nether, a portal without
+// one would be lit and lead nowhere, as an end portal's does here, whose eyes are gone by then: nobody is made to wonder about
+// this one.)
+bool Game::in_portal_dimension() const {
+    return there_.has(kNetherDimension) && (dimension_ == kOverworldDimension || dimension_ == kNetherDimension);
+}
 
 // BaseFireBlock.onPlace, of a fire that was no fire before: "if (inPortalDimension(level)) { Optional<PortalShape>
 // optionalShape = PortalShape.findEmptyPortalShape(level, pos, Direction.Axis.X); if (optionalShape.isPresent()) {
@@ -248,16 +253,19 @@ void Game::portal_entity_inside(u32 row, const BlockInfo& info, BlockPos pos) {
 }
 
 // ServerLevel.anyPlayerCloseEnoughForSpawning(pos), of the chunk (cx, cz): whoever has chunks made around them - a
-// spectator too - and is within five chunks of it ("Mth.floor(8.0f / Mth.SQRT_OF_TWO)": the square inside the circle of
-// eight) is near enough; from there to eight chunks away it is a player who is no spectator and within 128 blocks of the
-// middle of the chunk, flat (DistanceManager.hasPlayersNearby, then ChunkMap.anyPlayerCloseEnoughForSpawningInternal).
+// spectator too, by the game rule spectators_generate_chunks - and is within five chunks of it ("Mth.floor(8.0f /
+// Mth.SQRT_OF_TWO)": the square inside the circle of eight) is near enough; from there to eight chunks away it is a player who is
+// no spectator and within 128 blocks of the middle of the chunk, flat (DistanceManager.hasPlayersNearby, then
+// ChunkMap.anyPlayerCloseEnoughForSpawningInternal).
 bool Game::player_near_to_spawn(i32 cx, i32 cz) const {
     bool about = false, near = false;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         if (ents_.flags[pi] & entity::flag::kGone) continue;
         const i32 away = std::max(std::abs(pcx_[pi] - cx), std::abs(pcz_[pi] - cz));
-        if (away <= 5) return true;
-        about |= away <= 8;
+        if (LIKELY(pload_[pi] != 0)) {  // (DistanceManager.addPlayer: not of one that is ignored)
+            if (away <= 5) return true;
+            about |= away <= 8;
+        }
         if (players_[pi].spectator()) continue;
         const double dx = static_cast<double>(cx * 16 + 8) - ents_.x[pi], dz = static_cast<double>(cz * 16 + 8) - ents_.z[pi];
         near |= dx * dx + dz * dz < 16384.0;
@@ -377,11 +385,12 @@ Game::Used Game::use_ender_eye(u32 pi, const sb::UseItemOn& u) {
     return Used::kSuccess;
 }
 
-// ServerLevel.globalLevelEvent, with the game rule global_sound_events as it is made (there is no such rule here to
-// change): every player of this dimension is told, from the middle of the block if it is nearer than 32 blocks, else
-// from 32 blocks its way - a packet each, for each is told another place. Who is in another dimension hears it
-// where it stands: a word for the other games (Tell::kLevelEvent), a loop later.
+// ServerLevel.globalLevelEvent: every player of this dimension is told, from the middle of the block if it is nearer than 32
+// blocks, else from 32 blocks its way - a packet each, for each is told another place. Who is in another dimension hears it
+// where it stands: a word for the other games (Tell::kLevelEvent), a loop later. Without the game rule global_sound_events
+// it is a level event like any other: "levelEvent(null, type, pos, data)".
 void Game::global_level_event(u32 type, BlockPos pos, i32 data) {
+    if (UNLIKELY(!global_sound_events_)) return level_event(type, pos, data);
     const double cx = pos.x + 0.5, cy = pos.y + 0.5, cz = pos.z + 0.5;  // Vec3.atCenterOf
     const u32 n = static_cast<u32>(players_.size());
     for (u32 i = 0; i < n; ++i) {

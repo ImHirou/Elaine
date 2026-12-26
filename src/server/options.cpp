@@ -13,6 +13,7 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "server/access.hpp"
+#include "server/dimensions.hpp"
 
 namespace server {
 
@@ -23,9 +24,42 @@ namespace {
 #define FIELD(member) [](Options& o) -> auto& { return o.member; }
 
 constexpr OptionRow kRows[] = {
-    {"dimensions.nether", FIELD(dimensions.nether)},     {"dimensions.end", FIELD(dimensions.end)},
-    {"players.statistics", FIELD(players.statistics)},   {"players.advancements", FIELD(players.advancements)},
+    {"dimensions.nether", FIELD(dimensions.nether)},
+    {"dimensions.end", FIELD(dimensions.end)},
+    {"players.statistics", FIELD(players.statistics)},
+    {"players.advancements", FIELD(players.advancements)},
     {"players.recipe_book", FIELD(players.recipe_book)},
+    {"saving.world", FIELD(saving.world)},
+    {"saving.players", FIELD(saving.players)},
+    {"players.hunger", FIELD(players.hunger)},
+    {"players.join_messages", FIELD(players.join_messages)},
+    {"mobs.think", FIELD(mobs.think)},
+    {"mobs.awake_within", FIELD(mobs.awake_within), 0, 1024},
+    {"mobs.spawn_every", FIELD(mobs.spawn_every), 1, 400},
+    {"mobs.caps.monster", FIELD(mobs.caps.monster), 0, 1000},
+    {"mobs.caps.creature", FIELD(mobs.caps.creature), 0, 1000},
+    {"mobs.caps.ambient", FIELD(mobs.caps.ambient), 0, 1000},
+    {"mobs.caps.axolotls", FIELD(mobs.caps.axolotls), 0, 1000},
+    {"mobs.caps.underground_water_creature", FIELD(mobs.caps.underground_water_creature), 0, 1000},
+    {"mobs.caps.water_creature", FIELD(mobs.caps.water_creature), 0, 1000},
+    {"mobs.caps.water_ambient", FIELD(mobs.caps.water_ambient), 0, 1000},
+    // (An age is kept as a short, which ends at 1638 seconds; and an orb is gone for its client at 300, whatever is said here:
+    // ExperienceOrb.tick, "if (age >= 6000) discard()" on either side. What somebody throws or dies with is nobody's to take for
+    // two seconds: less than five, and it would be gone before.)
+    {"entities.item_seconds", FIELD(entities.item_seconds), 5, 1600},
+    {"entities.arrow_seconds", FIELD(entities.arrow_seconds), 1, 1600},
+    {"entities.orb_seconds", FIELD(entities.orb_seconds), 1, 300},
+    {"entities.push", FIELD(entities.push)},
+    {"world.fluids", FIELD(world.fluids)},
+    {"world.vibrations", FIELD(world.vibrations)},
+    {"network.compression_level", FIELD(network.compression_level), 1, 12},
+    {"proxy.mode", FIELD(proxy.mode), "none|velocity|bungeecord|bungeeguard"},
+    {"proxy.online_mode", FIELD(proxy.online_mode)},
+    {"proxy.secret", FIELD(proxy.secret)},
+    {"proxy.secret_file", FIELD(proxy.secret_file)},
+    {"proxy.tokens", FIELD(proxy.tokens)},
+    {"proxy.trusted", FIELD(proxy.trusted)},
+    {"proxy.haproxy", FIELD(proxy.haproxy)},
 };
 #undef FIELD
 
@@ -140,6 +174,11 @@ bool read_group(yyjson_val* group, const std::string& under, Options& out, std::
 
 std::span<const OptionRow> option_rows() { return kRows; }
 
+DimensionSet dimensions_of(const Options& options) {
+    return DimensionSet(1u << kOverworldDimension | (options.dimensions.nether ? 1u << kNetherDimension : 0) |
+                        (options.dimensions.end ? 1u << kEndDimension : 0));
+}
+
 bool read_options(std::string_view json, Options& out, std::vector<std::string>& unknown, std::string& err) {
     std::string text = file_text(json);
     if (text.find_first_not_of(" \t\r\n") == std::string::npos) return true;  // (a file of nothing changes nothing)
@@ -242,7 +281,8 @@ bool load_options(const std::string& path, Options& out, std::string& err) {
         case ReadFile::kBad: err = path + ": " + why; return false;
         case ReadFile::kMissing: {
             // (A directory that is not there, or not this server's to write in: it goes by what it is built with.)
-            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate);
+            // It is its owner's alone to read: somebody may write a secret into it (proxy.secret).
+            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenPrivate);
             if (f == base::kNoFile) return true;
             json = options_json(out);
             const bool whole = base::pwrite_all(f, reinterpret_cast<const u8*>(json.data()), json.size(), 0);

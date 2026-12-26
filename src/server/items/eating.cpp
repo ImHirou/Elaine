@@ -292,7 +292,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
     if (e.food) {  // FoodProperties.onConsume: the bite once more, for everyone, and the burp
         const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
         play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
-        food_add(p.food, static_cast<i32>(e.nutrition), e.saturation);
+        if (LIKELY(has_.hunger)) food_add(p.food, static_cast<i32>(e.nutrition), e.saturation);
         play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
                    random_float() * (1.0f - 0.9f) + 0.9f);
     }

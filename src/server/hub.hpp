@@ -18,14 +18,15 @@
 //     that pass each other cannot read what is not written yet;
 //   * what the server is set to (server/setting.hpp): it passes every change on to every game, in
 //     one order;
-//   * the console, whose lines it hands to the overworld's game;
+//   * the console and the remote one (server/remote_console.hpp), whose lines it hands to the overworld's game;
 //   * world.json, of what each game hands it and what is the server's own (server/shared.hpp);
 //   * a game that is frozen or sprinting, which it conducts: every loop of every game begins when all
 //     have ended the one before and the slowest of them is due;
+//   * a server that nobody is on, whose games it lets stand (pause-when-empty-seconds: watch_empty);
 //   * stopping.
 //
 // It does nothing per entity, per block or per tick: it has no tick. It sleeps on its bell until
-// somebody rings - a reactor with a join, a game with mail, the console, a worker that has read or
+// somebody rings - a reactor with a join, a game with mail, a console, a worker that has read or
 // written a file for it - and answers at once, so that what goes through it is held up by no dimension.
 #pragma once
 
@@ -45,6 +46,7 @@
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/packs/keeper.hpp"
+#include "server/remote_console.hpp"
 #include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
@@ -60,9 +62,10 @@ class Hub {
     // the server's own command lines come from, null for none. `io`: the hub's port of the workers,
     // which read and write its files and ring its bell. `shared`: what world.json keeps and no game
     // hands over (server/shared.hpp). `ops`: the operators as ops.json has them - what every game
-    // was given too.
+    // was given too. `remote`: where lines come from by RCON, and who is told who is online; null for none.
     Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
-        Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops);
+        Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops,
+        RemoteConsole* remote = nullptr);
     ~Hub();
     Hub(const Hub&) = delete;
     Hub& operator=(const Hub&) = delete;
@@ -82,6 +85,9 @@ class Hub {
     static constexpr u32 kOverworldGame = owner_of_dimension(kOverworldDimension);
     // A game that has not looped for this long stands: the log says so, once.
     static constexpr u64 kStandsNs = 10 * 1'000'000'000ull;
+    // How long the hub of a server that is paused looks about itself as ever, before it sleeps until it is rung: what it does
+    // once a second is done by then (keep_access).
+    static constexpr u64 kWindsDownNs = 2 * 1'000'000'000ull;
 
     // Somebody whose connection is the hub's: from its Join until a game has it.
     struct Joining {
@@ -122,6 +128,7 @@ class Hub {
         bool arrived = false;
         u8 mode = 0;
         u32 latency_ms = 0;
+        u64 listed_ns = 0;  // RosterWord::listed_ns
     };
     // Of what everyone hears (kTell, kChat, kSet), by game: how many such records the hub has read from it, and
     // how many it has sent it. A game counts the same two (Game::said_, heard_), and says both of a player it
@@ -145,6 +152,7 @@ class Hub {
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
         u64 due_ns = 0;        // ...which is due then by its own pace (0: at once)
+        bool busy = false;     // ...and which it needs, whoever is on (LoopEnded::busy)
         bool stopped = false;  // it mails nothing more
         bool quiet = false;    // it has left its loop for good: it sends nobody on any more
         bool ready = false;    // it has opened its world and waits to begin its first loop
@@ -154,7 +162,7 @@ class Hub {
         bool stands = false;
     };
 
-    u32 games() const { return box_.owners() - 1; }
+    bool is_game(u32 owner) const { return owner != kHub && box_.has(owner); }
     void drain(u32 ri);
     void read_mail(u32 game);
     void post(u32 ri, const net::OutMsg& m);
@@ -202,7 +210,11 @@ class Hub {
 
     // ---- conducting, the console, stopping
     void conduct(u64 now);
+    void watch_empty(u64 now);
+    void pause(bool on, u64 now);
+    bool sleeps() const;
     void read_console();
+    void tell_names();
     void begin_stop();
     void watch_loops(u64 now);
     void start_games();
@@ -213,6 +225,7 @@ class Hub {
     Mail::Box& box_;
     std::atomic<u32>& online_;
     Console* console_;
+    RemoteConsole* remote_;
     const WorldInfo& info_;
 
     base::Workers& io_;  // the hub's port of the workers: a join, a leave and an autosave are what it asks of them
@@ -227,6 +240,7 @@ class Hub {
     std::vector<Said> said_;  // the last kSaidKept, a ring
     u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
     u32 online_count_ = 0;
+    bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;
     std::vector<Joining> joining_;
     u64 join_seq_ = 0;
@@ -248,7 +262,15 @@ class Hub {
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
     bool conducting_ = false;
+    bool sprinting_ = false;  // ...sprinting, by the same word
+    // Nobody is on (watch_empty): since when, 0: somebody is, or the game sprints; and that nothing ticks for that. What the hub
+    // had mailed when it last began a loop: more by now is something for a game. And when it last did anything of the kind.
+    u64 empty_since_ns_ = 0;
+    bool paused_ = false;
+    u32 sent_at_loop_ = 0;
+    u64 stirred_ns_ = 0;
     std::vector<Loop> loops_;  // by owner
+    std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
 
