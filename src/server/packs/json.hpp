@@ -51,7 +51,8 @@ std::string_view text_of(yyjson_val* string);
 bool to_tag(yyjson_val* value, base::ByteBuf& out, std::string& why);
 
 // ...and the way back, for a text component that is written to a file (NbtOps.convertTo over JsonOps): a byte that is 0 or 1 is
-// written as false or true - a component's bytes are its style's flags, and those have to be a boolean where JSON is read.
+// written as false or true - a component's bytes are its style's flags, and those have to be a boolean where JSON is read. Its
+// fields stand in the order in which its codec writes them.
 std::string component_json(nbt::Tag tag);
 
 // Gson's JsonWriter with an indent of two blanks (setIndent("  ")): a member and an element a line, nothing behind the last.

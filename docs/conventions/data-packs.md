@@ -129,6 +129,9 @@ and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.
 ## What it costs
 
 - No pack: a listing of an empty folder at the start; one test of a flag in the overworld's tick (`functions_tick_`), a store and a comparison of a number (`TimerQueue::due`).
+- A start (release, a flat world, a laptop with other work on it; the middle of nine): without a pack the server listens after 42 ms (the fastest 23) with 23 ms of processor time behind it and has 31 MB in memory; with one
+  of 5000 functions of 20 lines and a tag of all of them after 1.3 s (0.9), 0.75 s of processor time, and 42 MB. Nearly all of it is the lines, each held against the commands there are: some 7 us a line. A reload of the same
+  pack is as long, on a worker.
 - A reload costs no tick anything but the taking over, a pointer; what clients are told of it is above.
 - `load` and `tick` are places in the library: no name is looked up for them. (Until `engine` has them parsed each line is read anew, 5.5 us.)
 
