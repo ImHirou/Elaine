@@ -193,7 +193,12 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     // BeehiveBlockEntity.collectImplicitComponents: its bees (server/blocks/hives.cpp).
     if (kind == block_kind::kBeehive && type == comp::kBees) return hive_bees_component(pos, out);
     // DecoratedPotBlockEntity.collectImplicitComponents: its sherds (and what it holds, below).
-    if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) return read(kept_entry(keep, "sherds", doc));
+    if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) {
+        if (const nbt::Tag sherds = kept_entry(keep, "sherds", doc)) return read(sherds);
+        constexpr u8 kNoSides[4] = {0, 0, 0, 0};  // PotDecorations.EMPTY - which is not what the item has, that is four bricks
+        out.append(kNoSides, sizeof kNoSides);
+        return true;
+    }
     // (BeaconBlockEntity's and EnchantingTableBlockEntity's: its name)
     if ((base_container(kind) || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) && type == comp::kCustomName)
         return read(kept_entry(keep, "CustomName", doc));
