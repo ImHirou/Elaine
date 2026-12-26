@@ -54,9 +54,10 @@ struct LiveFeatures {
     // RandomState's seeds, of a dimension whose chunks no generator of noise makes (a flat one): a Region is
     // one of a world - its height, its sea. Nothing a tree does asks it for more.
     std::unique_ptr<worldgen::NoiseWorld> own_world;
-    worldgen::Ground ground{};  // ...and what such a dimension stands on (Game::place_world)
-    std::vector<i32> trace;     // x, y, z, state of every block the features set, in that order...
-    std::vector<u32> flags;     // ...and how each was set (Region::set_trace_flags)
+    worldgen::Ground ground{};          // ...and what such a dimension stands on (Game::place_world)
+    std::vector<i32> trace;             // x, y, z, state of every block the features set, in that order...
+    std::vector<u32> flags;             // ...and how each was set (Region::set_trace_flags)
+    std::vector<std::vector<u8>> mobs;  // whom a piece made, for the game to finalize (Region::set_live_mobs)
     u64 folded = 0;
     // Whether what is placed may be anything (`/place`: Game::live_run_whole), and what a structure's pieces have learnt in the
     // chunks they were placed in before (world::GenNote), by chunk: they are lent to the next that hold it.
@@ -158,6 +159,7 @@ bool Game::live_begin(BlockPos around, bool whole) {
     lf.whole = whole;
     lf.trace.clear();
     lf.flags.clear();
+    lf.mobs.clear();
     lf.work.edges.clear();
     lf.folded = 0;
     lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.own_world, chunks, cx - 1, cz - 1, 3, 3);
@@ -166,7 +168,9 @@ bool Game::live_begin(BlockPos around, bool whole) {
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
     lf.at->set_sea_level(sea_level_);
-    if (UNLIKELY(whole))  // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
+    if (UNLIKELY(whole)) {
+        lf.at->set_live_mobs(&lf.mobs);
+        // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
         lf.at->set_light(
             [](const void* game, i32 x, i32 y, i32 z, bool block) {
                 const Game& g = *static_cast<const Game*>(game);
@@ -174,6 +178,7 @@ bool Game::live_begin(BlockPos around, bool whole) {
                                               : g.raw_brightness({x, y, z}, 0));
             },
             this);
+    }
     lf.work.edge_is_callers = true;
     // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
     lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
@@ -308,6 +313,14 @@ void Game::live_rest() {
             at += 4 + usize{len};
         }
     }
+    // "mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), EntitySpawnReason.STRUCTURE, null)", of a level somebody lives
+    // in. (A hut's cat is any cat, and not the black one: the level looks for the hut in its chunks, and the start of one that
+    // was placed is in none.)
+    nbt::Doc doc;
+    for (const std::vector<u8>& tag : lf.mobs)
+        if (u32 slot = kNone; doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+                              make_generated_entity(doc.root(), &slot) && slot != kNone)
+            finalize_spawn(slot, nullptr, SpawnReason::kStructure);
 }
 
 // The generator's world - or, where no noise makes this dimension, one of its seed for what a Region asks of one, and what is

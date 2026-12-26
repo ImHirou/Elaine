@@ -1442,7 +1442,7 @@ class Client:
             own.push(list(known), m["signature"])
             trust, counts = own.judge(m, known)
             own.trust.append(trust)
-            if m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
+            if own.answers and m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
                 self.send("chat_ack", varint(offset))
         r.done()
 

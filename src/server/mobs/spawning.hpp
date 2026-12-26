@@ -31,7 +31,9 @@ enum class SpawnReason : u8 {
     kConversion,       // a mob that another became (CONVERSION: Mob.convertTo)
     kOther,            // a command, an egg, a block that makes one
     kReinforcement,    // a zombie that another called when it was hurt (REINFORCEMENT: Zombie.hurtServer)
-    kStructure,  // one a nether portal lets out (STRUCTURE; a structure's own are finalized as it is placed: worldgen/mobs.hpp)
+    // STRUCTURE: one a nether portal lets out, and those of a structure somebody places (`/place`). (Of one that generates they
+    // are finalized with the chunk: worldgen/mobs.hpp.)
+    kStructure,
     kTrialSpawner,  // a trial spawner (TRIAL_SPAWNER): a spawner, and of the light nothing is asked (ignoresLightRequirements)
     kBucket,        // who comes out of a bucket (BUCKET: MobBucketItem.spawn), of which an axolotl's class asks
     kPatrol,        // one of a patrol (PATROL: PatrolSpawner)...
