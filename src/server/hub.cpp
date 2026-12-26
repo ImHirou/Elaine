@@ -56,6 +56,7 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       ops_(std::move(ops)),
       access_(shared.door().look()->access),
       access_files_(s),
+      packs_(world.packs, world.kept.packs, io_, box_),
       kept_(world.kept),
       loops_(mail.owners()) {
     for (u32 owner = kHub + 1; owner < mail.owners(); ++owner)
@@ -103,6 +104,7 @@ void Hub::run(const std::atomic<bool>& stop) {
     }
     // What the games handed over as they stopped is on the disk before the reactors stop - and what was still being read of
     // the whitelist, and the names of the last second.
+    packs_.finish();
     files_.finish();
     names_written_ns_ = 0;
     keep_access(base::now_ns());
@@ -116,6 +118,7 @@ void Hub::pass(u64 now) {
     for (const u32 game : games_) read_mail(game);
     io_.poll();
     advance_joins();
+    if (UNLIKELY(!savings_.empty())) tend_savings();
     // Whoever is still joining when the server stops was turned away (begin_stop); when the last
     // connection that was on its way to a game has been handed over, the games are told to leave
     // their loops. (A game that waits to be led is begun with it: conduct.)
@@ -136,6 +139,7 @@ void Hub::pass(u64 now) {
         }
     }
     if (!stop_sent_) read_console();
+    tend_packs();
     if (UNLIKELY(names_changed_)) tell_names();
     if (UNLIKELY(!started_)) start_games();
     watch_empty(now);
@@ -261,9 +265,21 @@ void Hub::read_mail(u32 game) {
                 }
                 break;
             }
+            case MailKind::kPacks: {
+                PackTaken taken;
+                if (parcel) {
+                    if (!stopping_) packs_.ask(game, std::unique_ptr<PackRequest>(static_cast<PackRequest*>(parcel.release())));
+                } else if (bytes.size() == sizeof taken) {
+                    std::memcpy(&taken, bytes.data(), sizeof taken);
+                    packs_.taken(game, taken.version);
+                }
+                break;
+            }
             case MailKind::kKick: on_kick_returned(bytes); break;
             case MailKind::kFor: on_for_returned(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;
+            case MailKind::kSaveAll:
+            case MailKind::kSavedAll: on_save(game, kind, bytes); break;
             case MailKind::kQuiet: loops_[game].quiet = true; break;
             case MailKind::kStopped: loops_[game].stopped = true; break;
             default: break;
@@ -534,12 +550,11 @@ void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& par
     //     and what that game said itself after it: said here to the player alone, behind its arrival.
     static_cast<Traveller&>(*parcel).hub_read = counts_[to].read;
     box_.send(to, MailKind::kArrival, {}, std::move(parcel));
-    for (u32 i = said_next_ > kSaidKept ? said_next_ - kSaidKept : 0; i != said_next_; ++i) {
-        const Said& e = said_[i % kSaidKept];
+    said_.each(said_count_ - SaidLog<Said>::kMost, said_count_, [&](const Said& e, u32) {
         const bool missed = e.origin == from ? static_cast<i32>(e.from_index - travel.said) > 0
                                              : e.sent[from] && static_cast<i32>(e.index_for[from] - travel.heard) > 0;
         if (missed) say_to(seat, e.kind, e.bytes);
-    }
+    });
 }
 
 // A record of what everyone hears, for one player: to the game that has it.
@@ -583,8 +598,7 @@ void Hub::on_kick_returned(std::span<const u8> record) {
 // what the server is set to (`to_all`: the game that said it hears it too, and a game that stands is kept it):
 // passed on, counted, and kept for a while, for whoever was between two games when it was said (on_travel).
 void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
-    if (said_.empty()) said_.resize(kSaidKept);
-    Said& e = said_[said_next_++ % kSaidKept];
+    Said e;
     e.origin = from;
     e.kind = kind;
     e.from_index = ++counts_[from].read;
@@ -596,6 +610,7 @@ void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
         e.index_for[game] = ++counts_[game].sent;
         box_.send(game, kind, bytes);
     }
+    said_.put(++said_count_, std::move(e));
 }
 
 void Hub::pass_on(u32 from, MailKind kind, std::span<const u8> bytes) {
@@ -631,6 +646,7 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
             o.listed_ns = w.listed_ns;
             names_changed_ = true;
             break;
+        case RosterWord::kChatSession: break;  // (the games' to know: the hub tells no client of anybody's session)
         default: return;  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
     }
     if (!o.arrived) return;
@@ -851,11 +867,12 @@ void Hub::on_world(const WorldState& state) {
             kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
     kept_.borders[state.dimension] = state.border;
+    kept_.forced[state.dimension] = state.forced;
     if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
     // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,
     // while no game writes one: once an autosave, then; and behind each that stops, whose last counts are in it.
-    if (state.dimension == kOverworldDimension || stopping_) write_scoreboard();
+    if (state.dimension == kOverworldDimension || stopping_) write_scoreboard(), write_storages();
 }
 
 // world.json: what the world was opened with, the spawn it has now, what each game last handed
@@ -863,6 +880,7 @@ void Hub::on_world(const WorldState& state) {
 void Hub::write_world() {
     if (info_.dir.empty() || !info_.writes) return;
     shared_.copy_to(kept_);
+    kept_.packs = packs_.config();
     const bool elsewhere = info_.spawn_elsewhere.has && (!spawn_.has || spawn_.stands_in);
     const std::string json = world_json(info_, elsewhere ? info_.spawn_elsewhere : spawn_, kept_);
     if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)
@@ -879,6 +897,67 @@ void Hub::write_scoreboard() {
     const std::string path = scoreboard_file(info_.dir);
     if (UNLIKELY(files_.failed(path))) shared_.scoreboard().unsaved();
     if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
+}
+
+// storages.bin, likewise (server/commands/storages.hpp).
+void Hub::write_storages() {
+    if (info_.dir.empty() || !info_.writes) return;
+    const std::string path = storages_file(info_.dir);
+    if (UNLIKELY(files_.failed(path))) shared_.storages().unsaved();
+    if (base::ByteBuf all; shared_.storages().save(all)) files_.write(path, {all.data, all.len});
+}
+
+u32 Hub::playing() const {
+    u32 out = 0;
+    for (const u32 game : games_)
+        if (!loops_[game].stopped && !loops_[game].quiet) out |= 1u << game;
+    return out;
+}
+
+// `/save-all` was typed in a game: every one is asked for its part. Or one of them has done it.
+void Hub::on_save(u32 from, MailKind kind, std::span<const u8> bytes) {
+    SaveWord word;
+    if (bytes.size() != sizeof word) return;
+    std::memcpy(&word, bytes.data(), sizeof word);
+    if (kind == MailKind::kSaveAll) {
+        word.from = static_cast<u8>(from);
+        const Saving saving{word, playing(), files_.failures(), false, 0};
+        for (u32 left = saving.waits_for; left != 0; left &= left - 1)
+            box_.send_as(static_cast<u32>(std::countr_zero(left)), MailKind::kSaveAll, word);
+        if (word.flush) files_.sync_all(true);
+        files_.retry();  // (what could not be written before)
+        savings_.push_back(saving);
+        return;
+    }
+    for (Saving& s : savings_)
+        if (s.word.id == word.id && s.word.from == word.from) {
+            s.waits_for &= ~(1u << from);
+            s.word.ok &= word.ok;
+        }
+}
+
+// What every game has handed over is on its way into the hub's files, or in them: who asked hears of it - with `flush` when
+// what was handed over is on the disk. What went wrong is said at once, and the rest of it is not waited for. A game that stands
+// does not answer, and is not waited for either: what is its own was not saved.
+void Hub::tend_savings() {
+    const u32 there = playing();
+    std::erase_if(savings_, [&](Saving& s) {
+        for (u32 left = s.waits_for; left != 0; left &= left - 1) {
+            const u32 game = static_cast<u32>(std::countr_zero(left));
+            if ((there >> game & 1) && !loops_[game].stands) continue;
+            s.waits_for &= ~(1u << game);
+            s.word.ok &= static_cast<u8>(!loops_[game].stands);
+        }
+        if (s.word.flush && files_.failures() != s.failures) s.word.ok = 0;
+        if (s.word.ok) {
+            if (s.waits_for != 0) return false;
+            if (!s.handed) s.handed = true, s.files = files_.written();
+            if (s.word.flush && !files_.settled(s.files)) return false;
+        }
+        box_.send_as(s.word.from, MailKind::kSavedAll, s.word);
+        return true;
+    });
+    if (savings_.empty()) files_.sync_all(false);
 }
 
 // ---------------------------------------------------------------------------- conducting
@@ -1015,6 +1094,17 @@ void Hub::start_games() {
     box_.set_loop(loop_);
 }
 
+// What a worker has read of the data packs is handed to the games, and the next that was asked for is begun.
+void Hub::tend_packs() {
+    u32 loops = 0, there = 0;
+    for (const u32 game : games_) {
+        if (loops_[game].stopped) continue;
+        there |= 1u << game;
+        if (!loops_[game].stands && !loops_[game].quiet) loops |= 1u << game;
+    }
+    packs_.tend(loops, there);
+}
+
 // A game that has not looped for ten seconds stands: the log says so, once - and again when it
 // ticks on. (Its players' clients time out; nobody else is held up: docs/conventions/dimensions.md,
 // "Stopping, and a game that stands".)
@@ -1044,6 +1134,7 @@ void Hub::watch_loops(u64 now) {
 void Hub::begin_stop() {
     if (stopping_) return;
     stopping_ = true;
+    packs_.stop();
     for (usize i = 0; i < joining_.size();) {
         Joining& j = joining_[i];
         if (j.state == Joining::kRouting) {

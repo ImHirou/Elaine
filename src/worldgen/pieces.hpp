@@ -15,12 +15,21 @@
 // is left in the chunks (world::GenNote); a piece that fits into one chunk needs none.
 #pragma once
 
+#include <span>
+
 #include "nbt/nbt.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/starts.hpp"
 #include "worldgen/structure.hpp"
 
 namespace worldgen {
+
+// What a world stands on that no noise makes, for who asks for a column of it (FlatLevelSource.getBaseHeight, getBaseColumn): the
+// states of its layers, from the bottom of the world up; none of the void.
+struct Ground {
+    std::span<const u16> layers;
+    i32 sea;  // ChunkGenerator.getSeaLevel
+};
 
 // Structure.GenerationContext: what a structure that tries to start in a chunk has to go by.
 struct StartContext {
@@ -34,6 +43,9 @@ struct StartContext {
     // findValidGenerationPoint, and no pieces) - for a search that asks many chunks. A structure
     // whose pieces are costly answers before it makes them; the others start as ever, into `out`.
     bool point_only = false;
+    // "_ -> true", the biomes of `/place structure`: it starts where it was told to, whatever grows there.
+    bool any_biome = false;
+    const Ground* ground = nullptr;  // null: the terrain is the noise's
 };
 
 // Structure.generate: the start of the structure in the chunk, added to ctx.out. False: there is
@@ -46,6 +58,10 @@ bool make_start(StartContext& ctx, u32 structure);
 // the structure by its place in the step.
 void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, i64 decoration_seed, u32 step,
                       const References& starts);
+
+// StructureStart.placeInChunk, by itself (`/place structure`): of a start - which need not be one the chunk refers to - what lies
+// in the chunk the region has begun.
+void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const References::Of& start);
 
 // Beardifier.forStructuresInChunk: what the terrain of the chunk gives way to - the pieces, and the
 // joints of jigsaw pieces, of the starts it refers to whose structure asks for it, within twelve

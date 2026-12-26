@@ -56,6 +56,7 @@
 #include "entity/leads.hpp"
 #include "entity/riding.hpp"
 #include "entity/teams.hpp"
+#include "entity/waypoint_icon.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -375,6 +376,10 @@ struct Cold {
     // What its class does nothing with but keep it - what a zombie villager sold and had heard as a villager
     // (mob_zombie_villager.cpp) -: a compound, type and payload, of those entries of the tag it was made of. Empty: none.
     std::vector<u8> unread;
+    // Mob.lootTable and lootTableSeed ("DeathLootTable", "DeathLootTableSeed"): what it leaves when it dies in the place of its
+    // type's, by its name in full; empty: its type's.
+    std::string death_table;
+    i64 death_seed = 0;
     // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
     // (Store::set_shown). Empty: every one is what it was made as.
     std::vector<i64> shown;
@@ -455,6 +460,8 @@ class Store {
     // through the game (server/entities/leashes.cpp).
     BySlot<Lead> leads;
     BySlot<Home> homes;
+    // ...and what stands for it on a locator bar, of whoever was given something else than all have (entity/waypoint_icon.hpp).
+    BySlot<WaypointIcon> icons;
     // ...and which team each is of (entity/teams.hpp), by slot. Ask it through the game (Game::team_of).
     Teams teams;
 

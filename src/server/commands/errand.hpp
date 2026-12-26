@@ -52,6 +52,7 @@ struct Said {
     // player's client counts what it is sent. `text` is what is shown of `content` where `decorated` (MessageArgument: its
     // selectors replaced by names).
     Uuid sender{};  // all zero: nobody's (Game::ChatMessage)
+    std::shared_ptr<const chat::Signed> proof = {};  // ...and what was signed, if it was
     bool decorated = false;
     u32 chat_type = 0;
     std::string content = {};

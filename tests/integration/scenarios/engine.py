@@ -49,7 +49,7 @@ def engine_a_line_is_done_everywhere_when_it_is_answered(srv: Server):
     answered, every line finds what the one before it did, and what several dimensions did of one line is one sentence."""
     a, b = _engine_start(srv)
     bob = player_name("Bob")
-    # ---- somebody who is elsewhere: done where he is, and said here
+    # ---- somebody who is elsewhere: done where they are, and said here
     got = _engine_at_once(a, "experience add Bob 5 levels", "experience query Bob levels", "experience add @a 2 levels",
                           "experience query Bob levels", "experience query @s levels")
     assert got == [tr("commands.experience.add.levels.success.single", 5, bob), tr("commands.experience.query.levels", bob, 5),
@@ -64,7 +64,7 @@ def engine_a_line_is_done_everywhere_when_it_is_answered(srv: Server):
                                                      "commands.data.block.query", "commands.setblock.success"], got
     assert "2" in str(got[2]["with"][-1]), got[2]
     assert got[4:] == [failure(tr("commands.data.block.invalid"))], got
-    # ---- who has only just come into a dimension that held nobody is found by the line behind the one that made him
+    # ---- who has only just come into a dimension that held nobody is found by the line behind the one that made it
     got = _engine_at_once(a, "execute in minecraft:the_end run summon armor_stand 0.5 70 0.5 {Tags:[\"made\"],NoGravity:1b}", "kill @e[tag=made]",
                           "kill @e[tag=made]")
     assert [m.get("translate") for m in got[:2]] == ["commands.summon.success", "commands.kill.success.single"], got
@@ -418,7 +418,7 @@ def engine_execute_goes_where_its_sources_are(srv: Server):
                           "execute as @e[tag=all] at @s unless block ~ ~-1 ~ stone run setblock ~ ~3 ~ glass", "execute if block 2 -57 2 glass")
     assert got == [tr("commands.setblock.success", 2, 73, 2), tr("commands.setblock.success", 3, 73, 2), tr(ENGINE_PASS), failure(tr(ENGINE_FAIL)), tr("commands.setblock.success", 2, -57, 2), tr(ENGINE_PASS)], got
     assert _engine_at_once(a, "execute if entity @e[tag=all]", ENGINE_THERE + "execute if entity @e[tag=all,distance=..200]") == [tr(ENGINE_PASS + "_count", 3), tr(ENGINE_PASS + "_count", 2)]
-    # Of Bob, who is there: where he stands, what he is and has, his score.
+    # Of Bob, who is there: where they stand, what they are and have, their score.
     run_command(b, "give @s diamond 5"), run_command(b, "tp @s 8.5 70 8.5 0 0")
     got = _engine_at_once(a, "execute at Bob run setblock ~ ~-1 ~ gold_block", "execute positioned as Bob run setblock ~ ~ ~ gold_block", ENGINE_THERE + "execute if block 8 69 8 gold_block",
                           "execute if entity Bob", "execute if items entity Bob container.* diamond", "execute if data entity Bob Inventory[]", "execute as Bob store result score @s n run experience query @s levels",
@@ -432,7 +432,7 @@ def engine_execute_goes_where_its_sources_are(srv: Server):
                           "execute in minecraft:the_nether if blocks 5 70 5 5 70 5 6 70 6 all")
     assert got[0] == tr("commands.setblock.success", 5, 70, 5) and got[1]["translate"] == "commands.tag.add.success.single", got
     assert got[2:] == [tr(ENGINE_PASS), failure(tr(ENGINE_FAIL)), failure(tr(ENGINE_FAIL))], got
-    # Everybody is asked, whoever it is about says so by name: and what each did to himself is his own.
+    # Everybody is asked, whoever it is about says so by name: and what each did to themselves is their own.
     assert keys("execute as @a run experience add @s 3 levels") == ["commands.experience.add.levels.success.single"] * 2
     assert _engine_at_once(a, "execute as @a run experience query @s levels") == [tr("commands.experience.query.levels", player_name("Alice"), 3), tr("commands.experience.query.levels", bob, 3)]
     assert keys("execute as @e[tag=there] run give @s stone", "execute as @e[tag=all] run kill @s") == ["commands.kill.success.single"] * 3

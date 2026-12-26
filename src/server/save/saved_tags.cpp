@@ -25,6 +25,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
@@ -1512,7 +1513,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     if (c.bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c.bits & cold::kSilent) w.put_byte("Silent", 1);
     // (What stands still because nothing here moves it has the flag too; that is not vanilla's NoGravity.)
-    if ((ents_.flags[row] & entity::flag::kNoGravity) && body) w.put_byte("NoGravity", 1);
+    if ((ents_.flags[row] & entity::flag::kNoGravity) && (body || is_shot(slot) || is_cloud(slot) || is_item_spawner(slot)))
+        w.put_byte("NoGravity", 1);
     if (c.bits & cold::kGlowing) w.put_byte("Glowing", 1);  // "if (hasGlowingTag)": not what an effect makes glow
     if (c.ticks_frozen > 0) w.put_int("TicksFrozen", c.ticks_frozen);
     if (!c.tags.empty()) {
@@ -1582,6 +1584,7 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
                 if (!c.worn[slot_i].empty()) stack(equipment::kSlotNames[slot_i], c.worn[slot_i]);
             w.end_compound();
         }
+        Locator::write_icon(*this, row, w);  // "if (locatorBarIcon.hasData())"
     }
     if (info.mob) {                                     // ---- Mob
         const auto picks_up = hooks_of(type).picks_up;  // ("canPickUpLoot()": an allay's goes by what it holds)
@@ -1589,6 +1592,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
         write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)
+        if (!c.death_table.empty()) w.put_string("DeathLootTable", c.death_table);
+        if (c.death_seed) w.put_long("DeathLootTableSeed", c.death_seed);
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }
@@ -1658,9 +1663,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         put_block_state(w, "BlockState", ents_.block_state[row]);
         w.put_int("Time", f.time);
         w.put_byte("DropItem", f.drop_item);
-        w.put_byte("HurtEntities", 0);
-        w.put_float("FallHurtAmount", 0.0f);
-        w.put_int("FallHurtMax", 40);
+        w.put_byte("HurtEntities", f.hurts);
+        w.put_float("FallHurtAmount", f.damage_per_distance);
+        w.put_int("FallHurtMax", f.damage_max);
         w.put_byte("CancelDrop", f.cancel_drop);
     } else if (slot < orbs_.size() && orbs_[slot].alive) {  // ---- ExperienceOrb
         const Orb& orb = orbs_[slot];
@@ -1794,6 +1799,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
         w.put_string("Dimension", dim_.name);
+        // "output.store("post_effects", Codec.list(Identifier.CODEC), this.postEffects)"
+        w.begin_list("post_effects", p.post_effects.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(p.post_effects.size()));
+        for (const std::string& effect : p.post_effects) w.put_string(effect);
         static constexpr std::string_view kShoulders[2] = {"ShoulderEntityLeft", "ShoulderEntityRight"};
         for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
             if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))

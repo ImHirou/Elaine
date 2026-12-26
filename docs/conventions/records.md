@@ -169,7 +169,8 @@ are, the namespace `advancement` beside it says, by their numbers.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
+as rewards, for no advancement has them as long as those of a data pack are not read (`data-packs.md`). `PlayerAdvancements.reload` - a `/reload` - is `save` and `load` of a player's own (`Game::Packs::tell`), and comes only where the
+packs have changed what advancements there are: `data-packs.md`, "What a client is told".
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by
@@ -332,7 +333,8 @@ is only read gets a line in `selectors_of` (`server/commands/kept_lines.cpp`).
 **A pack's lines** - `players set | add | remove | get | reset | operation` of a line whose source is silent - are carried out by
 `server/commands/quick.cpp`, not by `scoreboard.cpp`: the same, less every text. **Whoever changes what one of them does changes both.**
 
-**A score in a text** (`text::resolve_scores`, `Scores::resolve`): what stands in its place is put there where vanilla resolves a component - a command's
+**A score in a text** (`text::resolve`, `Scores::resolve`; whom a selector names and what somebody's data shows are filled in with it:
+`commands.md`, "In a text"): what stands in its place is put there where vanilla resolves a component - a command's
 argument (`Scores::resolved`: `/tellraw` for each who reads it, `/bossbar`, `/scoreboard`), a book that is opened or laid on a lectern, a sign with
 `allow_op_features` that is written in a level. Anywhere else it stays as it was written, and a client shows nothing. Whoever ports a command with a
 component calls `Scores::resolved` instead of taking the argument's tag. `"*"` is whoever the source is - who typed the line, who opens the book -,
@@ -547,7 +549,7 @@ out by hand, without a server: run it after a change of either. What to know whe
 - **Who is between two dimensions** is counted no tick of `play_time` and the like for that loop, for it has none. Is it there as the server stops, it has not left:
   its file is the one it was sent off with, and `leave_game` in it is one less than vanilla's.
 - **Players of a vanilla world** are not imported, nor their `stats/<uuid>.json`, `advancements/<uuid>.json` and recipe book.
-- **The scoreboard**: waypoints (`updatePlayerWaypoint`, `updateTeamWaypoints`: there are none here), and what a data pack's predicates ask of it. A text in an item modifier that is resolved for an entity (`set_name` with
+- **The scoreboard**: a text in an item modifier that is resolved for an entity (`set_name` with
   `entity: this`) is refused as before, and so are a modifier's number `score` (`ScoreboardValue`) and condition `entity_scores`
   (`EntityHasScoreCondition`), which ask it (`items/item_modifier.cpp`). A selector in a sign or a book finds the entities of the dimension it is
   in, and players anywhere by their name: only a line that is typed asks the other games. The page of a book that a resolved score makes too long is

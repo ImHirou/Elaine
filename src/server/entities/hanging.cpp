@@ -299,7 +299,7 @@ void Game::tick_hung() {
     for (usize i = 0; i < due.size();) {
         const u32 slot = due[i], row = ents_.by_slot(slot);
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
-        if (chunk && chunk->ticking) {
+        if (chunk && chunk->entity_ticking()) {
             if (UNLIKELY(ents_.y[row] < static_cast<double>(world_.min_y() - 64)))
                 remove_entity(slot);  // Entity.onBelowWorld
             else if (!(is_cushion(row) && check_cushion(slot)) && !hung_survives(row))
@@ -628,18 +628,30 @@ bool Game::hung_near(const i32 stored[3], BlockPos at) {
     return x * x + y * y + z * z < 16.0 * 16.0;
 }
 
-// ...onto the one that was made for it, or is loaded over (Game::load_over); nobody has been told of it yet.
+// ...onto the one that was made for it, or is loaded over (Game::load_over), of which nobody has been told yet - or that is in
+// the world (EntityTag::live).
 void Game::apply_hung_tag(u32 slot, EntityTag& t) {
     const u32 row = ents_.by_slot(slot);
     Hung& h = hung_[hung_of_slot_[slot]];
     // "if (storedPos == null || !storedPos.closerThan(blockPosition(), 16.0)) { LOGGER.error(...); return; }": it stays in the
     // block that holds its `Pos`. (Who is put somewhere behind the load has no `block_pos`: Game::summon.)
-    if (t.hung.has_pos && hung_near(t.hung.pos, {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}))
-        h.pos = {t.hung.pos[0], t.hung.pos[1], t.hung.pos[2]};
+    const BlockPos stored{t.hung.pos[0], t.hung.pos[1], t.hung.pos[2]};
+    if (t.hung.has_pos && stored != h.pos &&
+        hung_near(t.hung.pos, {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])})) {
+        if (LIKELY(h.map == kNone) || is_cushion(row))
+            h.pos = stored;
+        else
+            set_hung_pos(slot, stored);  // (the map it shows has a mark where it hung)
+    }
     if (is_cushion(row)) return ents_.set_cushion(row, t.hung.color);
     if (entity::is_frame(ents_.type[row])) {
         ents_.set_framed(row, t.item.empty() ? ItemStack() : t.item.with_count(1));
         t.item = {};
+        // "setItem(itemStack, false)": "if (!itemStack.isEmpty()) playSound(getAddItemSound(), 1.0f, 1.0f)" - whether or not it
+        // is another. (Of one that is only just made nobody hears it: hang. Whether it is silent this tag says.)
+        if (UNLIKELY(t.live) && !ents_.item[row].empty() && !(t.cold.bits & entity::cold::kSilent))
+            play_sound(frame_sounds(ents_.type[row]).add, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row],
+                       1.0f, 1.0f);
         ents_.set_framed_turn(row, t.hung.turn);
         h.drop_chance = t.hung.drop_chance, h.fixed = t.hung.fixed;
         ents_.set_shared_flag(row, entity::shared_flag::kInvisible, t.invisible);
@@ -647,9 +659,9 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
         ents_.set_painting(row, t.hung.variant - 1u);
     }
     face(slot, t.hung.dir);
-    if (t.hung.dir == 3) ents_.dirty[row] &= ~kFacing;  // (Game::hang)
+    if (t.hung.dir == 3 && LIKELY(!t.live)) ents_.dirty[row] &= ~kFacing;  // (Game::hang)
     if (entity::is_frame(ents_.type[row])) frame_takes(slot);
-    tracker_.created_as_it_is(row);
+    if (LIKELY(!t.live)) tracker_.created_as_it_is(row);
 }
 
 // addAdditionalSaveData of each: what a client is shown of it with /data get, and what its chunk keeps.

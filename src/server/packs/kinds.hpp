@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a data pack may hold: the folders under `data/<namespace>/` that vanilla reads, and which of its two moments reads each -
+// docs/conventions/data-packs.md, "Two moments".
+//
+// A kind that this server does not read yet is named in one warning a pack (warn_of_unread). **Whoever writes a reader for one
+// sets its `read`**, and the kind drops out of that warning.
+#pragma once
+
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "base/types.hpp"
+
+namespace server::packs {
+
+class Resources;
+
+enum class When : u8 {
+    // Before the world is opened, and never again while the server runs: RegistryDataLoader.WORLD_REGISTRIES and
+    // DIMENSION_REGISTRIES
+    // (WorldLoader.load). A `/reload` does not touch them.
+    kOnce,
+    // With the start and with every `/reload`: ReloadableServerRegistries (RELOADABLE_REGISTRIES), ReloadableServerResources (the
+    // functions),
+    // the tags of every registry (TagLoader), the templates (StructureTemplateManager.onResourceManagerReload).
+    kReload,
+};
+struct Kind {
+    std::string_view folder;  // "worldgen/biome"
+    std::string_view ending;  // ".json"
+    When when;
+    bool read;  // here
+};
+// All but the tags, which every registry has: "tags/<the registry's folder>", ending in ".json", kReload.
+std::span<const Kind> kinds();
+
+// Whether a path from the namespace's folder on - "worldgen/biome/a/b.json" - is of a kind there is; `folder`: which. A tag's is
+// "tags/worldgen/biome".
+bool kind_of(std::string_view path, std::string* folder = nullptr, When* when = nullptr, bool* read = nullptr);
+
+// One line a pack: how many files of each kind it has that are not read here. Of `when`'s kinds.
+void warn_of_unread(const Resources& all, When when);
+
+}  // namespace server::packs

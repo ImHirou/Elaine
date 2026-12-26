@@ -9,9 +9,11 @@
 #include <utility>
 
 #include "proto/gen/current.hpp"
+#include "server/commands/land.hpp"
 #include "server/commands/run.hpp"
 #include "server/commands/stopwatches.hpp"
 #include "server/dimensions.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
 #include "server/records/scores.hpp"
 #include "server/shared.hpp"
@@ -65,7 +67,7 @@ Game::Run::Answer Game::Run::here(Game& g, const KeptLine::Part& part, cmd::Sour
     };
     const auto loaded = [&](u32 i, BlockPos& at) {
         at = place(i);
-        const char* const no = not_loaded(g, at);
+        const char* const no = Land::not_loaded(g, at);
         if (no) wrong(tr(no));
         return no == nullptr;
     };
@@ -73,7 +75,7 @@ Game::Run::Answer Game::Run::here(Game& g, const KeptLine::Part& part, cmd::Sour
     switch (part.stage) {
         case Stage::kIfBlock:
             if (!loaded(0, at)) return Answer::kWrong;
-            return is(matches(g, part.v[1]->block, at, g.world_.block(at.x, at.y, at.z)));
+            return is(Land::matches(g, part.v[1]->block, at, g.world_.block(at.x, at.y, at.z)));
         case Stage::kIfBiome: {
             if (!loaded(0, at)) return Answer::kWrong;
             const u32 biome = g.biome_at(at.x, at.y, at.z);
@@ -85,8 +87,8 @@ Game::Run::Answer Game::Run::here(Game& g, const KeptLine::Part& part, cmd::Sour
             if (!loaded(0, start) || !loaded(1, end) || !loaded(2, to)) return Answer::kWrong;
             return regions(g, start, end, to, part.which != 0, why, count);
         }
-        case Stage::kIfPredicate: return wrong(Text::literal("Predicates are not read by this server yet"));
-        case Stage::kIfData: {  // BlockDataAccessor
+        case Stage::kIfPredicate: return is(Tables::holds(g, *part.v[0]->condition, s));  // checkCustomPredicate
+        case Stage::kIfData: {                                                            // BlockDataAccessor
             if (!loaded(0, at)) return Answer::kWrong;
             if (!g.world_.block_entity(at.x, at.y, at.z)) return wrong(tr("commands.data.block.invalid"));
             DataTarget target;
@@ -225,13 +227,13 @@ bool Game::Run::count_slots(Game& g, const KeptLine::Part& part, SlotHolder& of,
     }
     Slots::OfEntity runs(g, self);
     std::vector<ItemStack> copies;
-    SlotCollection(slots, of, self != kNone ? &runs : nullptr).copies(copies);
+    SlotCollection(slots, SlotOwners{g.library_.get(), &of, self != kNone ? &runs : nullptr, {}, nullptr}).copies(copies);
     if (part.stage == Stage::kIfSlots) {
         count = java_add(count, static_cast<i32>(copies.size()));
         return true;
     }
     for (const ItemStack& stack : copies)
-        if (part.v[2]->item.test(stack.item())) count = java_add(count, stack.count());
+        if (part.v[2]->item.test(stack)) count = java_add(count, stack.count());
     return true;
 }
 

@@ -37,12 +37,12 @@ Outcome Game::run_command(const cmd::Source& source, std::string_view line, bool
 
 // A line that is a command and nothing more, done here and now: no part of a run that is under way, and counted by none. `level`:
 // what it is read with, which is not always what its source may.
-Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 level) {
+Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 level, bool forked) {
     cmd::Error why;
     const KeptLines::Line line = run_->lines.read(words, level, why);
     if (!line) return unreadable(source, words, why), Outcome{};
     const InOneGo whole(*this);
-    return carry_out(*line, source, false, false);
+    return carry_out(*line, source, forked, false);
 }
 
 // Commands.finishParsing: what is wrong with a line, and the line up to there.
@@ -73,12 +73,11 @@ Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool 
     return came;
 }
 void Game::Run::begin(Begun&& what) {
-    if (UNLIKELY(begun != nullptr))
-        begun->push_back(std::move(what));
-    else if (what.function)
-        call(what.what, what.source);
-    else
-        line(what.source, what.what, false);
+    if (UNLIKELY(begun != nullptr)) return begun->push_back(std::move(what));
+    if (!what.function) return line(what.source, what.what, false), void();
+    // (By its name, which is the same in every game.)
+    if (const packs::Function* const f = g.library_->function(what.what))
+        call(static_cast<u32>(f - g.library_->functions.data()), what.source);
 }
 
 void Game::Run::go() {

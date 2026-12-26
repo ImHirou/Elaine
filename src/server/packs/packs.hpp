@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The data packs as a game has them (ServerFunctionManager; DataPackCommand, ReloadCommand, ScheduleCommand) -
+// docs/conventions/data-packs.md.
+//
+// What there is and what is on is the hub's (server/packs/keeper.hpp), and what the packs hold is every game's one Library
+// (Game::library_): a game asks for a change, and takes over what comes of it at the top of a loop. One of the games, the
+// overworld's, runs what runs by itself: `minecraft:load`, `minecraft:tick`, what `/schedule` has put off.
+//
+// **Whoever changes the packs reads the answer before its next line**: vanilla stands still while it reads them, here the others
+// go on - but the lines that are typed behind a `/reload` by the same source, and every line about packs by whomever, wait for it
+// (waits, run_lines). One that is not about packs waits for two seconds at the most: nobody's `/ban` hangs on what somebody has
+// put into a pack. Whoever goes to another dimension meanwhile has its lines with it (send_along, arrive).
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "server/game.hpp"
+#include "server/packs/keeper.hpp"
+#include "server/packs/repository.hpp"
+
+namespace server {
+
+struct Game::Packs {
+    // ---- what the loop calls
+    static void begin(Game& g);                       // as the game is made: what the server was started with
+    static void hear(Game& g, const PackWord& word);  // the hub's word
+    static void tick(Game& g);                        // ServerFunctionManager.tick; asked while Game::functions_tick_ is set
+    static void tick_timers(Game& g);                 // ServerLevel.tickTime: what was put off to now
+    // A line that somebody typed: it waits for what was asked of the packs before it, and is run when that is here. (Of a source
+    // that is no player and not the console: never.) Its whole order is run_lines'.
+    static bool waits(Game& g, const cmd::Source& source, std::string_view line);
+    static void run_lines(Game& g);  // those that waited, once a loop
+    // The server stops: those that wait still, for whoever sees to a game's last lines (Game::run_last_lines).
+    static std::vector<std::pair<cmd::Source, std::string>> take_lines(Game& g);
+    // A player leaves for another dimension, and is there: what it typed and waits goes along.
+    static void send_along(Game& g, u32 pi, std::vector<WaitingLine>& out);
+    static void arrive(Game& g, u32 pi, std::vector<WaitingLine> lines);
+    // What a client is told of the packs - the tags, the recipes, the advancements - and has not been told as this game's
+    // library has it, for a few players a loop; asked while `telling` is set. (docs/conventions/data-packs.md, "What a client is
+    // told")
+    static void tell_some(Game& g);
+
+    // getGameLoopSender: the server, at the world's spawn, with a gamemaster's rights - and nobody hears what is answered.
+    static cmd::Source sender(const Game& g);
+
+    // ---- the commands
+    static i32 enable(cmd::Invocation& in);
+    static i32 disable(cmd::Invocation& in);
+    static i32 list(cmd::Invocation& in);
+    static i32 create(cmd::Invocation& in);
+    static i32 reload(cmd::Invocation& in);
+    static i32 schedule(cmd::Invocation& in);
+    static i32 schedule_clear(cmd::Invocation& in);
+    // `=@packs_on`, `=@packs_off`, `=@scheduled` of the lines above in Game::fill_commands; false: another's list.
+    static bool suggest(Game& g, std::string_view list, std::vector<std::string>& out);
+    // FunctionCommand.SUGGEST_FUNCTION: the tags behind a '#', then the functions.
+    static void suggest_functions(Game& g, std::string_view typed, std::vector<std::string>& out);
+
+    // What this game has asked the hub, and is not answered yet.
+    struct Asked {
+        u32 id = 0;
+        PackRequest::What what = PackRequest::kReload;
+        cmd::Source source;
+        u64 since_ms = 0;  // Game::tick_ms_
+        std::string name;  // `/datapack create`: the pack's
+        u8 shown = 0;      // `/datapack list`: a bit for the enabled, a bit for those that are not
+    };
+    struct Line {
+        cmd::Source source;
+        std::string line, name;  // `name`: who typed it is called that
+        u32 behind = 0;    // it waits for what was asked up to this one (Asked::id), and for nothing that is asked later
+        u64 until_ms = 0;  // ...and no longer than to then (Game::tick_ms_); kNever: it is about packs
+        u64 since_ms = 0;
+    };
+
+    std::shared_ptr<const packs::Repository> repository;  // never null
+    std::vector<Asked> asked;
+    std::deque<Line> lines;
+    u32 ids = 0;
+    // Of the library this game has, where it is the one that runs them: what `minecraft:load` and `minecraft:tick` hold, by its
+    // places there.
+    std::vector<u32> loading, ticking;
+    bool post_reload = false;
+    bool telling = false;  // somebody is to be told something (tell_some)
+
+  private:
+    static constexpr usize kMostAsked = 32;
+    static constexpr usize kMostWaiting = 32, kMostOfConsole = 1000;  // lines of one player, and of the console
+    static constexpr u64 kMostWaitMs = 2000;                          // of a line that is not about packs
+    static constexpr u32 kToldALoop = 2;                              // players
+
+    // The hub has as much of this game's to do as it is given: what is asked now is not done, and the source told so. (A function
+    // that ticks may be `/reload`.)
+    static bool busy(cmd::Invocation& in);
+    static void ask(cmd::Invocation& in, std::unique_ptr<PackRequest> request, Asked asked);
+    static void answer(Game& g, const Asked& asked, const PackWord& word);
+    static void took(Game& g);
+    static void tell(Game& g, u32 pi, const packs::Parts& had);
+    static void show_list(Game& g, const cmd::Source& source, u8 which);
+    static bool pack_named(cmd::Invocation& in, std::string_view argument, bool enabling, std::string& out);
+};
+
+}  // namespace server

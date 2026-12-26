@@ -17,8 +17,9 @@
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/land.hpp"
 #include "server/game.hpp"
-#include "server/packs/library.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -116,9 +117,14 @@ void Game::save_time() {
     for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
     state->border = world_.border().settings();
+    state->forced = forced_.all();
     state->trader = custom_spawners_.trader.visits;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
+    files_.retry();
+    // (The maps are the server's - ServerLevel.getMapData: "this.getServer().getDataStorage()" -, which are written whatever a
+    // level's noSave is; world.json is level.dat's.)
     save_maps();
+    if (!writes_level()) return;  // ServerLevel.save: "if (noSave) return": what a level keeps beside its chunks
     save_poi();
     save_raids();
     save_portals();  // (with what the world knows of them: their count, where they led)
@@ -283,13 +289,17 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    const AskContext& who = *static_cast<const AskContext*>(ctx);
     if (asked.type == cmd::Type::kStopwatch || !asked.list.empty()) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         if (Assorted::suggest(*who.game, who.player, asked, out)) return;
     }
-    if (!asked.list.empty()) return Gate::suggest(*static_cast<const AskContext*>(ctx)->game, asked.list, out);
+    if (!asked.list.empty()) {
+        if (!Packs::suggest(*who.game, asked.list, out)) Gate::suggest(*who.game, asked.list, out);
+        return;
+    }
+    if (asked.type == cmd::Type::kFunction) return Packs::suggest_functions(*who.game, asked.typed, out);
     if (asked.type == cmd::Type::kDimension) {  // "server.levelKeys()"
-        for (const u32 d : static_cast<const AskContext*>(ctx)->game->there_) out.emplace_back(kDimensions[d].name);
+        for (const u32 d : who.game->there_) out.emplace_back(kDimensions[d].name);
         return;
     }
     if (asked.type == cmd::Type::kStructure) {
@@ -312,18 +322,8 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
             if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
         return;
     }
-    if (asked.type == cmd::Type::kFunction) {  // FunctionCommand.SUGGEST_FUNCTION: the tags behind a '#', then the functions
-        const packs::Library& library = *static_cast<const AskContext*>(ctx)->game->library_;
-        if (asked.typed.empty() || asked.typed[0] == '#')
-            for (const packs::FunctionTag& tag : library.function_tags)
-                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1), tag.id)) out.push_back("#" + tag.id);
-        for (const packs::Function& function : library.functions)
-            if (cmd::suggests_resource(asked.typed, function.id)) out.push_back(function.id);
-        return;
-    }
     if (asked.type == cmd::Type::kObjective || asked.type == cmd::Type::kTriggerObjective ||
         asked.type == cmd::Type::kScoreHolder || asked.type == cmd::Type::kScoreHolders) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         return Scores::suggest(*who.game, who.player, asked, out);
     }
     if (asked.type == cmd::Type::kAdvancement) {  // suggestRegistryElements(ELEMENTS)
@@ -345,6 +345,14 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         }
         return;
     }
+    if (asked.type == cmd::Type::kStorage) {  // StorageDataAccessor.SUGGEST_STORAGE: suggestResource(getGlobalTags(c).keys(), p)
+        for (std::string& id : static_cast<const AskContext*>(ctx)->game->shared_.storages().keys())
+            if (cmd::suggests_resource(asked.typed, id)) out.push_back(std::move(id));
+        return;
+    }
+    if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||
+        asked.type == cmd::Type::kTemplate)
+        return Land::suggest(asked, out);
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;
@@ -357,7 +365,6 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         return;
     }
     if (asked.type == cmd::Type::kAttributeModifier) {
-        const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;
         const cmd::Value* target = nullptr;
         i32 a = -1;

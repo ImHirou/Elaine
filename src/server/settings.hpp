@@ -44,10 +44,12 @@ struct Settings {
     // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list
     // of players (PlayerTabOverlay) and sends no key for its chat (ClientPacketListener.handleLogin).
     bool authenticates() const { return online_mode || (options.proxy.mode != 0 && options.proxy.online_mode); }
-    // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
-    // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
-    // one cannot yet - the log says so at startup.
+    // enforce-secure-profile: who has no key that Mojang signed says nothing. Only where Mojang's own are here to check
+    // that by (DedicatedServer.enforceSecureProfile; docs/conventions/chat.md), so never in offline mode. Vanilla's default.
     bool enforce_secure_profile = true;
+    // services-server: who is asked for them, in online mode. (Where Mojang's directory of services has it:
+    // discovery.minecraftservices.com, authentication/getPublicKeys.)
+    std::string services_server = "https://api.minecraftservices.com";
     // ops-file: the operators (vanilla's ops.json). Where it lies the other lists of who may come in do (server/access.hpp).
     std::string ops_file = "ops.json";
     // white-list: only who is on the whitelist, or an operator, may come in. `/whitelist on` and `off` stand over it until it is
@@ -128,6 +130,9 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // allow-flight: may who is no creative player hang in the air, itself or on what it steers, for as long as it likes? Else its
+    // client is put out after eighty ticks of it (Game::tick_aloft). The default is vanilla's.
+    bool allow_flight = false;
     // The remote console (server/remote_console.hpp): enable-rcon, rcon.port, rcon.password. A port or a password that cannot be
     // is no mistake that keeps the server from starting: it is said, and there is no remote console (RconThread.create).
     bool enable_rcon = false;
@@ -139,6 +144,14 @@ struct Settings {
     // The server list's old question (UDP): enable-query, query.port.
     bool enable_query = false;
     i32 query_port = 25565;
+    // The data packs (docs/conventions/data-packs.md). function-permission-level: what the lines of a function may do, whoever
+    // runs it (packs::Library::level); what runs by itself - `load`, `tick`, what was put off - is a gamemaster's all the same.
+    // initial-enabled-packs, initial-disabled-packs: which are on and which are not in a world that is
+    // made new, by their ids and with commas between them; one that is in neither is switched on. `--safeMode`: none is but the
+    // program's own.
+    u32 function_permission_level = 2;
+    std::string initial_enabled_packs = "vanilla", initial_disabled_packs;
+    bool safe_mode = false;
 
     Options options;
 };

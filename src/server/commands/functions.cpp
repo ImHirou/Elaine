@@ -133,31 +133,39 @@ KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forke
 
 // ---------------------------------------------------------------------------- a function that something calls
 
-// ServerFunctionManager.execute, of each of them by its identifier, one after the other: the tick's functions, one that was put
-// off, an advancement's reward. Nobody is told what they return, nor that there is none of a name, or that it wants arguments
-// ("catch (FunctionInstantiationException) {}"). From inside a command they come behind that (server/commands/run.hpp).
-void Game::run_functions(std::span<const std::string> ids, const cmd::Source& source) {
-    if (ids.empty()) return;
+// ServerFunctionManager.execute, of each of them, one after the other: the tick's functions, one that was put off, an
+// advancement's reward. Nobody is told what they return, nor that one wants arguments ("catch (FunctionInstantiationException)
+// {}"). From inside a command they come behind that (server/commands/run.hpp).
+void Game::run_functions(std::span<const u32> functions, const cmd::Source& source) {
+    if (functions.empty()) return;
     const u32 acting = std::exchange(acting_, kNone);
     const entity::Handle who = acting < players_.size() ? ents_.handle(acting) : 0;
+    // (Whose places these are, whatever a line brings: another library comes between two loops, and in no other place.)
+    const std::shared_ptr<const packs::Library> library = library_;
     {
         const InOneGo whole(*this);
-        for (const std::string& id : ids) run_->call(id, source);
+        for (const u32 at : functions) run_->call(at, source);
     }
     acting_ = ents_.resolve(who);
 }
-void Game::Run::call(std::string_view id, const cmd::Source& source) {
-    if (UNLIKELY(begun != nullptr)) return begun->push_back({source, std::string(id), true});
-    const packs::Function* const function = g.library_->function(id);
-    if (!function) return;
+// ...of those there are.
+void Game::run_functions(std::span<const std::string> ids, const cmd::Source& source) {
+    std::vector<u32> functions;
+    for (const std::string& id : ids)
+        if (const packs::Function* const f = library_->function(id))
+            functions.push_back(static_cast<u32>(f - library_->functions.data()));
+    run_functions(std::span<const u32>(functions), source);
+}
+void Game::Run::call(u32 function, const cmd::Source& source) {
+    if (UNLIKELY(begun != nullptr)) return begun->push_back({source, g.library_->functions[function].id, true});
     Text why;
-    KeptLines::Body body = lines.function(static_cast<u32>(function - g.library_->functions.data()), {}, why);
+    KeptLines::Body body = lines.function(function, {}, why);
     if (!body) return;
     queue.begin(std::move(body), source);
     if (running) return;
     go();
     if (LIKELY(broken.empty())) return;
-    LOG_WARN("Failed to execute function %.*s: %s", static_cast<int>(id.size()), id.data(), broken.c_str());
+    LOG_WARN("Failed to execute function %s: %s", g.library_->functions[function].id.c_str(), broken.c_str());
     broken.clear();
 }
 

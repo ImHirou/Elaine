@@ -10,6 +10,7 @@
 //                                      been drawn: written again with every autosave
 //     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
 //                                      overworld, the_nether, the_end (server/dimensions.hpp)
+//     datapacks/                       its data packs, as vanilla has them (server/packs/repository.hpp)
 //     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp), and a session.lock of their
 //                                      own: a world that is only read may have many servers, its players one
 //
@@ -30,9 +31,12 @@
 #include "server/commands/stopwatches.hpp"
 #include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
+#include "server/forced_chunks.hpp"
 #include "server/game_rules.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
+#include "server/packs/repository.hpp"
+#include "server/packs/timers.hpp"
 #include "server/settings.hpp"
 #include "world/border.hpp"
 #include "world/generator.hpp"
@@ -92,6 +96,9 @@ struct WorldKept {
     TraderVisits trader;                             // WanderingTraderData: when the next trader may come
     KeptRules rules;                                 // GameRuleMap: the game rules somebody has set
     world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
+    packs::Config packs;                             // DataPackConfig: which data packs are on
+    std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
+    std::vector<i64> forced[kDimensionCount];        // TicketStorage, of TicketType.FORCED: ForcedChunks::all, a dimension's own
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
@@ -99,9 +106,15 @@ struct WorldKept {
     void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : other_time[dimension]) = t; }
 };
 static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
+// One more forced chunk, as a file names it: nothing, where no block of it may be (ForceLoadCommand: "< -30000000, >= 30000000").
+inline void keep_forced(std::vector<i64>& to, i64 x, i64 z) {
+    constexpr i64 kFarthest = 30'000'000 / 16;
+    if (x < -kFarthest || x >= kFarthest || z < -kFarthest || z >= kFarthest) return;
+    to.push_back(ForcedChunks::pack(static_cast<i32>(x), static_cast<i32>(z)));
+}
 // What one game keeps there, as it hands it to the hub, which writes the file (MailKind::kWorld):
-// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) -, its world border and,
-// of the game that has any, the weather; and the overworld's, when a trader comes.
+// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) -, its world border, its forced
+// chunks and, of the game that has any, the weather; and the overworld's, when a trader comes.
 struct WorldState final : Parcel {
     u32 dimension = 0;
     i64 game_time = 0;
@@ -109,6 +122,7 @@ struct WorldState final : Parcel {
     Weather weather;
     TraderVisits trader;
     world::BorderSettings border;
+    std::vector<i64> forced;
 };
 
 // What the server was started with. Nothing here changes once the threads run: what does change of a
@@ -145,6 +159,7 @@ struct WorldInfo {
     WorldSpawn spawn_elsewhere;
     bool imported = false;  // made from a vanilla world
     WorldKept kept;         // what it kept when it was last saved
+    packs::Opened packs;    // the data packs that are on, and what they hold (server/packs/start.hpp)
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it

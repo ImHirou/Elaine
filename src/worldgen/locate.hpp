@@ -14,6 +14,7 @@
 // puts there, so here the chunk's starts are made and looked at, and nothing else is asked.
 #pragma once
 
+#include <algorithm>
 #include <limits>
 #include <vector>
 
@@ -100,6 +101,61 @@ struct RingStarts {
         at[0] = found->cx * 16 + offset[0], at[1] = offset[1], at[2] = found->cz * 16 + offset[2];
         return true;
     }
+};
+
+// ---------------------------------------------------------------------------- biomes
+
+// BlockPos.spiralAround(ZERO, radius, EAST, SOUTH): the middle, a step to the east, one to the south, two to the west, two to the
+// north, three to the east... - out to `radius` each way. (Its iterator, step for step: "legs = 4 * radius".)
+struct Spiral {
+    i32 legs = 0, leg = -1, leg_size = 0, leg_index = 0;
+    i32 x = 0, z = 1;  // "center.mutable().move(secondDirection)"
+
+    explicit Spiral(i32 radius) : legs(4 * radius) {}
+    bool next() {
+        static constexpr i32 kStep[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        const i32* step = kStep[(leg + 4) % 4];
+        x += step[0], z += step[1];
+        if (leg_index >= leg_size) {
+            if (leg >= legs) return false;
+            ++leg;
+            leg_index = 0;
+            leg_size = leg / 2 + 1;
+        }
+        ++leg_index;
+        return true;
+    }
+};
+
+// Mth.outFromOrigin: `origin` - brought between the two -, then a step up and a step down from it, two up and two down..., for as
+// long as one of the two is still between `low` and `high`. `each(y)`: false: no more.
+template <class F>
+void out_from_origin(i32 origin, i32 low, i32 high, i32 step, F&& each) {
+    const i32 middle = std::min(std::max(origin, low), high);
+    if (!each(middle)) return;
+    for (i32 far = step; middle - far >= low || middle + far <= high; far += step) {
+        if (middle + far <= high && !each(middle + far)) return;
+        if (middle - far >= low && !each(middle - far)) return;
+    }
+}
+
+// BiomeSource.findClosestBiome3d, which is what `/locate biome` asks: a column after the other in a spiral about the place it is
+// asked from, 32 blocks apart, and of each a cell every 64 blocks of its height - the first that has one of the wanted biomes.
+// Taken a step at a time, as a Search is (NoiseGenerator::locate_biome): so many columns, each step by any worker.
+struct BiomeSearch {
+    static constexpr i32 kRadius = 6400, kAcross = 32,
+                         kUp = 64;  // LocateCommand.MAX_BIOME_SEARCH_RADIUS, BIOME_SAMPLE_RESOLUTION_*
+    static constexpr u32 kColumnsAStep = 256;
+
+    u64 wanted[2] = {0, 0};
+    i32 x = 0, y = 0, z = 0;
+    // The answer, once `done`: the block, and which of them.
+    bool done = false, found = false;
+    i32 at[3] = {0, 0, 0};
+    u16 biome = 0;
+    // The search's own: where it is, and the leaf of the climate's tree the search before ended at (climate.hpp).
+    Spiral spiral{kRadius / kAcross};
+    i32 last = -1;
 };
 
 // MapItemSavedData.createFresh: where the middle of a map of `scale` (0..4) lies that shows the

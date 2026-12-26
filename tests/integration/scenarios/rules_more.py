@@ -67,7 +67,7 @@ def rules_more_are_as_vanilla_makes_them():
             assert said_one(a, f"gamerule {name} {value}") == failure(tr("commands.gamerule.not_set", name, value))
         for line in ("gamerule max_block_modifications 0", "gamerule respawn_radius -1", "gamerule max_command_forks -1",
                      "gamerule players_nether_portal_default_delay -1"):
-            assert types(a, line)[0]["translate"] != "commands.gamerule.set", line
+            assert types(a, line)[0].get("translate") != "commands.gamerule.set", line       # (it is red, and wrapped)
         _more_rule(a, "respawn_radius", 3)
         _more_rule(a, "keep_inventory", "true")
         _more_rule(a, "max_block_modifications", 1)
@@ -668,14 +668,27 @@ def _more_joined(srv: Server, name: str) -> bool:
     return re.search(rf"\b{name} \(\S+\) joined \[", srv.read_log()) is not None
 
 
+def _more_seated(srv: Server) -> int:
+    """How many have a seat (the server list's number): who waits for a place has one from when its game has it."""
+    c = srv.client()
+    c.handshake(1)
+    c.send("status_request")
+    n = json.loads(c.expect("status_response").str())["players"]["online"]
+    c.close()
+    return n
+
+
 def _more_held_up(srv: Server) -> tuple:
-    """A world of terrain whose one worker has Alice's view to make, far from everything: whoever comes for the first time waits for the
-    chunk of the world's spawn, which is on the other side. Alice, how somebody comes, and how the worker is let go."""
+    """A world of terrain with one worker that makes it, which has Alice's view to make, far from everything: whoever comes for the first
+    time waits for the chunk of the world's spawn, which is on the other side. (The other worker reads files, so that they come as far
+    as that.) Alice, how somebody comes, and how the worker is let go."""
     a = srv.client()
     home = join(a, "Alice")["teleport"]["pos"]
     a.send("player_loaded")
-    settle(a)
-    make_op(srv, a, "Alice")
+    hears(4, a)             # (whatever comes between: in a world that is new water begins to run, and so on)
+    srv.console("op Alice")
+    hears_until(lambda: a.permission_level == 4, a, what="an operator")
+    a.mark_chat_read()
 
     def looks_so_far(chunks: int) -> None:
         a.send("client_information", mc.mc_str("en_us") + struct.pack(">b", chunks) + varint(0) + b"\x01\x7f" + varint(1) + b"\x00\x01" + varint(0))
@@ -683,10 +696,12 @@ def _more_held_up(srv: Server) -> tuple:
     looks_so_far(16)
     types(a, "tp @s 20000 200 20000")
 
-    def comes(name: str) -> Client:
+    def comes(name: str, seats: int) -> Client:
+        """`seats`: how many are taken once its game has it."""
         c = srv.client(timeout=120.0)
         c.login(name, False)
         c.configure(view_distance=2)
+        hears_until(lambda: _more_seated(srv) == seats, a, ticks=2000, what=f"a seat for {name}")
         hears(10, a)
         assert not _more_joined(srv, name), f"{name} was held up by nothing"
         return c
@@ -717,42 +732,52 @@ def _more_of_nobody(srv: Server, a: Client, *names: str) -> None:
 
 
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", generate_nether_and_end="false",
-      worker_threads=1, max_players=2, view_distance=16)
+      worker_threads=2, max_players=3, view_distance=16)
 def rules_more_who_waits_for_a_place_is_nobody(srv: Server):
     """Somebody who has never been here waits for the chunks it may appear in, and is nobody's player until then (PrepareSpawnTask): no
     line of an operator's finds it; when its connection closes, its seat - the last there is - is the next one's at once; when its
     profile logs in once more, or is banned, it is told that and nothing else, and the other has its turn. Nobody hears of any of
     them, and nothing is kept. Once the chunks can be made, who still waits comes in."""
     a, comes, free = _more_held_up(srv)
-    c = comes("Carol")
+    c, f = comes("Carol", 2), comes("Frank", 3)
     assert types(a, "kick Carol") == [failure(tr("argument.entity.notfound.player"))]
+    try:
+        srv.client().login("Grace", False)
+        raise AssertionError("there was a seat for Grace")
+    except ConnectionRefusedError as e:
+        assert "multiplayer.disconnect.server_full" in str(e), e
     c.close()
-    hears(10, a)
-    first = comes("Dave")                       # (else: "multiplayer.disconnect.server_full")
-    second = comes("Dave")
+    hears_until(lambda: _more_seated(srv) == 2, a, ticks=2000, what="Carol's seat free")
+    first = comes("Dave", 3)
+    assert types(a, "ban Frank")[0]["translate"] == "commands.ban.success"
+    assert _more_put_out(f)["translate"].startswith("multiplayer.disconnect.banned")
+    hears_until(lambda: _more_seated(srv) == 2, a, ticks=2000, what="Frank's seat free")
+    second = srv.client(timeout=120.0)
+    second.login("Dave", False)
+    second.configure(view_distance=2)
     assert _more_put_out(first) == tr("multiplayer.disconnect.duplicate_login")
-    first.close()
-    said = types(a, "ban Dave")
-    assert said[0]["translate"] == "commands.ban.success", said
+    hears_until(lambda: _more_seated(srv) == 2, a, ticks=2000, what="a seat for the other Dave")
     hears(10, a)
+    assert types(a, "ban Dave")[0]["translate"] == "commands.ban.success"
     assert _more_put_out(second)["translate"].startswith("multiplayer.disconnect.banned")
-    second.close()
-    hears(10, a)
-    last = comes("Erin")
-    _more_of_nobody(srv, a, "Carol", "Dave", "Erin")
+    for gone in (f, first, second):
+        gone.close()
+    hears_until(lambda: _more_seated(srv) == 1, a, ticks=2000, what="Dave's seat free")
+    last = comes("Erin", 2)
+    _more_of_nobody(srv, a, "Carol", "Frank", "Dave", "Erin")
     free()
     hears_until(lambda: any("multiplayer.player.joined" in line and "Erin" in line for line in map(json.dumps, (m[1] for m in a.chat))), a,
                 what="Erin in the world")
     assert mc.parse_login(last.expect("login"))["dimension"] == "minecraft:overworld"
-    _more_of_nobody(srv, a, "Carol", "Dave")
+    _more_of_nobody(srv, a, "Carol", "Frank", "Dave")
 
 
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false", generate_nether_and_end="false",
-      worker_threads=1, view_distance=16)
+      worker_threads=2, view_distance=16)
 def rules_more_who_waits_for_a_place_is_put_out_by_a_stop(srv: Server):
     """The server stops while somebody waits for a place: it is told so, as anybody, and nothing is kept of it."""
     a, comes, _ = _more_held_up(srv)
-    c = comes("Carol")
+    c = comes("Carol", 2)
     srv.console("stop")
     assert _more_put_out(c) == tr("multiplayer.disconnect.server_shutdown")
     srv.proc.wait(timeout=30)

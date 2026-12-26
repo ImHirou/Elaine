@@ -60,7 +60,8 @@ struct Game::Assorted::Scatter {
     u64 until_ms = 0;
     u32 asked = 0;  // chunks, so far
     bool waited = false;
-    bool idle = false;  // it waits for chunks, in this tick (tend_spreads)
+    bool idle = false;    // it waits for chunks, in this tick (tend_spreads)
+    bool forked = false;  // (Invocation::forked: that there is no room is told to nobody then, later as well)
 
     // How many chunks it may have made: vanilla has no bound, and over an ocean makes them until somebody stops the server.
     u32 most() const { return 1024 + 8 * spread.size(); }
@@ -213,7 +214,7 @@ i32 Game::Assorted::spread(Invocation& in) {
     }
     if (step == Spread::kFailed) return in.fail(s->failed());
     s->until_ms = g.tick_ms_ + kWaitsMs;
-    s->waited = true;
+    s->waited = true, s->forked = in.forked;
     w.spreads.push_back(std::move(s));
     in.failed = true;  // (what it comes to nobody knows yet: counted as none, as every line that waits)
     return 0;
@@ -248,7 +249,7 @@ void Game::Assorted::tend_spreads(Game& g, Waits& w) {
 void Game::Assorted::finish_spread(Game& g, Waits& w, usize i, bool done) {
     const std::unique_ptr<Scatter> s = std::move(w.spreads[i]);
     w.spreads.erase(w.spreads.begin() + static_cast<std::ptrdiff_t>(i));
-    answer(g, s->source, done ? s->placed(g) : s->failed(), done, true);
+    if (done || !s->forked) answer(g, s->source, done ? s->placed(g) : s->failed(), done, true);
 }
 
 void Game::Assorted::stop_spreads(Game& g, Waits& w) {

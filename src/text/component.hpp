@@ -10,21 +10,23 @@
 // vanilla server sends for it (compound entries in the order of its HashMap included). So
 // equal texts become equal bytes, and nothing a client spelled reaches another client.
 //
-// Read: plain text, translatable (with fallback and arguments), keybind, score, object (a sprite of an atlas, a player's
-// head - whose profile the item layer reads, as it does an item's `profile`); children ("extra");
+// Read: plain text, translatable (with fallback and arguments), keybind, score, selector, nbt, object (a sprite of an atlas, a
+// player's head - whose profile the item layer reads, as it does an item's `profile`); children ("extra");
 // the whole style - colour (named or #RRGGBB), shadow colour, bold, italic, underlined,
 // strikethrough, obfuscated, insertion, font - with click events open_url, run_command,
-// suggest_command, change_page, copy_to_clipboard and the hover events show_text, show_entity
-// and show_item (its stack's components through the item layer: set_item_components).
-// Not read, and answered kUnsupported: selector and nbt contents; the click
-// events show_dialog and custom; a show_item whose stack has a component the item layer does
-// not read; a show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats;
-// a URL that is not plainly one (Java's URI parser decides those).
+// suggest_command, change_page, copy_to_clipboard, custom and show_dialog (its dialog through the item
+// layer: set_dialogs), and the hover events show_text, show_entity and show_item (its stack's components
+// through the item layer too: set_item_components).
+// Not read, and answered kUnsupported: a show_item whose stack has a component the item layer does not read; a
+// show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats; a URL
+// that is not plainly one (Java's URI parser decides those).
 #pragma once
 
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
@@ -43,18 +45,43 @@ enum class Result : u8 {
 // patch of the thread's store (item::patches()), so a thread with one only.
 Result transcode(nbt::Tag tag, base::ByteBuf& out);
 
+// The fields of a click event by themselves, its action said beside them ("run_command"), as entries of the compound
+// that is open: what an action of a dialog has (StaticAction), whose `type` is the action's name.
+Result transcode_click(nbt::Tag tag, std::string_view action, base::ByteBuf& out);
+
 // The same of a style by itself (Style.Serializer.CODEC): a compound of its fields, which may be none.
 Result transcode_style(nbt::Tag tag, base::ByteBuf& out);
 
-// A score among a component's contents is for the server to fill in: a client shows nothing for it. What stands for one is
-// said by whoever has the scoreboard: a component's tag (type, payload), appended - of whom (as it is written: a name, "*", a
-// selector) and of which objective.
-using ScoreText = std::function<void(const std::string& of, const std::string& objective, base::ByteBuf& out)>;
-// ComponentUtils.resolve, of a component that holds scores: transcode() with something else in their places - in its children,
-// its arguments and the text it shows under the mouse too, each with the style laid over it that the score had.
-Result resolve_scores(nbt::Tag tag, const ScoreText& scores, base::ByteBuf& out);
+// What among a component's contents is for the server to fill in: a client shows nothing for it. A score (ScoreContents), whom a
+// selector names (SelectorContents), and what an entity, a block or a storage has at a path (NbtContents).
+struct Hole {
+    enum Kind : u8 { kScore, kSelector, kData } kind = kScore;
+    enum Source : u8 { kEntity, kBlock, kStorage } source = kEntity;  // kData: whose
+    bool interpret = false, plain = false;                            // ...
+    std::string of;         // as they are written: a score's holder - a name, "*", a selector -, a selector, a path
+    std::string objective;  // kScore
+    std::string where;      // kData: a selector, a place ("~ ~1 ~"), an identifier
+    // What stands between two of what there is of it: a component's tag, resolved. Empty: it does not say.
+    std::vector<u8> separator;
+};
+// What stands for one is said by whoever knows: a component's tag (type, payload), appended.
+using Fill = std::function<void(const Hole& hole, base::ByteBuf& out)>;
+// ComponentUtils.resolve: transcode() with something else in the places of those - in its children, its arguments and the text
+// it shows under the mouse too, each with the style laid over it that was the hole's.
+Result resolve(nbt::Tag tag, const Fill& fill, base::ByteBuf& out);
 // Whether a component, as transcode wrote it, may hold one: what holds none needs no resolving.
-bool holds_score(std::span<const u8> component);
+bool needs_resolving(std::span<const u8> component);
+inline bool holds_score(std::span<const u8> component) { return needs_resolving(component); }
+
+// A selector, a path and a place in a component are strings that are read as a command's argument is (CompilableString): one that
+// is none makes it no component. Who reads those sits above this one, and hands it over; until it has, such a component is
+// kUnsupported.
+struct Compilers {
+    bool (*selector)(std::string_view) = nullptr;
+    bool (*path)(std::string_view) = nullptr;
+    bool (*position)(std::string_view) = nullptr;
+};
+void set_compilers(const Compilers& all);
 
 // The components of the stack a hover event shows (show_item) are read by the item layer, which
 // sits above this one: it hands over what reads `components` as DataComponentPatch.CODEC does
@@ -62,5 +89,9 @@ bool holds_score(std::span<const u8> component);
 // is kUnsupported.
 using ItemComponents = Result (*)(nbt::Tag components, base::ByteBuf& out);
 void set_item_components(ItemComponents codec);
+// Likewise a dialog that a click opens (show_dialog): it reads one - by its name, or written out - as Dialog.CODEC does, and
+// appends the tag vanilla writes for it, its type first (item/dialog.hpp).
+using Dialogs = Result (*)(nbt::Tag dialog, base::ByteBuf& out);
+void set_dialogs(Dialogs codec);
 
 }  // namespace text

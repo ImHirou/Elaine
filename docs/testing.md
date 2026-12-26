@@ -20,7 +20,9 @@ The whole of them; AGENTS.md has the gate.
   A packet takes a player ten blocks from where the server's tick began, five of them in one tick twenty-two, and one that names a
   place further off is put back: `Client.go()` goes there in as many ticks as it takes, `sent_to_chunk()` in run.py has the console
   send it, and a place that a tick may not take is a mistake that the client itself reports - unless the scenario means it
-  (`Client.leaps`), or the game stands still.
+  (`Client.leaps`), or the game stands still. Nor does a packet take anybody through a block, or into one: who says so is put back
+  (`docs/conventions/physics.md`, "What a client says of its place"), a creative player from where it would stand in something. What
+  a player is to be in is set where it is; and who has to go as a client goes has a body (`tests/integration/body.py`).
   And one that says it stands where the server's body of it came down on nothing - nearly any that is put down by a packet - is
   told the blocks under it once more, two hundred ticks since the last time: a client has those already, so they are kept in
   `Client.told_again` and handed to no scenario; an update of them that says something new is, as ever (`Client.block_at`: what it has).
@@ -31,7 +33,7 @@ The whole of them; AGENTS.md has the gate.
   the steps of its probe in `tools/vanilla/record_steps/<part>.py`; everything else is in `run.py`. A family's steps of the mob probe
   are `tools/vanilla/mob_steps/<family>.py` (its `__init__.py` says what one has), its unit tests
   `tests/unit/mobs/<family>_test.cpp`: what lies there is built.
-- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` that refuses, and says `--white-list=false`.
+- No server a scenario starts asks Mojang for anything: `run.py` gives each a `profile-server` and a `services-server` that refuse, and says `--white-list=false`.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
   a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
@@ -39,6 +41,7 @@ The whole of them; AGENTS.md has the gate.
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
   grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  Nor is anybody put out for hanging in the air (`allow-flight=true`; `@test(allow_flight="false")`): the test client has no weight.
   Whoever is new, or comes back with no place of their own, stands on the world's spawn itself (`respawn-radius=0`;
   `@test(respawn_radius=10)`), and so in the probes, on both servers: where ten blocks about it is drawn.
   Nor does anything spawn by itself (`spawn-mobs=false`; `@test(spawn_mobs="true")`), in a scenario or in a probe's
@@ -106,9 +109,10 @@ The whole of them; AGENTS.md has the gate.
   mended, not run until it passes. (Why it failed stands above its `FAIL` line.)
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
-  Undefined behaviour is a failure there: run.py starts the server, and `tools/check.py` the unit tests, with
-  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` where nothing else is set. Without that a build with sanitizers says
-  what it found and goes on, and what it said of a scenario that passes goes with that server's log.
+  Undefined behaviour is a failure there: whatever is built with sanitizers ends at it, and looks for leaks as it ends
+  (`src/base/sanitizers.cpp`; `ASAN_OPTIONS` and `UBSAN_OPTIONS` stand over that). What is wrong with a number - an overflow, a shift, an
+  index - is said in words; a null or misaligned pointer, or one past its object, is a trap: "AddressSanitizer: ILL", and the stack
+  under it names the line (`MC_SANITIZE_TRAP` in CMakeLists.txt: what the words of those cost; `OFF` has them).
   That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
   exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
   (The dev build leaves the sanitizers off the terrain's arithmetic - noise, density, cells, biomes, aquifers, the

@@ -10,8 +10,8 @@
 //                      once: every connection has one compression threshold), with who of them is
 //                      to have it;
 //   MailKind::kChat    a player's chat message: player_chat begins with a count the server keeps
-//                      for each recipient, so what crosses is everything behind that count
-//                      (proto::cb::PlayerChatTail), and each game counts for its own players;
+//                      for each recipient, and says in numbers of each recipient's own what its sender had seen, so what
+//                      crosses is its parts (chat::Relay::record), and each game counts for its own players;
 //   MailKind::kRoster  the roster: who is online, in which dimension, what the tab list says of it.
 //                      The hub writes it (server/hub.hpp); a game reports what it knows of its own
 //                      players - one arrived, its mode, its latency - and has a copy of everyone
@@ -28,8 +28,8 @@
 namespace server {
 
 // A record of what everyone hears is at most this long - far more than a chat message or an advancement is. The mail
-// would take a longer one; but the last 1024 of these are kept, by the hub and by every game, for whoever is between two games
-// when they are said (Hub::kSaidKept, Game::kSaidKept).
+// would take a longer one; but the last of these are kept, by the hub and by every game, for whoever is between two games
+// when they are said (SaidLog).
 inline constexpr u32 kMaxSaid = (64u << 10) - 64;
 
 // MailKind::kTell begins with this; the framed packet follows.
@@ -44,7 +44,7 @@ struct Tell {
         kLevelEvent,
         // By a team: a TeamTell follows, the team's name, and then what is said. A system message (a frame) to those who are of
         // the team, or to those who are not (PlayerList.broadcastSystemToTeam, broadcastSystemToAllExceptTeam); a player's words
-        // to the team (PlayerChatTail), and those of nobody (a frame): TeamMsgCommand.
+        // to the team (chat::Relay::record), and those of nobody (a frame): TeamMsgCommand.
         kTeamShown,
         kOthersShown,
         kTeamChat,
@@ -72,6 +72,9 @@ struct RosterWord {
         // It was put at the end of the list of who is online anew: it died and came back (PlayerList.respawn takes
         // it out of `players` and adds the new one). No client is told: it is `/list` that reads the list.
         kListed,
+        // It has a chat session, or another one (ClientboundPlayerInfoUpdatePacket.Action.INITIALIZE_CHAT): chat::Session::told
+        // follows.
+        kChatSession,
     };
     u8 what;
     u8 mode = 0;          // GameType's id
@@ -105,7 +108,8 @@ class Roster {
         Uuid uuid{};
         Uuid address{};  // RosterWord::address_hi, address_lo
         std::string name;
-        std::vector<u8> profile;  // put_profile_wire's bytes
+        std::vector<u8> profile;       // put_profile_wire's bytes
+        std::vector<u8> chat_session;  // chat::Session::told; empty: none
     };
 
     explicit Roster(u32 seats) : rows_(seats) {}
@@ -130,6 +134,7 @@ class Roster {
                 row.address = {w.address_hi, w.address_lo};
                 row.name.assign(reinterpret_cast<const char*>(tail.data()), w.name_len);
                 row.profile.assign(tail.begin() + w.name_len, tail.end());
+                row.chat_session.clear();  // (it has just joined)
                 return &row;
             case RosterWord::kGone:
                 if (!row.here || !same(row, w)) return nullptr;
@@ -152,6 +157,10 @@ class Roster {
             case RosterWord::kListed:
                 if (!row.here || !same(row, w)) return nullptr;
                 row.listed_ns = w.listed_ns;
+                return &row;
+            case RosterWord::kChatSession:
+                if (!row.here || !same(row, w)) return nullptr;
+                row.chat_session.assign(tail.begin(), tail.end());
                 return &row;
             default: return nullptr;
         }
@@ -181,6 +190,11 @@ class Roster {
         return nullptr;
     }
 
+    u32 seat_of(const Uuid& id) const {  // ...and that one's seat; ~0u: nobody's
+        const Row* const row = who(id);
+        return row ? static_cast<u32>(row - rows_.data()) : ~0u;
+    }
+
     // fn(seat, const Row&), of everyone who is elsewhere, by seat.
     template <class F>
     void each_seat(F&& fn) const {
@@ -205,6 +219,46 @@ class Roster {
     Row gone_;  // the row hear() last took out
     u32 count_ = 0;
     u64 changes_ = 0;
+};
+
+// The last of what everyone was told, each by its number - one more than the one before it. Who was between two games when they
+// were said is told them where it arrives: a loop's worth or two, which is a few, but that whoever is granted every advancement
+// is 121 of them, and that a line of chat that is signed is six kilobytes. So there is room for a thousand, and for a megabyte;
+// of what is older nothing is kept, its memory neither.
+template <class Word>  // (it has `bytes`)
+class SaidLog {
+  public:
+    static constexpr u32 kMost = 1024;
+    static constexpr usize kMostBytes = 1u << 20;
+
+    void put(u32 number, Word word) {
+        if (words_.empty()) words_.resize(kMost);
+        if (count_ == kMost) drop();
+        bytes_ += word.bytes.size();
+        words_[number % kMost] = std::move(word);
+        last_ = number, ++count_;
+        while (bytes_ > kMostBytes && count_ > 1) drop();
+    }
+    // fn(const Word&, number), of those from `first` to `last` that are still there.
+    template <class F>
+    void each(u32 first, u32 last, F&& fn) const {
+        for (u32 left = count_; left > 0; --left) {
+            const u32 number = last_ - left + 1;
+            if (static_cast<i32>(number - first) >= 0 && static_cast<i32>(last - number) >= 0) fn(words_[number % kMost], number);
+        }
+    }
+    u32 count() const { return count_; }
+
+  private:
+    void drop() {
+        Word& oldest = words_[(last_ - count_ + 1) % kMost];
+        bytes_ -= oldest.bytes.size();
+        oldest = Word{};
+        --count_;
+    }
+    std::vector<Word> words_;
+    u32 last_ = 0, count_ = 0;
+    usize bytes_ = 0;
 };
 
 // A record that is one plain struct and bytes behind it, of any length a record may have.

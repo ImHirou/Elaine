@@ -271,10 +271,11 @@ void Game::tick_entities() {
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
-        // which is so within a view and for a while after the last player has gone.)
+        // which is so within a view and for a while after the last player has gone - and not where it is there for something
+        // else alone: Chunk::still.)
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
-        if (UNLIKELY(!chunk || !chunk->ticking || waits)) {
+        if (UNLIKELY(!chunk || !chunk->entity_ticking() || waits)) {
             // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
             // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
             // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (Nobody has gone by above that is in
@@ -350,7 +351,7 @@ void Game::tick_entities() {
 // shape that is left for its nearest point (VoxelShape.closestPointTo). Here the same box is cut along the same
 // planes into cells, and the nearest point of the free ones taken - the same place, but where two are as near:
 // then it is the first in x, y, z.
-bool Game::find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]) {
+bool Game::find_free_position(const double centre[3], const double reach[3], const double size[3], world::Who who, double to[3]) {
     double lo[3], hi[3];
     for (u32 a = 0; a < 3; ++a) lo[a] = centre[a] - reach[a], hi[a] = centre[a] + reach[a];
     // The collision boxes within reach of them ("allowedCenters.bounds().inflate(sizeX, sizeY, sizeZ)"), each grown
@@ -362,38 +363,24 @@ bool Game::find_free_position(const double centre[3], const double reach[3], con
     std::vector<double> cuts[3];
     for (u32 a = 0; a < 3; ++a) cuts[a] = {lo[a], hi[a]};
     const double half[3] = {size[0] / 2.0, size[1] / 2.0, size[2] / 2.0};
-    for (i32 bx = floor_int(lo[0] - size[0]) - 1; bx <= floor_int(hi[0] + size[0]) + 1; ++bx) {
-        for (i32 by = floor_int(lo[1] - size[1]) - 1; by <= floor_int(hi[1] + size[1]) + 1; ++by) {
-            for (i32 bz = floor_int(lo[2] - size[2]) - 1; bz <= floor_int(hi[2] + size[2]) + 1; ++bz) {
-                const world::BlockState s = world_.block(bx, by, bz);
-                if (LIKELY(world::is_air(s))) continue;
-                bool dynamic = false;
-                const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
-                // ("filter(shape -> getWorldBorder() == null || getWorldBorder().isWithinBounds(shape.bounds()))")
-                if (UNLIKELY(!world_.border().within_box(origin[0], origin[2], origin[0] + 1.0, origin[2] + 1.0))) {
-                    double x0 = 1.0, z0 = 1.0, x1 = 0.0, z1 = 0.0;
-                    for (const world::Box& box : world::collision_boxes(s, dynamic)) {
-                        x0 = std::min(x0, double{box.min[0]}), z0 = std::min(z0, double{box.min[2]});
-                        x1 = std::max(x1, double{box.max[0]}), z1 = std::max(z1, double{box.max[2]});
-                    }
-                    if (!world_.border().within_box(origin[0] + x0, origin[2] + z0, origin[0] + x1, origin[2] + z1)) continue;
-                }
-                for (const world::Box& box : world::collision_boxes(s, dynamic)) {
-                    Grown g;
-                    bool near = true;
-                    for (u32 a = 0; a < 3; ++a) {
-                        g.min[a] = origin[a] + box.min[a] - half[a];
-                        g.max[a] = origin[a] + box.max[a] + half[a];
-                        near &= g.min[a] < hi[a] && g.max[a] > lo[a];
-                    }
-                    if (!near) continue;
-                    solid.push_back(g);
-                    for (u32 a = 0; a < 3; ++a) {
-                        if (g.min[a] > lo[a] && g.min[a] < hi[a]) cuts[a].push_back(g.min[a]);
-                        if (g.max[a] > lo[a] && g.max[a] < hi[a]) cuts[a].push_back(g.max[a]);
-                    }
-                }
-            }
+    // ("getBlockCollisions(entity, searchArea)": of a speleothem where it hangs, of what a piston moves where that is by now. And
+    // "filter(shape -> getWorldBorder() == null || getWorldBorder().isWithinBounds(shape.bounds()))".)
+    std::vector<world::Aabb> boxes;
+    world::block_collision_boxes(
+        world_, {{lo[0] - size[0], lo[1] - size[1], lo[2] - size[2]}, {hi[0] + size[0], hi[1] + size[1], hi[2] + size[2]}}, boxes,
+        who, true);
+    for (const world::Aabb& box : boxes) {
+        Grown g;
+        bool near = true;
+        for (u32 a = 0; a < 3; ++a) {
+            g.min[a] = box.min[a] - half[a], g.max[a] = box.max[a] + half[a];
+            near &= g.min[a] < hi[a] && g.max[a] > lo[a];
+        }
+        if (!near) continue;
+        solid.push_back(g);
+        for (u32 a = 0; a < 3; ++a) {
+            if (g.min[a] > lo[a] && g.min[a] < hi[a]) cuts[a].push_back(g.min[a]);
+            if (g.max[a] > lo[a] && g.max[a] < hi[a]) cuts[a].push_back(g.max[a]);
         }
     }
     for (std::vector<double>& c : cuts) {
@@ -997,7 +984,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (UNLIKELY(!asked || cx != asked_x || cz != asked_z)) {
             const world::Chunk* chunk = world_.find(cx, cz);
             asked = true, asked_x = cx, asked_z = cz;
-            ticks = chunk != nullptr && chunk->ticking;
+            ticks = chunk != nullptr && chunk->entity_ticking();
         }
         return ticks;
     };

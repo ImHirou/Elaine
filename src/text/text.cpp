@@ -5,6 +5,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 
 #include "base/log.hpp"
 #include "nbt/nbt.hpp"
@@ -80,7 +81,13 @@ void Text::write(Loose& l) const {
         w.begin_list("extra", nbt::kCompound, static_cast<u32>(extra_.size()));
         for (const Text& child : extra_) child.write(l);
     }
-    if (color_ != Color::kNone) w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    if (rgb_ >= 0) {
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%06X", static_cast<unsigned>(rgb_));
+        w.put_string("color", hex);
+    } else if (color_ != Color::kNone) {
+        w.put_string("color", kColorNames[static_cast<u32>(color_)]);
+    }
     if (italic_) w.put_byte("italic", 1);
     if (underlined_) w.put_byte("underlined", 1);
     if (has_click_) {

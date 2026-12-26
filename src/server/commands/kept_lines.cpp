@@ -14,7 +14,8 @@ using text::Text;
 
 // Whom a command is about and whom it only reads is its argument's name: a teleport's destination, what somebody is turned to,
 // who dealt a `/damage`, whom a spectator watches, who the players of a bar are, whose stacks `/item` takes a copy of, whose tags
-// are listed, whom `/spreadplayers` finds places for (it sends them there itself).
+// are listed, whom `/spreadplayers` finds places for (it sends them there itself), whom a `/particle` is shown to that is near
+// enough.
 void selectors_of(std::span<const cmd::Invocation::Step> steps, std::vector<LineSelector>& out) {
     out.clear();
     if (steps.empty()) return;
@@ -30,11 +31,14 @@ void selectors_of(std::span<const cmd::Invocation::Step> steps, std::vector<Line
             case cmd::Type::kPlayers: {
                 const std::string_view name = steps[i].name;
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source") || root == "spreadplayers" || lists_tags;
+                                  name == "vehicle" || name == "computeTarget" || (root == "spectate" && name == "target") ||
+                                  root == "bossbar" || ((root == "item" || root == "data") && name == "source") ||
+                                  root == "spreadplayers" || lists_tags || (root == "loot" && name == "target") ||
+                                  root == "particle";
                 out.push_back({&v.selector, v.type == cmd::Type::kPlayer || v.type == cmd::Type::kPlayers,
                                v.type == cmd::Type::kEntity || v.type == cmd::Type::kPlayer, !read, root == "bossbar"});
                 out.back().tags = lists_tags;
+                out.back().tag = root == "data" && name == "source";
                 if (root == "item" && name == "source")  // (its slots stand behind it)
                     for (usize k = i + 1; k < steps.size() && !out.back().from; ++k)
                         if (steps[k].value) out.back().from = steps[k].value->slots.get();
@@ -53,9 +57,12 @@ void selectors_of(std::span<const cmd::Invocation::Step> steps, std::vector<Line
             case cmd::Type::kScoreHolders:
                 if (v.selector.uses_selector || v.selector.by_uuid) out.push_back({&v.selector, false, false, false, true});
                 break;
-            // ...and those a text shows (Game::Scores::resolve).
+            // ...and those a text shows (Game::Scores::resolve) - or whose data it does: that comes with who they are.
             case cmd::Type::kComponent:
-                for (const cmd::MessagePart& part : v.parts) out.push_back({&part.selector, false, false, false, true});
+                for (const cmd::MessagePart& part : v.parts) {
+                    out.push_back({&part.selector, false, false, false, !part.tag});
+                    out.back().tag = part.tag;
+                }
                 break;
             default: break;
         }
@@ -163,8 +170,12 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
     static constexpr std::string_view kDoor[] = {"ban", "ban-ip", "banlist", "pardon", "pardon-ip", "whitelist", "op", "deop"};
     const std::string_view root = l.steps[0].name;
     l.in_turn = std::find(std::begin(kDoor), std::end(kDoor), root) != std::end(kDoor);
-    l.brings_stacks = root == "item" && std::any_of(l.steps.begin(), l.steps.end(),
-                                                    [](const cmd::Invocation::Step& s) { return s.value && s.name == "source"; });
+    // (What a table gives is drawn once; what is computed is computed once, and where the line is run: of its level, by who runs
+    // it.)
+    l.brings_stacks = root == "loot" || ((root == "item" || root == "data") &&
+                                         std::any_of(l.steps.begin(), l.steps.end(), [](const cmd::Invocation::Step& s) {
+                                             return s.value && (s.name == "source" || s.name == "provider");
+                                         }));
     if (root == "scoreboard" && l.steps.size() >= 4 && l.steps[1].name == "players" && l.steps[3].value) {
         static constexpr std::pair<std::string_view, KeptLine::Quick> kQuick[] = {
             {"set", KeptLine::Quick::kSet}, {"add", KeptLine::Quick::kAdd},     {"remove", KeptLine::Quick::kRemove},

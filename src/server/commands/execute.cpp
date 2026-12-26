@@ -11,6 +11,7 @@
 
 #include "phys/mth.hpp"
 #include "proto/gen/current.hpp"
+#include "server/commands/land.hpp"
 #include "server/commands/run.hpp"
 #include "server/dimensions.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -62,25 +63,6 @@ void Game::Run::position(Game& g, const cmd::Source& s, const cmd::Coordinates& 
     }
     const double y = s.from_eyes ? s.y + static_cast<double>(g.eyes_of(s)) : s.y;
     cmd::local_position({s.x, y, s.z}, s.yaw, s.pitch, c, out);
-}
-
-const char* Game::Run::not_loaded(Game& g, BlockPos at) {
-    if (!g.world_.find(at.x >> 4, at.z >> 4)) return "argument.pos.unloaded";
-    if (at.y < g.world_.min_y() || at.y > g.world_.max_y() || at.x < -30000000 || at.z < -30000000 || at.x >= 30000000 ||
-        at.z >= 30000000)
-        return "argument.pos.outofworld";
-    return nullptr;
-}
-
-bool Game::Run::matches(Game& g, const cmd::BlockArg& filter, BlockPos at, world::BlockState state) {
-    if (!filter.test(state)) return false;
-    if (filter.nbt.empty()) return true;
-    nbt::Doc want, has;
-    base::ByteBuf saved;
-    return g.save_block_entity(at.x, at.y, at.z, saved) == Saved::kOk &&
-           want.parse(filter.nbt, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           has.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
-           nbt::matches(want.root(), has.root(), true);
 }
 
 bool Game::Run::summon(Game& g, u32 type, std::string_view name, const double (&at)[3], nbt::Tag tag, u32& slot, Text& why) {
@@ -642,7 +624,7 @@ const Text* Game::Run::target_of(const cmd::Value& v, const Runner& who, DataTar
             g.have(
                 game,
                 +[](Game& there, Is& what) {
-                    const char* const no = not_loaded(there, what.pos);
+                    const char* const no = Land::not_loaded(there, what.pos);
                     what.why = no ? (std::string_view(no) == "argument.pos.unloaded" ? &kUnloaded : &kOutside)
                                : there.world_.block_entity(what.pos.x, what.pos.y, what.pos.z) ? nullptr
                                                                                                : &kNotOne;

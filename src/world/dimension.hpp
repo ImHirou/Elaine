@@ -35,6 +35,7 @@
 
 #include "base/buf.hpp"
 #include "base/workers.hpp"
+#include "world/biomes.hpp"
 #include "world/border.hpp"
 #include "world/chunk.hpp"
 #include "world/chunk_map.hpp"
@@ -261,6 +262,10 @@ class Dimension {
         const Chunk* c = map_.find(x >> 4, z >> 4);
         return c && ticks_.has(*c, x, y, z, block);
     }
+    // LevelTicks.copyAreaFrom, of the blocks' ticks in a box - `lo` to `hi`, both in it -: what is copied, and there it is put.
+    // (A box as large as a command may name: its chunks are there, which is asked before.)
+    void copy_ticks(const i32 lo[3], const i32 hi[3], std::vector<LevelTicks::Copied>& out) const;
+    void paste_ticks(std::span<const LevelTicks::Copied> ticks, i32 dx, i32 dy, i32 dz);
     LevelTicks& block_ticks() { return ticks_; }
     // LevelAccessor.scheduleTick(pos, fluid, delay): the fluids' list, which runs after the
     // blocks' (ServerLevel.fluidTicks). `fluid`: its id in the fluid registry.
@@ -315,6 +320,26 @@ class Dimension {
     // Whose packet is being handled, as a handle of the game's; 0: nobody's. What a block entity is made to show meanwhile is
     // that player's doing (BlockEntityTag::by).
     void set_acting(u64 who) { acting_ = who; }
+    // ChunkAccess.fillBiomesFromNoise: every cell of the chunk set anew - `becomes(x, y, z, now)`, of a cell by its own
+    // coordinates (QuartPos: a fourth of a block's), the biome it has and is to have -, section by section from the bottom, each
+    // x by y by z. Whoever has been sent the chunk is the caller's to tell.
+    template <class F>
+    void refill_biomes(Chunk& c, F&& becomes) {
+        for (u32 si = 0; si < c.sections_count; ++si) {
+            const BiomeSection* const had = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
+            BiomeFill fill(had ? had->palette[0] : c.biome[si]);
+            for (u32 x = 0; x < 4; ++x)
+                for (u32 y = 0; y < 4; ++y)
+                    for (u32 z = 0; z < 4; ++z) {
+                        const u32 cell = y << 4 | z << 2 | x;
+                        const u16 now = had ? had->palette[had->index[cell]] : c.biome[si];
+                        fill.set(cell, static_cast<u16>(becomes(c.x * 4 + static_cast<i32>(x),
+                                                                (min_y_ >> 2) + static_cast<i32>(si * 4 + y),
+                                                                c.z * 4 + static_cast<i32>(z), now)));
+                    }
+            put_biomes(c, si, fill);
+        }
+    }
     // What the chunk at a block holds changed in a way only its owner knows (a container's
     // contents): it is to be saved again.
     void mark_dirty(i32 x, i32 z) {
@@ -354,6 +379,7 @@ class Dimension {
     void stop_ticking(Chunk& c);
     Chunk& adopt(LoadedChunk& lc);
     void promote_around(i32 cx, i32 cz);
+    void put_biomes(Chunk& c, u32 section, const BiomeFill& fill);
     void invalidate(Chunk& c) {
         c.frame_valid = false;
         c.frame_version = ++versions_;

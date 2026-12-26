@@ -13,6 +13,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "server/commands/storages.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
@@ -711,12 +712,12 @@ void region_done(base::Task& t) {
 }
 
 // The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp): the
-// one of the experiment minecart_improvements, whose carts are not here either, and the locator bar's until that is. One that
-// the world has set to something else is lost with the import, which is done once: said in one line.
+// one of the experiment minecart_improvements, whose carts are not here either. One that the world has set to something else is
+// lost with the import, which is done once: said in one line.
 constexpr struct {
     std::string_view name;
     i32 standard;
-} kRulesNotHere[] = {{"locator_bar", 1}, {"max_minecart_speed", 8}};
+} kRulesNotHere[] = {{"max_minecart_speed", 8}};
 void warn_of_rules(nbt::Tag rules) {
     std::string lost;
     for (const auto& rule : kRulesNotHere) {
@@ -800,6 +801,30 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             for (const nbt::Tag bar : bars.entries())
                 if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
                     LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
+    // What `/schedule` has put off (data/minecraft/scheduled_events.dat: TimerQueue's saved data). Which data packs are on was
+    // read before all this (server/packs/start.cpp), and the packs lie where they always did.
+    std::vector<u8> event_bytes;
+    nbt::Doc event_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/scheduled_events.dat", event_bytes, event_doc)) {
+        const nbt::Tag root = event_doc.root().get("data");
+        const nbt::Tag events = root.type == nbt::kCompound ? root.get("events") : nbt::Tag{};
+        if (events.type == nbt::kList) {
+            for (const nbt::Tag event : events.elements()) {
+                if (event.type != nbt::kCompound) continue;
+                const nbt::Tag due = event.get("trigger_time"), id = event.get("id"), callback = event.get("callback");
+                if (!due.numeric() || id.type != nbt::kString || callback.type != nbt::kCompound) continue;
+                // TimerCallbacks.SERVER_CALLBACKS: `minecraft:function` and `minecraft:function_tag`, each {id: ...}
+                const std::string type(text(callback.get("type"))), function(text(callback.get("id"))),
+                    name = nbt::to_utf8(id.str());
+                const bool tag = type == "minecraft:function_tag" || type == "function_tag";
+                proto::Identifier of;
+                if ((!tag && type != "minecraft:function" && type != "function") || function.empty() ||
+                    !proto::parse_identifier(function, of) || proto::utf16_units(name) < 0)
+                    continue;
+                info.kept.scheduled.push_back({due.as_long(), name, std::string(of.ns) + ":" + std::string(of.path), tag});
+            }
+        }
+    }
     // When a trader comes (data/minecraft/wandering_trader.dat: WanderingTraderData's saved data).
     std::vector<u8> trader_bytes;
     nbt::Doc trader_doc;
@@ -841,6 +866,24 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         whole = whole && std::fabs(border.center_x) <= world::Border::kMaxCenter &&
                 std::fabs(border.center_z) <= world::Border::kMaxCenter;
         if (whole) info.kept.borders[d] = border;
+    }
+    // The chunks that are forced (TicketStorage's saved data, a dimension's own: "tickets", each a "chunk_pos" beside Ticket's
+    // fields). A portal's, which would be there for some seconds more, is not taken.
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        std::vector<u8> ticket_bytes;
+        nbt::Doc ticket_doc;
+        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
+                         ticket_bytes, ticket_doc))
+            continue;
+        const nbt::Tag tickets = ticket_doc.root().get("data").get("tickets");
+        if (tickets.type != nbt::kList) continue;
+        for (const nbt::Tag ticket : tickets.elements()) {
+            if (ticket.type != nbt::kCompound) continue;
+            const nbt::Tag type = ticket.get("type");
+            i32 at[2];
+            if (type.type == nbt::kString && type.str() == "minecraft:forced" && ints_of(ticket.get("chunk_pos"), at))
+                keep_forced(info.kept.forced[d], at[0], at[1]);
+        }
     }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
     // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
@@ -1006,6 +1049,28 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         }
     } else if (std::filesystem::exists(dir + "/data/minecraft/scoreboard.dat", ec)) {
         LOG_WARN("%s/data/minecraft/scoreboard.dat cannot be read: the world begins with an empty scoreboard", dir.c_str());
+    }
+    // The command storages (data/<namespace>/command_storage.dat: CommandStorage's saved data, one a namespace), written as this
+    // server keeps them (server/commands/storages.cpp).
+    Storages storages;
+    for (std::filesystem::directory_iterator it(dir + "/data", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string file = it->path().string() + "/command_storage.dat", space = it->path().filename().string();
+        std::vector<u8> storage_bytes;
+        nbt::Doc storage_doc;
+        if (std::error_code none; !std::filesystem::exists(file, none)) continue;
+        if (!read_nbt_gz(file, storage_bytes, storage_doc)) {
+            LOG_WARN("%s cannot be read: the storages of %s are not brought", file.c_str(), space.c_str());
+        } else if (const u32 left = storages.import(space, storage_doc.root().get("data")); left != 0) {
+            LOG_WARN("%u storages of %s cannot be read, or are too large: they are left out", left, space.c_str());
+        }
+    }
+    if (base::ByteBuf out; storages.save(out)) {
+        std::FILE* f = std::fopen(storages_file(info.dir).c_str(), "wb");
+        const bool ok = f && std::fwrite(out.data, 1, out.len, f) == out.len;
+        if (!f || std::fclose(f) != 0 || !ok) {
+            err = "cannot write " + storages_file(info.dir);
+            return false;
+        }
     }
     const ImportStats& st = shared.stats;
     LOG_INFO(

@@ -239,7 +239,7 @@ bool Game::break_block(BlockPos pos, bool drop, i32 limit, u32 by) {
     if (drop) {
         if (UNLIKELY(breaker != kNone) && world::block_info_of(state).kind == block_kind::kBeehive)
             hive_broken_by(pos, state, breaker);  // BeehiveBlock.getDrops (server/blocks/hives.cpp)
-        drop_resources(state, pos, {}, breaker != kNone);
+        drop_resources(state, pos, {}, breaker != kNone, breaker == kNone ? kNone : ents_.by_slot(breaker));
     }
     if (!set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit)) return false;
     game_event(events::kBlockDestroy, pos, breaker == kNone ? kNone : ents_.by_slot(breaker), state);

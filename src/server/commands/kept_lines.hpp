@@ -37,6 +37,9 @@ struct LineSelector {
     bool listed = false;
     // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
     const SlotSource* from = nullptr;
+    // ...or reads all they have (`/data ... from entity`, a text that shows it): what they save as comes with who they are
+    // (cmd::Named::stacks).
+    bool tag = false;
     bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
 };
 
@@ -56,7 +59,9 @@ struct KeptLine {
     Part last;             // of a condition that ends the line, of `function` and `return`: what they are. Else Stage::kNothing
     u32 begins = 0;        // where in the words it does
     bool in_turn = false;  // one about who may come in: those are done in the order they were typed (access.md)
-    bool brings_stacks = false;  // it takes stacks from somewhere (`/item ... from`), for everybody it gives them to
+    // It takes stacks from somewhere (`/item ... from`), draws them (`/loot`) or takes tags (`/data modify ... from`), for
+    // everybody it gives them to.
+    bool brings_stacks = false;
     // It is about what the server has one of and any game may write, whatever its level: whoever has the run carries it out.
     bool of_server = false;
     // One of those a pack runs a thousand times a tick (server/commands/quick.cpp).

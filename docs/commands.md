@@ -12,16 +12,19 @@ ctest --preset release                                     # unit tests + integr
 tools/check.py -k chest --unit 'Container*'                # build what these need, run them, print a line a step and only
                                                            # what failed; --failed: the scenarios that failed last time;
                                                            # `tools/check.py full`: everything "done" asks for (the verify skill)
-cmake --preset dev && cmake --build --preset dev           # Debug + ASan/UBSan + DCHECKs; --target server_exe is all the
-                                                           # line below needs: no tests, no benchmarks, a third fewer files
-ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"; undefined
-                                                           # behaviour stops the server and fails the scenario (run.py sets
-                                                           # UBSAN_OPTIONS=halt_on_error=1; a dev server started by hand goes on)
+cmake --preset dev && cmake --build --preset dev           # -O1 + ASan/UBSan + DCHECKs; --target server_exe is all the line
+                                                           # below needs: no tests, no benchmarks, a third fewer files.
+                                                           # (-DMC_SANITIZE_OPT=0 -DMC_DEBUG_LEVEL=2: for a debugger;
+                                                           # -DMC_SANITIZE_TRAP=OFF: a null or misaligned pointer in words)
+python3 tests/integration/run.py build/dev/elaine -j 0     # must be clean before "done"; undefined behaviour and a leak stop
+                                                           # the server and fail the scenario (so they do one started by hand)
 
 build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
 python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);
                                                            # -j 0: 24 side by side, forks of one process, the longest first;
-                                                           # several binaries are one pool
+                                                           # several binaries are one pool; --costs: what the processor's
+                                                           # time went to - servers starting, used, stopping, the client -
+                                                           # and the dearest scenarios (--costs FILE: a line of JSON each)
 python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
 build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
                                                            # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,
@@ -70,8 +73,16 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # `off` stand over it until it is changed (access.json); `enforce-whitelist`:
                                                            # who is not on it is put out as well; `profile-server`: who is asked, in
                                                            # online mode, whose a name is that a command names)
+                                                           # (`enforce-secure-profile`: in online mode, who has no key that Mojang
+                                                           # signed says nothing - vanilla's default; `services-server`: who is
+                                                           # asked for the keys that is checked by)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
+                                                           # false unless it is set, as in vanilla)
+                                                           # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
+                                                           # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
+                                                           # new; `--safeMode`: no pack but the server's own)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
                                                            # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator

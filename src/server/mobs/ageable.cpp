@@ -143,6 +143,7 @@ i32 Game::age_of(u32 row) const {
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
 // `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
 // was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+// (What it turns on may drop something, and rows move: age_changed.)
 void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
@@ -151,9 +152,16 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
     if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row])) {
-        c.grows_at = c.grows_entered = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
-        growing_.push_back({c.grows_at, ents_.handle(row)});
-        std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
+        c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
+        // (One that is among them already, and looked at no later than that, is entered anew when it is: whose age a command
+        // sets with every tick is there once.)
+        const bool entered =
+            c.grows_entered != entity::kNotGrowing && c.grows_entered > entity_tick_ && c.grows_entered <= c.grows_at;
+        if (!entered) {
+            c.grows_entered = c.grows_at;
+            growing_.push_back({c.grows_at, ents_.handle(row)});
+            std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
+        }
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }
@@ -240,11 +248,13 @@ bool Game::fudge_position(double pos[3], float old_width, float old_height, floa
     const double centre[3] = {pos[0], pos[1] + static_cast<double>(old_height) / 2.0, pos[2]};
     const double width_delta = static_cast<double>(std::max(0.0f, new_width - old_width)) + 1.0E-6;
     const double height_delta = static_cast<double>(std::max(0.0f, new_height - old_height)) + 1.0E-6;
+    world::Who who;  // (CollisionContext.of(this): a scaffold is something to who is above it)
+    who.somebody = true, who.bottom = pos[1];
     double free[3];
     {
         const double reach[3] = {width_delta / 2.0, height_delta / 2.0, width_delta / 2.0};  // AABB.ofSize
         const double size[3] = {static_cast<double>(new_width), static_cast<double>(new_height), static_cast<double>(new_width)};
-        if (find_free_position(centre, reach, size, free)) {
+        if (find_free_position(centre, reach, size, who, free)) {
             pos[0] = free[0], pos[1] = free[1] + static_cast<double>(-new_height) / 2.0, pos[2] = free[2];
             return true;
         }
@@ -252,7 +262,7 @@ bool Game::fudge_position(double pos[3], float old_width, float old_height, floa
     if (new_width > old_width && new_height > old_height) {
         const double reach[3] = {width_delta / 2.0, 1.0E-6 / 2.0, width_delta / 2.0};
         const double size[3] = {static_cast<double>(new_width), static_cast<double>(old_height), static_cast<double>(new_width)};
-        if (find_free_position(centre, reach, size, free)) {
+        if (find_free_position(centre, reach, size, who, free)) {
             pos[0] = free[0], pos[1] = free[1] + (static_cast<double>(-old_height) / 2.0 + 1.0E-6), pos[2] = free[2];
             return true;
         }

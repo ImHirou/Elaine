@@ -89,8 +89,12 @@ asks by a note.
 `Game::carry_out` is one command with one source. What it has another game do is **asked and answered on the spot**, a call: whom the line's selectors
 name there (`NamesThere`), its part of the command (`DeedThere`: the handler on those that are there, or on the level), what the line takes from
 there for everybody it is given to (`StacksThere`), what a player who is there is told (`Said`), what somebody who is there is called. So
-`run_command` returns what the command came to; a command block counts it. What stays held is a line that waits for Mojang (`access.md`, "Lines
-that wait"): that is seconds, and nobody may stand still for it.
+`run_command` returns what the command came to; a command block counts it. What stays held is what nobody may stand still for: a line that waits for
+Mojang (`access.md`, "Lines that wait"), for chunks (`/spreadplayers`), for the packs to be read (`data-packs.md`), for the places that a table's maps
+lead to (`Tables::wait_for_maps`). It has answered by then - with nought, or with what it knew -, and its run goes on. **What is done of it later is its
+command alone, for the source it had** (`Game::do_command`): what stood in front of it is done, it is a part of no run, and it is done where lines are
+run (`Game::run`), never where a worker's answer is taken. That it was one of several goes along (`Invocation::forked`): of what is wrong with it nobody
+hears later either.
 
 - **Where the handler runs**: in every game that has somebody the command is about, in the order of the dimensions; where its level is, if that is
   nobody; and if it is about its source's own entity (`Commands::self`), where that is. A line of the eight about who may come in is about what the
@@ -111,7 +115,7 @@ that wait"): that is seconds, and nobody may stand still for it.
 | `server/commands/run_queue.hpp` | **the order**: `ExecutionContext` and everything it queues, as a template over a host - nothing of the server is in it, and the unit tests have a host of their own (`RunQueue.*`) |
 | `server/commands/run.hpp`, `run.cpp` | the host: `Game::Run`. Who begins a run, the command at the end of a line, what a callback writes |
 | `server/commands/execute.cpp`, `conditions.cpp` | the stages; what `if` and `unless` ask |
-| `server/commands/functions.cpp` | which functions, with what arguments, and what is said of them; `Game::run_functions` |
+| `server/commands/functions.cpp` | which functions, with what arguments, and what is said of them; `Game::run_functions`, for whoever has one run that nobody typed: the packs' `load` and `tick`, what `/schedule` put off (by their places in the library), an advancement's reward (by its name) |
 | `server/commands/quick.cpp` | the lines a pack has most of, where nobody hears them |
 | `server/commands/kept_lines.hpp`, `macros.hpp` | the lines a game has read, and those that are filled in |
 | `server/commands/execute_tree.cpp` | the nodes of `execute`, `function`, `return` |
@@ -189,4 +193,7 @@ silent source, a forked error); a queue keeps its memory. Vanilla on this machin
   other's done in its own dimension between two of its commands: two that want each other could not both be first.
 - What the server has one of and every game a copy (a game rule, a clock) is another in the other dimensions a loop after a run set it, also for the rest
   of that run (`dimensions.md`, 4). Somebody a command sent to another dimension is in neither until then (1).
-- Who runs a line and is gone (`kill @s`, then more of the same function) is nobody to a selector; vanilla has the entity in its hand still.
+- Who runs a line and is gone (`kill @s`, then more of the same function) is nobody to a selector, and `@s` finds nobody; vanilla has the entity in its
+  hand still. What it is called, and whose score is meant by it, is still known (`Game::Gone`, its UUID).
+- A line that is held for chunks, for Mojang or for the places of maps has come to nought where somebody asks (`execute store`), and what stands behind it
+  goes on without it.

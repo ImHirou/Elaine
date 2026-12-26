@@ -86,7 +86,7 @@ struct Game::Run {
     //
     // Commands.performCommand. `wanted`: somebody asks what comes of it.
     Outcome line(const cmd::Source& source, std::string_view words, bool wanted);
-    void call(std::string_view id, const cmd::Source& source);  // ServerFunctionManager.execute (Game::run_functions)
+    void call(u32 function, const cmd::Source& source);  // ServerFunctionManager.execute (Game::run_functions): by its place
     void begin(Begun&& what);
     // What vanilla's own code throws where nobody expects it to: all of the run is over.
     void broke(std::string_view what);
@@ -119,11 +119,6 @@ struct Game::Run {
     // Coordinates.getPosition: "~" from where it stands, "^" along where it looks - from there, or from the eyes of who runs it
     // (its anchor).
     static void position(Game& g, const cmd::Source& s, const cmd::Coordinates& c, double (&out)[3]);
-    // BlockPosArgument.getLoadedBlockPos, of a place that is known: what is wrong with it, by its key; null: nothing.
-    static const char* not_loaded(Game& g, proto::BlockPos at);
-    // BlockPredicateArgument's predicates: the block, and - if a tag was given - a block entity that saves as at least that
-    // (NbtUtils.compareNbt).
-    static bool matches(Game& g, const cmd::BlockArg& filter, proto::BlockPos at, world::BlockState state);
     // SummonCommand.createEntity: one of that type there, as `tag` has it, or as its class makes one. False: `why`.
     static bool summon(Game& g, u32 type, std::string_view name, const double (&at)[3], nbt::Tag tag, u32& slot, text::Text& why);
 

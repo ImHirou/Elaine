@@ -27,6 +27,8 @@
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/data_access.hpp"
+#include "server/commands/shown.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 #include "text/component.hpp"
@@ -103,8 +105,9 @@ void Game::Scores::resolve_sign(Game& g, base::ByteBuf& text, BlockPos pos) {
     if (LIKELY(!text::holds_score({text.data, text.len}))) return;
     Side side = read_side({text.data, text.len});
     const cmd::Source as = source_at(g, pos, "Sign");
-    for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr);
-    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr);
+    DataBudget budget;
+    for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
+    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
     std::vector<u8> out;
     write_side(side, out);
     text.clear();
@@ -404,7 +407,12 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         for (const std::vector<u8>& line : text.line) {
             if (!click_action(line, command)) continue;
             any = true;
-            if (!may || command.empty() || ents_.resolve(who) != pi) continue;
+            if (!may || ents_.resolve(who) != pi) continue;
+            if (command.empty()) {  // ("player.openDialog(dialog.dialog())"; of a custom one the server's log would say so)
+                nbt::Doc doc;
+                Shown::open_dialog(*this, pi, root_of(line, doc).get("click_event").get("dialog"));
+                continue;
+            }
             // (What it does is not counted, as with one that is typed; that a client clicks is, and one that clicks more than
             // anybody can has no answer. Vanilla counts typed lines only.)
             if (!asked) asked = true, heard = may_be_loud(kLoudClick);

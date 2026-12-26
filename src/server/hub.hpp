@@ -12,6 +12,7 @@
 //     word about a player and the player itself reach a game in one order;
 //   * what everyone hears (server/everyone.hpp): what a game tells the whole server is passed on to
 //     every other game, in the order the hub heard it;
+//   * the data packs (server/packs/keeper.hpp): a worker reads them, and every game is given what they hold;
 //   * who may come in: ops.json, the whitelist, the bans (server/access.hpp), and the names it knows (server/names.hpp);
 //   * the players' files, world.json and those - one owner of a file, so that a leave and a join
 //     that pass each other cannot read what is not written yet;
@@ -44,6 +45,7 @@
 #include "server/everyone.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/packs/keeper.hpp"
 #include "server/remote_console.hpp"
 #include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
@@ -145,7 +147,6 @@ class Hub {
         u32 index_for[kOwners] = {};
         std::vector<u8> bytes;
     };
-    static constexpr u32 kSaidKept = 1024;  // (what a traveller can have missed is a loop's worth: as Game::kSaidKept)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
@@ -197,6 +198,10 @@ class Hub {
     void on_world(const WorldState& state);
     void write_world();
     void write_scoreboard();
+    void write_storages();
+
+    void on_save(u32 from, MailKind kind, std::span<const u8> bytes);
+    void tend_savings();
 
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);
@@ -216,6 +221,7 @@ class Hub {
     void begin_stop();
     void watch_loops(u64 now);
     void start_games();
+    void tend_packs();
 
     const Settings& s_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
@@ -234,8 +240,8 @@ class Hub {
 
     std::vector<Online> roster_;  // by seat
     Counts counts_[kOwners];
-    std::vector<Said> said_;  // the last kSaidKept, a ring
-    u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
+    SaidLog<Said> said_;  // the last of them
+    u32 said_count_ = 0;  // how many there ever were
     u32 online_count_ = 0;
     bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;
@@ -254,6 +260,7 @@ class Hub {
     bool reloading_ = false, reload_again_ = false;
     std::vector<std::pair<Uuid, std::vector<u8>>> since_reload_;
     u64 names_written_ns_ = 0;  // usercache.json, last
+    packs::Keeper packs_;       // the data packs: which there are, which are on, what they hold (docs/conventions/data-packs.md)
     WorldKept kept_;            // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
@@ -269,6 +276,17 @@ class Hub {
     std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
+
+    // `/save-all`, as it was asked for (server/commands/saving.cpp), and which games are not done with it: a bit an owner.
+    struct Saving {
+        SaveWord word;
+        u32 waits_for;
+        u32 failures;  // how many of the hub's own writes had gone wrong before it
+        bool handed;   // every game has: what is left is in `files_`
+        u64 files;     // ...up to that write
+    };
+    u32 playing() const;  // the games that are there and read their mail, a bit each
+    std::vector<Saving> savings_;
 
     bool started_ = false;    // every game has been told to begin its first loop
     bool stopping_ = false;   // the server stops: nobody joins any more

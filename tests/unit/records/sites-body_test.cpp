@@ -55,22 +55,24 @@ std::vector<u8> written(const PlayerData& d) {
 
 }  // namespace
 
-// The end of a player's file: a byte of which places there are, each as three doubles, and the ticks of grace.
+// Near the end of a player's file: a byte of which places there are, each as three doubles, and the ticks of grace. (Behind them
+// stand three bytes more: that it has no tags, no post effects and no icon of its own on a locator bar.)
 TEST(Deeds, ItsFileKeepsThreePlaces) {
+    constexpr usize kBehind = 3;
     PlayerData d, back;
     const std::vector<u8> none = written(d);
-    ASSERT_GE(none.size(), 2u);
-    EXPECT_EQ(none[none.size() - 2], 0);
-    EXPECT_EQ(none.back(), 0);
+    ASSERT_GE(none.size(), kBehind + 2);
+    EXPECT_EQ(none[none.size() - kBehind - 2], 0);
+    EXPECT_EQ(none[none.size() - kBehind - 1], 0);
 
     d.thrown_at.put(1.0, 64.0, -2.0), d.impulse_grace = 40;
     std::vector<u8> file = written(d);
     ASSERT_EQ(file.size(), none.size() + 24);
-    const usize bits = file.size() - 26;
+    const usize bits = file.size() - kBehind - 26;
     EXPECT_EQ(file[bits], 2);
     const u8 one[8] = {0x3F, 0xF0, 0, 0, 0, 0, 0, 0};
     for (usize i = 0; i < 8; ++i) EXPECT_EQ(file[bits + 1 + i], one[i]) << i;
-    EXPECT_EQ(file.back(), 40);
+    EXPECT_EQ(file[file.size() - kBehind - 1], 40);
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(back.thrown_at.set && !back.left_for_nether.set && !back.impulse.set);
     EXPECT_EQ(back.thrown_at.at[2], -2.0);
@@ -114,7 +116,8 @@ struct Falls {
         m.pos[1] += dy;
         phys::World world{dim, scratch};
         phys::Movement leg{};
-        phys::player_moved(world, kind, m, b, own, from, on_ground, 0.0f, leg);
+        phys::Checked check;
+        phys::player_moved(world, kind, m, b, own, from, on_ground, 0.0f, leg, check);
         return std::exchange(b.fall_over, u8{0});
     }
 };

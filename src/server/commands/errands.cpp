@@ -19,8 +19,10 @@
 #include "server/commands/run.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
 #include "server/names.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -46,12 +48,13 @@ bool Game::call_there(u32 dimension, FloorEnd::Work work, void* what) {
 }
 
 // (Behind it the others are told how many entities this game has now: a line that is asked for `@e` goes by it - Game::asks.)
-Game::ForAnother::ForAnother(Game& g) : g_(g), acting_(g.acting_), pays_(g.pays_) {
+Game::ForAnother::ForAnother(Game& g) : g_(g), acting_(g.acting_), pays_(g.pays_), waited_(Tables::carrying_out(g, nullptr)) {
     g.acting_ = kNone;
     g.set_payer(0);
 }
 Game::ForAnother::~ForAnother() {
     g_.box_.holds(g_.ents_.size());
+    Tables::carrying_out(g_, waited_);
     const u32 row = pays_ ? g_.ents_.resolve(pays_) : kNone;
     g_.acting_ = acting_ == kNone ? kNone : row;  // (another row perhaps, or none)
     g_.set_payer(row == kNone ? 0 : pays_);
@@ -67,7 +70,8 @@ static bool roster_says(const cmd::Selector& sel) {
         (sel.type != cmd::kNone && sel.type != proto::entity_type::kPlayer))
         return false;
     return std::none_of(sel.tests.begin(), sel.tests.end(), [](const Test& t) {
-        return t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements;
+        return t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements ||
+               t.kind == Test::kPredicate;
     });
 }
 
@@ -141,20 +145,33 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot), words));
 }
 
-// ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
-// are, of those that are more than a line may bring. (Those of who runs the line - a source's `this` - are not asked for here:
+// ...for another game, and of whom the line reads the data (`/data ... from entity`) what they save as, and of whom it takes
+// stacks what lies in their slots now; nothing at all, not even how many they are, of those that are more than a line may bring.
+// (Those of who runs the line - a source's `this` - are not asked for here:
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
     if (UNLIKELY(s.tags))
         for (cmd::Named& n : out.all)
             if (const entity::Cold* c = ents_.cold(ents_.by_slot(n.slot))) n.tags = c->tags;
-    if (!s.from) return;
+    if (!s.from && !s.tag) return;
     usize left = Slots::kMostPacked;
+    if (s.tag) {  // (it is one of them in the end, or an error)
+        constexpr usize kMostOfThem = 256;
+        base::ByteBuf saved;
+        for (usize i = 0; i < std::min(out.all.size(), kMostOfThem); ++i) {
+            saved.clear();
+            save_entity(ents_.by_slot(out.all[i].slot), saved);
+            if (saved.len > left) break;
+            left -= saved.len;
+            out.all[i].stacks.assign(saved.data, saved.data + saved.len);
+        }
+        return;
+    }
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
-        SlotCollection(*s.from, its, nullptr).copies(stacks);
+        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr}).copies(stacks);
         if (!Slots::pack(stacks, n.stacks, left)) break;
         left -= n.stacks.size();
     }
@@ -495,7 +512,8 @@ Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts
         return {};
     }
     if (first && (count != 0 || !fault))
-        command_success(source, count == 1 ? one->single : first->multiple.fill(static_cast<i32>(count), amount), true);
+        command_success(source, count == 1 ? one->single : first->multiple.fill(static_cast<i32>(count), amount),
+                        first->broadcast);
     if (fault && !forked) command_failure(source, fault->fault);
     return fault && first && count == 0 ? Outcome{} : came;
 }
@@ -520,7 +538,8 @@ void Game::say_there(Game& g, Said& said) {
         case Said::kFailure: g.command_failure(said.source, said.text); break;
         case Said::kMessage: g.command_message(said.source, said.text); break;
         case Said::kChat:
-            g.command_chat(said.source, {said.sender, std::move(said.content), said.decorated, std::move(said.text)},
+            g.command_chat(said.source,
+                           {said.sender, std::move(said.content), said.decorated, std::move(said.text), std::move(said.proof)},
                            said.chat_type, said.name, said.has_target ? &said.target : nullptr);
             break;
         default: break;
@@ -570,6 +589,7 @@ void Game::run_last_lines() {
         else
             not_done(source, line);
     };
+    for (const auto& [source, line] : Packs::take_lines(*this)) last(source, line);  // (typed ahead of those of this loop)
     std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
     for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
