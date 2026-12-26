@@ -67,6 +67,10 @@ struct LootNumber;     // ...
 namespace packs {
 struct Library;  // server/packs/library.hpp
 }
+namespace chat {  // server/chat_session.hpp
+struct Signed;
+struct SignedArguments;
+}  // namespace chat
 
 namespace cmd {
 
@@ -336,9 +340,9 @@ struct Source {
     double x = 0, y = 0, z = 0;  // where "~" is
     float yaw = 0, pitch = 0;    // where "^" points
     std::string name;            // getTextName(): the player's name, "Server", "Rcon"
-    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments
-    // say is said by the player (player_chat) and not for it (disguised_chat).
-    bool signs = false;
+    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments say its player says
+    // (player_chat: Commands::chat_message), and nobody for it (disguised_chat). Null: ANONYMOUS, of every other line.
+    std::shared_ptr<const chat::SignedArguments> signing;
     // CommandSource.NULL: nobody hears what the command answers (a sign's click command).
     bool silent = false;
     // A command block that runs the line (BaseCommandBlock.createCommandSourceStack): its Gadget, where it stands -

@@ -457,7 +457,8 @@ bool Game::read_line(const cmd::Source& source, std::string_view line, cmd::Pars
 // handleChatCommand / handleSignedChatCommand -> tryHandleChat, performUnsignedChatCommand /
 // performSignedChatCommand, detectCommandRateSpam.
 void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
-    if (c.is_signed && !chat_seen(pi, c.last_seen)) return;
+    chat::SeenIds seen;
+    if (c.is_signed && !chat_seen(pi, c.last_seen, seen)) return;
     if (!chat_allowed(c.command)) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
@@ -469,28 +470,15 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
     const std::string line(c.command);
     LOG_DEBUG("%s: /%s", players_[pi].name.c_str(), line.c_str());
     cmd::Source source = source_of(pi);
-    source.signs = c.is_signed;
-    // collectSignedArguments: a client with a key signs every message argument of its line and
-    // says which - those and no others, or nothing is run. (What it signed is not looked at:
-    // without chat sessions SignedMessageChain.Decoder.unsigned takes the text as it is.)
-    bool matches = true;
-    if (c.signatures) {
-        cmd::Parsed parsed;
-        commands_.parse(line, source.level, parsed);
-        if (parsed.run) {
-            u32 named = 0, expected = 0;
-            for (const cmd::Parsed::Step& s : parsed.steps) {
-                if (!s.has_value || s.value.type != cmd::Type::kMessage) continue;
-                ++expected;
-                for (u32 i = 0; i < c.signatures; ++i) named += c.signed_names[i] == commands_.node_name(s.node);
-            }
-            matches = named == expected && c.signatures == expected;
-        }
-    }
-    if (matches)
+    if (c.is_signed) {
+        if (sign_arguments(pi, c, line, seen, source)) run_command(source, line);
+    } else if (enforces_secure_profile() && !signable(line, source.level).empty()) {
+        LOG_WARN("Received unsigned command packet from %s, but the command requires signable arguments: %s",
+                 players_[pi].name.c_str(), line.c_str());
+        system_message(pi, tr("chat.disabled.invalid_command_signature").color(Color::kRed));
+    } else {
         run_command(source, line);
-    else  // handleMessageDecodeFailure
-        system_message(pi, Text().append(tr("chat.disabled.invalid_command_signature")).color(Color::kRed));
+    }
     // The command may have removed players - this one among them.
     pi = ents_.resolve(who);
     if (pi < players_.size()) detect_spam(pi, false);
@@ -2339,22 +2327,20 @@ struct Game::Commands {
         }
         return names;
     }
-    // MessageArgument.resolveChatMessage: the player's own words where its client vouched for
-    // them (a signed command line), somebody's otherwise - the console's, or a line that came
-    // as a plain chat_command.
+    // MessageArgument.resolveChatMessage: what its player said, where the line came as one that signs its arguments (whoever
+    // `execute as` has say it: the words are his who signed them) - and nobody's otherwise: the console's, a command
+    // block's, a line that came as a plain chat_command.
     static ChatMessage chat_message(Invocation& in, std::string_view name) {
-        Game& g = in.game;
         const cmd::Value& v = *in.value(name);
         ChatMessage m;
-        // (A player of another dimension: who it is travelled with the line - cmd::Source::uuid.)
-        const u32 pi = g.player_of(in.source);
-        if (in.source.signs && pi != kNone)
-            m.sender = g.players_[pi].uuid;
-        else if (in.source.signs && in.source.player != cmd::kNone && g.remote(in.source))
-            m.sender = in.source.uuid;
         m.content = v.text;
+        if (const chat::SignedArguments::One* const said = in.source.signing ? in.source.signing->find(name) : nullptr) {
+            m.sender = said->sender;
+            m.content = said->content;
+            m.proof = said->proof;
+        }
         // withUnsignedContent: only what differs from the text as it was typed.
-        m.decorated = !v.parts.empty();
+        m.decorated = !v.parts.empty() || m.content != v.text;
         if (m.decorated) m.shown = message_component(in, name);
         return m;
     }

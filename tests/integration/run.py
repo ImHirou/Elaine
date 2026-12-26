@@ -114,7 +114,8 @@ class Server:
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
-                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
+                "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
@@ -12382,7 +12383,9 @@ def chat(srv: Server):
     # ---- what a client says about what it has seen: nothing, as nothing it is sent is signed.
     # The checksum of nothing is 1, and 0 is "not checked"; a chat_ack of 0 moves nothing.
     b.send("chat_ack", varint(0))
-    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + bytes(294) + varint(512) + bytes(512))
+    # A session is no use to a server that has nothing to check its key by: what Bob says stays as it is. (Mojang's keys, and what is
+    # said where they are there: scenarios/chat.py.)
+    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + mc.RsaKey.of("Bob").spki + varint(512) + bytes(512))
     fine = by_player("Bob", "fine")
     assert say(b, "fine", seen=last_seen(0, 0, 1)) == [[fine], [fine], [], [fine]]
     # Anything else is out of step with a server that keeps no window - and is put out.
@@ -12510,7 +12513,7 @@ def chat_commands(srv: Server):
 
     # ---- a client with a key signs its message arguments and names them: those and no others.
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE}) == [[by_player("Alice", "signed", "say_command")]] * 3
-    bad = {"text": "", "extra": [tr("chat.disabled.invalid_command_signature")], "color": "red"}
+    bad = {**tr("chat.disabled.invalid_command_signature"), "color": "red"}
     assert typed(a, "say signed", signatures={"reason": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE, "other": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "list", signatures={"message": A_SIGNATURE}) == [[bad], [], []]

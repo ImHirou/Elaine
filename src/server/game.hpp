@@ -39,6 +39,7 @@
 #include "server/access.hpp"
 #include "server/blocks/sleep.hpp"
 #include "server/boss_bars.hpp"
+#include "server/chat_session.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/commands/listener.hpp"
@@ -377,6 +378,12 @@ class Game {
         u64 command_spam_tick = 0;
         u32 chat_spam = 0;  // chatSpamThrottler: the same for what is said
         u64 chat_spam_tick = 0;
+        // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has
+        // said so and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
+        std::unique_ptr<chat::Session> chat_session;
+        u64 keys_shown_ms = 0;  // chat_session_update: how far ahead of the time what it has shown is counted (may_show_key)
+        bool keys_passed_over = false;  // ...and whether the log has said that it is too much
+        bool chat_refused = false;      // what it said last was refused, and the log has said so (Game::chat_refused)
         // What its packets have had everyone near be told of late, as of loud_tick (Game::may_be_loud).
         u32 loud = 0;
         u64 loud_tick = 0;
@@ -585,10 +592,10 @@ class Game {
     // the tables beside it held.
     struct Crossing final : Parcel {
         Player player;
-        // Its connection's: the view it asked for, the chat count its client keeps along, what of the chat it
+        // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
         // shows, how fast it takes chunks (PlayerChunkSender: the connection's, whatever level it is in).
         i32 view = 0;
-        u32 chat_index = 0;
+        chat::Carried chat;
         u8 chat_visibility = 0;
         float chunks_desired = 0, chunks_quota = 0;
         i32 chunks_unacked = 0, chunks_max_unacked = 1;
@@ -639,14 +646,14 @@ class Game {
         Player::Use used;           // what it was using as it was taken out (none: item 0), which it stops where it arrives
         std::vector<u8> vehicle;    // what it rides and has with it (Arrival::carries): PlayerData::vehicle
     };
-    // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
-    // is, what was typed, and - where a command made something else of it (the selectors in a
-    // /say) - what is shown instead (unsignedContent).
+    // PlayerChatMessage: whose it is, what was typed, and - where a command made something else of it (the selectors in a
+    // /say) - what is shown instead (unsignedContent); and what says that its player said it, if its client signed it.
     struct ChatMessage {
         Uuid sender;  // all zero: nobody's (PlayerChatMessage.system), which travels as disguised_chat
         std::string content;
         bool decorated = false;
         text::Text shown;
+        std::shared_ptr<const chat::Signed> proof;
         bool system() const { return sender == Uuid{}; }
     };
     // The hub wants a player of this game out (MailKind::kKick): by its connection - its seat may
@@ -783,7 +790,7 @@ class Game {
     void say(MailKind kind, std::span<const u8> head, std::span<const u8> tail = {});
     void say_to(u32 pi, MailKind kind, std::span<const u8> record);
     void tell_one(u32 pi, const Tell& tell, std::span<const u8> frame);
-    void chat_one(u32 pi, std::span<const u8> tail);
+    void chat_one(u32 pi);
     void tell_tab(u32 pi, const Traveller& t);
     // ---- one way in: what a join, an arrival from another dimension and a respawn share.
     // The row of a player that is this game's from here on - its entity, the columns beside it. `body`: it
@@ -3921,9 +3928,31 @@ class Game {
     // ---- chat (server/chat.cpp)
     void on_chat(u32 pi, const proto::sb::Chat& c);
     void on_chat_ack(u32 pi, u32 offset);
-    bool chat_seen(u32 pi, const proto::sb::LastSeenUpdate& seen);
+    bool may_show_key(u32 pi);
+    bool on_chat_session(u32 pi, const proto::sb::ChatSessionUpdate& u);
+    bool chat_seen(u32 pi, const proto::sb::LastSeenUpdate& update, chat::SeenIds& seen);
+    bool enforces_secure_profile() const;
+    // SignedMessageChain.Decoder.unpack of what this player's client says it said: `m` has its text and is given the rest. False,
+    // and the player is told why: it said nothing.
+    bool unpack_chat(u32 pi, const u8* signature, i64 sent_ms, i64 salt, const chat::SeenIds& seen, ChatMessage& m);
+    void chat_refused(u32 pi, std::string_view key);  // handleMessageDecodeFailure
+    // What of a line can be signed (SignableCommand): its message arguments, by their names.
+    struct Signable {
+        std::string_view name;
+        std::string text;
+    };
+    std::vector<Signable> signable(std::string_view line, u8 level) const;
+    bool sign_arguments(u32 pi, const proto::sb::ChatCommand& c, std::string_view line, const chat::SeenIds& seen,
+                        cmd::Source& source);
+    void send_chat_sessions(u32 pi);
+    void say_chat_session(const Uuid& whose, std::span<const u8> told);  // ...to everybody here
+    void tell_chat_session(u32 pi, const Uuid& whose, std::span<const u8> told);
+    chat::Speaker speaker(const Uuid& who) const;
+    bool begin_heard_chat(std::span<const u8> record, chat::Relay::Reach reach);
+    void kick_unheard();
     bool detect_spam(u32 pi, bool chat);
-    void encode_chat(const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target);
+    void encode_chat(const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target,
+                     chat::Relay::Reach reach);
     void deliver_chat(u32 pi, bool system);
     void broadcast_chat(const ChatMessage& m, u32 chat_type, const text::Text& name);
     void send_chat(u32 pi, const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target);
@@ -6023,7 +6052,7 @@ class Game {
     // ...or `what` - a frame, or the tail of a chat message -, to those of them that are of the team, or are not (TeamTell).
     void tell_team(Tell::Audience audience, std::string_view team, const Uuid& but, std::span<const u8> what);
     void hear_tell(std::span<const u8> record);
-    void hear_chat(std::span<const u8> tail);
+    void hear_chat(std::span<const u8> record);
     void hear_roster(std::span<const u8> record);
     void report_roster(u32 pi, RosterWord::What what);
     void tell_latencies();
@@ -6139,14 +6168,14 @@ class Game {
     // game has read from the hub, and those it has mailed it. A player that is sent on takes both along as they
     // were when it left: the hub knows by them what it heard here and what it did not (Hub::on_travel).
     u32 heard_ = 0, said_ = 0;
-    // The last of what this game said, as it mailed them - the record whose count is n is at n modulo
-    // kSaidKept: who arrives from another dimension is said those the hub had not read when it handed the
-    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one. That is a loop's
-    // worth or two: a few, but that whoever is granted every advancement is 121 of them.
-    static constexpr u32 kSaidKept = 1024;
-    std::vector<HubWord> said_log_;
+    // The last of what this game said, as it mailed them, each by its count: who arrives from another dimension is said those the
+    // hub had not read when it handed the player on (Traveller::hub_read) - this game told its own players then, and nobody else
+    // told that one.
+    SaidLog<HubWord> said_log_;
     std::vector<HubWord> for_one_;  // MailKind::kFor, of this loop's mail: said when those who arrived are players
-    std::vector<HubWord> owed_;     // ...and what everyone hears, read behind an arrival of this loop's mail
+    // ...and what everyone hears, read behind an arrival of this loop's mail, or said here since: in the order it came, for as
+    // long as somebody waits for its place (Traveller::owed_from).
+    std::vector<HubWord> owed_;
     // Entities that left for another dimension in this loop, by the owner they go to (mail_crossers), and
     // those that came and whose place is not known yet (place_crossers).
     std::unique_ptr<Crossers> crossing_[kOwners];
@@ -6221,10 +6250,9 @@ class Game {
     // (asks_for_chunks), or while it has no view.
     std::vector<i32> pload_;
     std::vector<i32> ack_;  // highest block-change sequence to acknowledge this tick, -1 = none
-    // Chat, read for every recipient of every message: how many player_chat packets this client
-    // has been sent (ServerGamePacketListenerImpl.nextChatIndex - it counts along and leaves
-    // when the two disagree), and what it wants to be shown (ChatVisiblity).
-    std::vector<u32> chat_index_;
+    // Chat, read for every recipient of every message: what this client has been sent of it (its count of player_chat
+    // packets, the signatures it has by number: server/chat_session.hpp), and what it wants to be shown (ChatVisiblity).
+    std::vector<chat::Listener> chat_to_;
     std::vector<u8> chat_visibility_;
     std::vector<u8> dirty_;  // k*Dirty bits: almost always 0, so a tick skips the inventories
     // (A bit each: two branches that take the same one for two things merge without a word.)
@@ -6241,9 +6269,11 @@ class Game {
 
     base::BufPool pool_;
     base::ByteBuf scratch_;
-    base::ByteBuf text_scratch_;                                      // one text component, encoded, on its way into a packet
-    base::ByteBuf chat_name_, chat_target_, chat_shown_, chat_tail_;  // a chat message being encoded
-    std::vector<u8> touched_;                                         // per reactor: needs a wake after flush
+    base::ByteBuf text_scratch_;                          // one text component, encoded, on its way into a packet
+    base::ByteBuf chat_name_, chat_target_, chat_shown_;  // a chat message being encoded...
+    chat::Relay chat_relay_;                              // ...and told
+    std::vector<entity::Handle> unheard_from_;            // whose clients say nothing of what they are sent (kick_unheard)
+    std::vector<u8> touched_;                             // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;
     std::vector<entity::PendingChunks> pending_views_;  // what the tracker reads of senders_
     struct Nearest {                                    // send_chunks(): a pending chunk and how far it is

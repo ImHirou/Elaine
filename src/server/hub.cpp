@@ -559,12 +559,11 @@ void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& par
     //     and what that game said itself after it: said here to the player alone, behind its arrival.
     static_cast<Traveller&>(*parcel).hub_read = counts_[to].read;
     box_.send(to, MailKind::kArrival, {}, std::move(parcel));
-    for (u32 i = said_next_ > kSaidKept ? said_next_ - kSaidKept : 0; i != said_next_; ++i) {
-        const Said& e = said_[i % kSaidKept];
+    said_.each(said_count_ - SaidLog<Said>::kMost, said_count_, [&](const Said& e, u32) {
         const bool missed = e.origin == from ? static_cast<i32>(e.from_index - travel.said) > 0
                                              : e.sent[from] && static_cast<i32>(e.index_for[from] - travel.heard) > 0;
         if (missed) say_to(seat, e.kind, e.bytes);
-    }
+    });
 }
 
 // A record of what everyone hears, for one player: to the game that has it.
@@ -608,8 +607,7 @@ void Hub::on_kick_returned(std::span<const u8> record) {
 // what the server is set to (`to_all`: the game that said it hears it too, and a game that stands is kept it):
 // passed on, counted, and kept for a while, for whoever was between two games when it was said (on_travel).
 void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
-    if (said_.empty()) said_.resize(kSaidKept);
-    Said& e = said_[said_next_++ % kSaidKept];
+    Said e;
     e.origin = from;
     e.kind = kind;
     e.from_index = ++counts_[from].read;
@@ -621,6 +619,7 @@ void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
         e.index_for[game] = ++counts_[game].sent;
         box_.send(game, kind, bytes);
     }
+    said_.put(++said_count_, std::move(e));
 }
 
 void Hub::pass_on(u32 from, MailKind kind, std::span<const u8> bytes) {
@@ -656,6 +655,7 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
             o.listed_ns = w.listed_ns;
             names_changed_ = true;
             break;
+        case RosterWord::kChatSession: break;  // (the games' to know: the hub tells no client of anybody's session)
         default: return;  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
     }
     if (!o.arrived) return;
