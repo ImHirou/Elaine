@@ -266,6 +266,7 @@ class Dimension {
     // (A box as large as a command may name: its chunks are there, which is asked before.)
     void copy_ticks(const i32 lo[3], const i32 hi[3], std::vector<LevelTicks::Copied>& out) const;
     void paste_ticks(std::span<const LevelTicks::Copied> ticks, i32 dx, i32 dy, i32 dz);
+    void clear_ticks(const i32 lo[3], const i32 hi[3]);  // LevelTicks.clearArea, likewise
     LevelTicks& block_ticks() { return ticks_; }
     // LevelAccessor.scheduleTick(pos, fluid, delay): the fluids' list, which runs after the
     // blocks' (ServerLevel.fluidTicks). `fluid`: its id in the fluid registry.

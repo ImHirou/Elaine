@@ -306,7 +306,7 @@ struct Placer {
     // What the block entity of a template's block saves once it has read the block's tag
     // (BlockEntity.loadWithComponents, then saveWithFullMetadata). A container draws a seed for its
     // loot, and keeps it where its tag names a loot table.
-    void write_block_entity(const FeatureWork::TemplateBlock& b, FeatureRandom& random) {
+    void write_block_entity(const FeatureWork::TemplateBlock& b, FeatureRandom& random, bool keep_jigsaws) {
         if (!region.block_entity(b.pos.x, b.pos.y, b.pos.z)) return;  // (the state has none)
         base::ByteBuf& tag = work.tag;
         tag.len = 0;
@@ -320,6 +320,12 @@ struct Placer {
         } else {
             if (b.tag == 0) return;
             const tpl::Tag& made = tpl::kTags[b.tag - 1];
+            if (UNLIKELY(keep_jigsaws) && made.kind == tpl::TagKind::kJigsaw) {
+                w.put_raw({tpl::kBytes + made.bytes, made.len});  // (as its file has it: its id is there)
+                end_block_entity(w, "minecraft:jigsaw", b.pos);
+                region.set_block_entity_tag(b.pos.x, b.pos.y, b.pos.z, {tag.data, tag.len});
+                return;
+            }
             if (made.kind != tpl::TagKind::kBlockEntity) return;  // (a tag no block entity reads: it stays as it was made)
             const i64 seed = made.draws ? random.next_long() : 0;
             w.put_raw({tpl::kBytes + made.bytes, made.len});
@@ -424,7 +430,7 @@ struct Placer {
                 box.z0 = std::min(box.z0, p.z), box.z1 = std::max(box.z1, p.z);
             }
             placed.push_back(p);
-            if (b.tagged) write_block_entity(b, random);
+            if (b.tagged) write_block_entity(b, random, s.keep_jigsaws);
             if (!s.waterlog) continue;
             // Water stays in what is put into it: a block that holds a source of its own keeps it (and
             // gives none away below), one that can take water takes what was there.
@@ -524,7 +530,7 @@ void take_template(u32 id, LooseTemplate& out) {
                     w.put_raw({tpl::kBytes + made.bytes, made.len});
                     if (made.kind == tpl::TagKind::kBlockEntity) w.put_string("id", tpl::kNames[made.name]);
                     w.end_compound();
-                    out.tags.push_back({{tag.data, tag.data + tag.len}, made.draws});
+                    out.tags.push_back({tag.data, tag.data + tag.len});
                 }
                 b.tag = tag_at[number - 1];
             }
@@ -533,19 +539,52 @@ void take_template(u32 id, LooseTemplate& out) {
     }
     for (u32 i = t.entity; i < t.entity + u32{t.entities}; ++i) {
         const tpl::Entity& e = tpl::kEntities[i];
-        const u8* const bytes = tpl::kBytes + e.bytes;
-        out.entities.push_back(
-            {e.x, e.y, e.z, {e.block_x, e.block_y, e.block_z}, e.yaw, e.pitch, e.block_pos, {bytes, bytes + e.len}});
+        base::ByteBuf tag;
+        nbt::Writer w(tag);
+        w.root(nbt::kCompound);
+        w.put_raw({tpl::kBytes + e.bytes, e.len});
+        // (Where it stood as it was saved, the tables do not say: whoever places it says where it is.)
+        w.begin_list("Rotation", nbt::kFloat, 2);
+        w.put_float(e.yaw);
+        w.put_float(e.pitch);
+        if (e.block_pos) {
+            const i32 at[3] = {e.block_x, e.block_y, e.block_z};
+            w.put_int_array("block_pos", at);
+        }
+        w.end_compound();
+        out.entities.push_back({e.x, e.y, e.z, {e.block_x, e.block_y, e.block_z}, {tag.data, tag.data + tag.len}});
     }
 }
 
-void template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
+bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
                          Pos& block, double at[3]) {
+    nbt::Doc doc;
+    if (doc.parse(e.tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
+        return false;
+    // "tag.put("Pos", ...); tag.remove("UUID"); if (tag.contains("block_pos")) tag.store("block_pos", ...)" - and its Rotation,
+    // which its load reads and entity.rotate, entity.mirror turn.
+    base::ByteBuf entries;
+    nbt::Writer w(entries);
+    for (const nbt::Tag t : doc.root().entries())
+        if (const std::string_view name = t.name(); name != "Pos" && name != "UUID" && name != "Rotation" && name != "block_pos")
+            w.put_raw(name, t.type, t.bytes());
+    float turned[2] = {0.0f, 0.0f};
+    if (const nbt::Tag as_saved = doc.root().get("Rotation"); as_saved.type == nbt::kList && as_saved.size() >= 2) {
+        u32 i = 0;
+        for (const nbt::Tag v : as_saved.elements()) {
+            if (i == 2) break;
+            // (Entity.setYRot, setXRot: "if (!Float.isFinite(yRot)) ... Invalid entity rotation ..., discarding")
+            if (const float degrees = v.numeric() ? v.as_float() : 0.0f; std::isfinite(degrees)) turned[i] = degrees;
+            ++i;
+        }
+    }
     const Pos local = transform(e.block, mirror, rotation, pivot);
-    block = {local.x + position.x, local.y + position.y, local.z + position.z};
+    block = {java_add(local.x, position.x), java_add(local.y, position.y), java_add(local.z, position.z)};
     double stands[3];
-    entity_tag({e.x, e.y, e.z}, block, e.yaw, e.pitch, e.hangs, e.entries, position, mirror, rotation, pivot, tag, stands);
+    entity_tag({e.x, e.y, e.z}, block, turned[0], turned[1], static_cast<bool>(doc.root().get("block_pos")),
+               {entries.data, entries.len}, position, mirror, rotation, pivot, tag, stands);
     std::copy_n(stands, 3, at);
+    return true;
 }
 
 namespace {

@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard(), world.writes);
     server::load_storages(world.dir, shared.storages(), world.writes);
+    shared.templates().open(world.dir, world.writes);
     shared.names().open(server::AccessFiles(s).names, s.authenticates(), s.profile_server);
     shared.profiles().open(s.session_server, s.profile_server);
     if (s.authenticates()) shared.services_keys().open(s.services_server);

@@ -3067,6 +3067,21 @@ struct SetJigsawBlock {
     }
 };
 
+// ServerboundJigsawGeneratePacket: the block, how many levels - any VarInt; the screen's slider goes from 0 to 20 -, and whether
+// the jigsaw blocks of what is made stay jigsaw blocks.
+struct JigsawGenerate {
+    BlockPos pos;
+    i32 levels = 0;
+    bool keep_jigsaws = false;
+    static JigsawGenerate decode(Reader& r) {
+        JigsawGenerate p;
+        p.pos = unpack_block_pos(r.be64());
+        p.levels = static_cast<i32>(r.varint());
+        p.keep_jigsaws = r.boolean();
+        return p;
+    }
+};
+
 // ServerboundSetStructureBlockPacket: the block, what to do (UpdateType: update data, save, load, scan), the mode,
 // the name, the offset (three bytes, each held to -48..48) and the size (three, 0..48), the mirror (readEnum), the
 // rotation (Rotation.STREAM_CODEC: an id that wraps), the metadata (128 characters), the integrity (held to 0..1),

@@ -2,10 +2,20 @@
 #include "server/structures.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 
 #include "base/clock.hpp"
-#include "nbt/nbt.hpp"
+#include "base/log.hpp"
+#include "nbt/snbt.hpp"
+#include "server/commands/assorted.hpp"
+#include "server/commands/data_access.hpp"
+#include "server/commands/land.hpp"
+#include "server/live_features.hpp"
+#include "server/save/tag_values.hpp"
+#include "text/text.hpp"
 #include "worldgen/java_hash.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/shape.hpp"
 
 namespace server {
@@ -13,19 +23,67 @@ namespace server {
 using proto::BlockPos;
 using world::BlockState;
 using worldgen::LooseTemplate;
+using worldgen::Pos;
 namespace gen = proto::gen;
+namespace entity_type = proto::gen::entity_type;
 
 worldgen::LegacyRandom Game::Structures::random_of(i64 seed) {
     // "seed == 0L ? RandomSource.create(Util.getMillis()) : RandomSource.create(seed)"
     return worldgen::LegacyRandom(seed != 0 ? seed : static_cast<i64>(base::now_ns() / base::kNsPerMs));
 }
 
+namespace {
+
+// Where a block may be at all (Level.isInValidBounds asks a chunk more of each side; nobody gets there).
+bool in_the_world(i32 x, i32 z) { return x >= -30'000'000 && x < 30'000'000 && z >= -30'000'000 && z < 30'000'000; }
+
+// The chunks some places are in, each once.
+class ChunksOf {
+  public:
+    void add(i32 x, i32 z) {
+        const u64 key = static_cast<u64>(static_cast<u32>(x >> 4)) << 32 | static_cast<u32>(z >> 4);
+        if (LIKELY(!all_.empty() && (key == last_[0] || key == last_[1]))) return;
+        last_[1] = last_[0], last_[0] = key;
+        all_.push_back(key);
+    }
+    template <class F>
+    void each(F&& fn) {
+        std::ranges::sort(all_);
+        all_.erase(std::ranges::unique(all_).begin(), all_.end());
+        for (const u64 key : all_) fn(static_cast<i32>(key >> 32), static_cast<i32>(key));
+    }
+
+  private:
+    std::vector<u64> all_;
+    u64 last_[2] = {~0ull, ~0ull};
+};
+
+// "blockEntity instanceof RandomizableContainer": RandomizableContainerBlockEntity's classes, and DecoratedPotBlockEntity.
+bool draws_loot(u32 type) {
+    namespace of = gen::block_entity_type;
+    return type == of::kChest || type == of::kTrappedChest || type == of::kBarrel || type == of::kDispenser ||
+           type == of::kDropper || type == of::kHopper || type == of::kShulkerBox || type == of::kCrafter ||
+           type == of::kDecoratedPot;
+}
+
+bool vertical(u32 dir) { return dir == world::kUp || dir == world::kDown; }
+// Rotation.rotate(Direction)
+u32 turned_direction(u32 dir, u32 rotation) {
+    static constexpr u8 kClockwise[6] = {world::kDown, world::kUp, world::kEast, world::kWest, world::kNorth, world::kSouth};
+    for (; rotation != 0 && !vertical(dir); --rotation) dir = kClockwise[dir];
+    return dir;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- into the world
+
 // "blockEntity.loadWithComponents(TagValueInput.create(reporter, registryAccess, blockInfo.nbt))".
-void Game::Structures::load_block_entity(Game& g, BlockPos at, const LooseTemplate::Tag& tag, i64 seed) {
+void Game::Structures::load_block_entity(Game& g, BlockPos at, std::span<const u8> tag, i64 seed) {
     nbt::Doc doc;
-    if (doc.parse(tag.bytes, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
     base::ByteBuf seeded;
-    if (tag.draws && doc.root().get("LootTable")) {  // "blockInfo.nbt.putLong("LootTableSeed", random.nextLong())"
+    if (seed != 0 && doc.root().get("LootTable")) {  // "blockInfo.nbt.putLong("LootTableSeed", random.nextLong())"
         nbt::Writer w(seeded);
         w.root(nbt::kCompound);
         for (const nbt::Tag e : doc.root().entries())
@@ -54,29 +112,42 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
     // processBlockInfos: every block through the processors, before one is set.
     std::vector<LooseTemplate::Block> blocks;
     blocks.reserve(palette.size());
-    const worldgen::Pos pivot{0, 0, 0};
+    const Pos pivot{0, 0, 0};
     for (const LooseTemplate::Block& made : palette) {
-        const worldgen::Pos local = worldgen::transform(made.at, s.mirror, s.rotation, pivot);
-        const worldgen::Pos to{at.x + local.x, at.y + local.y, at.z + local.z};
+        const Pos local = worldgen::transform(made.at, s.mirror, s.rotation, pivot);
+        const Pos to{java_add(at.x, local.x), java_add(at.y, local.y), java_add(at.z, local.z)};
         if (s.random && s.random->next_float() > s.integrity) continue;  // BlockRotProcessor.processBlock
-        blocks.push_back({to, made.state, made.tag});
+        if (in_the_world(to.x, to.z)) blocks.push_back({to, made.state, made.tag});
     }
-    // Every chunk it reaches into is there and open to changes. (In vanilla each is waited for as a block of it is set: what is
-    // asked ahead of all this are those between its corner and the far end of its size, as if it were not turned.)
-    if (!blocks.empty()) {
-        i32 x0 = blocks[0].at.x, x1 = x0, z0 = blocks[0].at.z, z1 = z0;
+    // Every chunk it reaches into is there and open to changes, and so is one beside it where a block of it is told of its
+    // neighbour. (In vanilla each is waited for as a block of it is set.)
+    if (s.bring) {
+        ChunksOf chunks;
         for (const LooseTemplate::Block& b : blocks) {
-            x0 = std::min(x0, b.at.x), x1 = std::max(x1, b.at.x);
-            z0 = std::min(z0, b.at.z), z1 = std::max(z1, b.at.z);
+            const i32 x = b.at.x, z = b.at.z;
+            chunks.add(x, z);
+            if ((x & 15) == 0 || (x & 15) == 15) chunks.add((x & 15) == 0 ? x - 1 : x + 1, z);
+            if ((z & 15) == 0 || (z & 15) == 15) chunks.add(x, (z & 15) == 0 ? z - 1 : z + 1);
         }
-        for (i32 cz = (z0 - 1) >> 4; cz <= (z1 + 1) >> 4; ++cz)
-            for (i32 cx = (x0 - 1) >> 4; cx <= (x1 + 1) >> 4; ++cx) g.world_.ticking(cx, cz);
+        bool brought = false;
+        chunks.each([&](i32 cx, i32 cz) {
+            const world::Chunk* c = g.world_.find(cx, cz);
+            if (LIKELY(c && c->ticking)) return;
+            brought = true;  // (it, or one of those about it)
+            g.world_.ticking(cx, cz);
+        });
+        if (UNLIKELY(brought)) g.pump_chunks(0);  // (what they hold of the game's is made before anything takes its place)
+    } else {
+        std::erase_if(blocks, [&](const LooseTemplate::Block& b) {
+            const world::Chunk* c = g.world_.find(b.at.x >> 4, b.at.z >> 4);
+            return !c || !c->ticking;
+        });
     }
 
-    const auto block = [&](const worldgen::Pos& p) { return g.world_.block(p.x, p.y, p.z); };
-    const auto pos = [](const worldgen::Pos& p) { return BlockPos{p.x, p.y, p.z}; };
+    const auto block = [&](const Pos& p) { return g.world_.block(p.x, p.y, p.z); };
+    const auto pos = [](const Pos& p) { return BlockPos{p.x, p.y, p.z}; };
     const auto source = [](world::FluidState f) { return world::fluid_source(f); };  // FluidState.isSource
-    std::vector<worldgen::Pos> to_fill;
+    std::vector<Pos> to_fill;
     worldgen::JavaHashSet locked;  // (asked whether it holds a place, and no more)
     std::vector<const LooseTemplate::Block*> placed;
     placed.reserve(blocks.size());
@@ -89,7 +160,7 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
             g.set_block(pos(b.at), static_cast<BlockState>(gen::block::kBarrier),
                         kUpdateUnseen | kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace);
         if (!g.set_block(pos(b.at), state, flags)) continue;
-        const worldgen::Pos& p = b.at;
+        const Pos& p = b.at;
         if (placed.empty()) {
             box = {p.x, p.y, p.z, p.x, p.y, p.z};
         } else {
@@ -99,8 +170,8 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
         }
         placed.push_back(&b);
         if (b.tag >= 0 && g.world_.block_entity(p.x, p.y, p.z)) {
-            const LooseTemplate::Tag& tag = t.tags[static_cast<usize>(b.tag)];
-            load_block_entity(g, pos(p), tag, tag.draws ? loot.next_long() : 0);
+            const i64 seed = draws_loot(world::block_info_of(state).block_entity) ? loot.next_long() : 0;
+            load_block_entity(g, pos(p), t.tags[static_cast<usize>(b.tag)], seed);
         }
         // Water stays in what is put into it (LiquidSettings.APPLY_WATERLOGGING).
         if (source(world::fluid_of(state))) {
@@ -112,14 +183,18 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
     }
     // What took no water takes it from a source above or beside it that the template did not bring.
     constexpr u32 kFrom[5] = {world::kUp, world::kNorth, world::kEast, world::kSouth, world::kWest};
-    for (bool filled = true; filled && !to_fill.empty();) {
+    // (Those that take it go out of the list as it is gone through, the others keep their order: vanilla takes each out by
+    // itself, and for a structure of slabs in the sea stands still over that. And however large one is, this comes to an end.)
+    u64 looked = 0;
+    for (bool filled = true; filled && looked < (u64{1} << 26);) {
         filled = false;
-        for (usize i = 0; i < to_fill.size();) {
-            const worldgen::Pos p = to_fill[i];
+        looked += to_fill.size();
+        usize kept = 0;
+        for (usize i = 0; i < to_fill.size(); ++i) {
+            const Pos p = to_fill[i];
             world::FluidState held = world::fluid_of(block(p));
             for (u32 d = 0; d < 5 && !source(held); ++d) {
-                const worldgen::Pos n{p.x + world::kStepX[kFrom[d]], p.y + world::kStepY[kFrom[d]],
-                                      p.z + world::kStepZ[kFrom[d]]};
+                const Pos n{p.x + world::kStepX[kFrom[d]], p.y + world::kStepY[kFrom[d]], p.z + world::kStepZ[kFrom[d]]};
                 if (const world::FluidState beside = world::fluid_of(block(n)); source(beside) && !locked.contains(n.x, n.y, n.z))
                     held = beside;
             }
@@ -127,11 +202,11 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
                 source(held) && worldgen::in_state_set(worldgen::ft::kSetLiquidContainer, state)) {
                 g.place_liquid(pos(p), state, held);
                 filled = true;
-                to_fill.erase(to_fill.begin() + static_cast<std::ptrdiff_t>(i));
-                continue;
+            } else {
+                to_fill[kept++] = p;
             }
-            ++i;
         }
+        to_fill.resize(kept);
     }
 
     if (!placed.empty() && !s.known_shape) {
@@ -159,23 +234,240 @@ bool Game::Structures::place(Game& g, const LooseTemplate& t, BlockPos at, const
         if (b->tag >= 0 && g.world_.block_entity(b->at.x, b->at.y, b->at.z)) g.container_changed(pos(b->at));  // setChanged
     }
 
-    if (s.ignore_entities) return true;
-    // placeEntities: each made of its tag, turned with the template. (finalizeEntities is not asked for: what the tag says.)
-    for (const LooseTemplate::Entity& e : t.entities) {
-        base::ByteBuf tag;
-        worldgen::Pos in{0, 0, 0};
-        double stands[3];
-        worldgen::template_entity_tag(e, {at.x, at.y, at.z}, s.mirror, s.rotation, pivot, tag, in, stands);
-        nbt::Doc doc;
-        if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) continue;
-        if (g.make_generated_entity(doc.root())) continue;
-        // (What no structure of the jar's has, and somebody's own may: an item, a boat.)
-        const nbt::Tag id = doc.root().get("id");
-        const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
-        std::string why;
-        if (type != world::kNoId && world::summonable(type))
-            g.summon_with_riders(type, stands[0], stands[1], stands[2], doc.root(), why);
+    if (!s.ignore_entities)
+        for (const LooseTemplate::Entity& e : t.entities) place_entity(g, e, at, s);
+    return true;
+}
+
+// placeEntities, one of them: made of its tag, turned with the template. (finalizeEntities is not asked for: what the tag says.)
+void Game::Structures::place_entity(Game& g, const LooseTemplate::Entity& e, BlockPos at, const Settings& s) {
+    base::ByteBuf tag;
+    Pos in{0, 0, 0};
+    double stands[3];
+    if (!worldgen::template_entity_tag(e, {at.x, at.y, at.z}, s.mirror, s.rotation, {0, 0, 0}, tag, in, stands)) return;
+    const i32 x = proto::floor_int(stands[0]), y = proto::floor_int(stands[1]), z = proto::floor_int(stands[2]);
+    if (!in_spawnable_bounds(x, y, z)) return;
+    if (!g.world_.find(x >> 4, z >> 4)) {  // (one beside the blocks)
+        if (!s.bring) return;
+        g.world_.load(x >> 4, z >> 4);
+        g.pump_chunks(0);
     }
+    nbt::Doc doc;
+    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    if (u32 slot = kNone; g.make_generated_entity(doc.root(), &slot)) {
+        if (slot != kNone && entity::hangs(g.ents_.type[g.ents_.by_slot(slot)])) turn_hung(g, slot, s.rotation, s.mirror, stands);
+        return;
+    }
+    // (What no structure of the jar's has, and somebody's own may: an item, a boat.)
+    const nbt::Tag id = doc.root().get("id");
+    const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+    std::string why;
+    if (type != world::kNoId && world::summonable(type))
+        g.summon_with_riders(type, stands[0], stands[1], stands[2], doc.root(), why);
+}
+
+// What hangs is turned by the way it faces and not by its angle (HangingEntity.rotate, mirror), and it is put where the template
+// has it, which is the block that holds the middle of its box ("entity.snapTo(pos.x, pos.y, pos.z, yRot, entity.getXRot())":
+// BlockAttachedEntity.setPos, "this.pos = BlockPos.containing(x, y, z)"). Of a painting two blocks wide or high that is the block
+// beside its own, where it faces the one way or the other: vanilla's paintings wander so, and these with them.
+void Game::Structures::turn_hung(Game& g, u32 slot, u32 rotation, u32 mirror, const double at[3]) {
+    const u32 row = g.ents_.by_slot(slot);
+    u32 dir = g.ents_.hung_dir(row);
+    const auto yaw_of = [](u32 d) { return vertical(d) ? 0.0f : static_cast<float>(hanging::quarter(d) * 90); };
+    // HangingEntity.rotate: "setDirection(direction)", which turns it; then its angle once more, by the same.
+    const auto rotate = [&](u32 by) {
+        static constexpr float kMore[4] = {0.0f, 270.0f, 180.0f,
+                                           90.0f};  // of a quarter: the other way about than Entity.rotate has it
+        dir = turned_direction(dir, by);
+        const float now = yaw_of(dir);
+        return (now >= 180.0f ? now - 360.0f : now) + kMore[by];  // Mth.wrapDegrees
+    };
+    float yaw = rotate(rotation);
+    // Mirror.getRotation: half a turn of what faces the way it mirrors
+    const bool x_axis = dir == world::kWest || dir == world::kEast, z_axis = dir == world::kNorth || dir == world::kSouth;
+    const bool half = (mirror == worldgen::kMirrorLeftRight && z_axis) || (mirror == worldgen::kMirrorFrontBack && x_axis);
+    const float mirrored = rotate(half ? worldgen::kClockwise180 : worldgen::kRotationNone);
+    yaw += mirrored - yaw_of(dir);
+    g.face(slot, dir);
+    g.set_hung_pos(slot, {proto::floor_int(at[0]), proto::floor_int(at[1]), proto::floor_int(at[2])});
+    if (entity::is_frame(g.ents_.type[row])) g.ents_.yaw[row] = yaw;  // (Painting.snapTo: "this.setPos(x, y, z)", and no angle)
+    g.tracker_.created_as_it_is(row);
+}
+
+// ---------------------------------------------------------------------------- out of the world
+
+bool Game::Structures::fill(Game& g, const Area& of, LooseTemplate& out) {
+    out = {};
+    out.size = {of.size[0], of.size[1], of.size[2]};
+    const BlockPos lo = of.at;
+    const BlockPos hi{java_add(lo.x, of.size[0] - 1), java_add(lo.y, of.size[1] - 1), java_add(lo.z, of.size[2] - 1)};
+    const i64 cells = i64{of.size[0]} * of.size[1] * of.size[2];
+    if (cells > static_cast<i64>(template_limits::kBlocks) ||
+        std::ranges::any_of(of.size, [](i32 v) { return v > template_limits::kSide; }) || !in_the_world(lo.x, lo.z) ||
+        !in_the_world(hi.x, hi.z))
+        return false;
+    if (of.bring) {
+        bool brought = false;
+        for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
+            for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx)
+                if (!g.world_.find(cx, cz)) g.world_.load(cx, cz), brought = true;
+        if (UNLIKELY(brought)) g.pump_chunks(0);
+    }
+
+    // "level.findBlocksIn(minCorner, maxCorner).filterState(state -> !ignoreBlocks.contains(state.getBlock()))": above the world
+    // and below it all is air. Read in the order a template keeps its blocks in.
+    usize weighs = 0;
+    const auto carry = [&](nbt::Tag tag) {  // "blockEntity.saveWithId(output)": what it saves with its place, but for that
+        base::ByteBuf bytes;
+        nbt::Writer w(bytes);
+        w.root(nbt::kCompound);
+        for (const nbt::Tag e : tag.entries())
+            if (const std::string_view name = e.name(); name != "x" && name != "y" && name != "z")
+                w.put_raw(name, e.type, e.bytes());
+        w.end_compound();
+        weighs += bytes.len;
+        out.tags.push_back({bytes.data, bytes.data + bytes.len});
+    };
+    const u32 nothing = world::block_of(static_cast<BlockState>(gen::block::kStructureVoid)), air = world::block_of(world::kAir);
+    std::vector<LooseTemplate::Block>& blocks = out.palettes.emplace_back();
+    blocks.reserve(static_cast<usize>(cells));
+    for (i32 y = lo.y; y <= hi.y; ++y) {
+        for (i32 x = lo.x; x <= hi.x; ++x) {
+            for (i32 z = lo.z; z <= hi.z; ++z) {
+                const BlockState state = g.world_.block(x, y, z);
+                if (const u32 is = world::block_of(state); is == nothing || (is == air && of.no_air)) continue;
+                i32 tag = -1;
+                if (UNLIKELY(world::flags_of(state) & world::state::kBlockEntity) && g.world_.block_entity(x, y, z)) {
+                    DataWhole saved;
+                    text::Text why;
+                    tag = static_cast<i32>(out.tags.size());
+                    DataTarget there;
+                    there.kind = DataTarget::kBlock, there.pos = {x, y, z};
+                    if (DataAccess::whole(g, there, saved, why))
+                        carry(saved.root);
+                    else  // (nobody knows what it holds: a new one of its kind)
+                        out.tags.push_back({nbt::kCompound, nbt::kEnd});
+                    if (weighs > template_limits::kBytes) return false;
+                }
+                blocks.push_back({{x - lo.x, y - lo.y, z - lo.z}, state, tag});
+            }
+        }
+    }
+    order_blocks(blocks);
+    if (of.ignore_entities) return true;
+
+    // fillEntityList: everybody but players in "AABB.encapsulatingFullBlocks(minCorner, maxCorner)", section by section
+    // (EntitySectionStorage.forEachAccessibleNonEmptySection: by x, then as SectionPos.asLong counts), and in each as they came
+    // (here by their numbers, of which one is given again when nobody has it any more).
+    const world::Aabb box{{static_cast<double>(lo.x), static_cast<double>(lo.y), static_cast<double>(lo.z)},
+                          {static_cast<double>(hi.x) + 1.0, static_cast<double>(hi.y) + 1.0, static_cast<double>(hi.z) + 1.0}};
+    std::vector<u32> rows;
+    g.entities_in(box, rows);
+    std::erase_if(rows, [&](u32 row) { return row < g.players_.size(); });
+    const auto section = [&](u32 row) {
+        const auto of_block = [](double v) { return proto::floor_int(v) >> 4; };
+        return std::tuple(of_block(g.ents_.x[row]), static_cast<u32>(of_block(g.ents_.z[row])) & 0x3FFFFF,
+                          static_cast<u32>(of_block(g.ents_.y[row])) & 0xFFFFF, g.ents_.slot[row]);
+    };
+    std::ranges::sort(rows, {}, section);
+    for (const u32 row : rows) {
+        if (out.entities.size() == template_limits::kEntities) return false;
+        LooseTemplate::Entity e;
+        e.x = g.ents_.x[row] - static_cast<double>(lo.x), e.y = g.ents_.y[row] - static_cast<double>(lo.y);
+        e.z = g.ents_.z[row] - static_cast<double>(lo.z);
+        e.block = {proto::floor_int(e.x), proto::floor_int(e.y), proto::floor_int(e.z)};
+        const u32 type = g.ents_.type[row];
+        if (type == entity_type::kPainting) {  // "painting.getPos().subtract(minCorner)"
+            const BlockPos hung = g.hung_[g.hung_of_slot_[g.ents_.slot[row]]].pos;
+            e.block = {hung.x - lo.x, hung.y - lo.y, hung.z - lo.z};
+        }
+        // Entity.save: nothing of who rides ("if (this.isPassenger()) return false") - it is in its vehicle's tag -, nor of a
+        // type that is never saved (getEncodeId is null).
+        base::ByteBuf bytes;
+        nbt::Writer w(bytes);
+        w.root(nbt::kCompound);
+        if (g.vehicle_of(row) == kNone && type != entity_type::kLeashKnot && type != entity_type::kLightningBolt &&
+            type != entity_type::kFishingBobber) {
+            w.put_string("id", world::entity_type_name(type));
+            g.write_saved(row, w, 0);
+        }
+        w.end_compound();
+        weighs += bytes.len;
+        if (weighs > template_limits::kBytes) return false;
+        e.tag.assign(bytes.data, bytes.data + bytes.len);
+        out.entities.push_back(std::move(e));
+    }
+    return true;
+}
+
+Templates::Ptr Game::Structures::save(Game& g, std::string_view name, const Area& of, std::string_view author) {
+    Templates& all = g.shared_.templates();
+    auto made = std::make_shared<LooseTemplate>();
+    if (std::ranges::all_of(of.size, [](i32 v) { return v >= 1; })) {
+        if (!fill(g, of, *made)) return nullptr;
+    } else if (const Templates::Ptr was = all.get(name)) {
+        *made = *was;  // "if (size.getX() >= 1 && ...)": of nothing nothing is taken, and the template stays what it was
+    }
+    made->author = author;
+    return all.put(name, made) ? made : nullptr;
+}
+
+// ---------------------------------------------------------------------------- to the disk
+
+struct Game::Structures::Writing {
+    Game* game;
+    std::string name;
+    u64 number;
+    bool good = false;
+    std::string why;
+    std::optional<cmd::Source> source;  // who is told
+    Uuid who{};
+};
+
+void Game::Structures::write_work(base::Task& t) {
+    auto& w = *static_cast<Writing*>(t.data);
+    w.good = w.game->shared_.templates().save(w.name, w.number, w.why);
+}
+
+// "this.player.sendSystemMessage(Component.translatable("structure_block.save_success", actualStructureName))" - wherever the
+// player is by now.
+void Game::Structures::write_done(base::Task& t) {
+    const std::unique_ptr<Writing> w(static_cast<Writing*>(t.data));
+    Game& g = *w->game;
+    --g.structures_out_;
+    if (!w->good) LOG_WARN("Failed to save structure file %s: %s", w->name.c_str(), w->why.c_str());
+    if (!w->source) return;
+    g.command_message(
+        Assorted::found_again(g, *w->source, w->who),
+        text::Text::translatable(w->good ? "structure_block.save_success" : "structure_block.save_failure").arg(w->name));
+}
+
+void Game::Structures::to_disk(Game& g, const std::string& name, Templates::Ptr what, u32 who) {
+    auto* w = new Writing{&g, name, g.shared_.templates().begin_save(name, std::move(what)), false, {}, {}, {}};
+    if (who != kNone) w->source = g.source_of(who), w->who = g.players_[who].uuid;
+    ++g.structures_out_;
+    g.workers_.submit({&write_work, &write_done, &g, w, 0, 0, 0, 0}, 2);
+    g.workers_.kick();
+}
+
+void Game::Structures::finish(Game& g) {
+    while (g.structures_out_ != 0) g.workers_.drain();
+}
+
+// ---------------------------------------------------------------------------- a jigsaw
+
+bool Game::Structures::jigsaw(Game& g, u32 pool, std::string_view target, i32 levels, BlockPos at, bool keep_jigsaws) {
+    const BlockPos about = Land::near_world(g, at);
+    const Pos to{about.x, about.y, about.z};
+    std::vector<worldgen::JigsawPart> parts;
+    if (!worldgen::jigsaw_parts(g.place_world(), pool, target, levels, to, parts)) return false;
+    for (const worldgen::JigsawPart& part : parts)
+        for (i32 cz = part.box.z0 >> 4; cz <= part.box.z1 >> 4; ++cz)
+            for (i32 cx = part.box.x0 >> 4; cx <= part.box.x1 >> 4; ++cx)
+                g.live_run_whole({cx * 16, about.y, cz * 16}, nullptr, [&](LiveWork& with) {
+                    worldgen::place_jigsaw_part(with.region, with.work, with.random, part, to, keep_jigsaws);
+                    return true;
+                });
     return true;
 }
 

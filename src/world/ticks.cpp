@@ -268,6 +268,42 @@ void LevelTicks::add_copied(Chunk& c, i32 x, i32 y, i32 z, const Copied& tick, i
     c.dirty = true;
 }
 
+// LevelChunkTicks.removeIf, and what of the level's list it changes ("updateContainerScheduling", "nextTickForContainer.remove").
+void LevelTicks::clear_waiting(Chunk& c, const i32 lo[3], const i32 hi[3]) {
+    ChunkTicks* t = c.*slot_;
+    if (!t || !t->n) return;
+    u32 kept = 0;
+    for (u32 i = 0; i < t->n; ++i) {
+        const ScheduledTick tick = t->heap[i];
+        if (within(due_of(c, tick), lo, hi))
+            set_remove(*t, tick.what);
+        else
+            t->heap[kept++] = tick;
+    }
+    if (kept == t->n) return;
+    c.dirty = true;
+    count_ -= t->n - kept;
+    t->n = kept;
+    if (!kept) return unlist(*t);
+    std::make_heap(t->heap, t->heap + kept, later);
+    list(c, *t);
+}
+
+void LevelTicks::clear_running(const i32 lo[3], const i32 hi[3]) {
+    // toRunThisTick, and alreadyRunThisTick, which only whoever copies an area asks for.
+    usize kept = 0, head = run_head_;
+    for (usize i = 0; i < run_.size(); ++i) {
+        if (within(run_[i], lo, hi))
+            head -= i < run_head_;
+        else
+            run_[kept++] = run_[i];
+    }
+    if (kept == run_.size()) return;
+    run_.resize(kept);
+    run_head_ = head;
+    index_built_ = false;
+}
+
 void LevelTicks::unpack(Chunk& c, i64 now) {
     ChunkTicks* t = c.*slot_;
     if (!t || !t->saved_n) return;

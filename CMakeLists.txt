@@ -237,6 +237,9 @@ set(MC_GAME_SOURCES
   src/server/blocks/water_plants.cpp
   src/server/blocks/trees.cpp
   src/server/structures.cpp
+  src/server/templates.cpp
+  src/server/tests/registry.cpp
+  src/server/tests/instance.cpp
   src/server/blocks/bone_meal.cpp
   src/server/blocks/pots.cpp
   src/server/blocks/golems.cpp

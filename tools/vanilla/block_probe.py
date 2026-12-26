@@ -3436,7 +3436,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              b.c.send("set_structure_block", mc.pack_block_pos(*at(2, 1, 5)) + mc.varint(3) + mc.varint(0) +
                                       s("house") + bytes([0, 1, 0, 0, 0, 0]) + mc.varint(0) + mc.varint(0) + s("") +
                                       struct.pack(">f", 1.0) + mc.varint(0) + bytes([5]))))
-        # (Not asked: to save - vanilla saves the structure, and says so; this server saves none.)
+        # (To save and to load: records_probe.py -k test_.)
         step("...with no name", ticks=4, shown=True, said=True,
              action=lambda: b.c.send("set_structure_block", mc.pack_block_pos(*at(2, 1, 5)) + mc.varint(0) + mc.varint(0) +
                                      s("") + bytes([0, 1, 0, 0, 0, 0]) + mc.varint(0) + mc.varint(0) + s("") +

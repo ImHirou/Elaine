@@ -1,0 +1,62 @@
+# Structures that are read and written while the server runs, and tests
+
+What a structure block, a jigsaw block, a test block and a test instance block do; where a template comes from and goes to; and - to
+come - `/test` with its runner. World generation's templates are `world-generation.md`'s; `/place` is `commands.md`'s.
+
+## Templates
+
+**One type, one reader, one writer.** A template is a `worldgen::LooseTemplate` (`worldgen/template.hpp`), whatever it came from:
+`read_template` makes one of a file's tag - a data pack's, the world's `generated/` -, `worldgen::take_template` of a row of the jar's,
+`Game::Structures::fill` of the world. `write_template` makes a file's tag of it, byte for byte what vanilla writes (all 1511 of the jar's
+were read and written again, 2026-12-26: 1499 the same, twelve with the entries of one compound in another order). Nothing in it is a
+thread's own, and none is changed once somebody else has it: `Templates::Ptr` is shared by every game. A worker may read and write one.
+
+- **By name**: `Shared::templates()` (`server/templates.hpp`), which is `StructureTemplateManager`: what is in memory, then the world's
+  `generated/<namespace>/structure/<path>.nbt`, then the packs' (`Templates::Packs`, which whoever reads packs hands over with `set_packs` -
+  that is `onResourceManagerReload` too, and forgets what was in memory), then the jar's. That there is none is remembered as well, so a
+  file that is laid into the folder by hand is found after a reload or not before the name is asked for. World generation does not ask here:
+  its templates are the jar's rows until the data packs' wave gives it others.
+- **A file is a stranger's**: `template_limits` says how large one may be - bytes, blocks, how far from its corner - and `read_template`
+  refuses the rest in words for the log. Vanilla has no end of any of it. What it says wrongly is taken as vanilla takes it: no number is
+  nought, a state there is not is air.
+- **An older file** is read as it is, but for the two names of a block state's entries (`Name`, `Properties` before 5006). Whoever brings one
+  up to date does it to the tag, ahead of `read_template`, in `Templates::load`.
+- **What is kept in memory has an end** (vanilla's has none): what would be found again goes when there is more than 64 MiB of it; what is in no
+  file - saved by a signal - stays, up to 256 MiB, and then nothing more is saved so.
+- **To the disk** goes one by a worker (`Structures::to_disk`; 48 x 48 x 48 mixed blocks take one 0.12 to 0.14 s, -O2, 2026-12-26): the screen of a
+  structure block is told that it is saved when it is, some ticks later. Read is one where it is asked for, once - the same structure 0.05 s of a
+  tick -, for what a signal asks for has to be there at once. Of two of one name the later stays (`begin_save` numbers them). A world that is only read writes none, and says so.
+
+**Into the world**: `Game::Structures::place`, which is `StructureTemplate.placeInWorld` block by block; there is no second one. Every chunk it
+reaches into is brought and made to tick first - but not where a signal asks (`Settings::bring`): a structure that holds the block that loads
+the next would walk to the world's end in one tick, as it does in vanilla. What hangs on a wall is turned by the way it faces
+(`turn_hung`) and is put in the block that holds the middle of its box: paintings of an even width wander, as vanilla's do.
+
+**Out of the world**: `Structures::fill`. A block entity is what `DataAccess::whole` says without its place, an entity what `write_saved`
+says; who rides is in its vehicle's tag, and stands in the list with an empty one of its own.
+
+## The blocks
+
+`server/blocks/game_master.cpp` has the four, each a `Gadget` whose kept tag is what it saves (`block-updates.md`). What only a game master may do
+is asked once, at the head of each packet's handler (`Game::game_master`: an operator in creative mode).
+
+- **Structure block**: `StructureBlockData` is all it has; `Structures::block_at` and `set_block` read and write it. By its screen it saves to the
+  disk and loads in two steps - one of another size than its client thinks is only shown -, by a signal it saves in memory, loads whatever size
+  it is, and forgets (corner mode).
+- **Jigsaw block**: `Structures::jigsaw`, which `/place jigsaw` goes by too. More than the twenty levels its screen has are not made.
+  Its jigsaws stay where that is asked for: `TemplateSettings::keep_jigsaws`.
+- **Test block**: its signal and its message (`test_block_trigger`, `tick_test_block`); that it was triggered is bit 1 of its Gadget's value, for a
+  test that runs by blocks to read.
+- **Test instance block**: `Game::TestBlocks` (`server/tests/instance.hpp`): where its room lies, what is in it, its errors. The tests there are:
+  `server/tests/registry.hpp` (`find_test`, `all_tests`), a row of the generator's each so far. A room larger than `walkable` allows is not
+  touched: its size is any three numbers of a client's.
+
+## The runner
+
+Not there yet: `/test`, the environments, the batches, and what runs a test. A test instance block that is asked to run one says so.
+
+## How it is tested
+
+`Templates.*` (`tests/unit/commands/templates_test.cpp`): the files, there and back, strangers' files, where one is found, what is saved. `test_*`
+(`tests/integration/scenarios/test.py`): the blocks as a client has them. `compare.py records_probe -k test_`
+(`tools/vanilla/record_steps/test.py`): what vanilla says and does of the same.

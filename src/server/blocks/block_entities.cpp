@@ -1488,6 +1488,16 @@ void Game::block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1, u32 of) {
     block_events_.push_back({x, y, z, b0, b1, block});
 }
 
+void Game::clear_block_events(const i32 lo[3], const i32 hi[3]) {
+    const auto from = block_events_.begin() + static_cast<std::ptrdiff_t>(block_events_run_);
+    block_events_.erase(std::remove_if(from, block_events_.end(),
+                                       [&](const BlockEventData& e) {
+                                           return e.x >= lo[0] && e.x <= hi[0] && e.y >= lo[1] && e.y <= hi[1] && e.z >= lo[2] &&
+                                                  e.z <= hi[2];
+                                       }),
+                        block_events_.end());
+}
+
 // ServerLevel.runBlockEvents: each event, in the order it was asked for - one that an event asks for while it
 // runs too (a piston that pushes a piston) - is answered by its block, if that is still the block it was asked
 // of (doBlockEvent), and what the block says yes to goes to everyone within 64 blocks.

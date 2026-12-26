@@ -225,8 +225,8 @@ there, and a new command that names a place asks it there:
   Beside it blocks tick and no entity does: who asks whether an entity ticks where it is asks `Chunk::entity_ticking`, never `ticking` alone
   (`Chunk::still`, kept by `note_still`; the same holds of what is only there because saving is off).
 - `/place`: what world generation places goes through `Game::live_run_whole` (`world-generation.md`, "In a world that is there"), a template
-  through `Game::Structures::place` (`server/structures.hpp`), block by block as `StructureTemplate.placeInWorld` does - for whatever else has
-  a template to place in a world somebody lives in.
+  through `Game::Structures::place` (`server/structures.hpp`), block by block as `StructureTemplate.placeInWorld` does; which it is, by its name,
+  `Shared::templates()` says (`game-tests.md`).
 - `/place` may be told any place (`execute positioned`): `Land::placed_at` refuses what is beyond the world, `near_world` holds the height for whoever looks for ground from there.
 - `/save-all` is a word that goes round: the game it is typed in, the hub, every game (`begin_saves`, `tend_saves`), the hub, and back. No game waits for a disk; "Saved the
   game" is said when the last is done, some loops after "Saving the game (this may take a moment!)". With `flush` that is when all that was handed over by then is synced: the

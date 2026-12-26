@@ -348,7 +348,7 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
     }
     if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||
         asked.type == cmd::Type::kTemplate)
-        return Land::suggest(asked, out);
+        return Land::suggest(asked, static_cast<const AskContext*>(ctx)->game->shared_.templates(), out);
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;
