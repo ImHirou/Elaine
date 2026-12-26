@@ -157,7 +157,9 @@ void Game::on_set_game_rules(u32 pi, proto::sb::SetGameRule s) {
         LOG_WARN("Player %s tried to set game rule values without required permissions", players_[pi].name.c_str());
         return;
     }
-    for (u32 n = 0; n < s.count; ++n) {
+    // (The screen sends each rule once at the most. Vanilla takes a list of any length: here what is behind so many is not read.)
+    constexpr u32 kMostEntries = 256;
+    for (u32 n = 0; n < std::min(s.count, kMostEntries); ++n) {
         const auto [name, text] = proto::sb::SetGameRule::next(s.entries);
         const u32 rule = game_rule_named(name);
         if (rule == kGameRuleCount) {

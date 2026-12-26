@@ -6106,7 +6106,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    world::poi::Index poi_;              // the dimension's points of interest, and its villages (docs/conventions/villages.md)
+    world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
@@ -6117,7 +6117,7 @@ class Game {
     // ...and how far chunks are loaded for it: the same, or 0 - which no chunk is within (viewers.hpp) - where none are
     // (asks_for_chunks), or while it has no view.
     std::vector<i32> pload_;
-    std::vector<i32> ack_;                // highest block-change sequence to acknowledge this tick, -1 = none
+    std::vector<i32> ack_;  // highest block-change sequence to acknowledge this tick, -1 = none
     // Chat, read for every recipient of every message: how many player_chat packets this client
     // has been sent (ServerGamePacketListenerImpl.nextChatIndex - it counts along and leaves
     // when the two disagree), and what it wants to be shown (ChatVisiblity).

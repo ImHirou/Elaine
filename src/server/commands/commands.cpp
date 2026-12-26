@@ -59,8 +59,8 @@ using world::BlockState;
 
 namespace {
 
-constexpr u8 kEventPermissionLevel = 24;       // EntityEvent.PERMISSION_LEVEL_ALL; + the level
-constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMSTACKS
+constexpr u8 kEventPermissionLevel = 24;  // EntityEvent.PERMISSION_LEVEL_ALL; + the level
+constexpr i32 kGiveMaxStacks = 100;       // GiveCommand.MAX_ALLOWED_ITEMSTACKS
 // net.minecraft.world.entity.Relative, as the bits of player_position.
 // SoundSource, by ordinal.
 constexpr std::string_view kSoundSources = "master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui";
