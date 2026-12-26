@@ -1381,16 +1381,127 @@ void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double wen
     check_fall_damage(w, k, m, b, went[1]);
 }
 
-bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong) {
+namespace {
+
+// World::near, open, edge and wet for what a packet's way asks (look_around's, of a way instead of a velocity): from where it was
+// to where its client says it is, two blocks more on every side, and half as far again down and up - powder snow has it move so
+// (Body::stuck). A way that is longer than a tick's asks each time.
+ALWAYS_INLINE void look_along(World& w, const Kind& k, const double from[3], const double to[3]) {
+    const double half = static_cast<double>(k.width / 2.0f), height = static_cast<double>(k.height + k.max_up_step);
+    const double dx = std::fabs(to[0] - from[0]), dy = std::fabs(to[1] - from[1]), dz = std::fabs(to[2] - from[2]);
+    if (UNLIKELY(!(dx < 24.0 && dy < 24.0 && dz < 24.0))) {
+        w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;
+        return;
+    }
+    w.edge = UNLIKELY(std::fabs(w.blocks.border().distance(from[0], from[2])) < 4.0 * (std::max(dx, dz) + half) + 6.0);
+    w.near =
+        w.blocks.holds(floor_i(std::min(from[0], to[0]) - half) - 2, floor_i(std::min(from[1], to[1]) - 0.5 * dy - 0.1) - 2,
+                       floor_i(std::min(from[2], to[2]) - half) - 2, floor_i(std::max(from[0], to[0]) + half) + 2,
+                       floor_i(std::max(from[1], to[1]) + 0.5 * dy + height) + 2, floor_i(std::max(from[2], to[2]) + half) + 2);
+    w.open = !(w.near & world::Dimension::kBlocks) && !w.edge;
+    w.wet = (w.near & world::Dimension::kFluids) != 0;
+}
+
+// Entity.collide of a packet's way: as far as it gets of `way`, into `mv`. True: something stands about that way - whether it
+// stops it or not.
+ALWAYS_INLINE bool sweep(World& w, const Kind& k, const Motion& at, const Body& b, const double way[3], double mv[3]) {
+    const Aabb box = box_of(k, at.pos);
+    const world::Who who = who_of(k, at, b);
+    std::vector<world::Collider>& met = w.scratch.collide.colliders;
+    const auto along = [&](const Aabb& from, const double part[3], float step, double out[3]) {
+        std::span<const Aabb> walls;
+        if (UNLIKELY(w.walls_in != nullptr))
+            walls = walls_about(w, world::expand_towards(world::expand_towards(from, part[0], part[1], part[2]), 0.0,
+                                                         static_cast<double>(step), 0.0));
+        met.clear();
+        if (!w.open || UNLIKELY(!walls.empty()))
+            world::collide(w.blocks, from, part, step, b.on_ground, out, w.scratch.collide, w.near, who, walls,
+                           w.edge ? at.pos : nullptr);
+        return !met.empty();
+    };
+    const double cells = (std::fabs(way[0]) + 2.0) * (std::fabs(way[1]) + 3.0) * (std::fabs(way[2]) + 2.0);
+    if (LIKELY(cells <= kCellsAtOnce)) return along(box, way, k.max_up_step, mv);
+    // Direction.axisStepOrder
+    const bool z_first = std::fabs(way[0]) < std::fabs(way[2]);
+    double got[3] = {0.0, 0.0, 0.0};
+    for (const u32 a : {1u, z_first ? 2u : 0u, z_first ? 0u : 2u}) {
+        double part[3] = {0.0, 0.0, 0.0};
+        part[a] = way[a];
+        double out[3] = {part[0], part[1], part[2]};
+        along(world::moved(box, got[0], got[1], got[2]), part, 0.0f, out);
+        got[a] = out[a];
+    }
+    for (u32 a = 0; a < 3; ++a) mv[a] = got[a];
+    return true;
+}
+
+// "if (fail && level.noCollision(entity, oldAABB) || isEntityCollidingWithAnythingNew(level, entity, oldAABB, targetX, targetY,
+// targetZ))": it is put back where it `was`. So who moved wrongly is, unless it was in something already - somebody shut a door
+// on it, a block was set where it stands: then it gets out as it likes -, and so is whoever would be in anything there that it
+// was not in before, however little it went. `now`: as the server's own move left it, which is who asks
+// (CollisionContext.of(entity)).
+bool went_astray(World& w, const Kind& k, const Motion& was, const Motion& now, const Body& b, const double to[3], bool wrong) {
     const Aabb old_box = box_of(k, was.pos);
-    const world::Who who = who_of(k, was, b);
-    if (wrong && world::no_collision(w.blocks, old_box, world::kAskSections, who) && !wall_in(w, was, old_box)) return true;
+    if (wrong && (w.open || world::no_collision(w.blocks, old_box, w.near, who_of(k, now, b))) && !wall_in(w, now, old_box))
+        return true;
     constexpr double kLess = -9.999999747378752e-6;  // AABB.deflate(1.0E-5f), of either box
-    const Aabb now = world::inflated(box_of(k, to), kLess, kLess, kLess), old = world::inflated(old_box, kLess, kLess, kLess);
+    const Aabb there = world::inflated(box_of(k, to), kLess, kLess, kLess), old = world::inflated(old_box, kLess, kLess, kLess);
+    // Level.getPreMoveCollisions(entity, there, oldAABB.getBottomCenter()): who is a wall, and then the blocks - to one that is
+    // where it was, "withPosition(source, oldPos.y)", which is a placement: snow and scaffolding hold nobody back here. The world
+    // border is not among them.
     if (UNLIKELY(w.walls_in != nullptr))
-        for (const Aabb& wall : walls_about(w, now))
-            if (world::intersects(wall, now) && !world::intersects(wall, old)) return true;
-    return world::collides_anew(w.blocks, now, old, who);
+        for (const Aabb& wall : walls_about(w, there))
+            if (!world::boxes_join(wall, old)) return true;
+    if (w.open) return false;
+    world::Who who = who_of(k, was, b);
+    who.snow = world::Who::kSnowNone, who.placing = true;
+    return world::collides_anew(w.blocks, there, old, w.near, who);
+}
+
+// "xDist = targetX - getX(); yDist = targetY - getY(); if (yDist > -0.5 || yDist < 0.5) yDist = 0.0; ...; movedDist = xDist *
+// xDist
+// + yDist * yDist + zDist * zDist; if (movedDist > 0.0625)" - every number is over the one or under the other: how high it got is
+// not asked.
+ALWAYS_INLINE bool beside(const double at[3], const double to[3]) {
+    const double x = to[0] - at[0], z = to[2] - at[2];
+    return x * x + 0.0 + z * z > 0.0625;
+}
+
+}  // namespace
+
+void steered_goes(World& w, const Kind& k, Motion& now, Body& b, const double good[3], const double to[3], Checked& check) {
+    const Motion was = now;
+    const double way[3] = {to[0] - good[0], to[1] - good[1], to[2] - good[2]};
+    const bool held = b.stuck[0] != 0 || b.stuck[1] != 0 || b.stuck[2] != 0;
+    look_along(w, k, was.pos, to);
+    w.scratch.collide.colliders.clear();
+    move(w, k, now, b, way[0], way[1], way[2]);
+    check.wrong = !check.excused && beside(now.pos, to);
+    // (Its way was looked at, and nothing stands about it: nor where that ends, unless it is no way from here to there.)
+    const bool clear = !held && !check.wrong && w.scratch.collide.colliders.empty() && was.pos[0] == good[0] &&
+                       was.pos[1] == good[1] && was.pos[2] == good[2];
+    check.put_back = !clear && went_astray(w, k, was, now, b, to, check.wrong);
+}
+
+bool nothing_around(const World& w, const Kind& k, const double pos[3]) {
+    const Aabb box = world::expand_towards(world::inflated(box_of(k, pos), 0.0625, 0.0625, 0.0625), 0.0, -0.55, 0.0);
+    const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
+    const i32 x1 = floor_i(box.max[0]), y1 = floor_i(box.max[1]), z1 = floor_i(box.max[2]);
+    for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz)
+        for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx)
+            if (UNLIKELY(!w.blocks.find(cx, cz))) return false;
+    if (w.open) return true;
+    for (i32 y = y0; y <= y1; ++y)
+        for (i32 z = z0; z <= z1; ++z)
+            for (i32 x = x0; x <= x1; ++x)
+                if (!world::is_air(w.blocks.block(x, y, z))) return false;
+    return true;
+}
+
+i32 most_ticks_aloft(double gravity) {
+    if (!(gravity >= 9.999999747378752e-6))
+        return std::numeric_limits<i32>::max();  // "if (gravity < 1.0E-5F) return Integer.MAX_VALUE"
+    return ceil_i(80.0 * std::max(0.08 / gravity, 1.0));
 }
 
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
@@ -2487,8 +2598,8 @@ bool glides_through(BlockState state) {
 }
 
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
-                  Movement& leg) {
-    w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;  // (a packet may take it anywhere)
+                  Movement& leg, Checked& check) {
+    check.wrong = check.put_back = false;
     const double d[3] = {m.pos[0] - from[0], m.pos[1] - from[1], m.pos[2] - from[2]};
     for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = m.pos[a];
     leg.ordered = true;
@@ -2500,6 +2611,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
         m.vel[0] = m.vel[1] = m.vel[2] = 0;
         return false;
     }
+    look_along(w, k, from, m.pos);
     Motion at;  // Entity as it is moved: from where it was, with the velocity the server has of it
     for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a], at.vel[a] = m.vel[a];
     // "if (player.onGround() && !isOnGround && movedUpwards) player.jumpFromGround()", turned as it was before this packet
@@ -2516,32 +2628,82 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
             }
         }
     }
-    // Entity.move(MoverType.PLAYER, ...): the client's word for where it got to - which its own collisions stopped already,
-    // so there is nothing for it to run into here. What held it (a cobweb) holds the way that counts once more.
-    double mv[3] = {d[0], d[1], d[2]};
+    // Entity.move(MoverType.PLAYER, new Vec3(xDist, yDist, zDist)): to where the client says it got, which its own world stopped
+    // already. What held it (a cobweb) holds the way once more; who sneaks goes over no edge; and what is in the way here is.
+    double way[3] = {d[0], d[1], d[2]};
+    bool as_said = true;
     if (UNLIKELY(b.stuck[0] * b.stuck[0] + b.stuck[1] * b.stuck[1] + b.stuck[2] * b.stuck[2] > 1.0e-7)) {
-        for (u32 a = 0; a < 3; ++a) mv[a] = mv[a] * b.stuck[a], b.stuck[a] = 0, at.vel[a] = 0;
+        for (u32 a = 0; a < 3; ++a) way[a] = way[a] * b.stuck[a], b.stuck[a] = 0, at.vel[a] = 0;
+        as_said = false;
     }
-    const double len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-    if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
-        const double length = std::sqrt(len2);
-        const double check = std::min(length, 8.0);
-        const double to[3] = {from[0] + d[0] / length * check, from[1] + d[1] / length * check, from[2] + d[2] / length * check};
-        if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0, b.fall_over |= kFallOverAhead;
+    b.on_ground = own.on_ground;
+    const double far = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (UNLIKELY(k.carefully) && !k.flies && !(way[1] > 0) && (way[0] != 0 || way[2] != 0) && far <= kFarthestSneak) {
+        const double x = way[0], z = way[2];
+        back_off_from_edge(w, k, at, b, way[0], way[2]);
+        as_said &= way[0] == x && way[2] == z;
     }
-    for (u32 a = 0; a < 3; ++a) at.pos[a] = at.pos[a] + mv[a];
+    double mv[3] = {way[0], way[1], way[2]};
+    bool met = false;
+    // (A way that is longer than any - nobody asked how long: a game rule says so, or the game stands still - is not looked at,
+    // and so is not wrong. Vanilla looks at every block of the box that lies between, and is not heard of again.)
+    if (LIKELY(far <= kFarthestSquared)) {
+        if (way[0] != 0 || way[1] != 0 || way[2] != 0) met = sweep(w, k, at, b, way, mv);
+    } else {
+        met = true;
+    }
+    const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
+    if (LIKELY(len2 > 1.0e-7 || (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) - len2 < 1.0e-7)) {
+        if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
+            const double length = std::sqrt(len2);
+            const double check_far = std::min(length, 8.0);
+            const double to[3] = {from[0] + mv[0] / length * check_far, from[1] + mv[1] / length * check_far,
+                                  from[2] + mv[2] / length * check_far};
+            if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0, b.fall_over |= kFallOverAhead;
+        }
+        for (u32 a = 0; a < 3; ++a) at.pos[a] = at.pos[a] + mv[a];
+    }
+    for (u32 a = 0; a < 3; ++a) leg.to[a] = at.pos[a];
+    leg.z_first = std::fabs(way[0]) < std::fabs(way[2]);
     // "if (movedVertically || isLocalInstanceAuthoritative()) setOnGroundWithMovement(verticalCollisionBelow, ...)": by a way
     // with no height it stays on the ground, and on the block that held it up where it came from - which is the one that is
-    // heard; by any other it is off it, for its client stopped where the ground is and there is no collision left to find.
-    if (mv[1] != 0) b.vertical_collision_below = false;
-    b.on_ground = own.on_ground && mv[1] == 0;
-    if (!b.on_ground) check_supporting_block(w, k, at, b, false, nullptr);
-    if (LIKELY(len2 <= kFarthestSquared)) count_way(w, k, at, b, mv, mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2]);
+    // heard; by any other it is off it, for its client stopped where the ground is and there is no collision left to find -
+    // unless it says that it is in the ground.
+    if (way[1] != 0) {
+        b.vertical_collision = way[1] != mv[1];
+        b.vertical_collision_below = b.vertical_collision && way[1] < 0;
+        b.on_ground = b.vertical_collision_below;
+    }
+    if (way[1] != 0 || !b.on_ground) check_supporting_block(w, k, at, b, b.on_ground, mv);
+    const bool x_hit = !mth_equal(way[0], mv[0]), z_hit = !mth_equal(way[2], mv[2]);
+    b.horizontal_collision = x_hit || z_hit;
+    if (UNLIKELY((way[1] != 0 && b.vertical_collision) || b.horizontal_collision)) restitute(w, k, at, b, x_hit, z_hit, mv);
+    if (LIKELY(far <= kFarthestSquared)) count_way(w, k, at, b, mv, len2);
     if (UNLIKELY(b.heard)) own.heard_at[0] = at.pos[0], own.heard_at[1] = at.pos[1], own.heard_at[2] = at.pos[2];
     if (UNLIKELY(at.vel[0] != 0 || at.vel[2] != 0) && !k.flies && !own.glides) {  // Player.getBlockSpeedFactor
         const float slowed = block_speed_factor(w, k, at, b);
         const double factor = static_cast<double>(slowed + static_cast<float>(k.movement_efficiency) * (1.0f - slowed));
         at.vel[0] = at.vel[0] * factor, at.vel[2] = at.vel[2] * factor;
+    }
+    check.wrong = !check.excused && beside(at.pos, m.pos);
+    // Nothing stands about the way that was looked at, and that is all the way: nor does it where that ends.
+    if (UNLIKELY(met || !as_said || check.wrong)) {
+        const Motion was{{from[0], from[1], from[2]}, {at.vel[0], at.vel[1], at.vel[2]}};
+        check.put_back = went_astray(w, k, was, at, b, m.pos, check.wrong);
+    }
+    if (UNLIKELY(check.put_back)) {
+        // "teleport(startX, startY, startZ, targetYRot, targetXRot); doCheckFallDamage(getX() - startX, getY() - startY, getZ() -
+        // startZ, isOnGround)": with no velocity, by no way at all - and down, if its client says so.
+        const bool stands = b.on_ground;
+        const double none[3] = {0.0, 0.0, 0.0};
+        for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a], at.vel[a] = 0;
+        b.on_ground = on_ground;
+        check_supporting_block(w, k, at, b, on_ground, none);
+        check_fall_damage(w, k, at, b, 0.0);
+        b.on_ground = own.on_ground = stands;
+        own.stands = false;
+        for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
+        return jumped;
     }
     for (u32 a = 0; a < 3; ++a) at.pos[a] = m.pos[a];  // absSnapTo(target)
     // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
@@ -2550,24 +2712,6 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
     check_fall_damage(w, k, at, b, d[1]);    // doCheckFallDamage
     if (d[1] > 0 && !b.landed) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
-    return jumped;
-}
-
-bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw) {
-    w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;  // (it may be anywhere)
-    const double dy = m.pos[1] - from[1];
-    const bool jumped = own.on_ground && dy > 0;
-    if (UNLIKELY(jumped)) {
-        Motion at = m;
-        for (u32 a = 0; a < 3; ++a) at.pos[a] = from[a];
-        jump_from_ground(w, k, at, b, yaw, 1.0f);
-        for (u32 a = 0; a < 3; ++a) m.vel[a] = at.vel[a];
-    }
-    if (dy != 0) b.vertical_collision_below = false;  // (Entity.move: player_moved)
-    b.on_ground = own.on_ground = own.stands = false;
-    check_supporting_block(w, k, m, b, false, nullptr);
-    check_fall_damage(w, k, m, b, dy);
-    if (dy > 0) end_fall(b);  // "if (movedUpwards) player.resetFallDistance()"
     return jumped;
 }
 
@@ -2618,7 +2762,8 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     // faster every tick, until its client answers, or is told what is there: Game::send_support_blocks.)
     if (LIKELY(own.stands && b.on_ground && m.vel[0] == 0 && m.vel[2] == 0 && m.vel[1] <= 0 && m.vel[1] >= -k.gravity &&
                !(fluid | stuck | b.climbs | b.slow_falling | k.flies | own.glides) && !b.levitation)) {
-        b.vertical_collision_below |= m.vel[1] < 0;  // (Entity.move: of a way with a height in it)
+        if (m.vel[1] < 0)
+            b.vertical_collision = b.vertical_collision_below = true;  // (Entity.move: of a way with a height in it)
         own.on_ground = true;
         if (UNLIKELY(b.move_dist > b.next_step) && k.steps && !k.carefully) {
             step_due(w, k, m, b, 0);
@@ -2670,7 +2815,7 @@ void travel_by_itself(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, 
     }
     for (u32 a = 0; a < 3; ++a) m.vel[a] = moved.vel[a], b.stuck[a] = t.stuck[a], own.at[a] = moved.pos[a];
     own.on_ground = t.on_ground, own.beside = t.horizontal_collision;
-    b.vertical_collision_below = t.vertical_collision_below;
+    b.vertical_collision = t.vertical_collision, b.vertical_collision_below = t.vertical_collision_below;
     b.move_dist = t.move_dist, b.next_step = t.next_step;
     // It came down right where it is, of which its client has not said a word yet (it was put there): that block it stands on.
     if (!own.stands && t.on_ground && t.has_support && moved.pos[0] == m.pos[0] && moved.pos[2] == m.pos[2] &&

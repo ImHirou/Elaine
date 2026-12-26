@@ -156,6 +156,8 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.pvp);
     } else if (k == "force-gamemode")
         ok = parse_bool(v, s.force_gamemode);
+    else if (k == "allow-flight")
+        ok = parse_bool(v, s.allow_flight);
     else
         return true;  // unknown keys (vanilla has many we do not implement yet) are ignored
     if (!ok) err = "invalid value for " + std::string(k) + ": '" + std::string(v) + "'";

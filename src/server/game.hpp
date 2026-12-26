@@ -282,6 +282,7 @@ class Game {
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
+        u32 awaiting_since = 0;           // awaitingTeleportTime, of its `ticks`: asked again twenty later (Game::awaits_answer)
         // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
         u8 view_asked = 0;
         bool keepalive_pending = false;
@@ -508,9 +509,19 @@ class Game {
         u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
         // "receivedMovePacketCount - knownMovePacketCount": its movement packets since that tick, as far as a byte counts.
         u8 moves = 0;
-        // It moved too quickly: when the log last said so, and how often it did since (Game::moved_too_quickly).
-        u64 quick_said = kNever;
-        u32 quick_unsaid = 0;
+        // It moved too quickly, or wrongly - itself or what it steers -: when the log last said so, and how often it did since
+        // (Game::may_say).
+        struct Said {
+            u64 at = kNever;
+            u32 unsaid = 0;
+        } quick_said, wrong_said;
+        // clientIsFloating and aboveGroundTickCount: by its client's last word it hangs in the air, and for so many ticks it has
+        // - and clientVehicleIsFloating, aboveGroundVehicleTickCount, of what it steers (Game::tick_aloft).
+        struct Aloft {
+            bool floats = false, vehicle_floats = false;
+            i32 ticks = 0, vehicle_ticks = 0;
+            bool any() const { return floats || vehicle_floats || (ticks | vehicle_ticks) != 0; }
+        } aloft;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -5515,6 +5526,16 @@ class Game {
     void reset_position(u32 pi);
     void go_back(u32 pi);
     bool moved_too_quickly(u32 pi, const double to[3]);
+    bool may_say(Player::Said& said, std::string& more);
+    void say_moved(u32 pi, Player::Said& said, const char* how);
+    void say_moved(u32 pi, Player::Said& said, const char* how, double x, double y, double z);
+    bool awaits_answer(u32 pi);
+    void put_back(u32 pi, const phys::Motion& goes, const double from[3], bool up_or_down, bool jumped, bool sprinting);
+    void pay_jump(u32 pi, bool sprinting);
+    void came_down(u32 pi);
+    bool floats(u32 pi, double up, bool stood, bool glides);
+    double gravity_of(u32 row) const;
+    void tick_aloft();
     // ...and whoever else sleeps: a villager, and what a tag says does.
     double sleep_height(proto::BlockPos at) const;
     bool put_to_bed(u32 row, proto::BlockPos bed);

@@ -302,6 +302,35 @@ struct Walkers : Sim {
         }
     }
 
+    // The packets of a tick alone: what one costs the thread that reads it, but for who is told of it. Their ticks lie between,
+    // out of the count. Seconds.
+    double packets() {
+        phys::World world{dim, scratch};
+        clients_move();
+        const auto t0 = Clock::now();
+        for (u32 e = 0; e < store.players(); ++e) {
+            Walker& w = walkers[e];
+            phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+            if (UNLIKELY(phys::too_quick(w.from, m.pos, m.vel, 1, w.own.glides))) continue;
+            phys::Checked check;
+            phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg, check);
+            back += check.put_back;
+            store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+            for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
+        }
+        const double spent = std::chrono::duration<double>(Clock::now() - t0).count();
+        for (u32 e = 0; e < store.players(); ++e) {
+            Walker& w = walkers[e];
+            phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
+            const double known[3] = {0, 0, 0};
+            phys::player_tick(world, kind, m, w.body, w.own, &w.leg, 1, known, store.yaw[e], 0.0f);
+            store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
+            w.body.heard = 0, w.body.needs_sync = false;
+        }
+        return spent;
+    }
+    u64 back = 0;  // (nobody is put back: the crowd goes by the rules)
+
     void tick(bool encrypt) {
         const u32 np = store.players();
         phys::World world{dim, scratch};
@@ -315,7 +344,8 @@ struct Walkers : Sim {
                 if (to[0] != w.chunk[0] || to[1] != w.chunk[1]) w.chunk[0] = to[0], w.chunk[1] = to[1], stale = true;
                 phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
                 if (UNLIKELY(phys::too_quick(w.from, m.pos, m.vel, 1, w.own.glides))) continue;  // (nobody here is)
-                phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg);
+                phys::Checked check;
+                phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg, check);
                 if (w.body.needs_sync)
                     store.flags[e] |= flag::kNeedsSync, w.body.needs_sync = false;  // (how a jump goes is told)
                 store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
@@ -380,6 +410,28 @@ void step_benchmarks(F&& uniform) {
         if (run.told) report((base + ": lists of who is near").c_str(), lists, "a tick");
         report((base + ": sent").c_str(), sent / 1024.0, "KiB/tick");
         report((base + ": + AES-CFB8").c_str(), with_aes / kTicks * 1e3, "ms");
+    }
+    // What a client says of its place, one packet: over the flat, off the ground, up and down stairs.
+    constexpr struct {
+        const char* name;
+        Goes goes;
+    } ways[] = {{"physics: a player's packet, walking", Goes::kWalks},
+                {"physics: a player's packet, jumping", Goes::kJumps},
+                {"physics: a player's packet, on stairs", Goes::kClimbs}};
+    for (const auto& way : ways) {
+        if (!selected(way.name)) continue;
+        if (!made) made = std::make_unique<Walkers>(uniform);
+        if (way.goes == Goes::kClimbs && !stairs) made->build_stairs(), stairs = true;
+        made->begin(way.goes);
+        double best = 1e30;
+        for (int run = 0; run < 7; ++run) {
+            double spent = 0;
+            for (int i = 0; i < 100; ++i) spent += made->packets(), ++made->tick_no;
+            best = std::min(best, spent);
+        }
+        report(way.name, best / (100.0 * made->store.players()) * 1e9, "ns");
+        if (made->back != 0) std::printf("!! %s: %llu were put back\n", way.name, static_cast<unsigned long long>(made->back));
+        made->back = 0;
     }
 }
 

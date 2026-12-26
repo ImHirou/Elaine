@@ -116,6 +116,9 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // allow-flight: may who is no creative player hang in the air, itself or on what it steers, for as long as it likes? Else its
+    // client is put out after eighty ticks of it (Game::tick_aloft). The default is vanilla's.
+    bool allow_flight = false;
 };
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.

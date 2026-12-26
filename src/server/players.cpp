@@ -10,8 +10,10 @@
 // phys::player_tick). That velocity is the entity table's, as anybody's is, and what a client is told when something has
 // thrown it.
 //
+// What its client says is held against what it could have done (docs/conventions/physics.md, "What a client says of its place"):
+// not too far in a tick (moved_too_quickly), not through anything (phys::player_moved), and not hanging in the air (tick_aloft).
+//
 // What is NOT here yet, all of it physics:
-//   * of the movement checks, those behind the first ("moved wrongly", flying);
 //   * of that travel, the ground: vanilla knows a player is on it before the client says so. Here it is so to its velocity
 //     and its steps (phys::OwnWay::on_ground); to the rest of the game, and to whoever sees it, "on the ground" is the flag of
 //     the client's last movement packet;
@@ -130,8 +132,9 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     }
     p.awaiting_teleport = false;
     p.changing_dimension = false;  // "if (player.isChangingDimension()) player.hasChangedDimension()"
-    // "player.absSnapTo(awaitingPositionFromClient.x, ...)": from now on it is where it was put - which it was not yet, if that
-    // was in the middle of its own tick (Game::go_back). The ground there is for its next travel to find.
+    // "player.absSnapTo(awaitingPositionFromClient.x, ...); lastGoodX = awaitingPositionFromClient.x": from now on it is where it
+    // was put - which it was not yet, if that was in the middle of its own tick (Game::go_back). The ground there is for its next
+    // travel to find. (lastGoodX is where it is, here: whatever else moves a player does so in a tick, which resets that.)
     if (LIKELY(!(ents_.flags[pi] & flag::kGone))) {
         ents_.x[pi] = p.awaited[0], ents_.y[pi] = p.awaited[1], ents_.z[pi] = p.awaited[2];
         ents_.flags[pi] |= flag::kMoved;
@@ -147,9 +150,22 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     ents_.flags[pi] |= on_ground;
 }
 
-// handleMovePlayer, for all four move_player_* packets: `m` holds what the packet carried.
-// `body`: the packet is the client's word on where its body went - a fall is counted, the leg
-// is kept for the blocks on it (not so the answer to a teleport, which is where it was put).
+// "if (awaitingPositionFromClient != null) { if (tickCount - awaitingTeleportTime > 20) { awaitingTeleportTime = tickCount;
+// teleport(awaitingPositionFromClient.x, ..., player.getYRot(), player.getXRot()); } return true; }" - updateAwaitingTeleport:
+// until the client has answered, its positions are stale; and one that has not for twenty ticks, and says so by going on, is
+// asked anew.
+bool Game::awaits_answer(u32 pi) {
+    Player& p = players_[pi];
+    if (LIKELY(!p.awaiting_teleport)) return false;
+    // (Who is dead says nothing here - hasClientLoaded -, and who is out of the level is put nowhere in it.)
+    if (LIKELY(p.ticks - p.awaiting_since <= 20) || p.dead || (ents_.flags[pi] & flag::kGone)) return true;
+    ents_.x[pi] = p.awaited[0], ents_.y[pi] = p.awaited[1], ents_.z[pi] = p.awaited[2];
+    resend_position(pi);
+    return true;
+}
+
+// handleMovePlayer, for all four move_player_* packets, and handlePlayerPositionChange behind it: `m` holds what the packet
+// carried. `body`: it is one of those - and not the answer to a teleport, which counts for no place of the client's tick.
 void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, bool body) {
     Player& p = players_[pi];
     if (UNLIKELY((has_pos && (std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z))) ||
@@ -167,14 +183,13 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         p.placed_this_tick = true;
     }
     if (UNLIKELY(p.won_game) && body) return;  // "if (player.wonGame) return": it watches the credits, and is in no level
+    const bool awaits = awaits_answer(pi);     // updateAwaitingTeleport
     const float yaw_before = ents_.yaw[pi], pitch_before = ents_.pitch[pi];
     if (has_rot) {  // absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot)); Entity.setXRot clamps
         ents_.yaw[pi] = wrap_degrees(m.yaw);
         ents_.pitch[pi] = std::clamp(wrap_degrees(m.pitch), -90.0f, 90.0f);
     }
-    // updateAwaitingTeleport: until the client confirms a teleport, its positions are stale and
-    // only the rotation is taken.
-    if (p.awaiting_teleport) return;
+    if (awaits) return;  // (only the rotation is taken)
     // (hasClientLoaded: who is dead moves no more. Vanilla takes no move either of a client that has
     // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
     if (UNLIKELY(p.dead)) return;
@@ -204,74 +219,62 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         return resend_position(pi);
     }
 
-    u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
-    if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement
-    // ChunkMap.move runs for every movement packet, moved or not: who sees whom is re-evaluated.
-    ents_.flags[pi] = f | flag::kMoved;
     const double from[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
-    if (has_pos) {
-        ents_.x[pi] = to[0], ents_.y[pi] = to[1], ents_.z[pi] = to[2];
-        move_in_push_grid(ents_.slot[pi], to[0], to[2]);
-        // ChunkMap.move: the view follows the chunk the player is in - when this loop's packets have been read (update_views).
-        const i32 cx = chunk_of(to[0]), cz = chunk_of(to[2]);
-        if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) view_behind(pi);
-        if (UNLIKELY(cx != chunk_of(from[0]) || cz != chunk_of(from[2]))) forget_near();  // (players_near)
-    }
-    if (!body) {
-        // The answer to a teleport is handled as a way like any other (handleAcceptTeleportPacket: handlePlayerPositionChange),
-        // and is one of nothing as a rule: that is what it is known to move by now, and no more what it last did elsewhere.
-        p.known[0] = ents_.x[pi] - from[0], p.known[1] = ents_.y[pi] - from[1], p.known[2] = ents_.z[pi] - from[2];
-        p.moved_this_tick = true;
-        const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
-        // ...but of a client that has gone on since, by an offset ("~ ~ ~5") from where it is by now: into water, up with a jump.
-        if (UNLIKELY(p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) && !p.spectator()) {
-            phys::Body& b = movers_[ents_.slot[pi]].body;
-            phys::World w = phys_world();
-            phys::Motion goes = motion_of(pi);
-            const bool jumped = phys::player_answered(w, player_kind(pi), goes, b, p.own, from, yaw_before);
-            keep_velocity(pi, goes);
-            Tracks::moved(*this, pi, from);
-            if (jumped) {
-                award_stat(pi, stat::gen::kJump);
-                cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
-            }
-            if (b.needs_sync) ents_.flags[pi] |= flag::kNeedsSync;
-            b.needs_sync = false;
-            if (b.splashed) {
-                splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
-                b.splashed = 0, b.splash_volume = 0;
-            }
-        }
-        p.own.on_ground = false;
-        moved_so_far(pi, p.known[0], p.known[1], p.known[2], false, sprinting);
-        return;
-    }
-
-    // handlePlayerPositionChange, from player.move(MoverType.PLAYER, ...) on - of a packet that
-    // names no place too, which is a movement of nothing: one that says "on the ground" ends a fall.
+    // How far it went: "clientDeltaMovement", by the client's word.
+    const double went[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
     const bool on_ground = (m.flags & sb::MovePlayer::kOnGround) != 0;
     const u32 slot = ents_.slot[pi];
     const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
     phys::Body& b = movers_[slot].body;
     b.no_physics = p.spectator();
-    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()", by the last move its body made here
-    if (UNLIKELY(on_ground && !b.vertical_collision_below)) send_support_blocks(pi, from);
-    phys::Movement leg;
-    {
-        phys::World w = phys_world();
-        phys::Motion goes = motion_of(pi);
-        const bool jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg);
-        keep_velocity(pi, goes);
-        Tracks::moved(*this, pi, from);
-        // ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
-        // up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
-        if (UNLIKELY(jumped)) {
-            award_stat(pi, stat::gen::kJump);
-            cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
-        }
-        if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
-        b.needs_sync = false;
+    // isFallFlying(), and "playerStandsOnSomething = player.verticalCollisionBelow": by the last move its body made here.
+    const bool glides = p.own.glides, stands = b.vertical_collision_below;
+    // The answer to a teleport is handled as a way like any other (handleAcceptTeleportPacket: handlePlayerPositionChange), and
+    // is one of nothing, as a rule: there is no more to it than that it is in the air.
+    if (UNLIKELY(!body) && went[0] == 0 && went[1] == 0 && went[2] == 0) {
+        ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kOnGround) | flag::kMoved);
+        p.known[0] = p.known[1] = p.known[2] = 0;
+        p.moved_this_tick = true;
+        p.own.on_ground = false;
+        p.aloft.floats = floats(pi, 0.0, stands, glides);
+        return;
     }
+    // "if (isOnGround && !playerStandsOnSomething) forceSendPlayerSupportBlocks()"
+    if (UNLIKELY(on_ground && !stands)) send_support_blocks(pi, from);
+    phys::Movement leg;
+    // (isSleeping is done with, isSpectator has no physics, and isChangingDimension has yet to answer.)
+    phys::Checked check;
+    check.excused = p.mode == GameType::kCreative || p.impulse_grace > 0;
+    bool jumped;
+    {
+        phys::World w = phys_world(slot);
+        phys::Motion goes = motion_of(pi);
+        std::copy_n(to, 3, goes.pos);
+        jumped = phys::player_moved(w, player_kind(pi), goes, b, p.own, from, on_ground, yaw_before, leg, check);
+        if (UNLIKELY(check.wrong)) say_moved(pi, p.wrong_said, "wrongly!");
+        if (UNLIKELY(check.put_back)) {
+            put_back(pi, goes, from, went[1] != 0, jumped, sprinting);
+            if (on_ground) players_[pi].climbed = 0;
+            return;
+        }
+        keep_velocity(pi, goes);
+    }
+    // "player.absSnapTo(targetX, targetY, targetZ, targetYRot, targetXRot)", and setOnGroundWithMovement.
+    // ChunkMap.move runs for every movement packet, moved or not: who sees whom is re-evaluated.
+    ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kOnGround) | flag::kMoved | (on_ground ? flag::kOnGround : 0));
+    if (has_pos) {
+        ents_.x[pi] = to[0], ents_.y[pi] = to[1], ents_.z[pi] = to[2];
+        move_in_push_grid(slot, to[0], to[2]);
+        // ChunkMap.move: the view follows the chunk the player is in - when this loop's packets have been read (update_views).
+        const i32 cx = chunk_of(to[0]), cz = chunk_of(to[2]);
+        if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) view_behind(pi);
+        if (UNLIKELY(cx != chunk_of(from[0]) || cz != chunk_of(from[2]))) forget_near();  // (players_near)
+    }
+    p.aloft.floats = floats(pi, went[1], stands, glides);
+    Tracks::moved(*this, pi, from);
+    if (UNLIKELY(jumped)) pay_jump(pi, sprinting);
+    if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
+    b.needs_sync = false;
     // What the others hear of it, in the order of handlePlayerPositionChange: the step that Entity.move ended with, the
     // splash of a player that is in water now (doCheckFallDamage) - and then what its fall did, below.
     if (UNLIKELY(b.heard)) play_step(pi, b);
@@ -279,10 +282,10 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
         b.splashed = 0, b.splash_volume = 0;
     }
-    for (u32 a = 0; a < 3; ++a) p.known[a] = leg.to[a] - leg.from[a];  // handlePlayerKnownMovement
+    std::copy_n(went, 3, p.known);  // handlePlayerKnownMovement
     p.moved_this_tick = true;
-    if (p.known[0] * p.known[0] + p.known[1] * p.known[1] + p.known[2] * p.known[2] > 9.999999747378752E-6) acted(pi);
-    if (p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) {
+    if (went[0] * went[0] + went[1] * went[1] + went[2] * went[2] > 9.999999747378752E-6) acted(pi);
+    if (leg.to[0] != leg.from[0] || leg.to[1] != leg.from[1] || leg.to[2] != leg.from[2]) {
         if (LIKELY(p.leg_count < phys::kPlayerLegs)) {
             p.legs[p.leg_count++] = leg;
         } else {  // more packets in a tick than a tick should bring: the last leg goes on to here
@@ -291,22 +294,103 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
             last.ordered = false;
         }
     }
-    if (UNLIKELY(b.landed)) {
-        // Block.fallOn. The fall is the body's until the hit is taken: what it died of says how far it fell.
-        const world::BlockState on = b.landed_on;
-        const BlockPos at{b.landed_at[0], b.landed_at[1], b.landed_at[2]};
-        const double fell = b.landed_distance;
-        b.landed = false;
-        b.fall_distance = fell;
-        // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
-        // behind it: ice may make something of what grew in the water.)
-        if (UNLIKELY(movers_[slot].boots) && !p.spectator()) run_boots(pi);
-        fall_on(pi, on, at, fell, p.shift);
-        Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
-    }
+    if (UNLIKELY(b.landed)) came_down(pi);
     if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
     moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+}
+
+// ServerPlayer.jumpFromGround: what a jump costs. Whom a hit took off the ground has not jumped, though its client goes
+// up from it: the server's own body was off it before (Entity.onGround). And whoever sees it is told how it goes.
+void Game::pay_jump(u32 pi, bool sprinting) {
+    award_stat(pi, stat::gen::kJump);
+    cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
+}
+
+// Block.fallOn, of a fall that a packet ended (Body::landed). The fall is the body's until the hit is taken: what it died of says
+// how far it fell.
+void Game::came_down(u32 pi) {
+    const u32 slot = ents_.slot[pi];
+    phys::Body& b = movers_[slot].body;
+    const world::BlockState on = b.landed_on;
+    const BlockPos at{b.landed_at[0], b.landed_at[1], b.landed_at[2]};
+    const double fell = b.landed_distance;
+    b.landed = false;
+    b.fall_distance = fell;
+    // LivingEntity.checkFallDamage: "if (onGround && fallDistance > 0.0) { onChangedBlock(level, pos); ..." (`b` is not good
+    // behind it: ice may make something of what grew in the water.)
+    if (UNLIKELY(movers_[slot].boots) && !players_[pi].spectator()) run_boots(pi);
+    fall_on(pi, on, at, fell, players_[pi].shift);
+    Tracks::reset_fall_distance(*this, pi);  // (a death drops things: the Movers may have moved)
+}
+
+// "teleport(startX, startY, startZ, targetYRot, targetXRot); player.doCheckFallDamage(...);
+// player.removeLatestMovementRecording()": its client said that it is somewhere it cannot be, and is told where it is - `from`,
+// turned as it said -, and nothing it says of its place counts until it has answered. What the server's own move of it did it
+// did: a jump, a step, the ground under it or not
+// (`up_or_down`: "movedVertically"). `goes`: how it is left there.
+void Game::put_back(u32 pi, const phys::Motion& goes, const double from[3], bool up_or_down, bool jumped, bool sprinting) {
+    const u32 slot = ents_.slot[pi];
+    phys::Body& b = movers_[slot].body;
+    if (up_or_down)
+        ents_.flags[pi] =
+            static_cast<u16>((ents_.flags[pi] & ~flag::kOnGround) | (players_[pi].own.on_ground ? flag::kOnGround : 0));
+    Tracks::moved(*this, pi, from);
+    if (UNLIKELY(jumped)) pay_jump(pi, sprinting);
+    if (UNLIKELY(b.needs_sync)) ents_.flags[pi] |= flag::kNeedsSync;
+    b.needs_sync = false;
+    if (UNLIKELY(b.heard)) play_step(pi, b);
+    resend_position(pi);
+    keep_velocity(pi, goes);  // (none: but what a current gave it as its fall was asked for)
+    if (UNLIKELY(b.splashed)) {
+        splash(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], b.splash_volume);
+        b.splashed = 0, b.splash_volume = 0;
+    }
+    if (UNLIKELY(b.landed)) came_down(pi);
+    if (UNLIKELY(movers_[slot].body.happened)) tell_move(pi, movers_[slot].body);
+}
+
+// clientIsFloating, of a packet that took it `up` so far: it does not fall, stood on nothing (`stood`) before that, and nothing
+// is about it; and it is nobody who may fly, rises by an effect, glides or spins. (`glides`: as the packet came.) What is about
+// it is asked last, of nearly nobody: who stands stands on something, and who jumps is up for two ticks.
+bool Game::floats(u32 pi, double up, bool stood, bool glides) {
+    const Player& p = players_[pi];
+    if (LIKELY(up < -0.03125 || stood) || p.may_fly() || s_.allow_flight || glides) return false;
+    if (ents_.effects.has(ents_.slot[pi], gen::effect::kLevitation) || spinning(pi)) return false;
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    phys::World w = phys_world(ents_.slot[pi]);
+    return phys::nothing_around(w, phys::living_kind(size.width, size.height, 0.6f, 0.0),
+                                std::array<double, 3>{ents_.x[pi], ents_.y[pi], ents_.z[pi]}.data());
+}
+
+// ServerGamePacketListenerImpl.tickPlayer, behind doTick: who hangs in the air, itself or on what it steers, is out after eighty
+// ticks of it, or more, the less weight it has - by what its client said last: one that says nothing any more hangs there still.
+void Game::tick_aloft() {
+    for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;) {  // backwards: kick() swap-removes
+        Player& p = players_[pi];
+        if (LIKELY(!p.aloft.any())) continue;
+        const char* what = "";
+        // "if (clientIsFloating && !player.isSleeping() && !player.isPassenger() && !player.isDeadOrDying())"
+        if (p.aloft.floats && !sleeping(pi) && !is_passenger(pi) && !dead_or_dying(pi)) {
+            const double gravity =
+                movers_[ents_.slot[pi]].body.no_gravity ? 0.0 : ents_.attrs.value(ents_.slot[pi], entity::attr::kGravity);
+            if (UNLIKELY(++p.aloft.ticks > phys::most_ticks_aloft(gravity))) what = "floating";
+        } else {
+            p.aloft.floats = false, p.aloft.ticks = 0;
+        }
+        // "lastVehicle" is Player::steers by now (note_steered).
+        if (*what == 0) {
+            const u32 row = p.steers == 0 ? kNone : ents_.resolve(p.steers);
+            if (p.aloft.vehicle_floats && row != kNone && controlling_passenger(row) == pi) {
+                if (UNLIKELY(++p.aloft.vehicle_ticks > phys::most_ticks_aloft(gravity_of(row)))) what = "floating a vehicle";
+            } else {
+                p.aloft.vehicle_floats = false, p.aloft.vehicle_ticks = 0;
+            }
+        }
+        if (LIKELY(*what == 0)) continue;
+        LOG_WARN("%s was kicked for %s too long!", p.name.c_str(), what);
+        kick(pi, "multiplayer.disconnect.flying");
+    }
 }
 
 // handlePlayerPositionChange, from "if (level.tickRateManager().runsNormally())" to "moved too quickly!": does a packet say that
@@ -329,18 +413,28 @@ bool Game::moved_too_quickly(u32 pi, const double to[3]) {
     const double vel[3] = {ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]};
     if (LIKELY(!phys::too_quick(p.first_good.data(), to, vel, p.moves, glides))) return false;
     if (!player_movement_check_ || (glides && !elytra_movement_check_)) return false;
-    if (p.quick_said != kNever && tick_ - p.quick_said < 20) {
-        ++p.quick_unsaid;
-        return true;
-    }
-    const std::string more =
-        p.quick_unsaid != 0 ? " (and " + std::to_string(p.quick_unsaid) + " times since that was last said)" : std::string();
-    LOG_WARN("%s moved too quickly! %s,%s,%s%s", p.name.c_str(), base::java_double(to[0] - p.first_good[0]).c_str(),
-             base::java_double(to[1] - p.first_good[1]).c_str(), base::java_double(to[2] - p.first_good[2]).c_str(),
-             more.c_str());
-    p.quick_said = tick_;
-    p.quick_unsaid = 0;
+    say_moved(pi, p.quick_said, "too quickly!", to[0] - p.first_good[0], to[1] - p.first_good[1], to[2] - p.first_good[2]);
     return true;
+}
+
+// ...that line, and whatever else a client could have its server write: may it be written, or was one like it (`said`) a second
+// ago? `more`: how many were left out since.
+bool Game::may_say(Player::Said& said, std::string& more) {
+    if (said.at != kNever && tick_ - said.at < 20) {
+        ++said.unsaid;
+        return false;
+    }
+    if (said.unsaid != 0) more = " (and " + std::to_string(said.unsaid) + " times since that was last said)";
+    said.at = tick_, said.unsaid = 0;
+    return true;
+}
+void Game::say_moved(u32 pi, Player::Said& said, const char* how) {
+    if (std::string more; may_say(said, more)) LOG_WARN("%s moved %s%s", players_[pi].name.c_str(), how, more.c_str());
+}
+void Game::say_moved(u32 pi, Player::Said& said, const char* how, double x, double y, double z) {
+    if (std::string more; may_say(said, more))
+        LOG_WARN("%s moved %s %s,%s,%s%s", players_[pi].name.c_str(), how, base::java_double(x).c_str(),
+                 base::java_double(y).c_str(), base::java_double(z).c_str(), more.c_str());
 }
 
 // ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks: its client says that it stands, and the last move of its body here
@@ -595,6 +689,7 @@ void Game::tick_players() {
             push_entities(pi, size.width, size.height);
         }
     }
+    bool aloft = false;  // (clientIsFloating of anybody, or a count of it that is to begin again)
     for (u32 pi = 0; pi < n; ++pi) {
         // Player.aiStep ends with handleShoulderEntities.
         if (UNLIKELY(players_[pi].shouldered) && !(ents_.flags[pi] & entity::flag::kGone)) tick_shoulders(pi);
@@ -621,7 +716,9 @@ void Game::tick_players() {
             p.went_across = std::sqrt(x * x + z * z) > 9.999999747378752E-6;
         }
         p.was_at = {ents_.x[pi], ents_.z[pi]};
+        aloft |= p.aloft.any();
     }
+    if (UNLIKELY(aloft)) tick_aloft();
 }
 
 // ServerGamePacketListenerImpl.teleport, of what the connection keeps: the number its client is to answer with
@@ -631,6 +728,7 @@ void Game::await_answer(u32 pi) {
     if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
     p.awaiting_teleport = true;
     p.awaited = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
+    p.awaiting_since = p.ticks;
 }
 
 // ServerGamePacketListenerImpl.resetPosition: where it is now is where it is - as its tick begins, and where a teleport that

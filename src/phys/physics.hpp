@@ -593,10 +593,26 @@ bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b);
 // ...and of what a client steers (Kind::steered), behind that: it is where the client says, `went` from where it was, and stands
 // there or does not (setOnGroundWithMovement, doCheckFallDamage of ServerGamePacketListenerImpl.handleMoveVehicle).
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground);
-// ...and whether that word is taken at all: "if (fail && level.noCollision(vehicle, oldAABB) ||
-// isEntityCollidingWithAnythingNew(level, vehicle, oldAABB, targetX, targetY, targetZ))" - true: it is put back where it `was`.
-// `wrong`: the server's own move of it, that way, ended somewhere else.
-bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong);
+
+// What a client says of a place, held against the way the server goes there for itself
+// (ServerGamePacketListenerImpl.handleMovePlayer, handleMoveVehicle: player_moved, steered_goes).
+struct Checked {
+    // (The caller's to say.) Nobody says of it that it moved wrongly: "!player.isCreative() &&
+    // !player.isInPostImpulseGraceTime()" is not so. (Nor of who sleeps, watches or is on the way to another dimension: whose
+    // packets do not come here, or have no physics.)
+    bool excused = false;
+    bool wrong = false;     // "moved wrongly!": the server's own move, that way, ended more than a quarter of a block beside it
+    bool put_back = false;  // ...and it is where the packet found it. (Not by that alone: see went_astray.)
+};
+// Entity.move(MoverType.PLAYER, ...) of what a client steers (Kind::steered), the way from `good`, where its word last put it, to
+// `to` - `now`, `b`: as that leaves them - and whether the client is believed.
+void steered_goes(World& w, const Kind& k, Motion& now, Body& b, const double good[3], const double to[3], Checked& check);
+// noBlocksAround: "level.findBlocksIn(entity.getBoundingBox().inflate(0.0625).expandTowards(0.0, -0.55, 0.0)).filterState(isAir)
+// .allMatched()", of one that is at `pos`: it hangs in the air. (Where no chunk is loaded nobody knows, and it does not: vanilla
+// waits for that chunk.)
+bool nothing_around(const World& w, const Kind& k, const double pos[3]);
+// getMaximumFlyingTicks: for how many ticks one of that gravity may hang there before its client is put out.
+i32 most_ticks_aloft(double gravity);
 // CollisionContext.of(entity), of a body that asks for itself what it would be in somewhere (DismountHelper.canDismountTo).
 world::Who who_is(const Kind& k, const Motion& m, const Body& b);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
@@ -619,8 +635,8 @@ enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the
 
 // ---- a player's body
 //
-// A player is moved by its client: the server takes the positions it is sent (how far one may be off
-// is all it asks: too_quick), and what is left for it to do is ask what that did to the body - where it
+// A player is moved by its client: the server takes the positions it is sent, where they are none too far (too_quick) and its own
+// way there meets nothing (player_moved), and what is left for it to do is ask what that did to the body - where it
 // landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
 //
 // Vanilla does more, and it is seen and heard. Every tick it lets the body travel by itself (LivingEntity.travel,
@@ -679,6 +695,15 @@ inline constexpr double kFastest = 63.0;
 // number.
 inline constexpr double kFarthestSquared = 4.0 * (5 * 300.0 + 3 * kFastest * kFastest);
 
+// A way of more cells than this is not looked at as one box - of 230 blocks across all three axes that is two million cells -,
+// but axis by axis, as it is gone: what stops it there is the same, and the cells are as many as the way is long. (Nor does it go
+// up a step then. A client's own steps are in what it says: up first, and then along.) Ten blocks askew, which is as far as a
+// client without a velocity is believed, are seven hundred.
+inline constexpr double kCellsAtOnce = 1024.0;
+// ...and further than this, squared, nobody looks whether one that sneaks goes over an edge (Player.maybeBackOffFromEdge): that
+// asks again for each twentieth of a block, along each axis. Who sneaks goes a tenth of one.
+inline constexpr double kFarthestSneak = 16.0 * 16.0;
+
 // So many jumps of one that sprints push it on in one tick of the server's, by 0.2 each (LivingEntity.jumpFromGround); any more
 // lift it, and cost what a jump costs, and push no further. Vanilla has no end to them, and nothing comes off a velocity between
 // two packets: a client that jumps forty-five times in every tick would be held at kFastest on both axes, and its travel would
@@ -690,21 +715,22 @@ inline constexpr u8 kJumpPushes = 16;
 // The legs a body is asked about in one tick: more packets than this in a tick are one leg.
 inline constexpr u32 kPlayerLegs = 4;
 
-// ServerGamePacketListenerImpl.handleMovePlayer, what of it is the body's: the player was at
+// ServerGamePacketListenerImpl.handlePlayerPositionChange, what of it is the body's: the player was at
 // `from`, and its client says it is at m.pos now, on the ground or not (`yaw`: how it was turned before that
-// packet). The jump that is read from it, Entity.move - the way that counts and the step it may take (Body::heard),
-// its look ahead of a fast fall, the leg (Entity.movementThisTick: `leg`) -, setOnGroundWithMovement, and
+// packet). The jump that is read from it; Entity.move, by what is in its way - which is nothing, of an honest one, whose own
+// world stopped it already -: the way that counts and the step it may take (Body::heard),
+// its look ahead of a fast fall, the leg (Entity.movementThisTick: `leg`; one of nothing, where it did not get anywhere);
+// whether the client is believed (`check`). If it is, setOnGroundWithMovement, and
 // doCheckFallDamage - the splash as it comes into water, a fall that ended (Body::landed) - and no fall is left to
-// one that went up. m.vel: its velocity on the server (OwnWay), before and after; m.pos is not changed.
+// one that went up. If not it is at `from`, still, and a fall is over there if its client says that it stands.
+// m.vel: its velocity on the server (OwnWay), before and after; m.pos is not changed.
 // True: it was a jump (ServerPlayer.jumpFromGround), which costs something - and gave it a velocity its viewers are to
 // hear of (Body::needs_sync), if it is not too weak for one.
+//
+// What it costs is one look at the blocks its way leads through: where nothing stands anywhere about it, nothing stands where it
+// ends, and that is not asked by itself.
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
-                  Movement& leg);
-
-// ...and of the answer to a teleport, "in the air" (handleAcceptTeleportPacket: handlePlayerPositionChange(..., false, false)),
-// from a client that is at m.pos by then and not at `from`, where it was put: the jump, and doCheckFallDamage - what falls falls
-// on, and whoever was in no water looks whether it is now. (Not here: a step, the leg.) True: it was a jump.
-bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw);
+                  Movement& leg, Checked& check);
 
 // ServerPlayer.doTick -> LivingEntity.tick: Entity.baseTick and LivingEntity's (Body::hurts, burned), and of
 // aiStep its own travel - which leaves it where it is, and may take a step (Body::heard) - and applyEffectsFromBlocks
