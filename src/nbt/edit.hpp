@@ -2,16 +2,14 @@
 // A tag that is changed along a path: what `/data modify` and `/data remove`, and `/execute store` do to one
 // (NbtPathArgument.NbtPath: getOrCreate, set, insert, remove; DataCommands: merge).
 //
-// The tag stays the bytes it was read from (nbt::Doc) but for what a path leads through: that is opened - a compound's
-// entries, a list's elements, each a node of its own - and what hangs off it on the other sides is a view still, copied
-// whole as the result is written. So a change costs what stands beside its path, and a memcpy of the rest.
+// It is changed where it lies (nbt::Tree), as vanilla changes the one it has in its hands: a change costs the way to it, what it
+// puts there and what it takes from there. And one that fails half way has been half done, as in vanilla: what was made on the
+// way to what is not there stays made. Of an entity or a block nobody sees that - what it saved as is thrown away -, of a storage
+// everybody does.
 //
-// Vanilla changes the tag it has in its hands, and a change that fails half way has been half done: what was made on the way to
-// what is not there stays made. Of an entity or a block nobody sees that - what it saved as is thrown away -, of a storage
-// everybody does: that is its own tag. So whoever changes a storage writes it back after a failure too (`touched`).
-//
-// Vanilla's own of an end that is ours: how much one change may add (kMostAdded) and how many elements a list that is opened may
-// have (kMostNodes). `[]` of a long list set to a long value is their product.
+// Ours is an end of how large a tag may grow, and where a change comes to that nothing of it has been done: every step is noted
+// as it is taken, and taken back. What was replaced or taken out lives as long as the Edit does: whoever holds a lock over the
+// tree lets go of it first.
 #pragma once
 
 #include <deque>
@@ -22,6 +20,7 @@
 #include "base/buf.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
+#include "nbt/tree.hpp"
 
 namespace nbt {
 
@@ -30,8 +29,7 @@ bool too_deep(Tag tag, u32 depth);
 
 class Edit {
   public:
-    static constexpr usize kMostAdded = 16u << 20;  // bytes
-    static constexpr usize kMostNodes = 1u << 20;
+    static constexpr usize kMost = 16u << 20;  // what a tag may weigh (Tree::weight): ours
 
     enum class Fault : u8 {
         kNone,
@@ -41,11 +39,12 @@ class Edit {
         kExpectedObject,  // commands.data.modify.expected_object: likewise
         kInvalidIndex,    // commands.data.modify.invalid_index: `index`
         kNoPath,          // the path has no node: vanilla's own code fails over it (an ArrayIndexOutOfBoundsException)
-        kTooLarge,        // more than kMostAdded or kMostNodes: ours
+        kTooLarge,        // it would weigh more than it may: ours, and the tag is what it was
     };
 
-    // `root` - any tag, a compound of /data's - and every tag that is handed in later outlive this.
-    explicit Edit(Tag root) { root_.tag = root; }
+    // One change is made with an Edit. `root` is a compound that weighs `weighs`, and may come to weigh `most`.
+    Edit() = default;
+    void begin(Tree& root, usize weighs, usize most = kMost);
     Edit(const Edit&) = delete;
     Edit& operator=(const Edit&) = delete;
 
@@ -56,51 +55,51 @@ class Edit {
     i32 remove(const Path& path);
 
     Fault fault() const { return fault_; }
-    const std::string& words() const { return words_; }
+    std::string words() const;
     i32 index() const { return index_; }
     // Something is other than it was - be it that the change came to nothing in the end.
     bool touched() const { return touched_; }
-
-    // The tag as it is now: its type and its payload (the network form).
-    void write(base::ByteBuf& out) const;
+    usize weighs() const { return weighs_; }  // as it is now
 
   private:
-    struct Node {
-        std::string_view name;  // of a compound's entry
-        Tag tag;                // as it stands in some Doc, while it is not open; its type in any case
-        bool open = false;
-        std::vector<Node> in{};
-    };
-    struct Made {  // a tag that was made here
-        base::ByteBuf bytes;
-        Doc doc;
+    struct Step {  // what was done, and how it is undone
+        enum Kind : u8 {
+            kAdded,   // `n` from `at` on in the row `in`
+            kPut,     // `was` stood at `at` in the row `in`
+            kNumber,  // `was` stood at `in`, in an array
+        } kind;
+        Type of;  // of the row
+        void* in;
+        u32 at, n;
+        Tree was;
     };
 
-    i32 fail(Fault why, std::string words = {}, i32 index = 0);
-    bool grow(usize bytes);  // false: it is too much
-    bool open(Node& n);
-    Tag pattern_of(const Path::Node& node);
-    Tag empty(Type type);
-    Tag keep(Made& made);
-    static Node* child(Node& compound, std::string_view name);
-    bool add(Node& parent, std::string_view name, Tag value);
-    bool numbers_of(const Node& array, std::vector<Tag>& out);
-    bool put_numbers(Node& array, const std::vector<Tag>& numbers);
-    // Node.getTag and getOrCreateTag (`make`: what is made where there is nothing; no tag: nothing is). False: a fault.
-    bool step(const Path::Node& node, Node& parent, Tag make, std::vector<Node*>& out);
-    bool parents(const Path& path, std::vector<Node*>& out);      // getOrCreateParents
-    i32 set_in(const Path::Node& node, Node& parent, Tag value);  // Node.setTag
-    i32 remove_in(const Path::Node& node, Node& parent);          // Node.removeTag
-    static void write(const Node& n, base::ByteBuf& out);
+    i32 fail(Fault why, i32 index = 0);
+    i32 about(Fault why, const Tree& tag);  // ...with the tag that is none
+    i32 done(i32 changed);                  // what a change returns: with a fault of ours all is as it was
+    bool grow(usize more, usize less);      // false: it would be too much
+    // (Each says how much it weighs: false, and nothing is done, where that is too much.)
+    bool replace(const Spot& at, Tag with);
+    bool add(Tree& parent, std::string_view name, Tree&& value, usize weighs, std::vector<Spot>* out = nullptr);
+    bool add(Tree& parent, std::string_view name, Tag value, std::vector<Spot>* out = nullptr);
+    // Node.getOrCreateTag. `make`: what is made where there is nothing - an empty one.
+    bool step(const Path::Node& node, const Spot& parent, Type make, std::vector<Spot>& out);
+    bool parents(const Path& path, std::vector<Spot>& out);             // getOrCreateParents
+    i32 set_in(const Path::Node& node, const Spot& parent, Tag value);  // Node.setTag
+    i32 remove_in(const Path::Node& node, const Spot& parent);          // Node.removeTag
+    bool put_numbers(const Spot& array, u32 at, u32 gone, const std::vector<Tag>& numbers);
+    bool lay_over(Tree& into, Tag from, bool& changed);
 
-    Node root_;
-    std::deque<Node> loose_;  // elements of an array: what a path finds of one is a copy
-    std::deque<Made> made_;
+    Tree* root_ = nullptr;
+    usize weighed_ = 0, weighs_ = 0, most_ = kMost;
+    std::vector<Step> steps_;
+    std::vector<Tree> gone_;  // what was taken out (what does that adds nothing, and is never taken back)
+    std::deque<Tree> loose_;  // elements of an array: what a path finds of one is a copy
     Fault fault_ = Fault::kNone;
     std::string words_;
+    base::ByteBuf about_;  // the tag that is said in words, if it is asked for: it may be large
     i32 index_ = 0;
     bool touched_ = false;
-    usize added_ = 0, nodes_ = 0;
 };
 
 // Tag.toString of what an error names: no longer than a string of a tag may be.

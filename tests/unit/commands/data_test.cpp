@@ -10,6 +10,7 @@
 #include "../nbt_bytes.hpp"
 #include "nbt/edit.hpp"
 #include "nbt/snbt.hpp"
+#include "nbt/tree.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/storages.hpp"
 
@@ -17,7 +18,6 @@ namespace {
 
 using nbt::Edit;
 using server::Storages;
-using server::StoredTag;
 using Fault = Edit::Fault;
 
 // A tag out of its text (the reader has tests of its own: snbt_test.cpp).
@@ -31,6 +31,17 @@ struct Snbt {
     }
     nbt::Tag tag() const { return doc.root(); }
 };
+// ...as it is changed: by one edit.
+struct Changed {
+    nbt::Tree tree;
+    Edit edit;
+    explicit Changed(nbt::Tag tag, usize most = Edit::kMost) {
+        usize weighs = 0;
+        tree = nbt::Tree(tag, weighs);
+        EXPECT_EQ(weighs, tree.weight());
+        edit.begin(tree, weighs, most);
+    }
+};
 
 nbt::Path path(std::string_view text) {
     nbt::Path p;
@@ -41,9 +52,11 @@ nbt::Path path(std::string_view text) {
     return p;
 }
 
-std::string shown(const Edit& e) {
+std::string shown(const nbt::Tree& tree) {
     base::ByteBuf out;
-    e.write(out);
+    nbt::Writer(out).root(tree.type());
+    tree.write(out);
+    EXPECT_GE(tree.weight() + 1, out.len);
     nbt::Doc doc;
     EXPECT_EQ(doc.parse({out.data, out.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
     EXPECT_EQ(doc.size(), out.len);
@@ -53,7 +66,8 @@ std::string shown(const Edit& e) {
 }
 
 // "<count> <the tag then>", or "<what went wrong> <the tag then>".
-std::string outcome(const Edit& e, i32 n) {
+std::string outcome(const Changed& c, i32 n) {
+    const Edit& e = c.edit;
     static constexpr std::string_view kWords[] = {
         "", "nothing found: ", "too deep", "no list: ", "no object: ", "no index ", "no path", "too large"};
     std::string s;
@@ -62,15 +76,16 @@ std::string outcome(const Edit& e, i32 n) {
     else
         s = std::string(kWords[static_cast<u32>(e.fault())]) + e.words();
     if (e.fault() == Fault::kInvalidIndex) s += std::to_string(e.index());
-    return s + " " + shown(e);
+    EXPECT_EQ(e.weighs(), c.tree.weight()) << shown(c.tree);  // (counted as it was changed)
+    return s + " " + shown(c.tree);
 }
 std::string set(std::string_view root, std::string_view at, std::string_view value) {
     const Snbt r(root), v(value);
     const nbt::Path p = path(at);
-    Edit e(r.tag());
-    const i32 n = e.set(p, v.tag());
-    EXPECT_TRUE(e.touched() || shown(e) == shown(Edit(r.tag()))) << root << " " << at;
-    return outcome(e, n);
+    Changed c(r.tag());
+    const i32 n = c.edit.set(p, v.tag());
+    EXPECT_TRUE(c.edit.touched() || shown(c.tree) == shown(Changed(r.tag()).tree)) << root << " " << at;
+    return outcome(c, n);
 }
 // `values`: a list, whose elements are what goes in.
 std::string insert(std::string_view root, std::string_view at, i32 index, std::string_view values) {
@@ -78,22 +93,22 @@ std::string insert(std::string_view root, std::string_view at, i32 index, std::s
     std::vector<nbt::Tag> all;
     for (const nbt::Tag t : v.tag().elements()) all.push_back(t);
     const nbt::Path p = path(at);
-    Edit e(r.tag());
-    return outcome(e, e.insert(p, index, all));
+    Changed c(r.tag());
+    return outcome(c, c.edit.insert(p, index, all));
 }
 std::string merge(std::string_view root, std::string_view at, std::string_view values) {
     const Snbt r(root), v(values);
     std::vector<nbt::Tag> all;
     for (const nbt::Tag t : v.tag().elements()) all.push_back(t);
     const nbt::Path p = path(at);
-    Edit e(r.tag());
-    return outcome(e, e.merge(p, all));
+    Changed c(r.tag());
+    return outcome(c, c.edit.merge(p, all));
 }
 std::string remove(std::string_view root, std::string_view at) {
     const Snbt r(root);
     const nbt::Path p = path(at);
-    Edit e(r.tag());
-    return outcome(e, e.remove(p));
+    Changed c(r.tag());
+    return outcome(c, c.edit.remove(p));
 }
 
 // CompoundChildNode.setTag: "compound.put(name, newValue)", and one was changed unless it equals what was there - as a Tag: a
@@ -232,7 +247,8 @@ TEST(DataPath, OfNoNode) {
     const nbt::Path none = path("");
     const Snbt root("{a:1}");
     for (const i32 how : {0, 1, 2, 3}) {
-        Edit e(root.tag());
+        Changed c(root.tag());
+        Edit& e = c.edit;
         EXPECT_EQ(how == 0   ? e.set(none, root.tag())
                   : how == 1 ? e.insert(none, 0, {root.tag()})
                   : how == 2 ? e.merge(none, {root.tag()})
@@ -290,10 +306,11 @@ TEST(DataPath, WritesListsAsVanillaDoes) {
         std::vector<nbt::Tag> all;
         for (const nbt::Tag t : v.root().elements()) all.push_back(t);
         const nbt::Path p = path(at);
-        Edit e(r.tag());
-        EXPECT_EQ(e.insert(p, index, all), 1);
+        Changed c(r.tag());
+        EXPECT_EQ(c.edit.insert(p, index, all), 1);
         base::ByteBuf out;
-        e.write(out);
+        nbt::Writer(out).root(c.tree.type());
+        c.tree.write(out);
         return Bytes(out.data, out.data + out.len);
     };
     EXPECT_EQ(bytes("{a:[1]}", "a", -1, list(3, {be32(2)})), root(10, compound({l("a", 3, {be32(1), be32(2)})})));
@@ -305,23 +322,25 @@ TEST(DataPath, WritesListsAsVanillaDoes) {
               root(10, compound({l("a", 10, {compound({i("b", 1)})})})));
     const Snbt one("{a:[1]}");
     const nbt::Path p = path("a[0]");
-    Edit e(one.tag());
-    EXPECT_EQ(e.remove(p), 1);
+    Changed c(one.tag());
+    EXPECT_EQ(c.edit.remove(p), 1);
     base::ByteBuf out;
-    e.write(out);
+    nbt::Writer(out).root(c.tree.type());
+    c.tree.write(out);
     EXPECT_EQ(Bytes(out.data, out.data + out.len), root(10, compound({l("a", 0, {})})));
 }
 
-// Ours: `x[] set` of a long value to a long list is their product, and ends before the memory does.
+// Ours: `x[] set` of a long value to a long list is their product, and ends before the memory does - with all of it as it was.
 TEST(DataPath, HasAnEnd) {
     std::string list = "[0b";
     for (u32 i = 1; i < 5000; ++i) list += ",0b";
     const Snbt root("{a:" + list + "]}"), value("\"" + std::string(5000, 'x') + "\"");
     const nbt::Path p = path("a[]");
-    Edit e(root.tag());
-    EXPECT_EQ(e.set(p, value.tag()), 0);
-    EXPECT_EQ(e.fault(), Fault::kTooLarge);
-    EXPECT_FALSE(e.touched());
+    Changed c(root.tag());
+    EXPECT_EQ(c.edit.set(p, value.tag()), 0);
+    EXPECT_EQ(c.edit.fault(), Fault::kTooLarge);
+    EXPECT_FALSE(c.edit.touched());
+    EXPECT_TRUE(nbt::equal(root.tag(), c.tree));
     // What an error says of a tag is no longer than a string of one may be.
     std::string many = "[1";
     for (u32 n = 0; n < 20000; ++n) many += ",1";
@@ -331,19 +350,138 @@ TEST(DataPath, HasAnEnd) {
     EXPECT_TRUE(said.ends_with("1,1,...") || said.ends_with(",1...")) << said.substr(31990);
 }
 
+// Whatever was done before it came to that is taken back: what was made on the way, put, inserted, merged, a number of an array.
+TEST(DataPath, OurEndLeavesNothingHalfDone) {
+    const auto ends = [](std::string_view root, auto&& run) {
+        const Snbt r(root);
+        usize weighs = 0;
+        const nbt::Tree as_it_was(r.tag(), weighs);
+        u32 ended = 0;
+        for (usize most = weighs; most < weighs + 400; ++most) {
+            Changed c(r.tag(), most);
+            const i32 n = run(c.edit);
+            if (c.edit.fault() == Fault::kNone) {
+                EXPECT_GT(n, 0);
+                EXPECT_LE(c.tree.weight(), most);
+                return ended;
+            }
+            EXPECT_EQ(c.edit.fault(), Fault::kTooLarge);
+            EXPECT_EQ(n, 0);
+            EXPECT_FALSE(c.edit.touched());
+            EXPECT_EQ(c.edit.weighs(), weighs);
+            EXPECT_EQ(shown(c.tree), shown(as_it_was)) << most;
+            ++ended;
+        }
+        ADD_FAILURE() << root << ": it never came to be";
+        return ended;
+    };
+    const Snbt text("\"0123456789\""), object("{b:{c:1,d:'some more'},e:[1,2,3]}"), number("7L");
+    EXPECT_GT(ends("{}", [&](Edit& e) { return e.set(path("a.b[{s:1}].c"), text.tag()); }), 30u);
+    EXPECT_GT(ends("{a:[1b,2b,3b]}", [&](Edit& e) { return e.set(path("a[]"), text.tag()); }), 20u);
+    EXPECT_GT(ends("{a:[{s:1},{s:2},{s:1,t:1}]}", [&](Edit& e) { return e.set(path("a[{s:1}]"), object.tag()); }), 50u);
+    EXPECT_GT(ends("{a:[{},{x:1b},{x:2}]}", [&](Edit& e) { return e.set(path("a[].x"), text.tag()); }), 20u);
+    EXPECT_GT(ends("{a:[[1],[B;1b,2b],[5]]}", [&](Edit& e) { return e.set(path("a[][0]"), number.tag()); }), 6u);
+    EXPECT_GT(ends("{a:[[1],[I;1],[]]}", [&](Edit& e) { return e.insert(path("a[]"), -1, {number.tag(), number.tag()}); }), 40u);
+    EXPECT_GT(ends("{a:[{},{b:{c:2}},{b:3}]}", [&](Edit& e) { return e.merge(path("a[]"), {object.tag()}); }), 50u);
+}
+
+// A compound of many finds each by its name, whatever went and came between; an entry that is put again stands last (HashMap.put
+// of a key that was taken out).
+TEST(DataPath, OfManyNames) {
+    const Snbt none("{}");
+    Changed c(none.tag());
+    nbt::Tree tree = std::move(c.tree);
+    usize weighs = 1;
+    const auto change = [&](auto&& run) {
+        Edit e;
+        e.begin(tree, weighs);
+        const i32 n = run(e);
+        weighs = e.weighs();
+        EXPECT_EQ(e.fault(), Fault::kNone);
+        return n;
+    };
+    const auto name = [](u32 i) { return (i % 3 == 0 ? "a_name_of_some_length_" : "k") + std::to_string(i); };
+    std::vector<bool> there(3000);
+    u32 seed = 1;
+    for (u32 step = 0; step < 20000; ++step) {
+        seed = seed * 1103515245 + 12345;
+        const u32 i = (seed >> 8) % 3000;
+        const nbt::Path p = path(name(i));
+        const Snbt value(std::to_string(step));
+        if (seed >> 30 != 0) {
+            EXPECT_EQ(change([&](Edit& e) { return e.remove(p); }), there[i]) << i;
+            there[i] = false;
+        } else {
+            EXPECT_EQ(change([&](Edit& e) { return e.set(p, value.tag()); }), 1);
+            there[i] = true;
+        }
+    }
+    u32 live = 0;
+    for (u32 i = 0; i < 3000; ++i) {
+        live += there[i];
+        EXPECT_EQ(tree.get(name(i)) != nullptr, there[i]) << i;
+    }
+    EXPECT_EQ(tree.size(), live);
+    EXPECT_EQ(weighs, tree.weight());
+    EXPECT_GE(shown(tree).size(), live * 4);
+    // Put again, it is the last.
+    const Snbt three("{x:1,y:2,z:3}");
+    Changed again(three.tag());
+    EXPECT_EQ(again.edit.remove(path("x")), 1);
+    Edit e;
+    e.begin(again.tree, again.tree.weight());
+    const Snbt four("4");
+    EXPECT_EQ(e.set(path("x"), four.tag()), 1);
+    EXPECT_EQ(again.tree.fields()->all().back().name(), "x");
+}
+
+// NbtPath.get, of what is changed: the same as of what lies in its bytes.
+TEST(DataPath, FindsInATreeWhatItFindsInBytes) {
+    const Snbt root(
+        "{a:[{s:1,v:'a string that is long "
+        "enough'},{s:2},{s:1}],i:[I;1,2,3],b:[B;1b],n:{x:{y:1.5d},z:3},e:[],l:[[1,2],[3]],t:'x'}");
+    usize weighs = 0;
+    const nbt::Tree tree(root.tag(), weighs);
+    EXPECT_TRUE(nbt::equal(root.tag(), tree));
+    for (const char* at :
+         {"a",          "a[]",       "a[0]",      "a[-1].s", "a[3]",  "a[{s:1}]", "a[{s:1}].v", "a[{s:9}]",
+          "a[{}]",      "i",         "i[]",       "i[1]",    "i[-4]", "b[0]",     "n.x.y",      "n{x:{y:1.5d}}.x",
+          "n{x:{y:1}}", "{t:'x'}.t", "{t:'y'}.t", "e",       "e[]",   "l[][]",    "l[][1]",     "t.x",
+          "t[0]",       "n.z",       "nope"}) {
+        const nbt::Path p = path(at);
+        std::vector<nbt::Tag> tags;
+        std::vector<nbt::Spot> spots;
+        std::deque<nbt::Tree> loose;
+        std::string_view missing, missed;
+        EXPECT_EQ(nbt::find(p, root.tag(), tags, missing), nbt::find(p, tree, spots, loose, missed)) << at;
+        EXPECT_EQ(missing, missed) << at;
+        ASSERT_EQ(tags.size(), spots.size()) << at;
+        for (usize i = 0; i < tags.size(); ++i) EXPECT_TRUE(nbt::equal(tags[i], *spots[i].tag)) << at << " " << i;
+        // Who has only so much to spend comes to an end.
+        for (u64 n = 0; n < 12; ++n) {
+            u64 left = n, also = n;
+            tags.clear();
+            nbt::find(p, root.tag(), tags, missing, &left);
+            nbt::find(p, tree, spots, loose, missed, &also);
+            EXPECT_LE(tags.size(), n) << at;
+            EXPECT_LE(spots.size(), n) << at;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------- storages
 
-Storages::Kept stored(const nbt_bytes::Bytes& payload) {
-    base::ByteBuf b;
-    const nbt_bytes::Bytes whole = nbt_bytes::root(10, payload);
-    b.append(whole.data(), whole.size());
-    return StoredTag::of(std::move(b));
-}
-std::string text_of(const Storages::Kept& kept) {
-    if (!kept) return "none";
-    std::string s;
-    nbt::print_snbt(kept->root(), s);
-    return s;
+struct Stored {
+    nbt_bytes::Bytes bytes;
+    nbt::Doc doc;
+    explicit Stored(const nbt_bytes::Bytes& payload) : bytes(nbt_bytes::root(10, payload)) {
+        EXPECT_EQ(doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    }
+};
+bool put(Storages& s, std::string_view id, const nbt_bytes::Bytes& payload) { return s.put(id, Stored(payload).doc.root()); }
+std::string text_of(Storages& s, std::string_view id) {
+    const Storages::Look at = s.look(id);
+    return at.tag ? shown(*at.tag) : "none";
 }
 std::vector<u8> file_of(Storages& s) {
     s.unsaved();
@@ -351,47 +489,95 @@ std::vector<u8> file_of(Storages& s) {
     EXPECT_TRUE(s.save(out));
     return {out.data, out.data + out.len};
 }
+i32 set(Storages& s, std::string_view id, std::string_view at, std::string_view value, bool anyway = false) {
+    const Snbt v(value);
+    const nbt::Path p = path(at);
+    Edit e;
+    return s.change(id, e, anyway, [&](Edit& edit) { return edit.set(p, v.tag()); });
+}
+i32 remove(Storages& s, std::string_view id, std::string_view at) {
+    const nbt::Path p = path(at);
+    Edit e;
+    return s.change(id, e, false, [&](Edit& edit) { return edit.remove(p); });
+}
 
 TEST(Storages, AreKeptByTheirNames) {
     using namespace nbt_bytes;
     Storages s;
-    EXPECT_EQ(s.get("a:b"), nullptr);
+    EXPECT_EQ(text_of(s, "a:b"), "none");
     EXPECT_TRUE(s.keys().empty());
-    EXPECT_EQ(s.put("a:b", nullptr, stored(compound({i("x", 1)}))), Storages::Put::kDone);
-    const Storages::Kept one = s.get("a:b");
-    EXPECT_EQ(text_of(one), "{x:1}");
-    // What was there when it was worked out is there no more: it is worked out again.
-    EXPECT_EQ(s.put("a:b", nullptr, stored(compound({i("x", 2)}))), Storages::Put::kChanged);
-    EXPECT_EQ(s.put("a:b", one, stored(compound({i("x", 2)}))), Storages::Put::kDone);
-    EXPECT_EQ(text_of(s.get("a:b")), "{x:2}");
-    EXPECT_EQ(text_of(one), "{x:1}");  // (who had it has it still)
-    EXPECT_EQ(s.put("minecraft:", nullptr, stored(compound({i("y", 1)}))), Storages::Put::kDone);
+    EXPECT_TRUE(put(s, "a:b", compound({i("x", 1)})));
+    EXPECT_EQ(text_of(s, "a:b"), "{x:1}");
+    EXPECT_TRUE(put(s, "a:b", compound({i("x", 2)})));
+    EXPECT_EQ(text_of(s, "a:b"), "{x:2}");
+    EXPECT_TRUE(put(s, "minecraft:", compound({i("y", 1)})));
     EXPECT_EQ(s.keys(), (std::vector<std::string>{"a:b", "minecraft:"}));
     // "if (contents.isEmpty()) this.storage.remove(id)"
-    EXPECT_EQ(s.put("a:b", s.get("a:b"), stored(compound({}))), Storages::Put::kDone);
-    EXPECT_EQ(s.get("a:b"), nullptr);
+    EXPECT_TRUE(put(s, "a:b", compound({})));
+    EXPECT_EQ(text_of(s, "a:b"), "none");
     EXPECT_EQ(s.keys(), std::vector<std::string>{"minecraft:"});
     // What is no compound is no storage.
-    base::ByteBuf number;
     const Bytes five = root(3, be32(5));
-    number.append(five.data(), five.size());
-    EXPECT_EQ(StoredTag::of(std::move(number)), nullptr);
+    nbt::Doc number;
+    ASSERT_EQ(number.parse(five), nbt::Error::kNone);
+    EXPECT_FALSE(s.put("a:b", number.root()));
+}
+
+// CommandStorage.get, a change, CommandStorage.set.
+TEST(Storages, AreChangedWhereTheyLie) {
+    Storages s;
+    EXPECT_EQ(set(s, "a:b", "x.y", "1"), 1);
+    EXPECT_EQ(text_of(s, "a:b"), "{x:{y:1}}");
+    EXPECT_EQ(set(s, "a:b", "x.y", "1"), 0);
+    // A change that comes to nothing leaves what it made, of a storage that is there: that is its own tag...
+    EXPECT_EQ(set(s, "a:b", "l[0]", "1"), 0);
+    EXPECT_EQ(text_of(s, "a:b"), "{l:[],x:{y:1}}");
+    // ...and one that nobody has written is nobody's - but to whoever sets it all the same (ExecuteCommand.storeData).
+    EXPECT_EQ(set(s, "a:c", "l[0]", "1"), 0);
+    EXPECT_EQ(text_of(s, "a:c"), "none");
+    EXPECT_EQ(set(s, "a:c", "l[0]", "1", true), 0);
+    EXPECT_EQ(text_of(s, "a:c"), "{l:[]}");
+    EXPECT_EQ(set(s, "a:d", "l[0].x", "1", true), 0);  // (an error is not set)
+    EXPECT_EQ(text_of(s, "a:d"), "none");
+    EXPECT_EQ(s.keys(), (std::vector<std::string>{"a:b", "a:c"}));
+    // What is taken out of it down to nothing is none.
+    EXPECT_EQ(remove(s, "a:c", "l"), 1);
+    EXPECT_EQ(s.keys(), std::vector<std::string>{"a:b"});
+    base::ByteBuf out;
+    EXPECT_TRUE(s.save(out));
+    EXPECT_FALSE(s.save(out));
+    EXPECT_EQ(remove(s, "a:b", "nope"), 0);
+    EXPECT_FALSE(s.save(out));  // (nothing was touched)
+    EXPECT_EQ(set(s, "a:b", "m[0]", "1"), 0);
+    EXPECT_TRUE(s.save(out));  // (it was)
 }
 
 TEST(Storages, HaveAnEnd) {
     using namespace nbt_bytes;
-    const auto large = [](usize bytes) {
-        return stored(entry(7, "a", be32(static_cast<u32>(bytes)) + Bytes(bytes, 0)) + Bytes{0});
-    };
+    const auto large = [](usize bytes) { return entry(7, "a", be32(static_cast<u32>(bytes)) + Bytes(bytes, 0)) + Bytes{0}; };
     Storages s;
-    EXPECT_EQ(s.put("a:one", nullptr, large(Storages::kMostOfOne)), Storages::Put::kTooLarge);
+    EXPECT_FALSE(put(s, "a:one", large(Storages::kMostOfOne)));
     const usize most = Storages::kMostOfOne - 64;
-    for (const char* id : {"a:1", "a:2", "a:3"}) EXPECT_EQ(s.put(id, nullptr, large(most)), Storages::Put::kDone);
-    EXPECT_EQ(s.put("a:4", nullptr, large(most)), Storages::Put::kTooLarge);
-    EXPECT_EQ(s.get("a:4"), nullptr);
+    for (const char* id : {"a:1", "a:2", "a:3"}) EXPECT_TRUE(put(s, id, large(most)));
+    EXPECT_FALSE(put(s, "a:4", large(most)));
+    EXPECT_EQ(text_of(s, "a:4"), "none");
+    // What a change adds counts as well, to the one and to all of them; and it is what it was.
+    const std::string text = "\"" + std::string(100, 'x') + "\"";
+    Edit e;
+    const Snbt v(text);
+    const nbt::Path p = path("b.c");
+    EXPECT_EQ(s.change("a:1", e, false, [&](Edit& edit) { return edit.set(p, v.tag()); }), 0);
+    EXPECT_EQ(e.fault(), Fault::kTooLarge);
+    {
+        const Storages::Look one = s.look("a:1");
+        EXPECT_EQ(one.tag->size(), 1u);
+    }
+    EXPECT_EQ(set(s, "a:4", "b", text), 1);
+    EXPECT_EQ(set(s, "a:4", "c", text), 0);
+    EXPECT_EQ(set(s, "a:4", "b", "1"), 1);
     // One that grows less, or goes, always may.
-    EXPECT_EQ(s.put("a:1", s.get("a:1"), nullptr), Storages::Put::kDone);
-    EXPECT_EQ(s.put("a:4", nullptr, large(most)), Storages::Put::kDone);
+    EXPECT_EQ(remove(s, "a:1", "a"), 1);
+    EXPECT_TRUE(put(s, "a:4", large(most - 64)));
 }
 
 // storages.bin, byte for byte; and it is written only where something is another.
@@ -401,8 +587,8 @@ TEST(Storages, TheFile) {
     base::ByteBuf out;
     EXPECT_FALSE(s.save(out));
     const Bytes first = compound({i("x", 1)}), second = compound({nbt_bytes::s("y", "z")});
-    ASSERT_EQ(s.put("b:c/d", nullptr, stored(first)), Storages::Put::kDone);
-    ASSERT_EQ(s.put("a:b", nullptr, stored(second)), Storages::Put::kDone);
+    ASSERT_TRUE(put(s, "b:c/d", first));
+    ASSERT_TRUE(put(s, "a:b", second));
     ASSERT_TRUE(s.save(out));
     const auto part = [](const Bytes& bytes) { return Bytes{static_cast<u8>(bytes.size())} + bytes; };
     const Bytes file = Bytes{1, 2} + part(raw("a:b")) + part(root(10, second)) + part(raw("b:c/d")) + part(root(10, first));
@@ -415,7 +601,11 @@ TEST(Storages, TheFile) {
     ASSERT_TRUE(again.read(file));
     // CommandStorage.keys: a namespace is opened when somebody names it.
     EXPECT_TRUE(again.keys().empty());
-    EXPECT_EQ(text_of(again.get("b:c/d")), "{x:1}");
+    again.unsaved();
+    base::ByteBuf unasked;
+    EXPECT_TRUE(again.save(unasked));
+    EXPECT_TRUE(again.keys().empty());  // (writing them is not asking)
+    EXPECT_EQ(text_of(again, "b:c/d"), "{x:1}");
     EXPECT_EQ(again.keys(), std::vector<std::string>{"b:c/d"});
     EXPECT_EQ(file_of(again), file);
 
@@ -437,7 +627,7 @@ TEST(Storages, AVanillaWorldsAreTakenOver) {
     ASSERT_EQ(doc.parse(data), nbt::Error::kNone);
     Storages s;
     EXPECT_EQ(s.import("pack", doc.root()), 2u);
-    EXPECT_EQ(text_of(s.get("pack:p/q")), "{x:1}");
+    EXPECT_EQ(text_of(s, "pack:p/q"), "{x:1}");
     EXPECT_EQ(s.keys(), std::vector<std::string>{"pack:p/q"});
     EXPECT_EQ(s.import("Bad", doc.root()), 3u);
 }

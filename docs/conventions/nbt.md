@@ -16,8 +16,9 @@ entries that asks whether this is the last of its name, or for the same name in 
 through `nbt::ByName`, which walks a few entries and sorts many: a client's tag may hold twenty-seven thousand.
 A list that stands for a set is `base::each_once`.
 
-**A tag that is changed along a path** (`/data`, `/execute store`) is an `nbt::Edit` over the tag as it was read: what the path leads through is
-opened, the rest stays a view and is copied as the result is written. Nothing else changes a tag in place.
+**A tag that is changed where it lies** is an `nbt::Tree` (`nbt/tree.hpp`: vanilla's CompoundTag and ListTag as objects), and what changes one along a path an
+`nbt::Edit` (`/data`, `/execute store`). A command storage is kept as one; of an entity or a block one is made of its bytes for the change, and bytes of it again. Everything
+else reads a tag where it lies in its bytes, and makes a new one by writing it.
 
 A number is read the way vanilla reads that very field, and there are two. What an entity or a block entity reads with a
 getter (`getIntOr`, `getShortOr`, `getByteOr`, `getBooleanOr`) is read with those of `server/save/tag_values.hpp`:

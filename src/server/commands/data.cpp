@@ -53,16 +53,16 @@ std::string_view units(std::string_view s, i32 from, i32 to) {
 
 // What a modification is made with: views into the one of the others that has them.
 struct Game::DataAccess::Sources {
+    DataWhole brought;
     DataRead read;
-    std::vector<u8> given;  // (`value`: the argument's own)
     base::ByteBuf made;
     nbt::Doc doc;
     std::vector<nbt::Tag> tags;
 
     bool take_list(std::span<const u8> bytes) {
         tags.clear();
-        if (doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kList)
-            return false;
+        constexpr nbt::Limits kDeeper{nbt::kTrusted.quota, nbt::kTrusted.depth + 2};  // (each is in a list, and maybe wrapped)
+        if (doc.parse(bytes, nbt::Form::kNameless, kDeeper) != nbt::Error::kNone || doc.root().type != nbt::kList) return false;
         for (const nbt::Tag t : doc.root().elements()) tags.push_back(t);
         return true;
     }
@@ -80,16 +80,16 @@ bool Game::DataAccess::sources(cmd::Invocation& in, At at, Sources& out) {
         return true;
     }
     DataTarget source;
-    if (!at(in, "source", source, out.read)) return false;
+    if (!at(in, "source", source, out.brought)) return false;
+    const cmd::Value* const value = in.value("sourcePath");
+    const nbt::Path* const path = value ? &value->path : nullptr;
     Text why;
-    if (!out.read.root && !read(in.game, source, out.read, why)) return in.fail(why);
-    if (const cmd::Value* path = in.value("sourcePath")) {
-        std::string_view missing;
-        if (!nbt::find(path->path, out.read.root, out.tags, missing))
-            return in.fail(tr("arguments.nbtpath.nothing_found").arg(missing));
-    } else {
-        out.tags.assign(1, out.read.root);
-    }
+    if (out.brought.root)
+        along(out.brought.root, path, Want::kTags, out.read);
+    else if (!read(in.game, source, path, Want::kTags, out.read, why))
+        return in.fail(why);
+    if (out.read.count == 0) return in.fail(tr("arguments.nbtpath.nothing_found").arg(out.read.missing));
+    out.tags = std::move(out.read.found);
     if (!in.has("string")) return true;
     // stringifyTagList: "StringTag.valueOf(stringProcessor.process(getAsText(tag)))", of each
     nbt::Writer w(out.made);
@@ -138,46 +138,39 @@ bool Game::DataAccess::sources(cmd::Invocation& in, At at, std::vector<u8>& out)
 i32 Game::DataAccess::command(cmd::Invocation& in, At at) {
     Game& g = in.game;
     DataTarget target;
-    DataRead unused;
+    DataWhole unused;
     Text why;
     const std::string_view what = in.steps[1].name;
 
     if (what == "get") {
-        DataRead data;
         if (!at(in, "target", target, unused)) return 0;
-        if (!read(g, target, data, why)) return in.fail(why);
-        const auto show = [&](nbt::Tag tag) {
-            Text t;
-            if (!printed(g, target, tag, t)) return in.fail(Text::literal("The tag is too large to show"));
-            in.success(t, false);
-            return 1;
-        };
-        const cmd::Value* path = in.value("path");
-        if (!path) return show(data.root);
+        const cmd::Value* const path = in.value("path");
+        const cmd::Value* const scale = in.value("scale");
+        // (Nothing of it is copied, and no text is made, where nobody reads it: `execute store result ... run data get` is how a
+        // pack counts what a list holds.)
+        const bool shows = !scale && in.heard(false);
+        DataRead data;
+        if (!read(g, target, path ? &path->path : nullptr, shows ? Want::kShown : Want::kSize, data, why)) return in.fail(why);
         // getSingleTag
-        std::vector<nbt::Tag> found;
-        std::string_view missing;
-        if (!nbt::find(path->path, data.root, found, missing)) return in.fail(tr("arguments.nbtpath.nothing_found").arg(missing));
-        if (found.size() > 1) return in.fail(tr("commands.data.get.multiple"));
-        const nbt::Tag tag = found[0];
-        if (const cmd::Value* scale = in.value("scale")) {  // getNumeric
-            if (!tag.numeric()) return in.fail(tr("commands.data.get.invalid").arg(path->path.text));
-            const i32 result = proto::floor_int(tag.as_double() * scale->number);
-            in.success(scaled(g, target, path->path, scale->number, result), false);
+        if (data.count == 0) return in.fail(tr("arguments.nbtpath.nothing_found").arg(data.missing));
+        if (data.count > 1) return in.fail(tr("commands.data.get.multiple"));
+        const bool numeric = data.type >= nbt::kByte && data.type <= nbt::kDouble;
+        if (scale) {  // getNumeric
+            if (!numeric) return in.fail(tr("commands.data.get.invalid").arg(path->path.text));
+            const i32 result = proto::floor_int(data.number * scale->number);
+            if (in.heard(false)) in.success(scaled(g, target, path->path, scale->number, result), false);
             return result;
         }
-        // getData: a number, floored; how many a list, an array or a compound holds; how long a string is.
-        const i32 result = tag.numeric()              ? proto::floor_int(tag.as_double())
-                           : tag.type == nbt::kString ? static_cast<i32>(nbt::utf16_length(tag.str()))
-                                                      : static_cast<i32>(tag.size());
-        show(tag);
-        return in.failed ? 0 : result;
+        if (shows) in.success(printed(g, target, data), false);
+        // getData: a number, floored; how many a list, an array or a compound holds; how long a string is. Of all of it: 1.
+        return !path ? 1 : numeric ? proto::floor_int(data.number) : static_cast<i32>(data.size);
     }
 
     Sources source;
     if (what == "modify" && !sources(in, at, source)) return 0;
     if (!at(in, "target", target, unused)) return 0;
-    const Text said = target.kind == DataTarget::kEntity ? modified(g, target) : Text();
+    const bool heard = in.heard(true);
+    const Text said = heard && target.kind == DataTarget::kEntity ? modified(g, target) : Text();
     i32 count = 0;
     bool done;
     if (what == "merge") {
@@ -207,8 +200,10 @@ i32 Game::DataAccess::command(cmd::Invocation& in, At at) {
     }
     if (!done) return in.fail(why);
     // (What was changed so that it is no more - an item without a stack - is named as it was.)
-    const bool gone = target.kind == DataTarget::kEntity && g.ents_.by_slot(target.slot) == kNone;
-    in.success(gone ? said : modified(g, target));
+    if (heard) {
+        const bool gone = target.kind == DataTarget::kEntity && g.ents_.by_slot(target.slot) == kNone;
+        in.success(gone ? said : modified(g, target));
+    }
     return count;
 }
 

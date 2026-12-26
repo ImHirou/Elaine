@@ -408,6 +408,9 @@ struct Invocation {
     // hears what (CommandSourceStack.sendSuccess / sendFailure).
     // `broadcast`: operators and the console are told too ("[Steve: Gave 1 [Stone] to Alex]").
     void success(const text::Text& message, bool broadcast = true);
+    // Somebody would be told that: for a message that costs something to make (vanilla's sendSuccess takes a Supplier). Not so in
+    // a function, or where `sendCommandFeedback` is off.
+    bool heard(bool broadcast) const;
     // The reason for returning 0. Returns 0, to be returned.
     i32 fail(const text::Text& message);
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts

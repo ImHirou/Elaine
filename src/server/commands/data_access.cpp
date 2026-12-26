@@ -38,6 +38,8 @@ Text failed(std::string_view message) { return tr("command.failed").hover_text(T
 
 Text too_large() { return Text::literal("That is more than this server keeps in one tag"); }
 
+constexpr usize kMostShown = 65536;  // of a tag in one message (NbtUtils.toPrettyComponent)
+
 Text not_supported(const std::string& what) { return Text::literal(what + " are not supported by this server yet"); }
 
 void copy_tag(nbt::Tag tag, base::ByteBuf& out) {
@@ -50,38 +52,32 @@ void copy_tag(nbt::Tag tag, base::ByteBuf& out) {
 
 // ---------------------------------------------------------------------------- getData
 
-bool Game::DataAccess::read(Game& g, const DataTarget& target, DataRead& out, Text& why) {
+bool Game::DataAccess::whole(Game& g, const DataTarget& target, DataWhole& out, Text& why) {
     out.root = {};
-    out.stored_ = nullptr;
     out.bytes_.clear();
-    switch (target.kind) {
-        case DataTarget::kStorage: {
-            out.stored_ = g.shared_.storages().get(target.storage);
-            if (out.stored_) {
-                out.root = out.stored_->root();
-                return true;
-            }
-            const u8 none[] = {nbt::kCompound, nbt::kEnd};
-            out.bytes_.append(none, sizeof none);
-            break;
+    if (target.kind == DataTarget::kStorage) {
+        const Storages::Look at = g.shared_.storages().look(target.storage);
+        nbt::Writer w(out.bytes_);
+        w.root(nbt::kCompound);
+        if (at.tag)
+            at.tag->write(out.bytes_);
+        else
+            w.end_compound();
+    } else if (target.kind == DataTarget::kEntity) {
+        const u32 row = g.ents_.by_slot(target.slot);
+        if (row == kNone) {
+            why = tr("argument.entity.notfound.entity");
+            return false;
         }
-        case DataTarget::kEntity: {
-            const u32 row = g.ents_.by_slot(target.slot);
-            if (row == kNone) {
-                why = tr("argument.entity.notfound.entity");
-                return false;
-            }
-            g.save_entity(row, out.bytes_);
-            break;
+        g.save_entity(row, out.bytes_);
+    } else {
+        const BlockPos p = target.pos;
+        Saved saved = g.save_block_entity(p.x, p.y, p.z, out.bytes_);
+        if (saved == Saved::kUnknown && block_entity_known(g, p)) {
+            out.bytes_.clear();
+            saved = g.save_block_entity(p.x, p.y, p.z, out.bytes_);
         }
-        case DataTarget::kBlock: {
-            const BlockPos p = target.pos;
-            Saved saved = g.save_block_entity(p.x, p.y, p.z, out.bytes_);
-            if (saved == Saved::kUnknown && block_entity_known(g, p)) {
-                out.bytes_.clear();
-                saved = g.save_block_entity(p.x, p.y, p.z, out.bytes_);
-            }
-            if (saved == Saved::kOk) break;
+        if (saved != Saved::kOk) {
             why = saved == Saved::kNone ? tr("commands.data.block.invalid")
                                         : Text::literal("What this block entity holds is not known to this server yet");
             return false;
@@ -95,9 +91,8 @@ bool Game::DataAccess::read(Game& g, const DataTarget& target, DataRead& out, Te
     return true;
 }
 
-bool Game::DataAccess::hold(std::span<const u8> tag, DataRead& out) {
+bool Game::DataAccess::hold(std::span<const u8> tag, DataWhole& out) {
     out.bytes_.clear();
-    out.stored_ = nullptr;
     out.root = {};
     out.bytes_.append(tag.data(), tag.size());
     if (out.doc_.parse({out.bytes_.data, out.bytes_.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
@@ -105,9 +100,90 @@ bool Game::DataAccess::hold(std::span<const u8> tag, DataRead& out) {
     return true;
 }
 
+void Game::DataAccess::along(nbt::Tag root, const nbt::Path* path, Want want, DataRead& out, u64* left) {
+    std::string_view missing;
+    out.found.clear();
+    if (!path)
+        out.found.assign(1, root);
+    else if (!nbt::find(*path, root, out.found, missing, left))
+        out.found.clear();
+    out.missing = missing;
+    out.count = static_cast<u32>(out.found.size());
+    if (out.count == 1) {
+        const nbt::Tag tag = out.found[0];
+        out.type = tag.type;
+        if (tag.numeric())
+            out.number = tag.as_double();
+        else
+            out.size = tag.type == nbt::kString ? nbt::utf16_length(tag.str()) : tag.size();
+        // (An array shows its first numbers however many there are.)
+        const bool array = tag.collection() && tag.type != nbt::kList;
+        if (want == Want::kShown && !array && tag.bytes().size() > kMostShown) out.found.clear();
+    }
+}
+
+bool Game::DataAccess::read(Game& g, const DataTarget& target, const nbt::Path* path, Want want, DataRead& out, Text& why,
+                            u64* left, usize most) {
+    if (target.kind != DataTarget::kStorage) {
+        if (!whole(g, target, out.whole_, why)) return false;
+        along(out.whole_.root, path, want, out, left);
+        return true;
+    }
+    out.found.clear();
+    out.missing.clear();
+    out.bytes_.clear();
+    u32 copied = 0;
+    {
+        const Storages::Look at = g.shared_.storages().look(target.storage);
+        const nbt::Tree none = nbt::Tree::empty(nbt::kCompound);
+        std::vector<nbt::Spot> spots;
+        std::deque<nbt::Tree> loose;
+        std::string_view missing;
+        nbt::Path all;
+        nbt::find(path ? *path : all, at.tag ? *at.tag : none, spots, loose, missing, left);
+        out.missing = missing;
+        out.count = static_cast<u32>(spots.size());
+        if (out.count == 1) {
+            const nbt::Tree& tag = *spots[0].tag;
+            out.type = tag.type();
+            if (tag.numeric())
+                out.number = tag.as_double();
+            else
+                out.size = tag.type() == nbt::kString ? nbt::utf16_length(tag.str()) : tag.size();
+        }
+        if (want == Want::kSize || out.count == 0 || (want == Want::kShown && out.count != 1)) return true;
+        // A list of them, whatever each is: what is none is wrapped, and so is what would be taken for a wrapper.
+        nbt::Writer w(out.bytes_);
+        w.root(nbt::kList);
+        w.begin_list(nbt::kCompound, out.count);
+        for (const nbt::Spot& s : spots) {
+            const usize before = out.bytes_.len;
+            w.entry(s.tag->type(), {});
+            const bool fits = want == Want::kShown ? s.tag->write_shown(out.bytes_, kMostShown) : s.tag->write(out.bytes_, most);
+            if (!fits) {
+                out.bytes_.len = static_cast<u32>(before);
+                break;
+            }
+            w.end_compound();
+            most -= std::min(most, out.bytes_.len - before);  // (what wraps it is ours)
+            ++copied;
+        }
+    }
+    if (copied == 0) return true;
+    store_be32(out.bytes_.data + 2, copied);
+    // (One further down than it was: in a list, and wrapped.)
+    constexpr nbt::Limits kDeeper{nbt::kTrusted.quota, nbt::kTrusted.depth + 2};
+    if (out.doc_.parse({out.bytes_.data, out.bytes_.len}, nbt::Form::kNameless, kDeeper) != nbt::Error::kNone) {
+        why = Text::literal("The saved tag could not be read");
+        return false;
+    }
+    for (const nbt::Tag t : out.doc_.root().elements()) out.found.push_back(t);
+    return true;
+}
+
 bool Game::DataAccess::get(Game& g, const DataTarget& target, base::ByteBuf& out, Text& why) {
-    DataRead data;
-    if (!read(g, target, data, why)) return false;
+    DataWhole data;
+    if (!whole(g, target, data, why)) return false;
     copy_tag(data.root, out);
     return true;
 }
@@ -117,16 +193,9 @@ bool Game::DataAccess::get(Game& g, const DataTarget& target, base::ByteBuf& out
 bool Game::DataAccess::set(Game& g, const DataTarget& target, nbt::Tag data, Text& why) {
     if (target.kind == DataTarget::kBlock) return set_block(g, target.pos, data, why);
     if (target.kind == DataTarget::kEntity) return set_entity(g, target.slot, data, why);
-    base::ByteBuf bytes;
-    copy_tag(data, bytes);
-    const Storages::Kept now = StoredTag::of(std::move(bytes));
-    for (;;) {
-        switch (g.shared_.storages().put(target.storage, g.shared_.storages().get(target.storage), now)) {
-            case Storages::Put::kDone: return true;
-            case Storages::Put::kChanged: continue;
-            case Storages::Put::kTooLarge: why = too_large(); return false;
-        }
-    }
+    if (g.shared_.storages().put(target.storage, data)) return true;
+    why = too_large();
+    return false;
 }
 
 Text Game::DataAccess::said_of(const nbt::Edit& edit) {
@@ -144,57 +213,47 @@ Text Game::DataAccess::said_of(const nbt::Edit& edit) {
     return tr("commands.data.merge.failed");  // ERROR_MERGE_UNCHANGED
 }
 
-bool Game::DataAccess::change(Game& g, const DataTarget& target, i32 (*edit)(void*, nbt::Edit&), void* fn, i32& count,
-                              Text& why) {
-    for (;;) {
-        DataRead data;
-        if (!read(g, target, data, why)) return false;
-        nbt::Edit e(data.root);
+bool Game::DataAccess::change(Game& g, const DataTarget& target, bool anyway, i32 (*edit)(void*, nbt::Edit&), void* fn,
+                              i32& count, Text& why) {
+    nbt::Edit e;
+    const auto sets = [&] { return count != 0 || (anyway && e.fault() == nbt::Edit::Fault::kNone); };
+    if (target.kind == DataTarget::kStorage) {
+        count = g.shared_.storages().change(target.storage, e, anyway, [&](nbt::Edit& on) { return edit(fn, on); });
+        if (!sets()) why = said_of(e);
+        return sets();
+    }
+    base::ByteBuf bytes;
+    {
+        DataWhole data;
+        if (!whole(g, target, data, why)) return false;
+        usize weighs = 0;
+        nbt::Tree tree(data.root, weighs);
+        e.begin(tree, weighs);
         count = edit(fn, e);
-        const bool done = count != 0;
-        if (!done) why = said_of(e);
-        // (A storage hands out the tag it has: what a change that came to nothing did to it on the way stays done.)
-        if (!done && !(data.stored_ && e.touched())) return false;
-        base::ByteBuf bytes;
-        e.write(bytes);
-        if (target.kind != DataTarget::kStorage) {
-            nbt::Doc doc;
-            if (doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) {
-                why = tr("arguments.nbtpath.too_deep");
-                return false;
-            }
-            return set(g, target, doc.root(), why);
-        }
-        // (Vanilla has a storage of tags nested deeper than it could read again. A tag is no deeper than that here.)
-        const Storages::Kept now = StoredTag::of(std::move(bytes));
-        if (!now) {
-            why = tr("arguments.nbtpath.too_deep");
+        if (!sets()) {
+            why = said_of(e);
             return false;
         }
-        switch (g.shared_.storages().put(target.storage, data.stored_, now)) {
-            case Storages::Put::kDone: return done;
-            case Storages::Put::kChanged: break;  // (another game was quicker: all of it again)
-            case Storages::Put::kTooLarge: why = too_large(); return false;
-        }
+        nbt::Writer(bytes).root(nbt::kCompound);
+        tree.write(bytes);
     }
+    nbt::Doc doc;
+    if (doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) {
+        why = tr("arguments.nbtpath.too_deep");
+        return false;
+    }
+    return set(g, target, doc.root(), why);
 }
 
 void Game::DataAccess::store(Game& g, const DataTarget& target, const nbt::Path& path, nbt::Tag value) {
     i32 count = 0;
     Text why;
-    bool same = false;
-    const bool changed = change(
-        g, target,
-        [&](nbt::Edit& e) {
-            const i32 n = e.set(path, value);
-            same = n == 0 && e.fault() == nbt::Edit::Fault::kNone;
-            return n;
-        },
-        count, why);
-    // "accessor.setData(data)", of what is as it was: an entity is loaded with it all the same (what it goes to by a path it had,
-    // whom it is after...).
-    if (changed || !same || target.kind != DataTarget::kEntity) return;
-    if (DataRead data; read(g, target, data, why)) set(g, target, data.root, why);
+    const auto put = [](void* what, nbt::Edit& e) {
+        const auto& [at, tag] = *static_cast<std::pair<const nbt::Path&, nbt::Tag>*>(what);
+        return e.set(at, tag);
+    };
+    std::pair<const nbt::Path&, nbt::Tag> what{path, value};
+    change(g, target, true, put, &what, count, why);
 }
 
 // ---------------------------------------------------------------------------- what is said
@@ -211,9 +270,8 @@ Text Game::DataAccess::modified(Game& g, const DataTarget& target) {
     return tr("commands.data.storage.modified").arg(target.storage);
 }
 
-bool Game::DataAccess::printed(Game& g, const DataTarget& target, nbt::Tag tag, Text& out) {
-    constexpr usize kMostShown = 65536;  // (NbtUtils.toPrettyComponent of a tag one message can carry)
-    if (tag.bytes().size() > kMostShown) return false;
+Text Game::DataAccess::printed(Game& g, const DataTarget& target, const DataRead& read) {
+    Text out;
     switch (target.kind) {
         case DataTarget::kBlock:
             out = tr("commands.data.block.query").arg(target.pos.x).arg(target.pos.y).arg(target.pos.z);
@@ -225,8 +283,11 @@ bool Game::DataAccess::printed(Game& g, const DataTarget& target, nbt::Tag tag, 
         }
         case DataTarget::kStorage: out = tr("commands.data.storage.query").arg(target.storage); break;
     }
-    out.arg(text::pretty_nbt(tag));
-    return true;
+    if (read.found.empty())
+        out.arg(Text::literal("(more than one message shows)"));
+    else
+        out.arg(text::pretty_nbt(read.found[0]));
+    return out;
 }
 
 Text Game::DataAccess::scaled(Game& g, const DataTarget& target, const nbt::Path& path, double scale, i32 value) {
@@ -382,6 +443,7 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
         return false;
     }
     read.live = true;
+    g.keep_untold_trade(row, read);
     // "read("Pos", Vec3.CODEC).orElse(Vec3.ZERO)" - one that was taken away is nought, too -, clamped; one that is no number is
     // "IllegalStateException("Entity has invalid position")", which the report around it hides.
     double at[3] = {0.0, 0.0, 0.0};
@@ -413,6 +475,7 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
 
     g.tracker_.answers_for(row);  // (what of it has a size is told out of the purse of whoever typed this)
     put(g, slot, at);
+    row = g.ents_.by_slot(slot);
     // ---- what a class keeps beside its row (what its maker sets of a tag: Game::make_tagged)
     bool stack_set = false;  // "entityData.set(DATA_ITEM, stack)": another object each time, and told each time
     if (type == entity_type::kItem) {

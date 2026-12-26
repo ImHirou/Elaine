@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/data_access.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 #include "text/component.hpp"
@@ -103,8 +104,9 @@ void Game::Scores::resolve_sign(Game& g, base::ByteBuf& text, BlockPos pos) {
     if (LIKELY(!text::holds_score({text.data, text.len}))) return;
     Side side = read_side({text.data, text.len});
     const cmd::Source as = source_at(g, pos, "Sign");
-    for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr);
-    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr);
+    DataBudget budget;
+    for (std::vector<u8>& line : side.line) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
+    for (std::vector<u8>& line : side.filtered) resolve(g, line, as, kNone, nullptr, nullptr, &budget);
     std::vector<u8> out;
     write_side(side, out);
     text.clear();

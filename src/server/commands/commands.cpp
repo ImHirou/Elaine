@@ -95,6 +95,7 @@ bool spawnable(double x, double y, double z) {
 // ---------------------------------------------------------------------------- who hears what
 
 void cmd::Invocation::success(const text::Text& message, bool broadcast) { game.command_success(source, message, broadcast); }
+bool cmd::Invocation::heard(bool broadcast) const { return game.command_heard(source, broadcast); }
 i32 cmd::Invocation::fail(const text::Text& message) {
     failed = true;
     // (One of several games that run the line, and not the one that speaks: what is wrong with the line the
@@ -174,6 +175,12 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 // operators - while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
 // 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds, the console while
 // broadcast-console-to-ops says so, the remote one by broadcast-rcon-to-ops (shouldInformAdmins).
+bool Game::command_heard(const cmd::Source& source, bool broadcast) const {
+    if (source.silent) return false;
+    // (Who is in another dimension, a console here or outside: told whatever the rule is, or asked there.)
+    if (remote(source) || source.listener || (source.player == cmd::kNone && source.block == cmd::kNone)) return true;
+    return send_command_feedback_ || broadcast;
+}
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     if (source.silent) return;
     if (remote(source)) return relay(source, Errand::kSuccess, message, broadcast);
@@ -2595,11 +2602,10 @@ struct Game::Commands {
         return freeze ? 1 : 0;
     }
 
-    // ---- /kick <targets> [<reason>]
     // ---- /data (server/commands/data.cpp)
     // BlockDataAccessor.PROVIDER, EntityDataAccessor's and StorageDataAccessor's, by the argument's type. What the line reads -
     // its `source` - may be an entity that is in another dimension: that one's tag has come with it (Game::name_here).
-    static bool data_at(Invocation& in, std::string_view name, DataTarget& out, DataRead& brought) {
+    static bool data_at(Invocation& in, std::string_view name, DataTarget& out, DataWhole& brought) {
         const cmd::Value& v = *in.value(name);
         if (v.type == cmd::Type::kStorage) {
             out.kind = DataTarget::kStorage;

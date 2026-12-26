@@ -409,18 +409,20 @@ bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard
 // ComponentUtils.resolve: ScoreContents.resolve is here; what a selector names and what somebody's data shows are
 // Game::DataAccess::fill's.
 bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& source, u32 reader, const cmd::Invocation* in,
-                           Text* why) {
+                           Text* why, DataBudget* budget) {
     if (LIKELY(!text::needs_resolving(text))) return true;
     nbt::Doc doc;
     if (doc.parse(text, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return true;
     const char* wrong = nullptr;  // what vanilla throws, at the first that is wrong: the text stays as it was
-    DataAccess::Budget budget;
+    DataBudget own;
+    DataBudget& cost = budget ? *budget : own;
+    cost.bytes = DataBudget::kMostShown;
     text::Fill shows;
     shows = [&](const text::Hole& hole, base::ByteBuf& out) {
-        if (hole.kind != text::Hole::kScore) return DataAccess::fill(g, hole, source, in, shows, budget, wrong, out);
+        if (hole.kind != text::Hole::kScore) return DataAccess::fill(g, hole, source, in, shows, cost, wrong, out);
         const std::string &of = hole.of, &objective = hole.objective;
         nbt::Writer w(out);
-        if (wrong) return w.root(nbt::kString), w.put_string("");
+        if (wrong || nbt::spent(&cost.work, DataBudget::kOfOne)) return w.root(nbt::kString), w.put_string("");
         // findTargetName: whom a selector names - several are an error, nobody is the selector's own text - or the very name
         std::string name = of;
         if (of == "*") {
@@ -459,6 +461,8 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
                     if (found == 1) name = list->all[0].player ? list->all[0].name : text::uuid_string(list->all[0].uuid);
                 } else {
                     std::vector<ScoreHolder> all;
+                    if (v.selector.uses_selector && nbt::spent(&cost.work, g.ents_.size()))
+                        return w.root(nbt::kString), w.put_string("");
                     if (!holders(g, v, source, nullptr, false, all)) {
                         found = all.size();
                         if (found == 1) name = all[0].name;

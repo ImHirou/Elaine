@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // NBT and text component benchmarks: what a tag costs to read, to write back and to build, and
 // what a stack costs to read once it carries text.
+#include <string>
 #include <vector>
 
 #include "bench.hpp"
 
 #include "item/stack.hpp"
+#include "nbt/edit.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/storages.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -44,6 +47,50 @@ void chest(nbt::Writer& w) {
         w.end_compound();
     }
     w.end_compound();
+}
+
+// A command storage as a pack keeps one: a number, and so many players with their own things, each found by a name. A change of
+// it - `data modify storage pack:game players.<name>.kills set value <n>` in a function - costs the way there, whatever stands
+// beside it (server/commands/storages.hpp).
+void storage_benchmarks(u32 players, const char* set_name, const char* get_name) {
+    base::ByteBuf bytes;
+    nbt::Writer w(bytes);
+    w.root(nbt::kCompound);
+    w.put_int("counter", 0);
+    w.begin_compound("players");
+    for (u32 i = 0; i < players; ++i) {
+        w.begin_compound("player_" + std::to_string(i));
+        w.put_int("kills", 1);
+        w.put_int("deaths", 2);
+        w.put_string("team", "minecraft:the_longer_name_of_a_team");
+        w.end_compound();
+    }
+    w.end_compound();
+    w.end_compound();
+    nbt::Doc doc;
+    if (doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) std::abort();
+    server::Storages all;
+    if (!all.put("pack:game", doc.root())) std::abort();
+    nbt::Path path;
+    for (const std::string& name : {std::string("players"), "player_" + std::to_string(players / 2), std::string("kills")})
+        path.nodes.push_back({nbt::Path::Node::kChild, name, 0, {}, 0});
+    u32 n = 0;
+    bench(set_name, 1, "M/s", [&] {
+        const u8 value[5] = {nbt::kInt, static_cast<u8>(++n >> 24), static_cast<u8>(n >> 16), static_cast<u8>(n >> 8),
+                             static_cast<u8>(n)};
+        nbt::Doc number;
+        number.parse(value);
+        nbt::Edit edit;
+        g_sink = static_cast<u32>(all.change("pack:game", edit, false, [&](nbt::Edit& e) { return e.set(path, number.root()); }));
+    });
+    bench(get_name, 1, "M/s", [&] {
+        const server::Storages::Look at = all.look("pack:game");
+        std::vector<nbt::Spot> spots;
+        std::deque<nbt::Tree> loose;
+        std::string_view missing;
+        nbt::find(path, *at.tag, spots, loose, missing);
+        g_sink = static_cast<u32>(spots.size());
+    });
 }
 
 // A stack with these components, as set_creative_mode_slot carries it.
@@ -145,6 +192,9 @@ void nbt_benchmarks() {
             g_sink = stack.patch();
         });
     }
+    storage_benchmarks(50, "storage of 5 KB: set a number of it", "storage of 5 KB: get it");
+    storage_benchmarks(5000, "storage of 500 KB: set a number of it", "storage of 500 KB: get it");
+    storage_benchmarks(50000, "storage of 5 MB: set a number of it", "storage of 5 MB: get it");
 }
 
 }  // namespace benchmark

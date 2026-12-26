@@ -1576,6 +1576,8 @@ class Game {
     // box_of, never of its type.)
     // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
     u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
+    // Entity.firstTick is over: what is made larger from then on is moved to where that fits.
+    bool had_ticks(u32 slot) const { return slot < movers_.size() && !movers_[slot].body.first_tick; }
     i32 age_of(u32 row) const;
     void set_age(u32 row, i32 age, bool loaded = false);
     void grown(u32 row, PoseSize small);
@@ -4042,6 +4044,7 @@ class Game {
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
+    bool command_heard(const cmd::Source& source, bool broadcast) const;  // is somebody told, if it is said?
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
     void command_message(const cmd::Source& source, const text::Text& message);
@@ -4218,6 +4221,7 @@ class Game {
     void take_gravity(u32 slot);
     void give_gravity(u32 slot);
     static void keep_untold(const entity::Cold& had, u32 type, EntityTag& tag);
+    void keep_untold_trade(u32 row, EntityTag& read) const;
     void apply_shot_tag(u32 slot, EntityTag& tag);
     void falling_told(u32 slot, const EntityTag& tag);
     static bool read_hung_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);

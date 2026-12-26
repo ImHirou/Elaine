@@ -56,7 +56,7 @@ void join(const std::vector<Part>& parts, const Part& separator, bool under_noth
 }  // namespace
 
 void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& source, const cmd::Invocation* in,
-                            const text::Fill& fill, Budget& budget, const char*& wrong, base::ByteBuf& out) {
+                            const text::Fill& fill, DataBudget& budget, const char*& wrong, base::ByteBuf& out) {
     using text::Hole;
     static const Part kGrey = encoded(Text::literal(", ").color(text::Color::kGray));  // DEFAULT_SEPARATOR
     static const Part kPlain = encoded(Text::literal(", "));                           // DEFAULT_NO_STYLE_SEPARATOR
@@ -65,6 +65,8 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
     if (wrong) return join(parts, kPlain, false, out);
     // "if (context.resolvedComponentCount().intValue() > context.resolvedComponentLimit()) return Component.empty()"
     if (data && budget.count++ > 65536) return join(parts, kPlain, false, out);
+    // (Ours: what one text costs has an end - DataBudget -, and nothing more is found behind it.)
+    if (nbt::spent(&budget.work, DataBudget::kOfOne)) return join(parts, kPlain, false, out);
 
     // ---- EntitySelector.findEntities, of whom it names and of whose data it shows
     const cmd::NamedList* named = nullptr;
@@ -85,13 +87,17 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
                 for (const cmd::MessagePart& part : s.value->parts)
                     if (part.text == of && part.tag == data && !named) named = in->named_for(part.selector);
             }
-        if (!named) g.select(sel, source, false, slots);
+        if (!named) {
+            if (sel.uses_selector && nbt::spent(&budget.work, g.ents_.size())) return join(parts, kPlain, false, out);
+            g.select(sel, source, false, slots);
+        }
     }
 
     if (!data) {  // "formatList(entities, resolvedSeparator, Entity::getDisplayName)"
         if (named)
             for (const cmd::Named& n : named->all) parts.push_back(n.shown);
-        for (const u32 slot : slots) parts.push_back(encoded(g.display_name(g.ents_.by_slot(slot))));
+        for (const u32 slot : slots)
+            if (!nbt::spent(&budget.work, DataBudget::kOfOne)) parts.push_back(encoded(g.display_name(g.ents_.by_slot(slot))));
         return join(parts, hole.separator.empty() ? kGrey : hole.separator, true, out);
     }
 
@@ -99,12 +105,9 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
     cmd::Error none;
     u32 at = 0;
     if (!cmd::parse_nbt_path(hole.of, at, path, none)) return join(parts, kPlain, false, out);
-    const auto show = [&](nbt::Tag root) {
-        std::vector<nbt::Tag> found;
-        std::string_view missing;
-        if (!root || !nbt::find(path, root, found, missing))
-            return;  // "catch (CommandSyntaxException) { return Stream.empty(); }"
-        for (const nbt::Tag tag : found) {
+    // "path.get(tag)"; "catch (CommandSyntaxException) { return Stream.empty(); }"
+    const auto show = [&](const DataRead& read) {
+        for (const nbt::Tag tag : read.found) {
             // (Vanilla shows all of it, and its packet is as large as that comes to.)
             const usize size = tag.bytes().size() + 1;
             if (size > budget.bytes) return;
@@ -123,7 +126,25 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
     const auto show_target = [&](const DataTarget& target) {
         DataRead read_;
         Text why;
-        if (read(g, target, read_, why)) show(read_.root);
+        if (target.kind == DataTarget::kStorage) {
+            if (read(g, target, &path, Want::kTags, read_, why, &budget.work, budget.bytes)) show(read_);
+            return;
+        }
+        // What an entity, a block saves is read once a text: a book that asks for its reader is in there itself.
+        auto had = std::find_if(budget.read.begin(), budget.read.end(), [&](const DataBudget::Kept& k) {
+            return k.target.kind == target.kind && k.target.slot == target.slot && k.target.pos == target.pos;
+        });
+        if (had == budget.read.end()) {
+            if (budget.work == 0) return;
+            DataBudget::Kept& kept = budget.read.emplace_back();
+            kept.target = target;
+            kept.there = whole(g, target, kept.all, why);
+            nbt::spent(&budget.work, kept.there ? kept.all.size() / 2 : 0);
+            had = budget.read.end() - 1;
+        }
+        if (!had->there) return;
+        along(had->all.root, &path, Want::kTags, read_, &budget.work);
+        show(read_);
     };
     DataTarget target;
     if (hole.source == Hole::kStorage) {
@@ -146,12 +167,15 @@ void Game::DataAccess::fill(Game& g, const text::Hole& hole, const cmd::Source& 
         for (const u32 slot : slots) target.slot = slot, show_target(target);
         if (named)
             for (const cmd::Named& n : named->all) {
-                DataRead brought;
+                DataWhole brought;
                 const u32 row = n.game == g.dimension_ ? g.ents_.by_slot(n.slot) : kNone;
                 if (row != kNone && g.ents_.uuid[row] == n.uuid)
                     target.slot = n.slot, show_target(target);
-                else if (!n.stacks.empty() && hold(n.stacks, brought))
-                    show(brought.root);
+                else if (!n.stacks.empty() && !nbt::spent(&budget.work, n.stacks.size() / 2) && hold(n.stacks, brought)) {
+                    DataRead read_;
+                    along(brought.root, &path, Want::kTags, read_, &budget.work);
+                    show(read_);
+                }
             }
     }
     join(parts, hole.separator.empty() ? kPlain : hole.separator, false, out);
