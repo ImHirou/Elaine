@@ -28,6 +28,7 @@
 // Nothing outside this file knows that a ring joins two owners directly: a sender names the owner.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <list>
 #include <memory>
@@ -156,6 +157,16 @@ class Mail {
         void flush();
         // How many records it has sent, ever: another number than a moment ago is something new for somebody.
         u32 sent() const { return sent_; }
+        // For an owner that is about to sleep, for `most_ns` at the longest, until it is rung: what still waits for room in a
+        // ring is tried again here, for nobody does that while it sleeps - and whom it waits for may be waiting for just that.
+        // How long it may sleep, then: as long as it said, or, while anything waits, a moment (a reader that makes room rings
+        // nobody).
+        u64 before_sleep(u64 most_ns) {
+            constexpr u64 kMomentNs = 2'000'000;
+            if (LIKELY(settled())) return most_ns;
+            flush();
+            return settled() ? most_ns : std::min(most_ns, kMomentNs);
+        }
         // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
         bool settled() const { return waiting() == 0; }
         // ...and how many records do.

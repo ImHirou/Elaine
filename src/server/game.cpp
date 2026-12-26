@@ -693,7 +693,11 @@ void Game::await_begin(u64 due_ns) {
             workers_.poll(due_ns);
             continue;
         }
-        bell.sleep(seen, now < due_ns ? due_ns - now : paused_ && !busy ? base::Bell::kUntilRung : 250 * base::kNsPerMs);
+        // (That this loop has ended may stand behind more than the hub's ring had room for: what this loop said is flushed until
+        // the hub has all of it, or it would never hear that, and begin nobody.)
+        bell.sleep(seen, box_.before_sleep(now < due_ns       ? due_ns - now
+                                           : paused_ && !busy ? base::Bell::kUntilRung
+                                                              : 250 * base::kNsPerMs));
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);  // (what this game mails from here on is this loop's)
@@ -737,7 +741,7 @@ void Game::stop_with_the_hub() {
         read_mail();
         say_too_late();
         if (hub_last_) break;
-        bell.sleep(seen, 50 * base::kNsPerMs);
+        bell.sleep(seen, box_.before_sleep(50 * base::kNsPerMs));
     }
     for (const auto& t : arrivals_) turn_away(*t, kServerStops);
     arrivals_.clear();

@@ -167,6 +167,42 @@ TEST(Mail, AFullRingKeepsTheOrder) {
     EXPECT_EQ(freed, static_cast<int>(kSent / 2));
 }
 
+// A game says that its loop has ended behind all that it said in it, and sleeps until the hub begins the next: what found no room
+// is sent on while it sleeps, or the hub would wait for the word and the game for the hub, for good.
+TEST(Mail, AnOwnerThatSleepsSendsWhatFoundNoRoom) {
+    constexpr u64 kLong = 1'000'000'000ull;
+    Mail mail(2, 4 * Mail::kMaxBytes);
+    Mail::Box &game = mail.box(1), &hub = mail.box(kHub);
+    EXPECT_EQ(game.before_sleep(kLong), kLong);
+    constexpr u32 kSaid = 500;  // (of 130 bytes: four rings' worth)
+    const std::string said(130, 's');
+    for (u32 i = 0; i < kSaid; ++i) game.send(kHub, MailKind::kTell, text(said));
+    game.send(kHub, MailKind::kLoopEnded, text("end"));
+    game.flush();
+    usize heard = 0;
+    bool ended = false;
+    const auto hub_reads = [&] {
+        for (const Got& got : read_all(hub, 1)) {
+            EXPECT_FALSE(ended);  // (the last of all)
+            ended = got.kind == MailKind::kLoopEnded;
+            heard += !ended;
+        }
+    };
+    hub_reads();
+    ASSERT_FALSE(ended);
+    ASSERT_LT(heard, usize{kSaid});
+    for (u32 round = 0; round < 16 && !ended; ++round) {
+        const u64 sleeps = game.before_sleep(kLong);
+        // (What there is room for now is in the ring; while anything is not, it looks again soon.)
+        EXPECT_EQ(sleeps == kLong, game.settled());
+        EXPECT_LE(game.before_sleep(1), 1u);
+        hub_reads();
+    }
+    EXPECT_TRUE(ended);
+    EXPECT_EQ(heard, usize{kSaid});
+    EXPECT_EQ(game.before_sleep(kLong), kLong);
+}
+
 // Whatever is sent arrives, however long it is: a record the ring could never hold would be waited for by everything
 // sent after it, and its sender would never be settled - a game that leaves its loop waits for that.
 TEST(Mail, ARecordLargerThanTheRingArrivesInItsPlace) {
