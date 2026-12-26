@@ -271,6 +271,8 @@ changing that area:
 | `game-events.md` | game events and vibrations: how one is posted, who listens, a mob that listens, the sensors, the shrieker and the warden |
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
+| `command-execution.md` | what happens around a handler: runs, `/execute`, functions, what a command came to, and how a line reaches into dimensions that tick on threads of their own |
+| `options.md` | `elaine.json`: what the server can leave out - what is an option, entering one, what off means (the manual is `docs/config.md`) |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
 | `riding.md` | who sits on whom, who steers, boats, mounts: one way on and off, what a vehicle is asked, how riders tick, are kept and cross |
 | `leashes.md` | a mob on a lead: the ways on and off one, the pull's place in a tick, a mob's home, the knot |

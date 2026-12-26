@@ -184,11 +184,18 @@ bool load_properties(const std::string& path, Settings& s, std::string& err) {
 
 bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, std::string& err) {
     // First pass: --config must be known before the file is read; flags then override the file.
+    std::string options_path;
     for (int i = 1; i < argc; ++i) {
         std::string_view a = argv[i];
         if (a.starts_with("--config=")) config_path = std::string(a.substr(9));
+        if (a.starts_with("--options=")) options_path = std::string(a.substr(10));
     }
     if (!load_properties(config_path, s, err)) return false;
+    if (options_path.empty()) {
+        const usize slash = config_path.find_last_of("/\\");
+        options_path = config_path.substr(0, slash == std::string::npos ? 0 : slash + 1) + std::string(kOptionsFile);
+    }
+    if (!load_options(options_path, s.options, err)) return false;
     for (int i = 1; i < argc; ++i) {
         std::string_view a = argv[i];
         if (!a.starts_with("--")) {
@@ -196,13 +203,16 @@ bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, st
             return false;
         }
         a.remove_prefix(2);
-        if (a.starts_with("config=")) continue;
+        if (a.starts_with("config=") || a.starts_with("options=")) continue;
         const auto eq = a.find('=');
         if (eq == std::string_view::npos) {
             err = "expected --key=value, got --" + std::string(a);
             return false;
         }
-        if (!set_key(s, a.substr(0, eq), a.substr(eq + 1), err)) return false;
+        // (An option's path has a dot in it. So have three keys of vanilla's: those are named in set_key.)
+        const std::string_view key = a.substr(0, eq), value = a.substr(eq + 1);
+        const bool option = key.find('.') != std::string_view::npos && !key.starts_with("rcon.") && !key.starts_with("query.");
+        if (!(option ? set_option(s.options, key, value, err) : set_key(s, key, value, err))) return false;
     }
     return true;
 }
