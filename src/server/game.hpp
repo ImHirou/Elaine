@@ -535,6 +535,8 @@ class Game {
             u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
+        bool refused_rules = false;    // it asked for the screen of the game rules, and may not: the log has said so
+        SpawnSearch spawn_search;      // ...of a place about the world's spawn: how far it has looked (find_spawn_place)
         // ServerPlayer.seenCredits (kept in its file) and wonGame: it went into the end's portal home for the first
         // time - out of the level, and its client shows the credits until it asks to come back (`respawn_whole`:
         // PlayerList.respawn(player, keepAllPlayerData = true, ...), which is asked again until its place is there).
@@ -763,6 +765,7 @@ class Game {
     // ---- the hub's mail (server/mail.hpp), and who comes by it (server/travel.hpp)
     void read_mail();
     void admit_arrivals();
+    bool newcomer_waits(Traveller& t);
     void admit(Traveller& t);
     void prepare_tracker();
     void wait_to_respawn(u32 pi);
@@ -840,6 +843,10 @@ class Game {
     static const RuleField kRuleFields[];
     i32 game_rule(u32 rule) const;
     void put_game_rule(u32 rule, i32 value);
+    void tell_game_rule(u32 pi, Setting setting);
+    void send_game_rules(u32 pi);  // ...and for the screen an operator's client has of them
+    void on_set_game_rules(u32 pi, proto::sb::SetGameRule s);
+    void refuse_game_rules(u32 pi, const char* what);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
@@ -895,6 +902,8 @@ class Game {
     // What a packet does to a view is left to the end of the loop's packets, and done once.
     void view_behind(u32 pi) { dirty_[pi] |= kViewBehind, views_behind_ = true; }
     void view_follows(u32 pi);
+    bool asks_for_chunks(u32 pi) const;
+    void view_asks_again(u32 pi);
     void update_views();
     bool views_behind_ = false;  // somebody's is (kViewBehind)
     bool reading_ = false;       // packets are being acted on (drain, run_strays)
@@ -3525,6 +3534,7 @@ class Game {
     // "!getGameRules().get(MOB_GRIEFING) && who instanceof Mob": of who is behind a hit (DamageSource.getEntity), or by its row.
     bool spared_by_rule(const DamageSource& source) const;
     bool spared_by_rule(u32 row) const;
+    bool spared_by_rules(const DamageSource& source) const;  // Player.isInvulnerableTo: drowning_damage and its like
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
     float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
@@ -3566,6 +3576,7 @@ class Game {
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
+    void tell_owner_died(u32 pi);  // ...the other games, for the pearls it has there
     void player_gone(u32 pi);
     bool end_death(u32& row);
     bool death_over(u32 pi) const;
@@ -3867,7 +3878,8 @@ class Game {
     proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
     void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)
     bool room_to_appear(proto::BlockPos at) const;
-    const double* place_spawn(bool read, bool newcomer = false);
+    bool find_spawn_place(SpawnSearch& search, proto::BlockPos about, double out[3]);
+    bool spawn_chunk_ready(proto::BlockPos at);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
     proto::cb::SetDefaultSpawnPosition spawn_position(proto::BlockPos at) const;
     proto::cb::SetDefaultSpawnPosition spawn_position() const { return spawn_position(spawn_now()); }
@@ -4040,7 +4052,7 @@ class Game {
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
     void send_locating();
-    void answer_locating(const Locating& l);
+    i32 answer_locating(const Locating& l);
     void stop_locating();
     void stop_telling_places();
     static void locate_work(base::Task& t);
@@ -4637,6 +4649,7 @@ class Game {
     bool handle_portal(u32 i);
     void handle_portals(bool players, bool stands = false);
     bool by_portal(u32 slot, bool inside);
+    void open_other_side(u32 dimension, const Arrival& a);
     void go_through_portal(u32 row, const InPortal& st);
     void go_through_gateway(u32 row, const InPortal& st);
     void show_end_credits(u32 pi);
@@ -6038,6 +6051,20 @@ class Game {
     // ...and player_movement_check, elytra_movement_check: is a player put back that moved too quickly (moved_too_quickly)?
     bool player_movement_check_ = true, elytra_movement_check_ = true;
     i32 max_command_sequence_length_ = 65536;
+    i32 max_command_forks_ = 65536;        // how many sources one line may come to (Commands.executeCommandInContext)
+    i32 max_block_modifications_ = 32768;  // how many blocks one line may change (/fill, /clone, /fillbiome)
+    bool advance_time_ = true;             // do the world's clocks run (tick_clocks)? The setting, /gamerule
+    bool water_source_conversion_ = true, lava_source_conversion_ = false;  // (fluid_rules; settings as well)
+    bool spread_vines_ = true;
+    // What hurts a player (hurt_living), and what one that dies leaves and comes back with (player_dies, respawn).
+    bool drowning_damage_ = true, fall_damage_ = true, fire_damage_ = true, freeze_damage_ = true;
+    bool keep_inventory_ = false, immediate_respawn_ = false, pearls_vanish_ = true;
+    i32 respawn_radius_ = 10;                 // how far about the world's spawn who appears there does (find_spawn_place)
+    bool reduced_debug_info_ = false;         // what a client's debug screen leaves out: the client's to do
+    bool global_sound_events_ = true;         // is the wither, the dragon, the end's portal heard all over (global_level_event)?
+    bool spectators_generate_chunks_ = true;  // are chunks loaded for who watches (asks_for_chunks)?
+    bool enters_nether_ = true;               // allow_entering_nether_using_portals
+    i32 portal_delay_ = 80, portal_delay_creative_ = 0;  // players_nether_portal_default_delay, .._creative_delay: ticks
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
@@ -6141,9 +6168,7 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    world::poi::Index poi_;              // the dimension's points of interest, and its villages (docs/conventions/villages.md)
-    double spawn_[3] = {8.5, 0, 8.5};    // where a player appears, as place_spawn last found it; turned as world_spawn_ says
-    double moved_spawn_[3] = {0, 0, 0};  // ...and where one does that comes back, by spawn_moved_
+    world::poi::Index poi_;  // the dimension's points of interest, and its villages (docs/conventions/villages.md)
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
@@ -6151,7 +6176,10 @@ class Game {
 
     // hot (SoA), index = player index = entity index
     std::vector<i32> pcx_, pcz_, pview_;  // chunk the client's view is centred on, and its radius
-    std::vector<i32> ack_;                // highest block-change sequence to acknowledge this tick, -1 = none
+    // ...and how far chunks are loaded for it: the same, or 0 - which no chunk is within (viewers.hpp) - where none are
+    // (asks_for_chunks), or while it has no view.
+    std::vector<i32> pload_;
+    std::vector<i32> ack_;  // highest block-change sequence to acknowledge this tick, -1 = none
     // Chat, read for every recipient of every message: how many player_chat packets this client
     // has been sent (ServerGamePacketListenerImpl.nextChatIndex - it counts along and leaves
     // when the two disagree), and what it wants to be shown (ChatVisiblity).

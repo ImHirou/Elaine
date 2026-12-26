@@ -198,7 +198,7 @@ void Game::on_pull(Note note) {
 // A player died in another dimension: the pearls it has here are gone (ThrownEnderpearl.tick: "owner instanceof
 // ServerPlayer && !owner.isAlive() && !wonGame && ENDER_PEARLS_VANISH_ON_DEATH" - discard).
 void Game::owner_died(Uuid who) {
-    for (usize i = shot_slots_.size(); i-- > 0;) {
+    for (usize i = shot_slots_.size(); i-- > 0 && pearls_vanish_;) {
         const Shot& s = shots_[shot_slots_[i]];
         if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == who) remove_shot(shot_slots_[i]);
     }
@@ -466,6 +466,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.steers = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
+    p.spawn_search = {};
     p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
     // (But for Player::fishing, which goes along: a handle says which dimension it is of, and there the hook is out still.)

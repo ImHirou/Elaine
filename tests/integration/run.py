@@ -103,6 +103,8 @@ class Server:
         # scenario reads is the one a hit left, however many loops the server has had since.
         # Nor do mobs spawn by themselves (@test(spawn_mobs="true")): a sheep that walks into a scenario is
         # no part of it.
+        # Whoever is new, or comes back with no place of their own, stands on the world's spawn itself and not somewhere about it
+        # (@test(respawn_radius=10)): a scenario knows where its players are.
         # A flat world unless a scenario asks for terrain (the server's default, as vanilla's): what most
         # scenarios stand on and count is the flat world's ground. And a nether and an end with nothing in
         # them (the default is their terrain, as vanilla's): what a scenario puts there is all there is.
@@ -110,7 +112,7 @@ class Server:
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
-                "natural-health-regeneration": "false", "spawn-mobs": "false",
+                "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
                 "session-server": "http://127.0.0.1:9"}                         # nor what a skin is)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)

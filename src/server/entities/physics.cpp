@@ -101,6 +101,7 @@ phys::World Game::phys_world(u32 mover) {
         if (const u32 row = ents_.by_slot(mover); row != kNone)
             if (const u32 on = vehicle_of(row); on != kNone) w.fluid_from = dry_below(on);
     w.level = this;
+    if (UNLIKELY(portal_delay_ == 0)) w.falls_through = world::FallsThrough::kNone;
     w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
     w.climbs_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->climbable({x, y, z}); };
     // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.

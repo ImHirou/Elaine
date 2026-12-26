@@ -564,6 +564,8 @@ struct World {
     // level's to know). Asked where a move has ended, of who grips (Kind::grips). Null: Body::climbs is as it was handed over.
     bool (*climbs_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     void* level = nullptr;
+    // Which portals do not break the fall of a player who comes by them (ClipContext.Block.FALLDAMAGE_RESETTING).
+    world::FallsThrough falls_through = world::FallsThrough::kNetherPortals;
     // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
     // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
     // the dimension: then a move asks no more than that. `mover` (the game's word for who moves) is no wall to itself.

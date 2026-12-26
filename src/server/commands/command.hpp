@@ -411,6 +411,9 @@ struct Invocation {
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
     // as no success.
     bool failed = false;
+    // Somebody takes what the command comes to - `execute store`, `return run`, who adds up what a function did -: a handler
+    // that would answer when a worker has found out does it here and now, however long that takes, as vanilla does (/locate).
+    bool wanted = false;
 
     // ---- a line that is run for more than this game (server/commands/errand.hpp). `lists`: whom each of its selectors
     // names, everywhere - set, a selector is not asked of this game's entities again. kWhole: this run says what

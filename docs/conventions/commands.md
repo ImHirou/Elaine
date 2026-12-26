@@ -80,10 +80,24 @@ who has left since: that is told where the console is, and the operators read of
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
 or sent on for another dimension has not succeeded yet when it returns, and is counted as none. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
-`Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all.
+`Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all -
+and the screen of an operator's client, which asks for all of them and sets some, goes by the same rows (`send_game_rules`, `on_set_game_rules`).
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
-and stands over `server.properties`, which says what a rule is until then.
+and stands over `server.properties`, which says what a rule is until then (a key of ours for those the tests want otherwise:
+`respawn-radius`, `advance-time`...). What a client is told of a rule as it changes and no level tells it is a case of `Game::tell_game_rule`, which
+whoever was between two games then hears as well (`say_to`). Who reads a rule in vanilla is not to be guessed: every class of the jar whose constant pool
+names the field `GameRules.X` is - and a method that asks for it may have callers of its own (`Player.getBaseExperienceReward`: the
+death, and the catalyst that hears of it).
+
+**What a handler returns** is what `.executes` returns in vanilla - `execute store result` writes it, `return run` hands
+it on -, not "how many", though that is most of it. Held to the jar for every command that is here (2026-12-26).
+`CommandResponseTracker.sendFeedback` returns the sum of what was tracked and not how many were: the items `/clear` took,
+the advancements that changed, the recipes, a score that was set times those it was set for. A switch, a name, a colour of
+a team, a bar or an objective returns nought and has succeeded. Of a line that is run by several games the result is the
+sum of what each returns: there is no command with targets in several dimensions of which it is anything else. A handler
+that answers later than it runs (`/locate structure`, whose search is a worker's) has no result to return: where one is
+asked for (`Invocation::wanted`, set by who runs the line) it does its work at once.
 
 ## /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch
 
