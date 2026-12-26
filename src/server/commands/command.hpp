@@ -284,17 +284,22 @@ struct Error {
     enum Kind : u8 { kOther, kNoSelectorType } kind = kOther;
 };
 
+class Listener;
+
 // Who runs a command: CommandSourceStack.
 struct Source {
     u32 player = kNone;  // index of the player; kNone: the console
-    u64 entity = 0;      // entity::Handle of that player, or of the cart (below); 0 for the console
-    u8 level = kAll;     // its permission level
+    // ...and it was a player, who has gone since the line was typed (Game::Gate::still_may): told as the console is, and the
+    // operators read of it as of any player's.
+    bool was_player = false;
+    u64 entity = 0;   // entity::Handle of that player, or of the cart (below); 0 for the console
+    u8 level = kAll;  // its permission level
     // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
     // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
     u8 dimension = 0;
     double x = 0, y = 0, z = 0;  // where "~" is
     float yaw = 0, pitch = 0;    // where "^" points
-    std::string name;            // getTextName(): the player's name, "Server"
+    std::string name;            // getTextName(): the player's name, "Server", "Rcon"
     // CommandSigningContext: the line came as chat_command_signed, so what its message arguments
     // say is said by the player (player_chat) and not for it (disguised_chat).
     bool signs = false;
@@ -314,6 +319,9 @@ struct Source {
     u8 home = kHere;
     Uuid uuid{};
     std::vector<u8> shown;
+    // RconConsoleSource: a console that is told what its line came to, and the log is not. It is handed on when the last copy of
+    // this source has gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
+    std::shared_ptr<Listener> listener;
 };
 
 // One entity a selector named, as the game it is in knows it at that moment (server/commands/errand.hpp). What a

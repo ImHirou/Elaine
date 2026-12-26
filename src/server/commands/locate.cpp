@@ -215,6 +215,14 @@ void Game::answer_locating(const Locating& l) {
 }
 
 // The server is closing: what is asked is not answered, and what is out is waited for.
+// The server stops: whoever waits for a place is told that nobody looks for it any more, while it can be told - by another game
+// too.
+void Game::stop_telling_places() {
+    locating_.stopped = true;
+    for (const std::unique_ptr<Locating>& l : locating_.waiting)
+        if (!l->map && !l->found) not_done(l->source, "locate structure " + l->name);
+}
+
 void Game::stop_locating() {
     locating_.stopped = true;
     while (locating_.out) workers_.drain();

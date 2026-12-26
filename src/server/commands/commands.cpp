@@ -126,6 +126,17 @@ cmd::Source Game::console_source() const {
     return s;
 }
 
+// Who a line of the console is run by: the server's own, or RconConsoleSource.createCommandSourceStack - at the same place, with
+// the same permissions, and called otherwise.
+cmd::Source Game::console_source(const cmd::ConsoleLine& line) const {
+    cmd::Source s = console_source();
+    if (line.listener) {
+        s.name = "Rcon";
+        s.listener = line.listener;
+    }
+    return s;
+}
+
 // The player a source is, by its handle: a command may have removed players since it began.
 u32 Game::player_of(const cmd::Source& source) const {
     if (source.player == cmd::kNone || remote(source)) return kNone;  // (a handle is its own game's)
@@ -158,9 +169,10 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 }
 
 // CommandSourceStack.sendSuccess: the source is told - a player and a command block while the game rule
-// send_command_feedback holds (acceptsSuccess), the console always; with `broadcast`, so are the other operators -
-// while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
-// 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds (shouldInformAdmins).
+// send_command_feedback holds (acceptsSuccess), the console and the remote one always; with `broadcast`, so are the other
+// operators - while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
+// 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds, the console while
+// broadcast-console-to-ops says so, the remote one by broadcast-rcon-to-ops (shouldInformAdmins).
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     if (source.silent) return;
     if (remote(source)) return relay(source, Errand::kSuccess, message, broadcast);
@@ -168,12 +180,20 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     const u32 pi = player_of(source);
     if (block) {
         if (send_command_feedback_) command_block_said(source, message);
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (pi != kNone && send_command_feedback_) {
         system_message(pi, message);
     }
-    if (!broadcast || (block && !command_block_output_)) return;
+    // CommandSource.shouldInformAdmins: a command block, the remote console, the console - and a player always does.
+    const bool console = source.player == cmd::kNone && !source.was_player;
+    const bool informs = block             ? command_block_output_
+                         : source.listener ? s_.broadcast_rcon_to_ops
+                         : console         ? s_.broadcast_console_to_ops
+                                           : true;
+    if (!broadcast || !informs) return;
     Text admin = tr("chat.type.admin");
     admin.arg(pi != kNone ? display_name(pi)
               : block     ? command_block_name(source)
@@ -197,7 +217,8 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
         }
         tell_everyone(Tell::kOperators);  // (broadcastToAdmins: the operators of every level)
     }
-    if ((source.player != cmd::kNone || block) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
+    // ("if (this.source != this.server ...": the console has it already.)
+    if ((source.player != cmd::kNone || block || source.listener) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
 }
 
 // CommandSourceStack.sendFailure: the message in red - to a command block too (acceptsFailure), whatever the rules.
@@ -206,6 +227,8 @@ void Game::command_failure(const cmd::Source& source, const Text& message) {
     if (remote(source)) return relay(source, Errand::kFailure, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, Text().append(message).color(Color::kRed));
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
@@ -220,6 +243,8 @@ void Game::command_message(const cmd::Source& source, const Text& message) {
     if (remote(source)) return relay(source, Errand::kMessage, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, message);
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
@@ -471,16 +496,17 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
 }
 
 // DedicatedServer.handleConsoleInputs: what was typed on stdin since the last tick - which the hub
-// reads, and mails to the overworld's game (read_mail).
+// reads, and mails to the overworld's game (read_mail) - and what came by RCON (DedicatedServer.runCommand).
 void Game::run_console() {
     if (LIKELY(console_lines_.empty())) return;
     // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
-    std::vector<std::string> lines;
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) {
-        std::string_view command = line;
+    for (cmd::ConsoleLine& line : lines) {
+        std::string_view command = line.line;
         if (command.starts_with('/')) command.remove_prefix(1);  // Commands.trimOptionalPrefix
-        run_command(console_source(), command);
+        run_command(console_source(line), command);
+        line.listener.reset();  // (it is not told later than its line is done, for the lines behind it)
     }
 }
 
