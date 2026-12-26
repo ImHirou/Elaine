@@ -116,6 +116,20 @@ def test_a_structure_is_saved_and_loaded_turned_round(srv: Server):
     # Whoever was there before is there still, and is another.
     assert _of(srv, "@e[tag=guard,x=10,y=-59,z=11,dx=0,dy=1,dz=0,limit=1]", "UUID") != _of(srv, guard, "UUID")
 
+    # Who rode on another is not made again, and the one it rode on is (EntityType.create reads one entity).
+    srv.console('summon pig 20.5 -60 20.5 {NoAI:1b,Tags:["mount"],Passengers:[{id:"minecraft:chicken",NoAI:1b,Tags:["rider"]}]}')
+    srv.typed()
+    collect(a)
+    said, _ = _screen(a, (10, -60, 8), SAVE_AREA, SAVE, "a/pair", (9, 0, 11), (3, 3, 3))
+    assert said == [tr("structure_block.save_success", "minecraft:a/pair")], said
+    pair = _template(os.path.join(os.path.dirname(path), "pair.nbt"))["entities"]
+    assert sorted(e["nbt"].get("id", "nobody") for e in pair) == ["minecraft:pig", "nobody"], pair
+    assert _screen(a, (10, -50, 10), LOAD_AREA, LOAD, "a/pair", offset=(0, 5, 0), size=(3, 3, 3))[0] == [
+        tr("structure_block.load_success", "minecraft:a/pair")]
+    assert _of(srv, "@e[tag=mount,x=10,y=-46,z=10,dx=3,dy=4,dz=3]", "Tags") == '["mount"]'
+    assert said_one(a, "kill @e[tag=rider,x=10,y=-46,z=10,dx=3,dy=4,dz=3]") == failure(tr("argument.entity.notfound.entity"))
+    assert said_one(a, "kill @e[tag=mount]") == tr("commands.kill.success.multiple", 2)
+
     # Without its entities, mirrored, and as good as none of it.
     said, blocks = _screen(a, (10, -50, 10), LOAD_AREA, LOAD, "a/house", offset=(0, 10, 0), size=(3, 2, 2), mirror=2, flags=IGNORES)
     assert blocks[(10, -39, 10)] == STAIRS + 40 and blocks[(9, -39, 10)] == CHEST and (8, -39, 11) in blocks, blocks
@@ -152,6 +166,71 @@ def test_a_signal_works_a_structure_block(srv: Server):
     # One in data mode does nothing, and nothing is there to load by a name that is none.
     signal((8, -60, 10), "data", '{mode:"DATA",name:"nugget"}')
     signal((12, -60, 10), "load", '{mode:"LOAD",name:""}')
+
+
+@test()
+def test_a_structure_that_loads_itself_is_loaded_so_often_and_no_more(srv: Server):
+    """A structure that lies over the block that loads it, and powers it anew each time, is loaded sixty-four times in a tick; then it is
+    left as it is, once in the log, and the server goes on."""
+    a = _test_start(srv)
+    _write_template(srv, "minecraft", "again", {
+        "size": [2, 1, 1], "entities": [], "DataVersion": mc.META["world_version"],
+        "palette": [{"id": "minecraft:structure_block", "properties": {"mode": "load"}}, {"id": "minecraft:redstone_block"}],
+        "blocks": [{"pos": [1, 0, 0], "state": 1, "nbt": {}},
+                   {"pos": [0, 0, 0], "state": 0, "nbt": {"id": "minecraft:structure_block", "mode": "LOAD", "name": "minecraft:again",
+                                                         "posX": 0, "posY": 0, "posZ": 0}}]})
+    srv.console('setblock 8 -60 8 structure_block[mode=load]{mode:"LOAD",name:"again",posX:0,posY:0,posZ:0}')
+    srv.typed()
+    collect(a)
+    mark = len(srv.read_log())
+    word = "Structure blocks were told by a signal to load 64 structures in one tick: the one at 8, -60, 8 is left out"
+    run_command(a, "setblock 9 -60 8 redstone_block", ticks=6)
+    srv.wait_log(word, since=mark)
+    assert run_command(a, "setblock 8 -50 8 stone")["blocks"] == {(8, -50, 8): mc.BLOCK["kStone"]}
+    # Set off once more, it is so once more - and the log has it already.
+    run_command(a, "setblock 9 -60 8 air")
+    run_command(a, "setblock 9 -60 8 redstone_block", ticks=6)
+    assert srv.read_log()[mark:].count(word) == 1
+
+
+@test(view_distance=2)
+def test_a_signal_saves_what_nobody_sees(srv: Server):
+    """What a signal has saved is what is there, as far as a structure reaches: chunks that are not loaded are read for it, and are no
+    air."""
+    a = _test_start(srv)
+    # The grass of the flat world, forty-eight blocks of it from forty-eight blocks on: as far as eight chunks from here.
+    srv.console('setblock 47 -60 8 structure_block[mode=save]{mode:"SAVE",name:"lawn",posX:48,posY:-1,posZ:0,sizeX:48,sizeY:1,sizeZ:1}')
+    srv.typed()
+    assert said_one(a, "setblock 130 -60 8 stone") == failure(tr("argument.pos.unloaded")), "somebody has loaded it"
+    run_command(a, "setblock 47 -60 9 redstone_block", ticks=5)
+    assert block_data(srv, (47, -60, 8), "powered") == "1b"
+    assert said_one(a, "place template lawn -16 -40 8") == tr("commands.place.template.success", "minecraft:lawn", -16, -40, 8)
+    assert said_one(a, "fill -16 -40 8 31 -40 8 glass replace grass_block") == tr("commands.fill.success", 48)
+
+
+@test()
+def test_a_structure_laid_over_a_hive_as_a_bee_leaves_it(srv: Server):
+    """A bee that comes out sets its hive's honey, and whoever stands beside it hears of that: a structure block that has a signal nobody
+    told it of loads then, over the hive - which is gone with the bees it still had, and the server goes on."""
+    a = _test_start(srv)
+    B = mc.BLOCK
+    _write_template(srv, "minecraft", "lid", {
+        "size": [1, 1, 1], "entities": [], "DataVersion": mc.META["world_version"], "palette": [{"id": "minecraft:gold_block"}],
+        "blocks": [{"pos": [0, 0, 0], "state": 0}]})
+    bee = lambda least: ('{entity_data:{id:"minecraft:bee",HasNectar:1b},ticks_in_hive:0,min_ticks_in_hive:%d}' % least)
+    for line in ("time set noon", "gamerule minecraft:advance_time false",
+                 'setblock 8 -60 8 structure_block[mode=load]{mode:"LOAD",name:"lid",posX:0,posY:0,posZ:1}',
+                 "setblock 7 -60 8 redstone_block strict"):
+        srv.console(line)
+    srv.typed()
+    collect(a)
+    assert block_data(srv, (8, -60, 8), "powered") == "0b"
+    blocks: dict = {}
+    # (Set strictly as well, or the structure block would hear of it: two bees, of which one is to go soon.)
+    blocks.update(run_command(a, f"setblock 8 -60 9 beehive[facing=south]{{bees:[{bee(100)},{bee(90000)}]}} strict")["blocks"])
+    let(a, lambda: blocks.get((8, -60, 9)) == B["kGoldBlock"], blocks=blocks)
+    assert run_command(a, "setblock 8 -50 8 stone")["blocks"] == {(8, -50, 8): B["kStone"]}
+    assert len(of_type(a, "kBee")) == 1
 
 
 @test(view_distance=4)
@@ -208,9 +287,9 @@ def test_a_structure_block_says_what_it_cannot(srv: Server):
         assert not os.path.exists(folder)
     ignored(b)
     make_op(srv, b, "Bob")
-    run_command(b, "gamemode survival")
+    change_mode(b, "gamemode survival")
     ignored(b)
-    run_command(b, "gamemode creative")
+    change_mode(b, "gamemode creative")
     assert _screen(b, at, SAVE_AREA, SAVE, "bobs", (0, 0, 2), (1, 1, 1))[0] == [tr("structure_block.save_success", "minecraft:bobs")]
     assert _template(os.path.join(folder, "minecraft", "structure", "bobs.nbt"))["palette"] == [{"id": "minecraft:stone"}]
 
@@ -260,6 +339,9 @@ def test_a_jigsaw_block_generates_from_its_pool(srv: Server):
         c.send("jigsaw_generate", mc.pack_block_pos(8, y, 8) + varint(levels) + bytes([keep]))
         return {p: s for p, s in collect(c, ticks=5).items() if p != (8, y, 8)}
     fountain = "minecraft:village/plains/town_centers"
+    assert press(b, -60, fountain, False) == {}     # (nobody, then an operator who cannot build at will)
+    make_op(srv, b, "Bob")
+    change_mode(b, "gamemode survival")
     assert press(b, -60, fountain, False) == {} == press(a, -60, "minecraft:no/such", False) == press(a, -60, "other:village/plains/town_centers", False)
     got = press(a, -60, fountain, False)
     assert len(got) > 50 and min(y for _, y, _ in got) == -59 and not [p for p, s in got.items() if s in JIGSAWS], got
@@ -324,6 +406,26 @@ def test_a_test_instance_block_sets_up_its_room(srv: Server):
     assert press(SAVE_TEST, None)[0] == press(EXPORT, None)[0] == [red(tr("test_instance_block.error.unable_to_save", *at))]
     assert press(RUN, "minecraft:nothing")[0] == [red(tr("test_instance_block.error.no_test", *at))]
     assert press(RESET, "minecraft:nothing") == ([], {})
+    # Nobody's but a game master's: not of who is none, nor of an operator who cannot build at will - and so it is with a test block.
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(b)
+    run_command(a, "setblock 8 -60 4 test_block[mode=log]")
+
+    def ignored() -> None:
+        statuses = len(b.test_statuses)
+        for action in (QUERY, SET, RESET, SAVE_TEST, RUN):
+            b.send("test_instance_block_action", mc.pack_block_pos(*at) + varint(action) + b"\x01" + mc.mc_str("minecraft:bobs") +
+                   varint(1) * 3 + varint(0) + b"\x00" + varint(0) + b"\x00")
+        b.send("set_test_block", mc.pack_block_pos(8, -60, 4) + varint(3) + mc.mc_str("Bob was here"))
+        b.mark_chat_read()
+        assert collect(b, ticks=5) == {} and b.recv_pending_chat() == [] and len(b.test_statuses) == statuses
+        assert '"minecraft:bobs"' not in block_data(srv, at, "data") and block_data(srv, (8, -60, 4), "message") == '""'
+    ignored()
+    make_op(srv, b, "Bob")
+    change_mode(b, "gamemode survival")
+    ignored()
     for size in ((2147483647, 2147483647, 2147483647), (-2147483648, 1, 1), (1, 1, 100000)):
         assert press(RESET, size=size) == ([], {}), size
         assert press(SAVE_TEST, size=size) == ([], {}), size

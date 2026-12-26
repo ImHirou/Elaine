@@ -208,7 +208,7 @@ bool read_template(nbt::Tag root, LooseTemplate& out, std::string& why) {
     return true;
 }
 
-void write_template(const LooseTemplate& t, base::ByteBuf& out) {
+u64 write_template(const LooseTemplate& t, base::ByteBuf& out) {
     base::ByteBuf made;
     nbt::Writer w(made);
     w.root(nbt::kCompound);
@@ -286,9 +286,10 @@ void write_template(const LooseTemplate& t, base::ByteBuf& out) {
 
     // (Every compound's entries as a HashMap hands them out, which is how vanilla writes one.)
     nbt::Doc doc;
-    if (doc.parse({made.data, made.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return;
+    if (doc.parse({made.data, made.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return ~u64{0};
     nbt::Writer(out).root(nbt::kCompound, "");
     nbt::write_map_order(doc.root(), out);
+    return doc.weight();
 }
 
 // ---------------------------------------------------------------------------- where they are
@@ -352,6 +353,7 @@ Templates::Ptr Templates::load(std::string_view id) {
             why = "it is no gzipped file, or larger than one of these may be";
         else if (doc.parse(bytes, nbt::Form::kNamed, {limits::kWeight, 512}) != nbt::Error::kNone)
             why = "it is no tag, or larger than one of these may be";
+        // (Here an older one is brought up to date: a tag in, the bytes of another out, and `doc` made anew of those.)
         else if (read_template(doc.root(), *made, why))
             return made;
         LOG_ERROR("Couldn't load structure from %s:%.*s: %s", where, static_cast<int>(id.size()), id.data(), why.c_str());
@@ -359,7 +361,7 @@ Templates::Ptr Templates::load(std::string_view id) {
     };
     std::string path, why;
     std::vector<u8> bytes;
-    if (!dir_.empty() && file_of(dir_, id, path, why) && file_there(path, bytes))
+    if (!dir_.empty() && file_of(dir_, id, path, why) && file_there(path, bytes, limits::kBytes))
         if (Ptr made = read(bytes, "generated")) return made;
     {
         std::lock_guard lock(packs_mutex_);
@@ -378,8 +380,24 @@ Templates::Ptr Templates::load(std::string_view id) {
     return made;
 }
 
+void Templates::drop(const std::string& name) {
+    const auto it = kept_.find(name);
+    if (it == kept_.end()) return;
+    (it->second.own ? own_bytes_ : kept_bytes_) -= it->second.weighs;
+    kept_.erase(it);
+}
+
+void Templates::keep(const std::string& name, Ptr what, bool own) {
+    drop(name);
+    const usize weighs = what ? weight_of(*what) : 0;
+    kept_[name] = {std::move(what), weighs, ++clock_, own};
+    (own ? own_bytes_ : kept_bytes_) += weighs;
+    trim();
+}
+
 Templates::Ptr Templates::get(std::string_view id) {
     const std::string name(id);
+    u64 forgets;
     {
         std::lock_guard lock(mutex_);
         if (const auto it = kept_.find(name); it != kept_.end()) {
@@ -388,43 +406,39 @@ Templates::Ptr Templates::get(std::string_view id) {
         }
         // (On its way to the disk: that is what its file has.)
         if (const auto it = out_.find(name); it != out_.end()) return it->second.latest;
+        forgets = forgets_;
     }
     Ptr made = load(id);
     std::lock_guard lock(mutex_);
-    const auto [it, fresh] = kept_.try_emplace(name);
-    if (!fresh) return it->second.what;  // (another game's thread asked at the same time)
-    it->second = {made, made ? weight_of(*made) : 0, ++clock_, false};
-    kept_bytes_ += it->second.weighs;
-    trim();
+    if (const auto it = kept_.find(name); it != kept_.end()) return it->second.what;  // (another thread asked at the same time)
+    // (Meanwhile the packs may be others: it is what was asked for, and is not kept.)
+    if (LIKELY(forgets == forgets_)) keep(name, made, false);
     return made;
 }
 
 bool Templates::put(std::string_view id, Ptr made) {
-    const usize weighs = weight_of(*made);
+    const std::string name(id);
     std::lock_guard lock(mutex_);
-    Kept& k = kept_[std::string(id)];
-    (k.own ? own_bytes_ : kept_bytes_) -= k.weighs;
-    if (own_bytes_ + weighs > kMostOwn) {
-        kept_.erase(std::string(id));
-        return false;
-    }
-    k = {std::move(made), weighs, ++clock_, true};
-    own_bytes_ += weighs;
+    drop(name);
+    if (own_bytes_ + weight_of(*made) > kMostOwn) return false;
+    keep(name, std::move(made), true);
     return true;
 }
 
 void Templates::remove(std::string_view id) {
+    const std::string name(id);
     std::lock_guard lock(mutex_);
-    const auto it = kept_.find(std::string(id));
-    if (it == kept_.end()) return;
-    (it->second.own ? own_bytes_ : kept_bytes_) -= it->second.weighs;
-    kept_.erase(it);
+    ++forgets_;
+    drop(name);
+    if (const auto it = out_.find(name); it != out_.end()) it->second.forgotten = true;
 }
 
 void Templates::clear() {
     std::lock_guard lock(mutex_);
+    ++forgets_;
     kept_.clear();
     kept_bytes_ = own_bytes_ = 0;
+    for (auto& [name, out] : out_) out.forgotten = true;
 }
 
 void Templates::set_packs(std::shared_ptr<Packs> packs) {
@@ -488,9 +502,12 @@ std::vector<std::string> Templates::list() {
 // ---------------------------------------------------------------------------- to the disk
 
 u64 Templates::begin_save(std::string_view id, Ptr what) {
+    const std::string name(id);
     std::lock_guard lock(mutex_);
-    Out& o = out_[std::string(id)];
+    drop(name);
+    Out& o = out_[name];
     o.latest = std::move(what);
+    o.forgotten = false;
     ++o.flying;
     return o.number = ++saves_;
 }
@@ -511,17 +528,24 @@ bool Templates::save(std::string_view id, u64 number, std::string& why) {
     // (A world that is not kept: what is in memory is all there is of anything.)
     const bool kept = !dir_.empty();
     if (good && kept) {
-        beside = temporary_name(path + "." + std::to_string(number));
-        std::error_code ec;
-        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
         base::ByteBuf raw;
-        std::vector<u8> bytes;
-        write_template(*what, raw);
-        world::deflate_gzip({raw.data, raw.len}, bytes);
-        const base::File fd = base::open_file(beside.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
-        good = fd >= 0 && base::pwrite_all(fd, bytes.data(), bytes.size(), 0);
-        if (!good) why = base::file_error();
-        if (fd >= 0) base::close_file(fd);
+        constexpr usize kLeast = 36;  // bytes that a block is at the least: asked first, for what is made of them is larger still
+        const bool many = !what->palettes.empty() && what->palettes[0].size() > limits::kBytes / kLeast;
+        const u64 weighs = many ? ~u64{0} : write_template(*what, raw);
+        if (raw.len > limits::kBytes || weighs > limits::kWeight) {
+            why = "it is more than this server would read again";
+            good = false;
+        } else {
+            std::vector<u8> bytes;
+            world::deflate_gzip({raw.data, raw.len}, bytes);
+            beside = temporary_name(path + "." + std::to_string(number));
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+            const base::File fd = base::open_file(beside.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
+            good = fd >= 0 && base::pwrite_all(fd, bytes.data(), bytes.size(), 0);
+            if (!good) why = base::file_error();
+            if (fd >= 0) base::close_file(fd);
+        }
     }
     std::lock_guard lock(mutex_);
     Out& o = out_.at(name);
@@ -536,13 +560,14 @@ bool Templates::save(std::string_view id, u64 number, std::string& why) {
         }
     }
     if (!good && !beside.empty()) base::remove_file(beside.c_str());
-    // (In memory it is as it was, and now it is found again.)
-    if (const auto it = kept_.find(name); good && kept && it != kept_.end() && it->second.own && it->second.what == what) {
-        it->second.own = false;
-        own_bytes_ -= it->second.weighs, kept_bytes_ += it->second.weighs;
-        trim();
+    if (--o.flying != 0) return good;
+    // The last of them: it stays in memory, unless a signal has saved another by now, or it was told to be forgotten. (Vanilla
+    // has it there whatever became of its file.)
+    if (o.latest == what && !o.forgotten && !kept_.contains(name)) {
+        const bool own = !good || !kept;
+        if (!own || own_bytes_ + weight_of(*what) <= kMostOwn) keep(name, what, own);
     }
-    if (--o.flying == 0) out_.erase(name);
+    out_.erase(name);
     return good;
 }
 

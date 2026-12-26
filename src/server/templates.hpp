@@ -40,14 +40,14 @@ inline constexpr usize kEntities = 65536;
 // than template_limits has.
 bool read_template(nbt::Tag root, worldgen::LooseTemplate& out, std::string& why);
 // StructureTemplate.save, behind the empty name of a file (NbtIo.writeUnnamedTagWithFallback): byte for byte what vanilla writes
-// of it, inflated.
-void write_template(const worldgen::LooseTemplate& t, base::ByteBuf& out);
+// of it, inflated. Returns what NbtAccounter counts it for: whoever writes a file asks whether it could be read again.
+u64 write_template(const worldgen::LooseTemplate& t, base::ByteBuf& out);
 // StructureTemplate.buildInfoList: the blocks of a palette in the order they are kept, processed and placed in - whole ones, the
 // rest, those that carry a tag; of each the lowest first, then by x, then by z.
 void order_blocks(std::vector<worldgen::LooseTemplate::Block>& blocks);
 
 // The server's one (MinecraftServer.getStructureManager), which every game asks and any thread may. Behind a mutex of its own,
-// under which nothing is asked of a game, and no file is read.
+// under which nothing is asked of a game and no file is read or written: one that is written is moved into its place under it.
 class Templates {
   public:
     using Ptr = std::shared_ptr<const worldgen::LooseTemplate>;
@@ -59,8 +59,8 @@ class Templates {
     // in memory from then on, and that there is none is remembered as well. Null: there is none. (A file is read where it is
     // asked for, which is in a tick, and once.)
     Ptr get(std::string_view id);
-    // ...one that was made (getOrCreate, and what is done to what it returns): in memory, and in no file. False: there is no
-    // room.
+    // ...one that a signal has saved: in memory, and in no file. False: there is no room for more of those, and there is none of
+    // that name in memory.
     bool put(std::string_view id, Ptr made);
     // remove: it is forgotten, and found again where it was saved. clear: all of them, as the resources are read again.
     void remove(std::string_view id);
@@ -68,13 +68,16 @@ class Templates {
     // listTemplates, each once: the world's, the packs', the jar's.
     std::vector<std::string> list();
 
-    // StructureTemplateManager.save. Asked for by the thread that has changed it (`begin_save`, which says how many-th it is),
-    // done by any (`save`): of two of one name the later stays. False, with `why`: it is not on the disk - or its name is none
-    // that every system can give a file ("Resource path '...' is not portable").
+    // StructureTemplateManager.save. Asked for by the thread that has made it (`begin_save`, which says how many-th it is): from
+    // then on it is the template of that name. Done by any (`save`): of two of one name the later stays. False, with `why`: it is
+    // not on the disk - its name is none that every system can give a file ("Resource path '...' is not portable"), or it is more
+    // than could be read again (template_limits) -, and in memory it is kept as far as there is room.
     u64 begin_save(std::string_view id, Ptr what);
     bool save(std::string_view id, u64 number, std::string& why);
 
-    // The data packs' templates, `data/<namespace>/structure/<path>.nbt`: asked by any game's thread, one at a time.
+    // The data packs' templates, `data/<namespace>/structure/<path>.nbt`: asked by any game's thread, one at a time. **Where the
+    // topmost pack that has a name is the jar's own (`vanilla`) the answer is kNone**: its templates are the tables' (kOne with
+    // no bytes would be "there is none").
     struct Packs {
         virtual ~Packs() = default;
         enum class Has : u8 { kNone, kOne, kBlocked };  // kBlocked: a pack's filter has taken the jar's away, and has no other
@@ -100,8 +103,11 @@ class Templates {
         u64 number = 0;  // `latest`'s
         u64 there = 0;   // the last that has come there
         u32 flying = 0;
+        bool forgotten = false;  // it was told to be, meanwhile
     };
     Ptr load(std::string_view id);
+    void keep(const std::string& name, Ptr what, bool own);  // with the mutex held, as what is below
+    void drop(const std::string& name);
     void trim();
 
     static constexpr usize kMostKept = usize{64} << 20;  // of what would be found again
@@ -115,6 +121,7 @@ class Templates {
     std::unordered_map<std::string, Out> out_;
     usize kept_bytes_ = 0, own_bytes_ = 0;
     u64 clock_ = 0, saves_ = 0;
+    u64 forgets_ = 0;         // how often something was forgotten: what was looked for before that is not kept
     std::mutex packs_mutex_;  // (while a pack's file is read; taken with no other)
     std::shared_ptr<Packs> packs_;
 };

@@ -7,7 +7,7 @@ come - `/test` with its runner. World generation's templates are `world-generati
 
 **One type, one reader, one writer.** A template is a `worldgen::LooseTemplate` (`worldgen/template.hpp`), whatever it came from:
 `read_template` makes one of a file's tag - a data pack's, the world's `generated/` -, `worldgen::take_template` of a row of the jar's,
-`Game::Structures::fill` of the world. `write_template` makes a file's tag of it, byte for byte what vanilla writes (all 1511 of the jar's
+`Game::Structures::make` (`fill`) of the world. `write_template` makes a file's tag of it, byte for byte what vanilla writes (all 1511 of the jar's
 were read and written again, 2026-12-26: 1499 the same, twelve with the entries of one compound in another order). Nothing in it is a
 thread's own, and none is changed once somebody else has it: `Templates::Ptr` is shared by every game. A worker may read and write one.
 
@@ -20,19 +20,25 @@ thread's own, and none is changed once somebody else has it: `Templates::Ptr` is
   refuses the rest in words for the log. Vanilla has no end of any of it. What it says wrongly is taken as vanilla takes it: no number is
   nought, a state there is not is air.
 - **An older file** is read as it is, but for the two names of a block state's entries (`Name`, `Properties` before 5006). Whoever brings one
-  up to date does it to the tag, ahead of `read_template`, in `Templates::load`.
+  up to date does it to the tag, ahead of `read_template`, in `Templates::load`: a tag in, the bytes of another out.
 - **What is kept in memory has an end** (vanilla's has none): what would be found again goes when there is more than 64 MiB of it; what is in no
-  file - saved by a signal - stays, up to 256 MiB, and then nothing more is saved so.
+  file - saved by a signal (`Structures::remember`) - stays, up to 256 MiB, and then nothing more is saved so. What a screen saves does not ask for
+  that room: it is in memory because it is on its way to the disk, then because its file is there.
+- **What was forgotten is not kept by who was looking for it** (`forgets_`): a reload may come between.
 - **To the disk** goes one by a worker (`Structures::to_disk`; 48 x 48 x 48 mixed blocks take one 0.12 to 0.14 s, -O2, 2026-12-26): the screen of a
   structure block is told that it is saved when it is, some ticks later. Read is one where it is asked for, once - the same structure 0.05 s of a
-  tick -, for what a signal asks for has to be there at once. Of two of one name the later stays (`begin_save` numbers them). A world that is only read writes none, and says so.
+  tick -, for what a signal asks for has to be there at once. Of two of one name the later stays (`begin_save` numbers them). A world that is only read writes none, and says so - and so does
+  one that is more than `template_limits` would let be read again: nothing is said to be saved that is not there after a restart.
 
 **Into the world**: `Game::Structures::place`, which is `StructureTemplate.placeInWorld` block by block; there is no second one. Every chunk it
 reaches into is brought and made to tick first - but not where a signal asks (`Settings::bring`): a structure that holds the block that loads
-the next would walk to the world's end in one tick, as it does in vanilla. What hangs on a wall is turned by the way it faces
+the next would walk to the world's end in one tick, as it does in vanilla. Nor do signals load more than sixty-four in a tick of a dimension
+(`may_load_by_signal`): one that lies over the block that loads it powers it anew each time. What hangs on a wall is turned by the way it faces
 (`turn_hung`) and is put in the block that holds the middle of its box: paintings of an even width wander, as vanilla's do.
 
-**Out of the world**: `Structures::fill`. A block entity is what `DataAccess::whole` says without its place, an entity what `write_saved`
+Who rode on somebody is not made: vanilla's `EntityType.create` reads one entity, and `Passengers` stays unread.
+
+**Out of the world**: `Structures::fill`, which brings its chunks whoever asks: what is not there would be written down as air. A block entity is what `DataAccess::whole` says without its place, an entity what `write_saved`
 says; who rides is in its vehicle's tag, and stands in the list with an empty one of its own.
 
 ## The blocks

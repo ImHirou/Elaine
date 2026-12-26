@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <thread>
 
 #include "../nbt_bytes.hpp"
 #include "../temp_dir.hpp"
@@ -235,7 +236,8 @@ TEST(Templates, AnEntityIsTurnedWithItsTemplate) {
     e.x = 1.25, e.y = 2.0, e.z = 0.5;
     e.block = {1, 2, 0};
     e.tag = root(10, compound({s("id", "minecraft:cow"), l("Rotation", 5, {f32(10.0f), f32(20.0f)}),
-                               entry(11, "UUID", be32(4) + be64(1) + be64(2)), l("Pos", 6, {f64(500.0), f64(1.0), f64(2.0)})}));
+                               entry(11, "UUID", be32(4) + be64(1) + be64(2)), l("Pos", 6, {f64(500.0), f64(1.0), f64(2.0)}),
+                               l("Passengers", 10, {compound({s("id", "minecraft:chicken")})})}));
     base::ByteBuf tag;
     Pos in{0, 0, 0};
     double at[3];
@@ -251,6 +253,7 @@ TEST(Templates, AnEntityIsTurnedWithItsTemplate) {
     EXPECT_EQ(doc.root().size(), 3u);
     EXPECT_EQ(doc.root().get("id").str(), "minecraft:cow");
     EXPECT_FALSE(doc.root().get("UUID"));
+    EXPECT_FALSE(doc.root().get("Passengers"));  // ("entity.load(input)", which reads nobody else)
     EXPECT_FALSE(doc.root().get("block_pos"));
     EXPECT_EQ((*doc.root().get("Rotation").elements().begin()).as_float(), 100.0f);
     // No angle at all is none; and a tag that is none makes nobody.
@@ -382,6 +385,89 @@ TEST(Templates, WhatIsSavedIsThereAndOnlyTheLast) {
     ASSERT_TRUE(loose.put("minecraft:hut", of_one(blk::kStone)));
     EXPECT_TRUE(loose.save("minecraft:hut", loose.begin_save("minecraft:hut", loose.get("minecraft:hut")), why));
     EXPECT_EQ(state_of(loose.get("minecraft:hut")), blk::kStone);
+}
+
+// What is written can be read again: at the limit it is there, one byte over it there is no file, and what was there stays.
+TEST(Templates, WhatIsTooLargeToBeReadAgainIsNotWritten) {
+    TempDir dir;
+    Templates all;
+    all.open(dir.path, true);
+    std::string why;
+    const auto of_size = [](usize filler) {
+        auto t = of_one(blk::kStone);
+        t->palettes[0][0].tag = 0;
+        t->tags.push_back(root(10, compound({entry(7, "x", be32(static_cast<u32>(filler)) + Bytes(filler))})));
+        return t;
+    };
+    base::ByteBuf raw;
+    server::write_template(*of_size(0), raw);
+    const usize most = limits::kBytes - raw.len;
+    const auto write = [&](std::shared_ptr<LooseTemplate> t) {
+        const u64 number = all.begin_save("minecraft:big", std::move(t));
+        return all.save("minecraft:big", number, why);
+    };
+    ASSERT_TRUE(write(of_size(most))) << why;
+    all.clear();
+    const Templates::Ptr back = all.get("minecraft:big");
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->tags.at(0).size(), 1 + 1 + 3 + 4 + most + 1);
+    EXPECT_FALSE(write(of_size(most + 1)));
+    EXPECT_EQ(why, "it is more than this server would read again");
+    all.clear();
+    ASSERT_TRUE(all.get("minecraft:big"));
+    EXPECT_EQ(all.get("minecraft:big")->tags.at(0).size(), 1 + 1 + 3 + 4 + most + 1);
+}
+
+// Two games that save one name at one time: the file is whole, the later's, and nothing lies beside it.
+TEST(Templates, TwoThreadsSaveOneName) {
+    TempDir dir;
+    Templates all;
+    all.open(dir.path, true);
+    for (u32 round = 0; round < 40; ++round) {
+        const u16 states[2] = {blk::kStone, blk::kDirt};
+        u64 number[2] = {};
+        std::thread games[2];
+        for (u32 g = 0; g < 2; ++g)
+            games[g] = std::thread([&, g] {
+                std::string wrong;
+                number[g] = all.begin_save("minecraft:ours", of_one(states[g]));
+                EXPECT_TRUE(all.get("minecraft:ours"));
+                EXPECT_TRUE(all.save("minecraft:ours", number[g], wrong)) << wrong;
+                EXPECT_TRUE(all.get("minecraft:ours"));
+            });
+        for (std::thread& g : games) g.join();
+        const u16 later = states[number[1] > number[0]];
+        EXPECT_EQ(state_of(all.get("minecraft:ours")), later);
+        all.clear();
+        ASSERT_EQ(state_of(all.get("minecraft:ours")), later) << round;
+        u32 files = 0;
+        for (const auto& f : std::filesystem::directory_iterator(dir.path + "/generated/minecraft/structure")) files += f.is_regular_file();
+        EXPECT_EQ(files, 1u);
+    }
+}
+
+// onResourceManagerReload while somebody looks for one: what the old packs had is that answer, and is not kept.
+TEST(Templates, ATemplateOfTheOldPacksIsNotKeptOverAReload) {
+    struct Pack final : Templates::Packs {
+        Has read(std::string_view, std::vector<u8>& gzipped) override {
+            if (then) then();
+            world::deflate_gzip(saved(*of_one(state)), gzipped);
+            return Has::kOne;
+        }
+        void each(const std::function<void(std::string_view)>&) override {}
+        u16 state = blk::kStone;
+        std::function<void()> then;
+    };
+    Templates all;
+    const auto old = std::make_shared<Pack>();
+    all.set_packs(old);
+    old->then = [&] { all.clear(); };
+    EXPECT_EQ(state_of(all.get("pack:hut")), blk::kStone);
+    old->then = nullptr;
+    old->state = blk::kDirt;
+    EXPECT_EQ(state_of(all.get("pack:hut")), blk::kDirt);
+    old->state = blk::kSand;
+    EXPECT_EQ(state_of(all.get("pack:hut")), blk::kDirt);  // (in memory from here on)
 }
 
 // A gzip of a few kilobytes is not made a gigabyte of.
