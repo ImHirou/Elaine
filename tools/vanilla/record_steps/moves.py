@@ -266,6 +266,17 @@ def record(p) -> dict:
             claim(name, (to, 1))
         p.console("kill @e[type=shulker]")
         p.run(22)
+        # A piston pushes it - which its client does by itself, a while before the server or after it -, and it says that it is where it
+        # was, or where that will have put it, or a little further.
+        for ticks in (1, 2, 3, 4):
+            for name, x in (("where it was", 1.5), ("where that puts it", 2.31), ("half way", 1.9)):
+                swept()
+                sent(b, place(1.5, 0, 0.5))
+                put([((0, 0, 0), "piston[facing=east]")])
+                p.run(2)
+                put([((0, 1, 0), "redstone_block")])
+                p.run(ticks)
+                claim(f"a piston has pushed it for {ticks} ticks, and it says that it is {name}", ((x, 0, 0.5), 1))
         # An answer that is another place is a claim as any other.
         put(TWO)
         sent(b, place(1.5, 0, 0.5))
