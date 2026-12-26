@@ -28,7 +28,7 @@
 #include "world/block.hpp"
 
 // (NBT that is changed along a path: `copy_custom_data`. It comes with `/data modify`; until it is there nothing is copied.)
-#if __has_include("nbt/edit.hpp")
+#if __has_include("nbt/tree.hpp")
 #include "nbt/edit.hpp"
 #define MC_NBT_EDIT 1
 #endif
@@ -255,7 +255,8 @@ void copy_data(const ItemModifier& f, LootStack& w, LootContext& ctx) {
     if (from.parse({source.data, source.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
         to.parse(had.empty() ? std::span<const u8>(kEmptyTag) : had, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
         return;
-    nbt::Edit edit(to.root());
+    usize weighs = 0;
+    nbt::Tree data(to.root(), weighs);
     bool any = false;
     for (const ItemModifier::Copy& c : f.copies) {
         std::vector<nbt::Tag> found;
@@ -264,15 +265,20 @@ void copy_data(const ItemModifier& f, LootStack& w, LootContext& ctx) {
         // what a path throws is caught, and that one operation is not done.)
         if (!nbt::find(c.from, from.root(), found, missing) || found.empty()) continue;
         any = true;
+        nbt::Edit edit;
+        edit.begin(data, weighs);
         switch (c.op) {
             case ItemModifier::Copy::kReplace: edit.set(c.to, found.back()); break;
             case ItemModifier::Copy::kAppend: edit.insert(c.to, -1, found); break;
             case ItemModifier::Copy::kMerge: edit.merge(c.to, found); break;
         }
+        weighs = edit.weighs();
     }
     if (!any) return;
     base::ByteBuf made;
-    edit.write(made);
+    *made.reserve(1) = nbt::kCompound;
+    ++made.len;
+    data.write(made);
     if (made.len <= sizeof kEmptyTag)  // CustomData.set: an empty tag is no component
         remove_component(w.one, component::kCustomData);
     else
