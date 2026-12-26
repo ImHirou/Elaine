@@ -303,6 +303,12 @@ class Reactor {
 
     // ---- shared ------------------------------------------------------------------------------
     struct Port;
+    // A wake has come: before anything is looked at that it may be for. Whoever finds `wake_pending_` set does not ring, because
+    // the loop has yet to look; so where it is cleared the loop has to see all that was pushed by those who found it set - which
+    // an exchange does, and a store does not: the processor may read the rings before others see the store, and then a push
+    // between the two is neither seen nor rung for, and waits for whatever wakes the loop next
+    // (tests/unit/reactor_wake_test.cpp).
+    void woken() { wake_pending_.exchange(false, std::memory_order_acq_rel); }
     void adopt(base::Socket fd);  // a connection that was accepted: a slot, the sink, the first receive
     void make_room(const Conn& but);
     void begin_pass();           // what a pass of the loop does before the completions are handled

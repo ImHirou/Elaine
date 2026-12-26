@@ -47,7 +47,15 @@ struct OutboundRig {
     u64 unsent_in_all() const { return r.unsent_in_all_; }
     // It would sleep now: nothing waits for the cipher.
     bool idle() const { return r.wait_ms() != 0; }
-    void unring() { r.wake_pending_.store(false); }
+    // A wake has come, as the loop hears it.
+    void unring() { r.woken(); }
+    // ...and what the owners posted is read, and nothing else is done.
+    void hear() {
+        r.woken();
+        r.drain_outbox();
+    }
+    void ring() { r.wake_pending_.store(true); }  // (without the word to the system)
+    bool rung() const { return r.wake_pending_.load(); }
 
     // A connection that has just come; in play, and `owner`'s, with a key.
     Conn& connect() {

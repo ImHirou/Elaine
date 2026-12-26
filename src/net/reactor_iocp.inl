@@ -246,7 +246,7 @@ void Reactor::run() {
         for (ULONG i = 0; i < n; ++i) {
             OVERLAPPED* ov = done[i].lpOverlapped;
             if (!ov) {  // wake()
-                wake_pending_.store(false, std::memory_order_release);
+                woken();
                 continue;
             }
             --in_flight_;

@@ -239,7 +239,7 @@ void Reactor::run() {
             }
             if (op == kProvide || op == kCancel) continue;  // (only a failure is told: the buffer is lost, nothing else is)
             if (op == kWake) {
-                wake_pending_.store(false, std::memory_order_release);
+                woken();
                 arm_wake();
                 continue;
             }

@@ -601,6 +601,7 @@ if(MC_TESTS)
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/reactor_cipher_test.cpp
+      tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
