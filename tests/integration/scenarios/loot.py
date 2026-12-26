@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Loot tables that are read while the server runs (docs/conventions/mining-and-loot.md, "Tables that are read while the server runs"):
+# /loot and /compute, item predicates in a line, and what a data pack's tables, predicates and modifiers do. What each kind of condition,
+# number and modifier makes is tests/unit/commands/loot_test.cpp's; what a vanilla server answers, tools/vanilla/record_steps/loot.py's.
+
+
+def _loot_words(m) -> str:
+    """A command's answer in words: the end of its key, and each argument - a stack as "stone*5"; a failure with a "!" in front."""
+    if not isinstance(m, dict):
+        return str(m)
+    if m.get("color") == "red" and m.get("extra") and not m.get("text"):
+        return "! " + _loot_words(m["extra"][0])
+    key = m.get("translate", "")
+    if key == "chat.square_brackets":
+        of = m.get("hover_event")
+        return "nothing" if not of else of["id"].split(":")[1] + (f"*{of['count']}" if of.get("count", 1) != 1 else "")
+    if key:
+        return " ".join([key.removeprefix("commands.drop.").removeprefix("command.compute.result.")]
+                        + [_loot_words(w) for w in m.get("with", [])])
+    return shown(m)
+
+
+def _loot(a: Client, line: str) -> str:
+    """What `/<line>` answers. (One that cannot be read has a second message, with the place of the mistake: left out.)"""
+    said = run_command(a, line)["said"]
+    assert len(said) in (1, 2), (line, said)
+    return _loot_words(said[0])
+
+
+def _loot_table(*items: str) -> str:
+    """A table that makes these, each of a pool of its own: "stone*3"."""
+    pools = []
+    for item in items:
+        name, _, n = item.partition("*")
+        pools.append("{rolls:1,entries:[{type:item,name:%s,modifier:{type:set_count,count:%s}}]}" % (name, n or 1))
+    return "{pools:[%s]}" % ",".join(pools)
+
+
+def _loot_pack(a: Client, srv: Server, files: dict, name: str = "loot") -> None:
+    """A data pack of these files (their paths under data/), taken in by /reload."""
+    root = os.path.join(srv.world, "datapacks", name)
+    os.makedirs(root, exist_ok=True)
+    with open(os.path.join(root, "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": name, "min_format": 121, "max_format": 121}}, f)
+    for path, what in files.items():
+        at = os.path.join(root, "data", path)
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        with open(at, "w") as f:
+            json.dump(what, f)
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("reload"))
+    for _ in range(1500):  # (a worker reads them)
+        settle(a, ticks=1)
+        if len(a.said(mark)) >= 1:
+            break
+    assert a.said(mark) == [tr("commands.reload.success")], a.said(mark)
+    settle(a, ticks=2)
+    a.mark_chat_read()
+
+
+def _loot_one(item: str, **more) -> dict:
+    return {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": item, **more}]}]}
+
+
+@test()
+def loot_goes_where_the_line_says(srv: Server):
+    """/loot give, insert, replace and spawn: what a table makes is given to each player, put into a container's places one after the
+    other, set into the slots from one on - as many as it made, or as many as the line says, the rest emptied -, or lies there as
+    items; one stack is said by its name, several by their number."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    three = _loot_table("stone*3", "dirt", "apple*70")
+    assert _loot(a, f"loot give @s loot {_loot_table('stone*3')}") == "success.single 3 stone*3"
+    assert a.slots[36] == plain("kStone", 3), a.slots[36:45]
+    assert _loot(a, f"loot give @s loot {three}") == "success.multiple 4"  # (seventy apples are two stacks)
+    assert a.slots[36:40] == [plain("kStone", 6), plain("kDirt"), plain("kApple", 64), plain("kApple", 6)], a.slots[36:45]
+    assert _loot(a, "loot give @s loot {}") == "success.multiple 0"
+    # Slots: from the first on; behind what was made nothing is touched - unless the line counts further.
+    run_command(a, "item fill entity @s hotbar.* with bone")
+    assert _loot(a, f"loot replace entity @s hotbar.2 loot {_loot_table('stone*3', 'dirt')}") == "success.multiple 2"
+    assert a.slots[36:45] == [plain("kBone")] * 2 + [plain("kStone", 3), plain("kDirt")] + [plain("kBone")] * 5, a.slots[36:45]
+    assert _loot(a, f"loot replace entity @s hotbar.0 4 loot {_loot_table('apple')}") == "success.multiple 4"
+    assert a.slots[36:45] == [plain("kApple"), None, None, None] + [plain("kBone")] * 5, a.slots[36:45]
+    assert _loot(a, f"loot replace entity @s hotbar.0 0 loot {_loot_table('apple')}") == "success.multiple 0"
+    # A chest: into the first place that takes it, onto what is the same first.
+    chest = f"{x + 2} {y} {z}"
+    run_command(a, f"setblock {chest} chest")
+    assert _loot(a, f"loot insert {chest} loot {_loot_table('stone*3', 'dirt')}") == "success.multiple 2"
+    assert _loot(a, f"loot insert {chest} loot {_loot_table('dirt*5')}") == "success.single 5 dirt*5"
+    assert _entity_tag_of_block(a, chest, "Items[1].count") == "6"
+    assert _loot(a, f"loot replace block {chest} container.5 loot {_loot_table('bone*2')}") == "success.single 2 bone*2"
+    assert _loot(a, f"loot replace block {chest} container.27 loot {_loot_table('bone')}") == "! commands.item.target.no_such_slot 27"
+    assert _loot(a, f"loot insert {x} {y + 3} {z} loot {_loot_table('bone')}").startswith("! commands.item.target.not_a_container")
+    # Full: nothing went anywhere.
+    run_command(a, f"item fill block {chest} container.* with bone 64")
+    assert _loot(a, f"loot insert {chest} loot {_loot_table('stone')}") == "success.multiple 0"
+    # A furnace takes nothing into its result, and no stone for fuel. (The six that are left over meet what is the same and full:
+    # nothing of them goes in, and they count as if it had.)
+    run_command(a, f"setblock {chest} furnace")
+    assert _loot(a, f"loot insert {chest} loot {_loot_table('stone*70')}") == "success.multiple 2"
+    assert _entity_tag_of_block(a, chest, "Items[0].count") == "64"
+    assert _loot(a, f"loot spawn {x + 4} {y} {z} loot {_loot_table('emerald*2', 'emerald')}") == "success.multiple 2"
+    run_command(a, "tick step 2", 6)
+    assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kEmerald")) == 3, a.entities
+
+
+@test()
+def loot_comes_out_of_what_the_line_names(srv: Server):
+    """/loot ... mine, kill, fish: a block's table with the tool that is named or held, a mob's, one of what is fished - and what has
+    none, or who holds nothing. Of a block and of a mob the table is said too."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    at = f"{x + 2} {y} {z}"
+    run_command(a, f"setblock {at} stone")
+    stone = "minecraft:blocks/stone"
+    # (Whether the tool is the right one is asked by who mines, and by no table.)
+    assert _loot(a, f"loot give @s mine {at}") == f"success.single_with_table 1 cobblestone {stone}"
+    assert _loot(a, f"loot give @s mine {at} iron_pickaxe") == f"success.single_with_table 1 cobblestone {stone}"
+    assert _loot(a, f"loot give @s mine {at} diamond_pickaxe[enchantments={{silk_touch:1}}]") == f"success.single_with_table 1 stone {stone}"
+    run_command(a, "item replace entity @s weapon.offhand with diamond_pickaxe[enchantments={silk_touch:1}]")
+    run_command(a, "item replace entity @s weapon.mainhand with air")
+    assert _loot(a, f"loot give @s mine {at} mainhand") == f"success.single_with_table 1 cobblestone {stone}"
+    assert _loot(a, f"loot give @s mine {at} offhand") == f"success.single_with_table 1 stone {stone}"
+    run_command(a, f"setblock {at} air")
+    assert _loot(a, f"loot give @s mine {at}") == "! no_loot_table.block block.minecraft.air"
+    # What lies in a box comes with it.
+    run_command(a, f"setblock {at} shulker_box{{Items:[{{Slot:3b,id:apple,count:5}}]}}")
+    assert _loot(a, f"loot give @s mine {at}") == "success.single_with_table 1 shulker_box minecraft:blocks/shulker_box"
+
+    run_command(a, f"summon pig {x + 4} {y} {z} {{NoAI:1b,Tags:[loot]}}")
+    said = _loot(a, "loot give @s kill @e[tag=loot,limit=1]").split()
+    assert said[0] in ("success.single_with_table", "success.multiple_with_table") and said[-1] == "minecraft:entities/pig", said
+    run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[own],DeathLootTable:'minecraft:blocks/dirt'}}")
+    assert _loot(a, "loot give @s kill @e[tag=own,limit=1]") == "success.single_with_table 1 dirt minecraft:blocks/dirt"
+    # ...and what it leaves is that table's, whoever kills it.
+    run_command(a, "kill @e[tag=own]", 4)
+    run_command(a, "tick step 30", 34)
+    assert items_of(a, "kDirt") and not items_of(a, "kBeef"), a.entities
+    assert _loot(a, "loot give @s kill @e[tag=nobody,limit=1]") == "! argument.entity.notfound.entity"
+    run_command(a, f"summon item {x + 4} {y} {z} {{Item:{{id:stone}},Tags:[thing]}}")
+    assert _loot(a, "loot give @s kill @e[tag=thing,limit=1]").startswith("! no_loot_table.entity")
+
+    assert _loot(a, f"loot give @s fish gameplay/fishing/fish {at} fishing_rod").startswith("success.single 1 ")
+    assert _loot(a, f"loot give @s fish blocks/dirt {at}") == "success.single 1 dirt"
+    line = "loot give @s loot nothing:here"
+    assert run_command(a, line)["said"] == [
+        failure(tr("argument.resource_or_id.no_such_element", "nothing:here", "minecraft:loot_table")), here(line, len(line))]
+    # One that rolls for ever is given up, and nothing is given.
+    assert _loot(a, "loot give @s loot {pools:[{rolls:2000000000,entries:[{type:item,name:stone}]}]}").startswith("! That is more")
+    # The client is offered the names there are.
+    offered = suggestions(a, "/loot give @s loot blocks/sto")[2]
+    assert "minecraft:blocks/stone" in offered and "minecraft:blocks/dirt" not in offered, offered
+
+
+@test()
+def compute_works_a_number_out(srv: Server):
+    """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    assert _loot(a, "compute default integer 7") == "unnamed.exact 7"
+    assert _loot(a, "compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "unnamed.exact 15"
+    assert _loot(a, "compute default integer {type:div,left:1,right:0}") == "! unnamed.invalid / by zero"
+    assert _loot(a, "compute default float 2.5") == "unnamed.rounded 2.5 2"
+    assert _loot(a, "compute default float 2.0") == "unnamed.exact 2"
+    assert _loot(a, "compute default float 2.5 10") == "unnamed.rounded 2.5 25"
+    assert _loot(a, "compute default float {type:div,left:1,right:0}") == "! unnamed.invalid Infinity"
+    assert _loot(a, "compute default integer brewing/uses_default").startswith("named.exact minecraft:brewing/uses_default ")
+    run_command(a, f"setblock {x + 2} {y} {z} oak_log")
+    log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:0}"
+    assert _loot(a, f"compute block {x + 2} {y} {z} integer {log}") == "unnamed.exact 1"
+    assert _loot(a, f"compute block {x + 3} {y} {z} integer {log}") == "unnamed.exact 0"
+    run_command(a, "scoreboard objectives add coins dummy")
+    run_command(a, "scoreboard players set @s coins 12")
+    assert _loot(a, "compute default integer {type:score,target:this,score:coins}") == "unnamed.exact 12"
+    run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
+    run_command(a, "scoreboard players set @e[tag=c] coins 5")
+    assert _loot(a, "compute entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "unnamed.exact 5"
+
+
+@test()
+def clear_goes_by_what_an_item_is_made_of(srv: Server):
+    """/clear with an item predicate: components, their predicates, how many lie in a stack - and what is wrong with one."""
+    a = wet_start(srv)
+    run_command(a, "item replace entity @s hotbar.0 with diamond_sword[damage=3]")
+    run_command(a, "item replace entity @s hotbar.1 with diamond_sword")
+    run_command(a, "item replace entity @s hotbar.2 with stone 5")
+    run_command(a, "item replace entity @s hotbar.3 with stone")
+    run_command(a, "item replace entity @s hotbar.4 with stone[custom_data={a:1,b:2}]")
+
+    def count(what: str) -> int:
+        said = run_command(a, f"clear @s {what} 0")["said"][0]
+        return said["with"][0] if said.get("translate") == "commands.clear.test.single" else 0
+
+    assert [count(w) for w in ("*", "diamond_sword[damage=3]", "*[damage~{damage:{min:1}}]", "*[count~{min:2}]", "stone[custom_data~{a:1}]",
+                               "stone[!custom_data]", "*[damage|custom_data]", "*[custom_data={a:1}]")] == [9, 1, 1, 5, 1, 6, 3, 0]
+    line = "clear @s stone[nonsense=1] 0"
+    assert run_command(a, line)["said"] == [failure(tr("arguments.item.component.unknown", "minecraft:nonsense")), here(line, 23)]
+    assert run_command(a, "clear @s stone[custom_data~{a:1}]")["said"][0]["with"][0] == 1
+    assert a.slots[36:41] == [(I["kDiamondSword"], 1, a.slots[36][2]), plain("kDiamondSword"), plain("kStone", 5), plain("kStone"), None], a.slots[36:41]
+
+
+@test()
+def loot_of_a_pack_takes_the_place_of_the_jars(srv: Server):
+    """A data pack's tables where the game draws by itself: a block that breaks, a mob that dies, a chest that names one; its modifiers
+    in /item, its predicates in a selector - and what it has not is as it was."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    _loot_pack(a, srv, {
+        "minecraft/loot_table/blocks/dirt.json": _loot_one("minecraft:emerald"),
+        "minecraft/loot_table/entities/pig.json": _loot_one("minecraft:gold_ingot"),
+        "my/loot_table/chest.json": _loot_one("minecraft:diamond"),
+        "my/item_modifier/five.json": {"type": "minecraft:set_count", "count": 5},
+        "my/predicate/cow.json": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:entity_type": "minecraft:cow"}},
+    })
+    at = f"{x + 2} {y} {z}"
+    run_command(a, f"setblock {at} dirt")
+    assert _loot(a, f"loot give @s mine {at}") == "success.single_with_table 1 emerald minecraft:blocks/dirt"
+    run_command(a, f"setblock {at} air destroy", 4)
+    run_command(a, "tick step 2", 6)
+    assert items_of(a, "kEmerald") and not items_of(a, "kDirt"), a.entities
+    run_command(a, f"setblock {at} stone")
+    assert _loot(a, f"loot give @s mine {at} iron_pickaxe") == "success.single_with_table 1 cobblestone minecraft:blocks/stone"
+    run_command(a, f"summon pig {x + 4} {y} {z} {{NoAI:1b,Tags:[p]}}")
+    run_command(a, "kill @e[tag=p]", 4)
+    run_command(a, "tick step 30", 34)
+    assert items_of(a, "kGoldIngot") and not items_of(a, "kPorkchop"), a.entities
+    run_command(a, f"setblock {at} chest{{LootTable:'my:chest'}}")
+    assert _loot(a, f"loot give @s mine {at}").startswith("success.single_with_table 1 chest ")
+    run_command(a, f"item replace entity @s hotbar.8 from block {at} container.*")  # (whatever looks into it has it filled)
+    assert "minecraft:diamond" in _entity_tag_of_block(a, at, "Items[0].id")
+    run_command(a, "item replace entity @s hotbar.0 with diamond")
+    assert run_command(a, "item modify entity @s hotbar.0 my:five")["said"][0]["translate"] == "commands.item.entity.modify.success.single"
+    assert a.slots[36] == plain("kDiamond", 5), a.slots[36]
+    run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b}}")
+    assert run_command(a, "kill @e[predicate=my:cow]")["said"][0]["translate"] == "commands.kill.success.single"
+    assert _loot(a, "kill @e[predicate=my:nonsense]") == "! argument.entity.notfound.entity"
+    assert _loot(a, "kill @e[predicate=!my:nonsense]") == "! argument.entity.notfound.entity"

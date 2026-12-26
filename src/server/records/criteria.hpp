@@ -30,6 +30,10 @@ namespace server {
 struct Game::Criteria {
     static constexpr u32 kNobody = Game::kNone;
 
+    // PlayerPredicate.lookingAt, up to whom it is asked of: whoever the look of the player in this row comes upon first, if it
+    // sees them; kNobody. (A loot table's predicate asks it too: server/items/loot_level.cpp.)
+    static u32 looked_at(const Game& g, u32 row, u32 types = ~0u);
+
     static bool heard(const Game& g, u32 pi, trigger::Trigger which) { return (g.players_[pi].listens >> which & 1) != 0; }
 
     // ---- a trigger each, in the order of CriteriaTriggers

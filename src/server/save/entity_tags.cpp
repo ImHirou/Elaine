@@ -22,6 +22,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
+#include "server/items/predicates.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/records/teams.hpp"
@@ -281,6 +282,9 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (flag(tag, "PersistenceRequired")) c.bits |= cold::kPersistent;
         if (flag(tag, "LeftHanded")) c.bits |= cold::kLeftHanded;
         if (flag(tag, "CanPickUpLoot")) c.bits |= cold::kPickUpLoot;
+        // "lootTable = input.read("DeathLootTable", LootTable.KEY_CODEC); lootTableSeed = input.getLongOr(.., 0)"
+        c.death_table = loot_name(tag.get("DeathLootTable"));
+        if (const nbt::Tag seed = tag.get("DeathLootTableSeed"); seed.numeric()) c.death_seed = seed.as_long();
         // "dropChances = input.read("drop_chances", DropChances.CODEC).orElse(DropChances.DEFAULT)"
         equipment::read_drop_chances(tag.get("drop_chances"), c.drop_chance);
         // "homeRadius = input.getIntOr("home_radius", -1); if (homeRadius >= 0) homePosition = input.read("home_pos",
@@ -610,7 +614,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
                    !equipment::default_drop_chances(c.drop_chance) || c.has_taker;
     if (c.villager_level || c.villager_settled || c.horse_variant || c.mount || c.llama_strength || c.safe_until || c.figure ||
-        c.from_bucket || !c.unread.empty() || !c.stew.empty() || c.tame || c.told_to_sit || c.owner.some)
+        c.from_bucket || !c.unread.empty() || !c.death_table.empty() || c.death_seed || !c.stew.empty() || c.tame ||
+        c.told_to_sit || c.owner.some)
         out.has_cold = true;
     return true;
 }
@@ -1222,6 +1227,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (info.mob) equipment::write_drop_chances(c->drop_chance, w);
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
+    if (!c->death_table.empty()) w.put_string("DeathLootTable", c->death_table);
+    if (c->death_seed) w.put_long("DeathLootTableSeed", c->death_seed);
     if (c->age && info.ageable) w.put_int("Age", age_of(row));  // "if (canBeABaby())"
     if (c->variant | c->sound) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);

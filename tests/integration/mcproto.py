@@ -790,6 +790,8 @@ class Client:
         self.particle_spells: list[tuple] = []
         # Of each VIBRATION particle: (from where, the block it goes to - or ("entity", its id, how far over its feet) -, in how many ticks)
         self.vibrations: list[tuple] = []
+        # Of every particle: (its name, its options as PARTICLE_OPTIONS reads them, overrideLimiter, alwaysShow), beside `particles`.
+        self.particle_options: list[tuple] = []
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
@@ -877,6 +879,19 @@ class Client:
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
         # Every move_vehicle: (x, y, z, yaw, pitch) - what it steers is there, and not where it said (handleMoveVehicle).
         self.vehicle_moves: list[tuple] = []
+        # What a command put on its screen (apply_shown_packet): the title and the line under it, as components, None for none; for how
+        # many ticks a title comes, stays and goes; the line over the hotbar that was said last - and each packet of those, as (its
+        # name, what it said), in the order they came.
+        self.title = self.subtitle = self.action_bar = None
+        self.title_times = (10, 70, 20)
+        self.title_log: list[tuple] = []
+        # The shaders its picture goes through (post_effects), None until it was told; and each time it was told.
+        self.post_effects: list[str] | None = None
+        self.post_effect_log: list[list[str]] = []
+        # The dialog that is open: the name of one of the registry, or one as it was written out; None for none. Each show_dialog, and
+        # None for each clear_dialog.
+        self.dialog = None
+        self.dialog_log: list = []
         self.damage_events: list[tuple] = []
         self.fights: list[int] = []            # player_combat_end: how many ticks each fight that is over was long
         self.hurt_from = None
@@ -1092,6 +1107,8 @@ class Client:
             self.apply_boss_packet(r)
         elif name in RECORD_PACKETS:
             self.apply_record_packet(name, r)
+        elif name in SHOWN_PACKETS:
+            self.apply_shown_packet(name, r)
         elif name == "move_vehicle":
             self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
             r.done()
@@ -1213,6 +1230,36 @@ class Client:
                 self.own_attributes = {}
             self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
+        r.done()
+
+    def apply_shown_packet(self, name: str, r: Reader) -> None:
+        """What a command puts on a client's screen, as ClientPacketListener and ClientCommonPacketListenerImpl take it: Hud.setTitle,
+        setSubtitle, setOverlayMessage; setTimes, of which a negative one is passed over; clearTitles, and resetTitleTimes (10, 70, 20);
+        LocalPlayer.setActivePostEffects; showDialog, clearDialog."""
+        if name == "post_effects":                      # a list of identifiers
+            assert self.entity_id is not None, "Cannot set player post effects before the player is created."
+            self.post_effects = [r.str() for _ in range(r.varint())]
+            self.post_effect_log.append(self.post_effects)
+        elif name == "show_dialog":                     # a holder: an id of minecraft:dialog + 1, or 0 and a tag
+            holder = r.varint()
+            self.dialog = DIALOG_NAMES[holder - 1] if holder else r.nbt()
+            assert holder or isinstance(self.dialog, dict), self.dialog
+            self.dialog_log.append(self.dialog)
+        elif name == "clear_dialog":
+            self.dialog = None
+            self.dialog_log.append(None)
+        else:
+            if name == "set_titles_animation":          # three ints
+                said = (r.i32(), r.i32(), r.i32())
+                self.title_times = tuple(new if new >= 0 else old for new, old in zip(said, self.title_times))
+            elif name == "clear_titles":                # whether the times are what they were at first
+                said = r.bool()
+                self.title = self.subtitle = None
+                self.title_times = (10, 70, 20) if said else self.title_times
+            else:                                       # a component
+                said = r.nbt()
+                setattr(self, {"set_title_text": "title", "set_subtitle_text": "subtitle", "set_action_bar_text": "action_bar"}[name], said)
+            self.title_log.append((name, said))
         r.done()
 
     def apply_boss_packet(self, r: Reader) -> None:
@@ -1834,6 +1881,10 @@ class Client:
 #
 # Each packet makes the model anew instead of changing it: `before = c.scores` stays what it was then, whatever comes after.
 
+# What a command shows (server/commands/shown.hpp), kept by apply_shown_packet().
+SHOWN_PACKETS = {"set_title_text", "set_subtitle_text", "set_action_bar_text", "set_titles_animation", "clear_titles", "post_effects",
+                 "show_dialog", "clear_dialog"}
+DIALOG_NAMES = load_registry("dialog")          # minecraft:dialog, by its ids
 RECORD_PACKETS = {"award_stats", "update_advancements", "select_advancements_tab", "recipe_book_add", "recipe_book_remove",
                   "recipe_book_settings", "place_ghost_recipe", "set_objective", "set_display_objective", "set_score",
                   "reset_score", "set_player_team"}
@@ -2395,6 +2446,9 @@ COMPONENT_READERS = {
     "kAdditionalTradeCost": Reader.svarint, "kCreativeSlotLock": _UNIT,
     "kCustomModelData": lambda r: ([r.f32() for _ in range(r.varint())], [r.bool() for _ in range(r.varint())],
                                    [r.str() for _ in range(r.varint())], [r.i32() for _ in range(r.varint())]),
+    # ItemAttributeModifiers: attribute, id, amount, operation, EquipmentSlotGroup, Display (2: a text behind it)
+    "kAttributeModifiers": lambda r: [(r.varint(), r.str(), r.f64(), r.varint(), r.varint(), r.nbt() if r.varint() == 2 else None)
+                                      for _ in range(r.varint())],
     "kTrim": lambda r: (_holder_reference(r), _holder_reference(r)), "kProvidesTrimMaterial": _holder_reference,
     "kProvidesBannerPatterns": _holder_set,
     "kLodestoneTracker": lambda r: ((r.str(), r.i64()) if r.bool() else None, r.bool()),
@@ -2613,22 +2667,22 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
-        # of the state; a BLOCK_CRUMBLE's: likewise; a TRAIL's: where it flies to, its colour, in how many ticks.)
+        # (Behind the id the options of its type, PARTICLE_OPTIONS; those of some are listed beside the particles, each by itself.)
         particle = r.varint()
-        trail = None
-        if particle == PARTICLE["kItem"]:
-            self.particle_items.append(_template(r))
-        if particle == PARTICLE["kBlock"]:
-            self.particle_blocks.append(r.varint())
-        if particle == PARTICLE["kBlockCrumble"]:
-            self.particle_crumbs.append(r.varint())
-        if particle == PARTICLE["kTrail"]:
-            trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
-        way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
-        if particle in (PARTICLE["kEffect"], PARTICLE["kInstantEffect"]):    # SpellParticleOption: a colour, a power
-            self.particle_spells.append((r.i32(), r.f32()))
+        kind = PARTICLE_NAMES[particle]
+        options = PARTICLE_OPTIONS[kind](r) if kind in PARTICLE_OPTIONS else ()
+        if kind == "minecraft:item":
+            self.particle_items.append(options)
+        if kind == "minecraft:block":
+            self.particle_blocks.append(options)
+        if kind == "minecraft:block_crumble":
+            self.particle_crumbs.append(options)
+        trail = options if kind == "minecraft:trail" else None
+        way = options if kind == "minecraft:vibration" else None
+        if kind in ("minecraft:effect", "minecraft:instant_effect"):
+            self.particle_spells.append(options)
         shown = (r.bool(), r.bool())
+        self.particle_options.append((kind, options, *shown))
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
         if trail:
@@ -2670,6 +2724,12 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
 
 
 Client.apply_menu_packet = _apply_menu_packet
+
+
+def custom_click(name: str, payload=None) -> bytes:
+    """ServerboundCustomClickActionPacket: an identifier, and within a length a tag, or the byte of none."""
+    tag = nbt(payload) if payload is not None else b"\x00"
+    return mc_str(name) + varint(len(tag)) + tag
 
 
 def java_round(v: float) -> int:
@@ -3277,6 +3337,25 @@ def read_vibration(r: Reader) -> tuple:
     kind = r.varint()
     assert kind in (0, 1), "a vibration on its way to neither a block nor an entity"
     return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
+
+
+# ParticleTypes.STREAM_CODEC, behind the type: what each type that has options writes of them (BlockParticleOption.streamCodec ...) - a
+# colour is an int, as is how much water a geyser has.
+PARTICLE_NAMES = load_names("items.hpp", "kParticleTypeNames")
+_colour = lambda r: (r.i32(),)                      # noqa: E731
+_spell = lambda r: (r.i32(), r.f32())               # noqa: E731
+PARTICLE_OPTIONS = {
+    **{f"minecraft:{name}": lambda r: r.varint() for name in ("block", "block_marker", "falling_dust", "dust_pillar", "block_crumble")},
+    **{f"minecraft:{name}": _colour for name in ("entity_effect", "tinted_leaves", "flash", "geyser", "geyser_plume")},
+    **{f"minecraft:{name}": _spell for name in ("dust", "effect", "instant_effect", "geyser_base", "geyser_poof")},
+    "minecraft:dust_color_transition": lambda r: (r.i32(), r.i32(), r.f32()),
+    "minecraft:dragon_breath": lambda r: (r.f32(),),
+    "minecraft:sculk_charge": lambda r: (r.f32(),),
+    "minecraft:shriek": lambda r: (r.varint(),),
+    "minecraft:item": lambda r: _template(r),
+    "minecraft:vibration": read_vibration,
+    "minecraft:trail": lambda r: ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint()),
+}
 
 
 def _debug_node(r: Reader) -> dict:

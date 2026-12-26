@@ -11,7 +11,9 @@ and hand the same to the hub for the other games (`Game::tell_everyone`, a playe
 over `players_`, which is one dimension's. **What a player decides the size of** is in a line only as `display_name`
 and `item_display_name` give it (`fits_a_line`: a name of four kilobytes at the most, nothing nested so deep that a client
 would close its connection over it); and a line that fits no frame is not sent (`try_write_packet`, `fits_stored`) -
-nor is one of a player's counted then. New cases go into the
+nor is one of a player's counted then. A text that a command shows elsewhere than in the chat - a title, what is over
+the hotbar - is no chat: whoever hides that is shown it all the same, and it is resolved for each who reads it as
+`/tellraw`'s is (`Game::Scores::resolved`, with the reader); a dialog's texts nobody resolves. New cases go into the
 talking part of `tools/vanilla/command_probe.py` before they are called done.
 
 ## Secure chat

@@ -137,6 +137,9 @@ struct Draws {
     i32 (*next_int)(void* user, i32 bound);  // RandomSource.nextInt(bound)
     float (*next_float)(void* user);         // RandomSource.nextFloat
 };
+// LootTable.fill, behind what it is filled with: getAvailableSlots, shuffleAndSplitItems and setItem - `stacks`, none of them
+// empty, into the slots that are, as the source says.
+void spread(std::vector<item::ItemStack>&& stacks, const Draws& r, bool (*next_bool)(void* user), item::ItemStack* slots, u32 n);
 // EnchantmentHelper.selectEnchantment(random, stack, cost, options): what an `item` whose ENCHANTABLE is worth `value`
 // (0: it has none - nothing, and no draw) gets for `cost` levels, out of gen::loot::kLists[`list`] in its order.
 // How many of `out` (kMostChosen at the most), the first chosen first.

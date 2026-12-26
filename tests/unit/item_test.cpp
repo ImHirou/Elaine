@@ -1104,6 +1104,36 @@ TEST(ComponentCodec, TextAndTags) {
     EXPECT_EQ(through(comp::kBlockEntityData, "{id:\"nothing\"}"), "malformed");
 }
 
+TEST(ComponentCodec, AttributeModifiers) {
+    const auto of = [](std::string_view more) {
+        return through(comp::kAttributeModifiers,
+                       "[{type:luck,id:\"a:b\",amount:2,operation:add_value" + std::string(more) + "}]");
+    };
+    const auto is = [](std::string_view more) {
+        return "[{amount:2.0d," + std::string(more) + "id:\"a:b\",operation:\"add_value\"";
+    };
+    EXPECT_EQ(of(""), is("") + ",type:\"minecraft:luck\"}]");
+    EXPECT_EQ(of(",slot:any,display:{type:default}"),
+              is("") + ",type:\"minecraft:luck\"}]");  // (what is so by itself is not said)
+    EXPECT_EQ(of(",slot:armor"), is("") + ",slot:\"armor\",type:\"minecraft:luck\"}]");
+    EXPECT_EQ(of(",display:{type:hidden}"), is("display:{type:\"hidden\"},") + ",type:\"minecraft:luck\"}]");
+    EXPECT_EQ(of(",display:{type:override,value:\"x\"}"),
+              is("display:{type:\"override\",value:\"x\"},") + ",type:\"minecraft:luck\"}]");
+    EXPECT_EQ(of(",display:{type:override}"), "malformed");
+    EXPECT_EQ(of(",slot:nonsense"), "malformed");
+    EXPECT_EQ(through(comp::kAttributeModifiers, "[]"), "[]");
+    EXPECT_EQ(through(comp::kAttributeModifiers, "[{type:nonsense,id:a,amount:1,operation:add_value}]"), "malformed");
+    // On the wire: the attribute (registry number), the id, the amount, the operation, the slots, how it is shown.
+    const Bytes two{0x40, 0, 0, 0, 0, 0, 0, 0};
+    const Bytes hidden = vi(1) + vi(3) + str("a:b") + two + vi(1) + vi(8) + vi(1);
+    expect_kept(comp::kAttributeModifiers, hidden, hidden);
+    expect_kept(comp::kAttributeModifiers, vi(1) + vi(3) + str("a:b") + two + vi(9) + vi(99) + vi(7),
+                vi(1) + vi(3) + str("a:b") + two + vi(0) + vi(0) + vi(0));  // ByIdMap's ZERO, of what is none of them
+    EXPECT_EQ(read_value(comp::kAttributeModifiers, vi(1) + vi(3) + str("a:b") + Bytes{0x40, 0}), Verdict::kMalformed);
+    EXPECT_EQ(read_value(comp::kAttributeModifiers, vi(1) + vi(999) + str("a:b") + two + vi(0) + vi(0) + vi(0)),
+              Verdict::kMalformed);
+}
+
 TEST(ComponentCodec, Records) {
     EXPECT_EQ(through(comp::kEnchantments, "{sharpness:5,\"minecraft:unbreaking\":3}"),
               "{\"minecraft:sharpness\":5,\"minecraft:unbreaking\":3}");
@@ -1715,6 +1745,21 @@ TEST(ComponentHash, ComponentsAsTheirCodecsEncodeThem) {
     EXPECT_EQ(component_hash(comp::kCustomData, "{a:1b,l:[1,\"x\"]}"), 0x9b575913u);
     // Lines of two kinds: no wrapper is hashed.
     EXPECT_EQ(component_hash(comp::kLore, "[\"a\",{text:\"b\",bold:true}]"), 0xe50417e1u);
+}
+
+// A text is hashed as its Codec encodes it, whose bytes are booleans - but for what a click hands on, which is a tag type for
+// type (ExtraCodecs.NBT, CompoundTag.CODEC: NbtOps.convertTo, "outOps.createByte(value)"). The numbers: mcproto.py's hash_ops,
+// which has a boolean and a byte for two things.
+TEST(ComponentHash, WhatAClickHandsOnKeepsItsBytes) {
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:{a:2b}}}"), 0xeb7ca5b9u);
+    EXPECT_NE(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:{a:1b}}}"), 0xeb7ca5b9u);
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,bold:1b,click_event:{action:custom,id:a,payload:1b}}"), 0x4ecfe626u);
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:[1b,s,{b:0b}]}}"), 0xb7792b59u);
+    EXPECT_EQ(
+        component_hash(comp::kCustomName,
+                       "{text:x,click_event:{action:show_dialog,dialog:{type:notice,title:T,pause:0b,action:{label:G,action:{"
+                       "type:\"dynamic/custom\",id:a,additions:{a:1b}}}}}}"),
+        0x7dea33cau);
 }
 
 TEST(ComponentHash, AHashedPatchNamesAStacksPatch) {

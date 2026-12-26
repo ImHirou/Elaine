@@ -22,6 +22,7 @@
 //   * the composter as a container (WorldlyContainerHolder).
 #include "item/food.hpp"
 #include "server/game.hpp"
+#include "server/items/slots.hpp"
 #include "server/redstone/redstone.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -223,6 +224,26 @@ bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
     return item::is_fuel(stack) ||
            (stack.item() == proto::gen::item::kBucket && c.furnace->items[Furnace::kFuel].item() != proto::gen::item::kBucket);
 }
+}  // namespace
+
+// Container.canPlaceItem, of the block alone: of a double chest the half that stands there. (A shulker box refuses another only
+// through a face.)
+bool Game::Slots::OfBlock::takes(i32 number, const ItemStack& stack) {
+    u32 kind = 0, entry = 0;
+    const std::span<ItemStack> all = stacks(kind, entry);
+    if (number < 0 || static_cast<usize>(number) >= all.size()) return false;
+    if (kind == block_kind::kShulkerBox) return true;
+    ContainerView c;
+    c.kind = kind, c.count = 1, c.size = static_cast<u32>(all.size()), c.part[0] = all.data();
+    if (kind == block_kind::kFurnace)
+        c.furnace = &g.furnaces_[entry];
+    else if (kind == block_kind::kCrafter)
+        c.crafter = &g.chests_[entry];
+    return can_place(c, static_cast<u32>(number), stack);
+}
+
+namespace {
+
 // WorldlyContainer.canTakeItemThroughFace: out of a furnace's bottom its fuel slot gives only buckets.
 // Container.canTakeItem(into, ...), of the two that mind who takes: a jukebox gives its disc to what has an empty
 // slot, a chiseled bookshelf a book to what has one - or a stack of the same that has room for it.

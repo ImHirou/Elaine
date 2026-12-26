@@ -28,7 +28,7 @@ using nb::Bytes;
 Bytes f(std::string_view name, u32 bits) { return nb::entry(5, name, nb::be32(bits)); }  // a float, by its bits
 constexpr u32 kOne = 0x3F800000;
 
-// `tag` as custom_particle: read, and whether this server reads its options.
+// `tag` as custom_particle: read, and whether this server reads all there is in it.
 bool read(const Bytes& tag, server::Particle& out) {
     nbt::Doc doc;
     const Bytes root = nb::root(10, tag);
@@ -62,6 +62,13 @@ TEST(Particles, AreAsTheirCodecsHaveThem) {
     expect_particle(nb::compound({nb::s("type", "dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}),
                     {21, 0, 0xFF, 0, 0, 0x3F, 0x80, 0, 0},
                     nb::compound({nb::s("type", "minecraft:dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}));
+    // ItemParticleOption (item 57): an ItemStackTemplate - the name of an item, or a stack - as ItemStackTemplate.STREAM_CODEC
+    // has it.
+    expect_particle(nb::compound({nb::s("type", "item"), nb::s("item", "stone")}), {57, 1, 1, 0, 0},
+                    nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone")})}));
+    expect_particle(
+        nb::compound({nb::s("type", "item"), nb::c("item", {nb::s("id", "stone"), nb::i("count", 3)})}), {57, 1, 3, 0, 0},
+        nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone"), nb::i("count", 3)})}));
 }
 
 TEST(Particles, WhatTheCodecRefusesIsNone) {
@@ -75,9 +82,11 @@ TEST(Particles, WhatTheCodecRefusesIsNone) {
         EXPECT_TRUE(read(bad, p));
         EXPECT_TRUE(p.none());
     }
-    // One whose options are not read here is said to be so, and not dropped in silence.
-    EXPECT_FALSE(read(nb::compound({nb::s("type", "item"), nb::s("item", "stone")}), p));
-    EXPECT_FALSE(read(nb::compound({nb::s("type", "vibration")}), p));
+    // An item, a vibration, a trail and a geyser without what they are asked for.
+    for (const char* type : {"item", "vibration", "trail", "geyser", "geyser_base"}) {
+        EXPECT_TRUE(read(nb::compound({nb::s("type", type)}), p)) << type;
+        EXPECT_TRUE(p.none()) << type;
+    }
 }
 
 TEST(Particles, MadeWithAColourOrAPower) {

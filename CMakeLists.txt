@@ -457,6 +457,7 @@ add_library(core STATIC
   src/item/components.cpp
   src/item/bundle.cpp
   src/item/codec.cpp
+  src/item/dialog.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
   src/item/tool.cpp
@@ -493,6 +494,12 @@ add_library(core STATIC
   src/server/items/loot.cpp
   src/server/items/item_modifier.cpp
   src/server/items/slot_source.cpp
+  src/server/items/predicates.cpp
+  src/server/items/loot_numbers.cpp
+  src/server/items/loot_conditions.cpp
+  src/server/items/loot_table.cpp
+  src/server/items/loot_level.cpp
+  src/server/items/jar_loot.cpp
   src/server/items/slots.cpp
   src/entity/store.cpp
   src/entity/purses.cpp

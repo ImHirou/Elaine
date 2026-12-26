@@ -266,7 +266,7 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     // playerDestroy is Block's for air, which costs the breath of it and drops nothing.)
     const bool dropped = double_plant(world::block_info_of(adjusted).kind);
     mined_.clear();
-    if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
+    if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_, 0, nullptr, pi);
     // (BeehiveBlock.playerDestroy lets the bees of the block entity it was handed out: taken here, before it is gone.)
     hive_leaving_ = {};
     if (can_destroy && world::block_info_of(adjusted).kind == block_kind::kBeehive)
@@ -311,7 +311,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
             prevent_drop_from_bottom_part(pi, pos, state);
         } else if (kind != block_kind::kDoor) {
             mined_.clear();
-            block_drops(state, pos, players_[pi].menu.inv.selected_item(), true, mined_);
+            block_drops(state, pos, players_[pi].menu.inv.selected_item(), true, mined_, 0, nullptr, pi);
             for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
             mined_.clear();
             spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());

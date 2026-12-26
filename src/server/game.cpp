@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/custom_click.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -488,6 +489,7 @@ void Game::run() {
         // ...and what is told of its advancements comes when all else of that tick has happened (flushDirty): TICK, LEVITATION,
         // from where it falls and what it rides through are asked in sync_menus, each player's behind its menu.
         if (UNLIKELY(!advancements_changed_.empty())) tell_advancements();
+        if (UNLIKELY(post_effects_changed_)) tell_post_effects();  // "if (postEffectsDirty) sendPostEffects()", the last of it
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
@@ -1315,6 +1317,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         ents_.set_score(pi, saved->score);
         p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
+        p.post_effects = saved->post_effects;  // ...post_effects
         p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
         // ...entered_nether_pos and last_explosion_impact_pos (what blew up is in no file: null), and LivingEntity's impulse
         p.deeds.left_for_nether = saved->left_for_nether, p.deeds.thrown_at = saved->thrown_at;
@@ -1478,6 +1481,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     if (UNLIKELY(!asks_for_chunks(pi))) place_ticket(pcx_[pi], pcz_[pi], 3, 20);
     bars_for(pi);             // "server.getCustomBossEvents().onPlayerConnect(player)"
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
+    send_post_effects(pi);    // "player.sendPostEffects()"
     // ServerPlayer.initInventoryMenu: the whole menu - and first, as its listener is added, everything that is in it.
     Criteria::look(*this, pi);
     p.menu.send_all(out(pi), p.threshold);
@@ -1750,9 +1754,10 @@ void Game::respawn(u32 pi) {
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
     send_experience(pi);            // (the new player's: none)
     p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
-    // (sendActivePlayerEffects: one that died has none. No post effects.)
+    // (sendActivePlayerEffects: one that died has none.)
     if (whole) send_active_effects(pi);
-    send_level_info(pi);  // the clocks, the spawn once more, the rain, the level begins to load, how it ticks
+    send_post_effects(pi);  // ("player.addPostEffect(postEffect)", of each it had: it keeps them)
+    send_level_info(pi);    // the clocks, the spawn once more, the rain, the level begins to load, how it ticks
     send_permission_level(pi);
     // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
@@ -1947,6 +1952,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.enchant_seed = p.enchant_seed;
     d.seen_credits = p.seen_credits;
     d.warnings = p.warnings;
+    d.post_effects = p.post_effects;
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
     d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
     if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
@@ -2637,6 +2643,13 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kDebugSubscriptionRequest: {
             const auto r = sb::DebugSubscriptionRequest::decode(rd, gen::debug_subscription::kCount);
             if (rd.ok &= r.ok; rd.done()) on_debug_subscription_request(pi, r);
+            break;
+        }
+        case sbid::kCustomClickAction: {
+            const auto c = sb::CustomClickAction::decode(rd);
+            if (rd.ok &= readable(c); rd.done())
+                LOG_DEBUG("%s sent the custom click action %.*s:%.*s", p.name.c_str(), static_cast<int>(c.id.ns.size()),
+                          c.id.ns.data(), static_cast<int>(c.id.path.size()), c.id.path.data());
             break;
         }
         case sbid::kAttack: {

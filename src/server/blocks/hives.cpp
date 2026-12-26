@@ -573,7 +573,7 @@ Game::Used Game::use_hive(u32 pi, BlockPos pos, BlockState state, const ItemStac
     if (held.item() == gen::item::kShears) {
         // dropHoneycomb: the HARVEST_BEEHIVE table, each stack popped out of the hive
         std::vector<ItemStack> combs;
-        block_drops(state, pos, held, true, combs, gen::loot::kHarvestBeehive);
+        block_drops(state, pos, held, true, combs, gen::loot::kHarvestBeehive, nullptr, pi);
         for (ItemStack& stack : combs) pop_resource(pos, std::move(stack));
         play_sound(gen::sound::kBlockBeehiveShear, cb::Sound::kSourceBlocks, px, py, pz, 1.0f, 1.0f);
         hurt_and_break(pi, hand, 1);

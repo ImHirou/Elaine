@@ -38,12 +38,16 @@ with the new command's cases and compare with the vanilla server before it is ca
 **A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
 is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
 (`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
-names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
-or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
-new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part. What such a
-value nests is looked at once for each level (a line is read again for every letter of it: `command_suggestion`), no deeper than
-`resource_or_id` lets it; and what it may cost to carry out is known, and refused, before anything is done (`ItemModifier::rounds`,
-`item::kMaxPatchBytes` while a stack is put together, `Slots::kMostPacked`).
+names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot
+table, a condition, a modifier or a number that a line names or writes out** is an argument type of `ResourceOrIdArgument`'s (`loot_table`,
+`loot_predicate`, `loot_modifier`, `int_provider`, `float_provider`; `parse_loot` in `command_args.cpp`): a name is held against what the packs
+and the jar have as it is read, and what is behind it is found when the line runs - by `Game::Tables` (`mining-and-loot.md`, "Tables that are
+read while the server runs"). What such a value nests is looked at once for each level (a line is read again for every letter of it:
+`command_suggestion`), no deeper than `resource_or_id` lets it; what it costs to carry out is counted down as it is carried out
+(`LootContext::pay`), and a line that comes to the end of it is refused - so what changes slots is tried on copies first (`/item modify`),
+as a stack put together stops at `item::kMaxPatchBytes` and what is brought from elsewhere at `Slots::kMostPacked`. **What an item predicate
+asks** (`stone[damage=3,count~{min:2}]`) is `item_predicate.cpp`; `ItemArg::test` takes a stack, never an item's number: it may ask for more
+than that.
 
 **What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
 the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed
@@ -63,6 +67,32 @@ behind the last of them, and a `cmd::Source` whose `dimension` may be another th
 sent to that dimension's game and run there (`Errand::kRun`) - but for the handlers `Game::reaches_across` lists,
 which do something of their own with a level that is not theirs (`/teleport` sends its targets there). The rest of
 `/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
+
+**What a command shows** - `/title`, `/posteffect`, `/dialog`, `/particle` (`server/commands/shown.hpp`; a file each). The first three do
+something to one player after another: a `Shown::Deed` says what is done to each and what is said of one and of many, and
+`Commands::show` carries it out on those who are here; a new command that shows something to its targets is another Deed. A
+particle is of one level: `viewers` is read, not acted on (`selectors_of`), and the game of the line's level alone asks who of them is
+near. What is the same for all of them is encoded once (`Shown::send_same`).
+- **A particle with its options** is `server/save/particle_tags.*`, for the argument, a cloud's tag and whatever comes: `read_particle_options`
+  has a case for each class of options there is (`gen_effects.PARTICLE_OPTIONS`: a class that is new stops the generator), and a packet
+  takes it ready-made (`cb::LevelParticles::made`).
+- **A dialog** is `item/dialog.*`, both ways at once as `text::transcode` is a component's: `dialog_from_nbt` where a `Holder<Dialog>`
+  stands (a click event's, by `text::set_dialogs`), `inline_dialog_from_nbt` where one is written out. A field is written in the order of
+  its codec's `group()`, "type" last, and one that is as its default is left out: `nbt::write_map_order` makes vanilla's bytes of that. A
+  new type, body, input or action is a case there, with a line in `tests/unit/commands/show_test.cpp` and one in the probe.
+- **A player's post effects** are changed by the command alone and told by `send_post_effects`: whole, with the tick they changed in, and
+  to whoever joins, comes back or is in a new level, though there be none.
+- What a client makes of a dialog's button that runs a command, and of a click in a text, is `chat_command`, with its player's rights
+  (`ClientPacketListener.sendUnattendedCommand`): at once where the line is in order; when the player has said yes, where it cannot be
+  read, or not without permissions (`FLAG_RESTRICTED` in the tree); and never where it has a message argument (`/msg`, `/say`, `/me`): that
+  would have to be signed, so the player is offered it for the chat box. A `run_command` on a **sign** is another matter: the server
+  runs it, as a game master. A `custom` button is `custom_click_action`, which `server/custom_click.hpp` reads as vanilla bounds it and
+  nobody acts on: it is there for plugins.
+- **What a client makes or counts by has an end here**, where vanilla has none: `columns` of a dialog (`kMostColumns`), the particles of a line
+  (`kMostParticles`), the water of a geyser (`kMostWater`) - far above what anybody uses, and refused in words of our own. Whoever writes
+  such a thing shows it to somebody else: a new number is looked up in the client's jar first.
+- What is wrong with a particle or a dialog is said in words of our own behind vanilla's key; DataFixerUpper's are not ours to repeat.
+- Compared by `records_probe.py -k show_` (`tools/vanilla/record_steps/show.py`).
 
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in

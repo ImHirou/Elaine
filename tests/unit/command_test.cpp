@@ -596,11 +596,11 @@ TEST(CommandArguments, ItemsAndTags) {
     item = {};
     cursor = 0;
     ASSERT_TRUE(cmd::parse_item("#minecraft:planks", cursor, true, item, err));
-    EXPECT_TRUE(item.test(world::find_item("minecraft:oak_planks")));
-    EXPECT_FALSE(item.test(world::find_item("minecraft:stone")));
+    EXPECT_TRUE(item.test(item::ItemStack(world::find_item("minecraft:oak_planks"), 1)));
+    EXPECT_FALSE(item.test(item::ItemStack(world::find_item("minecraft:stone"), 1)));
     cursor = 0;
     ASSERT_TRUE(cmd::parse_item("*", cursor, true, item, err));
-    EXPECT_TRUE(item.test(1));
+    EXPECT_TRUE(item.test(item::ItemStack(1, 1)));
 
     std::vector<u16> members;
     EXPECT_TRUE(cmd::tag_members("minecraft:block", "minecraft:snow", members));
