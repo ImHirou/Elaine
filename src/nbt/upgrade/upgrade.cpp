@@ -41,8 +41,9 @@ std::string_view name_of(Said::Kind kind) {
 namespace {
 
 // What there is in a tag, for the steps that can be left out: the types of all in it, and its names - of things and of entries -
-// as bits of a filter. Most of a hundred and fifty steps are for something that is not there: a chest of 27 stacks with tags
-// takes half as long for it.
+// as bits of a filter. Most of 177 steps are for something that is not there. Fifty chests of 27 stacks with tags among 5000
+// blocks, from 1.20.1: 15 ms with it (a laptop beside other work, 2026-12-26), some four times that when every step went through
+// every stack.
 struct Seen {
     static constexpr u32 kBits = 1024;
     u32 types = 0;
@@ -140,8 +141,10 @@ void bring_up(Ref ref, Tree& t, i32 from, Said& said) {
         Walk{step.changes ? step.key - 1 : step.key, bit(step.ref),
              [](void* self, Ref r, Tree& e) { static_cast<Running*>(self)->on(r, e); }, &running}
             .go(ref, t);
-        // (What a text was unflattened to is read for the first time.)
-        if (running.ran) seen = look_over(ref, t, step.key, step.run == unflatten_text_component, nullptr);
+        // (What these made of a text is read by the schema of what it is now: a name in it gets its namespace, a stack that was a
+        // name becomes one. The other fixes that write and read again have nothing in their hands that was not read before.)
+        const bool reads = step.run == unflatten_text_component || step.run == text_component_hover_and_click_event;
+        if (running.ran) seen = look_over(ref, t, step.key, reads, nullptr);
     }
 }
 

@@ -286,7 +286,7 @@ void name_entry(Tree::Entry& e, u32 hash, std::string_view name) {
     store_le<u32>(e.name_, hash);
     store_le<u16>(e.name_ + 4, static_cast<u16>(name.size()));
     if (name.size() <= Tree::Entry::kNear) {
-        std::memcpy(e.name_ + 6, name.data(), name.size());
+        copy_bytes(e.name_ + 6, name.data(), name.size());
         return;
     }
     void* const p = block(nullptr, name.size());

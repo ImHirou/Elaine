@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Item stacks with components (1.20.5 on), and components wherever they are.
 #include <algorithm>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "nbt/upgrade/json.hpp"
@@ -62,36 +64,32 @@ void item_custom_name_to_override(Tree& t, const Step&, Said&) {
 // AttributeModifierIdFix.fixModifiers: a UUID and a name are one id, and two of the same are one modifier.
 void fix_modifiers(Tree& modifiers) {
     if (modifiers.type() != kList) return;
-    std::vector<std::string> ids;
+    std::unordered_map<std::string, usize> places;  // (a file may hold a million of them)
     Tree to = list();
     const auto put = [&](std::string id, Tree& m, bool add) {
+        const auto [at, is_new] = places.try_emplace(std::move(id), places.size());
+        if (!is_new && add) {
+            Tree& had = elements(to)[at->second];
+            set(had, "amount", of_double(double_or(get(had, "amount"), 0) + double_or(get(m, "amount"), 0)));
+            return;
+        }
         drop(m, "uuid");
         drop(m, "name");
-        const auto at = std::ranges::find(ids, id);
-        Tree* const had = at == ids.end() ? nullptr : &elements(to)[static_cast<usize>(at - ids.begin())];
-        if (had && add) {
-            set(*had, "amount", of_double(double_or(get(*had, "amount"), 0) + double_or(get(m, "amount"), 0)));
-            return;
-        }
-        set(m, "id", text(id));
-        if (had) {
-            *had = std::move(m);
-            return;
-        }
-        ids.push_back(std::move(id));
-        push(to, std::move(m));
+        set(m, "id", text(at->first));
+        if (is_new)
+            push(to, std::move(m));
+        else
+            elements(to)[at->second] = std::move(m);
     };
     for (Tree& m : elements(modifiers)) {
-        if (ids.size() >= 1024) break;  // (each is looked for among all: a file may hold a million)
         if (m.type() != kCompound) continue;
         i32 uuid[4];
         const bool has_uuid = four_ints(get(m, "uuid"), uuid);
         const std::string by = has_uuid ? uuid_text(uuid) : std::string();
-        const sv by_name = mapped(proto::gen::upgrade::kModifierOfName, text_or(get(m, "name")));
         if (const sv known = mapped(proto::gen::upgrade::kModifierOfUuid, by); !known.empty())
             put(std::string(known), m, false);
-        else if (!by_name.empty())
-            put(std::string(by_name), m, true);
+        else if (const sv name = mapped(proto::gen::upgrade::kModifierOfName, text_or(get(m, "name"))); !name.empty())
+            put(std::string(name), m, true);
         else
             put("minecraft:" + (has_uuid ? by : std::string("unknown")), m, false);
     }
