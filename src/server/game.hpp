@@ -1600,7 +1600,7 @@ class Game {
     void grow_up_due();
     bool growing_up_ = false;  // ...is making somebody grown up, whose tick that ends is still to come
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
-    bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
+    bool find_free_position(const double centre[3], const double reach[3], const double size[3], world::Who who, double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
     struct GrowingUp {
         u64 at;  // entity::Cold::grows_entered: when it is grown, as it was as this was entered (it may have waited since)
@@ -2551,6 +2551,7 @@ class Game {
     void dismount_location(u32 vehicle, u32 row, double at[3]);
     double floor_height(proto::BlockPos at, bool climbs = false) const;
     bool can_dismount_to(u32 row, const double at[3], u32 pose, float width = 0.0f) const;
+    world::Who who_asks(u32 row) const;
     void dismount_to(u32 row, const double at[3]);  // dismountTo: a player's client is told, and its rotation kept
     // The tick of who sits on something is its vehicle's to begin (ServerLevel.tickPassenger): behind the vehicle's own, in
     // order. `slot`: a vehicle that has had its tick.

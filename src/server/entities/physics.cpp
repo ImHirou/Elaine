@@ -350,7 +350,7 @@ void Game::tick_entities() {
 // shape that is left for its nearest point (VoxelShape.closestPointTo). Here the same box is cut along the same
 // planes into cells, and the nearest point of the free ones taken - the same place, but where two are as near:
 // then it is the first in x, y, z.
-bool Game::find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]) {
+bool Game::find_free_position(const double centre[3], const double reach[3], const double size[3], world::Who who, double to[3]) {
     double lo[3], hi[3];
     for (u32 a = 0; a < 3; ++a) lo[a] = centre[a] - reach[a], hi[a] = centre[a] + reach[a];
     // The collision boxes within reach of them ("allowedCenters.bounds().inflate(sizeX, sizeY, sizeZ)"), each grown
@@ -367,7 +367,7 @@ bool Game::find_free_position(const double centre[3], const double reach[3], con
     std::vector<world::Aabb> boxes;
     world::block_collision_boxes(
         world_, {{lo[0] - size[0], lo[1] - size[1], lo[2] - size[2]}, {hi[0] + size[0], hi[1] + size[1], hi[2] + size[2]}}, boxes,
-        {}, true);
+        who, true);
     for (const world::Aabb& box : boxes) {
         Grown g;
         bool near = true;

@@ -193,7 +193,8 @@ void Game::dismount_vehicle(u32 row, u32 vehicle) {
             const double centre[3] = {to[0] + 0.0, to[1] + half, to[2] + 0.0};
             const double reach[3] = {w / 2.0, h / 2.0, w / 2.0}, box[3] = {w, h, w};
             double free[3];
-            if (find_free_position(centre, reach, box, free)) to[0] = free[0], to[1] = free[1] - half, to[2] = free[2];
+            if (find_free_position(centre, reach, box, who_asks(row), free))
+                to[0] = free[0], to[1] = free[1] - half, to[2] = free[2];
         }
     } else {
         dismount_location(vehicle, row, to);
@@ -430,18 +431,21 @@ double Game::floor_height(BlockPos at, bool climbs) const {
 // Whoever stands there is nothing to it, nor is what else is a wall; but it has to be within the world border. `width`: another
 // than its own.
 bool Game::can_dismount_to(u32 row, const double at[3], u32 pose, float width) const {
-    const bool player = row < players_.size();
-    PoseSize size = player ? pose_size(pose) : size_of(row);
+    PoseSize size = row < players_.size() ? pose_size(pose) : size_of(row);
     if (width != 0.0f) size.width = width;
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
+    return world::no_collision(world_, box, world::kAskSections, who_asks(row)) && box_in_border(box);
+}
+
+// CollisionContext.of(entity), of whoever it is, where it is.
+world::Who Game::who_asks(u32 row) const {
     const u32 slot = ents_.slot[row];
+    if (row < players_.size()) return phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
+    if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
+        return phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
     world::Who who;
     who.somebody = true, who.bottom = ents_.y[row];
-    if (player)
-        who = phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
-    else if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
-        who = phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
-    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
-    return world::no_collision(world_, box, world::kAskSections, who) && box_in_border(box);
+    return who;
 }
 
 // getDismountLocationForPassenger, of the vehicle's class: beside it, where there is a floor and room - for a player that stands,
