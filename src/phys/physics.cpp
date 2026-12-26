@@ -1458,10 +1458,8 @@ bool went_astray(World& w, const Kind& k, const Motion& was, const Motion& now, 
     return world::collides_anew(w.blocks, there, old, w.near, who);
 }
 
-// "xDist = targetX - getX(); yDist = targetY - getY(); if (yDist > -0.5 || yDist < 0.5) yDist = 0.0; ...; movedDist = xDist *
-// xDist
-// + yDist * yDist + zDist * zDist; if (movedDist > 0.0625)" - every number is over the one or under the other: how high it got is
-// not asked.
+// "xDist = targetX - getX(); yDist = targetY - getY(); if (yDist > -0.5 || yDist < 0.5) yDist = 0.0; ... if (movedDist >
+// 0.0625)": every number is over the one or under the other, so how high it got is not asked.
 ALWAYS_INLINE bool beside(const double at[3], const double to[3]) {
     const double x = to[0] - at[0], z = to[2] - at[2];
     return x * x + 0.0 + z * z > 0.0625;
@@ -1473,13 +1471,13 @@ void steered_goes(World& w, const Kind& k, Motion& now, Body& b, const double go
     const Motion was = now;
     const double way[3] = {to[0] - good[0], to[1] - good[1], to[2] - good[2]};
     const bool held = b.stuck[0] != 0 || b.stuck[1] != 0 || b.stuck[2] != 0;
-    look_along(w, k, was.pos, to);
+    const bool from_there = was.pos[0] == good[0] && was.pos[1] == good[1] && was.pos[2] == good[2];
+    if (LIKELY(from_there)) look_along(w, k, was.pos, to);
     w.scratch.collide.colliders.clear();
     move(w, k, now, b, way[0], way[1], way[2]);
     check.wrong = !check.excused && beside(now.pos, to);
     // (Its way was looked at, and nothing stands about it: nor where that ends, unless it is no way from here to there.)
-    const bool clear = !held && !check.wrong && w.scratch.collide.colliders.empty() && was.pos[0] == good[0] &&
-                       was.pos[1] == good[1] && was.pos[2] == good[2];
+    const bool clear = !held && !check.wrong && w.scratch.collide.colliders.empty() && from_there;
     check.put_back = !clear && went_astray(w, k, was, now, b, to, check.wrong);
 }
 

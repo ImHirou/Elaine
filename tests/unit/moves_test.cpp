@@ -177,7 +177,9 @@ std::vector<BlockState> every_shape() {
         const gp::Material& of = gp::kMaterials[p >> gp::kMaterialShift];
         if (of.flags & gp::kMovingShape) continue;  // (a piston's, a shulker box's: whoever keeps the block entity says)
         if ((p & gp::kShapeMask) == gp::kShapeNone && of.inside == 0) continue;
-        seen.emplace(std::pair{static_cast<u32>(state::collision_of(static_cast<BlockState>(s))), p}, static_cast<BlockState>(s));
+        // (One that is dry, where there is one: who swims is not stopped by a step.)
+        BlockState& of_these = seen[{static_cast<u32>(state::collision_of(static_cast<BlockState>(s))), p}];
+        if (of_these == kAir || (fluid_of(of_these) && !fluid_of(static_cast<BlockState>(s)))) of_these = static_cast<BlockState>(s);
     }
     std::vector<BlockState> all;
     for (const auto& [key, s] : seen) all.push_back(s);

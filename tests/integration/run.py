@@ -111,6 +111,7 @@ class Server:
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false",
+                "allow-flight": "true",     # (the test client has no weight: @test(allow_flight="false"), of who is to be put out for it)
                 "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
@@ -19627,8 +19628,8 @@ def a_player_falls_off_a_ladder():
         settle(a, b)
 
         # A fall that is not over goes with who leaves: five blocks of it, ended when it is back.
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 6, 3.5, 0))
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 1, 3.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 6, 9.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 1, 9.5, 0))
         settle(a, b)
         b.close()
         settle(a, ticks=6)
@@ -19636,7 +19637,7 @@ def a_player_falls_off_a_ladder():
         join(c, "Bob")
         c.send("player_loaded")
         settle(a, c, ticks=6)
-        c.send("move_player_pos", struct.pack(">dddB", 3.5, by, 3.5, 1))
+        c.send("move_player_pos", struct.pack(">dddB", 9.5, by, 9.5, 1))
         settle(a, c)
         assert c.health == 17.0, c.health            # six blocks in all: three points
     finally:

@@ -313,10 +313,48 @@ There is one, the entity table's (`Entity.deltaMovement`), and what changes it d
   rule), and leaves the ground for its next travel to find. And `Game::reset_position`, where vanilla resets what the connection
   holds for the player's place (`Player::first_good`) - or a tick of the player's own takes it back to where that began
   (`Game::go_back`), and its client's answer is held against where it stood before;
-- its client may say that it is so far from where its tick on the server began and no further: ten blocks, seventeen of who
-  glides, beyond what that velocity takes it - `phys::too_quick`, vanilla's "moved too quickly!" with its numbers. What is
-  further is not taken, and its client is put back (`Game::moved_too_quickly`). A scenario goes far by `Client.go`, which takes
-  it ten blocks a tick, or by `/tp`; and the game rule `player_movement_check` lets anybody say anything: what looks along a
-  player's way needs an end of its own all the same;
+- how far its client may say that it is, by the velocity the server knows of too, is the first of the checks below; the game rule
+  `player_movement_check` lets anybody say anything: what looks along a player's way needs an end of its own all the same;
 - its velocity is bounded where it is used (`phys::kFastest`), because a travel reads every block of the box it goes through; and
   what its client adds to it by itself, jump by jump, has an end in each tick of the server's (`phys::kJumpPushes`).
+
+## What a client says of its place
+
+`ServerGamePacketListenerImpl.handlePlayerPositionChange` (`Game::on_move`), in its order. A packet is taken whole or not at all.
+
+1. **Too far** - `phys::too_quick`, "moved too quickly!": ten blocks from where the player's tick on the server began, seventeen of who
+   glides, beyond what its velocity takes it. A game rule says whether anybody asks, and a game that stands does not.
+2. **Through something** - `phys::player_moved`: the server moves the body along the same way by its own world (`Entity.move`: what held
+   it, an edge it sneaks at, the blocks, who is a wall, the border, a step up). Where that ends more than a quarter of a block *beside* the
+   client's word it "moved wrongly!" - how high it got is not asked, of nobody: a client may say that it went through a ceiling. Nobody says
+   that of a creative player nor for two seconds behind a gust or a mace's blow (`Checked::excused`), **and that is all they are spared**.
+3. **Is it put back?** (`went_astray`) If it moved wrongly and was in nothing before; or if it would be in anything that it was not in -
+   however little it went, creative or not. So who had a block set on it gets out as it likes, a creative player goes through a wall and
+   stands in none, and no game rule changes any of it. Only who watches is not asked. The border is in the way of the second and
+   unknown to the third, and to that powder snow and scaffolding have no shape (`world::Who::placing`).
+4. **Put back** (`Game::put_back`): it is where the packet found it, turned as it said, still, its legs of this tick forgotten
+   - its jump, its step and the ground under it are as the server's own move left them, and if it says that it stands its fall is over
+   there. Then nothing it says of its place counts until it has answered (`awaits_answer`: asked again if it goes on for twenty ticks). The
+   answer is a place like any other, and held to the same.
+5. **In the air** - `clientIsFloating`, `Game::floats`: it did not fall in this packet, stood on nothing before it, and no block that is
+   not air is within a sixteenth of it or half a block under it - and it may not fly, does not rise, glide or spin. It is the *second* word
+   that says so: by the first it left the ground. `tick_aloft` counts the server's ticks, those of a frozen game too, whether the client says
+   anything more or not, and after eighty - more of who weighs less - it is out: "multiplayer.disconnect.flying". `allow-flight` in
+   `server.properties` lets anybody; `/tp` begins the count anew (`resetFlyingTicks`), another teleport does not.
+
+What a player steers is held to the same by `Game::on_move_vehicle` (`riding.md`).
+
+- **It costs one look at the blocks** a packet, about a dozen cells: where nothing stands anywhere about the way (`CollideScratch::colliders` is
+  empty) nothing stands where it ends, and the third question is not asked. What the sections there hold is asked once for all of a packet
+  (`look_along`). A long way - a rule may allow any - is looked at axis by axis (`kCellsAtOnce`), one of more than 231 blocks not at all:
+  only whether it ends in something. (`bench "physics: a player's packet"`.)
+- **Nobody honest may be put back who is not on vanilla.** So whatever changes a shape, what a body is to it, how a player is moved between two
+  packets (a piston, a lid) or when it learns its pose is felt by every player who is near, and is run through what holds this:
+  `Shapes.NobodyWhoGoesByTheRulesIsPutBack` (every shape there is, by a client's own physics, a packet a tick and five at once),
+  `Moves.OneLookSaysWhatTheLongWayRoundDoes`, the scenarios `moves_*`, and `records_probe.py -k moves` - the same walks and the same lies on
+  both servers.
+- **A client that has a body** is `tests/integration/body.py`: a player that goes by its keys as the vanilla client does, over what it was told
+  stands there, and says what `LocalPlayer.sendPosition` says. The test client by itself has none: it goes ten blocks a tick (`Client.go`)
+  *through free air or not at all*, creative too; what it shall stand in is set where it stands already. It has no weight either, so the servers of
+  scenarios say `allow-flight=true` (`@test(allow_flight="false")`: of who is to be put out). A vanilla server is run without that: in a probe a
+  survivor that hangs somewhere for a hundred ticks says that it falls, or is creative.
