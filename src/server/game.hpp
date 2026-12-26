@@ -310,6 +310,7 @@ class Game {
         std::array<double, 2> was_at{std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN()};
         bool went_across = false;
         u32 vehicle_told = 0;
+        bool heavy_modifiers = false;  // the log has said that what it wears has more modifiers than count (change_worn_modifiers)
         u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
         u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
         bool flying = false;          // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
@@ -3742,7 +3743,7 @@ class Game {
     // ---- attributes (server/entities/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
     // which anybody reads; whoever writes one writes it here, because more follows from a write
     // than the value: who is told, whose tick reads it, what rests on it.
-    // What a tag or a command may put on one entity, in bytes of modifiers as a packet carries
+    // What a tag, a command or a stack may put on one entity, in bytes of modifiers as a packet carries
     // them (entity::Attributes::weight): vanilla has no end to it, and one update_attributes
     // has to fit a frame. (Chosen without a measurement.)
     static constexpr u32 kMaxModifierBytes = 8192;
@@ -3754,6 +3755,7 @@ class Game {
     }
     void attribute_changed(u32 row, u32 a);
     void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now, bool set = true);
+    void change_worn_modifiers(u32 row, const std::vector<item::Given>& gone, const std::vector<item::Given>& come);
     void attributes_loaded(u32 row);
     void take_kept_attributes(u32 slot, std::span<const u8> kept);  // (server/save/persist.cpp)
     // ---- what enchanted boots do where their wearer goes (server/entities/boots.cpp)

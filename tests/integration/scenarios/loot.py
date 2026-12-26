@@ -153,6 +153,36 @@ def loot_comes_out_of_what_the_line_names(srv: Server):
 
 
 @test()
+def loot_a_stack_of_too_many_modifiers_stops_nobody(srv: Server):
+    """`attribute_modifiers` of a stack that a client in creative mode made up: twenty thousand of one attribute. In the hand and out of
+    it, tick after tick, the game goes on; those that count are as many as a command may put on anybody."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    damage = mc.ATTRIBUTE["kAttackDamage"]
+    many = b"".join(varint(damage) + mc.mc_str(f"a:{i}") + struct.pack(">d", 1.0) + varint(0) + varint(0) + varint(0) for i in range(20000))
+    stack = mc.item_stack(I["kStick"], 1, {"kAttributeModifiers": varint(20000) + many})
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kStick"], 1))
+    settle(a)
+    assert a.slots[36] is None or a.slots[36][0] == I["kStick"]
+    for i in range(40):
+        a.send("set_carried_item", struct.pack(">h", i % 2))
+        settle(a, ticks=1)
+    a.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, ticks=4)
+    make_op(srv, a, "Alice")
+    said = run_command(a, "attribute @s attack_damage get")["said"][0]
+    assert said["translate"] == "commands.attribute.value.get.success", said
+    worth = float(said["with"][-1])
+    assert 100 < worth < 400, worth
+    a.send("set_carried_item", struct.pack(">h", 1))
+    settle(a, ticks=4)
+    assert float(run_command(a, "attribute @s attack_damage get")["said"][0]["with"][-1]) == 1.0
+
+
+@test()
 def compute_works_a_number_out(srv: Server):
     """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
     a = wet_start(srv)

@@ -73,7 +73,7 @@ void each_modifier(const ItemStack& stack, u32 slot, F&& fn) {
         const Patches::Found f = patches().find(stack.patch(), component::kAttributeModifiers);
         if (f.state == Patches::State::kRemoved) return;
         if (f.state == Patches::State::kSet) {
-            proto::Reader in(f.value);
+            proto::Reader in(f.value.first(std::min<usize>(f.value.size(), kMostModifierBytes)));
             for (u32 n = in.varint(); n > 0 && in.ok; --n) {
                 const u32 attribute = in.varint();
                 const std::string_view id = in.str(32767 * 3);

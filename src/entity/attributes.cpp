@@ -391,6 +391,47 @@ void Attributes::add_or_update_transient(u32 slot, u32 a, const attr::Modifier& 
     dirty(slot, a);
 }
 
+void Attributes::change_modifiers(u32 slot, u32 a, std::span<const std::string_view> gone, std::span<const Modifier> come) {
+    touch(slot, a);
+    // (An instance that is its supplier's still has nothing to lose - but for the bonus that is not written down.)
+    if (come.empty() && !instance(slot, a) &&
+        !(a == attr::kFollowRange && implicit_bonus(slot) &&
+          std::find(gone.begin(), gone.end(), attr::kRandomSpawnBonus) != gone.end()))
+        return;
+    Instance& in = writable(slot, a);
+    // What goes is marked, and taken out of the list at the end: the others keep their order, and nothing moves meanwhile.
+    std::vector<u8> out(in.by_id.size(), 0);
+    out.reserve(in.by_id.size() + come.size());
+    const auto take = [&](std::string_view id, i32 hash) {
+        for (usize i = 0; i < in.by_id.size(); ++i) {
+            const Modifier& m = in.by_id[i];
+            if (m.hash != hash || out[i] || m.id() != id) continue;
+            in.ops[m.op].remove(id, hash);
+            erase_from(in.permanent, id);
+            out[i] = 1;
+            return;
+        }
+    };
+    in.by_id.reserve(in.by_id.size() + come.size());
+    for (const std::string_view id : gone) take(id, identifier_hash(id));
+    for (const Modifier& m : come) {
+        take(m.id(), m.hash);
+        in.ops[m.op].put(m);
+        in.by_id.push_back(m);
+        out.push_back(0);
+    }
+    if (come.empty() && std::find(out.begin(), out.end(), 1) == out.end()) return;  // (nothing of it is another: nobody is told)
+    usize kept = 0;
+    for (usize i = 0; i < in.by_id.size(); ++i) {
+        if (out[i]) continue;
+        if (kept != i) in.by_id[kept] = std::move(in.by_id[i]);
+        ++kept;
+    }
+    in.by_id.resize(kept);
+    in.calculate();
+    dirty(slot, a);
+}
+
 bool Attributes::remove_modifier(u32 slot, u32 a, std::string_view id) {
     touch(slot, a);
     if (!has_modifier(slot, a, id)) return false;

@@ -760,11 +760,12 @@ measurement can show, and none that it can rule out.
 - More than 8 KiB of modifiers on one entity are refused (`Game::kMaxModifierBytes`: the ids
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
-- What nobody writes: the modifiers of a stack's own `attribute_modifiers` component (an item's own
-  are read: "Combat"). (The frost of powder snow on the speed is written:
-  `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and it
-  cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as there:
-  "Health and damage".)
+- The modifiers of what is worn and held - an item's own, a stack's `attribute_modifiers`, its enchantments' - are put on in one
+  go (`Attributes::change_modifiers`: what an attribute comes to is worked out once, not once for each), and are held to the
+  same 8 KiB: what goes over them gives nothing ("A heavy stack").
+- The frost of powder snow on the speed is written: `Game::frost_speed`. And `oxygen_bonus` is asked for when something's
+  eyes are under water and it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as
+  there: "Health and damage".
 - What nobody reads yet is kept, shown and told all the same: the waypoint ranges (no locator bar),
   `flying_speed` (nothing that flies thinks) and `luck` (no table of the jar asks for it).
 - `ServerPlayer.updatePlayerAttributes` runs when something it asks about changed, not every
@@ -970,6 +971,7 @@ a block entity shows, what a client's packets have others told:
 | a tag a client reads | 2 MiB as `NbtAccounter` weighs it, 512 deep (`Dimension::set_block_entity_tag`) | the block entity is there and shows nothing; vanilla's client closes its connection |
 | a line of chat | a heavy stack is named without its components, a name of more than 4 KiB is not said, nor is what is nested 256 deep (`fits_a_line`) | it is called what it is |
 | what a client's packets have others told: sounds, level events, particles, cracks, the stack in a hand that is raised - and its clicks on signs that run a command, 16 each; not what a command does | 1 024 in hand, 32 more a tick (`Game::may_be_loud`) | the packets do what they do, unheard; the sign does not answer |
+| the attribute modifiers a stack lists | the first 8 KiB of them are read (`item::kMostModifierBytes`), and one entity has 8 KiB of modifiers at the most, with a command's (`Game::kMaxModifierBytes`; put on in one go, `Game::change_worn_modifiers`) | the rest is kept and shown, and gives nothing; the log says so once a player |
 | the effects a stack lists - a potion's own, a stew's | the first 256 of them, for whoever drinks or eats it, is hit or splashed by it or stands in its cloud, and for its colour (`item::kMostGiven`) | the rest is kept, and does nothing |
 | what potions that break and clouds give | 4 096 effects a tick over all they reach, whoever threw them (`Game::may_give`) | a splash reaches nobody more; a cloud comes to the others with its next fifth tick |
 | a player's file | 64 MiB (`Files::kMaxSize`): 46 stacks of a megabyte | - |
