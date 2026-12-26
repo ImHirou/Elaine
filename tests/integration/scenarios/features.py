@@ -27,11 +27,11 @@ def _features_tag(a: Client, who: str, path: str) -> str:
 
 def _features_records(path: str) -> list:
     """The three runs of bytes of a player's file that say what it did - its statistics, its advancements, its recipes -, and ahead of
-    them the number of ticks since it slept (server/save/player_data.hpp, version 18). Where they begin is where the three of them lie one
+    them the number of ticks since it slept (server/save/player_data.hpp). Where they begin is where the three of them lie one
     behind the other, with versions of their own in front, and the statistics add up."""
     with open(path, "rb") as f:
         kept = f.read()
-    assert kept[0] == 18, kept[0]
+    assert kept[0] == PLAYER_VERSION, kept[0]
     found = []
     for at in range(1, len(kept) - 6):
         r = mc.Reader(kept)

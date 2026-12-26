@@ -26,6 +26,7 @@ import re
 import sys
 import zlib
 
+STRING_END = "\x7f"      # mcgen.with_strings: behind a string, whose last blanks count
 _PKG = re.compile(r"(?<![\w$])(?:[a-z_][\w$]*[/.])+(?=[A-Za-z_$])")
 
 
@@ -97,7 +98,7 @@ def parse_classes(text: str):
         if not raw.strip():
             continue
         if not raw.startswith(" ") and re.search(r"\b(class|interface|enum)\b", raw) and not raw.startswith("Classfile"):
-            cur = {"header": raw.rstrip(" {"), "fields": [], "methods": [], "boot": {}}
+            cur = {"header": raw.rstrip(" {"), "fields": [], "methods": [], "boot": {}, "recipes": {}}
             classes.append(cur)
             method, mode = None, ""
             continue
@@ -124,6 +125,9 @@ def parse_classes(text: str):
             m = re.match(r"^      #\d+ REF_\w+ ([^:\s]+):", raw)
             if m and boot_idx is not None and cur["boot"].get(boot_idx) == "?":
                 cur["boot"][boot_idx] = m.group(1)
+            m = re.match(r"^      #\d+ (.*)$", raw)
+            if m and cur["boot"].get(boot_idx) == "concat":
+                cur["recipes"].setdefault(boot_idx, m.group(1).removesuffix(STRING_END))
             continue
         if re.match(r"^  \S", raw):  # member header
             method, mode = None, ""
@@ -182,13 +186,24 @@ def _const(comment: str, args: str) -> Val:
         return Val(short(comment) or args)
     kind, v = m.group(1), m.group(2)
     if kind == "String":
-        return Val('"' + v + '"')
+        return Val('"' + v.removesuffix(STRING_END) + '"')
     if kind == "class":
         return Val(short(v.strip('"')) + ".class")
     return Val(v, cat=2 if kind in ("long", "double") else 1)
 
 
-def render(method: Method, boot: dict[int, str], counts: bool = False) -> list[str]:
+def _joined(recipe: str, args: list[str]) -> str:
+    """What a string is put together from, in its order: 'Loaded \\u0001 recipes' of n is "Loaded ", n, " recipes"."""
+    texts = recipe.split("\\u0001")
+    if len(texts) != len(args) + 1:
+        return ", ".join(args)
+    parts = [f'"{texts[0]}"'] if texts[0] else []
+    for arg, text in zip(args, texts[1:]):
+        parts += [arg, f'"{text}"'] if text else [arg]
+    return ", ".join(parts)
+
+
+def render(method: Method, boot: dict[int, str], counts: bool = False, recipes: dict[int, str] | None = None) -> list[str]:
     ins = method.ins
     out: list[str] = []
     if not ins:
@@ -474,7 +489,7 @@ def render(method: Method, boot: dict[int, str], counts: bool = False) -> list[s
             argv = [pop() for _ in argt][::-1]
             target = boot.get(int(m.group(1)), "?")
             if target == "concat":
-                stack.append(Val("concat(" + ", ".join(a.s for a in argv) + ")"))
+                stack.append(Val("concat(" + _joined((recipes or {}).get(int(m.group(1)), ""), [a.s for a in argv]) + ")"))
             else:
                 cap = f"[{', '.join(a.s for a in argv)}]" if argv else ""
                 stack.append(Val(f"&{short(target)}{cap}"))
@@ -538,7 +553,7 @@ def _pseudo(text: str, method_rx: str | None, fields: bool, counts: bool) -> str
         for m in cls["methods"]:
             if rx and not rx.search(m.header):
                 continue
-            body = render(m, cls["boot"], counts)
+            body = render(m, cls["boot"], counts, cls["recipes"] if counts else None)
             out.append("  " + short(m.header) + (" {" if body else ";"))
             out.extend(body)
             if body:
@@ -547,5 +562,6 @@ def _pseudo(text: str, method_rx: str | None, fields: bool, counts: bool) -> str
 
 
 def cmd_pseudo(args) -> None:
-    from mcgen import JAVAP_CODE, javap_text
-    sys.stdout.write(pseudo(javap_text(args.version, JAVAP_CODE, args.classes, args.client), args.method, counts=True) + "\n")
+    from mcgen import JAVAP_CODE, javap_text, with_strings
+    text = with_strings(javap_text(args.version, JAVAP_CODE, args.classes, args.client), args.version, args.client)
+    sys.stdout.write(pseudo(text, args.method, counts=True) + "\n")
