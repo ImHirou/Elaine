@@ -66,6 +66,7 @@ each receiver what is news to it. Nothing is asked in the middle of a move. What
 - **A team that is another** makes its players known anew in the dimension each is in. Vanilla does so in every dimension there is: whoever is in the nether is shown a player of the overworld from then on.
 - **A chunk some fifty thousand chunks away** is not in view. (Vanilla's ints wrap, and such a pair is told anew with each step. It comes to the same on the bar.)
 - **A waypoint without a range** - made one by `/waypoint` - is asked where it moves, and not only where a spectator who sees it does.
+- A mob whose tag gives it a range is one from its first tick on, where vanilla lists it from when it is there. (Nobody is told of one before its first tick, there or here.)
 - The names of `/waypoint list` stand in the order of their columns: vanilla's is that of a hash set.
 
 ## How it is tested
