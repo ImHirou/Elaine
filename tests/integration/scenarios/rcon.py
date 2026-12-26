@@ -110,10 +110,13 @@ def rcon_a_long_answer_is_cut():
     srv, port = _rcon_server()
     try:
         c = _RconClient(port).login()
-        parts = c.parts("help")
-        assert len(parts) >= 2 and all(len(p) == 4096 for p in parts[:-1]) and 0 < len(parts[-1]) <= 4096, [len(p) for p in parts]
-        text = "".join(parts)
+        # (CommandSyntaxException.getContext says the whole rest of the line, from where it is wrong.)
+        line = "x" * 9000
+        parts = c.parts(line)
+        assert [len(p) for p in parts[:-1]] == [4096] * 2, [len(p) for p in parts]
+        assert "".join(parts) == f"Unknown or incomplete command. See below for error{line}<--[HERE]"
         # (HelpCommand says a line for each command: here they stand behind one another.)
+        text = c.run("help")
         assert text.startswith("/") and "/stop" in text and "\n" not in text
         assert c.run("difficulty") == "The difficulty is Normal"
     finally:
@@ -197,6 +200,7 @@ def rcon_what_operators_read():
             a, c = _rcon_operator(srv), _RconClient(port).login()
             mark = len(a.chat)
             assert c.run("difficulty") == "The difficulty is Normal"
+            assert c.run("gamerule max_entity_cramming") == "Game rule max_entity_cramming is currently set to 24"
             assert c.run("difficulty hard") == "The difficulty has been set to Hard"
             srv.console("difficulty easy")
             srv.wait_log("The difficulty has been set to Easy")
@@ -343,7 +347,6 @@ def rcon_who_is_somewhere_else():
         for c, name in ((a, "Alice"), (b, "Bob")):
             join(c, name)
             c.send("player_loaded")
-        settle(a, b)
         a.order = []
         r = _RconClient(port).login()
         assert r.run("execute in minecraft:the_nether run tp Alice 8.5 80 8.5").startswith("Teleported Alice to 8.5")
@@ -389,7 +392,8 @@ def rcon_the_query():
         b, a = srv.client(), srv.client()
         join(b, "Bob")
         join(a, "Alice")
-        settle(a, b)
+        srv.typed()     # (the hub has read of both, and has told who is online by the time it hands the second line on)
+        srv.typed()
 
         def open_one() -> tuple:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

@@ -3274,7 +3274,7 @@ struct Game::Commands {
             in.success(tr("commands.difficulty.success").arg(difficulty_name(d)));
             return 0;
         }
-        in.success(tr("commands.difficulty.query").arg(difficulty_name(g.difficulty_)));
+        in.success(tr("commands.difficulty.query").arg(difficulty_name(g.difficulty_)), false);
         return static_cast<i32>(g.difficulty_);
     }
 
@@ -3287,7 +3287,7 @@ struct Game::Commands {
         const cmd::Value* value = in.value("value");
         if (!value) {
             const i32 now = g.game_rule(rule);
-            in.success(tr("commands.gamerule.query").arg(Text::literal(row.name)).arg(said(now)));
+            in.success(tr("commands.gamerule.query").arg(Text::literal(row.name)).arg(said(now)), false);
             return now;
         }
         const i32 now = row.flag ? value->flag : in.integer("value");

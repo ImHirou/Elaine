@@ -987,6 +987,9 @@ TEST(CommandText, PlainIsWhatTheConsolePrints) {
     EXPECT_EQ(encoded(Text().append("").append("x")), root(10, compound({l("extra", 8, {str("x")}), s("text", "")})));
     EXPECT_EQ(Text::translatable("argument.float.big").arg(2.0f).arg(3.5f).plain(), "Float must not be more than 2.0: found 3.5");
     EXPECT_EQ(text::lang("multiplayer.disconnect.kicked"), "Kicked by an operator");
+    // The names of what an answer speaks of, which are no command's own: "The difficulty is Normal".
+    EXPECT_EQ(text::lang("options.difficulty.normal"), "Normal");
+    EXPECT_EQ(text::lang("enchantment.minecraft.sharpness"), "Sharpness");
 
     // String.format("%f"): six decimals, rounded half up from the shortest decimal form.
     EXPECT_EQ(text::java_format_double(0.5), "0.500000");
