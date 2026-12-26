@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
+#include <utility>
+#include <vector>
 
 #include "nbt/snbt.hpp"
 #include "server/access.hpp"
@@ -112,7 +115,32 @@ bool put(nbt::Writer& w, yyjson_val* v, nbt::Type type, u32 deep, std::string& w
     return true;
 }
 
-void write(yyjson_mut_doc* doc, nbt::Tag tag, yyjson_mut_val*& out, u32 deep) {
+// What of a component a tag is: its fields are written in the order of its codec, whatever order they were typed in; what is
+// nobody's codec's - a payload, an item's data - as it lies there.
+enum class Part : u8 { kText, kEvent, kRaw };
+
+// ComponentSerialization's: the contents (each its own fields in this order), `extra`, Style.Serializer.MAP_CODEC. And of what a
+// click or a hover does what is particular to it, then the `action` (KeyDispatchCodec.encode).
+constexpr std::string_view kFields[] = {
+    "text",       "translate",     "keybind",    "score",       "selector",    "nbt",          "interpret", "plain",
+    "atlas",      "sprite",        "player",     "hat",         "fallback",    "with",         "separator", "block",
+    "entity",     "storage",       "source",     "extra",       "color",       "shadow_color", "bold",      "italic",
+    "underlined", "strikethrough", "obfuscated", "click_event", "hover_event", "insertion",    "font",      "id",
+    "count",      "components",    "uuid",       "name",        "objective",   "value",        "url",       "path",
+    "command",    "page",          "dialog",     "payload",     "action",
+};
+usize place_of(std::string_view field) {
+    return static_cast<usize>(std::find(std::begin(kFields), std::end(kFields), field) - std::begin(kFields));
+}
+Part part_of(Part of, std::string_view field) {
+    if (of == Part::kText) {
+        if (field == "click_event" || field == "hover_event" || field == "score") return Part::kEvent;
+        if (field == "extra" || field == "with" || field == "separator" || field == "fallback") return Part::kText;
+    }
+    return of == Part::kEvent && (field == "value" || field == "name") ? Part::kText : Part::kRaw;
+}
+
+void write(yyjson_mut_doc* doc, nbt::Tag tag, yyjson_mut_val*& out, Part of, u32 deep) {
     switch (tag.type) {
         case nbt::kByte:
             out = tag.as_int() == 0 || tag.as_int() == 1 ? yyjson_mut_bool(doc, tag.as_int() != 0)
@@ -137,10 +165,14 @@ void write(yyjson_mut_doc* doc, nbt::Tag tag, yyjson_mut_val*& out, u32 deep) {
     if (tag.type == nbt::kCompound) {
         out = yyjson_mut_obj(doc);
         if (deep >= kDeepest) return;
-        for (const nbt::Tag entry : tag.entries()) {
-            const std::string name = nbt::to_utf8(entry.name());
+        std::vector<std::pair<std::string, nbt::Tag>> fields;
+        for (const nbt::Tag entry : tag.entries()) fields.emplace_back(nbt::to_utf8(entry.name()), entry);
+        if (of != Part::kRaw)
+            std::stable_sort(fields.begin(), fields.end(),
+                             [](const auto& a, const auto& b) { return place_of(a.first) < place_of(b.first); });
+        for (const auto& [name, entry] : fields) {
             yyjson_mut_val* value = nullptr;
-            write(doc, entry, value, deep + 1);
+            write(doc, entry, value, part_of(of, name), deep + 1);
             yyjson_mut_obj_add(out, yyjson_mut_strncpy(doc, name.data(), name.size()), value);
         }
         return;
@@ -149,7 +181,7 @@ void write(yyjson_mut_doc* doc, nbt::Tag tag, yyjson_mut_val*& out, u32 deep) {
     if (deep >= kDeepest || !tag.collection()) return;
     for (const nbt::Tag element : tag.elements()) {
         yyjson_mut_val* value = nullptr;
-        write(doc, element, value, deep + 1);
+        write(doc, element, value, of, deep + 1);
         yyjson_mut_arr_append(out, value);
     }
 }
@@ -278,7 +310,7 @@ bool to_tag(yyjson_val* value, base::ByteBuf& out, std::string& why) {
 std::string component_json(nbt::Tag tag) {
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = nullptr;
-    write(doc, tag, root, 0);
+    write(doc, tag, root, Part::kText, 0);
     char* text = yyjson_mut_val_write(root, YYJSON_WRITE_NOFLAG, nullptr);
     std::string out = text ? text : "\"\"";
     std::free(text);

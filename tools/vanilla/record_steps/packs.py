@@ -95,7 +95,11 @@ def command(p) -> list:
     out.append(("the file it made", {"it": (packs_folder() / "made" / "pack.mcmeta").read_text().split("\n")}))
     step("datapack create plain \"q\\\"\\\\ \u2028\u00e9\"")
     out.append(("...of a name and no more", {"it": (packs_folder() / "plain" / "pack.mcmeta").read_text(encoding="utf-8").split("\n")}))
-    shutil.rmtree(packs_folder() / "plain")
+    step("datapack create styled {hover_event:{action:show_text,value:{bold:true,text:h}},click_event:{action:open_url,url:'https://a.b'},insertion:i,underlined:true,"
+         "extra:[{color:red,text:c},'d'],with:[{text:w,italic:true}],translate:'x.y',fallback:f}")
+    out.append(("...of one with everything", {"it": (packs_folder() / "styled" / "pack.mcmeta").read_text(encoding="utf-8").split("\n")}))
+    for name in ("plain", "styled"):
+        shutil.rmtree(packs_folder() / name)
     for line in ("/datapack ", "/datapack enable ", "/datapack enable f", "/datapack disable ", "/datapack disable v", "/datapack enable \"file/made\" ",
                  "/datapack enable \"file/made\" after "):
         out.append((f"suggested for {line!r}", {"it": suggested(p, line)}))
