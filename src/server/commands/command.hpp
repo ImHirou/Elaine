@@ -149,8 +149,8 @@ enum class Type : u8 {
     kAdvancement,
     kCriterion,
     // ---- what a command shows (server/commands/shown.hpp)
-    kParticle,    // particle: a particle and its options - dust{color:[1,0,0],scale:2}: its type in `integer`, all of it in `tag` as a
-                  // packet has it (server::Particle::wire)
+    kParticle,  // particle: a particle and its options - dust{color:[1,0,0],scale:2}: its type in `integer`, all of it in `tag`
+                // as a packet has it (server::Particle::wire)
     kDialog,      // dialog: the name of one of minecraft:dialog, its id in `integer` - or one written out, which is `tag`, and -1
     kPostEffect,  // post_effect: an identifier the client completes from the shaders it has
     kVec3Exact,   // vec3_exact: a vec3 whose whole numbers are those numbers (Vec3Argument.vec3(false)): `coords`
@@ -558,8 +558,8 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
 // SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.
 bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out, Error& err);
 bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err);
-// ParticleArgument.parse: the type, and all of it as a packet has it. ResourceOrIdArgument.dialog's: the id of one of the registry,
-// or -1 and one as a tag (item::inline_dialog_from_nbt).
+// ParticleArgument.parse: the type, and all of it as a packet has it. ResourceOrIdArgument.dialog's: the id of one of the
+// registry, or -1 and one as a tag (item::inline_dialog_from_nbt).
 bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err);
 bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.

@@ -3436,13 +3436,14 @@ struct Game::Commands {
     }
     static i32 particle(Invocation& in) {
         Game& g = in.game;
-        double at[3] = {in.source.x, in.source.y, in.source.z}, delta[3] = {0.0, 0.0, 0.0};  // "source.getPosition()", "Vec3.ZERO"
+        double at[3] = {in.source.x, in.source.y, in.source.z},
+               delta[3] = {0.0, 0.0, 0.0};  // "source.getPosition()", "Vec3.ZERO"
         if (const cmd::Value* pos = in.value("pos")) position(in, pos->coords, at);
         if (const cmd::Value* far = in.value("delta")) position(in, far->coords, delta);
         std::vector<u32> rows;
         if (const cmd::Value* viewers = in.value("viewers")) {
-            // EntityArgument.getPlayers: some there are, in whichever level - and it is this one's whom anything is shown to. (They are
-            // read, and the line is run once: Game::selectors_of.)
+            // EntityArgument.getPlayers: some there are, in whichever level - and it is this one's whom anything is shown to.
+            // (They are read, and the line is run once: Game::selectors_of.)
             std::vector<u32> slots;
             if (const cmd::NamedList* list = in.named_for(viewers->selector)) {
                 if (list->all.empty()) return in.fail(tr("argument.entity.notfound.player"));

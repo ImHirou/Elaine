@@ -64,7 +64,8 @@
 //             blast threw it (last_explosion_impact_pos), 4 from where its fall counts (LivingEntity's
 //             current_explosion_impact_pos); then f64 x3 of each of them, in that order
 //     u8      for how many ticks that last one is not to be forgotten (current_impulse_context_reset_grace_time)
-//     VarInt e + e x (VarInt n + n bytes)   its post effects (post_effects): an identifier each               not before version 19
+//     VarInt e + e x (VarInt n + n bytes)   its post effects (post_effects): an identifier each               not before version
+//     19
 //   (No server was released that wrote version 18 without those places: such a file is refused, as any that ends too soon.)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's

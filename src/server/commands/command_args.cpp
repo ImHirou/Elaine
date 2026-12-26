@@ -250,10 +250,9 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
         }
         const bool ok = out.local                 ? local_double(r, start, out.c[i], err)
                         : type == Type::kBlockPos ? world_int(r, out.c[i], err)
-                        : type == Type::kRotation
-                            ? world_double(r, false, out.c[i], err)
-                            // x and z are centred, y is not - and of a vec3(false) none is
-                            : world_double(r, type != Type::kVec3Exact && (i != 1 || two), out.c[i], err);
+                        : type == Type::kRotation ? world_double(r, false, out.c[i], err)
+                                                  // x and z are centred, y is not - and of a vec3(false) none is
+                                                  : world_double(r, type != Type::kVec3Exact && (i != 1 || two), out.c[i], err);
         if (!ok) return false;
     }
     if (type == Type::kVec2) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"

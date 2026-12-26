@@ -359,8 +359,8 @@ TEST(TextComponent, ClickEvents) {
 }
 
 // ClickEvent.ShowDialog: "dialog", a Holder<Dialog> - one of the registry by its name, or one written out (item/dialog.hpp).
-// ClickEvent.Custom: "id", an identifier, and "payload", any tag there is, which is passed on. In the order of a HashMap: a dialog
-// and a payload before the action, an id behind it.
+// ClickEvent.Custom: "id", an identifier, and "payload", any tag there is, which is passed on. In the order of a HashMap: a
+// dialog and a payload before the action, an id behind it.
 TEST(TextComponent, ClicksThatOpenADialogOrTellTheServer) {
     const auto click = [](std::initializer_list<Bytes> event) {
         return transcode(record({s("text", "t"), c("click_event", event)}));

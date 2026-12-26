@@ -3097,7 +3097,7 @@ struct SeenAdvancements {
 // server/custom_click.hpp.
 struct CustomClickAction {
     static constexpr u32 kMostBytes = 65536;
-    Identifier id;                 // (views into the packet)
+    Identifier id;  // (views into the packet)
     std::span<const u8> payload;
     static CustomClickAction decode(Reader& r) {
         CustomClickAction c;

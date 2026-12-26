@@ -62,13 +62,13 @@ TEST(Particles, AreAsTheirCodecsHaveThem) {
     expect_particle(nb::compound({nb::s("type", "dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}),
                     {21, 0, 0xFF, 0, 0, 0x3F, 0x80, 0, 0},
                     nb::compound({nb::s("type", "minecraft:dust"), nb::i("color", 0x00FF0000), f("scale", kOne)}));
-    // ItemParticleOption (item 57): an ItemStackTemplate - the name of an item, or a stack - as ItemStackTemplate.STREAM_CODEC has it.
+    // ItemParticleOption (item 57): an ItemStackTemplate - the name of an item, or a stack - as ItemStackTemplate.STREAM_CODEC
+    // has it.
     expect_particle(nb::compound({nb::s("type", "item"), nb::s("item", "stone")}), {57, 1, 1, 0, 0},
                     nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone")})}));
-    expect_particle(nb::compound({nb::s("type", "item"), nb::c("item", {nb::s("id", "stone"), nb::i("count", 3)})}),
-                    {57, 1, 3, 0, 0},
-                    nb::compound({nb::s("type", "minecraft:item"),
-                                  nb::c("item", {nb::s("id", "minecraft:stone"), nb::i("count", 3)})}));
+    expect_particle(
+        nb::compound({nb::s("type", "item"), nb::c("item", {nb::s("id", "stone"), nb::i("count", 3)})}), {57, 1, 3, 0, 0},
+        nb::compound({nb::s("type", "minecraft:item"), nb::c("item", {nb::s("id", "minecraft:stone"), nb::i("count", 3)})}));
 }
 
 TEST(Particles, WhatTheCodecRefusesIsNone) {

@@ -59,6 +59,26 @@ sent to that dimension's game and run there (`Errand::kRun`) - but for the handl
 which do something of their own with a level that is not theirs (`/teleport` sends its targets there). The rest of
 `/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
 
+**What a command shows** - `/title`, `/posteffect`, `/dialog`, `/particle` (`server/commands/shown.hpp`; a file each). The first three do
+something to one player after another: a `Shown::Deed` says what is done to each and what is said of one and of many, and
+`Commands::show` carries it out on those who are here; a new command that shows something to its targets is another Deed. A
+particle is of one level: `viewers` is read, not acted on (`selectors_of`), and the game of the line's level alone asks who of them is
+near. What is the same for all of them is encoded once (`Shown::send_same`).
+- **A particle with its options** is `server/save/particle_tags.*`, for the argument, a cloud's tag and whatever comes: `read_particle_options`
+  has a case for each class of options there is (`gen_effects.PARTICLE_OPTIONS`: a class that is new stops the generator), and a packet
+  takes it ready-made (`cb::LevelParticles::made`).
+- **A dialog** is `item/dialog.*`, both ways at once as `text::transcode` is a component's: `dialog_from_nbt` where a `Holder<Dialog>`
+  stands (a click event's, by `text::set_dialogs`), `inline_dialog_from_nbt` where one is written out. A field is written in the order of
+  its codec's `group()`, "type" last, and one that is as its default is left out: `nbt::write_map_order` makes vanilla's bytes of that. A
+  new type, body, input or action is a case there, with a line in `tests/unit/commands/show_test.cpp` and one in the probe.
+- **A player's post effects** are changed by the command alone and told by `send_post_effects`: whole, with the tick they changed in, and
+  to whoever joins, comes back or is in a new level, though there be none.
+- What a client makes of a dialog's button is a command that its player types - with that player's rights; it asks first where the tree
+  says that a node is not everybody's (`FLAG_RESTRICTED`) - or `custom_click_action`, which `server/custom_click.hpp` reads as vanilla
+  bounds it and nobody acts on: it is there for plugins.
+- What is wrong with a particle or a dialog is said in words of our own behind vanilla's key; DataFixerUpper's are not ours to repeat.
+- Compared by `records_probe.py -k show_` (`tools/vanilla/record_steps/show.py`).
+
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
 `commands.cpp` - `tools/ci/checks.sh` fails on a list that is stale. (`/execute` is there in part - `r.redirect` -

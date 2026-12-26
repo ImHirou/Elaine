@@ -288,7 +288,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.left_for_nether.put(-100.5, 65.0, 2402.25), d.impulse.put(1.5, 70.25, -3.0), d.impulse_grace = 37;
     // Its picture goes through two shaders, one of a namespace of somebody's.
     d.post_effects = {"minecraft:invert", "a:b/c"};
-    const Bytes shaders = {2, 16, 'm', 'i', 'n', 'e', 'c', 'r', 'a', 'f', 't', ':', 'i', 'n', 'v', 'e', 'r', 't', 5, 'a', ':', 'b', '/', 'c'};
+    const Bytes shaders = {2,   16,  'm', 'i', 'n', 'e', 'c', 'r', 'a', 'f', 't', ':',
+                           'i', 'n', 'v', 'e', 'r', 't', 5,   'a', ':', 'b', '/', 'c'};
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -388,14 +389,15 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.post_effects, d.post_effects);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 18 says nothing of post effects, one of version 17 nothing of what it did nor of the places it keeps, one of version 16 nothing of a raid omen's
-    // place, of who sits on it and of how long it has been awake, one of version 15 nothing of what it rode, one of the version
-    // before that nothing of a warden, one of before that that nobody hurt it, and one before that neither whether it has seen
-    // the credits nor of a portal: it has not, and any portal takes it. (The first five are how far from the end each begins.)
+    // A file of version 18 says nothing of post effects, one of version 17 nothing of what it did nor of the places it keeps, one
+    // of version 16 nothing of a raid omen's place, of who sits on it and of how long it has been awake, one of version 15
+    // nothing of what it rode, one of the version before that nothing of a warden, one of before that that nobody hurt it, and
+    // one before that neither whether it has seen the credits nor of a portal: it has not, and any portal takes it. (The first
+    // five are how far from the end each begins.)
     constexpr usize kAwake = 4, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
     constexpr usize kPlaces = 1 + 6 * 8 + 1;
-    const usize kDid = 4 + 1 + 2 + 130 + kPlaces + shaders.size(), kSat = kDid + kAwake + 1 + 1 + parrot.size(), kOmen = kSat + 1 + 3 * 4,
-                kRode = kOmen + 2 + 200;
+    const usize kDid = 4 + 1 + 2 + 130 + kPlaces + shaders.size(), kSat = kDid + kAwake + 1 + 1 + parrot.size(),
+                kOmen = kSat + 1 + 3 * 4, kRode = kOmen + 2 + 200;
     Bytes before = expected;
     before[0] = 18;
     before.resize(before.size() - shaders.size());

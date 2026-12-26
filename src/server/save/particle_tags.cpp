@@ -167,8 +167,9 @@ item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::
             const nbt::Tag kind = to.type == nbt::kCompound ? to.get("type") : nbt::Tag{};
             const nbt::Tag pos = to.type == nbt::kCompound ? to.get("pos") : nbt::Tag{};
             i32 at[3];
-            if (kind.type != nbt::kString || (kind.str() != "block" && kind.str() != "minecraft:block" && kind.str() != ":block") ||
-                !pos.collection() || pos.size() != 3 || !three_ints(pos, at))
+            if (kind.type != nbt::kString ||
+                (kind.str() != "block" && kind.str() != "minecraft:block" && kind.str() != ":block") || !pos.collection() ||
+                pos.size() != 3 || !three_ints(pos, at))
                 return no("destination");
             if (!ticks.numeric()) return no("arrival_in_ticks");
             wire.varint(0);  // (PositionSourceType.BLOCK)

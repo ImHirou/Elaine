@@ -88,7 +88,7 @@ struct Style {
     i32 shadow = 0;
     i32 page = 0;                                        // ...and its page, or
     Tag click_value;                                     // ...its url / command / value; custom: its id
-    u32 click_data = 0, click_data_len = 0;              // ...show_dialog: the dialog; custom: its payload, if any - a tag, in side_
+    u32 click_data = 0, click_data_len = 0;  // ...show_dialog: the dialog; custom: its payload, if any - a tag, in side_
     Hover hover_kind{};                                  // hover_event: the action...
     u32 hover = kNone;                                   // ...show_text: the component; show_entity: its name, if it has one
     u32 hover_id = 0;                                    // ...show_entity: the entity type; show_item: the item
@@ -447,8 +447,9 @@ class Transcoder {
         if (takes(kShadowColor)) over.shadow = under.shadow;
         for (u32 k = kBold; k <= kObfuscated; ++k)
             if (takes(k)) over.flags |= static_cast<u8>(under.flags & (1u << (k - kBold)));
-        if (takes(kClickEvent)) over.click = under.click, over.click_value = under.click_value, over.page = under.page,
-                                over.click_data = under.click_data, over.click_data_len = under.click_data_len;
+        if (takes(kClickEvent))
+            over.click = under.click, over.click_value = under.click_value, over.page = under.page,
+            over.click_data = under.click_data, over.click_data_len = under.click_data_len;
         if (takes(kHoverEvent)) {
             over.hover_kind = under.hover_kind, over.hover = under.hover, over.hover_id = under.hover_id;
             std::copy_n(under.hover_uuid, 4, over.hover_uuid);
@@ -856,8 +857,7 @@ class Transcoder {
         w.end_compound();
     }
     void emit_click_data(const Style& s, std::string_view name, nbt::Writer& w) const {
-        w.put_raw(name, static_cast<nbt::Type>(side_.data[s.click_data]),
-                  {side_.data + s.click_data + 1, s.click_data_len - 1});
+        w.put_raw(name, static_cast<nbt::Type>(side_.data[s.click_data]), {side_.data + s.click_data + 1, s.click_data_len - 1});
     }
     // ...the one field of the others.
     static void emit_click_field(const Style& s, nbt::Writer& w) {

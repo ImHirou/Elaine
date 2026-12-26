@@ -226,7 +226,7 @@ class Game {
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
     struct Borders;  // /worldborder (server/world_border.hpp)
-    struct Shown;       // what a command puts on a client's screen (server/commands/shown.hpp)
+    struct Shown;    // what a command puts on a client's screen (server/commands/shown.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
