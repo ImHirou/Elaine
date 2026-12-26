@@ -22,35 +22,17 @@ def _crypt_online(threads: int = 3, **args):
         assert code == 0, f"server exit code {code}\n{srv.read_log()[-3000:]}"
 
 
-def _crypt_join(srv: Server, *names: str) -> list:
+def _crypt_join(srv: Server, *names: str, view: int = 2) -> list:
     """Players who have come one after the other, and have loaded. (The rows of the others' coming and going are passed over.)"""
     clients = []
     for name in names:
         c = srv.client()
-        assert join(c, name, online=True)["profile"]["encrypted"]
+        assert join(c, name, online=True, view=view)["profile"]["encrypted"]
         c.ignore = {"player_info_update", "player_info_remove"}
         c.send("player_loaded")
         clients.append(c)
     settle(*clients)
     return clients
-
-
-def _crypt_crosses(c: Client, dimension: str) -> None:
-    """Its own command sends it there, and it has the chunks about it. What else it hears on the way its model takes, and what that does
-    not is passed over."""
-    before = len(c.respawns)
-    c.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp @s 8.5 70 8.5"))
-    while True:
-        name, r = c.recv()
-        if name == "player_position" and len(c.respawns) > before:
-            break
-        if name == "keep_alive":
-            c.send("keep_alive", r.take(8))
-    accept_teleport(c, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
-                        "rot": (r.f32(), r.f32()), "relative": r.i32()})
-    c.sync_chunks(2)
-    c.send("player_loaded")
-    assert c.dimension == f"minecraft:{dimension}" and len(c.respawns) == before + 1, c.respawns
 
 
 def _crypt_flood(srv: Server, op: Client, name: str, first: int, n: int) -> None:
@@ -84,7 +66,7 @@ def crypt_a_traveller_hears_everybody():
             said += n
         for dimension in ("the_nether", "the_end", "overworld", "the_nether", "overworld"):
             talk(4)
-            _crypt_crosses(tess, dimension)
+            goes_to(tess, dimension)
             talk(4)
 
         def heard(c: Client, name: str) -> list:
@@ -97,30 +79,57 @@ def crypt_a_traveller_hears_everybody():
         settle(*everybody)
 
 
+def _crypt_narrow(srv: Server) -> Client:
+    """A client whose system keeps next to nothing that it has not read, and makes the server's keep little (whose buffer grows with the
+    largest segment that the other end takes): what it leaves unread waits in the server."""
+    connect = socket.create_connection
+
+    def narrow(to, timeout=None):
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_MAXSEG, 536)
+        s.settimeout(timeout)
+        s.connect(to)
+        return s
+    socket.create_connection = narrow
+    try:
+        return srv.client()
+    finally:
+        socket.create_connection = connect
+
+
 @test()
 def crypt_kicked_between_two_chunks():
-    """Who is thrown out while the chunks of its view are on their way is told why, behind what was sent before; and nobody else is
-    touched by it."""
-    with _crypt_online(max_players=20) as srv:
-        ann, = _crypt_join(srv, "Ann")
-        kim = srv.client()
+    """Who is thrown out while the chunks of its view wait in the server, more than a megabyte of them, is sent those, each whole, and
+    then told why; the rest of its view never comes, and nobody else is touched by it."""
+    with _crypt_online(max_players=20, network_compression_threshold=-1) as srv:
+        ann, = _crypt_join(srv, "Ann", view=10)     # (so every chunk of it is there, and has been sent once: none is waited for)
+        kim = _crypt_narrow(srv)
         kim.login("Kim", online=True)
         kim.configure(view_distance=10)
         kim.entity_id = mc.parse_login(kim.expect("login"))["entity_id"]
-        while not kim.chunks:
+        while not any(e[0] == "batch" for e in kim.chunk_log):
             name, r = kim.recv_any()
             kim.take(name, r)
-        # (It says of no batch that it has it, so the rest of its 473 chunks waits at the server.)
+        # It has its first batch and says so, and reads nothing more: up to ten are sent it now, until a megabyte waits (send_chunks).
+        settle(ann, ticks=60)
+        had = len(kim.chunks)
         srv.console("kick Kim that will do")
         srv.wait_log("Kim kicked: that will do")
-        name = ""
+        name, unread = "", 0
         while name != "disconnect":
             name, r = kim.recv_any()
-            if name == "level_chunk_with_light":
+            unread += len(r.d)
+            if name in ("chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished"):
                 kim.take(name, r)
         assert r.nbt() == "that will do"
         r.done()
-        assert 0 < len(kim.chunks) < 473, len(kim.chunks)
+        assert unread > 1 << 20, unread
+        assert had < len(kim.chunks) < 473 and kim._batch is None, (had, len(kim.chunks))
+        assert set(kim.chunks) < mc.view_chunks(*kim.chunk_center, 10)
+        plains = mc.load_registry("worldgen_biome").index("minecraft:plains")
+        for at in kim.chunks:
+            check_flat_chunk(kim.chunks[at], plains)
         kim.expect_closed()
         settle(ann)
         again, = _crypt_join(srv, "Kim")        # (its slot, or another: with a cipher that begins anew)
