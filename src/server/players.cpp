@@ -39,8 +39,6 @@ namespace shared_flag = entity::shared_flag;
 namespace {
 // Avatar.POSES: every pose is 0.6 wide; what a player on foot can be in differs by height.
 constexpr float kWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kSwimmingHeight = 0.6f;
-constexpr double kDeflate = 1.0e-7;       // canPlayerFitWithinBlocksAndEntitiesWhen shrinks the box by this
-constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner overlaps do not count
 }  // namespace
 
 // ServerPlayerGameMode.isInRangeOfGround: something in the player's box, or less than a block of
@@ -946,33 +944,13 @@ void Game::update_pose(u32 pi) {
     ents_.set_pose(pi, desired == pose::kCrouching && crouch_fits ? desired : crouch_fits ? pose::kCrouching : pose::kSwimming);
 }
 
-// Player.canPlayerFitWithinBlocksAndEntitiesWhen: Level.noCollision for a box of this height at
-// the player's feet: the blocks, who is a wall (a shulker, a boat), and the world border.
-bool Game::fits(u32 pi, float height) const {
-    const double half = static_cast<double>(kWidth / 2.0f);  // EntityDimensions.makeBoundingBox
-    const double lo[3] = {ents_.x[pi] - half + kDeflate, ents_.y[pi] + kDeflate, ents_.z[pi] - half + kDeflate};
-    const double hi[3] = {ents_.x[pi] + half - kDeflate, ents_.y[pi] + static_cast<double>(height) - kDeflate,
-                          ents_.z[pi] + half - kDeflate};
-    // One block further down: fences and walls collide 1.5 blocks high.
-    for (i32 by = floor_int(lo[1]) - 1, y1 = floor_int(hi[1]); by <= y1; ++by) {
-        for (i32 bz = floor_int(lo[2]), z1 = floor_int(hi[2]); bz <= z1; ++bz) {
-            for (i32 bx = floor_int(lo[0]), x1 = floor_int(hi[0]); bx <= x1; ++bx) {
-                const world::BlockState s = world_.block(bx, by, bz);
-                if (LIKELY(s == world::kAir)) continue;
-                bool dynamic = false;
-                const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
-                for (const world::Box& b : world::collision_boxes(s, dynamic)) {
-                    bool overlap = true;
-                    for (int a = 0; a < 3; ++a)
-                        overlap &= std::min(hi[a], origin[a] + b.max[a]) - std::max(lo[a], origin[a] + b.min[a]) > kShapeEpsilon;
-                    if (overlap) return false;
-                }
-            }
-        }
-    }
-    const world::Aabb body{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
-    if (UNLIKELY(world::border_meets(world_.border(), ents_.x[pi], ents_.z[pi], body))) return false;
-    return LIKELY(wall_grid_.size() == 0) || !walls_in(body, kNone);
+// Player.canPlayerFitWithinBlocksAndEntitiesWhen, of a pose that is so high.
+bool Game::fits(u32 pi, float height) {
+    const u32 slot = ents_.slot[pi];
+    phys::Kind kind = phys::living_kind(kWidth, height, 0.6f, 0.0);
+    kind.carefully = players_[pi].shift;  // Entity.isDescending: through what it could stand on
+    phys::World w = phys_world(slot);
+    return phys::fits(w, kind, motion_of(pi), movers_[slot].body, height);
 }
 
 }  // namespace server

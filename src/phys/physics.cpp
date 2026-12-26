@@ -1376,6 +1376,11 @@ bool float_on_lava(World& w, const Kind& k, Motion& m, Body& b) {
 
 world::Who who_is(const Kind& k, const Motion& m, const Body& b) { return who_of(k, m, b); }
 
+bool fits(World& w, const Kind& k, const Motion& m, const Body& b, float height) {
+    const Aabb box = world::inflated(world::entity_box(m.pos[0], m.pos[1], m.pos[2], k.width, height), -1.0e-7, -1.0e-7, -1.0e-7);
+    return (w.open || world::no_collision(w.blocks, box, w.near, who_of(k, m, b))) && !wall_in(w, m, box);
+}
+
 void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double went[3], bool on_ground) {
     b.on_ground = on_ground;
     check_supporting_block(w, k, m, b, on_ground, went);

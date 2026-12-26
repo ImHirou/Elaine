@@ -619,6 +619,11 @@ bool nothing_around(const World& w, const Kind& k, const double pos[3]);
 i32 most_ticks_aloft(double gravity);
 // CollisionContext.of(entity), of a body that asks for itself what it would be in somewhere (DismountHelper.canDismountTo).
 world::Who who_is(const Kind& k, const Motion& m, const Body& b);
+// Player.canPlayerFitWithinBlocksAndEntitiesWhen(pose): "level().noCollision(this,
+// getDimensions(pose).makeBoundingBox(position()) .deflate(1.0E-7))" - is there room for it where it is, `height` high? By every
+// shape as it is to who asks: a scaffold is nothing to who is not above it, a speleothem hangs where BlockState.getOffset puts
+// it, and what a piston moves is where that is just now.
+bool fits(World& w, const Kind& k, const Motion& m, const Body& b, float height);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
 void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);

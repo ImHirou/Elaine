@@ -259,6 +259,123 @@ TEST_P(Shapes, NobodyWhoGoesByTheRulesIsPutBack) {
     }
     EXPECT_GT(packets, 10000u);  // (they did go somewhere)
 }
+namespace {
+
+// Player.updatePlayerPose, of one on foot, by what fits: how high it is from now on.
+template <class Fits>
+float height_of(float now, bool sneaks, Fits&& fits) {
+    if (!fits(0.6f)) return now;  // nowhere to be: the pose stays
+    const float wants = sneaks ? 1.5f : 1.8f;
+    return fits(wants) ? wants : fits(1.5f) ? 1.5f : 0.6f;
+}
+void take_height(phys::Kind& k, float height) {
+    phys::resize(k, 0.6f, height, height == 1.8f ? 1.62f : height == 1.5f ? 1.27f : 0.4f);  // (Avatar.POSES)
+}
+// The server's (Game::update_pose: phys::fits), at the end of its tick. (Of the blocks alone the client's is the same question.)
+float room(Place& p, const phys::Kind& k, const phys::Motion& m, const phys::Body& b, float now, bool sneaks) {
+    phys::World w = p.around();
+    return height_of(now, sneaks, [&](float height) { return phys::fits(w, k, m, b, height); });
+}
+
+const char* const kTip = "minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]";
+
+}  // namespace
+
+// Player.canPlayerFitWithinBlocksAndEntitiesWhen asks Level.noCollision, for itself: every shape as it is where it is, to who
+// asks.
+TEST(Moves, WhatThereIsRoomForIsTheLevelsToSay) {
+    const auto at = [](Place& p, double y, bool sneaks = false, double z = 0.5) {
+        Told t;
+        t.kind.carefully = sneaks;
+        return room(p, t.kind, {{0.5, kGround + y, z}, {0, 0, 0}}, t.b, 1.8f, sneaks);
+    };
+    {
+        Place p;  // scaffolds are nothing to who is in them, with the feet on the ground as on a rung
+        for (i32 y = 0; y < 4; ++y) p.put(0, y, 0, "minecraft:scaffolding[distance=0,bottom=false]");
+        for (const double y : {0.0, 0.3, 1.0, 1.9}) EXPECT_EQ(at(p, y), 1.8f) << y;
+        EXPECT_EQ(at(p, 1.0, true), 1.5f);
+    }
+    {
+        Place p;  // a stalactite's tip: as far down as it reaches, and only where it hangs
+        p.put(0, 1, 0, kTip);
+        EXPECT_EQ(at(p, 0.0), 0.6f);
+        EXPECT_EQ(at(p, 0.0, false, 1.5), 1.8f);
+        p.put(0, 1, 0, "minecraft:stone_slab[type=top]");  // half a block over the first: who crouches has room
+        EXPECT_EQ(at(p, 0.0), 1.5f);
+    }
+    {
+        Place p;  // what a piston moves, and the lid of a shulker box: where the block entity has it
+        p.put(0, 1, 0, "minecraft:moving_piston");
+        static double down;
+        down = 0.0;
+        p.dim.set_moving_shapes(
+            [](const void*, i32 x, i32 y, i32 z, BlockState, double out[][6]) {
+                const double lo[3] = {static_cast<double>(x), static_cast<double>(y) + 0.9 - down, static_cast<double>(z)};
+                for (u32 a = 0; a < 3; ++a) out[0][a] = lo[a], out[0][3 + a] = lo[a] + 1.0;
+                return 1;
+            },
+            nullptr);
+        EXPECT_EQ(at(p, 0.0), 1.8f);
+        down = 0.3;
+        EXPECT_EQ(at(p, 0.0), 1.5f);
+        down = 0.6;
+        EXPECT_EQ(at(p, 0.0), 0.6f);
+        p.put(0, 1, 0, "minecraft:shulker_box");
+        EXPECT_EQ(at(p, 0.0), 0.6f);
+    }
+    Place p;  // ...and who is a wall himself, and the border
+    p.walls.push_back({{0.0, kGround + 1.0, 0.0}, {1.0, kGround + 2.0, 1.0}});
+    EXPECT_EQ(at(p, 0.0), 0.6f);
+    p.walls.clear();
+    p.dim.border().set_size(2.0);
+    EXPECT_EQ(at(p, 0.0), 1.8f);  // (it is within: the wall stands at 1)
+}
+
+// A client changes its pose with its tick, the server with the one behind it (Player.updatePlayerPose), and both by what fits:
+// who goes where it is low - under a roof of every shape there is, crawling, crouching where it may, upright again between - is
+// believed.
+TEST_P(Shapes, NobodyWhoStoopsIsPutBack) {
+    const std::vector<BlockState> all = every_shape();
+    u32 low = 0;
+    for (usize i = GetParam(); i < all.size(); i += 8) {
+        Place p;
+        for (i32 z = -3; z <= 9; ++z) {
+            p.put(-1, 0, z, "minecraft:stone"), p.put(1, 0, z, "minecraft:stone");
+            p.put(-1, 1, z, "minecraft:stone"), p.put(1, 1, z, "minecraft:stone");
+            if (z % 5 != 2 && z % 5 != -3) p.put(0, 1, z, z % 3 ? all[i] : state_of("minecraft:stone"));
+            if (z % 4 == 0) p.put(0, 0, z, all[i]);
+        }
+        for (const bool sneaks : {false, true}) {
+            for (const bool jumps : {false, true}) {
+                Client c;
+                Told t;
+                c.walks(false, sneaks, jumps);
+                t.kind.carefully = sneaks;
+                c.put(0.5, kGround, -3.0 + (i % 7) * 0.31), t.put(c.m.pos[0], c.m.pos[1], c.m.pos[2]);
+                float height = room(p, c.kind, c.m, c.b, 0.6f, sneaks), told = height;
+                take_height(c.kind, height), take_height(t.kind, told);
+                c.yaw = sneaks ? 4.0f : -3.0f;
+                for (u32 tick = 1; tick <= 120; ++tick) {
+                    c.tick(p);
+                    height = room(p, c.kind, c.m, c.b, height, sneaks);
+                    take_height(c.kind, height);
+                    low += height < 1.5f;
+                    phys::Checked check;
+                    c.tells(t, p, check);
+                    ASSERT_FALSE(check.put_back)
+                        << name_of(all[i]) << ": put back in tick " << tick << (sneaks ? ", sneaking" : "")
+                        << (jumps ? ", jumping" : "") << ", " << height << " high (" << told << " to the server) at "
+                        << c.m.pos[0] << " " << c.m.pos[1] << " " << c.m.pos[2];
+                    t.tick(p);
+                    told = room(p, t.kind, t.m, t.b, told, sneaks);
+                    take_height(t.kind, told);
+                    EXPECT_EQ(told, height) << name_of(all[i]) << ", tick " << tick;
+                }
+            }
+        }
+    }
+    EXPECT_GT(low, 500u);
+}
 INSTANTIATE_TEST_SUITE_P(Moves, Shapes, testing::Range(0u, 8u));
 
 namespace {

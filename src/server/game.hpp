@@ -979,7 +979,7 @@ class Game {
     void tick_players();
     void update_swimming(u32 pi);
     void update_pose(u32 pi);
-    bool fits(u32 pi, float height) const;
+    bool fits(u32 pi, float height);
     world::Aabb touch_area(u32 pi) const;  // Player.aiStep: where the items, the arrows and the orbs lie that it touches
 
     // ---- the inventory (server/items/inventory_actions.cpp)
