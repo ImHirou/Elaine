@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Server settings: server.properties-compatible keys plus a few of our own, overridable on the
-// command line as --key=value (e.g. --server-port=25570 --online-mode=false).
+// command line as --key=value (e.g. --server-port=25570 --online-mode=false). What this server can leave out or do
+// otherwise than vanilla is a file of its own, and stands in `options` (server/options.hpp).
 #pragma once
 
 #include <string>
 
 #include "base/types.hpp"
 #include "server/game_mode.hpp"
+#include "server/options.hpp"
 
 namespace server {
 
@@ -127,10 +129,13 @@ struct Settings {
     // The server list's old question (UDP): enable-query, query.port.
     bool enable_query = false;
     i32 query_port = 25565;
+
+    Options options;
 };
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.
 bool load_properties(const std::string& path, Settings& s, std::string& err);
+// The files, then the flags, which stand over them. The options' lie beside server.properties, or where --options says.
 bool apply_args(int argc, char** argv, Settings& s, std::string& config_path, std::string& err);
 
 }  // namespace server

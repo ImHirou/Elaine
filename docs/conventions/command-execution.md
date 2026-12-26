@@ -1,0 +1,108 @@
+# How a line is carried out: runs, `/execute`, functions, and other dimensions (designed 2026-12-26)
+
+`commands.md` says how a command is entered and what a handler may do. This file says what happens around the handler: a line that forks, a
+function that runs lines, what a command came to and who is told that, and how all of it stays one thing where it reaches into dimensions
+that tick on threads of their own. What is built is marked **(built)**, with its file; what was built otherwise says so, and why.
+
+## What vanilla does
+
+`Commands.performCommand` reads the line and queues it into an `ExecutionContext`, which runs until its queue is empty (`runCommandQueue`):
+
+- An entry is an action and the `Frame` it belongs to: how deep it is, who is told what the frame returned (`returnValueConsumer`), and how the
+  rest of the frame is thrown away (`discard`). What an action queues goes in front of what waits, in its order.
+- `BuildContexts` takes a line's stages (`ContextChain`): a stage that redirects or forks (`execute as`, `if`, `store`, `in`...) makes a new
+  list of sources out of the old one; the last is the command, which runs once for each source that is left (`ExecuteCommand`). A stage may take
+  the rest into its own hands (`CustomModifierExecutor`: `return run`, `execute if function`), a command too (`CustomCommandExecutor`: `function`,
+  `return`, `debug function`).
+- **An error in a line that has forked is said to nobody** (`handleError`), and the other sources go on.
+- **What a command came to** - an int, or a failure - goes to its source's callback (`CommandResultCallback`), which is where `store` writes, a
+  function's caller adds up, `return run` returns.
+- Two limits: so many commands in one context (`max_command_sequence_length`, `incrementCost`), so many sources of one line
+  (`max_command_forks`). A context that is begun inside another - a command that runs a command - is the same context (`CURRENT_EXECUTION_CONTEXT`).
+
+One thread does all of it, at once: when `performCommand` returns, everything is done, in every level.
+
+## What it is here
+
+**A run is that context, and it is carried out whole, in the tick and at the place where it began** - also where it reaches into another
+dimension. (Until this was built a line that did so was held, and answered a loop or two later: difference 5 of `dimensions.md`, and most of 4.
+For one line that was bearable. A function of ten such lines would take half a second, a pack's tick function never end, and what stands
+behind it would run in between.)
+
+### The floor
+
+A game whose run needs another dimension **takes the floor**: one game at a time has it. It asks the games it needs to listen. Each does so at its
+next safe place: it stops where it is, on its own thread, and does what it is told by the one that has the floor, and nothing else, until it is
+let go. So nobody reads another game's memory, as ever: what is asked and answered goes through the rings between the two games, whole.
+
+- **Taking it**: a word both sides may write, of who has the floor (nobody: 0). One that finds it taken waits, and **listens while it waits**: whoever
+  has the floor may be about to ask for it. That is why two games that want each other never stand still.
+- **Safe places** are those where a command may run anyway: ahead of the packets at the top of a loop, where the console's lines are run, between two
+  loops (the wait for the next tick is a sleep on the game's bell, no longer on the clock alone), while it waits to be led (`await_begin`), while it
+  waits for the floor. Never inside a phase of a tick. A game that has the floor is itself at such a place: in the middle of its own command.
+- **Only who is needed is asked**, at the line that needs it, and keeps listening until the run is over: a run asks each game once. A run that stays in
+  its own dimension - every line of a server with one dimension, nearly all of any other - asks for nothing and costs what it costs today.
+- **Who does not answer**: a game that has left its loop says so in the same word that says "I listen" and is not waited for; one that stands
+  (`game_stands`: ten seconds without a loop) is given up. What such a line would have done there is not done, and is said as today.
+- A game that listens has its bytes of that loop still to send: what a command writes to its players goes out with its next flush, as in any loop.
+- What it costs: the game that runs the line waits until the slowest of those it needs has come to a safe place - a part of a tick - and those stand for
+  as long as the run takes. That is the price of a line that reaches further; vanilla pays it for every line. What does not reach further
+  pays nothing.
+
+`/tick freeze` and the hub know nothing of it: a conducted game that waits to be led listens too. Stopping: a game that leaves its loop says it is gone
+before it does anything else.
+
+### A line, with the floor
+
+What an `Errand` does today - whom a selector names there (`kFind`), run the handler on those that are there (`kAct`), run the line whole there
+(`kRun`), say something to a source that is there (`kSay`) - is **asked and answered on the spot**: a call. So `run_command` returns what the command
+came to; a command block counts it. What stays held is a line that waits for Mojang (`access.md`, "Lines that wait"): that is seconds, and nobody may
+stand still for it.
+
+A command that is about targets in several dimensions is still run by each game on its own ones; the game that has the run adds up, and says
+the one sentence (`Commands::feedback`), in the order of the dimensions.
+
+### A run
+
+`ExecutionContext`, method by method (`server/commands/run.*`): the queue, the frames, the two limits, the callbacks. A run belongs to one game, the one it began in; a
+source in it may be anywhere:
+
+- **A source** has who is told (`CommandSource`) apart from who it is (`getEntity`): `execute as` changes the second alone. It has its level, its place,
+  its turn, its anchor, its permission level, whether it is silent, its callbacks. Its entity is named by its UUID and the game that has it.
+- **A stage is carried out where what it asks about is**: a condition on blocks in the game of the source's level, one on an entity's data in the game that
+  has the entity, a selector in every game that may have somebody. The rest - `align`, `anchored`, `positioned <pos>`, scores, storages, boss bars - needs nobody.
+- **The command itself** runs in the game of its source's level. A function's lines are the run's own to queue: only what they do goes anywhere.
+- **A callback** is a value, not a closure: what it writes and where, so that it can be carried out in the game that has the target.
+
+**Read once.** A line of a function is read when a game first runs it and kept as that game's (a value may hold a stack, whose components are a
+thread's: `item::Patches`). A macro's line is read again when its arguments are others than the last times (vanilla keeps eight).
+
+### What a command came to
+
+The int a handler returns is the command's result in vanilla: what `store result` writes, what `return run` returns. "How many it did it to" is right for
+most and wrong for some - `time query`, `random value`, `data get`, `scoreboard players get` -: each is what the lambda behind `.executes` returns.
+A handler that called `Invocation::fail` failed, whatever it returns.
+
+## What the parts ask of each other
+
+| What | Where | Whose |
+|---|---|---|
+| Runs, `/execute`, `/function`, `/return`, the floor | `server/commands/run.*`, `execute.cpp`, `functions.cpp`, `server/floor.*` | this file |
+| What the data packs hold: functions, their tags, predicates, modifiers, loot tables | `server/packs/library.hpp` | `data-packs.md` |
+| An entity's, a block's, a storage's data, read and written | `server/commands/data_access.hpp` | `commands.md`, "/data" |
+| Loot tables, conditions and modifiers that are read while the server runs | `server/items/loot_table.hpp` | `mining-and-loot.md` |
+| Stopwatches | `server/commands/stopwatches.hpp` | - |
+
+## What it has to cost
+
+A pack that ticks runs thousands of lines a tick, twenty times a second: this is a hot path, not a person typing. So: a line that was read once is run
+without reading a character again and without making a string; a source that forks is copied, not built; what nobody is told is not put into words (a
+silent source, a forked error); a queue keeps its memory. Vanilla on this machine is the measure (a bench of ours beside a sprint of vanilla's), by the line:
+`scoreboard players add`, `execute as @e[tag=x] at @s if block ~ ~-1 ~ stone run ...`, a function of a hundred lines.
+
+## Where this differs from vanilla
+
+- A line that waits for Mojang is held, and what stands behind it in a function goes on (`access.md`).
+- A game that stands is left out of a run.
+- Between two runs of two games there is an order, but nobody can say which: each takes the floor when it needs it, and a run that needs no floor waits for
+  nobody. What both write that is the server's one - scores, storages - each write whole.
