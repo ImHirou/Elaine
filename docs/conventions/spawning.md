@@ -300,7 +300,6 @@ what a client is not told.
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is).
-- **The game rule `spectators_generate_chunks`** (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.
 

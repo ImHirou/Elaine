@@ -3,6 +3,9 @@
 // (MinecraftServer.onGameRuleChanged, 26.3).
 #include "server/game_rules.hpp"
 
+#include <charconv>
+
+#include "base/log.hpp"
 #include "server/game.hpp"
 
 namespace server {
@@ -109,6 +112,76 @@ void Game::put_game_rule(u32 rule, i32 value) {
     // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)
     if (kGameRules[rule].setting == Setting::kMaxEntityCramming)
         for (u32 slot = 0; slot < movers_.size(); ++slot) wake(slot);
+}
+
+// ---------------------------------------------------------------------------- the screen of an operator's client
+
+namespace {
+
+// GameRule.serialize: "value.toString()"
+std::string shown(const GameRuleRow& rule, i32 value) {
+    return rule.flag ? std::string(value ? "true" : "false") : std::to_string(value);
+}
+
+// GameRule.deserialize, by the argument of the rule: all of the text, and what the rule may be. (A word in quotes is one to
+// BoolArgumentType too: no client sends it, and here it is none.)
+bool read_value(u32 rule, std::string_view text, i32& value) {
+    if (kGameRules[rule].flag) {
+        value = text == "true";
+        return value || text == "false";
+    }
+    const char* const end = text.data() + text.size();
+    const auto [p, ec] = std::from_chars(text.data(), end, value);
+    return ec == std::errc() && p == end && game_rule_takes(rule, value);
+}
+
+}  // namespace
+
+// ServerGamePacketListenerImpl.sendGameRuleValues: what every rule is, to an operator.
+void Game::send_game_rules(u32 pi) {
+    if (players_[pi].level < cmd::kGamemasters) {
+        LOG_WARN("Player %s tried to request game rule values without required permissions", players_[pi].name.c_str());
+        return;
+    }
+    std::vector<proto::cb::GameRuleValues::Rule> all;
+    for (u32 rule = 0; rule < kGameRuleCount; ++rule)
+        all.push_back({"minecraft:" + std::string(kGameRules[rule].name), shown(kGameRules[rule], game_rule(rule))});
+    send(pi, proto::cb::GameRuleValues{all});
+}
+
+// handleSetGameRule: each as the command would set it - and set, and told, though it was that already ("gameRules.set(rule,
+// parsedValue, this.server)"); one that is none, or is what it may not be, is passed over. Every operator reads of it, who set it
+// as well (broadcastGameRuleChangeToOperators: a system message, which no rule and no colour is asked about).
+void Game::on_set_game_rules(u32 pi, proto::sb::SetGameRule s) {
+    if (players_[pi].level < cmd::kGamemasters) {
+        LOG_WARN("Player %s tried to set game rule values without required permissions", players_[pi].name.c_str());
+        return;
+    }
+    for (u32 n = 0; n < s.count; ++n) {
+        const auto [name, text] = proto::sb::SetGameRule::next(s.entries);
+        const u32 rule = game_rule_named(name);
+        if (rule == kGameRuleCount) {
+            LOG_WARN("Received request to set unknown game rule: %.*s", static_cast<int>(std::min<usize>(name.size(), 100)),
+                     name.data());
+            continue;
+        }
+        i32 value = 0;
+        if (!read_value(rule, text, value)) continue;
+        put_game_rule(rule, value);
+        tell_hub(kGameRules[rule].setting, static_cast<i64>(value));
+        text_scratch_.clear();
+        text::Text::translatable("commands.gamerule.set")
+            .arg(text::Text::literal(kGameRules[rule].name))
+            .arg(text::Text::literal(shown(kGameRules[rule], value)))
+            .encode(text_scratch_);
+        scratch_.clear();
+        proto::write_packet(scratch_, s_.compression_threshold,
+                            proto::cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
+        for (u32 i = 0; i < players_.size(); ++i)
+            if (chat_visibility_[i] != proto::sb::ClientInformation::kChatHidden && find_op(players_[i].uuid) != kNone)
+                out(i).append(scratch_.data, scratch_.len);
+        tell_everyone(Tell::kOperators);
+    }
 }
 
 }  // namespace server

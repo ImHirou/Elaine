@@ -313,7 +313,7 @@ is put.
 |---|---|---|
 | exact | a place and a facing (`/execute in ... run tp`, a pearl that landed, a spectator's target) | puts it there |
 | saved | nothing (a join: the file says where) | puts it where its file says |
-| spawn | nothing (a new player; a respawn without a bed) | `place_spawn` |
+| spawn | nothing (a new player; a respawn without a bed) | `find_spawn_place`: a column about the world's spawn, whose chunk it may have to wait for |
 | respawn | its `respawn` (a bed, an anchor, a forced place - with the dimension it is in) | `find_respawn_place`; none: on to the game of the world's spawn, as *spawn*, with "your bed was missing" |
 | nether portal | where it stood, scaled; the entry block's axis; where in the frame it was (`getRelativePortalPosition`) | finds the nearest portal or builds one (`PortalForcer`), then `createDimensionTransition` |
 | end portal | nothing (into the end; out of it a player goes as *respawn* and anything else as *spawn*, to the dimension either names: `EndPortalBlock.getPortalDestination`) | builds the platform under `END_SPAWN_POINT` and puts it there |
@@ -326,7 +326,8 @@ is put.
   (vanilla: "Unable to create a portal", and the entity never left). An arrival may be sent on (*respawn*).
 - What the place needs of the world - chunks for a portal's search, the blocks about a bed - is waited for as
   `respawn_waiting` waits today: the chunks are asked for (vanilla's `PORTAL` ticket, which also keeps the place
-  loaded behind the arrival), and the admit of a later loop asks again. A portal's search must not need 17 x 17
+  loaded behind the arrival), and the admit of a later loop asks again. (So does somebody who joins and was never here, while the
+  chunks about the world's spawn are looked at: `Game::newcomer_waits`.) A portal's search must not need 17 x 17
   chunks in the world: the places of portals are kept per region, as vanilla keeps them as points of interest (to
   be designed with the portal).
 - **A player that arrives is a player at once and has no body yet** - `flag::kGone`, as one that died and waits
@@ -369,7 +370,7 @@ is put.
   where it stood, which was drawn where the pearl landed), or - if it has gone on - hands the note back to the
   hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
   is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
-  (the game rule `ender_pearls_vanish_on_death`, which is as it is made), and whom it led is let go of - as where it sees
+  (while the game rule `ender_pearls_vanish_on_death` holds; as it is said to again, of whoever lies dead then), and whom it led is let go of - as where it sees
   the credits (`Note::kSeesCredits`), and is another player when it is back. A villager's bed and workplace may be in another
   dimension than where it dies: they are given back by a note to that one (`Note::kPlaceFree`: `Game::release_place`).
 - **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
@@ -399,9 +400,10 @@ is put.
   a portal takes in the middle of its tick (`by_portal`: ahead of what it hit, ahead of its landing), and for what never
   comes to `handlePortal` (`handles_portal`: a marker, a display, a picture) and so is not in the list. (A falling block
   that goes into the end or out of it in the tick it lands in is a block on this side all the same, and falls on the other
-  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) The three game rules a portal
-  asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
-  enter). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) Three game rules are
+  asked by a portal: how long it lets a survival player be in the nether's (80 ticks as they are made), and a creative one (none);
+  and `allow_entering_nether_using_portals` - which comes behind the search for the other side, so that without it nobody goes
+  and the portal over there is made all the same (`Game::open_other_side`: an arrival of nobody). It is the count as it was that is held against them ("portalTime++ >= ..."): of
   80 the eighty-first tick in the portal takes a player, of none the first.
 - **Who may go** is asked twice: `can_use_portal` before anything counts (it lives, does not sleep, and rides nothing: who does
   goes where that goes; the types that answer for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and

@@ -2353,6 +2353,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         // What the screens of a game master's blocks send (server/blocks/game_master.cpp): a name that is no identifier, an
         // enum out of range do not decode.
+        case sbid::kSetGameRule: {
+            const auto s = sb::SetGameRule::decode(rd);
+            if (rd.done()) on_set_game_rules(pi, s);
+            break;
+        }
         case sbid::kSetJigsawBlock: {
             const auto j = sb::SetJigsawBlock::decode(rd);
             if (rd.done()) on_set_jigsaw_block(pi, j);

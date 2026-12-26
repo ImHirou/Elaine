@@ -1963,11 +1963,11 @@ void Game::tick_player_body(u32 pi) {
     if (UNLIKELY(told)) entities_told(slot);
 }
 
-// handleClientCommand: the death screen's button, and the screen of the statistics. (The third asks for the values of the game
-// rules: that is not here.)
+// handleClientCommand: the death screen's button, the screen of the statistics, and that of the game rules.
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
     acted(pi);
     if (c.action == sb::ClientCommand::kRequestStats) return send_stats(pi);
+    if (c.action == sb::ClientCommand::kRequestGameRules) return send_game_rules(pi);
     if (c.action != sb::ClientCommand::kPerformRespawn) return;
     // "if (player.wonGame) { player.wonGame = false; player = playerList.respawn(player, true, CHANGED_DIMENSION); ..."
     // - the credits are over: back into a level, with all it has.

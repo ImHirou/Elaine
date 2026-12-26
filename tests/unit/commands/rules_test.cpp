@@ -12,6 +12,7 @@
 #include "../states.hpp"
 #include "phys/physics.hpp"
 #include "proto/frame.hpp"
+#include "proto/packets.hpp"
 #include "server/game_rules.hpp"
 #include "server/settings.hpp"
 #include "server/spawn_search.hpp"
@@ -239,4 +240,46 @@ TEST(Rules, APlayersFallIsBrokenByPortals) {
     };
     EXPECT_EQ(fallen(FallsThrough::kNetherPortals), 28.0);
     EXPECT_EQ(fallen(FallsThrough::kNone), 8.0);
+}
+
+// ClientboundGameRuleValuesPacket: a map - its size, then a name (an Identifier, namespace and all) and a text each.
+TEST(Rules, AreToldToTheScreenByNameAndText) {
+    const std::vector<proto::cb::GameRuleValues::Rule> rules = {{"minecraft:keep_inventory", "false"},
+                                                                {"minecraft:respawn_radius", "10"}};
+    const proto::cb::GameRuleValues packet{rules};
+    std::vector<u8> bytes(packet.bound() + 64);
+    const u8* const end = packet.encode(bytes.data());
+    ASSERT_LE(static_cast<usize>(end - bytes.data()), packet.bound());
+    proto::Reader r(bytes.data(), static_cast<usize>(end - bytes.data()));
+    EXPECT_EQ(r.varint(), 2u);
+    EXPECT_EQ(r.str(100), "minecraft:keep_inventory");
+    EXPECT_EQ(r.str(100), "false");
+    EXPECT_EQ(r.str(100), "minecraft:respawn_radius");
+    EXPECT_EQ(r.str(100), "10");
+    EXPECT_TRUE(r.done());
+}
+
+// ServerboundSetGameRulePacket: a list of the same two. A count that the packet does not hold is no packet, nor is a name that is
+// no identifier.
+TEST(Rules, AreSetByTheScreen) {
+    using proto::sb::SetGameRule;
+    const u8 bytes[] = {2, 3, 'p', 'v', 'p', 4, 't', 'r', 'u', 'e', 5, 'a', ':', 'b', '/', 'c', 0};
+    proto::Reader r(bytes, sizeof bytes);
+    SetGameRule packet = SetGameRule::decode(r);
+    ASSERT_TRUE(r.done());
+    ASSERT_EQ(packet.count, 2u);
+    const SetGameRule::Entry one = SetGameRule::next(packet.entries), two = SetGameRule::next(packet.entries);
+    EXPECT_EQ(one.rule, "pvp");
+    EXPECT_EQ(one.value, "true");
+    EXPECT_EQ(two.rule, "a:b/c");
+    EXPECT_EQ(two.value, "");
+    const auto refused = [](std::vector<u8> body) {
+        proto::Reader of(body.data(), body.size());
+        SetGameRule::decode(of);
+        return !of.done();
+    };
+    EXPECT_TRUE(refused({3, 3, 'p', 'v', 'p', 1, 'x'}));
+    EXPECT_TRUE(refused({0xFF, 0xFF, 0xFF, 0xFF, 0x0F}));
+    EXPECT_TRUE(refused({1, 3, 'P', 'v', 'p', 1, 'x'}));
+    EXPECT_FALSE(refused({0}));
 }

@@ -840,6 +840,8 @@ class Game {
     static const RuleField kRuleFields[];
     i32 game_rule(u32 rule) const;
     void put_game_rule(u32 rule, i32 value);
+    void send_game_rules(u32 pi);  // ...and for the screen an operator's client has of them
+    void on_set_game_rules(u32 pi, proto::sb::SetGameRule s);
     void pace_changed(Pace::Told told);
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
