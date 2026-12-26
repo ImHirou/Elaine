@@ -589,7 +589,6 @@ Game::Tables::Line::~Line() {
 }
 
 i32 Game::Tables::too_much(cmd::Invocation& in) {
-    if (in.game.loot_work_) in.game.loot_work_->told = true;
     return in.fail(text::Text::literal(kTooMuch));
 }
 

@@ -223,6 +223,43 @@ def loot_goes_to_two_dimensions(srv: Server):
 
 
 @test()
+def loot_a_line_has_one_purse_wherever_it_asks(srv: Server):
+    """A predicate that costs more than half of what a line may: of one player it is asked, of two it is not, whichever dimensions they
+    are in - and what was not asked to the end is so for nobody, by a selector, by `if` or by `unless`."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    draws = {"type": "minecraft:int_value_check", "value": {"type": "minecraft:binomial", "n": 60000, "p": 0.5}, "test": {"min": 0}}
+    _loot_pack(a, srv, {"my/predicate/dear.json": {"type": "minecraft:all_of", "terms": [draws] * 5}})
+    much = "! That is more to draw than one command may here"
+
+    def refused() -> None:
+        for line in ("effect give @a[predicate=my:dear] speed", "execute as @a[predicate=my:dear] run effect give @s speed",
+                     "execute as @a if predicate my:dear run effect give @s speed", "execute as @a unless predicate my:dear run effect give @s speed",
+                     "execute unless entity @a[predicate=my:dear] run effect give @s speed"):
+            got = reaches(a, line, (b,))
+            pass_ticks((a, b), lambda _: True)
+            assert [_loot_words(m) for m in got] == [much], (line, got)
+        assert not a.effects.get(a.entity_id) and not b.effects.get(b.entity_id), (a.effects, b.effects)
+
+    refused()
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    refused()
+    for line in ("effect give @s[predicate=my:dear] speed", "execute as Bob if predicate my:dear run effect give @s speed"):
+        assert [_loot_words(m).split()[0] for m in reaches(a, line, (b,))] == ["commands.effect.give.success.single"], line
+    pass_ticks((a, b), lambda _: a.effects.get(a.entity_id) and b.effects.get(b.entity_id))
+
+
+@test()
 def compute_works_a_number_out(srv: Server):
     """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
     a = wet_start(srv)

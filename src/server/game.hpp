@@ -4100,12 +4100,13 @@ class Game {
         struct Asked {
             void (*work)(Game&, T&);
             T* what;
-        } asked{work, &what};
+            LootWork* pays;  // (what is asked over there is asked by the line that is run here, out of its purse: Tables::Line)
+        } asked{work, &what, loot_work_};
         return call_there(
             dimension,
             [](void* there, void* at) {
                 const Asked& a = *static_cast<const Asked*>(at);
-                const ForAnother doing(*static_cast<Game*>(there));
+                const ForAnother doing(*static_cast<Game*>(there), a.pays);
                 a.work(*static_cast<Game*>(there), *a.what);
             },
             &asked);
@@ -4113,12 +4114,13 @@ class Game {
     bool call_there(u32 dimension, FloorEnd::Work work, void* what);
     // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
     struct ForAnother {
-        explicit ForAnother(Game& g);
+        ForAnother(Game& g, LootWork* pays);
         ~ForAnother();
         Game& g_;
         const u32 acting_;
         const entity::Handle pays_;
         const void* const waited_;  // Tables::carrying_out
+        LootWork* const work_;
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)

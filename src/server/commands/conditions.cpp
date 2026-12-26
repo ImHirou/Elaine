@@ -431,6 +431,10 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
             break;
         default: ask_levels(line, stage, who, why, count); break;
     }
+    if (UNLIKELY(Tables::come_to_an_end(g))) {  // (what was not asked to the end is so neither for `if` nor for `unless`)
+        all(Answer::kWrong);
+        if (why) *why = Text::literal(Tables::kTooMuch), g.loot_work_->told = true;
+    }
 }
 
 // addConditional's fork: "expect(c, expected, predicate.test(c))".

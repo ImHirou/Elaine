@@ -89,6 +89,9 @@ struct Game::Tables {
         LootWork* outer_;
         LootWork work_{kWorkOfALine};
     };
+    // The line that is run has asked more than it may: whom it means, and whether something is so, is not known to the end, and
+    // nothing is done by half of it.
+    static bool come_to_an_end(const Game& g) { return g.loot_work_ && g.loot_work_->spent; }
     // The line of `in` has: said in red, by who speaks for it. Nought.
     static i32 too_much(cmd::Invocation& in);
 

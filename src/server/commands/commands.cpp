@@ -108,11 +108,19 @@ void cmd::Invocation::success(const text::Text& message, bool broadcast) {
 bool cmd::Invocation::heard(bool broadcast) const { return part || game.command_heard(source, broadcast); }
 i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.handleError
     failed = true;
+    // (Whatever a handler fails of when the line has asked more than it may - nobody that a selector names, no such stack -, it
+    // is that. Where nobody is told of it here, Tables::Line tells.)
+    static const Text kTooMuch = Text::literal(Game::Tables::kTooMuch);
+    const bool spent = Game::Tables::come_to_an_end(game);
+    const Text& says = UNLIKELY(spent) ? kTooMuch : message;
     if (UNLIKELY(part != nullptr)) {
-        if (!part->has_fault) part->has_fault = true, part->fault = message;
+        if (!part->has_fault) part->has_fault = true, part->fault = says;
     } else if (!forked) {
-        game.command_failure(source, message);
+        game.command_failure(source, says);
+    } else {
+        return 0;
     }
+    if (UNLIKELY(spent)) game.loot_work_->told = true;
     return 0;
 }
 
@@ -816,7 +824,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         }
     }
     // (Asked more than a line may: some have not been asked, and nobody is done anything to for being among the first.)
-    if (UNLIKELY(conditions && loot_work_ && loot_work_->spent)) return;
+    if (UNLIKELY(conditions && Tables::come_to_an_end(*this))) return;
     if (UNLIKELY(!sel.scores.empty())) Scores::keep_scored(*this, sel, rows);
     // sortAndLimit
     if (unsorted) {

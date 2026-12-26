@@ -43,6 +43,7 @@ Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 l
     const KeptLines::Line line = run_->lines.read(words, level, why);
     if (!line) return unreadable(source, words, why), Outcome{};
     const InOneGo whole(*this);
+    const Tables::Line pays(*this, &source);
     return carry_out(*line, source, forked, false);
 }
 

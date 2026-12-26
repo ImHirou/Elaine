@@ -105,10 +105,12 @@ unit that counts it (`LootWork.*`), never a clock.
 
 - **A line has `kWorkOfALine`, 2^18 units.** Of the worst lines that were found a roll of nothing takes 8 ms for all of them, nine hundred conditions
   5, `set_components` 19 (-O2, beside other builds; without an end they were 0.3 s, 90 s and three minutes). One for all it asks, of however many
-  entities and by however many names: `Tables::Line` is made where a line begins to run, and every `Asked` of `kTheLine` inside of it, every
-  `predicate=` of a selector, pays from it. What comes to the end is refused (`Tables::too_much`; `Line` says so itself where no handler has), and
-  nothing of it is done: a selector that was not asked to the end names nobody, `/item modify` tries on copies with half of it first, `/loot` pays for
-  putting the stacks down before the first is.
+  entities, by however many names and in whichever dimensions: `Tables::Line` is made where a stage of a line or its command is run (`run.cpp`,
+  `execute.cpp`), every `Asked` of `kTheLine` inside of it and every `predicate=` of a selector pays from it, and what `Game::have` has done in
+  another game is paid from it there. What comes to the end is refused - whatever a handler fails of then, `Invocation::fail` says that; `Line` says
+  so where nobody has -, and nothing of it is done (`Tables::come_to_an_end`): a selector that was not asked to the end names nobody, in no dimension,
+  a condition holds neither for `if` nor for `unless`, `/item modify` tries on copies with half of it first, `/loot` pays for putting the stacks down
+  before the first is.
 - **What the game draws by itself has `kWorkOfTheGame`, 2^15: an eighth of that, one to two milliseconds.** Each block, mob and chest for itself, in a
   line or out of one. What is behind the end is not made, and nobody is told. The dearest table of the jar's costs 1 205 units (`chests/ancient_city`,
   of two hundred rolls of each).

@@ -403,6 +403,7 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
                 related(static_cast<cmd::Relation>(part.which), who, found_);
             else
                 whom(part.v[0]->selector, who, most, found_);
+            if (UNLIKELY(Tables::come_to_an_end(g))) found_.clear();
             const bool eyes = part.stage == Stage::kFacingEntity && part.v[1]->flag;
             bool each = found_.size() == who.size();  // of every one of them one: they are changed where they stand
             for (u32 k = 0; k < found_.size() && each; ++k) each = found_[k].of == k;
