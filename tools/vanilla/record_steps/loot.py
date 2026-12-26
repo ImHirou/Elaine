@@ -93,7 +93,7 @@ def tables(p) -> list:
             ("sequence, stopped at once", table("{type:sequence,children:[%s,%s]}" % (item("stone", no), item("dirt")))),
             ("group of one that may be", table("{type:group,children:[%s,%s]}" % (item("stone", no), item("dirt")))),
             ("a table in a table", table("{type:loot_table,value:%s}" % table(item("stone")))), ("a named one", table("{type:loot_table,value:\"minecraft:blocks/dirt\"}")),
-            ("an unknown one", table("{type:loot_table,value:\"minecraft:nonsense\"}")), ("a tag, all of it", table("{type:tag,name:\"minecraft:coals\",expand:false}")),
+            ("an unknown one", table("{type:loot_table,value:\"minecraft:nonsense\"}")), ("a tag, all of it", table("{type:tag,items:\"#minecraft:coals\",expand:false}")),
             ("nothing dynamic", table("{type:dynamic,name:\"minecraft:contents\"}")),
             ("more than a stack", table(item("ender_pearl", count % 40))), ("more than fits a sword", table(item("diamond_sword", count % 3))),
             ("a count of nought", table(item("stone", count % 0))), ("a count below", table(item("stone", count % -4))),

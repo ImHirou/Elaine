@@ -109,6 +109,7 @@ struct Parser {
             }))
             return true;
         at = from;
+        out.item = 0;
         if (character('#')) {
             out.is_tag = true;
             return name([&](const std::string& id) {

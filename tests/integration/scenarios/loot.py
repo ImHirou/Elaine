@@ -94,9 +94,11 @@ def loot_goes_where_the_line_says(srv: Server):
     # Full: nothing went anywhere.
     run_command(a, f"item fill block {chest} container.* with bone 64")
     assert _loot(a, f"loot insert {chest} loot {_loot_table('stone')}") == "success.multiple 0"
-    # A furnace takes nothing into its result, and no stone for fuel.
+    # A furnace takes nothing into its result, and no stone for fuel. (The six that are left over meet what is the same and full:
+    # nothing of them goes in, and they count as if it had.)
     run_command(a, f"setblock {chest} furnace")
-    assert _loot(a, f"loot insert {chest} loot {_loot_table('stone*70')}") == "success.single 64 stone*64"
+    assert _loot(a, f"loot insert {chest} loot {_loot_table('stone*70')}") == "success.multiple 2"
+    assert _entity_tag_of_block(a, chest, "Items[0].count") == "64"
     assert _loot(a, f"loot spawn {x + 4} {y} {z} loot {_loot_table('emerald*2', 'emerald')}") == "success.multiple 2"
     run_command(a, "tick step 2", 6)
     assert sum(e.data[D_ITEM][1][1] for e in items_of(a, "kEmerald")) == 3, a.entities
