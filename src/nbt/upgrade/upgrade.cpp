@@ -32,6 +32,7 @@ std::string_view name_of(Said::Kind kind) {
         case Said::Kind::kBlockEntity: return "block entity";
         case Said::Kind::kText: return "text";
         case Said::Kind::kEffect: return "effect";
+        case Said::Kind::kTooMuch: return "too much work";
     }
     return {};
 }
@@ -80,7 +81,7 @@ const Tree* id_of(Ref ref, const Tree& t) {
     }
 }
 
-Seen look_over(Ref ref, Tree& t, i32 key, bool reading, Said* said) {
+Seen look_over(Ref ref, Tree& t, i32 key, Work& work, bool* aside = nullptr, Said* said = nullptr) {
     Seen seen;
     const auto on = [](void* self, Ref r, Tree& e) {
         Seen& s = *static_cast<Seen*>(self);
@@ -97,7 +98,7 @@ Seen look_over(Ref ref, Tree& t, i32 key, bool reading, Said* said) {
             s.add_entries(e);
         }
     };
-    Walk{key, ~0u, on, &seen, reading, said}.go(ref, t);
+    Walk{key, ~0u, on, &seen, work, aside != nullptr, aside, said}.go(ref, t);
     return seen;
 }
 
@@ -130,23 +131,38 @@ struct Running {
     }
 };
 
-void bring_up(Ref ref, Tree& t, i32 from, Said& said) {
-    if (from >= kNow) return;
+// What a tag costs that has nothing in it: it is made a Tree and written again, and each step is asked whether it is for it.
+constexpr u64 kWorkOfOne = 32;
+
+}  // namespace
+
+bool bring_up(Ref ref, Tree& t, i32 from, Said& said, Work& work) {
+    if (from >= kNow) return true;
+    work.charge(kWorkOfOne);
     const i32 first = key_of(std::max(from, 0));  // (getRule: every fix whose key is above the version's own)
     const std::span<const Step> all = steps();
-    Seen seen = look_over(ref, t, first, true, &said);
+    bool aside = false;
+    Seen seen = look_over(ref, t, first, work, &aside, &said);
     for (const Step& step : std::ranges::subrange(std::ranges::upper_bound(all, first, {}, &Step::key), all.end())) {
-        if (!concerns(step, seen)) continue;
+        if (work.left == 0) break;
+        if (!work.every && !concerns(step, seen)) continue;
         Running running{step, said};
         Walk{step.changes ? step.key - 1 : step.key, bit(step.ref),
-             [](void* self, Ref r, Tree& e) { static_cast<Running*>(self)->on(r, e); }, &running}
+             [](void* self, Ref r, Tree& e) { static_cast<Running*>(self)->on(r, e); }, &running, work}
             .go(ref, t);
-        // (What these made of a text is read by the schema of what it is now: a name in it gets its namespace, a stack that was a
-        // name becomes one. The other fixes that write and read again have nothing in their hands that was not read before.)
-        const bool reads = step.run == unflatten_text_component || step.run == text_component_hover_and_click_event;
-        if (running.ran) seen = look_over(ref, t, step.key, reads, nullptr);
+        if (!running.ran) continue;
+        // These make what was not read before, and it is read now, by the schema of what it is: a name in it gets its namespace,
+        // a stack that was a name becomes one. (Vanilla reads anew behind
+        // others as well - old-versions.md, "What differs from vanilla".)
+        const bool reads = step.run == item_stack_componentization || step.run == unflatten_text_component ||
+                           step.run == text_component_hover_and_click_event;
+        seen = look_over(ref, t, step.key, work, reads ? &aside : nullptr);
     }
+    if (aside) put_back(t);
+    return work.left != 0;
 }
+
+namespace {
 
 // Is it one its version has? DataFixerUpper reads a tag once, and one it cannot read stays as it is, whatever later versions
 // know.
@@ -162,18 +178,46 @@ bool readable(const Tree& t, i32 from, bool entity, Said& said) {
 
 }  // namespace
 
-void block_state(Tree& state, i32 from, Said& said) { bring_up(Ref::kBlockState, state, from, said); }
-void item(Tree& stack, i32 from, Said& said) { bring_up(Ref::kItem, stack, from, said); }
+namespace {
 
-void entity(Tree& entity, i32 from, Said& said) {
-    if (from < kNow && readable(entity, from, true, said)) bring_up(Ref::kEntity, entity, from, said);
+// The most costly of the 15457 templates of a hundred packs takes 372 000 (3.5 MB, 43 ms); this is ten times that and more, and
+// some four tenths of a second.
+constexpr u64 kMostWork = 4'000'000;
+
+bool entity_within(Tree& entity, i32 from, Said& said, Work& work) {
+    return from >= kNow || !readable(entity, from, true, said) || bring_up(Ref::kEntity, entity, from, said, work);
 }
 
-void block_entity(Tree& entity, i32 from, Said& said) {
-    if (from >= kNow || !readable(entity, from, false, said)) return;
-    bring_up(Ref::kBlockEntity, entity, from, said);
+bool block_entity_within(Tree& entity, i32 from, Said& said, Work& work) {
+    if (from >= kNow || !readable(entity, from, false, said)) return true;
+    if (!bring_up(Ref::kBlockEntity, entity, from, said, work)) return false;
     // RemoveBlockEntityTagFix, "StructureRemoveBlockEntityTagFix"
     if (from < 4885 && text_or(get(entity, "id")) == "minecraft:bed") entity = Tree();
+    return true;
+}
+
+// One tag by itself, with all the work there is for a file.
+template <class Fn>
+bool alone(Said& said, Fn&& fn) {
+    Work work{kMostWork};
+    if (fn(work)) return true;
+    said.add(Said::Kind::kTooMuch, "a tag");
+    return false;
+}
+
+}  // namespace
+
+bool block_state(Tree& state, i32 from, Said& said) {
+    return alone(said, [&](Work& work) { return bring_up(Ref::kBlockState, state, from, said, work); });
+}
+bool item(Tree& stack, i32 from, Said& said) {
+    return alone(said, [&](Work& work) { return bring_up(Ref::kItem, stack, from, said, work); });
+}
+bool entity(Tree& entity, i32 from, Said& said) {
+    return alone(said, [&](Work& work) { return entity_within(entity, from, said, work); });
+}
+bool block_entity(Tree& entity, i32 from, Said& said) {
+    return alone(said, [&](Work& work) { return block_entity_within(entity, from, said, work); });
 }
 
 // ---------------------------------------------------------------------------- a template
@@ -208,17 +252,19 @@ struct Template {
     i32 from;
     Said& said;
     Writer& w;
+    Work& work;
 
     // A block or an entity of the template: {pos, state, nbt}. All but its tag stays.
     void part(Tag e, bool entity) {
         copy_entries(e, w, [&](Tag entry) {
             if (entry.name() != "nbt" || entry.type != kCompound) return false;
+            if (work.left == 0) return true;  // (nobody reads what is written from here on)
             usize weighs = 0;
             Tree nbt(entry, weighs);
             if (entity)
-                upgrade::entity(nbt, from, said);
+                entity_within(nbt, from, said, work);
             else
-                block_entity(nbt, from, said);
+                block_entity_within(nbt, from, said, work);
             if (nbt) {
                 w.entry(nbt.type(), "nbt");
                 nbt.write(w.buf());
@@ -228,9 +274,10 @@ struct Template {
         w.end_compound();
     }
     void state(Tag e) {
+        if (work.left == 0) return w.end_compound();
         usize weighs = 0;
         Tree state(e, weighs);
-        block_state(state, from, said);
+        bring_up(Ref::kBlockState, state, from, said, work);
         state.write(w.buf());
     }
     bool palette(Tag all, std::string_view name) {
@@ -254,12 +301,13 @@ struct Template {
 
 }  // namespace
 
-bool structure(Tag root, i32 from, base::ByteBuf& out, Said& said) {
+bool structure_within(Tag root, i32 from, base::ByteBuf& out, Said& said, Work& work) {
     if (root.type != kCompound || from >= kNow) return false;
     if (from < kOldest) said.add(Said::Kind::kTooOld, std::to_string(from));
+    const u32 begun = out.len;
     Writer w(out);
     w.root(kCompound);
-    Template t{from, said, w};
+    Template t{from, said, w, work};
     copy_entries(root, w, [&](Tag e) {
         const std::string_view name = e.name();
         if (name == "blocks") return copy_list(e, w, name, [&](Tag block) { t.part(block, false); });
@@ -270,7 +318,15 @@ bool structure(Tag root, i32 from, base::ByteBuf& out, Said& said) {
     });
     w.put_int("DataVersion", kNow);
     w.end_compound();
-    return true;
+    if (work.left != 0) return true;
+    said.add(Said::Kind::kTooMuch, "a template");
+    out.len = begun;
+    return false;
+}
+
+bool structure(Tag root, i32 from, base::ByteBuf& out, Said& said) {
+    Work work{kMostWork};
+    return structure_within(root, from, out, said, work);
 }
 
 }  // namespace nbt::upgrade

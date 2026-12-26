@@ -522,7 +522,8 @@ void fix_item_stack(Stack& stack) {
         const std::string id = namespaced(text_or(get(*block_entity, "id")));
         fix_block_entity_tag(stack, *block_entity, id);
         // (Nothing left but the id: it is no block entity any more.)
-        if (block_entity->size() == (get(*block_entity, "id") ? 1u : 0u)) drop(stack.tag, "BlockEntityTag");
+        if (block_entity->size() == (get(*block_entity, "id") ? 1u : 0u) + (is_aside(*block_entity) ? 1u : 0u))
+            drop(stack.tag, "BlockEntityTag");
     }
     stack.move("BlockEntityTag", "minecraft:block_entity_data");
     if (const Tree unbreakable = take(stack.tag, "Unbreakable"); bool_or(&unbreakable, false)) {

@@ -33,6 +33,11 @@ struct Step {
 
 std::span<const Step> steps();
 
+// The chain over one tag, and over a template (upgrade.hpp), with the work both may cost. False: there was not enough of it, and
+// the tag is neither what it was nor what it should be.
+bool bring_up(Ref ref, Tree& t, i32 from, Said& said, Work& work);
+bool structure_within(Tag root, i32 from, base::ByteBuf& out, Said& said, Work& work);
+
 // steps_names.cpp: names, and block states
 void rename_name(Tree& t, const Step& step, Said& said);
 void rename_flat_state(Tree& t, const Step& step, Said& said);

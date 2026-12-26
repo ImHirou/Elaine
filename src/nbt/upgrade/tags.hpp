@@ -61,6 +61,14 @@ bool same(const Tree& a, const Tree& b);  // Tag.equals
 bool lacks_namespace(sv id);
 std::string namespaced(sv id);
 
+// What its version cannot read is set aside while a chain runs, so that no step that comes later takes it for what it is not: an
+// entity or a block entity by an entry of this name in it, a text or a particle that is a list or a compound by a compound that
+// has nothing but it. No tag of a file has such a name - it is not modified UTF-8 -, and none is left when the chain is through
+// (put_back).
+inline constexpr sv kAside = "\xFF";
+inline bool is_aside(const Tree& t) { return get(t, kAside) != nullptr; }
+void put_back(Tree& t);  // in all of it
+
 // -------------------------------------------------------------------- changing
 
 void set(Tree& t, sv name, Tree value);

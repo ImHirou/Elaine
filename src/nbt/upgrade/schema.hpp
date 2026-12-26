@@ -41,6 +41,17 @@ constexpr u32 bit(Ref r) { return u32{1} << static_cast<u32>(r); }
 bool has_entity(sv id, i32 key);
 bool has_block_entity(sv id, i32 key);
 
+// What bringing up one file may cost: a file is a stranger's, and three megabytes of `{}` in a chest would hold a worker for as
+// many walks as there are steps. A tag that is walked by is one, an entry that is looked at one, whatever is brought up by itself
+// - a state of a palette, a block's tag - some more for the chain it is held against (upgrade.cpp). At nought every walk ends
+// where it is.
+struct Work {
+    u64 left;
+    // No step is left out because what it is for seems not to be there: how a test holds the filter to its word.
+    bool every = false;
+    void charge(u64 n) { left = left > n ? left - n : 0; }
+};
+
 // Calls `on` for everything of these types in `t`, which is a `ref`, and at last for `t` itself: what lies in a thing comes
 // before it, as DataFixerUpper folds a type.
 struct Walk {
@@ -48,11 +59,14 @@ struct Walk {
     u32 want;  // which types `on` is called for
     void (*on)(void* self, Ref ref, Tree& t);
     void* self;
+    Work& work;
     // The tag was just read by this schema, and is made what reading makes of it: a name gets its namespace, an item's
     // BlockEntityTag the id that goes with the item (V99.addNames), an item written as its name alone becomes one
     // (V3818_5.UNPACK_PLAIN_ID).
     bool reading = false;
-    Said* said = nullptr;  // where to say which entity, which block entity its version does not know
+    // ...and what this schema cannot read is set aside for good (tags.hpp): DataFixerUpper reads a file once, by its own version.
+    bool* aside = nullptr;  // set where something was
+    Said* said = nullptr;   // where to say which entity, which block entity its version does not know
 
     void go(Ref ref, Tree& t) const;
 
@@ -61,7 +75,8 @@ struct Walk {
     void at(Tree& t, bool each, const char* rest, Ref ref) const;
     void read(Ref ref, Tree& t) const;
     bool reads(Ref ref, const Tree& t) const;
-    bool holds(const Tree& in, const char* path, Ref ref) const;
+    bool reads_now(Ref ref, Tree& t) const;
+    bool holds(Tree& in, const char* path, Ref ref) const;
     void things(Ref owner, Tree& t) const;
 };
 
