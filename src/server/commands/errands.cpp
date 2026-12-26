@@ -22,6 +22,7 @@
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/names.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -605,6 +606,7 @@ void Game::run_last_lines() {
         else
             errands_in_.push_back(std::move(e));
     }
+    for (const auto& [source, line] : Packs::take_lines(*this)) last(source, line);  // (typed ahead of those of this loop)
     std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
     for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);

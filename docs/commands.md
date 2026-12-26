@@ -75,6 +75,11 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # asked for the keys that is checked by)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
+                                                           # false unless it is set, as in vanilla)
+                                                           # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;
+                                                           # `initial-enabled-packs`, `initial-disabled-packs`: of a world that is made
+                                                           # new; `--safeMode`: no pack but the server's own)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
                                                            # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator

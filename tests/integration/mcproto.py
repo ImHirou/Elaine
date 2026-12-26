@@ -805,6 +805,10 @@ class Client:
         self.latency_log: list[dict] = []
         self.border: dict | None = None
         self.border_log: list[tuple[str, dict]] = []
+        # Who is on its locator bar (ClientWaypointManager): {uuid: {"style", "color" (0xRRGGBB, or None), "kind", "at"}} - and each
+        # packet as it came: (operation, uuid, style, color, kind, at).
+        self.waypoints: dict[str, dict] = {}
+        self.waypoint_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
@@ -1101,6 +1105,8 @@ class Client:
             self.apply_tick_packet(name, r)
         elif name in BORDER_PACKETS:
             self.apply_border_packet(name, r)
+        elif name == "waypoint":
+            self.apply_waypoint_packet(r)
         elif name in HEALTH_PACKETS:
             self.apply_health_packet(name, r)
         elif name == "boss_event":
@@ -1320,6 +1326,28 @@ class Client:
         r.done()
         self.border.update(got)
         self.border_log.append((name, got))
+
+    def apply_waypoint_packet(self, r: Reader) -> None:
+        """handleWaypoint (ClientboundTrackedWaypointPacket): what to do, whose - a UUID; a name, behind false, no server sends -, the
+        icon, and what its kind says. An update of one it does not know is nothing to it, of one it knows it takes the place and not the
+        icon, and of one it knows as another kind it complains ("Unsupported Waypoint update operation") and takes nothing."""
+        does = WAYPOINT_OPERATIONS[r.varint()]
+        assert r.bool(), "a waypoint by a name"
+        who, style = r.uuid(), r.str()
+        color = int.from_bytes(r.take(3), "big") if r.bool() else None
+        kind = WAYPOINT_KINDS[r.varint()]
+        at = {"empty": lambda: None, "block": lambda: (r.svarint(), r.svarint(), r.svarint()), "chunk": lambda: (r.svarint(), r.svarint()),
+              "azimuth": r.f32}[kind]()
+        r.done()
+        self.waypoint_log.append((does, who, style, color, kind, at))
+        if does == "untrack":
+            assert (style, color, kind) == ("minecraft:default", None, "empty"), self.waypoint_log[-1]
+            self.waypoints.pop(who, None)
+        elif does == "track":
+            self.waypoints[who] = {"style": style, "color": color, "kind": kind, "at": at}
+        elif who in self.waypoints:
+            assert self.waypoints[who]["kind"] == kind, f"an update of a {self.waypoints[who]['kind']}: {self.waypoint_log[-1]}"
+            self.waypoints[who]["at"] = at
 
     def apply_weather_packet(self, r: Reader) -> None:
         """handleGameEvent, of the weather: "it rains" puts the rain at none and "it stopped" at all of it
@@ -1643,6 +1671,8 @@ class Client:
                     self.apply_tick_packet(name, r)
                 elif name in BORDER_PACKETS:
                     self.apply_border_packet(name, r)
+                elif name == "waypoint":
+                    self.apply_waypoint_packet(r)
                 elif name in RECORD_PACKETS:
                     self.apply_record_packet(name, r)
                 elif name == "keep_alive":
@@ -1711,7 +1741,7 @@ class Client:
         names = IDS[self.state]["cb"]
         name = next((k for k, v in names.items() if v == pid), None)
         assert name is not None, f"unknown {self.state} packet id {pid:#x}"
-        if self.order is not None and self.state == "play":
+        if self.order is not None and self.state == "play" and name != "waypoint":     # (a bar's come as a tick ends: waypoint_log)
             self.order.append(name)
         return name, r
 
@@ -1845,15 +1875,8 @@ class Client:
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key] = entries
             elif got == "update_tags":
-                tags = {}
-                for _ in range(r.varint()):
-                    key = r.str()
-                    tags[key] = {}
-                    for _ in range(r.varint()):
-                        tname = r.str()
-                        tags[key][tname] = [r.varint() for _ in range(r.varint())]
+                cfg["tags"] = self.tags = read_tags(r)
                 r.done()
-                cfg["tags"] = tags
             elif got == "finish_configuration":
                 r.done()
                 break
@@ -1864,6 +1887,19 @@ class Client:
         self.send("finish_configuration")
         self.state = "play"
         return cfg
+
+
+def read_tags(r) -> dict:
+    """update_tags (TagNetworkSerialization): of each registry its tags, and of each the ids of what it holds. As a client configures,
+    and again in play when the server has read its data packs anew."""
+    tags = {}
+    for _ in range(r.varint()):
+        key = r.str()
+        tags[key] = {}
+        for _ in range(r.varint()):
+            name = r.str()
+            tags[key][name] = [r.varint() for _ in range(r.varint())]
+    return tags
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did
@@ -2221,6 +2257,9 @@ CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
 BORDER_PACKETS = {"initialize_border", "set_border_center", "set_border_lerp_size", "set_border_size", "set_border_warning_delay",
                   "set_border_warning_distance"}
+# ClientboundTrackedWaypointPacket.Operation and TrackedWaypoint.Type, by their ordinals.
+WAYPOINT_OPERATIONS = ("track", "untrack", "update")
+WAYPOINT_KINDS = ("empty", "block", "chunk", "azimuth")
 # ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
 BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
 BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")
@@ -2301,6 +2340,7 @@ class ChunkCache(dict):
 SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (registries.json of the 26.3 jar)
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
+                "update_tags",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
                  "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
@@ -2602,6 +2642,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert self.window and cid == self.window["id"], (cid, self.window)
         self.window = None
         self.menu_log.append((name, cid))
+    elif name == "update_tags":     # ClientCommonPacketListenerImpl.handleUpdateTags
+        self.tags = read_tags(r)
     elif name == "update_recipes":
         for _ in range(r.varint()):
             key = r.str()

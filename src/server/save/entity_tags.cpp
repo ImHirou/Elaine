@@ -23,6 +23,7 @@
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
 #include "server/items/predicates.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/equipment.hpp"
 #include "server/records/teams.hpp"
@@ -245,6 +246,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric()) c.absorption = absorbed.as_float();
         read_effects_tag(tag.get("active_effects"), out.effects);
+        Locator::read_icon(tag.get("locator_bar_icon"), out.icon);
         // "input.read("sleeping_pos", BlockPos.CODEC).ifPresentOrElse(.., this::clearSleepingPos)": it lies there from its first
         // tick on. (One so far off that no packet could say it is no bed's place: vanilla has it up again a tick later.)
         if (i32 bed[3]; three_ints(tag.get("sleeping_pos"), bed))
@@ -741,6 +743,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
     else
         clear_home(slot);
+    Locator::take_icon(*this, row, t.icon);  // "orElseGet(Waypoint.Icon::new)"
     if (UNLIKELY(ents_.type[row] == entity_type::kEndCrystal)) {
         const BlockPos beam{t.beam[0], t.beam[1], t.beam[2]};
         set_beam_target(row, t.has_beam ? &beam : nullptr);
@@ -1295,6 +1298,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c && (c->bits & cold::kInvisible) && !hangs(row)) w.put_byte("Invisible", 1);  // (a frame's: write_hung_tag)
     write_effects_tag(row, w);
     write_leash_tag(row, w);
+    Locator::write_icon(*this, row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:
     // read back without one, it would be given all it may have (apply_entity_tag).

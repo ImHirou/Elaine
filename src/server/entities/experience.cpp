@@ -253,7 +253,7 @@ void Game::unstuck_orb(u32 slot) {
     const double reach[3] = {0.5 / 2.0, 0.5 / 2.0, 0.5 / 2.0};  // AABB.ofSize(center, maxDistance, ...): half of it each way
     const double size[3] = {kOrbHalfWidth * 2.0, kOrbHeight, kOrbHalfWidth * 2.0};
     double to[3];
-    if (!find_free_position(centre, reach, size, to)) return;
+    if (!find_free_position(centre, reach, size, who_asks(row), to)) return;
     const double old_x = ents_.x[row], old_z = ents_.z[row];
     ents_.x[row] = to[0], ents_.y[row] = to[1] + -kOrbHeight / 2.0,
     ents_.z[row] = to[2];  // "pos.add(0, -getBbHeight() / 2.0, 0)"

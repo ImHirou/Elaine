@@ -712,12 +712,12 @@ void region_done(base::Task& t) {
 }
 
 // The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp): the
-// one of the experiment minecart_improvements, whose carts are not here either, and the locator bar's until that is. One that
-// the world has set to something else is lost with the import, which is done once: said in one line.
+// one of the experiment minecart_improvements, whose carts are not here either. One that the world has set to something else is
+// lost with the import, which is done once: said in one line.
 constexpr struct {
     std::string_view name;
     i32 standard;
-} kRulesNotHere[] = {{"locator_bar", 1}, {"max_minecart_speed", 8}};
+} kRulesNotHere[] = {{"max_minecart_speed", 8}};
 void warn_of_rules(nbt::Tag rules) {
     std::string lost;
     for (const auto& rule : kRulesNotHere) {
@@ -801,6 +801,30 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             for (const nbt::Tag bar : bars.entries())
                 if (!info.kept.bars.put_kept(nbt::to_utf8(bar.name()), bar))
                     LOG_WARN("the boss bar %s of the world cannot be read: it is left out", nbt::to_utf8(bar.name()).c_str());
+    // What `/schedule` has put off (data/minecraft/scheduled_events.dat: TimerQueue's saved data). Which data packs are on was
+    // read before all this (server/packs/start.cpp), and the packs lie where they always did.
+    std::vector<u8> event_bytes;
+    nbt::Doc event_doc;
+    if (read_nbt_gz(dir + "/data/minecraft/scheduled_events.dat", event_bytes, event_doc)) {
+        const nbt::Tag root = event_doc.root().get("data");
+        const nbt::Tag events = root.type == nbt::kCompound ? root.get("events") : nbt::Tag{};
+        if (events.type == nbt::kList) {
+            for (const nbt::Tag event : events.elements()) {
+                if (event.type != nbt::kCompound) continue;
+                const nbt::Tag due = event.get("trigger_time"), id = event.get("id"), callback = event.get("callback");
+                if (!due.numeric() || id.type != nbt::kString || callback.type != nbt::kCompound) continue;
+                // TimerCallbacks.SERVER_CALLBACKS: `minecraft:function` and `minecraft:function_tag`, each {id: ...}
+                const std::string type(text(callback.get("type"))), function(text(callback.get("id"))),
+                    name = nbt::to_utf8(id.str());
+                const bool tag = type == "minecraft:function_tag" || type == "function_tag";
+                proto::Identifier of;
+                if ((!tag && type != "minecraft:function" && type != "function") || function.empty() ||
+                    !proto::parse_identifier(function, of) || proto::utf16_units(name) < 0)
+                    continue;
+                info.kept.scheduled.push_back({due.as_long(), name, std::string(of.ns) + ":" + std::string(of.path), tag});
+            }
+        }
+    }
     // When a trader comes (data/minecraft/wandering_trader.dat: WanderingTraderData's saved data).
     std::vector<u8> trader_bytes;
     nbt::Doc trader_doc;

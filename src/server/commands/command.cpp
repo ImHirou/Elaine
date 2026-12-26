@@ -255,6 +255,7 @@ constexpr TypeName kTypes[] = {
     {"template", Type::kTemplate},
     {"template_rotation", Type::kTemplateRotation},
     {"template_mirror", Type::kTemplateMirror},
+    {"function", Type::kFunction},
     {"int_range", Type::kIntRange},
     {"uuid", Type::kUuid},
     {"enchantment", Type::kEnchantment},
@@ -264,6 +265,7 @@ constexpr TypeName kTypes[] = {
     {"int_provider", Type::kIntProvider},
     {"float_provider", Type::kFloatProvider},
     {"slot", Type::kSlot},
+    {"hex_color", Type::kHexColor},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -274,6 +276,29 @@ i32 java_round(float v) {
     if (v != v) return 0;
     const double r = std::floor(static_cast<double>(v) + 0.5);
     return r <= -2147483648.0 ? INT32_MIN : r >= 2147483647.0 ? INT32_MAX : static_cast<i32>(r);
+}
+
+// Integer.parseInt(s, begin, end, 16), of a word that has no other characters than an unquoted string may have - so a sign is one
+// of a number's here too: "-1+1F0" is three of them. False, with what the exception says: what stands there is none.
+bool parse_hex(std::string_view s, i32& out, std::string& why) {
+    usize at = 0;
+    const bool negative = s[0] == '-';
+    if (negative || s[0] == '+') ++at;
+    out = 0;
+    for (bool first = true; first || at < s.size(); ++at, first = false) {
+        const char c = at < s.size() ? s[at] : ' ';
+        const i32 digit = c >= '0' && c <= '9'   ? c - '0'
+                          : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                          : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                 : -1;
+        if (digit < 0) {  // NumberFormatException.forCharSequence
+            why = "Error at index " + std::to_string(at) + " in: \"" + std::string(s) + "\"";
+            return false;
+        }
+        out = out * 16 + digit;
+    }
+    if (negative) out = -out;
+    return true;
 }
 
 // TimeArgument.UNITS: how many ticks a unit is; 0 for what is none.
@@ -741,6 +766,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(at);
             break;
         }
+        case Type::kFunction:     // FunctionArgument.parse, the same way
         case Type::kStructure: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
@@ -979,6 +1005,28 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kHexColor: {  // HexColorArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const usize digits = out.text.size() / 3;
+            if (out.text.size() != 3 && out.text.size() != 6) {
+                err = error_at(r, Text::translatable("argument.hexcolor.invalid").arg(out.text));
+                return false;
+            }
+            // "ARGB.color(Integer.parseInt(colorString, 0, 2, 16), ...)", or of three digits "duplicateDigit(...)", each * 17. A
+            // NumberFormatException is caught by nobody but ArgumentCommandNode's caller: "Could not parse command".
+            u32 color = 0xFF;
+            for (usize at = 0; at < out.text.size(); at += digits) {
+                i32 channel;
+                std::string why;
+                if (!parse_hex(std::string_view(out.text).substr(at, digits), channel, why)) {
+                    err = error_at(r, Text::translatable("command.exception").arg(why));
+                    return false;
+                }
+                color = color << 8 | (static_cast<u32>(digits == 1 ? channel * 17 : channel) & 0xFF);
+            }
+            out.integer = static_cast<i32>(color);
+            break;
+        }
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
             const std::string_view name = read_unquoted(r);
             namespace sa = proto::gen::swing_animation;
@@ -1197,6 +1245,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
                                              : !n.offers.empty()           ? "minecraft:ask_server"
                                              : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+                                             : n.type == Type::kFunction   ? "minecraft:ask_server"
                                              : n.type == Type::kSound      ? "minecraft:available_sounds"
                                              : n.type == Type::kSummonable ? "minecraft:summonable_entities"
                                              : n.type == Type::kPostEffect ? "minecraft:post_effects"
@@ -1282,6 +1331,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
                 case Type::kTeam: p = put_varint(p, argument::kTeam); break;
                 case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
+                case Type::kHexColor: p = put_varint(p, argument::kHexColor); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
@@ -1333,6 +1383,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTemplate: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
                 case Type::kTemplateMirror: p = put_varint(p, argument::kTemplateMirror); break;
+                case Type::kFunction: p = put_varint(p, argument::kFunction); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1405,7 +1456,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
             for (const std::string& text : asked)
-                if (matches_sub_str(typed, lower(text))) offer(start, text);
+                // (An identifier is held against what is typed as one: suggestResource.)
+                if (n.type == Type::kIdentifier ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text)))
+                    offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
@@ -1422,9 +1475,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement || n.type == Type::kStorage || n.type == Type::kStopwatch ||
-                   n.type == Type::kFeature || n.type == Type::kStructureKey || n.type == Type::kTemplatePool ||
-                   n.type == Type::kTemplate ||
+                   n.type == Type::kAdvancement || n.type == Type::kFunction || n.type == Type::kStorage ||
+                   n.type == Type::kStopwatch || n.type == Type::kFeature || n.type == Type::kStructureKey ||
+                   n.type == Type::kTemplatePool || n.type == Type::kTemplate ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1482,6 +1535,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kTeamColor) {  // TeamColorArgument.listSuggestions
             for (const std::string_view name : kTeamColors)
                 if (matches_sub_str(typed, name)) offer(start, name);
+        } else if (n.type == Type::kHexColor) {  // HexColorArgument.listSuggestions: its EXAMPLES
+            for (const std::string_view example : {"F00", "FF0000"})
+                if (matches_sub_str(typed, lower(example))) offer(start, example);
         } else if (n.type == Type::kScoreHolder || n.type == Type::kScoreHolders) {  // SUGGEST_SCORE_HOLDERS
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

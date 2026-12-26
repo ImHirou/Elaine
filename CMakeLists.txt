@@ -351,6 +351,7 @@ set(MC_GAME_SOURCES
   src/server/time.cpp
   src/server/weather.cpp
   src/server/world_border.cpp
+  src/server/locator.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -391,6 +392,7 @@ add_library(core STATIC
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
+  src/server/waypoints.cpp
   src/server/login/session_auth.cpp
   src/server/login/services_keys.cpp
   src/world/block.cpp
@@ -640,6 +642,7 @@ if(MC_TESTS)
       tests/unit/riding_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/moves_test.cpp
       tests/unit/amphibious_test.cpp
       tests/unit/swim_test.cpp
       tests/unit/fly_test.cpp
@@ -707,6 +710,9 @@ if(MC_TESTS)
     if(MC_PCH)
       target_precompile_headers(unit_tests PRIVATE <gtest/gtest.h>)  # a second of every test file
     endif()
+    # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
+    # is no type information of it to point to.)
+    set_source_files_properties(tests/unit/item_command_test.cpp PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)
     add_test(NAME unit COMMAND unit_tests)
@@ -745,7 +751,7 @@ mc_lto_cache(structure_dump)
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/net_bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp bench/chat_bench.cpp)
+    bench/gen_bench.cpp bench/chat_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

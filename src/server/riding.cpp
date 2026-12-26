@@ -11,6 +11,7 @@
 #include <limits>
 #include <utility>
 
+#include "base/java_number.hpp"
 #include "base/log.hpp"
 #include "entity/bucketed.hpp"
 #include "server/game.hpp"
@@ -192,7 +193,8 @@ void Game::dismount_vehicle(u32 row, u32 vehicle) {
             const double centre[3] = {to[0] + 0.0, to[1] + half, to[2] + 0.0};
             const double reach[3] = {w / 2.0, h / 2.0, w / 2.0}, box[3] = {w, h, w};
             double free[3];
-            if (find_free_position(centre, reach, box, free)) to[0] = free[0], to[1] = free[1] - half, to[2] = free[2];
+            if (find_free_position(centre, reach, box, who_asks(row), free))
+                to[0] = free[0], to[1] = free[1] - half, to[2] = free[2];
         }
     } else {
         dismount_location(vehicle, row, to);
@@ -429,18 +431,21 @@ double Game::floor_height(BlockPos at, bool climbs) const {
 // Whoever stands there is nothing to it, nor is what else is a wall; but it has to be within the world border. `width`: another
 // than its own.
 bool Game::can_dismount_to(u32 row, const double at[3], u32 pose, float width) const {
-    const bool player = row < players_.size();
-    PoseSize size = player ? pose_size(pose) : size_of(row);
+    PoseSize size = row < players_.size() ? pose_size(pose) : size_of(row);
     if (width != 0.0f) size.width = width;
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
+    return world::no_collision(world_, box, world::kAskSections, who_asks(row)) && box_in_border(box);
+}
+
+// CollisionContext.of(entity), of whoever it is, where it is.
+world::Who Game::who_asks(u32 row) const {
     const u32 slot = ents_.slot[row];
+    if (row < players_.size()) return phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
+    if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
+        return phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
     world::Who who;
     who.somebody = true, who.bottom = ents_.y[row];
-    if (player)
-        who = phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
-    else if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
-        who = phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
-    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
-    return world::no_collision(world_, box, world::kAskSections, who) && box_in_border(box);
+    return who;
 }
 
 // getDismountLocationForPassenger, of the vehicle's class: beside it, where there is a floor and room - for a player that stands,
@@ -862,7 +867,7 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
     if (UNLIKELY(std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z) || !std::isfinite(m.yaw) || !std::isfinite(m.pitch)))
         return kick(pi, "multiplayer.disconnect.invalid_vehicle_movement");
     Player& p = players_[pi];
-    if (p.awaiting_teleport || !client_loaded(p)) return;
+    if (awaits_answer(pi) || !client_loaded(p)) return;
     const u32 slot = ents_.riding.root(ents_.slot[pi]);
     const u32 row = ents_.by_slot(slot);
     if (row == pi || slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;  // (a body nothing moves here)
@@ -871,30 +876,33 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         send(pi, cb::MoveVehicle{ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row], ents_.pitch[row]});
     };
     if (controlling_passenger(row) != pi) {
+        // "if (tickCount - vehiclePositionLastResetAt > 20 || vehicle.distanceToSqr(movingToPos) > Mth.square(1.0))": once a
+        // second, or as often as it is off by more than a block. (The line is one a second either way: a client could have its
+        // server write as much as it sends.)
         const double dx = ents_.x[row] - m.x, dy = ents_.y[row] - m.y, dz = ents_.z[row] - m.z;
         if (p.ticks - p.vehicle_told <= 20 && dx * dx + dy * dy + dz * dz <= 1.0) return;
         p.vehicle_told = p.ticks;
+        if (std::string more; may_say(p.wrong_said, more))
+            LOG_WARN("%s was expected to be controlling vehicle %s but was not. Resetting vehicle position.%s", p.name.c_str(),
+                     std::string(entity_type::kNames[type]).c_str(), more.c_str());
         return tell();
     }
     if (p.steers != ents_.handle(row)) return;  // "vehicle == lastVehicle": it steers this since its last tick at the least
-    // (A line for each would let a client have its server write as much as it sends: one a second, as moved_too_quickly's.)
-    const auto say = [&](const char* how) {
-        if (p.quick_said != kNever && tick_ - p.quick_said < 20) {
-            ++p.quick_unsaid;
-            return;
-        }
-        LOG_WARN("%s (vehicle of %s) moved %s!", std::string(entity_type::kNames[type]).c_str(), p.name.c_str(), how);
-        p.quick_said = tick_;
-        p.quick_unsaid = 0;
-    };
     const double to[3] = {std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal), std::clamp(m.y, -kMaxVertical, kMaxVertical),
                           std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal)};
     const float yaw = wrap_degrees(m.yaw), pitch = std::clamp(wrap_degrees(m.pitch), -90.0f, 90.0f);
     {
         const double dx = to[0] - p.vehicle_first[0], dy = to[1] - p.vehicle_first[1], dz = to[2] - p.vehicle_first[2];
-        const double expected = ents_.vx[row] * ents_.vx[row] + ents_.vy[row] * ents_.vy[row] + ents_.vz[row] * ents_.vz[row];
-        if (dx * dx + dy * dy + dz * dz - expected > 100.0) {
-            say("too quickly");
+        // (Its velocity is nought, as a rule: a blast in this very tick may have given it one, and what a tag says is any number.
+        // Nobody is believed to have come further by it than a tick is ever looked at.)
+        const double expected =
+            std::min(ents_.vx[row] * ents_.vx[row] + ents_.vy[row] * ents_.vy[row] + ents_.vz[row] * ents_.vz[row],
+                     3.0 * phys::kFastest * phys::kFastest);
+        if (!(dx * dx + dy * dy + dz * dz - expected <= 100.0)) {
+            if (std::string more; may_say(p.quick_said, more))
+                LOG_WARN("%s (vehicle of %s) moved too quickly! %s,%s,%s%s", std::string(entity_type::kNames[type]).c_str(),
+                         p.name.c_str(), base::java_double(dx).c_str(), base::java_double(dy).c_str(),
+                         base::java_double(dz).c_str(), more.c_str());
             return tell();
         }
     }
@@ -910,20 +918,24 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
     // from where the first began: one way, and not a list of them.
     const phys::Movement way = body.last[0];
     const u8 ways = body.moves;
-    bool astray = false;
+    // vehicleRestsOnSomething, "vehicle.verticalCollisionBelow": by the last way it went up or down.
+    const bool rests = body.vertical_collision_below;
+    const double up = to[1] - p.vehicle_good[1];
+    phys::Checked check;
     {
         phys::World w = phys_world(slot);
-        phys::move(w, kind, now, body, to[0] - p.vehicle_good[0], to[1] - p.vehicle_good[1], to[2] - p.vehicle_good[2]);
-        // "if (yDist > -0.5 || yDist < 0.5) yDist = 0.0" - which is every number: how high it got is not asked.
-        const double dx = to[0] - now.pos[0], dz = to[2] - now.pos[2];
-        const bool wrong = dx * dx + 0.0 + dz * dz > 0.0625;
-        if (UNLIKELY(wrong)) say("wrongly");
-        astray = phys::steered_astray(w, kind, was, body, to, wrong);
+        phys::steered_goes(w, kind, now, body, p.vehicle_good.data(), to, check);
     }
+    if (UNLIKELY(check.wrong))
+        if (std::string more; may_say(p.wrong_said, more)) {
+            const double dx = to[0] - now.pos[0], dz = to[2] - now.pos[2];
+            LOG_WARN("%s (vehicle of %s) moved wrongly! %s%s", std::string(entity_type::kNames[type]).c_str(), p.name.c_str(),
+                     base::java_double(std::sqrt(dx * dx + 0.0 + dz * dz)).c_str(), more.c_str());
+        }
     ents_.yaw[row] = std::fmod(yaw, 360.0f), ents_.pitch[row] = pitch;  // absSnapTo, either way
-    if (UNLIKELY(astray)) {
-        body.last[0] = way, body.moves = ways;  // removeLatestMovementRecording
-        body.heard = 0;
+    if (UNLIKELY(check.put_back)) {
+        body.last[0] = way, body.moves = ways;           // removeLatestMovementRecording
+        if (UNLIKELY(body.heard)) play_step(row, body);  // (Entity.move ended with it before anybody asked where it is)
         return tell();
     }
     if (ways != 0 && body.moves != 0)
@@ -945,6 +957,14 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         phys::steered_moved(w, kind, now, body, went, on_ground);
     }
     ents_.flags[row] = static_cast<u16>((ents_.flags[row] & ~flag::kOnGround) | (on_ground ? flag::kOnGround : 0));
+    // clientVehicleIsFloating: it does not fall, rested on nothing before that, is none that flies (Entity.isFlyingVehicle: a
+    // happy ghast that is grown) nor without a weight, and nothing is about it.
+    p.aloft.vehicle_floats = false;
+    if (LIKELY(up >= -0.03125) && !rests && !s_.allow_flight && !body.no_gravity &&
+        !(type == entity_type::kHappyGhast && !Behaviors::is_baby(*this, row))) {
+        const phys::World w = phys_world(slot);
+        p.aloft.vehicle_floats = phys::nothing_around(w, kind, to);
+    }
     if (entity::is_boat(type)) return boat_moved(row, went[1], on_ground);
     if (UNLIKELY(body.landed)) {  // Block.fallOn
         body.landed = false;
@@ -1064,6 +1084,13 @@ void Game::note_steered(u32 pi) {
     if (controlling_passenger(row) != pi) return;
     p.steers = ents_.handle(row);
     p.vehicle_first = p.vehicle_good = {ents_.x[row], ents_.y[row], ents_.z[row]};
+}
+
+// Entity.getGravity, of what a player may steer.
+double Game::gravity_of(u32 row) const {
+    const u32 slot = ents_.slot[row];
+    if (movers_[slot].body.no_gravity) return 0.0;
+    return living(row) ? ents_.attrs.value(slot, entity::attr::kGravity) : phys::kBoat.gravity;
 }
 
 // START_RIDING_JUMP: "if (player.getControlledVehicle() instanceof PlayerRideableJumping vehicle) { int data = packet.getData();

@@ -84,6 +84,7 @@ enum class Setting : u8 {
     kSpectatorsGenerateChunks,
     kSpreadVines,
     kWaterSourceConversion,
+    kLocatorBar,
     kTickRate,  // `/tick rate`: a float's bits
     kAutosave,  // MinecraftServer.setAutoSave: `/save-off`, `/save-on`. Nothing that is kept
     // ---- more than a number

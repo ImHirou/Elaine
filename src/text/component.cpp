@@ -11,6 +11,7 @@
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/identifier.hpp"
+#include "text/text.hpp"
 #include "world/block.hpp"
 
 namespace text {
@@ -80,6 +81,12 @@ constexpr NamedColor kColors[] = {
     {"dark_gray", 0x555555}, {"blue", 0x5555FF},         {"green", 0x55FF55},      {"aqua", 0x55FFFF},
     {"red", 0xFF5555},       {"light_purple", 0xFF55FF}, {"yellow", 0xFFFF55},     {"white", 0xFFFFFF},
 };
+
+}  // namespace
+
+u32 rgb_of(Color c) { return kColors[static_cast<u32>(c)].rgb; }
+
+namespace {
 
 enum Contents : u8 {
     kPlain,
