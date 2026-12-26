@@ -295,6 +295,131 @@ TEST(ReactorCipher, AnOwnerThatRingsIsHeard) {
     free_returned(rig, 1);
 }
 
+// One that closes while it stands in the line leaves its place there, and by the time its turn comes its slot is another's - who
+// stands in the line too. That one is enciphered once, in its own turn.
+TEST(ReactorCipher, APlaceInTheLineIsNobodyElses) {
+    constexpr u32 kBig = crypto::Cfb8Lanes::kLanes;
+    OutboundRig rig(OutboundRig::config(kBig + 1));
+    std::mt19937 rng(5);
+    std::vector<u8> came;
+    const auto say = [&](const net::Conn& c, u32 n, u8 of) {
+        ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(n, 1, of)}));
+    };
+    for (u32 i = 0; i < kBig; ++i) say(rig.play(1, key_of(rng).data()), net::kCipherPiece, 'b');
+    rig.pass();  // (all lanes are taken, for some passes yet)
+    const net::Conn& gone = rig.play(1, key_of(rng).data());
+    const u32 slot = gone.slot, gen = gone.gen;
+    say(gone, 100, 'g');
+    rig.pass();
+    ASSERT_EQ(gone.in_cipher, net::Conn::InCipher::kLittle);
+    rig.break_off(slot);
+    ASSERT_TRUE(rig.r.post(1, {slot, gen, OutKind::Release, 0, nullptr}));
+    rig.pass();
+    ASSERT_EQ(rig.free_slots(), 1u);
+
+    const Key key = key_of(rng);
+    const net::Conn& here = rig.play(1, key.data());
+    ASSERT_EQ(here.slot, slot);
+    ASSERT_NE(here.gen, gen);
+    say(here, 100, 'h');
+    say(here, 3000, 'i');
+    rig.pass();
+    ASSERT_TRUE(rig.out.empty());  // (both of them are in the line now, and no lane has come free)
+    for (u32 passes = 0; !rig.idle() || !rig.out.empty(); ++passes) {
+        ASSERT_LT(passes, 1000u);
+        rig.pass();
+        while (!rig.out.empty()) {
+            const OutboundRig::Begun s = rig.out[0];
+            if (s.slot == slot) came.insert(came.end(), s.at, s.at + s.bytes);
+            rig.taken(0, static_cast<i32>(s.bytes));
+        }
+    }
+    std::vector<u8> said(100, 'h');
+    said.insert(said.end(), 3000, 'i');
+    Cfb8Ref ref(key.data(), false);
+    ref.run(came.data(), came.size());
+    EXPECT_TRUE(came == said) << came.size() << " bytes came";
+    EXPECT_EQ(free_returned(rig, 1), kBig + 3);
+}
+
+// The word to go without a last word, behind what waits in the line, in a lane, with a send out, and behind nothing: the FIN
+// comes behind the last byte, and what is posted after it is sent to nobody.
+TEST(ReactorCipher, ToGoWithNothingToSay) {
+    enum { kInLine, kInLane, kSending, kNothing };
+    for (const u32 state : {kInLine, kInLane, kSending, kNothing}) {
+        OutboundRig rig(OutboundRig::config(crypto::Cfb8Lanes::kLanes + 1));
+        std::mt19937 rng(6);
+        const Key key = key_of(rng);
+        const net::Conn& c = rig.play(1, key.data());
+        const auto post = [&](const net::Conn& to, OutKind kind, base::ByteBuf* b) {
+            ASSERT_TRUE(rig.r.post(1, {to.slot, to.gen, kind, 0, b}));
+        };
+        if (state == kInLine) {
+            for (u32 i = 0; i < crypto::Cfb8Lanes::kLanes; ++i)
+                post(rig.play(1, key_of(rng).data()), OutKind::Send, buffer(net::kCipherPiece, 1));
+            rig.pass();
+        }
+        if (state != kNothing) {
+            post(c, OutKind::Send, buffer(90000, 1));
+            post(c, OutKind::Send, buffer(7, 1));
+            rig.pass();
+            while (state == kSending && rig.out.empty()) rig.pass();
+            ASSERT_EQ(rig.out.empty(), state != kSending);
+            ASSERT_EQ(c.in_cipher != net::Conn::InCipher::kNo, state != kSending);
+        }
+        post(c, OutKind::SendClose, nullptr);
+        post(c, OutKind::Send, buffer(500, 1));
+        rig.pass();
+        EXPECT_TRUE(c.close_after_send);
+        EXPECT_EQ(c.lingering, state == kNothing) << state;
+        usize came = 0;
+        while (!rig.idle() || !rig.out.empty()) {
+            rig.pass();
+            while (!rig.out.empty()) {
+                const OutboundRig::Begun s = rig.out[0];
+                if (s.slot == c.slot) {
+                    EXPECT_FALSE(c.lingering);
+                    came += s.bytes;
+                }
+                rig.taken(0, static_cast<i32>(s.bytes));
+            }
+        }
+        EXPECT_TRUE(c.lingering) << state;
+        EXPECT_EQ(came, state == kNothing ? 0u : 90007u) << state;
+        free_returned(rig, 1);
+    }
+}
+
+// Who takes less than a mebibyte in ten seconds of what has long been too much is closed, though something of it goes with every
+// second - in the pieces of the cipher, as in larger ones -, and who takes that much is not.
+TEST(ReactorCipher, HowFastItGoesIsTheSameInAnyPieces) {
+    net::ReactorConfig rc = OutboundRig::config(1);
+    rc.most_unsent = 1u << 20;
+    static_assert(net::kSendPiece == 16 * net::kCipherPiece);
+    for (const u32 pieces : {15u, 16u}) {
+        OutboundRig rig(rc);
+        std::mt19937 rng(7);
+        net::Conn& c = rig.play(1, key_of(rng).data());
+        const auto say = [&](u32 n) { ASSERT_TRUE(rig.r.post(1, {c.slot, c.gen, OutKind::Send, 0, buffer(n, 1)})); };
+        // (The time that passes is taken off the last that is known of it.)
+        const auto wait = [&](u64 ns) { c.took_ns -= ns; };
+        say(4u << 20);
+        for (u32 i = 0; i < pieces; ++i) {
+            wait(rc.no_progress_ns / 16);
+            while (rig.out.empty()) rig.pass();
+            ASSERT_EQ(rig.out[0].bytes, net::kCipherPiece);
+            rig.taken(0, static_cast<i32>(net::kCipherPiece));
+        }
+        EXPECT_FALSE(c.closing);
+        wait(rc.no_progress_ns / 8);
+        say(1);  // (looked at whenever more is posted)
+        rig.pass();
+        EXPECT_EQ(c.closing || c.zombie, pieces == 15) << pieces;
+        while (!rig.out.empty()) rig.taken(0, -1);
+        free_returned(rig, 1);
+    }
+}
+
 // The answer to a login's key may come before the system has said that it took what asked for it. What was queued while there was
 // no cipher goes as it is, and the first byte behind it is the first of the cipher's stream.
 TEST(ReactorCipher, WhatWasQueuedBeforeTheKeyGoesPlain) {

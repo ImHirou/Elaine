@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "bench.hpp"
+#include "cfb8_batch.hpp"
 
 #include "base/buf.hpp"
 #include "crypto/cfb8.hpp"
@@ -117,12 +118,12 @@ int main(int argc, char** argv) {
         bench("cfb8 encrypt, 1 stream", kLen, "MB/s", [&] { st[0].encrypt(bufs[0].data(), kLen); });
         bench("cfb8 decrypt, 1 stream (8 blocks parallel)", kLen, "MB/s", [&] { st[0].decrypt(bufs[0].data(), kLen); });
         for (usize n : {8u, 64u}) {
-            std::vector<crypto::Cfb8Job> jobs;
+            std::vector<CipherJob> jobs;
             const std::string name = "cfb8 encrypt_batch, " + std::to_string(n) + " streams";
             bench(name.c_str(), static_cast<double>(kLen * n), "MB/s", [&] {
                 jobs.clear();
                 for (usize i = 0; i < n; ++i) jobs.push_back({&st[i], bufs[i].data(), kLen});
-                crypto::cfb8_encrypt_batch(jobs);
+                encipher_all(jobs);
             });
         }
     }

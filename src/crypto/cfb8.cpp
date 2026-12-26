@@ -135,7 +135,7 @@ ALWAYS_INLINE void run_lanes(const Cfb8Lanes::Lane* lane, usize run) {
 
 // A width for every number of lanes, so that none ever stands still behind others. (Measured on an i5-9300H, which has one AES
 // port, with other work on the machine: four lanes are as fast as eight, three are nine tenths of that, two six tenths, one is a
-// third. With two ports it takes eight.)
+// quarter to a third. With two ports it takes eight.)
 usize Cfb8Lanes::run(usize most) {
     static_assert(kLanes == 8);
     usize run = most;
@@ -156,22 +156,6 @@ usize Cfb8Lanes::run(usize most) {
         lane_[l].left -= run;
     }
     return run;
-}
-
-void cfb8_encrypt_batch(std::span<Cfb8Job> jobs) {
-    Cfb8Lanes lanes;
-    for (usize next = 0;;) {
-        for (; next < jobs.size() && !lanes.full(); ++next)
-            if (jobs[next].n) lanes.add(jobs[next].state, jobs[next].data, jobs[next].n);
-        if (lanes.count() == 0) return;
-        lanes.run(~usize{0});
-        for (u32 l = 0; l < lanes.count();) {
-            if (lanes[l].left == 0)
-                lanes.drop(l);  // (the one that is in its place now is looked at next)
-            else
-                ++l;
-        }
-    }
 }
 
 }  // namespace crypto

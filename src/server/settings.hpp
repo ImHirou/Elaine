@@ -129,6 +129,9 @@ struct Settings {
 // enciphered there is a reactor for every 250 seats begun: such a crowd has its tick within 4 ms, and one of 250, whose bytes are
 // a quarter of that, within 2. And no more than a quarter of the processors: the games, the workers and the system have the rest,
 // and two of a core share the one unit that does this. A server that enciphers nothing has one, and so has every small one.
+//   One more costs up to 31 MiB, which the system gives as it is first used: 8 for each game's inbound ring - four times the
+// largest packet, whoever's it is, so it is no smaller for a reactor that has fewer connections -, 4 of receive buffers, 3 for
+// the rest.
 inline constexpr u32 kMostNetThreads = 64;
 u32 net_threads_for(const Settings& s, u32 processors);
 

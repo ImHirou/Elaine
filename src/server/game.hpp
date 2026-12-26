@@ -223,8 +223,8 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -658,6 +658,7 @@ class Game {
         std::unique_ptr<Traveller> traveller;
         Travel travel{};  // where to, and what this game had heard and said of what everyone hears when it left
         bool routed = false;
+        bool late = false;  // ...and the loop it left in ended before that
         // The hub's, that came for it meanwhile - a kick, something it had not heard: back to the hub, behind
         // the traveller, which says them to the game that has it then.
         std::vector<HubWord> held;
@@ -6044,8 +6045,9 @@ class Game {
     std::unordered_map<u64, std::vector<u32>> portal_blocks_;
     bool portals_unsaved_ = false;
     std::vector<Ticket> tickets_;
-    std::vector<Departure> departures_;  // who is marked to leave when this loop ends
-    std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
+    std::vector<Departure> departures_;   // who is marked to leave when this loop ends
+    std::vector<Departed> departed_;      // who left, until the reactor has said that its connection is the other game's
+    u32 sent_on_ = 0, sent_on_late_ = 0;  // so many since the start; and of so many it had not by the end of that loop
     // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other
     // connections' - a u32 length before each. The next drain runs them before the ring.
     std::vector<std::vector<u8>> carry_;
@@ -6112,7 +6114,7 @@ class Game {
     base::ByteBuf scratch_;
     base::ByteBuf text_scratch_;                                      // one text component, encoded, on its way into a packet
     base::ByteBuf chat_name_, chat_target_, chat_shown_, chat_tail_;  // a chat message being encoded
-    std::vector<u8> touched_;  // per reactor: needs a wake after flush
+    std::vector<u8> touched_;                                         // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;
     std::vector<entity::PendingChunks> pending_views_;  // what the tracker reads of senders_
     struct Nearest {                                    // send_chunks(): a pending chunk and how far it is

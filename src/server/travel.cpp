@@ -538,9 +538,11 @@ void Game::finish_departures() {
     for (usize i = 0; i < departed_.size();) {
         Departed& d = departed_[i];
         if (!d.routed) {
+            if (!d.late) d.late = true, ++sent_on_late_;
             ++i;
             continue;
         }
+        ++sent_on_;
         box_.send_as(kHub, MailKind::kTravel, d.travel, {}, std::move(d.traveller));
         // ...and what the hub wanted of it meanwhile, back to the hub behind it: the roster then says who has it.
         for (const HubWord& word : d.held) box_.send(kHub, word.kind, word.bytes);

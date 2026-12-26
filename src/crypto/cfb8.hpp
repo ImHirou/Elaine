@@ -11,8 +11,6 @@
 
 #include <emmintrin.h>  // __m128i; the AES-NI intrinsics are cfb8.cpp's (<immintrin.h> is 0.7 s a file)
 
-#include <span>
-
 #include "base/types.hpp"
 
 namespace crypto {
@@ -62,15 +60,5 @@ class Cfb8Lanes {
     Lane lane_[kLanes];
     u32 count_ = 0;
 };
-
-struct Cfb8Job {
-    Cfb8* state;
-    u8* data;
-    usize n;
-};
-
-// In-place encryption of many independent streams. Equivalent to calling encrypt() per job.
-// Every job must reference a distinct Cfb8 state.
-void cfb8_encrypt_batch(std::span<Cfb8Job> jobs);
 
 }  // namespace crypto

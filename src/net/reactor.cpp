@@ -158,7 +158,13 @@ void Reactor::turn(u64& next_house) {
         housekeeping(now);
         next_house = now + base::kNsPerSec;
     }
-    encipher();  // (last: nobody waits for it who is waited for)
+    // Last: nobody waits for it who is waited for. And an owner that rings meanwhile is heard ahead of the system, which has what
+    // was enciphered to send first: what it posted may be a Route, and it waits for the answer (Game::finish_departures). (That
+    // it has rung stands until the system says so: what is posted from here on is read then.)
+    if (encipher()) {
+        drain_outbox();
+        publish_ports();
+    }
 }
 
 void Reactor::housekeeping(u64 now) {
@@ -493,7 +499,7 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
         c.send_tail->next = b;
     } else {
         c.send_head = b;
-        c.took_ns = now_ns_;
+        c.took_ns = now_ns_, c.went = 0;
     }
     c.send_tail = b;
     c.unsent += b->len;
@@ -541,12 +547,13 @@ bool Reactor::fill_lane() {
 }
 
 // A pass's part of what is to be enciphered. Whoever is through is sent at once: with the next call of the system, which is
-// when this returns. That is after kCipherPass bytes of each - or sooner, when an owner rings: what it has posted may be a Route,
-// and then it waits for the answer (Game::finish_departures).
-HOT void Reactor::encipher() {
-    for (u32 left = kCipherPass; left != 0;) {
+// when this returns. That is after kCipherPass bytes of each, or kCipherSends of them that are through - or sooner, when an
+// owner has rung: true.
+HOT bool Reactor::encipher() {
+    u32 sends = 0;
+    for (u32 left = kCipherPass; left != 0 && sends < kCipherSends;) {
         while (!lanes_.full() && fill_lane()) {}
-        if (lanes_.count() == 0) return;
+        if (lanes_.count() == 0) return false;
         left -= static_cast<u32>(lanes_.run(std::min(left, kCipherLook)));
         for (u32 l = 0; l < lanes_.count();) {
             const crypto::Cfb8Lanes::Lane& lane = lanes_[l];
@@ -559,9 +566,11 @@ HOT void Reactor::encipher() {
             c.in_cipher = Conn::InCipher::kNo;
             lanes_.drop(l);  // (another has this one now, and is looked at next)
             start_send(c);
+            ++sends;
         }
-        if (wake_pending_.load(std::memory_order_relaxed)) return;
+        if (wake_pending_.load(std::memory_order_acquire)) return true;
     }
+    return false;
 }
 
 // It closes: what waits for it is not enciphered any more. (In a line it is passed over when its turn comes.)
@@ -593,7 +602,8 @@ void Reactor::on_send(Conn& c, int res) {
         close(c);
         return;
     }
-    c.took_ns = now_ns_;
+    c.went += static_cast<u32>(res);
+    if (c.went >= kSendPiece) c.took_ns = now_ns_, c.went = 0;
     c.unsent -= static_cast<u32>(res);
     c.ready -= static_cast<u32>(res);
     unsent_in_all_ -= static_cast<u32>(res);

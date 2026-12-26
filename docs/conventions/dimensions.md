@@ -183,13 +183,15 @@ leave, the rest           read the reactors on - into the carry - until each Rou
 - A departure is **decided where it happens and carried out at one place**, as a join is admitted at one place:
   a portal's tick, a command, a respawn mark the player or the entity (`leaving`), and the loop's `leave` takes
   it out as it then is. One that died meanwhile does not go.
-- Reading on at the end of the loop: the reactor is woken with the `Route` and answers it in microseconds, whatever else
-  it has to do (`Reactor::encipher` looks every fifty of them whether an owner has rung), so the wait is as a rule next to
-  none. The records that are read on the way and are other players'
-  are copied into the carry and handled by the next loop's drain, before the ring: nothing is acted on out of its
-  place in the loop.
-  A game that paces itself gives the wait a bound (a quarter of a millisecond, to be measured) and takes a
-  `Routed` that came later in the next loop; a conducted game waits until it has come, so that a probe's
+- Reading on at the end of the loop: the reactor is woken with the `Route` and answers it in microseconds, where it has
+  nothing else to do. Where it is at what another game has just told a crowd it takes longer: while it enciphers it looks every
+  fifty microseconds whether an owner has rung (`Reactor::encipher`) and answers there and then, but while the system carries out
+  the sends of a pass - `kCipherSends` at the most, or all of a tick's where nothing is enciphered - it hears nobody. The records
+  that are read on the way and are other players' are copied into the carry and handled by the next loop's drain, before the
+  ring: nothing is acted on out of its place in the loop.
+  A game that paces itself gives the wait a bound (a quarter of a millisecond) and takes a
+  `Routed` that came later in the next loop: that player arrives a loop later still. How many it was is in the game's account
+  of its ticks (`--debug`: "players sent on, ... a loop late"), and `crowd_500_online` prints it. A conducted game waits until it has come, so that a probe's
   recording does not depend on a reactor's hurry.
 - The game that is arrived in may read `Routed` and the packets behind it before the traveller's mail, or after:
   the records of a connection it was routed and does not hold yet are kept (`Strays::kMaxBytes`; the reactor hands on

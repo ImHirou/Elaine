@@ -127,7 +127,8 @@ struct Conn {
     u32 had_packets = 0;
     u32 unsent = 0;   // bytes from send_head on that the system has not taken yet
     u32 ready = 0;    // ...of which so many may go as they are: enciphered, or queued while there was no cipher
-    u64 took_ns = 0;  // when it last took some, or there was nothing to take
+    u32 went = 0;     // bytes it has taken since `took_ns`
+    u64 took_ns = 0;  // when it had last taken kSendPiece more of them, or there was nothing to take
     base::ByteBuf* send_head = nullptr;
     base::ByteBuf* send_tail = nullptr;
     base::ByteBuf in;  // bytes of a frame that straddles recv buffers; of one that is held, all that came since
@@ -188,12 +189,12 @@ struct ReactorConfig {
     // ---- the last resort: who is closed. Far from an honest client.
     // For what it sent before it plays, as it inflates. A vanilla client's login is half a kilobyte.
     u32 most_before_play = 1u << 20;
-    // Of what is to be sent to it, while none of it goes: a piece of kSendPiece, or less, not taken in `no_progress_ns`. At that
-    // pace the 16 MiB would take 160 seconds, and the keep-alive gives a client 15: this only spares what a tick after the other
-    // would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and one batch
-    // more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500 players
-    // in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries again,
-    // is far from this too.
+    // Of what is to be sent to it, while next to none of it goes: less than kSendPiece in `no_progress_ns`, in however many
+    // pieces. At that pace the 16 MiB would take 160 seconds, and the keep-alive gives a client 15: this only spares what a tick
+    // after the other would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and
+    // one batch more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500
+    // players in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries
+    // again, is far from this too.
     u32 most_unsent = 16u << 20;
     u64 no_progress_ns = 10ull * 1'000'000'000ull;
     // ...and whatever goes: what a line of 70 megabits carries in the 30 seconds that an unanswered keep-alive can take.
@@ -216,6 +217,9 @@ inline constexpr u32 kCipherLittle = 16u << 10;
 // much it looks whether an owner has rung. (A pass costs a call of the system, a microsecond or two.)
 inline constexpr u32 kCipherPass = 8u << 10;
 inline constexpr u32 kCipherLook = 2u << 10;
+// ...and no more sends than this come of a pass, however little each of them is: the system carries them all out in one call,
+// some microseconds or some ten for each, and hears nobody meanwhile.
+inline constexpr u32 kCipherSends = 16;
 
 class Reactor {
   public:
@@ -333,7 +337,7 @@ class Reactor {
     void flush_staged(Conn& c);
     void queue_send(Conn& c, base::ByteBuf* b);
     void go_on(Conn& c);
-    void encipher();
+    bool encipher();
     bool fill_lane();
     void leave_cipher(Conn& c);
     void finish_close(Conn& c);

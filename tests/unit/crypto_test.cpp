@@ -74,32 +74,6 @@ TEST(Cfb8, MixedChunkSizesDecrypt) {
     EXPECT_EQ(data, plain);
 }
 
-TEST(Cfb8, BatchEqualsSerial) {
-    std::mt19937 rng(45);
-    for (int round = 0; round < 50; ++round) {
-        const usize njobs = rng() % 40;
-        std::vector<std::vector<u8>> bufs, expect;
-        std::vector<Cfb8> batch_states(njobs), serial_states(njobs);
-        std::vector<Cfb8Job> jobs;
-        for (usize i = 0; i < njobs; ++i) {
-            const auto key = random_vec(rng, 16);
-            batch_states[i].init(key.data());
-            serial_states[i].init(key.data());
-            const usize len = (rng() % 8 == 0) ? 0 : rng() % 3000;
-            bufs.push_back(random_vec(rng, len));
-            expect.push_back(bufs.back());
-            serial_states[i].encrypt(expect.back().data(), len);
-        }
-        for (usize i = 0; i < njobs; ++i) jobs.push_back({&batch_states[i], bufs[i].data(), bufs[i].size()});
-        cfb8_encrypt_batch(jobs);
-        for (usize i = 0; i < njobs; ++i) {
-            EXPECT_EQ(bufs[i], expect[i]) << "round " << round << " job " << i;
-            // The register must be left where the serial cipher leaves it, so streams can continue.
-            EXPECT_EQ(0, std::memcmp(&batch_states[i].sr, &serial_states[i].sr, 16)) << "round " << round << " job " << i;
-        }
-    }
-}
-
 // Streams that come and go in every number of lanes, in parts of every length: each goes on where it was, whatever lies beside it
 // and whichever lane it is in by then.
 TEST(Cfb8, LanesGoOnWhereTheyWere) {

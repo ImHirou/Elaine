@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "bench.hpp"
+#include "cfb8_batch.hpp"
 
 #if !defined(_WIN32)
 
@@ -30,7 +31,7 @@ struct Flush {
     };
     std::vector<Player> players;
     std::vector<base::ByteBuf*> outs;
-    std::vector<crypto::Cfb8Job> jobs;
+    std::vector<CipherJob> jobs;
     base::BufPool pool;
     u32 bytes;
 
@@ -63,7 +64,7 @@ struct Flush {
     void encipher() {  // Game::flush until 2026-12-26
         jobs.clear();
         for (u32 i = 0; i < kPlayers; ++i) jobs.push_back({&players[i].enc, outs[i]->data, outs[i]->len});
-        crypto::cfb8_encrypt_batch(jobs);
+        encipher_all(jobs);
     }
     void post() {  // ...and since
         for (u32 i = 0; i < kPlayers; ++i) {
