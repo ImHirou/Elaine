@@ -552,6 +552,10 @@ class Client:
         self.threshold = -1
         self.enc = self.dec = None
         self.state = "handshake"
+        # What login() says that it connects to, and what it answers a custom_query with (the channel, what is asked -> the answer's
+        # bytes; None: not understood, which is every client's answer). Others than these are a proxy's to say (scenarios/proxy.py).
+        self.host = "localhost"
+        self.on_query = None
         # A vanilla client says where it is once a tick, and says when that tick is over. This one has no
         # ticks: each place it is sent to is the last word of one - `client_tick_end` goes out behind it, in the
         # same write -, so a scenario may have it walk as fast as it likes. (Not so of a probe's, which
@@ -1517,9 +1521,14 @@ class Client:
 
     def login(self, name: str, online: bool = False) -> dict:
         """Run login up to and including login_acknowledged. Returns the profile the server sent."""
-        self.handshake(2)
+        self.handshake(2, host=self.host)
         self.send("hello", mc_str(name) + bytes(16))
         got, r = self.recv()
+        while got == "custom_query":        # (ClientHandshakePacketListenerImpl.handleCustomQuery: its number, and null)
+            number, channel = r.varint(), r.str()
+            said = self.on_query(channel, r.take(r.remaining())) if self.on_query else None
+            self.send("custom_query_answer", varint(number) + (b"\x00" if said is None else b"\x01" + said))
+            got, r = self.recv()
         info: dict = {"encrypted": False}
         if got == "hello":
             assert online, "server asked for encryption in offline mode"

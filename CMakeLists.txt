@@ -141,13 +141,13 @@ if(WIN32)
   set(OPENSSL_USE_STATIC_LIBS TRUE)
   set(MC_SYSTEM_LIBS ws2_32 mswsock winhttp synchronization winmm)
   set(MC_CRYPTO_LIBS bcrypt)  # what a static libcrypto takes its random bytes from
-  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/server/login/session_auth_winhttp.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/base/platform_sockets_win.cpp src/server/login/session_auth_winhttp.cpp)
 else()
   mc_pkg(URING liburing>=2.4 REQUIRED)
   find_package(CURL REQUIRED)
   set(MC_SYSTEM_LIBS pkg::URING)
   set(MC_HTTP_LIBS CURL::libcurl)
-  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/server/login/session_auth_curl.cpp)
+  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/base/platform_sockets_linux.cpp src/server/login/session_auth_curl.cpp)
 endif()
 mc_pkg(DEFLATE libdeflate REQUIRED)
 mc_pkg(YYJSON yyjson REQUIRED)
@@ -381,6 +381,8 @@ add_library(core STATIC
   src/text/nbt_text.cpp
   src/crypto/cfb8.cpp
   src/crypto/auth.cpp
+  src/net/rcon.cpp
+  src/crypto/hmac.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
@@ -494,6 +496,7 @@ add_library(core STATIC
   src/entity/riding.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
+  src/server/login/forwarding.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
   src/server/save/import_structures.cpp
@@ -505,6 +508,7 @@ add_library(core STATIC
   src/server/commands/command.cpp
   src/server/commands/command_args.cpp
   src/server/console.cpp
+  src/server/remote_console.cpp
   src/server/access.cpp
   src/server/names.cpp
   src/server/commands/access.cpp
@@ -598,7 +602,9 @@ if(MC_TESTS)
       tests/unit/spsc_test.cpp
       tests/unit/workers_test.cpp
       tests/unit/platform_test.cpp
+      tests/unit/remote_console_test.cpp
       tests/unit/options_test.cpp
+      tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp

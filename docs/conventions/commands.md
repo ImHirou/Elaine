@@ -79,7 +79,10 @@ What a source is told is `Game::command_success` / `command_failure`, which foll
 `command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
 (`/version`). A command block that is told (`Source::kBlock`, `kCart`)
 has it written into its `LastOutput` (server/blocks/command_blocks.cpp); of a sign, and of a command block that keeps no output,
-nobody is (`CommandSource.NULL`: `Source::kNobody`). `Game::run_command` returns what the line came to (`Outcome`): a handler that called
+nobody is (`CommandSource.NULL`: `Source::kNobody`); the remote console (`kRemote`) is told all of it in one piece when the last copy of its
+source has gone (`remote-console.md`): **a `cmd::Source` is kept for as long as it may still be told something, and no longer.** A console that
+`was_player` is somebody's who has left since: that is told where the console is, and the operators read of it as of any player's.
+`Game::run_command` returns what the line came to (`Outcome`): a handler that called
 `Invocation::fail` did not succeed (vanilla's CommandSyntaxException) - a command block counts that. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
 `Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all.

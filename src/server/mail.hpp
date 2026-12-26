@@ -84,7 +84,7 @@ enum class MailKind : u16 {
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
     kCrossed,  // Crossers: entities that are this game's from here on
-    kConsole,  // a line typed on the server's console
+    kConsole,  // a line typed on the console; with a cmd::Listening (commands/listener.hpp): one that came by RCON
     // Kick + the reason: this connection's player is to go. From a game, the same record back: its player is not
     // here - it was sent on - and the hub says it again to the game that has it (the roster's).
     kKick,

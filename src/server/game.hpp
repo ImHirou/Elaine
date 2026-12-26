@@ -42,6 +42,7 @@
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/listener.hpp"
 #include "server/console.hpp"
 #include "server/custom_bars.hpp"
 #include "server/end/dragon.hpp"
@@ -224,8 +225,8 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -4007,10 +4008,12 @@ class Game {
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
+    void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
+    cmd::Source console_source(const cmd::ConsoleLine& line) const;
     // CommandSourceStack.getEntity and getPlayer, as rows; kNone: it is nobody (or, of the second, no player) - or it is
     // `elsewhere`, or has gone since.
     u32 entity_of(const cmd::Source& source) const;
@@ -4060,6 +4063,7 @@ class Game {
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();
+    void stop_telling_places();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
@@ -6117,9 +6121,9 @@ class Game {
         u64 moved_ms = 0;
     };
     Seen seen_[kOwners];
-    std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
-    Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
-    Roster others_;                           // the roster's rows of the players that are in other games
+    std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
+    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
+    Roster others_;                                // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;

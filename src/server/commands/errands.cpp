@@ -630,7 +630,7 @@ void Game::run_held() {
 
 void Game::not_done(const cmd::Source& source, std::string_view line) {
     LOG_WARN("the server stops, and this is not done: /%.*s", static_cast<int>(line.size()), line.data());
-    if (source.told == cmd::Source::kPlayer)
+    if (source.told == cmd::Source::kPlayer || source.told == cmd::Source::kRemote)
         command_failure(source, Text::literal("The server stops, and this is not done: /" + std::string(line)));
 }
 
@@ -651,9 +651,9 @@ void Game::run_last_lines() {
         else
             not_done(source, line);
     };
-    std::vector<std::string> lines;
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) last(console_source(), line);
+    for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
 
     std::vector<Held> held;
     held.swap(held_);
@@ -667,6 +667,21 @@ void Game::run_last_lines() {
         else
             run_line(h.source, h.line, true);
     }
+    say_too_late();
+}
+
+// This game has done its last line, and whoever sends one more is told that it is not done: an answer of nothing is what a line gets
+// that was.
+void Game::say_too_late() {
+    if (console_lines_.empty()) return;
+    std::vector<cmd::ConsoleLine> lines;
+    lines.swap(console_lines_);
+    for (const cmd::ConsoleLine& l : lines) {
+        std::string_view line = l.line;
+        if (line.starts_with('/')) line.remove_prefix(1);
+        if (line != "stop") not_done(console_source(l), line);
+    }
+    box_.flush();
 }
 
 }  // namespace server

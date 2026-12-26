@@ -240,7 +240,7 @@ CommandBlockState* Game::command_block_of(const cmd::Source& source) {
         Cart* const cart = row == kNone ? nullptr : carts_.find(ents_.slot[row]);
         return cart ? cart->command.get() : nullptr;
     }
-    if (source.block == cmd::kNone || source.block_dimension != dimension_) return nullptr;
+    if (source.block == cmd::kNone || source.home != dimension_) return nullptr;
     const world::BlockEntityRef* ref = world_.block_entity(source.block_x, source.block_y, source.block_z);
     if (!ref || (ref->data & kOpaqueBlockEntity) || ref->data != source.block) return nullptr;  // (it is gone: the block it was)
     return command_block_of(ref->data);
@@ -366,7 +366,7 @@ bool Game::command_block_perform(BlockPos pos) {
                             source.name = c.custom_name.empty() ? std::string("@") : text::Text::encoded(c.custom_name).plain();
                             source.told = cmd::Source::kBlock;
                             source.block = ref->data;
-                            source.block_dimension = static_cast<u8>(dimension_);
+                            source.home = static_cast<u8>(dimension_);
                             source.block_x = pos.x, source.block_y = pos.y, source.block_z = pos.z;
                         });
     if (ran) world_.mark_dirty(pos.x, pos.z);

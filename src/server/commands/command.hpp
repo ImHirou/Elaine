@@ -281,6 +281,8 @@ struct Error {
     enum Kind : u8 { kOther, kNoSelectorType } kind = kOther;
 };
 
+class Listener;
+
 // Who runs a command, and who is told what comes of it: CommandSourceStack, which keeps the two apart. (`execute as` makes
 // another the one that runs it, and tells who typed it as before.) A handler asks neither here: who it is, are Game::entity_of
 // and player_of, or Commands::self where it has to be somebody; what it has to say it says by Invocation.
@@ -289,18 +291,25 @@ struct Source {
     enum Ear : u8 {
         kNobody,   // CommandSource.NULL: a sign's, a lectern's, that of a command block that keeps no output
         kConsole,  // MinecraftServer
+        kRemote,   // RconConsoleSource: `listener`
         kPlayer,   // ServerPlayer.commandSource: of `ear`
         kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
         kCart,     // ...of the cart with a command block `ear`
     };
     Ear told = kConsole;
+    // The console is told what a player typed who has gone since (Game::Gate::still_may): the operators read of it as of any
+    // player's.
+    bool was_player = false;
     bool silent = false;  // CommandSourceStack.silent (withSuppressedOutput): nothing is said, not even to who runs it
     u64 ear = 0;          // an entity::Handle, which names its dimension (entity::handle_dimension)
     Uuid ear_uuid{};      // of the player that is told, who typed it
+    // A console that is told what its line came to, and the log is not. It is handed on when the last copy of this source has
+    // gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
+    std::shared_ptr<Listener> listener;
     // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    u8 block_dimension = 0;
+    u8 home = 0;  // ...in which dimension
 
     // ---- who it is: getEntity
     u64 entity = 0;  // an entity::Handle; 0: nobody

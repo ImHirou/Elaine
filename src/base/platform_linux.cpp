@@ -29,7 +29,7 @@ File open_file(const char* path, u32 mode) {
     flags |= (mode & kOpenWrite) ? ((mode & kOpenRead) ? O_RDWR : O_WRONLY) : O_RDONLY;
     if (mode & kOpenCreate) flags |= O_CREAT;
     if (mode & kOpenTruncate) flags |= O_TRUNC;
-    return ::open(path, flags, 0644);
+    return ::open(path, flags, mode & kOpenPrivate ? 0600 : 0644);
 }
 
 void close_file(File f) { ::close(f); }
