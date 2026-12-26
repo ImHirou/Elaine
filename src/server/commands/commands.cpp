@@ -188,10 +188,11 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
         system_message(pi, message);
     }
     // CommandSource.shouldInformAdmins: a command block, the remote console, the console - and a player always does.
-    const bool informs = block                         ? command_block_output_
-                         : source.listener             ? s_.broadcast_rcon_to_ops
-                         : source.player == cmd::kNone ? s_.broadcast_console_to_ops
-                                                       : true;
+    const bool console = source.player == cmd::kNone && !source.was_player;
+    const bool informs = block             ? command_block_output_
+                         : source.listener ? s_.broadcast_rcon_to_ops
+                         : console         ? s_.broadcast_console_to_ops
+                                           : true;
     if (!broadcast || !informs) return;
     Text admin = tr("chat.type.admin");
     admin.arg(pi != kNone ? display_name(pi)

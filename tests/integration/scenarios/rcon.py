@@ -212,14 +212,16 @@ def rcon_what_operators_read():
 
 
 class _RconMojang(MockSessionServer):
-    """api.mojang.com, whom only the names are asked of: it knows Carol, and says so once `open` is set."""
+    """...and api.mojang.com, whom only the names are asked of: it knows Carol, and says so once `open` is set."""
 
     def __init__(self):
         super().__init__()
         self.names, self.open = [], threading.Event()
-        outer = self
+        outer, session = self, self.httpd.RequestHandlerClass.do_GET
 
         def do_GET(h):
+            if not h.path.startswith("/users/profiles/minecraft/"):
+                return session(h)
             outer.names.append(h.path.rsplit("/", 1)[1])
             outer.open.wait(20)
             body = json.dumps({"id": "c" * 32, "name": "Carol"}).encode()
@@ -261,6 +263,37 @@ def rcon_a_line_that_waits():
 
 
 @test()
+def rcon_operators_read_of_who_has_left():
+    """broadcast-console-to-ops is the console's: what an operator typed who has left while Mojang was asked is read by the others all the
+    same, under that name."""
+    mock = _RconMojang()
+    srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url, broadcast_console_to_ops="false")
+    try:
+        a, b = srv.client(), srv.client()
+        for c, name in ((a, "Alice"), (b, "Bob")):
+            join(c, name, online=True)
+            c.send("player_loaded")
+            srv.console(f"op {name}")
+            pass_ticks((c,), lambda got: c.permission_level == 4)
+        srv.typed()
+        settle(b)
+        mark = len(b.chat)
+        a.send("chat_command", mc.mc_str("ban CAROL for later"))
+        deadline = time.time() + 20
+        while not mock.names:
+            assert time.time() < deadline, "nobody was asked"
+            time.sleep(0.01)
+        a.close()
+        srv.wait_log("Alice left the game", clients=(b,))
+        mock.open.set()
+        pass_ticks((b,), lambda got: _rcon_read(b, mark), ticks=4000)
+        assert _rcon_read(b, mark) == [admin("Alice", tr("commands.ban.success", "Carol", "for later"))], b.chat[mark:]
+    finally:
+        srv.stop()
+        mock.stop()
+
+
+@test()
 def rcon_stop_is_answered():
     """`/stop` by the remote console is answered before the connection is closed, and the server ends as ever."""
     srv, port = _rcon_server()
@@ -270,6 +303,54 @@ def rcon_stop_is_answered():
         assert c.closed() and idle.closed()
         srv.proc.wait(timeout=30)
         assert srv.stop() == 0, srv.read_log()
+    finally:
+        srv.stop()
+
+
+@test()
+def rcon_nothing_is_lost_at_a_stop():
+    """While one connection stops the server another goes on asking: what it is answered is the answer, or that the line is not done - never
+    nothing, which is what is said of a line that was done and has nothing to say."""
+    srv, port = _rcon_server()
+    try:
+        a, b = _RconClient(port).login(), _RconClient(port).login()
+        a.sock.sendall(a.packet(1, 2, b"stop"))
+        n = 0
+        try:
+            while True:
+                b.sock.sendall(b.packet(n, 2, b"difficulty"))
+                got = b.answer()
+                assert got in ((n, 0, "The difficulty is Normal"), (n, 0, "The server stops, and this is not done: /difficulty")), got
+                n += 1
+        except (EOFError, ConnectionError):
+            pass        # (it has stopped)
+        assert a.answer() == (1, 0, "Stopping the server")
+        a.close()
+        b.close()
+        srv.proc.wait(timeout=30)
+        assert srv.stop() == 0, srv.read_log()
+    finally:
+        srv.stop()
+
+
+@test()
+def rcon_who_is_somewhere_else():
+    """A line about somebody who is in another dimension, and one about several who are in two of them, are done there and answered here: once,
+    and in one piece."""
+    srv, port = _rcon_server()
+    try:
+        a, b = srv.client(), srv.client()
+        for c, name in ((a, "Alice"), (b, "Bob")):
+            join(c, name)
+            c.send("player_loaded")
+        settle(a, b)
+        a.order = []
+        r = _RconClient(port).login()
+        assert r.run("execute in minecraft:the_nether run tp Alice 8.5 80 8.5").startswith("Teleported Alice to 8.5")
+        crossed(a, said=False)
+        for line, said in (("experience add Alice 5 points", "Gave 5 experience points to Alice"),
+                           ("experience add @a 5 points", "Gave 5 experience points to 2 players")):
+            assert r.run(line) == said
     finally:
         srv.stop()
 
@@ -299,8 +380,8 @@ def rcon_does_not_start_without_a_password():
 @test()
 def rcon_the_query():
     """The server list's old question: a token first, without which nobody is answered; then the short answer and the long one, their fields
-    in vanilla's order and the players by when they came. The long one is five seconds old at the most; the token is another's for
-    nobody."""
+    in vanilla's order and the players by when they came. The long one is the same for whoever asks, but for the four bytes they call
+    it by; the token is another's for nobody."""
     port = free_port()
     srv = Server(EXE, **{"enable_query": "true", "query.port": port, "motd": "A \u00a7cred\u00a7r server", "max_players": 7})
     try:

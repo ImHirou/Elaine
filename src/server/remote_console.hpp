@@ -13,10 +13,17 @@
 #include <vector>
 
 #include "base/bell.hpp"
+#include "base/clock.hpp"
 #include "server/commands/listener.hpp"
 #include "server/settings.hpp"
 
 namespace server {
+
+// What a test wants otherwise.
+struct RemoteLimits {
+    bool any_port = false;                   // a port that is 0 is any that is free
+    u64 stranger_ns = 10 * base::kNsPerSec;  // how long somebody may stay without the password, from its last try on
+};
 
 class RemoteConsole {
   public:
@@ -26,8 +33,8 @@ class RemoteConsole {
     RemoteConsole& operator=(const RemoteConsole&) = delete;
 
     // Opens what the settings switch on, and says in the log what it opened or why it did not: the server goes on without.
-    // `bell`: rung when there is a line (the hub's). `any_port`: a port that is 0 is any that is free (for the tests).
-    void start(const Settings& s, base::Bell* bell, bool any_port = false);
+    // `bell`: rung when there is a line (the hub's).
+    void start(const Settings& s, base::Bell* bell, const RemoteLimits& limits = {});
     // Whoever has been answered reads it still, for half a second at the most; then every connection is closed.
     void stop();
 

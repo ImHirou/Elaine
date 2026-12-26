@@ -3967,6 +3967,7 @@ class Game {
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
+    void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
     void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
@@ -4003,6 +4004,7 @@ class Game {
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();
+    void stop_telling_places();
     static void locate_work(base::Task& t);
     static void locate_done(base::Task& t);
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);

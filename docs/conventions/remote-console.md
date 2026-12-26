@@ -54,11 +54,17 @@ letter beyond the BMP is two -; one of nothing is one packet of nothing.
 Ours: vanilla has none.
 
 - **A wrong password** costs nothing four times; the fifth and each behind it keep the door shut for that address, for 1, 2, 4, 8, 16 seconds:
-  nothing is looked at meanwhile, whichever connection it comes by, a right one neither. Who asked first is looked at first. A right one, or ten
-  minutes without a wrong one, and it is forgotten. An IPv6 address is its network of 64 bits. 256 addresses are kept.
-- The comparison takes as long whatever is right of it. The log says who was let in and who was wrong, never the password.
-- **Who has not given it** has ten seconds from its last try, and may send vanilla's 1460 bytes a packet. Who has may stay, and send a line of 32500.
-- **32 connections.** When one more comes, one goes that has not given the password: the oldest from the address that has the most of those. If all
+  nothing is looked at meanwhile, whichever connection it comes by, a right one neither. Who asked first is looked at first, and who has hung up
+  by then is not looked at. A right one, or ten minutes without a wrong one, and it is forgotten. An IPv6 address is its network of 64 bits,
+  wherever addresses are counted. 256 are kept.
+- **One that was wrong already is not counted again** (of each address the last eight are known, by their digests): a panel that was left with an
+  old password tries it for ever, from the machine that the admin comes from too. The two were one queue, and the admin did not get to its end.
+- **All strangers together have ten wrong ones a second**, and then nobody's password is looked at until that second is over: a network of 48 bits
+  is 65536 of 64. An admin waits those seconds too while somebody tries that.
+- The comparison takes as long whatever is right of it. The log says who was let in, and - once a second at the most, with how many
+  it left out - who was wrong and who was put out; never the password.
+- **Who has not given it** has ten seconds from the answer to its last try (at a shut door it waits for that as long as it takes), and may send vanilla's 1460 bytes a packet. Who has may stay, and send a line of 32500.
+- **32 connections.** When one more comes, one goes that has not given the password: the oldest from the address that has the most of those, and the log says so. If all
   have given it, the new one is turned away.
 - **64 lines** are on their way at the most, those of connections that have gone among them; each connection has one at a time, and what it sends
   behind it is not read before that is answered. Of an answer 4 MiB are kept.
@@ -73,11 +79,22 @@ in which somebody came or went, and only while the query is open.
 of this start makes of the address, the port and the half minute (`query::Tokens`): none is kept, so there is no table to fill, and one is good for
 thirty seconds at least and sixty at the most.
 
+**Twenty long answers a second**, for all who ask together; the rest are not answered. A token says that somebody is there, and not that it means
+well: fifteen bytes would be answered with eight thousand over the line that five hundred play by. "hostip" without a `server-ip` is what the
+machine's name stands for; it is looked for by a thread that nobody waits for, and is "0.0.0.0" until it is known.
+
 ## Stopping
 
 `RemoteConsole` is stopped when the games and the hub have ended: what was answered - `/stop` among it - is sent and read before the connection
-is closed, within half a second. A line that nobody has answered by then is not waited for. A line that the game had not come to when it left its
-loop is answered "The server stops, and this is not done" (`Game::run_last_lines`).
+is closed, within half a second. A line that nobody has answered by then is not waited for. **No line that was not done is answered with nothing**, which is what is said of one
+that was: what the game had not come to when it left its loop, what comes behind that (`Game::say_too_late`), a search for a place, and a line for
+another dimension that the hub gets when the games have been told to stop (`Hub::read_mail`) are answered "The server stops, and this is not done".
+What the hub had not taken yet has no answer: its connection is closed.
+
+## A game that stands
+
+A line that was sent to a dimension to be done there, and whose game then stands, is answered when that game ticks again: it holds the line's source,
+and with it the answer. The console reads of such a line that it was gone on without (`kErrandWaitsMs`); RCON waits.
 
 ## Where this differs from vanilla
 
@@ -87,6 +104,7 @@ loop is answered "The server stops, and this is not done" (`Game::run_last_lines
 - The door, above.
 - A query's token runs out (vanilla means to and compares two different clocks: `RequestChallenge.before`), the ident is the question's own and any
   four bytes (vanilla: the handshake's, through a `String`, which spoils what is no UTF-8), and a question too short to have one is not answered.
+- Of the long answers of a query twenty a second are given.
 - Of so many players that their names do not fit a datagram the first are named; vanilla answers nothing.
 
 ## Compared by

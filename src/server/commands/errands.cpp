@@ -566,8 +566,12 @@ void Game::run_last_lines() {
     };
     std::vector<std::unique_ptr<Errand>> errands;
     errands.swap(errands_in_);
-    for (const std::unique_ptr<Errand>& e : errands)
-        if (e->kind == Errand::kRun) last(e->source, e->line);
+    for (std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kRun)
+            last(e->source, e->line);
+        else
+            errands_in_.push_back(std::move(e));
+    }
     std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
     for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
@@ -588,6 +592,34 @@ void Game::run_last_lines() {
         else
             run_found(h);  // (whom a selector names: those that are here, and whom the list of who is online tells of)
     }
+    say_too_late();
+    // What was done here of a line that others did too is said as far as they have told of it.
+    std::vector<Report> reports;
+    reports.swap(reports_);
+    for (Report& r : reports) say_report(r);
+}
+
+// This game has done its last line. What another answers one of its sources is said still, and whoever sends one more is told
+// that it is not done: an answer of nothing is what a line gets that was. (A line for another game the hub hands on no more:
+// Hub::read_mail.)
+void Game::say_too_late() {
+    if (errands_in_.empty() && console_lines_.empty()) return;
+    std::vector<std::unique_ptr<Errand>> errands;
+    errands.swap(errands_in_);
+    for (const std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kSay || e->kind == Errand::kActed)
+            on_errand(*e);
+        else if (e->kind == Errand::kAct && e->voice == dimension_)
+            not_done(e->source, e->line);
+    }
+    std::vector<cmd::ConsoleLine> lines;
+    lines.swap(console_lines_);
+    for (const cmd::ConsoleLine& l : lines) {
+        std::string_view line = l.line;
+        if (line.starts_with('/')) line.remove_prefix(1);
+        if (line != "stop") not_done(console_source(l), line);
+    }
+    box_.flush();
 }
 
 // ---------------------------------------------------------------------------- what comes by mail

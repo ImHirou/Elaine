@@ -693,6 +693,7 @@ void Game::stop_with_the_hub() {
         if (!departed_.empty()) std::this_thread::yield();
     }
     mail_crossers();   // (what left in a loop that did not end)
+    stop_telling_places();
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
@@ -702,6 +703,7 @@ void Game::stop_with_the_hub() {
     for (;;) {
         const u32 seen = bell.seen();
         read_mail();
+        say_too_late();
         if (hub_last_) break;
         bell.sleep(seen, 50 * base::kNsPerMs);
     }

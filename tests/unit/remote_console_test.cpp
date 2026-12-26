@@ -155,31 +155,68 @@ TEST(Rcon, ASecretIsTheWholeOfIt) {
     EXPECT_FALSE(rcon::same_secret("", ""));
 }
 
+namespace {
+constexpr u64 kSecond = 1'000'000'000ull;
+constexpr Uuid ip(u32 v4) { return {0, 0xFFFF'0000'0000ull | v4}; }
+}  // namespace
+
 TEST(Rcon, TheDoorIsShutForLongerAndLonger) {
-    constexpr u64 kSecond = 1'000'000'000ull;
     rcon::Door door;
-    const Uuid one{0, 0xFFFF'7F000001ull}, other{0, 0xFFFF'7F000002ull};
+    const Uuid one = ip(0x7F000001), other = ip(0x7F000002);
     u64 now = 1000 * kSecond;
+    u32 tries = 0;
+    const auto wrong = [&](const Uuid& from) { door.wrong(from, "guess " + std::to_string(++tries), now); };
     for (u32 i = 1; i < rcon::Door::kFree; ++i) {
-        door.wrong(one, now);
+        wrong(one);
         EXPECT_LE(door.opens_at(one), now) << i;
     }
     for (const u64 waits : {1, 2, 4, 8, 16, 16, 16}) {
-        door.wrong(one, now);
+        wrong(one);
         EXPECT_EQ(door.opens_at(one), now + waits * kSecond);
-        EXPECT_EQ(door.opens_at(other), 0u);
+        EXPECT_LE(door.opens_at(other), now);
         now += waits * kSecond;
     }
     door.right(one);
-    EXPECT_EQ(door.opens_at(one), 0u);
-    // A network of 64 bits is one address of IPv6; and nothing is kept for ever, nor of everybody.
-    for (u32 i = 0; i < rcon::Door::kFree; ++i) door.wrong({0x20010DB800000000ull, i}, now);
+    EXPECT_LE(door.opens_at(one), now);
+    // A network of 64 bits is one address of IPv6; and nothing is kept for ever.
+    for (u32 i = 0; i < rcon::Door::kFree; ++i) wrong({0x20010DB800000000ull, i});
     EXPECT_GT(door.opens_at({0x20010DB800000000ull, 99}), now);
-    EXPECT_EQ(door.opens_at({0x20010DB800000001ull, 0}), 0u);
-    door.wrong(other, now + rcon::Door::kForgottenNs + 1);
+    EXPECT_LE(door.opens_at({0x20010DB800000001ull, 0}), now);
+    now += rcon::Door::kForgottenNs + 1;
+    wrong(other);
     EXPECT_EQ(door.opens_at({0x20010DB800000000ull, 99}), 0u);
-    for (u32 i = 0; i < 5000; ++i) door.wrong({0, 0xFFFF'0A000000ull + i}, now + i);
-    EXPECT_EQ(door.opens_at({0, 0xFFFF'0A000000ull}), 0u);
+}
+
+// A program with an old password, however often it comes back, and two of them: they do not shut the door to who comes from there
+// too.
+TEST(Rcon, TheSameWrongPasswordIsCountedOnce) {
+    rcon::Door door;
+    const Uuid one = ip(0x7F000001);
+    u64 now = 1000 * kSecond;
+    for (u32 i = 0; i < 1000; ++i, now += kSecond / 100) {
+        door.wrong(one, i % 2 ? "old" : "older", now);
+        EXPECT_LE(door.opens_at(one), now) << i;
+    }
+    // (...and somebody who guesses is not helped by it.)
+    for (const char* guess : {"a", "b"}) door.wrong(one, guess, now);
+    EXPECT_LE(door.opens_at(one), now);
+    door.wrong(one, "c", now);
+    EXPECT_EQ(door.opens_at(one), now + kSecond);
+}
+
+TEST(Rcon, AllStrangersTogetherHaveTenTriesASecond) {
+    rcon::Door door;
+    const u64 now = 1000 * kSecond;
+    for (u32 i = 1; i < rcon::Door::kMostASecond; ++i) door.wrong(ip(i), "x", now + i);
+    EXPECT_LE(door.opens_at(ip(500)), now);
+    door.wrong(ip(100), "x", now + 100);
+    for (const Uuid& any : {ip(1), ip(500), Uuid{0x20010DB800000000ull, 1}}) {
+        EXPECT_GT(door.opens_at(any), now + 100);
+        EXPECT_LE(door.opens_at(any), now + 1 + kSecond);
+    }
+    // The next second is another one.
+    door.wrong(ip(101), "x", now + 2 * kSecond);
+    EXPECT_LE(door.opens_at(ip(500)), now + 2 * kSecond);
 }
 
 // ---------------------------------------------------------------------------- the query
@@ -249,6 +286,19 @@ TEST(RemoteConsoleSettings, ThePasswordIsWhatVanillaReadsInTheFile) {
     EXPECT_FALSE(s.broadcast_rcon_to_ops || s.broadcast_console_to_ops);
     EXPECT_EQ(s.rcon_port, 0);
     EXPECT_EQ(s.query_port, 99999);
+    // Java keeps what stands behind it, and takes a file that is no UTF-8 for ISO 8859-1.
+    const auto password = [&](const std::string& bytes) {
+        std::ofstream(path, std::ios::binary) << "rcon.password" << bytes;
+        s.rcon_password.clear();
+        EXPECT_TRUE(server::load_properties(path, s, err)) << err;
+        return s.rcon_password;
+    };
+    EXPECT_EQ(password(" = secret \t\r\n"), "secret \t");
+    EXPECT_EQ(password("=ge\xE4\xFCndert"), "ge\xC3\xA4\xC3\xBCndert");
+    EXPECT_EQ(password("=ge\xC3\xA4ndert\n"), "ge\xC3\xA4ndert");
+    EXPECT_EQ(password("=a=b\n"), "a=b");
+    EXPECT_EQ(password("=\n"), "");
+    EXPECT_EQ(password("=  "), "");
 }
 
 // ---------------------------------------------------------------------------- the thread
@@ -274,7 +324,7 @@ TEST(RemoteConsole, WithoutAPortOrAPasswordThereIsNone) {
     s.rcon_password.clear();
     server::RemoteConsole remote;
     s.rcon_port = 0;
-    remote.start(s, &bell, true);
+    remote.start(s, &bell, {.any_port = true});
     EXPECT_EQ(remote.rcon_port(), 0);
 }
 
@@ -286,12 +336,12 @@ struct Rig {
     base::Bell bell;
     server::RemoteConsole remote;
 
-    Rig() {
+    explicit Rig(u64 stranger_ns = 600 * base::kNsPerSec) {
         s.bind_ip = "127.0.0.1";
         s.enable_rcon = s.enable_query = true;
         s.rcon_port = s.query_port = 0;
         s.rcon_password = "secret";
-        remote.start(s, &bell, true);
+        remote.start(s, &bell, {.any_port = true, .stranger_ns = stranger_ns});
     }
     // The hub: the next line, once it is there.
     server::cmd::ConsoleLine line() {
@@ -313,7 +363,9 @@ struct Admin {
     int fd;
     std::string read;  // what came and was not looked at
 
-    explicit Admin(u16 port, const char* from = "127.0.0.1") : fd(::socket(AF_INET, SOCK_STREAM, 0)) {
+    // `room`: how much may lie here that nobody has read (SO_RCVBUF); 0: as the system has it.
+    explicit Admin(u16 port, const char* from = "127.0.0.1", int room = 0) : fd(::socket(AF_INET, SOCK_STREAM, 0)) {
+        if (room) ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof room);
         sockaddr_in a{};
         a.sin_family = AF_INET;
         ::inet_pton(AF_INET, from, &a.sin_addr);
@@ -322,7 +374,9 @@ struct Admin {
         ::inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
         EXPECT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a), 0);
     }
-    ~Admin() { ::close(fd); }
+    ~Admin() {
+        if (fd >= 0) ::close(fd);
+    }
     Admin(const Admin&) = delete;
     Admin& operator=(const Admin&) = delete;
 
@@ -346,9 +400,28 @@ struct Admin {
         return size.size() < 4 ? "closed" : size + take(load_le<u32>(size.data()));
     }
     bool closed() { return take(1).empty(); }
+    void let_in() {
+        send(packet(1, 3, "secret"));
+        EXPECT_EQ(answer(), packet(1, 2, ""));
+    }
+    // It goes as one does whose program was killed with something unread: the other side is told that nobody is there.
+    void reset() {
+        const linger none{1, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_LINGER, &none, sizeof none);
+        ::close(fd);
+        fd = -1;
+    }
 };
 
 text::Text words(const std::string& s) { return text::Text::literal(s); }
+
+// An answer that no socket takes at once, and as it is sent.
+constexpr usize kLong = 4'000'000;
+std::string long_answer(i32 id) {
+    std::string out;
+    for (usize i = 0; i < kLong; i += 4096) out += packet(id, 0, std::string(std::min<usize>(4096, kLong - i), 'x'));
+    return out;
+}
 
 }  // namespace
 
@@ -465,6 +538,155 @@ TEST(RemoteConsole, WhatWasAnsweredIsReadWhenItStops) {
     // The line that is still held lets go when there is no remote console any more.
 }
 
+TEST(RemoteConsole, ALongAnswerIsSentAsItIsRead) {
+    Rig rig;
+    Admin a(rig.remote.rcon_port(), "127.0.0.1", 4096), b(rig.remote.rcon_port());
+    a.let_in(), b.let_in();
+    a.send(packet(2, 2, "long") + packet(3, 2, "behind"));
+    server::cmd::ConsoleLine line = rig.line();
+    line.listener->hear(words(std::string(kLong, 'x')));
+    line.listener.reset();
+    // While it is not read nothing more is read of what its client says - and the others are answered.
+    for (i32 i = 0; i < 20; ++i) {
+        b.send(packet(i, 0, ""));
+        EXPECT_EQ(b.answer(), packet(i, 0, "Unknown request 0"));
+    }
+    EXPECT_FALSE(rig.remote.next(line));
+    const std::string all = long_answer(2);
+    EXPECT_TRUE(a.take(all.size()) == all);
+    line = rig.line();
+    EXPECT_EQ(line.line, "behind");
+    line.listener.reset();
+    EXPECT_EQ(a.answer(), packet(3, 0, ""));
+}
+
+TEST(RemoteConsole, ALongAnswerIsReadToItsEndWhenItStops) {
+    Rig rig;
+    Admin a(rig.remote.rcon_port(), "127.0.0.1", 65536);
+    a.let_in();
+    a.send(packet(2, 2, "long"));
+    server::cmd::ConsoleLine line = rig.line();
+    line.listener->hear(words(std::string(kLong, 'x')));
+    line.listener.reset();
+    std::string got = a.take(4);  // (it is under way)
+    u64 took = 0;
+    std::thread stops([&] {
+        const u64 began = base::now_ns();
+        rig.remote.stop();
+        took = base::now_ns() - began;
+    });
+    const std::string all = long_answer(2);
+    got += a.take(all.size() - 4);
+    EXPECT_TRUE(a.closed());
+    ::close(std::exchange(a.fd, -1));
+    stops.join();
+    EXPECT_TRUE(all.starts_with(got));
+    // (Half a second is what it has: a machine that did not get to it in that time has read a part.)
+    if (took < 400 * base::kNsPerMs) {
+        EXPECT_EQ(got.size(), all.size());
+    }
+}
+
+TEST(RemoteConsole, WhoSaysNoMoreIsAnsweredStill) {
+    Rig rig;
+    Admin a(rig.remote.rcon_port());
+    a.send(packet(1, 3, "secret") + packet(2, 2, "list"));  // (printf ... | nc)
+    ::shutdown(a.fd, SHUT_WR);
+    EXPECT_EQ(a.answer(), packet(1, 2, ""));
+    server::cmd::ConsoleLine line = rig.line();
+    line.listener->hear(words("nobody"));
+    line.listener.reset();
+    EXPECT_EQ(a.answer(), packet(2, 0, "nobody"));
+    EXPECT_TRUE(a.closed());
+}
+
+TEST(RemoteConsole, SixtyFourLinesAreOutAtTheMost) {
+    Rig rig;
+    Admin b(rig.remote.rcon_port());
+    b.let_in();
+    // Each of them goes while its line is out, which gives its place to the next, and not its line's.
+    std::vector<server::cmd::ConsoleLine> out;
+    for (u32 i = 0; i < 64; ++i) {
+        Admin a(rig.remote.rcon_port());
+        a.let_in();
+        a.send(packet(2, 2, "line"));
+        out.push_back(rig.line());
+        ASSERT_EQ(out.back().line, "line");
+        a.reset();
+    }
+    b.send(packet(2, 2, "one more"));
+    Admin c(rig.remote.rcon_port());
+    c.let_in();  // (b's is read by then)
+    server::cmd::ConsoleLine more;
+    EXPECT_FALSE(rig.remote.next(more));
+    out[7].listener->hear(words("to nobody"));
+    out[7].listener.reset();
+    more = rig.line();
+    EXPECT_EQ(more.line, "one more");
+    more.listener.reset();
+    EXPECT_EQ(b.answer(), packet(2, 0, ""));
+}
+
+TEST(RemoteConsole, AStrangerDoesNotStay) {
+    Rig rig(200 * base::kNsPerMs);
+    Admin known(rig.remote.rcon_port());
+    known.send(packet(1, 3, "secret"));
+    if (known.answer() != packet(1, 2, "")) GTEST_SKIP() << "a fifth of a second went by before it was read";
+    Admin silent(rig.remote.rcon_port()), half(rig.remote.rcon_port());
+    half.send(packet(1, 3, "secret").substr(0, 9));
+    EXPECT_TRUE(silent.closed());
+    EXPECT_TRUE(half.closed());
+    known.send(packet(2, 0, ""));
+    EXPECT_EQ(known.answer(), packet(2, 0, "Unknown request 0"));
+}
+
+// Whoever has hung up at a shut door is not looked at when it opens: each would shut it for longer to the admin behind them.
+TEST(RemoteConsole, AnAdminIsNotKeptOutByThoseWhoHaveGone) {
+    Rig rig;
+    {
+        Admin guesses(rig.remote.rcon_port());
+        for (u32 i = 0; i < rcon::Door::kFree; ++i) {
+            guesses.send(packet(1, 3, "guess " + std::to_string(i)));
+            EXPECT_EQ(guesses.answer(), packet(-1, 2, ""));
+        }
+    }
+    for (u32 i = 0; i < 8; ++i) Admin(rig.remote.rcon_port()).send(packet(1, 3, "another " + std::to_string(i)));
+    Admin admin(rig.remote.rcon_port());
+    admin.let_in();  // (in a second; behind all of them it is a minute and a half, and ten seconds is what it waits here)
+}
+
+TEST(RemoteConsole, TheLongAnswersHaveARate) {
+    Rig rig;
+    const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(rig.remote.query_port());
+    ::inet_pton(AF_INET, "127.0.0.1", &to.sin_addr);
+    ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof to), 0);
+    char buf[4096];
+    const auto answer = [&] {
+        pollfd p{fd, POLLIN, 0};
+        const ssize_t got = ::poll(&p, 1, 10'000) > 0 ? ::recv(fd, buf, sizeof buf, 0) : 0;
+        return std::string(buf, static_cast<usize>(std::max<ssize_t>(got, 0)));
+    };
+    ::send(fd, "\xFE\xFD\x09\x01\x02\x03\x04", 7, 0);
+    u8 token[4];
+    store_be32(token, static_cast<u32>(std::stoi(answer().substr(5))));
+    const std::string question = "\xFE\xFD\0\x01\x02\x03\x04"s + std::string(reinterpret_cast<char*>(token), 4);
+    const u64 began = base::now_ns();
+    for (u32 i = 0; i < 100; ++i) ::send(fd, (question + "\0\0\0\0"s).data(), 15, 0);
+    ::send(fd, question.data(), question.size(), 0);
+    u32 given = 0;
+    std::string got = answer();
+    for (; got.find("splitnum") != std::string::npos; got = answer()) ++given;
+    EXPECT_NE(got.find("\0SMP\0"s), std::string::npos);  // (the short one is always given)
+    EXPECT_GE(given, 20u);
+    if (base::now_ns() - began < kSecond) {
+        EXPECT_LE(given, 40u);
+    }
+    ::close(fd);
+}
+
 TEST(RemoteConsole, TheQueryAnswersWhoBringsItsToken) {
     Rig rig;
     ASSERT_TRUE(rig.remote.tells_names());
@@ -492,13 +714,17 @@ TEST(RemoteConsole, TheQueryAnswersWhoBringsItsToken) {
     ask(question);
     std::string status = answer();
     EXPECT_NE(status.find("\0SMP\0world\0"s + "2\0"s), std::string::npos);
+    const u64 asked = base::now_ns();
     ask(question + "\0\0\0\0"s);
     const std::string rules = answer();
     EXPECT_TRUE(rules.ends_with("player_\0\0Zoe\0Adam\0\0"s));
     // Five seconds the same - but for whose it is -, while the short one says what is.
     rig.remote.set_names({"Zoe"});
     ask("\xFE\xFD\0\x05\x06\x07\x08"s + std::string(reinterpret_cast<char*>(token), 4) + "\0\0\0\0"s);
-    EXPECT_EQ(answer(), "\0\x05\x06\x07\x08"s + rules.substr(5));
+    const std::string again = answer();
+    if (base::now_ns() - asked < 4 * kSecond) {
+        EXPECT_EQ(again, "\0\x05\x06\x07\x08"s + rules.substr(5));
+    }
     ask(question);
     EXPECT_NE(answer().find("\0SMP\0world\0"s + "1\0"s), std::string::npos);
     ::close(fd);

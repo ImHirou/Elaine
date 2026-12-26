@@ -125,6 +125,7 @@ bool Game::Gate::still_may(Game& g, Held& held) {
         LOG_INFO("%s typed this and has %s since: /%s", source.name.c_str(), online ? "gone to another dimension" : "left",
                  held.line.c_str());
         source.player = cmd::kNone;
+        source.was_player = true;
         source.entity = 0;
         source.home = cmd::Source::kHere;
     }

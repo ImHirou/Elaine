@@ -41,8 +41,10 @@ constexpr usize kMostClients = 32;
 // How many lines may be on their way or wait in a game, of all connections, those that have gone since among them. (A connection
 // has one at a time, as in vanilla: what it sends behind a line is read when that is answered.)
 constexpr u32 kMostLines = 64;
-constexpr u64 kStrangerNs = 10 * kNsPerSec;  // how long somebody may stay without the password, from its last try on
 constexpr u64 kRulesKeptNs = 5 * kNsPerSec;  // QueryThreadGs4.RESPONSE_CACHE_TIME
+// The long answers of all who ask, a second: a token says that whoever asks is there, and not that it means well - fifteen bytes
+// are answered with eight thousand where five hundred play, over the line that they play by. (Vanilla answers all.)
+constexpr u32 kMostRulesASecond = 20;
 constexpr usize kReadAtOnce = 4096;
 constexpr u32 kQuestionsAtOnce = 64;  // (whoever floods the one socket does not keep the others waiting)
 
@@ -54,6 +56,30 @@ struct Way {
 struct Exchange {
     std::string said;  // whoever says `done` has written it, and does not touch it again
     std::atomic<bool> done{false};
+};
+
+// This machine's own address, looked for by a thread that nobody waits for: the name of a machine may have to be asked for in a
+// network that does not answer.
+struct HostName {
+    std::string ip;  // whoever says `done` has written it
+    std::atomic<bool> done{false};
+};
+
+// What strangers can have the log say as often as they like is said once a second.
+struct Seldom {
+    u64 next = 0;
+    u32 left_out = 0;
+    // Whether it is said now; `more`: what is to be said of those that were not.
+    bool says(u64 now, std::string& more) {
+        if (now < next) {
+            ++left_out;
+            return false;
+        }
+        next = now + kNsPerSec;
+        more = left_out ? " (and " + std::to_string(left_out) + " more since the last line of this)" : std::string();
+        left_out = 0;
+        return true;
+    }
 };
 
 class Answer final : public cmd::Listener {
@@ -107,12 +133,17 @@ struct RemoteConsole::Impl {
     rcon::Door door;
     u64 accepts_at = 0;  // the process had no room for one more connection: not asked before then
     bool stopping = false;
+    u64 stranger_ns = 0;
+    Seldom of_wrong, of_put_out;
 
     base::Socket udp = base::kNoSocket;
     query::Server server;
     query::Tokens tokens;
     std::string rules;  // rulesResponse
     u64 rules_at = 0;
+    u64 rules_since = 0;  // ...and how many were given since then
+    u32 rules_given = 0;
+    std::shared_ptr<HostName> host_name;  // while it is looked for
     std::mutex names_mutex;  // the hub writes them when somebody comes or goes, a question reads them
     std::vector<std::string> names;
 
@@ -125,7 +156,8 @@ struct RemoteConsole::Impl {
 
     void run();
     void accept(u64 now);
-    bool make_room();
+    bool make_room(u64 now);
+    void look_for_host_name();
     void receive(Client& c);
     void advance(Client& c, u64 now);
     bool flush(Client& c);
@@ -145,15 +177,16 @@ u16 RemoteConsole::rcon_port() const {
 }
 u16 RemoteConsole::query_port() const { return impl_ && impl_->udp != base::kNoSocket ? base::local_port(impl_->udp) : u16{0}; }
 
-void RemoteConsole::start(const Settings& s, base::Bell* bell, bool any_port) {
+void RemoteConsole::start(const Settings& s, base::Bell* bell, const RemoteLimits& limits) {
     if (!s.enable_query && !s.enable_rcon) return;
     auto impl = std::make_unique<Impl>();
     impl->bell = bell;
+    impl->stranger_ns = limits.stranger_ns;
     if (!impl->way->waker.ok()) {
         LOG_WARN("The remote console and the query do not start: the system has nothing to wake their thread with");
         return;
     }
-    const auto no_port = [any_port](i32 port) { return (port <= 0 && !(any_port && port == 0)) || port > 65535; };
+    const auto no_port = [&limits](i32 port) { return (port <= 0 && !(limits.any_port && port == 0)) || port > 65535; };
     std::string err;
     if (s.enable_query) {  // QueryThreadGs4.create
         LOG_INFO("Starting GS4 status listener");
@@ -219,14 +252,7 @@ void RemoteConsole::set_names(std::vector<std::string> names) {
 // ---------------------------------------------------------------------------- the thread
 
 void RemoteConsole::Impl::run() {
-    if (udp != base::kNoSocket && server.host_ip == "0.0.0.0") {
-        // (Here, and not where the server starts: the name of a machine may have to be asked for in a network that does not
-        // answer.)
-        if (std::string own = base::host_address(); !own.empty())
-            server.host_ip = std::move(own);
-        else
-            LOG_WARN("Unable to determine local host IP, please set server-ip in server.properties");
-    }
+    if (udp != base::kNoSocket && server.host_ip == "0.0.0.0") look_for_host_name();
     std::vector<base::Watched> watched;
     while (!stop.load(std::memory_order_acquire)) {
         u64 now = base::now_ns();
@@ -258,6 +284,13 @@ void RemoteConsole::Impl::run() {
             if (w.gone && !w.readable) c.closing = true;
             if (!c.closing) advance(c, now);
         }
+        if (UNLIKELY(host_name) && host_name->done.load(std::memory_order_acquire)) {
+            if (host_name->ip.empty())
+                LOG_WARN("Unable to determine local host IP, please set server-ip in server.properties");
+            else
+                server.host_ip = host_name->ip, rules.clear();
+            host_name.reset();
+        }
         look_at_passwords(now);
         for (Client& c : clients)
             if (!c.authed && c.at != Client::kPassword && now >= c.deadline) c.closing = true;
@@ -266,6 +299,18 @@ void RemoteConsole::Impl::run() {
         if (udp != base::kNoSocket && (watched[2].readable || watched[2].gone)) answer_questions(now);
     }
     say_goodbye();
+}
+
+// QueryThreadGs4's hostIp where there is no server-ip: "InetAddress.getLocalHost().getHostAddress()", and "0.0.0.0" until that is
+// known.
+void RemoteConsole::Impl::look_for_host_name() {
+    host_name = std::make_shared<HostName>();
+    std::thread([way = way, to = host_name] {
+        base::set_thread_name("host-name");
+        to->ip = base::host_address();
+        to->done.store(true, std::memory_order_release);
+        way->waker.ring();
+    }).detach();
 }
 
 void RemoteConsole::Impl::accept(u64 now) {
@@ -277,8 +322,10 @@ void RemoteConsole::Impl::accept(u64 now) {
             case base::Accepted::kFailed: accepts_at = now + kNsPerSec; return;
             case base::Accepted::kOne: break;
         }
-        if (clients.size() >= kMostClients && !make_room()) {
-            LOG_WARN("rcon: %s is turned away: %zu others are let in already", address_text(who.address).c_str(), clients.size());
+        if (clients.size() >= kMostClients && !make_room(now)) {
+            if (std::string more; of_put_out.says(now, more))
+                LOG_WARN("rcon: %s is turned away: %zu others are let in already%s", address_text(who.address).c_str(),
+                         clients.size(), more.c_str());
             base::close_socket(s);
             continue;
         }
@@ -286,23 +333,28 @@ void RemoteConsole::Impl::accept(u64 now) {
         c.socket = s;
         c.address = who.address;
         c.name = address_text(who.address);
-        c.deadline = now + kStrangerNs;
+        c.deadline = now + stranger_ns;
     }
 }
 
 // Somebody has to go for one more to come: of those that have not given the password the one that is here the longest, from the
-// address that has the most of them - so that who opens many of them takes its own places, and not an admin's. False: all of them
-// have given it.
-bool RemoteConsole::Impl::make_room() {
+// address (net::rcon::network_of) that has the most of them - so that who opens many of them takes its own places, and not an
+// admin's. False: all of them have given it.
+bool RemoteConsole::Impl::make_room(u64 now) {
     usize worst = clients.size();
     i64 most = 0;
     for (usize i = 0; i < clients.size(); ++i) {
         if (clients[i].authed) continue;
-        const i64 same = std::count_if(clients.begin(), clients.end(),
-                                       [&](const Client& c) { return !c.authed && c.address == clients[i].address; });
+        const i64 same =
+            std::count_if(clients.begin(), clients.end(), [from = rcon::network_of(clients[i].address)](const Client& c) {
+                return !c.authed && rcon::network_of(c.address) == from;
+            });
         if (same > most) worst = i, most = same;
     }
     if (worst == clients.size()) return false;
+    if (std::string more; of_put_out.says(now, more))
+        LOG_WARN("rcon: %s is put out without having given the password: others want to come, and it has %lld connections%s",
+                 clients[worst].name.c_str(), static_cast<long long>(most), more.c_str());
     base::close_socket(clients[worst].socket);
     clients.erase(clients.begin() + static_cast<std::ptrdiff_t>(worst));
     return true;
@@ -408,18 +460,23 @@ void RemoteConsole::Impl::look_at_passwords(u64 now) {
         if (c.at == Client::kPassword && !c.closing) asking.push_back(&c);
     std::stable_sort(asking.begin(), asking.end(), [](const Client* a, const Client* b) { return a->asked < b->asked; });
     for (Client* const c : asking) {
-        if (door.opens_at(c->address) > now) continue;
-        c->authed = rcon::same_secret(c->text, password);
+        if (door.opens_at(c->address) > now) {
+            // (Who has hung up reads no answer: it does not keep the door shut for longer to those who stand behind it.)
+            c->closing |= c->ended;
+            continue;
+        }
+        const std::string given = std::exchange(c->text, {});
+        c->authed = rcon::same_secret(given, password);
         c->at = Client::kNone;
-        c->text = {};
-        c->deadline = now + kStrangerNs;
+        c->deadline = now + stranger_ns;
         if (c->authed) {
             door.right(c->address);
             LOG_INFO("rcon: %s is let in", c->name.c_str());
             rcon::put(c->out, c->id, rcon::kAuthResponse, "");
         } else {
-            door.wrong(c->address, now);
-            LOG_WARN("rcon: a wrong password from %s", c->name.c_str());
+            door.wrong(c->address, given, now);
+            if (std::string more; of_wrong.says(now, more))
+                LOG_WARN("rcon: a wrong password from %s%s", c->name.c_str(), more.c_str());
             rcon::put(c->out, rcon::kAuthFailure, rcon::kAuthResponse, "");
         }
         advance(*c, now);
@@ -487,6 +544,8 @@ void RemoteConsole::Impl::answer_questions(u64 now) {
             std::lock_guard lock(names_mutex);
             answer = query::status(q.ident, server, names.size());
         } else {
+            if (now - rules_since >= kNsPerSec) rules_since = now, rules_given = 0;
+            if (++rules_given > kMostRulesASecond) continue;
             if (rules.empty() || now >= rules_at + kRulesKeptNs) {
                 std::lock_guard lock(names_mutex);
                 rules = query::rules(q.ident, server, names);

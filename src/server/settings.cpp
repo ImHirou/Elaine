@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "nbt/snbt.hpp"
+#include "proto/wire.hpp"
 
 namespace server {
 
@@ -47,7 +48,22 @@ bool parse_bool(std::string_view v, bool& out) {
 
 // java.util.Properties.load, of a value as the file has it: "\:" is a colon - which is how a file that vanilla has written has
 // every colon, '=', '#' and '!' in it -, "\u00e9" a letter. (Of the password alone: it has to be the one vanilla lets in with.)
-std::string unescaped(std::string_view v) {
+// It may have blanks behind it, and a file that is no UTF-8 is ISO 8859-1 (Settings.loadFromFile): here it is the value that
+// says.
+std::string password_of(std::string_view line) {
+    while (line.ends_with('\n') || line.ends_with('\r')) line.remove_suffix(1);
+    line.remove_prefix(line.find('=') + 1);
+    line.remove_prefix(std::min(line.find_first_not_of(" \t\f"), line.size()));
+    std::string latin;
+    if (proto::utf16_units(line) < 0) {
+        for (const char c : line) {
+            const u8 b = static_cast<u8>(c);
+            if (b >= 0x80) latin += static_cast<char>(0xC0 | b >> 6);
+            latin += static_cast<char>(b >= 0x80 ? 0x80 | (b & 0x3F) : b);
+        }
+        line = latin;
+    }
+    const std::string_view v = line;
     std::string mutf8;
     for (usize i = 0; i < v.size(); ++i) {
         if (v[i] != '\\') {
@@ -228,7 +244,7 @@ bool load_properties(const std::string& path, Settings& s, std::string& err) {
         const auto eq = l.find('=');
         if (eq == std::string_view::npos) continue;
         const std::string_view key = trim(l.substr(0, eq)), value = trim(l.substr(eq + 1));
-        ok = key == "rcon.password" ? set_key(s, key, unescaped(value), err) : set_key(s, key, value, err);
+        ok = key == "rcon.password" ? set_key(s, key, password_of(line), err) : set_key(s, key, value, err);
     }
     std::fclose(f);
     return ok;

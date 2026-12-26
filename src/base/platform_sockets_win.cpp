@@ -212,13 +212,20 @@ void wait_sockets(std::span<Watched> all, u64 timeout_ns) {
     }
     const int ms = timeout_ns == ~u64{0} ? -1 : static_cast<int>(std::min<u64>(timeout_ns / kNsPerMs + 1, INT_MAX));
     const int n = WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), ms);
+    bool said = n <= 0, hung_up = false;
     for (usize i = 0; i < all.size(); ++i) {
         const SHORT got = n > 0 && fds[i].fd != INVALID_SOCKET ? fds[i].revents : SHORT{0};
         // (...and so it is read: what it has sent is there still, and then its end.)
         all[i].readable = all[i].reads && (got & (POLLRDNORM | POLLHUP)) != 0;
         all[i].writable = (got & POLLWRNORM) != 0;
         all[i].gone = (got & (POLLERR | POLLNVAL)) != 0;
+        said |= all[i].readable || all[i].writable || all[i].gone;
+        hung_up |= (got & POLLHUP) != 0;
     }
+    // One that has stopped sending and does not read either, while something is to be sent to it: POLLHUP is all there is to say
+    // of it, at once and every time. Whoever asks again finds out a little later instead of with a whole processor. (Not verified
+    // on Windows, as all of this file.)
+    if (hung_up && !said) Sleep(5);
 }
 
 // (WSAPoll takes sockets and nothing else: a datagram from one to the other is the ring.)

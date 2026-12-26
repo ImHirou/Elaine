@@ -59,18 +59,27 @@ void put_answer(std::string& out, i32 id, std::string_view text);
 // knows.)
 bool same_secret(std::string_view given, std::string_view kept);
 
+// Whose an address is, to whoever counts by them: one IPv4 address, or an IPv6 network of 64 bits - whoever has one has all of
+// it.
+Uuid network_of(const Uuid& address);
+
 // Who has tried a wrong password, and how long the next one from there waits before it is looked at - ours: vanilla answers as
 // fast as it is asked. The first few wrong ones cost nothing; each behind them doubles the wait of the next, whichever connection
-// it comes by, a right one's too. An address is one IPv4 address, or an IPv6 network of 64 bits: whoever has one has all of it.
+// it comes by, a right one's too. One that was wrong already is not counted again: it teaches nobody anything, and is what a
+// program does that was given an old password - on the machine, as a rule, that its admin comes from as well. And of all of them
+// together so many are counted a second, and then nobody's is looked at until it is over: whoever has a million networks has no
+// more tries by that.
 class Door {
   public:
     static constexpr u32 kFree = 5;
     static constexpr u64 kFirstWaitNs = 1'000'000'000ull, kLongestWaitNs = 16'000'000'000ull;
     static constexpr u64 kForgottenNs = 600'000'000'000ull;  // as long without a wrong one
-    static constexpr usize kMostKept = 256;  // (of more addresses than this, whose last wrong one is the longest ago is let go)
+    static constexpr usize kMostKept = 256;  // (of more networks than this, whose last wrong one is the longest ago is let go)
+    static constexpr usize kKnownWrong = 8;  // of each network the last of them, by their digests
+    static constexpr u32 kMostASecond = 10;
 
-    u64 opens_at(const Uuid& address) const;  // 0: at once
-    void wrong(const Uuid& address, u64 now);
+    u64 opens_at(const Uuid& address) const;  // 0, or a time that has passed: at once
+    void wrong(const Uuid& address, std::string_view given, u64 now);
     void right(const Uuid& address);
 
   private:
@@ -78,8 +87,11 @@ class Door {
         Uuid from;
         u32 wrong = 0;
         u64 last = 0, opens = 0;
+        u64 known[kKnownWrong] = {};  // (0: none)
     };
     std::vector<Tried> tried_;
+    u64 second_ = 0, shut_until_ = 0;  // since when `in_second_` are counted, and until when nobody's is looked at
+    u32 in_second_ = 0;
 };
 
 }  // namespace net::rcon

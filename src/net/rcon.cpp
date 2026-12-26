@@ -4,6 +4,7 @@
 #include <openssl/sha.h>
 
 #include <algorithm>
+#include <iterator>
 
 #include "crypto/auth.hpp"
 
@@ -69,22 +70,26 @@ bool same_secret(std::string_view given, std::string_view kept) {
     return differs == 0;
 }
 
-namespace {
-// ::ffff:0:0/96 is IPv4.
-Uuid whose(const Uuid& address) { return address.hi == 0 && (address.lo >> 32) == 0xFFFF ? address : Uuid{address.hi, 0}; }
-}  // namespace
+// (::ffff:0:0/96 is IPv4.)
+Uuid network_of(const Uuid& address) { return address.hi == 0 && (address.lo >> 32) == 0xFFFF ? address : Uuid{address.hi, 0}; }
 
 u64 Door::opens_at(const Uuid& address) const {
-    const Uuid from = whose(address);
+    const Uuid from = network_of(address);
     for (const Tried& t : tried_)
-        if (t.from == from) return t.opens;
-    return 0;
+        if (t.from == from) return std::max(t.opens, shut_until_);
+    return shut_until_;
 }
 
-void Door::wrong(const Uuid& address, u64 now) {
-    const Uuid from = whose(address);
+void Door::wrong(const Uuid& address, std::string_view given, u64 now) {
+    const Uuid from = network_of(address);
+    u8 made[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const u8*>(given.data()), given.size(), made);
+    const u64 digest = load_be64(made) | 1;
     std::erase_if(tried_, [&](const Tried& t) { return now > t.last && now - t.last > kForgottenNs; });
     auto at = std::find_if(tried_.begin(), tried_.end(), [&](const Tried& t) { return t.from == from; });
+    if (at != tried_.end() && std::find(std::begin(at->known), std::end(at->known), digest) != std::end(at->known)) return;
+    if (now - second_ >= 1'000'000'000ull) second_ = now, in_second_ = 0;
+    if (++in_second_ >= kMostASecond) shut_until_ = second_ + 1'000'000'000ull;
     if (at == tried_.end()) {
         if (tried_.size() >= kMostKept)
             tried_.erase(
@@ -92,6 +97,8 @@ void Door::wrong(const Uuid& address, u64 now) {
         tried_.push_back({from});
         at = tried_.end() - 1;
     }
+    std::rotate(std::begin(at->known), std::end(at->known) - 1, std::end(at->known));
+    at->known[0] = digest;
     at->last = now;
     if (++at->wrong < kFree) return;
     const u32 doubled = std::min(at->wrong - kFree, 4u);  // (1, 2, 4, 8, 16 seconds)
@@ -100,7 +107,7 @@ void Door::wrong(const Uuid& address, u64 now) {
 }
 
 void Door::right(const Uuid& address) {
-    std::erase_if(tried_, [from = whose(address)](const Tried& t) { return t.from == from; });
+    std::erase_if(tried_, [from = network_of(address)](const Tried& t) { return t.from == from; });
 }
 
 }  // namespace net::rcon

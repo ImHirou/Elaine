@@ -289,6 +289,9 @@ class Listener;
 // Who runs a command: CommandSourceStack.
 struct Source {
     u32 player = kNone;  // index of the player; kNone: the console
+    // ...and it was a player, who has gone since the line was typed (Game::Gate::still_may): told as the console is, and the
+    // operators read of it as of any player's.
+    bool was_player = false;
     u64 entity = 0;      // entity::Handle of that player, or of the cart (below); 0 for the console
     u8 level = kAll;     // its permission level
     // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
