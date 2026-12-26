@@ -150,6 +150,14 @@ struct Game::Tables {
     // Who has clicked it, and how: it opens for them when it is filled (Game::wait_for_loot).
     static void opens_for(Game& g, proto::BlockPos pos, u32 pi, u32 hand, u32 face);
     static bool again(const Game& g);  // what is carried out now has waited: the places are known
+    // The lines whose places are known by now, where a game's lines are run (Game::run); and when the server stops: they are not
+    // done.
+    static void run_lines(Game& g);
+    static bool lines_ready(const Game& g);
+    static void stop_lines(Game& g);
+    // What is carried out from here on has not waited: another game's, that this one does in the middle of its own
+    // (Game::ForAnother). What it was: to be given back.
+    static const void* carrying_out(Game& g, const void* what);
 
     // ---- /loot and /compute (server/commands/loot.cpp)
     static i32 loot(cmd::Invocation& in);

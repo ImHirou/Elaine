@@ -81,8 +81,8 @@ def _chat_heard(c: Client) -> list:
 
 
 def _chat_new(*clients: Client) -> list:
-    """...of each of these, since it was last asked; four ticks later."""
-    settle(*clients)
+    """...of each of these, since it was last asked; four ticks later, whatever else they bring (a portal lights what is about it)."""
+    hears(4, *clients)
     out = []
     for c in clients:
         heard = _chat_heard(c)
@@ -128,6 +128,7 @@ def chat_is_signed():
 
         # Dave has no numbers yet: what the others had seen comes to him in full, and is a number the next time.
         d, = _chat_join(srv, mock, "Dave")
+        settle(a)       # (she was told of him, and has not read it yet)
         assert set(d.signed.sessions) == {a.uuid, b.uuid, c.uuid, d.uuid} == set(a.signed.sessions)
         b.say("hello Dave")
         assert _chat_new(a, d) == [[("Bob", "hello Dave", "secure")]] * 2
@@ -194,6 +195,7 @@ def chat_who_has_no_key_says_nothing():
         assert not a.secure and not e.secure
         e.say("hello?")
         e.command("me waves")
+        settle(e)       # (what two say at once has no order: it comes by two connections)
         a.say("hello")
         assert _chat_new(a, e) == [[("Eve", "hello?", "not secure"), ("Eve", "waves", "not secure"), ("Alice", "hello", "secure")]] * 2
         a.send("chat", chat_body("unsigned", seen=a.signed.update()[1], stamp=int(time.time() * 1000)))
@@ -310,6 +312,7 @@ def chat_a_key_is_mojangs():
         b.begin_chat_session(b.uuid, mock.key, key, until)
         b.say("one")
         # The same key under another session: nobody is told, and his chain goes on where it was.
+        settle(a, b)    # (his packets and her ping come by two connections: her first answer may be ahead of his key)
         told = dict(a.signed.sessions[b.uuid])
         was = b.signed.session, b.signed.index
         b.begin_chat_session(b.uuid, mock.key, key, until)
@@ -366,6 +369,7 @@ def chat_commands_are_signed():
         b.command("teammsg go", message="go")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("go", "secure")]] * 2 + [[]]
         c.say("what?")
+        settle(c)
         b.say("nothing")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("what?", "secure"), ("nothing", "secure")]] * 3
         # No client signs these, and nobody is held to it.
@@ -713,6 +717,7 @@ def chat_behind_a_proxy():
         settle(a, b)
         assert a.secure and b.secure and a.uuid == _proxy_uuid("Alice")
         a.say("hello")
+        settle(a)
         b.say("hello yourself")
         assert _chat_new(a, b) == [[("Alice", "hello", "secure"), ("Bob", "hello yourself", "secure")]] * 2
     finally:
@@ -760,7 +765,8 @@ def chat_without_mojangs_keys():
         if h.path == "/publickeys":
             waits.set()
             go.wait(20)
-        answer(h)
+        with contextlib.suppress(OSError):      # (whoever asked has stopped by then, and hung up)
+            answer(h)
     mock.httpd.RequestHandlerClass.do_GET = slow
     srv = Server(EXE, online_mode="true", session_server=mock.url, services_server=mock.url)
     try:

@@ -137,7 +137,7 @@ TEST(SlotSources, AreANameOrWrittenOut) {
               "Failed to parse structure: Value must be positive: limit @51");
     EXPECT_EQ(read("{type:contents,component:damage,slot_source:{type:empty}}"),
               "Failed to parse structure: No items in component 'damage' @57");
-    EXPECT_EQ(read("{}"), "Failed to parse structure: Unknown type of slot source '' @2");
+    EXPECT_EQ(read("{}"), "Failed to parse structure: No key type @2");
     EXPECT_EQ(read("[[{type:empty}]]"), "Failed to parse structure: Not a slot source @16");  // (a list is no element of one)
 }
 

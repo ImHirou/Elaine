@@ -44,8 +44,10 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "base/buf.hpp"
@@ -197,18 +199,73 @@ enum class Type : u8 {
     // function: the name of a function, or "#" and a tag of them (FunctionArgument): the identifier in `text`, `flag` for a tag.
     // Whether there is one is asked when the line runs; the server suggests them.
     kFunction,
+    // ---- /execute
+    kFloatRange,  // float_range: "0..5.2", "-5.4" (RangeArgument.Floats): `range`
+    kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
+    kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
 
-// What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the
-// game's to act on, before the command at the end of the chain runs (Game::run_command).
-enum Chain : u8 {
-    kChainNone,  // an alias: another word for the node it redirects to
-    kChainRun,   // `execute run`: what follows is a command of its own, read from the root
-    kChainIn,    // `execute in <dimension>`: ...in that dimension (CommandSourceStack.withLevel)
+// HeightmapTypeArgument: Heightmap.Types that are kept in a world.
+inline constexpr std::string_view kHeightmaps[] = {"world_surface", "ocean_floor", "motion_blocking",
+                                                   "motion_blocking_no_leaves"};
+
+// What a node that goes on elsewhere makes of who runs the line (Brigadier's `redirect` and `fork`, and their modifiers): a part
+// of
+// `/execute`, or `return run`. The game's to carry out, for the arguments the line has at it (server/commands/execute.cpp).
+enum class Stage : u8 {
+    kNothing,    // `execute run`, and an alias, which is another word for the node it goes on at
+    kReturnRun,  // ReturnCommand.ReturnFromCommandCustomModifier
+    // ---- another source, or several
+    kAs,
+    kAt,
+    kPositioned,
+    kPositionedAs,
+    kPositionedOver,
+    kRotated,
+    kRotatedAs,
+    kFacing,
+    kFacingEntity,
+    kAlign,
+    kAnchored,
+    kIn,
+    kSummon,
+    kOn,  // `which`: a Relation
+    // ---- the same, with a callback (`wanted`: `store result`, and not `success`)
+    kStoreScore,
+    kStoreBar,   // `which`: 0 its value, 1 its greatest
+    kStoreData,  // `which`: a Number
+    // ---- the same, or none (`wanted`: `if`, and not `unless`)
+    kIfBlock,
+    kIfBiome,
+    kIfLoaded,
+    kIfDimension,
+    kIfScore,    // `which`: a Compare
+    kIfScoreIn,  // `matches`
+    kIfBlocks,   // `which`: 1 `masked`, 0 `all`
+    kIfEntity,
+    kIfPredicate,
+    kIfFunction,  // ExecuteCommand.ExecuteIfFunctionCustomModifier
+    kIfStopwatch,
+    kIfData,
+    kIfItems,
+    kIfSlots,
+    // ---- no stage, but a command that takes what comes behind it into its own hands (CustomCommandExecutor): Registry::end
+    kReturn,
+    kReturnFail,
+    kFunction,
+};
+enum class Relation : u8 { kOwner, kLeasher, kTarget, kAttacker, kVehicle, kController, kOrigin, kPassengers };
+enum class Number : u8 { kInt, kFloat, kShort, kLong, kDouble, kByte };
+enum class Compare : u8 { kEqual, kLess, kLessOrEqual, kGreater, kGreaterOrEqual };
+struct Onward {
+    Stage stage = Stage::kNothing;
+    bool forks = false;  // it may be any number, and what is wrong is told to nobody (CommandNode.isFork)
+    bool wanted = false;
+    u8 which = 0;
 };
 
 // "~1": relative to where the source is; "^1": along where it looks (all three or none).
@@ -265,9 +322,6 @@ struct Selector {
     // scores={foo=10,bar=1..5}: of each objective a score, and within that - asked of the scoreboard once for all whom the rest
     // of the selector names (Game::with_scores).
     std::vector<std::pair<std::string, Range>> scores;
-    // Whoever has those, sorted, where that was asked before: a line that waits for other dimensions is about who had them when
-    // it was typed (Game::run_line). Null: it is asked of the scoreboard as it is.
-    std::shared_ptr<const std::vector<std::string>> scored = nullptr;
 };
 
 // BlockStateParser's result: a block and the properties that were spelled out - or, for a
@@ -347,42 +401,52 @@ struct Error {
 
 class Listener;
 
-// Who runs a command: CommandSourceStack.
+// Who runs a command, and who is told what comes of it: CommandSourceStack, which keeps the two apart. (`execute as` makes
+// another the one that runs it, and tells who typed it as before.) A handler asks neither here: who it is, are Game::entity_of
+// and player_of, or Commands::self where it has to be somebody; what it has to say it says by Invocation.
 struct Source {
-    u32 player = kNone;  // index of the player; kNone: the console
-    // ...and it was a player, who has gone since the line was typed (Game::Gate::still_may): told as the console is, and the
-    // operators read of it as of any player's.
+    // ---- who is told: its CommandSource. It is of the dimension the line began in, whichever the command is run in.
+    enum Ear : u8 {
+        kNobody,   // CommandSource.NULL: a sign's, a lectern's, that of a command block that keeps no output
+        kConsole,  // MinecraftServer
+        kRemote,   // RconConsoleSource: `listener`
+        kPlayer,   // ServerPlayer.commandSource: of `ear`
+        kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
+        kCart,     // ...of the cart with a command block `ear`
+    };
+    Ear told = kConsole;
+    // The console is told what a player typed who has gone since (Game::Gate::still_may): the operators read of it as of any
+    // player's.
     bool was_player = false;
-    u64 entity = 0;   // entity::Handle of that player, or of the cart (below); 0 for the console
-    u8 level = kAll;  // its permission level
-    // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
-    // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
-    u8 dimension = 0;
-    double x = 0, y = 0, z = 0;  // where "~" is
-    float yaw = 0, pitch = 0;    // where "^" points
-    std::string name;            // getTextName(): the player's name, "Server", "Rcon"
-    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments say its player says
-    // (player_chat: Commands::chat_message), and nobody for it (disguised_chat). Null: ANONYMOUS, of every other line.
-    std::shared_ptr<const chat::SignedArguments> signing;
-    // CommandSource.NULL: nobody hears what the command answers (a sign's click command).
-    bool silent = false;
-    // A command block that runs the line (BaseCommandBlock.createCommandSourceStack): its Gadget, where it stands -
-    // what it is told goes into its LastOutput (CloseableCommandBlockSource). kNone: no command block.
+    bool silent = false;  // CommandSourceStack.silent (withSuppressedOutput): nothing is said, not even to who runs it
+    u64 ear = 0;          // an entity::Handle, which names its dimension (entity::handle_dimension)
+    Uuid ear_uuid{};      // of the player that is told, who typed it
+    // A console that is told what its line came to, and the log is not. It is handed on when the last copy of this source has
+    // gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
+    std::shared_ptr<Listener> listener;
+    // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    // ...or a cart with a command block (MinecartCommandBlock): `block` is its slot, `entity` who runs the line.
-    bool cart = false;
-    // The game its player, its block, the console is of - the one that carries out what it is answered
-    // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
-    // travels with its line (server/commands/errand.hpp) names it, and then says who it is without being looked up:
-    // its player's UUID, or its cart's, and its name as it is shown (CommandSourceStack.getDisplayName).
-    static constexpr u8 kHere = 0xFF;
-    u8 home = kHere;
+    u8 home = 0;  // ...in which dimension
+
+    // ---- who it is: getEntity
+    u64 entity = 0;  // an entity::Handle; 0: nobody
     Uuid uuid{};
-    std::vector<u8> shown;
-    // RconConsoleSource: a console that is told what its line came to, and the log is not. It is handed on when the last copy of
-    // this source has gone (server/commands/listener.hpp): none is kept for longer than its line may still say something.
-    std::shared_ptr<Listener> listener;
+    bool is_player = false;
+    // What it is called (its NamesProvider), where that is not what its entity is called: "Server", a command block's name,
+    // "Sign".
+    std::string name;
+
+    // ---- where it is, how it is turned, and what it may
+    u8 level = kAll;  // its permission level
+    // CommandSourceStack.getLevel, by the dimension's index. Where "here" is, while its entity may be somewhere else.
+    u8 dimension = 0;
+    bool from_eyes = false;      // getAnchor: where "^" and what turns to face something begin - its feet, or its eyes
+    double x = 0, y = 0, z = 0;  // where "~" is
+    float yaw = 0, pitch = 0;    // where "^" points
+    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments say is said by the player who
+    // typed it (player_chat: Commands::chat_message), and not for it (disguised_chat). Null: ANONYMOUS, of every other line.
+    std::shared_ptr<const chat::SignedArguments> signing;
 };
 
 // One entity a selector named, as the game it is in knows it at that moment (server/commands/errand.hpp). What a
@@ -390,7 +454,8 @@ struct Source {
 // here; what it is about is acted on where it is, found again by its slot.
 struct Named {
     Uuid uuid{};
-    u8 game = 0;  // the dimension it is in
+    u64 entity = 0;  // an entity::Handle, of that game
+    u8 game = 0;     // the dimension it is in
     bool player = false;
     u32 slot = 0;   // its slot in that game's entity table
     u64 order = 0;  // a player: when it was put on the list of who is online (Player::listed_ns)
@@ -412,8 +477,26 @@ struct NamedList {
 };
 
 struct Invocation;
-// > 0: success, and how much of it; 0: nothing was done - say why with Invocation::fail.
+// What the command came to: the int that the lambda behind vanilla's `.executes` returns. One that has nothing to return because
+// it could not be done says so: Invocation::fail.
 using Handler = i32 (*)(Invocation& in);
+
+// What one of several games did of one line, for the one that has the run: it adds them up and says the one sentence there is
+// about all of it (Game::say_parts), in the order of the dimensions.
+struct Part {
+    // Commands::feedback: how many it did it to, a number summed beside that, and what is said - of one by its name, of more by
+    // their number (written as text::Text::kHole and kSumHole until all are known).
+    bool counted = false, broadcast = true;
+    u32 count = 0;
+    i32 amount = 0;
+    text::Text single, multiple;
+    bool has_failed = false, has_none = false;  // what is said where nobody was counted, and where that sum is nought as well
+    text::Text failed, none;
+    // Invocation::success and fail, by the handler itself. What is wrong with the line is so in every game, and said once.
+    std::vector<std::pair<text::Text, bool>> said;  // (`broadcast`)
+    bool has_fault = false;
+    text::Text fault;
+};
 
 // One line being run: the arguments it gave, by the names of the registration.
 struct Invocation {
@@ -423,10 +506,10 @@ struct Invocation {
     std::string_view input;  // the whole line, without the slash
     // The nodes the line went through, in order: a literal by its word, an argument by its name.
     struct Step {
-        std::string name;
+        std::string_view name;
         const Value* value;  // null for a literal
     };
-    std::vector<Step> steps;
+    std::span<const Step> steps;
 
     bool has(std::string_view name) const { return find(name) != nullptr; }  // a literal or an argument is there
     // The first of "a|b|c" that the line holds, as its index; -1 for none.
@@ -459,39 +542,41 @@ struct Invocation {
     // hears what (CommandSourceStack.sendSuccess / sendFailure).
     // `broadcast`: operators and the console are told too ("[Steve: Gave 1 [Stone] to Alex]").
     void success(const text::Text& message, bool broadcast = true);
-    // Somebody would be told that: for a message that costs something to make (vanilla's sendSuccess takes a Supplier). Not so in
-    // a function, or where `sendCommandFeedback` is off.
-    bool heard(bool broadcast) const;
+    // ...put into words - `words()`, a Text - only where somebody hears it (sendSuccess takes a Supplier).
+    template <class F>
+        requires std::is_invocable_r_v<text::Text, F&>
+    void success(F&& words, bool broadcast = true) {
+        if (heard(broadcast)) success(words(), broadcast);
+    }
+    // Whether somebody is told that: a function's lines are run by who is silent, thousands of them a tick - whoever is called
+    // for each asks this before it puts anything into words. Not so either where `sendCommandFeedback` is off.
+    bool heard(bool broadcast = true) const;
     // The reason for returning 0. Returns 0, to be returned.
     i32 fail(const text::Text& message);
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
     // as no success.
     bool failed = false;
+    // One of several that a line has forked into: what is wrong with it is told to nobody (CommandSourceStack.handleError).
+    bool forked = false;
     // Somebody takes what the command comes to - `execute store`, `return run`, who adds up what a function did -: a handler
     // that would answer when a worker has found out does it here and now, however long that takes, as vanilla does (/locate).
     bool wanted = false;
 
     // ---- a line that is run for more than this game (server/commands/errand.hpp). `lists`: whom each of its selectors
-    // names, everywhere - set, a selector is not asked of this game's entities again. kWhole: this run says what
-    // it did. kVoice: it says it when `counts` other games have told how many they did it to. kQuiet: another game
-    // says it, and is told this one's count.
-    enum Share : u8 { kWhole, kVoice, kQuiet };
+    // names, everywhere - set, a selector is not asked of this game's entities again.
     std::vector<std::pair<const Selector*, const NamedList*>> lists;
     const NamedList* named_for(const Selector& sel) const {
         for (const auto& [which, list] : lists)
             if (which == &sel) return list;
         return nullptr;
     }
-    u8 share = kWhole;
-    u8 voice = 0, counts = 0;  // (the dimension of the voice)
-    u8 errand_from = 0;
-    u32 errand_id = 0;
-    bool reported = false;  // what was counted has been said, or is kept until it can be
-    // The stacks the line brings, where it is run by a game that cannot look for them itself (Errand::stacks) - or, of `/data`,
-    // the tags: a list of them, type and payload.
+    // Several games do their part of the line, and this is where this one's is put. Null: the command is all this game's.
+    Part* part = nullptr;
+    // The stacks the line brings, found once for everybody (StacksThere) - or, of `/data`, the tags: a list of them, type and
+    // payload.
     const std::vector<u8>* stacks = nullptr;
-    // The entity the command is about is its source's, which is in another dimension: nothing was done here,
-    // and the line goes there (Game::run_line).
+    // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
+    // run there (Game::carry_out).
     bool away = false;
 
   private:
@@ -532,12 +617,18 @@ class Registry {
     // `name` becomes another word for the command `target` (a node that redirects: "tp").
     bool alias(std::string_view name, std::string_view target, Level level);
     // The line `path` - written as add() takes it, without alternatives - goes on at `target`: a command's name,
-    // or nothing for the root (CommandNode.redirect). `chain`: what that does to what follows. Its last node
-    // runs nothing by itself. False, with `err` set, for a path or a target that cannot be.
-    bool redirect(std::string_view path, Level level, std::string_view target, Chain chain, std::string& err);
-    void redirect(std::string_view path, Level level, std::string_view target, Chain chain);
+    // or nothing for the root (CommandNode.redirect, fork). `how`: what that does to who runs what follows. A line may end there
+    // as well if there is a `run`. False, with `err` set, for a path or a target that cannot be.
+    bool redirect(std::string_view path, Level level, std::string_view target, Onward how, Handler run, std::string& err);
+    void redirect(std::string_view path, Level level, std::string_view target, Onward how = {}, Handler run = nullptr);
+    // The line `path`, without alternatives, is run by the run itself and by no handler: `return`, `function`.
+    void end(std::string_view path, Level level, Stage what);
     // Takes a command out again, with everything under it (a plugin that is unloaded).
     bool remove(std::string_view name);
+
+    // More parts than this a line may not have: each is a call inside of the one before it in vanilla, which ends with
+    // "command.failed" at some thousands.
+    static constexpr u32 kMostStages = 1024;
 
     // CommandDispatcher.parse + Commands.finishParsing: reads `line` (no slash) as a source of
     // permission `level` may. Either `run` is set, or `error` is what the source is to be told.
@@ -553,10 +644,17 @@ class Registry {
     // False if the line names no command the source may use.
     bool usage(std::string_view line, u8 level, std::vector<std::string>& out) const;
 
+    // (Good for as long as version() is what it was.)
     std::string_view node_name(u32 node) const { return nodes_[node].name; }
-    Chain chain(u32 node) const { return nodes_[node].chain; }
-    // Where a line that ends at `node` goes on: the node it redirects to, or itself.
-    u32 continues_at(u32 node) const { return nodes_[node].redirect == kNone ? node : nodes_[node].redirect; }
+    // What stands behind this node is a line of its own: `run`, a stage. (An alias goes on elsewhere as well, but is only another
+    // word for that command, and the first of its line.)
+    bool goes_on(u32 node) const {
+        const Node& n = nodes_[node];
+        return n.redirect == 0 || (n.redirect != kNone && n.onward.stage != Stage::kNothing);
+    }
+    // ...and any command may stand there (CommandContextBuilder.getRootNode is the dispatcher's root).
+    bool goes_to_root(u32 node) const { return nodes_[node].redirect == 0; }
+    const Onward& onward(u32 node) const { return nodes_[node].onward; }
     // The node a path of words leads to from the root ("execute"; "execute in dimension"), kNone for none.
     u32 find(std::string_view path) const;
 
@@ -598,14 +696,15 @@ class Registry {
         Handler run = nullptr;
         void* user = nullptr;
         u32 redirect = kNone;
-        Chain chain = kChainNone;
+        Onward onward;
         std::vector<u32> children;
     };
     struct Reading;
 
     u32 child(u32 parent, const Node& like, std::string& err);
     bool parse_argument(const Node& n, std::string_view line, u32& cursor, u8 level, Value& out, Error& err) const;
-    void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, const Reading& so_far, Reading& out) const;
+    void parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const;
+    void read_on(std::string_view line, u8 level, Reading& reading) const;
     std::string smart_usage(u32 node, u8 level, bool optional, bool deep) const;
     std::string usage_text(u32 node) const;
 
@@ -613,6 +712,8 @@ class Registry {
     u32 version_ = 0;
 };
 
+// CommandSyntaxException.getMessage: what is wrong with a line, and where, in one.
+std::string error_text(const Error& error, std::string_view line);
 // The line with the error marked, as vanilla shows it under a syntax error: the last ten
 // characters before the cursor, what follows underlined, "<--[HERE]".
 text::Text error_context(std::string_view line, i32 cursor);
@@ -621,6 +722,9 @@ text::Text error_context(std::string_view line, i32 cursor);
 // value outside a command. Each reads from line[cursor], moves the cursor, and returns false
 // with `err` set as vanilla's parser throws.
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err);
+// LocalCoordinates.apply: where "^1 ^2 ^3" is of who stands at `from` and looks along these angles - to the left, up, ahead -, in
+// floats and off vanilla's table of sines.
+void local_position(const double (&from)[3], float yaw, float pitch, const Coordinates& c, double out[3]);
 bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_selectors, Selector& out, Error& err);
 bool parse_block(std::string_view line, u32& cursor, bool predicate, BlockArg& out, Error& err);
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err);
@@ -635,6 +739,7 @@ void suggest_selector(std::string_view line, u32 from, bool allow_selectors, con
                       const std::function<void(u32, std::string_view, std::string_view)>& offer);
 // MinMaxBounds.Ints.fromReader, UuidArgument.parse.
 bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err);
+bool parse_float_range(std::string_view line, u32& cursor, Range& out, Error& err);  // ...and of MinMaxBounds.Doubles
 bool parse_uuid_argument(std::string_view line, u32& cursor, Uuid& out, Error& err);
 // NbtPathArgument.parse: up to the next space.
 bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& err);

@@ -190,12 +190,13 @@ def moves_out_of_what_was_set_where_it_stands(srv: Server):
     assert "Bob moved wrongly!" in srv.read_log()       # (it did, twice: it was in something, the second time)
     assert _moves_says(b, (10.5, -60.0, 8.5)) == [(13.5, -60.0, 8.5)], "and not in again"
 
-    # A door is shut on it: it is in that, and goes on through.
-    _moves_blocks(srv, ((20, -60, 8), "oak_door[facing=east,open=true]"), ((20, -59, 8), "oak_door[facing=east,half=upper,open=true]"))
-    _moves_sent(srv, b, "Bob", 20.1, -60.0, 8.6)
-    _moves_blocks(srv, ((20, -60, 8), "oak_door[facing=east]"), ((20, -59, 8), "oak_door[facing=east,half=upper]"))
-    assert _moves_says(b, (20.3, -60.0, 8.6)) == [] and _moves_says(b, (20.8, -60.0, 8.6)) == []
-    assert _moves_says(b, (20.4, -60.0, 8.6)) == [(20.8, -60.0, 8.6)]
+    # A gate is shut on it - a quarter of a block of the way, in the middle of its own -: it is in that, and goes on through. (No door: a
+    # half of one that is set is as open as the other half is, Block.updateFromNeighbourShapes.)
+    _moves_blocks(srv, ((20, -60, 8), "oak_fence_gate[facing=east,open=true]"))
+    _moves_sent(srv, b, "Bob", 20.2, -60.0, 8.6)
+    _moves_blocks(srv, ((20, -60, 8), "oak_fence_gate[facing=east]"))
+    assert _moves_says(b, (20.4, -60.0, 8.6)) == [] and _moves_says(b, (21.0, -60.0, 8.6)) == []
+    assert _moves_says(b, (20.8, -60.0, 8.6)) == [(21.0, -60.0, 8.6)]
 
 
 @test(gamemode="survival")
@@ -407,9 +408,10 @@ def moves_as_it_likes_in_the_grace_of_a_lunge(srv: Server):
 
 
 @test(gamemode="survival")
-def moves_up_through_a_ceiling_and_pays_for_the_jump(srv: Server):
+def moves_up_into_a_ceiling_and_pays_for_the_jump(srv: Server):
     """The jump is taken before the way is held against what is there (handlePlayerPositionChange: "if (player.onGround() && !isOnGround
-    && deltaY > 0.0) player.jumpFromGround()"): who is put back has jumped all the same - counted, and paid for."""
+    && deltaY > 0.0) player.jumpFromGround()"): who is put back has jumped all the same - counted, and paid for. (Into it: nobody is asked how
+    high it got, and who says that it stands on top of it is believed.)"""
     a, b = _moves_start(srv, "Bob")
     srv.console("scoreboard objectives add jumps minecraft.custom:minecraft.jump")
     srv.console("scoreboard players set Bob jumps 0")
@@ -418,7 +420,7 @@ def moves_up_through_a_ceiling_and_pays_for_the_jump(srv: Server):
     _moves_sent(srv, b, "Bob", *start)
     _moves_back(b, 4)
     tired = float(_moves_reads(a, "data get entity Bob foodExhaustionLevel"))
-    assert _moves_says(b, (8.5, -57.0, 8.5), ground=0) == [start]
+    assert _moves_says(b, (8.5, -59.0, 8.5), ground=0) == [start]
     assert _moves_reads(a, "scoreboard players get Bob jumps") == "1"
     spent = float(_moves_reads(a, "data get entity Bob foodExhaustionLevel")) - tired
     assert abs(spent - 0.05) < 1.0e-5, spent
@@ -463,8 +465,10 @@ def moves_out_of_a_web_with_its_answer(srv: Server):
         tp = told[-1]
         x, y, z = tp["pos"]
         on = -0.9 if x > 8.5 else 0.9
-        if abs(x + on - 8.5) < 1.5 and abs(z - 8.5) < 1.5:
+        # (Beside the web it is no way through the open, and more than ten blocks off nobody believes the answer itself: answer_fruit.)
+        if abs(x + on - 8.5) < 1.5 and abs(z - 8.5) < 1.5 or math.dist(tp["pos"], (8.5, -60.0, 8.5)) > 9:
             accept_teleport(b, tp)
+            _moves_back(b)
             continue
         b.send_together(("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", x, y, z, *tp["rot"])),
                         ("move_player_pos", struct.pack(">dddB", x + on, y, z, 0)))

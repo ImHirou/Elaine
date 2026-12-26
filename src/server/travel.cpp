@@ -71,10 +71,15 @@ void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize mo
 // looks at the others' once a loop and remembers when each last moved. (Of a server that was paused none did, for as long as that
 // was: that is no game that stands.)
 void Game::watch_games() {
+    // (Nor does one that this game has not seen loop while it stood still for the other's line, or the other for one of its own.)
+    const u64 stood_ms = floor_.stood() / base::kNsPerMs;
     for (const u32 dimension : there_) {
         Seen& seen = seen_[owner_of_dimension(dimension)];
         const u32 loops = box_.loops_of(owner_of_dimension(dimension));
-        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_)) seen = {loops, tick_ms_};
+        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_))
+            seen = {loops, tick_ms_};
+        else
+            seen.moved_ms += stood_ms;
     }
 }
 
@@ -164,6 +169,8 @@ void Game::run_notes(bool stopping) {
             case Note::kHookGone: on_hook_gone(note); break;
             case Note::kSeesCredits: holder_is_lost({note.who_hi, note.who_lo}); break;
             case Note::kSays: say_to(note, tail); break;
+            case Note::kSeeks: on_seeks(note, tail); break;
+            case Note::kSeen: on_seen(note, tail); break;
             case Note::kPlaceFree: on_place_free(note); break;
             default: break;
         }

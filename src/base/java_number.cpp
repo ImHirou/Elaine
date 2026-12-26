@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "base/java_number.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace base {
@@ -112,6 +114,81 @@ std::string java_format_fixed(double v, u32 decimals) {
     }
     if (decimals == 0) digits.pop_back();  // "%.0f" has no point
     return std::signbit(v) ? "-" + digits : digits;
+}
+
+std::string java_decimal(double v) {
+    constexpr int kDecimals = 15;
+    if (v != v) return "NaN";
+    std::string out = std::signbit(v) ? "-" : "";
+    if (std::isinf(v)) return out + "\u221e";
+    const double a = std::fabs(v);
+    if (a == 0) return out + "0";
+    std::string digits;
+    int exp = 0, bits = 0;
+    std::frexp(a, &bits);  // 2^(bits - 1) <= a
+    if (a == std::floor(a) && bits > 54 && bits <= 63) {
+        // FloatingDecimal, of a whole number that a long holds and a double does not hold every one of: the long's own digits,
+        // less as many as the bits that are not there could change (insignificantDigitsForPow2), rounded half up.
+        const int unsure = bits - 55;
+        const int drop = unsure > 1 ? static_cast<int>(unsure * 0.30103) : 0;
+        u64 ten = 1;
+        for (int i = 0; i < drop; ++i) ten *= 10;
+        const u64 whole = static_cast<u64>(a);
+        digits = std::to_string(whole / ten + (drop > 0 && whole % ten >= ten / 2));
+        exp = static_cast<int>(digits.size()) - 1 + drop;
+    } else {
+        char buf[64];
+        const auto r = std::to_chars(buf, buf + sizeof buf, a, std::chars_format::scientific);
+        const char* e = buf;
+        for (; *e != 'e'; ++e)
+            if (*e != '.') digits += *e;
+        std::from_chars(e + 1 + (e[1] == '+'), r.ptr, exp);
+    }
+    int point = exp + 1;                 // how many of them stand before the point
+    const int keep = point + kDecimals;  // ...and how many are kept
+    if (keep < static_cast<int>(digits.size())) {
+        bool up = false;
+        if (keep >= 0) {
+            const usize next = static_cast<usize>(keep);
+            up = digits[next] > '5' || (digits[next] == '5' && next + 1 < digits.size());
+            if (digits[next] == '5' && next + 1 == digits.size()) {
+                // Half, as it is written: is it more, or less, or half to the bit? (A double has 1074 digits behind the point.)
+                char exact[1500];
+                std::snprintf(exact, sizeof exact, "%.1100f", a);
+                std::string all;
+                for (const char* p = exact; *p; ++p)
+                    if (*p != '.') all += *p;
+                all.erase(0, all.find_first_not_of('0'));
+                const int more = all.compare(0, digits.size(), digits);
+                if (next == 0)
+                    up = false;  // (5.0E-16, the one number of which it is the first digit: the JDK makes nought of it)
+                else if (more == 0 && all.find_first_not_of('0', digits.size()) == std::string::npos)
+                    up = (digits[next - 1] - '0') % 2 != 0;
+                else
+                    up = more >= 0;
+            }
+        }
+        digits.resize(static_cast<usize>(std::max(keep, 0)));
+        if (up) {
+            usize i = digits.size();
+            while (i > 0 && digits[i - 1] == '9') digits[--i] = '0';
+            if (i > 0)
+                ++digits[i - 1];
+            else
+                digits.insert(digits.begin(), '1'), ++point;
+        }
+    }
+    while (!digits.empty() && digits.back() == '0') digits.pop_back();
+    if (digits.empty()) return out + "0";
+    const usize before = static_cast<usize>(std::max(point, 0));
+    out.append(digits, 0, before);
+    if (digits.size() < before) out.append(before - digits.size(), '0');
+    if (digits.size() > before) {
+        out += '.';
+        if (point < 0) out.append(static_cast<usize>(-point), '0');
+        out.append(digits, before);
+    }
+    return out;
 }
 
 }  // namespace base

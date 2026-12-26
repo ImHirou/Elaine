@@ -10,7 +10,6 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "proto/packets.hpp"
-#include "server/commands/errand.hpp"
 #include "server/note.hpp"
 #include "server/save/player_data.hpp"
 #include "text/text.hpp"
@@ -245,30 +244,6 @@ void Hub::read_mail(u32 game) {
                     break;
                 }
                 box_.send(to, MailKind::kCrossed, {}, std::move(parcel));
-                break;
-            }
-            // A command line between two games, or an answer to one: handed to the game it names.
-            case MailKind::kErrand: {
-                if (!parcel) break;
-                Errand& e = static_cast<Errand&>(*parcel);
-                // The games have been told to leave their loops: a line for another one is not done, and whoever waits for its
-                // answer - whose game has not said its last word, or it would have sent none - is told so.
-                if (UNLIKELY(stop_sent_) && is_game(owner_of_dimension(e.source.home)) &&
-                    (e.kind == Errand::kRun || (e.kind == Errand::kAct && e.voice == e.to && e.counts == 0))) {
-                    LOG_WARN("the server stops, and this is not done: /%s", e.line.c_str());
-                    base::ByteBuf text;
-                    text::Text::literal("The server stops, and this is not done: /" + e.line).encode(text);
-                    e.text.assign(text.data, text.data + text.len);
-                    e.kind = Errand::kSay, e.how = Errand::kFailure, e.to = e.source.home;
-                    box_.send(owner_of_dimension(e.to), MailKind::kErrand, {}, std::move(parcel));
-                    break;
-                }
-                const u32 to = owner_of_dimension(e.to);
-                if (!is_game(to) || to == game) {
-                    LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
-                    break;
-                }
-                box_.send(to, MailKind::kErrand, {}, std::move(parcel));
                 break;
             }
             // A word of one game for another: to the one it names, to all the others, or to wherever the player

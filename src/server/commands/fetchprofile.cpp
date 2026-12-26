@@ -115,7 +115,6 @@ i32 Game::Assorted::fetch_profile(Invocation& in) {
     }
     if (q.number == 0) return in.fail(Text::literal("Too many profiles are asked for already: this one is not"));
     q.source = in.source;
-    q.who = told(g, in.source);
     q.line = in.input;
     waits(g).questions.push_back(std::move(q));
     return 1;
@@ -128,7 +127,7 @@ void Game::Assorted::answer_question(Game& g, const Question& q, const FullProfi
         success = report(q.key, Text::literal(q.argument), found, text);
     else
         text = tr(std::string(q.key) + ".failure").arg(Text::literal(q.argument));
-    answer(g, q.source, q.who, text, success, false);
+    answer(g, q.source, text, success, false);
 }
 
 // printForEntity: an Avatar - a player, whose profile it is that it came with, or a mannequin, whose is none (Mannequin's

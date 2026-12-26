@@ -109,11 +109,16 @@ def record(p) -> dict:
         steps = out["waypoints_kinds"]
         as_begun()
         x, y, z = middle(-2)
+        # (Whom nothing holds up falls by the server's own reckoning in each of its ticks and is put back, and vanilla tells of both:
+        # the convention, "What only passes within a tick is not told". Who flies stays.)
+        b.send("player_abilities", b"\x02")
         for name, at in (("within the block", (x + 0.3, y, z + 0.3)), ("a block east", (x + 1, y, z)), ("...and back", (x, y, z)), ("two at once", (x + 2, y, z)),
                          ("round a corner", (x + 3, y, z + 1)), ("up", (x + 3, y + 1, z + 1)), ("up and on", (x + 4, y + 2, z + 1)), ("nowhere", (x + 4, y + 2, z + 1)),
                          ("down", (x + 4, y, z + 1))):
             walks(b, at)
             steps.append((name, news()))
+        b.send("player_abilities", b"\x00")
+        p.sync()
         for far in (30, 48, 60, 100, 200, 331, 332, 333, 340):
             put(b, middle(far))
             steps.append((f"{far} blocks off", {"A": bar(a), "B": bar(b)}))

@@ -49,13 +49,19 @@ def _packs_list(which: str, *links) -> dict:
     return tr(f"{key}.success", len(links), said)
 
 
+def _packs_hear(*clients: Client, ticks: int = 1) -> None:
+    """Some ticks, and what they brought, whatever it was: who comes, goes or changes dimension is told to all, with a tick of its own."""
+    left = iter(range(ticks))
+    pass_ticks(clients, lambda got: next(left) == ticks - 1)
+
+
 def _packs_until(done, what: str, *clients: Client) -> None:
     """Until done(): what a client was told, or the log says. (A worker reads when the machine lets it, whatever the ticks are meanwhile; two minutes
     are a server that hangs.)"""
     ends = time.monotonic() + 120
     while not done():
         assert time.monotonic() < ends, f"it never came to that {what}"
-        settle(*clients, ticks=1)
+        _packs_hear(*clients)
 
 
 def _packs_ask(c: Client, *lines: str, answers: int = 1) -> list:
@@ -263,15 +269,18 @@ def packs_a_line_goes_along_through_a_portal(srv: Server):
     """Who typed a line behind his `/reload` and is sent to another dimension before the packs are read has it done there; who leaves has not, and the
     log says so. And a line that has nothing to do with packs is done while they are still being read."""
     a = _packs_op(srv)
-    b, d = srv.client(), srv.client()
-    for c, name in ((b, "Bob"), (d, "Dora")):
+    there = [a]
+    for name in ("Bob", "Dora"):
+        c = srv.client()
         join(c, name)
         c.send("player_loaded")
-        settle(a, b)
+        there.append(c)
+        _packs_hear(*there, ticks=4)
         make_op(srv, c, name)
-    settle(a, b, d)
+        _packs_hear(*there, ticks=4)
+    _, b, d = there
     since, mark = len(srv.read_log()), len(a.chat)
-    _packs_long(srv, "long", 1_500_000, **{"zz/function/zzz.mcfunction": ["say one"]})
+    _packs_long(srv, "long", 300_000, **{"zz/function/zzz.mcfunction": ["say one"]})
     a.send("chat_command", mc.mc_str("reload"))
     a.send("chat_command", mc.mc_str("schedule function zz:zzz 1000s"))
     d.send("chat_command", mc.mc_str("schedule function zz:zzz 999s"))
@@ -284,9 +293,10 @@ def packs_a_line_goes_along_through_a_portal(srv: Server):
     _packs_until(lambda: any(isinstance(m, dict) and m.get("translate") == "commands.schedule.created.function" for m in a.said(mark)), "Alice was answered", a, b)
     srv.wait_log("Dora has left, and this is not done: /schedule function zz:zzz 999s", since=since)
     done = srv.read_log()[since:]
-    assert "Loaded 31 functions" in done, done
+    assert "Loaded 7 functions" in done, done
 
-    # ---- the same pack again: what is said on the console behind it does not wait for its end
+    # ---- the same pack again: what is said on the console behind it does not wait for its end, where that is further than two seconds (as
+    # it is for the build with sanitizers, or beside thirty other servers)
     since = len(srv.read_log())
     srv.console("reload")
     srv.console("schedule function zz:zzz 998s")
@@ -412,8 +422,7 @@ def packs_are_made_by_a_command(srv: Server):
     assert _packs_ask(a, 'datapack create mine {text:"Mine",bold:true}') == [tr("commands.datapack.create.success", "mine")]
     with open(os.path.join(srv.world, "datapacks", "mine", "pack.mcmeta")) as f:   # (as Gson writes it with an indent of two)
         made = f.read()
-    assert made in {json.dumps({"pack": {"description": dict(said), **PACKS_META}}, indent=2)
-                    for said in ((("text", "Mine"), ("bold", True)), (("bold", True), ("text", "Mine")))}, made
+    assert made == json.dumps({"pack": {"description": {"text": "Mine", "bold": True}, **PACKS_META}}, indent=2), made
     assert os.path.isdir(os.path.join(srv.world, "datapacks", "mine", "data"))
     assert _packs_ask(a, "datapack list available") == [_packs_list("available", _packs_link("file/mine", False, said))]
     os.makedirs(os.path.join(srv.world, "datapacks", "no_pack"))

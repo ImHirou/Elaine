@@ -59,11 +59,12 @@ bool Game::Assorted::change_tags(Invocation& in, const std::vector<u32>& slots, 
         if (row == kNone || !(adds ? add_tag(g, row, tag) : remove_tag(g, row, tag))) continue;
         // (Its chunk is another than the one on the disk; a player's file is written by what is in it.)
         g.world_.mark_dirty(proto::floor_int(g.ents_.x[row]), proto::floor_int(g.ents_.z[row]));
-        if (++out.count == 1)
+        if (++out.count == 1 && in.heard())
             out.single = tr(adds ? "commands.tag.add.success.single" : "commands.tag.remove.success.single")
                              .arg(tag)
                              .arg(g.display_name(row));
     }
+    if (!in.heard()) return true;  // (Commands::feedback: that nothing was changed is a failure all the same)
     out.multiple =
         tr(adds ? "commands.tag.add.success.multiple" : "commands.tag.remove.success.multiple").arg(tag).arg(Text::kHole);
     out.failed = tr(adds ? "commands.tag.add.failed" : "commands.tag.remove.failed");

@@ -45,7 +45,7 @@ def land_a_chest_is_cloned_with_what_is_in_it(srv: Server):
     where it is told to; what is masked or filtered away is not set, and a clone that sets nothing has failed."""
     a = _land_start(srv)
     B = mc.BLOCK
-    holds = '[{Slot: 3b, count: 5, id: "minecraft:diamond"}]'
+    holds = '[{count: 5, Slot: 3b, id: "minecraft:diamond"}]'
     srv.console('setblock 4 -60 4 chest{CustomName:"Hoard",Items:[{Slot:3b,id:"minecraft:diamond",count:5}]}')
     srv.console("setblock 5 -60 4 stone")
     srv.console("setblock 6 -60 4 torch")
@@ -107,7 +107,6 @@ def land_a_block_that_hangs_on_another_is_cloned_strictly(srv: Server):
     assert got["blocks"] == {(8, -60, 4): 0, (9, -60, 4): 0, (8, -48, 4): mc.BLOCK["kStone"]}, got
 
 
-# WAITS FOR `engine`: red until Land::across (server/commands/land.cpp) has another dimension's game do something at once.
 @test()
 def land_a_clone_goes_into_the_nether(srv: Server):
     """`from` and `to` a dimension: a chest of the overworld's stands in the nether with what is in it, and comes back from there."""
@@ -117,7 +116,7 @@ def land_a_clone_goes_into_the_nether(srv: Server):
     srv.console('setblock 4 -60 4 chest{Items:[{Slot:3b,id:"minecraft:diamond",count:5}]}')
     srv.typed()
     collect(a, ticks=8)     # (what the operators read of the console, from the nether too)
-    holds = '[{Slot: 3b, count: 5, id: "minecraft:diamond"}]'
+    holds = '[{count: 5, Slot: 3b, id: "minecraft:diamond"}]'
     assert said_one(a, "clone 4 -60 4 4 -60 4 to minecraft:the_nether 4 60 4", ticks=8) == tr("commands.clone.success", 1)
     assert block_data_in(srv, "minecraft:the_nether", (4, 60, 4), "Items") == holds
     assert said_one(a, "clone from minecraft:the_nether 4 60 4 4 60 4 8 -60 8 replace move", ticks=8) == tr("commands.clone.success", 1)
@@ -215,7 +214,7 @@ def land_a_view_comes_and_goes_over_a_forced_chunk(srv: Server):
     age -, and the forced one goes on all the while."""
     a = _land_start(srv)
     assert said_one(a, "forceload add 1000 1000") == tr("commands.forceload.added.single", "[62, 62]", "minecraft:overworld")
-    run_command(a, "gamemode spectator")
+    change_mode(a, "gamemode spectator")
 
     def age(tag: str) -> int:
         return int(_asked(srv, f"data get entity @e[tag={tag},limit=1] Age").rsplit(": ", 1)[1].rstrip("s"))   # (an item's is a short)
@@ -369,14 +368,16 @@ def land_what_freezes_goes_by_the_light_and_the_sea_of_the_place(srv: Server):
     """/place feature freeze_top_layer, "level.getBrightness(LightLayer.BLOCK, pos) >= 10", "level.getSeaLevel()": no snow about a
     torch; and a taiga is cold a hundred blocks over the sea - of a flat world, whose sea lies at its floor."""
     a = _land_start(srv)
+    a.ignore = a.ignore | {"chunks_biomes"}
     snow = mc.BLOCK["kSnow"]
-    run_command(a, "fillbiome 0 -64 0 15 -53 15 minecraft:snowy_plains")
+    # (Around the chunk as well: what biome a block is in is a cell's near it, not always its own - BiomeManager.getBiome.)
+    run_command(a, "fillbiome -16 -64 -16 31 -53 31 minecraft:snowy_plains")
     run_command(a, "setblock 4 -60 4 torch", ticks=6)
     got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
     lies = {p for p, state in got["blocks"].items() if state == snow}
     assert {(15, -60, 15), (0, -60, 15), (15, -60, 0)} <= lies, (got["said"], sorted(lies)[:10])
     assert not [p for p in lies if abs(p[0] - 4) + abs(p[2] - 4) <= 4], sorted(lies)
-    run_command(a, "fillbiome 0 48 0 15 71 15 minecraft:taiga")
+    run_command(a, "fillbiome -16 56 -16 31 71 31 minecraft:taiga")
     run_command(a, "setblock 12 60 12 stone")
     got = run_command(a, "place feature minecraft:freeze_top_layer 0 -60 0")
     assert got["blocks"].get((12, 61, 12)) == snow, got
@@ -394,7 +395,6 @@ def land_what_looks_for_ground_finds_it_from_any_height(srv: Server):
     assert len(ice) > 10 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
 
 
-# WAITS FOR `engine`: red until there is `execute positioned`.
 @test()
 def land_a_place_of_any_numbers_is_no_place(srv: Server):
     """/place about a place that only a line can name: where no chunk is, beyond the world, and so high that the way down to the ground
@@ -415,12 +415,21 @@ def land_a_structure_is_placed_with_who_lives_in_it(srv: Server):
     assert got["said"] == [tr("commands.place.structure.success", "minecraft:swamp_hut", 8, -60, 8)], got["said"]
     planks = [p for p, s in got["blocks"].items() if s == mc.BLOCK["kSprucePlanks"]]
     assert len(planks) > 30 and all(0 <= p[0] < 16 and 0 <= p[2] < 16 for p in planks), planks
-    since = len(srv.read_log())
-    srv.console("kill @e[type=witch]")
-    srv.console("kill @e[type=cat]")
-    srv.wait_log("Killed Cat", since=since)
-    assert "Killed Witch" in srv.read_log()[since:]
-    collect(a, ticks=4)
+    # They are finalized by the level, which knows of no hut there (its start is in no chunk): the cat is any cat, and black no oftener
+    # than others are. Eight that were all of them black would be one in a hundred million.
+    cats = []
+    for i in range(8):
+        if i:
+            run_command(a, "place structure minecraft:swamp_hut 8 -60 8", ticks=5)
+        cats.append(_asked(srv, "data get entity @e[type=cat,limit=1] variant").rsplit(": ", 1)[1])
+        assert _asked(srv, "data get entity @e[type=cat,limit=1] PersistenceRequired").endswith(": 1b")
+        since = len(srv.read_log())
+        srv.console("kill @e[type=witch]")
+        srv.console("kill @e[type=cat]")
+        srv.wait_log("Killed Cat", since=since)
+        assert "Killed Witch" in srv.read_log()[since:]
+        collect(a, ticks=4)
+    assert set(cats) != {'"minecraft:all_black"'} and all(c.startswith('"minecraft:') for c in cats), cats
     assert said_one(a, "place structure minecraft:monument 8 -60 8") == failure(tr("commands.place.structure.failed"))
     assert said_one(a, "place structure minecraft:no_such_house 8 -60 8") == \
         failure(tr("commands.place.structure.invalid", "minecraft:no_such_house"))
@@ -673,7 +682,7 @@ def land_players_are_saved_while_saving_is_off():
     try:
         srv = Server(EXE, world=world, autosave_seconds=1)
         a = _land_start(srv)
-        run_command(a, "gamemode survival")
+        change_mode(a, "gamemode survival")
         run_command(a, "summon oak_boat 4 -60 4")
         said = run_command(a, "ride Alice mount @e[type=oak_boat,limit=1]")["said"]
         assert said and said[0]["translate"] == "commands.ride.mount.success", said

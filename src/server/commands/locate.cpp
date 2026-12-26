@@ -31,6 +31,7 @@ struct Game::Locating {
     worldgen::Search search;
     std::unique_ptr<worldgen::BiomeSearch> biomes;  // it is a biome that is looked for: this, and not `search`
     u64 began_ns;
+    bool forked = false;         // one of several that a line has forked into: that there is none is told to nobody
     MapWork* map = nullptr;      // not a command's: a container's map, and nobody is told in words
     LocatedFor found = nullptr;  // ...nor this: an entity's (a dolphin that was given a fish), `who`
     entity::Handle who = 0;
@@ -106,6 +107,7 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
         return in.fail(tr("commands.locate.structure.not_found").arg(printable));
     asked->game = this;
     asked->source = in.source;
+    asked->forked = in.forked;
     asked->name = std::move(printable);
     asked->tag = tag;
     // "BlockPos.containing(source.getPosition())"
@@ -148,6 +150,7 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     auto asked = std::make_unique<Locating>();
     asked->game = this;
     asked->source = in.source;
+    asked->forked = in.forked;
     asked->name = std::move(printable);
     asked->tag = tag;
     asked->biomes = std::make_unique<worldgen::BiomeSearch>();
@@ -278,7 +281,7 @@ i32 Game::answer_locating(const Locating& l) {
     if (l.biomes) {
         const worldgen::BiomeSearch& b = *l.biomes;
         if (!b.found) {
-            command_failure(l.source, tr("commands.locate.biome.not_found").arg(l.name));
+            if (!l.forked) command_failure(l.source, tr("commands.locate.biome.not_found").arg(l.name));
             return 0;
         }
         const std::string which = l.tag ? l.name + " (" + std::string(world::biome_name(b.biome)) + ")" : l.name;
@@ -289,7 +292,7 @@ i32 Game::answer_locating(const Locating& l) {
     }
     const worldgen::Search& s = l.search;
     if (!s.found) {
-        command_failure(l.source, tr("commands.locate.structure.not_found").arg(l.name));
+        if (!l.forked) command_failure(l.source, tr("commands.locate.structure.not_found").arg(l.name));
         return 0;
     }
     // What was found: the structure asked for, or the tag with the one of it that was found.

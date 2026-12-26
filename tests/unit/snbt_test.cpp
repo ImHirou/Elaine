@@ -344,6 +344,34 @@ TEST(JavaNumber, Format) {
     EXPECT_EQ(java_format_fixed(0.5, 6), "0.500000");
 }
 
+// What a macro makes of a number (MacroFunction.stringify): what the JDK's DecimalFormat("#") writes of each, with up to fifteen
+// digits behind the point.
+TEST(JavaNumber, Decimal) {
+    using base::java_decimal;
+    EXPECT_EQ(java_decimal(0.0), "0");
+    EXPECT_EQ(java_decimal(-0.0), "-0");
+    EXPECT_EQ(java_decimal(-3), "-3");
+    EXPECT_EQ(java_decimal(100), "100");
+    EXPECT_EQ(java_decimal(1.5), "1.5");
+    EXPECT_EQ(java_decimal(0.5), ".5");
+    EXPECT_EQ(java_decimal(-0.25), "-.25");
+    EXPECT_EQ(java_decimal(1e-5), ".00001");
+    EXPECT_EQ(java_decimal(1234567.125), "1234567.125");
+    EXPECT_EQ(java_decimal(static_cast<double>(0.1f)), ".100000001490116");  // (a float's digits, as a double has them)
+    EXPECT_EQ(java_decimal(2.0 / 3), ".666666666666667");
+    EXPECT_EQ(java_decimal(9.5367431640625E-7), ".000000953674316");  // half, to an even digit
+    EXPECT_EQ(java_decimal(1.0000000000000002), "1");
+    EXPECT_EQ(java_decimal(6e-16), ".000000000000001");
+    EXPECT_EQ(java_decimal(5e-16), "0");
+    EXPECT_EQ(java_decimal(-4e-16), "-0");
+    EXPECT_EQ(java_decimal(1e21), "1000000000000000000000");
+    EXPECT_EQ(java_decimal(123456789012345680.0), "123456789012345680");
+    EXPECT_EQ(java_decimal(18014398509481984.0), "18014398509481984");
+    EXPECT_EQ(java_decimal(static_cast<double>(std::numeric_limits<float>::max())), "340282346638528860000000000000000000000");
+    EXPECT_EQ(java_decimal(-std::numeric_limits<double>::infinity()), "-\u221e");
+    EXPECT_EQ(java_decimal(std::numeric_limits<double>::quiet_NaN()), "NaN");
+}
+
 // ---------------------------------------------------------------------------- two tags
 
 TEST(NbtOps, Equal) {
@@ -641,7 +669,7 @@ TEST(PrettyNbt, OneLine) {
     EXPECT_EQ(shown("{a:1b}"), "{a: 1b}");
     EXPECT_EQ(shown("{a:\"x y\",\"b c\":[1,2]}"), "{a: \"x y\", \"b c\": [1, 2]}");
     EXPECT_EQ(shown("[I;1,2]"), "[I; 1, 2]");
-    EXPECT_EQ(shown("[B;1,2]"), "[B; 1B, 2B]");
+    EXPECT_EQ(shown("[B;1,2]"), "[B; 1b, 2b]");
     EXPECT_EQ(shown("[L;1]"), "[L; 1L]");
     EXPECT_EQ(shown("[a,b]"), "[\"a\", \"b\"]");
     EXPECT_EQ(shown("1.5f"), "1.5f");

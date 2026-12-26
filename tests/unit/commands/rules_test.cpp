@@ -234,7 +234,8 @@ TEST(Rules, APlayersFallIsBrokenByPortals) {
         phys::OwnWay own;
         phys::Motion m{{8.5, -48.0, 8.5}, {0, 0, 0}};
         phys::Movement leg;
-        phys::player_moved(w, player, m, body, own, top, false, 0.0f, leg);
+        phys::Checked check;
+        phys::player_moved(w, player, m, body, own, top, false, 0.0f, leg, check);
         dim.set_block(8, -44, 8, kAir);
         return body.fall_distance;
     };

@@ -149,8 +149,8 @@ For each hit inside a function a tick reaches:
   second run passed whatever the second run did. Mark, act, read what came after the mark.
 - **What a scenario asks for.** An entity in some state is summoned with the tag it is to have, or changed by `/data merge`; whom you mean
   you name by a selector.
-- **A selector without a place asks every dimension**, and its answer comes loops later (`docs/conventions/dimensions.md`): wait for
-  the answer, or give it a place (`x=..,distance=..`), before the next tick is counted.
+- **A selector without a place asks every dimension**, and they stand still for it (`docs/conventions/command-execution.md`): where a
+  tick is counted while other dimensions hold anything, give it a place (`x=..,distance=..`).
 - **A docstring is a list of what is asserted.** "...and draws what it makes next" over a scenario in which
   nothing is drawn. Write the docstring last, from the assertions.
 - **A scenario's name is a sentence about behaviour** (`a_skeleton_shoots`, `a_cave_spider_poisons`), not a list

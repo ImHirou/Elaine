@@ -119,12 +119,13 @@ TEST(Shared, ASequenceThatIsOutIsNobodyElses) {
     EXPECT_EQ(a.its.lo, fresh.lo);
     EXPECT_EQ(a.its.hi, fresh.hi);
     std::vector<u64> all{a.its.lo};
+    std::vector<Shared::Taken> others;
     for (int i = 0; i < 5; ++i) {  // (five more, as if there were as many dimensions)
-        const Shared::Taken other = take();
-        EXPECT_EQ(std::count(all.begin(), all.end(), other.its.lo), 0);
-        all.push_back(other.its.lo);
-        put(other);  // ...of which each comes back without having drawn
+        others.push_back(take());
+        EXPECT_EQ(std::count(all.begin(), all.end(), others.back().its.lo), 0);
+        all.push_back(others.back().its.lo);
     }
+    for (const Shared::Taken& other : others) put(other);
     a.its.lo = 7, a.its.hi = 8;
     put(a);
     EXPECT_EQ(now().lo, 7u);

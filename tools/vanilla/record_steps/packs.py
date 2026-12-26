@@ -31,6 +31,16 @@ def told(p, line: str, answers: int = 1, client=None) -> list:
     return [m for m in client.said(mark) if not _of_console(m)] or said
 
 
+def put_off(p, line: str, **kw) -> list:
+    """...to a line that puts something off. The game time is the run's own: what is told of it is how far off it is."""
+    now = told(p, "time query gametime")[0]["with"][0]
+    said = told(p, line, **kw)
+    for m in said:
+        if isinstance(m, dict) and m.get("translate", "").startswith("commands.schedule.created"):
+            m["with"][2] = f"now + {int(str(m['with'][2]).rstrip('L')) - int(str(now).rstrip('L'))}"
+    return said
+
+
 def _of_console(m) -> bool:
     return isinstance(m, dict) and m.get("translate") == "chat.type.admin" and "Server" in json.dumps(m.get("with", [None])[0])
 
@@ -95,7 +105,11 @@ def command(p) -> list:
     out.append(("the file it made", {"it": (packs_folder() / "made" / "pack.mcmeta").read_text().split("\n")}))
     step("datapack create plain \"q\\\"\\\\ \u2028\u00e9\"")
     out.append(("...of a name and no more", {"it": (packs_folder() / "plain" / "pack.mcmeta").read_text(encoding="utf-8").split("\n")}))
-    shutil.rmtree(packs_folder() / "plain")
+    step("datapack create styled {hover_event:{action:show_text,value:{bold:true,text:h}},click_event:{action:open_url,url:'https://a.b'},insertion:i,underlined:true,"
+         "extra:[{color:red,text:c},'d'],with:[{text:w,italic:true}],translate:'x.y',fallback:f}")
+    out.append(("...of one with everything", {"it": (packs_folder() / "styled" / "pack.mcmeta").read_text(encoding="utf-8").split("\n")}))
+    for name in ("plain", "styled"):
+        shutil.rmtree(packs_folder() / name)
     for line in ("/datapack ", "/datapack enable ", "/datapack enable f", "/datapack disable ", "/datapack disable v", "/datapack enable \"file/made\" ",
                  "/datapack enable \"file/made\" after "):
         out.append((f"suggested for {line!r}", {"it": suggested(p, line)}))
@@ -138,8 +152,8 @@ def reload(p) -> list:
     anew(p)
     write("wrong", {"data/x/predicate/p.json": "{", "data/x/function/new.mcfunction": ["say new"]})
     out.append(("a predicate that is no JSON", {"said": told(p, "reload", 2)}))
-    out.append(("...what there was", {"said": told(p, "schedule function x:there 1000")}))
-    out.append(("...what is new", {"said": told(p, "schedule function x:new 1000")}))
+    out.append(("...what there was", {"said": put_off(p, "schedule function x:there 1000")}))
+    out.append(("...what is new", {"said": put_off(p, "schedule function x:new 1000")}))
     (packs_folder() / "wrong" / "data" / "x" / "predicate" / "p.json").unlink()
     # An item modifier is one function; a list of them is what somebody types.
     one = {"type": "minecraft:set_count", "count": 1}
@@ -152,7 +166,7 @@ def reload(p) -> list:
                     "data/x/function/loots.mcfunction": ["loot give @a loot x:t"], "data/x/function/nobodys.mcfunction": ["loot give @a loot x:none"]})
     anew(p)
     for name in ("loots", "nobodys"):
-        out.append((f"a function that names a table: {name}", {"said": told(p, f"schedule function x:{name} 100000")}))
+        out.append((f"a function that names a table: {name}", {"said": put_off(p, f"schedule function x:{name} 100000")}))
     told(p, "schedule clear x:loots")
     for name, path in (("a predicate that tables name", "^predicate/tool/can_shear"), ("a table that nothing names", "^loot_table/blocks/dirt\\.json$")):
         write("wrong_filter", {}, {"pack": {"description": "d", **META}, "filter": {"block": [{"path": path}]}})
@@ -184,7 +198,7 @@ def functions(p) -> list:
     write("over", {"data/x/function/both.mcfunction": [count("over")], "data/x/tags/function/all.json": {"values": ["x:joined"]}})
     anew(p)
     for name in ("both", "lines", "joined", "bad", "slash", "open", "empty", "macro", "no_macro", "stop", "Upper", "upper", "deep/er", "none"):
-        out.append((f"there is {name}", {"said": told(p, f"schedule function x:{name} 100000")}))
+        out.append((f"there is {name}", {"said": put_off(p, f"schedule function x:{name} 100000")}))
     out.append(("ahead of the first tick", score(p, "low", "over", "lines")))
     p.run(1)
     out.append(("one tick", score(p, "low", "over", "lines")))
@@ -240,7 +254,7 @@ def formats(p) -> list:
     # What a filter takes of the packs below it.
     write("n_filter", {}, {"pack": {**say, **META}, "filter": {"block": [{"namespace": "^o$", "path": "f\\.mcfunction$"}]}})
     anew(p)
-    out.append(("a filter", {"said": told(p, "schedule function o:f 1")}))
+    out.append(("a filter", {"said": put_off(p, "schedule function o:f 1")}))
     off(p, "n_filter", *("m_" + name for name in metas))
     return out
 
@@ -251,12 +265,7 @@ def schedule(p) -> list:
     anew(p)
 
     def step(line: str) -> None:
-        """The game time is the run's own: what is told of it is how far off it is."""
-        now = told(p, "time query gametime")[0]["with"][0]
-        said = told(p, line)
-        for m in said:
-            if isinstance(m, dict) and m.get("translate", "").startswith("commands.schedule.created"):
-                m["with"][2] = f"now + {int(m['with'][2]) - int(now)}"
+        said = put_off(p, line)
         name = line if line not in {n for n, _ in out} else line + " (again)"
         out.append((name, {"said": said}))
     for line in ("schedule", "schedule function", "schedule function s:f", "schedule function s:none 5", "schedule function s:f 0", "schedule function s:f -1", "schedule function s:f 5x",

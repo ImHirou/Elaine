@@ -2373,6 +2373,10 @@ def expect_kick(c: Client, why: str) -> None:
     c.expect_closed()
 
 
+# A text with a part this server does not read (text/component.hpp says which there are): what a client sends of it is refused.
+NOT_READ = {"text": "x", "shadow_color": [mc.Float(0.5), mc.Float(0.5), mc.Float(0.5), mc.Float(1.0)]}
+
+
 @test()
 def creative_inventory(srv: Server):
     c = srv.client()
@@ -2451,8 +2455,8 @@ def creative_inventory(srv: Server):
     boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
-    # ...and so is a text with a part it does not read (a sprite), or lore longer than a stack carries here.
-    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"sprite": "x"})}))
+    # ...and so is a text with a part it does not read (a shadow's colour in four parts), or lore longer than a stack carries here.
+    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt(NOT_READ)}))
     c.send("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kStone"], 1, {
         "kLore": varint(20) + b"".join(mc.nbt(chr(97 + i) * 60000) for i in range(20))}))     # 1.2 MiB
     settle(c)
@@ -4635,7 +4639,7 @@ def the_menu_beneath_an_open_one_is_told(srv: Server):
     click(c, (8, -60, 10), 1, seq=2)
     collect(c)
     assert c.window and c.window["type"] == "kGeneric9x3"
-    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})})
+    refused = mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt(NOT_READ)})
 
     def shown_within(ticks: int) -> bool:
         """The client has the stack in its off hand, as it wrote it. Does it learn that there is none?"""
@@ -10932,11 +10936,13 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "gamemode", "gamerule",
-                            "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "pardon", "pardon-ip", "playsound", "random", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop",
-                            "stopsound", "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
-                            "weather", "whitelist", "worldborder", "xp"], sorted(tree)
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "clone", "compute", "damage", "data", "datapack", "defaultgamemode", "deop", "dialog",
+                            "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "fillbiome", "forceload", "gamemode", "gamerule", "give",
+                            "help", "item", "kick", "kill", "list", "locate", "loot", "me", "msg", "op", "pardon", "pardon-ip", "particle", "place", "playsound",
+                            "posteffect", "random", "recipe", "reload", "ride", "rotate", "save-all", "save-off", "save-on", "say", "schedule", "scoreboard", "seed",
+                            "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop", "stopsound", "stopwatch", "summon", "swing",
+                            "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "title", "tm", "tp", "transfer", "trigger", "version", "w",
+                            "waypoint", "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -22688,8 +22694,9 @@ def unannounced(order: list) -> list:
 
 
 def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
-    """A command whose answer may come some loops later - it reached into another dimension (server/commands/errands.cpp):
-    what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
+    """A command that may reach into another dimension (server/commands/errands.cpp) - which is answered in the tick it was typed, and
+    what others see of it comes with their own dimension's next: what `c` is told of it, when `answers` system messages have come.
+    Everybody's packets are taken meanwhile."""
     return reaching(c, line, others, answers)[0]
 
 
@@ -22704,8 +22711,9 @@ def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tupl
 @test()
 def a_command_reaches_into_another_dimension(srv: Server):
     """EntitySelector.findEntities looks in every level, and `execute in` makes another level the command's: a
-    line is run where those it is about are and where its level is, by mail (server/commands/errand.hpp), and whoever
-    typed it is told what vanilla tells - of one by its name, of several, wherever they are, by their number."""
+    line is run where those it is about are and where its level is, while those dimensions stand still for it
+    (server/commands/errand.hpp), and whoever typed it is told what vanilla tells - of one by its name, of several, wherever
+    they are, by their number."""
     a, b = srv.client(), srv.client()
     join(a, "Alice"), join(b, "Bob")
     a.expect("player_info_update")
@@ -45109,7 +45117,6 @@ def a_snow_golem_melts_in_the_nether(srv: Server):
     run_command(b, "fill 4 69 4 12 69 12 stone")
     run_command(b, 'summon snow_golem 10.5 70 10.5 {Tags:["n"]}')
     def health(tag: str) -> str:
-        # (Of an entity in another dimension than the operator's the answer comes a loop later: eight ticks.)
         said = run_command(b, f"data get entity @e[tag={tag},limit=1] Health", ticks=8)["said"]
         assert len(said) == 1 and said[0].get("translate") == "commands.data.entity.query", said
         return shown(said[0]["with"][-1])
@@ -50331,7 +50338,6 @@ def a_hoglin_stays_one_in_the_nether(srv: Server):
     there = _mob(b, "kHoglin", f"summon hoglin 10.5 70 10.5 {turning % 'n'}")
     settle(b, ticks=30)
     assert set(of_type(b, "kHoglin")) == {there.id} and not of_type(b, "kZoglin"), (of_type(b, "kHoglin"), of_type(b, "kZoglin"))
-    # (Every dimension is asked for who `@e` is: the answer comes a loop or two later.)
     said = run_command(b, "data get entity @e[tag=n,limit=1] TimeInOverworld", ticks=8)["said"]
     assert len(said) == 1 and shown(said[0]["with"][-1]) == "0", said
 

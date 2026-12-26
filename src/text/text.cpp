@@ -319,16 +319,19 @@ std::string java_format_double(double v) { return base::java_format_fixed(v, 6);
 std::string java_float(float v) { return base::java_float(v); }
 std::string java_double(double v) { return base::java_double(v); }
 
-std::string uuid_string(Uuid u) {
+std::string_view uuid_letters(Uuid u, char (&out)[36]) {
     static constexpr char kHex[] = "0123456789abcdef";
-    std::string s;
-    s.reserve(36);
+    char* p = out;
     for (u32 i = 0; i < 32; ++i) {
-        if (i == 8 || i == 12 || i == 16 || i == 20) s += '-';
+        if (i == 8 || i == 12 || i == 16 || i == 20) *p++ = '-';
         const u64 half = i < 16 ? u.hi : u.lo;
-        s += kHex[(half >> (60 - 4 * (i & 15))) & 15];
+        *p++ = kHex[(half >> (60 - 4 * (i & 15))) & 15];
     }
-    return s;
+    return {out, 36};
+}
+std::string uuid_string(Uuid u) {
+    char out[36];
+    return std::string(uuid_letters(u, out));
 }
 
 }  // namespace text

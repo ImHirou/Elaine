@@ -12,6 +12,7 @@
 #include "item/codec.hpp"
 #include "item/dialog.hpp"
 #include "item/slot_range.hpp"
+#include "phys/mth.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
 #include "proto/static_data.hpp"
@@ -223,6 +224,20 @@ bool local_double(Reader& r, u32 start, Coordinate& out, Error& err) {
 }
 
 }  // namespace
+
+void local_position(const double (&from)[3], float yaw, float pitch, const Coordinates& c, double out[3]) {
+    constexpr float kRad = 0.017453292f;
+    const auto cos = [](float v) { return phys::mth_cos(static_cast<double>(v)); };
+    const auto sin = [](float v) { return phys::mth_sin(static_cast<double>(v)); };
+    const float y_cos = cos((yaw + 90.0f) * kRad), y_sin = sin((yaw + 90.0f) * kRad);
+    const float x_cos = cos(-pitch * kRad), x_sin = sin(-pitch * kRad);
+    const float up_cos = cos((-pitch + 90.0f) * kRad), up_sin = sin((-pitch + 90.0f) * kRad);
+    const double f[3] = {static_cast<double>(y_cos * x_cos), static_cast<double>(x_sin), static_cast<double>(y_sin * x_cos)};
+    const double u[3] = {static_cast<double>(y_cos * up_cos), static_cast<double>(up_sin), static_cast<double>(y_sin * up_cos)};
+    const double l[3] = {-(f[1] * u[2] - f[2] * u[1]), -(f[2] * u[0] - f[0] * u[2]), -(f[0] * u[1] - f[1] * u[0])};
+    const double left = c.c[0].value, up = c.c[1].value, forwards = c.c[2].value;
+    for (u32 a = 0; a < 3; ++a) out[a] = from[a] + (f[a] * forwards + u[a] * up + l[a] * left);
+}
 
 // BlockPosArgument.parse, Vec3Argument.parse, Vec2Argument.parse, RotationArgument.parse
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err) {
@@ -1384,10 +1399,10 @@ bool whole(std::string_view text, Read&& read) {
 
 namespace {
 
-// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is then
-// that name and nothing else, and what is behind it is found when the line runs -, or one written out as its DIRECT_CODEC reads
-// it: which has no name in quotes, but for a modifier and a slot source (each a list of one, then). What is wrong is said in words
-// of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
+// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is
+// then that name and nothing else, and what is behind it is found when the line runs -, or one written out as its DIRECT_CODEC
+// reads it: which has no name in quotes, but for a modifier and a slot source (each a list of one, then). What is wrong is said
+// in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
 template <class T, class Read>
 bool resource_or_id(Reader& r, const packs::Library* packs, LootRegistry registry, Read&& read, std::shared_ptr<const T>& out,
                     Error& err) {
@@ -1586,6 +1601,13 @@ bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err)
     Reader r{line, cursor};
     out = {};
     if (!read_range(r, true, false, out, err)) return false;
+    cursor = r.at;
+    return true;
+}
+bool parse_float_range(std::string_view line, u32& cursor, Range& out, Error& err) {
+    Reader r{line, cursor};
+    out = {};
+    if (!read_range(r, false, false, out, err)) return false;
     cursor = r.at;
     return true;
 }

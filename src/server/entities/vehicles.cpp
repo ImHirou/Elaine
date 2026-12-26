@@ -95,8 +95,8 @@ Hold& Game::make_hold(u32 slot, u8 size) {
 }
 
 // unpackChestVehicleLootTable: by the seed it names, or without one by the world's sequence of the table, with ORIGIN where it
-// stands ("this.position()") and, of a player, "withLuck(player.getLuck()).withParameter(THIS_ENTITY, player)". (A map in one leads
-// nowhere: what a chest's leads to is searched for by its block - unpack_loot.)
+// stands ("this.position()") and, of a player, "withLuck(player.getLuck()).withParameter(THIS_ENTITY, player)". (A map in one
+// leads nowhere: what a chest's leads to is searched for by its block - unpack_loot.)
 void Game::unpack_hold(u32 slot, u32 pi) {
     Hold* const h = holds_.find(slot);
     if (!h || LIKELY(h->keep == kNone)) return;

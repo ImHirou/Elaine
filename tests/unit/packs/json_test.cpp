@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "../nbt_bytes.hpp"
+#include "nbt/snbt.hpp"
 
 using namespace server::packs;
 using namespace nbt_bytes;
@@ -72,11 +73,30 @@ TEST(PackJson, AComponentGoesBackWithItsFlags) {
     const Bytes said = root(10, compound({s("text", "a \"b\""), b("bold", 1), l("extra", 8, {str("c")})}));
     nbt::Doc doc;
     ASSERT_EQ(doc.parse(said), nbt::Error::kNone);
-    EXPECT_EQ(component_json(doc.root()), "{\"text\":\"a \\\"b\\\"\",\"bold\":true,\"extra\":[\"c\"]}");
+    EXPECT_EQ(component_json(doc.root()), "{\"text\":\"a \\\"b\\\"\",\"extra\":[\"c\"],\"bold\":true}");
 }
 
 TEST(PackJson, AsGsonWritesItWithAnIndent) {
     EXPECT_EQ(indented("{\"a\":[1,-2.5,true],\"b\":{},\"c\":[],\"d\":null}"),
               "{\n  \"a\": [\n    1,\n    -2.5,\n    true\n  ],\n  \"b\": {},\n  \"c\": [],\n  \"d\": null\n}");
     EXPECT_EQ(indented("\"q\\\"\\\\ \\n\\u001b/\\u2028\\u00e9\""), "\"q\\\"\\\\ \\n\\u001b/\\u2028\u00e9\"");
+}
+
+// In whatever order it was typed.
+TEST(PackJson, AComponentsFieldsStandAsItsCodecWritesThem) {
+    const auto of = [](std::string_view snbt) {
+        base::ByteBuf tag;
+        nbt::SnbtError why;
+        u32 at = 0;
+        nbt::Doc doc;
+        EXPECT_TRUE(nbt::read_snbt(snbt, at, tag, why)) << snbt;
+        EXPECT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        return component_json(doc.root());
+    };
+    EXPECT_EQ(of("{bold:true,color:red,text:Made}"), "{\"text\":\"Made\",\"color\":\"red\",\"bold\":true}");
+    EXPECT_EQ(of("{font:'a:b',hover_event:{action:show_text,value:{italic:0b,text:b}},extra:[{color:red,text:c}],"
+                 "with:[a],translate:'x.y'}"),
+              "{\"translate\":\"x.y\",\"with\":[\"a\"],\"extra\":[{\"text\":\"c\",\"color\":\"red\"}],\"hover_event\":{\"value\":"
+              "{\"text\":\"b\","
+              "\"italic\":false},\"action\":\"show_text\"},\"font\":\"a:b\"}");
 }

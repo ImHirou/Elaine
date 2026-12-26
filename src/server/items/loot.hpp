@@ -87,8 +87,8 @@ item::ItemStack stack_of(const Drop& d);
 // ...and all of it, behind `out`: LootTable.createStackSplitter - more than a stack holds comes as several, and of none nothing.
 void split(const Drop& d, std::vector<item::ItemStack>& out);
 
-// LootParams.Builder, of whoever draws from a table: what a row of the jar's asks of it is in Context; a table that is read while the
-// server runs - a data pack's in its place - may ask for all of it (Game::Tables). Entities by their rows.
+// LootParams.Builder, of whoever draws from a table: what a row of the jar's asks of it is in Context; a table that is read while
+// the server runs - a data pack's in its place - may ask for all of it (Game::Tables). Entities by their rows.
 struct Params {
     static constexpr u32 kNobody = ~0u;
 

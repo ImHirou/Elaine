@@ -38,6 +38,13 @@ class Bell {
         wait_on(rings_, seen, timeout_ns);
         sleeping_.store(0, std::memory_order_seq_cst);
     }
+    // ...or until now_ns() is `at_ns`: for who sleeps to a moment - a game to its next tick -, which a time from now, worked out
+    // before the thread is put aside for something else, would miss.
+    void sleep_until(u32 seen, u64 at_ns) {
+        sleeping_.store(1, std::memory_order_seq_cst);
+        wait_on_until(rings_, seen, at_ns);
+        sleeping_.store(0, std::memory_order_seq_cst);
+    }
 
   private:
     CACHE_ALIGNED std::atomic<u32> rings_{0};

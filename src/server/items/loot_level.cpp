@@ -49,13 +49,15 @@ struct Game::Tables::Waiting {
     Uuid opener{};  // who has clicked it, and how: it opens for them
     u32 hand = 0, face = 0;
     cmd::Source source;
-    std::string line;
+    std::string line;     // the whole of it: its command is run for `source`, which what stands in front has made
+    bool forked = false;  // (Invocation::forked: what is wrong with it is told to nobody, later as well)
     std::vector<MapPlace> places;
     u32 again = 0;  // how often it was begun again
 };
 struct Game::TableWaits::State {
     std::vector<std::unique_ptr<Tables::Waiting>> list;
-    const Tables::Waiting* now = nullptr;  // the one that is carried out again, with its places known
+    std::vector<std::unique_ptr<Tables::Waiting>> ready;  // lines whose places are known (run_lines)
+    const Tables::Waiting* now = nullptr;                 // the one that is carried out again, with its places known
     u32 ids = 0;
 };
 
@@ -389,7 +391,7 @@ struct Game::Tables::Level final : LootLevel {
         source.level = cmd::kGamemasters, source.silent = true, source.dimension = static_cast<u8>(g.dimension_);
         source.x = g.ents_.x[r], source.y = g.ents_.y[r], source.z = g.ents_.z[r];
         source.yaw = g.ents_.yaw[r], source.pitch = g.ents_.pitch[r];
-        source.entity = g.ents_.handle(r);
+        source.entity = g.ents_.handle(r), source.uuid = g.ents_.uuid[r];
         return with_data([&] {
             budget->count = 0;  // (a ResolutionContext of its own, each)
             return Scores::resolve(g, text, source, r, nullptr, nullptr, budget.get());
@@ -628,7 +630,7 @@ void Game::Tables::source_of(Asked& asked, const cmd::Source& source) {
     asked.origin(source.x, source.y, source.z);
     asked.who(LootTarget::kThis, asked.level_->g.entity_of(source));
 }
-bool Game::Tables::alone(const cmd::Invocation& in) { return in.share == cmd::Invocation::kWhole && !in.stacks; }
+bool Game::Tables::alone(const cmd::Invocation& in) { return !in.part && !in.stacks; }
 
 bool Game::Tables::holds(Game& g, const LootCondition& condition, const cmd::Source& source) {
     Asked asked(g, kTheLine);
@@ -770,43 +772,54 @@ void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& 
     p.done = true, p.found = search.found, p.watery = search.watery;
     std::copy_n(search.at, 3, p.at);
     if (!std::all_of(places.begin(), places.end(), [](const MapPlace& x) { return x.done; })) return look_for_next(g, **its);
-    const std::unique_ptr<Waiting> what = std::move(*its);
+    std::unique_ptr<Waiting> what = std::move(*its);
     all.list.erase(its);
+    // (A line may reach into another dimension, and this may be the middle of anything: it is done where lines are.)
+    if (!what->chest) return all.ready.push_back(std::move(what));
     const Waiting* const was = std::exchange(all.now, what.get());
-    if (what->chest) {
-        const auto row_of = [&](const Uuid& who) {
-            for (u32 pi = 0; pi < g.players_.size(); ++pi)
-                if (g.players_[pi].uuid == who) return pi;
-            return kNone;
-        };
-        const world::BlockEntityRef* const ref = g.world_.block_entity(what->pos.x, what->pos.y, what->pos.z);
-        if (ref && !(ref->data & kOpaqueBlockEntity) &&
-            chest_kind(world::block_info_of(g.world_.block(what->pos.x, what->pos.y, what->pos.z)).kind) &&
-            g.has_loot_table(ref->data) &&
-            g.unpack_loot(ref->data, false, 0, kNone, what->has_finder ? row_of(what->finder) : kNone) && what->has_opener)
-            g.open_waited(what->pos, what->opener, what->hand, what->face);
-    } else {
-        g.run_command(what->source, what->line);
-    }
+    const auto row_of = [&](const Uuid& who) {
+        for (u32 pi = 0; pi < g.players_.size(); ++pi)
+            if (g.players_[pi].uuid == who) return pi;
+        return kNone;
+    };
+    const world::BlockEntityRef* const ref = g.world_.block_entity(what->pos.x, what->pos.y, what->pos.z);
+    if (ref && !(ref->data & kOpaqueBlockEntity) &&
+        chest_kind(world::block_info_of(g.world_.block(what->pos.x, what->pos.y, what->pos.z)).kind) &&
+        g.has_loot_table(ref->data) &&
+        g.unpack_loot(ref->data, false, 0, kNone, what->has_finder ? row_of(what->finder) : kNone) && what->has_opener)
+        g.open_waited(what->pos, what->opener, what->hand, what->face);
     all.now = was;
+}
+
+// In the order their places were found. (One that wants other maps than it did waits again, and is not among these.)
+void Game::Tables::run_lines(Game& g) {
+    TableWaits::State& all = *g.table_waits_.state;
+    std::vector<std::unique_ptr<Waiting>> ready;
+    ready.swap(all.ready);
+    for (const std::unique_ptr<Waiting>& what : ready) {
+        all.now = what.get();
+        g.do_command(what->source, what->line, what->source.level, what->forked);
+        all.now = nullptr;
+    }
+}
+bool Game::Tables::lines_ready(const Game& g) { return g.table_waits_.state && !g.table_waits_.state->ready.empty(); }
+void Game::Tables::stop_lines(Game& g) {
+    if (!g.table_waits_.state) return;
+    TableWaits::State& all = *g.table_waits_.state;
+    for (auto* const list : {&all.ready, &all.list})
+        for (const std::unique_ptr<Waiting>& what : *list)
+            if (!what->chest) g.not_done(what->source, what->line);
+    all.ready.clear();
+    all.list.clear();
+}
+const void* Game::Tables::carrying_out(Game& g, const void* what) {
+    return g.table_waits_.state ? std::exchange(g.table_waits_.state->now, static_cast<const Waiting*>(what)) : nullptr;
 }
 
 bool Game::Tables::wait_for_maps(cmd::Invocation& in, Asked& asked) {
     if (!asked.wants_maps() || !alone(in)) return false;
-    // The command itself, without what stands before it in the line: that has been done, and is in its source.
-    std::string_view line = in.input;
-    const std::string root = in.steps.empty() ? std::string() : in.steps[0].name + " ";
-    for (usize at = root.empty() ? std::string_view::npos : line.find(root); at != std::string_view::npos;
-         at = line.find(root, at + 1)) {
-        if (at != 0 && line[at - 1] != ' ') continue;
-        cmd::Parsed parsed;
-        in.game.commands_.parse(line.substr(at), in.source.level, parsed);
-        if (!parsed.run || parsed.steps.size() != in.steps.size()) continue;
-        line = line.substr(at);
-        break;
-    }
     auto held = std::make_unique<Waiting>();
-    held->source = in.source, held->line = line;
+    held->source = in.source, held->line = in.input, held->forked = in.forked;
     return wait(in.game, std::move(held), asked);
 }
 bool Game::Tables::wait_for_chest(Game& g, BlockPos pos, Asked& asked, u32 by) {
