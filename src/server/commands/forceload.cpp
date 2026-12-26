@@ -59,9 +59,11 @@ i32 change_force_load(Invocation& in, BlockPos from, BlockPos to, std::string_vi
 i32 Game::Land::forceload_add(Invocation& in) {
     Game& g = in.game;
     const BlockPos from = block_named(in, "from"), to = in.value("to") ? block_named(in, "to") : from;
-    return change_force_load(
+    const i32 count = change_force_load(
         in, from, to, "commands.forceload.added", [&](i32 x, i32 z) { return g.force_chunk(x, z, true); },
         [&](i32 x, i32 z) { g.world_.load(x, z); });
+    if (count > 0) g.pump_chunks(0);  // (...with what they hold of the game's: the next line may ask what is in a chest there)
+    return count;
 }
 
 i32 Game::Land::forceload_remove(Invocation& in) {
