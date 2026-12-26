@@ -54,6 +54,7 @@
 #include "server/entities/minecarts.hpp"
 #include "server/entities/vehicles.hpp"
 #include "server/everyone.hpp"
+#include "server/forced_chunks.hpp"
 #include "server/game_events.hpp"
 #include "server/items/food.hpp"
 #include "server/items/framed_line.hpp"
@@ -96,8 +97,9 @@ struct SoundSet;
 struct ClassMask;
 }  // namespace proto::gen::mobs
 namespace worldgen {
-class Decorator;  // (worldgen/feature.hpp, which is large)
-}
+class Decorator;    // (worldgen/feature.hpp, which is large)
+struct PlaceWorld;  // (worldgen/place.hpp, which is with it)
+}  // namespace worldgen
 namespace server {
 namespace loot {
 struct Who;
@@ -180,6 +182,8 @@ inline bool in_search(double x, double y, double z, const world::Aabb& box) {
 
 // What a feature of world generation is placed with in the live world (server/blocks/trees.cpp).
 struct LiveFeatures;
+struct LiveWork;   // (server/live_features.hpp)
+struct LiveNotes;  // ...
 struct LiveFeaturesFree {
     void operator()(LiveFeatures* p) const;
 };
@@ -224,8 +228,10 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
+    struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
+    struct Structures;  // a structure template in the live world (server/structures.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -844,6 +850,21 @@ class Game {
     bool keeps_players() const { return !info_.player_dir.empty(); }
     std::unique_ptr<Bytes> save_player(u32 pi);
     void autosave_players();
+    // ---- /save-all, /save-off (server/commands/saving.cpp)
+    struct Saves {
+        struct Asked {
+            u32 id;
+            cmd::Source source;  // who is told when it is done
+        };
+        u32 ids = 0;
+        std::vector<Asked> asked;                 // of this game's lines, those that are not answered yet
+        std::vector<SaveWord> waiting, running;   // the hub's words: to be begun in this loop, and begun
+        std::vector<Uuid> players;                // whose files wait for what they rode (vehicle_let_go)
+        std::vector<std::pair<i32, i32>> chunks;  // those that are not known to be on the disk
+    };
+    void hear_save(MailKind kind, const SaveWord& word);
+    void begin_saves();
+    void tend_saves();
     void mail_player(u32 pi);  // ...one of them, now
     // What one player rides is in that player's file and else in its chunk's bytes: which, and how it goes from the one to the
     // other (docs/conventions/riding.md, "Death, chunks, dimensions").
@@ -3998,6 +4019,7 @@ class Game {
     };
     i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
     i32 locate_poi(cmd::Invocation& in, std::string_view id, bool tag, u32 types);
+    i32 locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const u64 (&wanted)[2]);
     void send_locating();
     void answer_locating(const Locating& l);
     void stop_locating();
@@ -4180,6 +4202,8 @@ class Game {
     void remove_entity(u32 slot, bool leaves = false, bool killed = false);
     bool destroy_block_with_drops(proto::BlockPos pos);
     bool place_block_input(proto::BlockPos pos, const cmd::BlockArg& block, u32 flags);
+    void fill_clone(proto::BlockPos at, world::BlockState state, std::span<const u8> tag);  // (server/commands/clone.cpp)
+    void resend_biomes(const std::vector<world::Chunk*>& chunks);                           // (server/commands/fillbiome.cpp)
     u32 find_op(Uuid uuid) const;
     // ServerOpList.add / remove: an operator from now on, or none - here, and (told by this game) everywhere.
     bool set_op(Uuid uuid, std::string_view name, bool op);
@@ -5418,7 +5442,7 @@ class Game {
     void test_instance_barriers(proto::BlockPos pos, const proto::gen::test_instance::Test* test, const i32 size[3],
                                 u32 rotation);
     // ---- trees in the live world (server/blocks/trees.cpp)
-    bool live_begin(proto::BlockPos around);
+    bool live_begin(proto::BlockPos around, bool whole = false);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
     world::BlockState live_block(proto::BlockPos pos);
     void live_set(proto::BlockPos pos, world::BlockState state, u32 flags);
@@ -5430,6 +5454,11 @@ class Game {
     // ...and one no table has a row for, which who asks places itself (the dragon's fight: server/end/fight.cpp).
     using LivePlacer = std::function<void(worldgen::Decorator& decorator)>;
     bool live_run(proto::BlockPos around, const LivePlacer& place);
+    // ...and anything at all of it, with whatever comes with it (`/place`: server/commands/place.cpp).
+    using LiveMaker = std::function<bool(LiveWork& with)>;
+    bool live_run_whole(proto::BlockPos around, LiveNotes* notes, const LiveMaker& make);
+    void live_rest();
+    worldgen::PlaceWorld place_world();  // the world as a structure is asked to stand in it (worldgen/place.hpp)
     bool meal_azalea(world::BlockState state, proto::BlockPos pos);
     i32 feature_of(const world::BlockInfo& info, i32* radius) const;
     void meal_grass(world::BlockState state, proto::BlockPos pos);
@@ -5558,7 +5587,13 @@ class Game {
     void place_ticket(i32 cx, i32 cz, i32 radius, i32 ticks);
     void run_ticketed(const Ticket& t, i32 by);
     void tend_tickets();
-    bool ticketed(i32 cx, i32 cz, bool its_own = false) const;
+    bool ticketed(i32 cx, i32 cz, bool its_own = false) const {
+        return UNLIKELY(!tickets_.empty() || !forced_.empty()) && held_by_ticket(cx, cz, its_own);
+    }
+    bool held_by_ticket(i32 cx, i32 cz, bool its_own) const;
+    // TicketType.FORCED: `/forceload` (server/forced_chunks.hpp).
+    bool force_chunk(i32 cx, i32 cz, bool on);
+    void load_forced(std::span<const i64> kept);
     bool somebody_has(i32 cx, i32 cz) const;  // hasChunk: it is in the world, and for somebody - not only not gone yet
     i32 simulated_radius() const;
     void simulate_adopted(world::Chunk& c);
@@ -5723,6 +5758,8 @@ class Game {
     void begin_waiting_loot();
     Used cannot_watch(u32 pi);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
+    // The one biome of a dimension that no climate makes (FixedBiomeSource).
+    u16 own_biome() const { return static_cast<u16>(made_by_world_ ? info_.biome : dim_.biome); }
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
     u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
     // ---- maps (server/items/maps.cpp)
@@ -5968,6 +6005,7 @@ class Game {
     bool spawn_wardens_ = true;
     // The game rules mobs go by, each by its name (server/game_rules.hpp; /gamerule, kept by the world).
     bool mob_griefing_ = true;
+    i32 max_block_modifications_ = 32768;  // GameRules.MAX_BLOCK_MODIFICATIONS: /fill, /clone, /fillbiome
     bool universal_anger_ = false, forgive_dead_players_ = true;
     i32 max_entity_cramming_ = 24;  // 0: any number
     bool mob_drops_ = true, block_drops_ = true, entity_drops_ = true;
@@ -6047,6 +6085,9 @@ class Game {
     std::unordered_map<u64, std::vector<u32>> portal_blocks_;
     bool portals_unsaved_ = false;
     std::vector<Ticket> tickets_;
+    ForcedChunks forced_;
+    Saves saves_;
+    bool autosave_ = true;  // not ServerLevel.noSave: chunks are written as their turns come, and leave (Setting::kAutosave)
     std::vector<Departure> departures_;  // who is marked to leave when this loop ends
     std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
     // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other

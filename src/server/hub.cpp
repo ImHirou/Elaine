@@ -110,6 +110,7 @@ void Hub::pass(u64 now) {
     for (u32 game = 1; game <= games(); ++game) read_mail(game);
     io_.poll();
     advance_joins();
+    if (UNLIKELY(!savings_.empty())) tend_savings();
     // Whoever is still joining when the server stops was turned away (begin_stop); when the last
     // connection that was on its way to a game has been handed over, the games are told to leave
     // their loops. (A game that waits to be led is begun with it: conduct.)
@@ -267,6 +268,8 @@ void Hub::read_mail(u32 game) {
             case MailKind::kKick: on_kick_returned(bytes); break;
             case MailKind::kFor: on_for_returned(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;
+            case MailKind::kSaveAll:
+            case MailKind::kSavedAll: on_save(game, kind, bytes); break;
             case MailKind::kQuiet: loops_[game].quiet = true; break;
             case MailKind::kStopped: loops_[game].stopped = true; break;
             default: break;
@@ -846,6 +849,7 @@ void Hub::on_world(const WorldState& state) {
         if (clock_owner(clock) == state.dimension) kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
     kept_.borders[state.dimension] = state.border;
+    kept_.forced[state.dimension] = state.forced;
     if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
     // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,
@@ -873,6 +877,44 @@ void Hub::write_scoreboard() {
     const std::string path = scoreboard_file(info_.dir);
     if (UNLIKELY(files_.failed(path))) shared_.scoreboard().unsaved();
     if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
+}
+
+// `/save-all` was typed in a game: every one is asked for its part. Or one of them has done it.
+void Hub::on_save(u32 from, MailKind kind, std::span<const u8> bytes) {
+    SaveWord word;
+    if (bytes.size() != sizeof word) return;
+    std::memcpy(&word, bytes.data(), sizeof word);
+    if (kind == MailKind::kSaveAll) {
+        word.from = static_cast<u8>(from);
+        Saving saving{word, 0};
+        for (u32 game = 1; game <= games(); ++game) {
+            if (loops_[game].stopped || loops_[game].quiet) continue;
+            box_.send_as(game, MailKind::kSaveAll, word);
+            saving.waits_for |= 1u << game;
+        }
+        savings_.push_back(saving);
+        return;
+    }
+    for (Saving& s : savings_)
+        if (s.word.id == word.id && s.word.from == word.from) {
+            s.waits_for &= ~(1u << from);
+            s.word.ok &= word.ok;
+        }
+}
+
+// What every game has handed over is on its way into the hub's files, or in them: who asked hears of it - with `flush` when
+// nothing is on its way any more. A game that stands does not answer, and is not waited for: what is its own was not saved.
+void Hub::tend_savings() {
+    std::erase_if(savings_, [&](Saving& s) {
+        for (u32 game = 1; game <= games(); ++game) {
+            if (!(s.waits_for >> game & 1) || !(loops_[game].stands || loops_[game].stopped || loops_[game].quiet)) continue;
+            s.waits_for &= ~(1u << game);
+            s.word.ok &= static_cast<u8>(!loops_[game].stands);
+        }
+        if (s.waits_for != 0 || (s.word.flush && files_.busy() != 0)) return false;
+        box_.send_as(s.word.from, MailKind::kSavedAll, s.word);
+        return true;
+    });
 }
 
 // ---------------------------------------------------------------------------- conducting

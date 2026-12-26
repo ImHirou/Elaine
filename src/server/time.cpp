@@ -16,6 +16,7 @@
 // clocks of a client that fell behind catch up by.
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/land.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 
@@ -114,8 +115,11 @@ void Game::save_time() {
     for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
     state->border = world_.border().settings();
+    state->forced = forced_.all();
     state->trader = custom_spawners_.trader.visits;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
+    // (ServerLevel.save: "if (noSave) return" - what a level keeps beside its chunks. world.json is level.dat's.)
+    if (UNLIKELY(!autosave_ && saves_.running.empty())) return;
     save_maps();
     save_poi();
     save_raids();
@@ -326,6 +330,9 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         }
         return;
     }
+    if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||
+        asked.type == cmd::Type::kTemplate)
+        return Land::suggest(asked, out);
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;

@@ -226,8 +226,8 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
     for (i32 z = cz - reach; z <= cz + reach; ++z)
         for (i32 x = cx - reach; x <= cx + reach; ++x)
             if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin) &&
-                !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin) &&
-                !(UNLIKELY(!tickets_.empty()) && ticketed(x, z)) && !arena_holds(x, z))
+                !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin) && !ticketed(x, z) &&
+                !arena_holds(x, z))
                 world_.forget(x, z);
 }
 
@@ -320,8 +320,36 @@ void Game::tend_tickets() {
     }
 }
 
+// ServerLevel.setChunkForced, of TicketType.FORCED - a ticket that no time ends: the chunk ticks from here on as one near a
+// player does, or does so no more. True: it was otherwise. (`/forceload`: who asks for one waits for it itself - "getChunk(x,
+// z)".)
+bool Game::force_chunk(i32 cx, i32 cz, bool on) {
+    if (!forced_.force(cx, cz, on)) return false;
+    for (i32 z = cz - ForcedChunks::kBlocks; z <= cz + ForcedChunks::kBlocks; ++z)
+        for (i32 x = cx - ForcedChunks::kBlocks; x <= cx + ForcedChunks::kBlocks; ++x)
+            if (world::Chunk* c = world_.find(x, z))
+                world_.simulate(*c, x == cx && z == cz ? (on ? 1 : -1) : 0, on ? 1 : -1, true);
+    if (!on) return true;
+    for (i32 ring = 0; ring <= ForcedChunks::kHeld; ++ring)
+        for (i32 z = cz - ring; z <= cz + ring; ++z)
+            for (i32 x = cx - ring; x <= cx + ring; ++x)
+                if (std::max(std::abs(x - cx), std::abs(z - cz)) == ring) world_.request(x, z);
+    return true;
+}
+
+// MinecraftServer.prepareLevels, "activateAllDeactivatedTickets": the chunks that were forced when the world was saved are there
+// before its first tick.
+void Game::load_forced(std::span<const i64> kept) {
+    for (const i64 key : kept) force_chunk(ForcedChunks::x_of(key), ForcedChunks::z_of(key), true);
+    for (const i64 key : kept) world_.load(ForcedChunks::x_of(key), ForcedChunks::z_of(key));
+}
+
 // Whether a ticket holds the chunk in the world (`its_own`: whether it is one of the ticket's in vanilla too).
-bool Game::ticketed(i32 cx, i32 cz, bool its_own) const {
+bool Game::held_by_ticket(i32 cx, i32 cz, bool its_own) const {
+    if (!forced_.empty()) {
+        const ForcedChunks::Reach reach = forced_.at(cx, cz);
+        if ((its_own ? reach.full : reach.held) != 0) return true;
+    }
     for (const Ticket& t : tickets_)
         if (std::max(std::abs(t.cx - cx), std::abs(t.cz - cz)) <= (its_own ? t.radius : t.held())) return true;
     return false;
@@ -334,7 +362,7 @@ bool Game::ticketed(i32 cx, i32 cz, bool its_own) const {
 bool Game::somebody_has(i32 cx, i32 cz) const {
     return world_.find(cx, cz) != nullptr &&
            (any_in_view(pcx_.data(), pcz_.data(), pview_.data(), static_cast<u32>(players_.size()), cx, cz, kLoadMargin) ||
-            (UNLIKELY(!tickets_.empty()) && ticketed(cx, cz, true)) || arena_holds(cx, cz));
+            ticketed(cx, cz, true) || arena_holds(cx, cz));
 }
 
 // A chunk that has just entered the world: the players that have it within their simulation distance, and the tickets. (All of
@@ -361,6 +389,11 @@ void Game::simulate_adopted(world::Chunk& c) {
         const i32 d = std::max(std::abs(c.x - t.cx), std::abs(c.z - t.cz));
         sim += d <= t.entities();
         block += d <= t.blocks();
+    }
+    if (UNLIKELY(!forced_.empty())) {
+        const ForcedChunks::Reach reach = forced_.at(c.x, c.z);
+        sim += reach.entities;
+        block += reach.blocks;
     }
     if (UNLIKELY(sim | block)) world_.simulate(c, sim, block, true);
 }
@@ -553,35 +586,35 @@ void Game::tend_chunks() {
     // (Of an end with a dragon: a chunk whose bytes have it waits its turn until they are not the last that do.)
     if (UNLIKELY(fight_ != nullptr)) tend_kept_dragon();
     const auto may = [&](const world::Chunk& c) { return LIKELY(fight_ == nullptr) || may_be_written(chunk_key(c.x, c.z)); };
-    world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
+    // (`/save-off`: "if (!this.level.noSave()) this.processUnloads(haveTime)" - none leaves, and none is written as its turn
+    // comes.)
+    const auto walk = [&](world::Chunk& c) {
         const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin) ||
-                            (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z)) || arena_holds(c.x, c.z);
+                            ticketed(c.x, c.z) || arena_holds(c.x, c.z);
         if (wanted) {
             c.idle_tick = 0;
         } else if (c.idle_tick == 0) {
             c.idle_tick = tick_ + 1;  // (+ 1: 0 says "wanted")
         } else if (tick_ + 1 - c.idle_tick >= idle_ticks) {
-            if (may(c)) leaving_.push_back(&c);
+            if (may(c)) c.unloading = true, leaving_.push_back(&c);
             return;
         }
-        if (tick_ - c.saved_tick >= save_every && may(c)) saving_.push_back(&c);
-    });
-    // What goes to disk beside a file that says it is there (Game::save_with_fight): in this loop, wherever the walk is.
-    if (UNLIKELY(save_now_)) {
+        if (tick_ - c.saved_tick >= save_every && may(c)) c.unloading = true, saving_.push_back(&c);
+    };
+    if (LIKELY(autosave_)) world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, walk);
+    // What goes to disk beside a file that says it is there (Game::save_with_fight), or because somebody said so (begin_saves):
+    // in this loop, wherever the walk is.
+    if (UNLIKELY(save_now_) && (autosave_ || !saves_.running.empty())) {
         save_now_ = false;
         world_.for_each([&](world::Chunk& c) {
-            if (c.saved_tick != world::Chunk::kSaveNow || std::find(leaving_.begin(), leaving_.end(), &c) != leaving_.end() ||
-                std::find(saving_.begin(), saving_.end(), &c) != saving_.end())
-                return;
+            if (c.saved_tick != world::Chunk::kSaveNow || c.unloading) return;
             if (may(c))
-                saving_.push_back(&c);
+                c.unloading = true, saving_.push_back(&c);
             else
                 save_now_ = true;  // (with one of the next loops)
         });
     }
     if (leaving_.empty() && saving_.empty()) return;
-    for (world::Chunk* c : leaving_) c->unloading = true;
-    for (world::Chunk* c : saving_) c->unloading = true;
     collect_entities(false);
     for (world::Chunk* c : saving_) {
         save_chunk(*c, false);
@@ -614,7 +647,8 @@ void Game::tend_chunks() {
 
 // Everything that is loaded goes to disk, and the caller waits until it is there: the server stops.
 void Game::save_world() {
-    save_time();  // (the hub writes world.json, and the players' files, which leaving has just handed it)
+    autosave_ = true;  // (MinecraftServer.stopServer: "level.noSave = false" of every level, ahead of saveAllChunks)
+    save_time();       // (the hub writes world.json, and the players' files, which leaving has just handed it)
     finish_poi();
     files_.finish();  // the maps' files, and that one
     if (!world_.persistent()) return;

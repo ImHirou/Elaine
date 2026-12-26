@@ -22,6 +22,7 @@
 #include "server/commands/command.hpp"
 #include "server/items/slot_source.hpp"
 #include "server/records/advancements.hpp"
+#include "worldgen/names.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 
@@ -227,10 +228,10 @@ bool local_double(Reader& r, u32 start, Coordinate& out, Error& err) {
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err) {
     Reader r{line, cursor};
     const u32 start = r.at;
-    const bool two = type == Type::kRotation || type == Type::kVec2;
+    const bool two = type == Type::kRotation || type == Type::kVec2 || type == Type::kColumnPos;
     const u32 parts = two ? 2 : 3;
     const std::string_view incomplete = type == Type::kRotation ? "argument.rotation.incomplete"
-                                        : type == Type::kVec2   ? "argument.pos2d.incomplete"
+                                        : two                   ? "argument.pos2d.incomplete"
                                                                 : "argument.pos3d.incomplete";
     out.local = !two && r.can_read() && r.peek() == '^';
     if (two && !r.can_read()) {
@@ -246,14 +247,14 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
             }
             ++r.at;
         }
-        const bool ok = out.local                 ? local_double(r, start, out.c[i], err)
-                        : type == Type::kBlockPos ? world_int(r, out.c[i], err)
+        const bool ok = out.local                                             ? local_double(r, start, out.c[i], err)
+                        : type == Type::kBlockPos || type == Type::kColumnPos ? world_int(r, out.c[i], err)
                         : type == Type::kRotation
                             ? world_double(r, false, out.c[i], err)
                             : world_double(r, i != 1 || two, out.c[i], err);  // x and z are centred, y is not
         if (!ok) return false;
     }
-    if (type == Type::kVec2) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
+    if (type == Type::kVec2 || type == Type::kColumnPos) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
         out.c[2] = out.c[1];
         out.c[1].relative = true, out.c[1].value = 0.0;
     }
@@ -1433,6 +1434,28 @@ bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, st
     if (!resource_or_id<SlotSource>(r, "minecraft:slot_source", &read_slot_source, out, err)) return false;
     cursor = r.at;
     return true;
+}
+
+bool parse_feature(std::string_view line, u32& cursor, std::string& name, i32& row, Error& err) {
+    // (As resource_or_id reads it. The registry is vanilla's own, and full.)
+    Reader word{line, cursor};
+    word.skip_whitespace();
+    const u32 from = word.at;
+    if (Error none; read_identifier(word, name, none) && word.at != from) {
+        const u32 found = name.starts_with("minecraft:") ? worldgen::find_feature(std::string_view(name).substr(10)) : ~0u;
+        if (found == ~0u) {
+            err = here(word, tr("argument.resource_or_id.no_such_element").arg(name).arg("minecraft:worldgen/feature"));
+            return false;
+        }
+        row = static_cast<i32>(found);
+        cursor = word.at;
+        return true;
+    }
+    Reader r{line, cursor};
+    std::vector<u8> tag;
+    if (!parse_nbt(r.s, r.at, false, tag, err)) return false;
+    err = here(r, tr("argument.resource_or_id.failed_to_parse").arg("This server places a feature by its name alone"));
+    return false;
 }
 
 bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err) {

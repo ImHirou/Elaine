@@ -206,7 +206,7 @@ bool Game::load_fight() {
 }
 
 void Game::save_fight() {
-    if (!fight_ || !fight_->unsaved) return;
+    if (!fight_ || !fight_->unsaved || UNLIKELY(!autosave_ && saves_.running.empty())) return;
     const std::string dir = info_.chunk_dir(dimension_);
     if (dir.empty()) return;
     base::ByteBuf out;

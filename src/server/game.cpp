@@ -262,6 +262,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn(true, true);
+    load_forced(world.kept.forced[dimension]);
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
@@ -396,7 +397,9 @@ void Game::run() {
         block_ns += base::now_ns() - t_blocks;
         broadcast_changes();
         settle_debts();  // ...and behind them what is owed: of block entities, and what entities show
-        tend_chunks();   // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        if (UNLIKELY(!saves_.waiting.empty())) begin_saves();
+        tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
+        if (UNLIKELY(!saves_.running.empty())) tend_saves();
         const u64 t1 = base::now_ns();
         prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
@@ -634,6 +637,14 @@ void Game::read_mail() {
                       case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
+                      case MailKind::kSaveAll:
+                      case MailKind::kSavedAll: {
+                          SaveWord word;
+                          if (bytes.size() != sizeof word) break;
+                          std::memcpy(&word, bytes.data(), sizeof word);
+                          hear_save(kind, word);
+                          break;
+                      }
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
                       default: break;
@@ -1810,6 +1821,7 @@ void Game::autosave_players() {
     if (UNLIKELY(!ents_.riding.none()) && tick_ % ticks_of(1) == 0) keep_vehicles();
     if (++autosave_at_ >= players_.size()) autosave_at_ = 0;
     if (tick_ - players_[autosave_at_].saved_tick < ticks_of(s_.autosave_seconds)) return;
+    // (`/save-off`: a player whose vehicle is to be in a chunk's bytes first waits for those, and they for `/save-on`.)
     if (LIKELY(vehicle_let_go(autosave_at_))) mail_player(autosave_at_);
 }
 
@@ -2097,6 +2109,7 @@ void Game::hear_number(Setting setting, i64 value) {
                 for (u32 pi = 0; pi < players_.size(); ++pi) set_game_mode(pi, default_mode_);
             break;
         case Setting::kIdleTimeout: idle_timeout_ = static_cast<i32>(value); break;
+        case Setting::kAutosave: autosave_ = value != 0; break;
         case Setting::kTickRate:  // ServerTickRateManager.setTickRate: everyone is told
             rate_.set_rate(std::bit_cast<float>(static_cast<u32>(value)));
             broadcast(cb::TickingState{rate_.rate, rate_.frozen});

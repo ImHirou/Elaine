@@ -113,8 +113,8 @@ enum class Type : u8 {
     // the identifier in `text`, `flag` for a tag. Whether there is one of that name is the command's to say;
     // the server suggests them (a client has no list of structures).
     kStructure,
-    // biome_or_tag, poi_or_tag: the same of a biome and of a point of interest (ResourceOrTagArgument, which
-    // vanilla looks up as it reads). Read as written, looked up nowhere: for the commands that are named and refused.
+    // biome_or_tag, poi_or_tag: a biome or a point of interest, or "#" and a tag of them (ResourceOrTagArgument, which looks
+    // them up as it reads). `text`, `flag` for a tag.
     kBiomeOrTag,
     kPoiOrTag,
     // dimension: the name of a dimension (DimensionArgument: an identifier as it is read - whether there is such a
@@ -148,7 +148,22 @@ enum class Type : u8 {
     // server suggests the criteria of the advancement the line names.
     kAdvancement,
     kCriterion,
+    // ---- the land's (server/commands/land.hpp)
+    kColumnPos,  // column_pos: x and z, whole numbers or "~" and what is added (ColumnPosArgument); as vec2 has them in `coords`
+    kBiome,      // biome: a biome (ResourceArgument over minecraft:worldgen/biome), its id in `integer`
+    // feature: a feature by its name (ResourceOrIdArgument over minecraft:worldgen/feature), its row in `integer`. (One that is
+    // written out as SNBT is refused.)
+    kFeature,
+    // structure_key, template_pool, template: the name of a structure, a template pool, a template. Whether there is one of that
+    // name is the command's to say; the server suggests them.
+    kStructureKey,
+    kTemplatePool,
+    kTemplate,
+    kTemplateRotation,  // template_rotation, template_mirror: Rotation and Mirror by their names, the ordinal in `integer`
+    kTemplateMirror,
 };
+inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
+inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
 
@@ -552,6 +567,8 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
 // SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.
 bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out, Error& err);
 bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err);
+// ...and its feature(): the name, and its row of the features' table.
+bool parse_feature(std::string_view line, u32& cursor, std::string& name, i32& row, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 

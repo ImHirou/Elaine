@@ -4,9 +4,8 @@
 //
 //   LevelChunkSection.fillBiomesFromNoise   "this.biomes.recreate()", then every cell, x by y by z
 //   PalettedContainer.recreate              a new one of the first entry the old palette had, whether a cell has it or not
-//   LinearPalette.idFor, onResize           a palette of 1, 2, 4, 8 entries; one that is full makes room for twice as many: what
-//   the
-//                                           cells hold by then, in the order of the cells, and the new one behind it
+//   LinearPalette.idFor, onResize           a palette of 1, 2, 4, 8 entries; one that is full makes room for twice as many:
+//                                           what the cells hold by then, in their order, and the new one behind it
 //   (more than eight: the registry's own ids, and no palette)
 #pragma once
 
@@ -25,7 +24,9 @@ class BiomeFill {
         u32 at = 0;
         while (at < made_.count && made_.palette[at] != biome) ++at;
         if (at == made_.count) {
-            if (made_.count == room_ && room_ <= 8) {
+            if (made_.count == room_) {
+                // (As many as there are cells, each in one: this cell gives up its own, and there is room again.)
+                if (room_ == 64) made_.index[cell] = made_.index[cell ^ 1];
                 grow();
                 at = made_.count;
             }

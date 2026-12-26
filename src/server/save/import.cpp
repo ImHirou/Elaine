@@ -862,6 +862,24 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 std::fabs(border.center_z) <= world::Border::kMaxCenter;
         if (whole) info.kept.borders[d] = border;
     }
+    // The chunks that are forced (TicketStorage's saved data, a dimension's own: "tickets", each a "chunk_pos" beside Ticket's
+    // fields). A portal's, which would be there for some seconds more, is not taken.
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        std::vector<u8> ticket_bytes;
+        nbt::Doc ticket_doc;
+        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
+                         ticket_bytes, ticket_doc))
+            continue;
+        const nbt::Tag tickets = ticket_doc.root().get("data").get("tickets");
+        if (tickets.type != nbt::kList) continue;
+        for (const nbt::Tag ticket : tickets.elements()) {
+            if (ticket.type != nbt::kCompound) continue;
+            const nbt::Tag type = ticket.get("type");
+            i32 at[2];
+            if (type.type == nbt::kString && type.str() == "minecraft:forced" && ints_of(ticket.get("chunk_pos"), at))
+                keep_forced(info.kept.forced[d], at[0], at[1]);
+        }
+    }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
     // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
     // of this one.)

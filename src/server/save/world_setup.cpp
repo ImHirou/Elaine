@@ -212,6 +212,17 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             number("size", to.size), number("lerp_target", to.lerp_target);
             to.lerp_time = whole("lerp_time", INT64_MAX, 0);
         }
+        // The chunks that are forced: by the dimension's name, each as [x, z]. (One beyond where a player may be is none.)
+        yyjson_val* forced = yyjson_obj_get(root, "forced_chunks");
+        for (u32 d = 0; d < kDimensionCount; ++d) {
+            usize at, count;
+            yyjson_val* chunk;
+            yyjson_arr_foreach(yyjson_obj_getn(forced, kDimensions[d].name.data(), kDimensions[d].name.size()), at, count,
+                               chunk) {
+                yyjson_val *x = yyjson_arr_get(chunk, 0), *z = yyjson_arr_get(chunk, 1);
+                if (yyjson_is_int(x) && yyjson_is_int(z)) keep_forced(out.kept.forced[d], yyjson_get_sint(x), yyjson_get_sint(z));
+            }
+        }
     }
     if (ok) {  // the game rules: one that is none, or is what it may not be, is as if nobody had set it
         usize at, count;
@@ -359,6 +370,19 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_obj_add_real(doc, border, "lerp_target", b.lerp_target);
         const std::string_view name = kDimensions[d].name;
         yyjson_mut_obj_add(borders, yyjson_mut_strncpy(doc, name.data(), name.size()), border);
+    }
+    yyjson_mut_val* forced = nullptr;
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        if (kept.forced[d].empty()) continue;
+        if (!forced) forced = yyjson_mut_obj_add_obj(doc, root, "forced_chunks");
+        yyjson_mut_val* chunks = yyjson_mut_arr(doc);
+        for (const i64 key : kept.forced[d]) {
+            yyjson_mut_val* chunk = yyjson_mut_arr_add_arr(doc, chunks);
+            yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::x_of(key));
+            yyjson_mut_arr_add_int(doc, chunk, ForcedChunks::z_of(key));
+        }
+        const std::string_view name = kDimensions[d].name;
+        yyjson_mut_obj_add(forced, yyjson_mut_strncpy(doc, name.data(), name.size()), chunks);
     }
     if (std::ranges::find(kept.rules.has, true) != std::end(kept.rules.has)) {
         yyjson_mut_val* rules = yyjson_mut_obj_add_obj(doc, root, "game_rules");
