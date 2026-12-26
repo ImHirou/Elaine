@@ -29,8 +29,7 @@ namespace entity_type = proto::gen::entity_type;
 // EntityType.loadEntityRecursive, of an entity generation left as a tag, and of who rides it. False: nothing was made of
 // it, and it is still to be made. `made`: its slot, where that is wanted.
 bool Game::make_generated_entity(nbt::Tag tag, u32* made) {
-    const nbt::Tag id = tag.get("id");
-    const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+    const u32 type = entity_type_of(tag.get("id"));
     double at[3] = {};
     // (A player is made of no tag, whatever a file says: EntityTypes.PLAYER is "Builder.createNothing(MobCategory.MISC)".)
     // (Of what does not live, the crystal of a spike of the end is made, a mineshaft's cart with its chest, and what hangs: the
@@ -47,9 +46,7 @@ bool Game::make_generated_entity(nbt::Tag tag, u32* made) {
     const nbt::Tag riders = tag.get("Passengers");
     if (riders.type == nbt::kList)
         for (const nbt::Tag rider : riders.elements())
-            if (const nbt::Tag who = rider.get("id"); who.type == nbt::kString)
-                if (const u32 its = world::find_entity_type(nbt::to_utf8(who.str())); its != world::kNoId && !can_spawn(its))
-                    return true;
+            if (const u32 its = entity_type_of(rider.get("id")); its != world::kNoId && !can_spawn(its)) return true;
     if (ents_.full()) return false;
     std::string why;
     // (By the UUID it has, if it was ever saved: an import's.)

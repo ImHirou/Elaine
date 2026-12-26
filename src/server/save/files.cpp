@@ -141,11 +141,12 @@ void Files::write_done(base::Task& t) {
     delete job;
 }
 
-bool file_there(const std::string& path, std::vector<u8>& bytes) {
+bool file_there(const std::string& path, std::vector<u8>& bytes, usize most) {
     bytes.clear();
     const base::File file = base::open_file(path.c_str(), base::kOpenRead);
     if (file == base::kNoFile) return !base::file_missing();
-    const i64 size = base::file_size(file);
+    i64 size = base::file_size(file);
+    if (size > 0 && static_cast<usize>(size) > most) size = 0;
     if (size > 0) bytes.resize(static_cast<usize>(size));
     if (size > 0 && !base::pread_all(file, bytes.data(), bytes.size(), 0)) bytes.clear();
     base::close_file(file);

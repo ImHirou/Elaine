@@ -33,8 +33,10 @@ format of ours (`what-is-kept-on-disk.md`), and an imported world has to be of t
 ## What is said
 
 `Said` is a list of (kind, name, how often): a template older than the first step, an entity's or a block entity's id its version does not
-have, a text that is no JSON, a number that is no effect. Whoever reads a pack hands one `Said` to every template of it and says each line
-once. Nothing is an error: what is not understood is placed as it is, as vanilla does.
+have, a text that is no JSON, a number that is no effect. The log has of a pack one line a kind,
+with the first such name. Nothing is an error: what is not understood is placed as it is, as vanilla does.
+
+**Who calls it**: `server::Templates::read`, for every file of the world's `generated/` and of a pack, whoever wants it (`game-tests.md`, "By name").
 
 ## When the version moves
 
@@ -54,8 +56,8 @@ once. Nothing is an error: what is not understood is placed as it is, as vanilla
 - `tests/unit/packs/upgrade_test.cpp`: each step with the tag before and after; a template over ten versions; tags of the wrong kind, tags as
   deep as they may be.
 - **Against vanilla**: `compare.py records_probe -k upgrade`. The probe writes templates of its own making as old versions wrote them, one case or
-  more a step, places each on both servers and asks for what stands there. While a server of ours reads no templates of a world or a pack
-  yet, its part `upgrade_files` holds the library to vanilla by itself: `python3 tools/vanilla/record_steps/upgrade.py write <old>` writes the templates, a
+  more a step, places each on both servers and asks for what stands there. Its part `upgrade_files` holds the library to vanilla by itself, without a
+  server of ours: `python3 tools/vanilla/record_steps/upgrade.py write <old>` writes the templates, a
   small program puts each through `structure` into `<now>`, and `UPGRADE_FILES=<now> compare.py records_probe -k upgrade_files` places both on vanilla, which
   has to say the same of the two.
 - The packs themselves (`.cache/packs`, never in git): every template goes through, and what comes out names no block, item, component or

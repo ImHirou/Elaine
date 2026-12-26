@@ -83,6 +83,8 @@ class Resources {
     // ResourceManager.getResourceStack of one file. Empty: there is none.
     std::span<const Resource> stack(std::string_view space, std::string_view path) const;
 
+    // Whose files it is one of, for who reads it later than this is there (server/packs/templates.hpp).
+    std::shared_ptr<const PackFiles> files_of(const Resource& r) const { return open_[r.pack]; }
     // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's - or
     // nobody's, where it is the jar's own.)
     bool read(const Resource& r, std::string& bytes, std::string& why) const {
@@ -92,6 +94,7 @@ class Resources {
 
     // It is the jar's own file: what stands in it is what this server's tables were made of.
     bool own(const Resource& r) const { return static_cast<i32>(r.pack) == own_; }
+    bool has_own() const { return own_ >= 0; }  // the jar's are among them, as they are but in a test
     // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or has touched one of the
     // tags that the jar's files of it name - else the generated tables are what there is. It is asked by the names of files, and
     // says yes too often rather than once too seldom (a pack that says of a tag what the jar's says).
@@ -109,7 +112,7 @@ class Resources {
 
     std::vector<Pack> packs_;
     i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them (a test)
-    std::vector<std::unique_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
+    std::vector<std::shared_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
     std::map<Key, std::vector<Resource>> files_;
     mutable Allowance may_;
 };

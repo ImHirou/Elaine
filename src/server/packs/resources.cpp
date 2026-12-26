@@ -53,7 +53,7 @@ void Resources::push(u32 number) {
     const Pack& pack = packs_[number];
     std::string why;
     may_.of(number);
-    auto files = std::make_unique<PackFiles>();
+    auto files = std::make_shared<PackFiles>();
     if (!pack.archive) {
         files->open_folder(pack.path);
     } else if (!files->open_archive(pack.path, may_, why)) {

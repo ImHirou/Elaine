@@ -127,6 +127,13 @@ void Dimension::paste_ticks(std::span<const LevelTicks::Copied> ticks, i32 dx, i
     }
 }
 
+void Dimension::clear_ticks(const i32 lo[3], const i32 hi[3]) {
+    ticks_.clear_running(lo, hi);
+    for (i32 cx = lo[0] >> 4; cx <= hi[0] >> 4; ++cx)
+        for (i32 cz = lo[2] >> 4; cz <= hi[2] >> 4; ++cz)
+            if (Chunk* c = map_.find(cx, cz)) ticks_.clear_waiting(*c, lo, hi);
+}
+
 void Dimension::put_biomes(Chunk& c, u32 section, const BiomeFill& fill) {
     u16 one = 0;
     const BiomeSection made = fill.take(one);

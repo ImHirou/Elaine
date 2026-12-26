@@ -116,7 +116,9 @@ inline bool in_spawnable_bounds(i32 x, i32 y, i32 z) {
 // server/save/entity_tags.cpp reads).
 void put_block_state(nbt::Writer& w, std::string_view name, world::BlockState state);
 void put_uuid(nbt::Writer& w, std::string_view name, Uuid id);
-bool block_state_of(nbt::Tag state, world::BlockState& out);  // false: no block of that name
+// False: no block of that name. (Where a file is older than 26.x the two are its "Name" and its "Properties".)
+bool block_state_of(nbt::Tag state, world::BlockState& out, std::string_view id_key = "id",
+                    std::string_view properties_key = "properties");
 // EntityType.CODEC, of an `id`: an identifier, minecraft's own where it names no namespace. world::kNoId: none is called that.
 u32 entity_type_of(nbt::Tag id);
 bool uuid_of(nbt::Tag tag, Uuid& out);  // false: no four ints

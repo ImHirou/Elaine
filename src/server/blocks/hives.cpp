@@ -508,6 +508,9 @@ void Game::tick_hives() {
                     const bool nectar = bool_or(bee_tag(leaving, doc), "HasNectar", false);
                     if (release_bee(pos, state, leaving, nectar ? BeeRelease::kHoneyDelivered : BeeRelease::kBeeReleased,
                                     hives_[i]) != kNone) {
+                        // (Its honey was set, and somebody beside it told of that: a structure block may have laid another block
+                        // where the hive was - or another hive -, and this one's bees are gone with it.)
+                        if (UNLIKELY(hives_[i].gadget != gadget || k >= hives_[i].bees.size())) break;
                         hives_[i].bees.erase(hives_[i].bees.begin() + static_cast<std::ptrdiff_t>(k));
                         changed = true;
                         continue;

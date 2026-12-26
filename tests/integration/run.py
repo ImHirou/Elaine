@@ -9287,7 +9287,6 @@ def game_master_blocks(srv: Server):
     for part in ('mode: "SAVE"', "posX: -1", "posY: 1", "posZ: 3", "sizeX: 3", "sizeY: 3", "sizeZ: 3", 'name: "minecraft:house"'):
         assert part in got, (part, got)
     assert changed.get((6, -60, 2)) == ST + 0     # (its block takes its mode: save)
-    assert structure(1, "house") == [tr("structure_block.save_failure", "minecraft:house")]
     assert structure(0, "") == [tr("structure_block.invalid_structure_name", "")]
     assert structure(0, "Bad Name") == [tr("structure_block.invalid_structure_name", "Bad Name")]
 
@@ -9301,12 +9300,12 @@ def game_master_blocks(srv: Server):
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:nothing"))
     collect(a)
     assert a.test_statuses[-1] == ({"translate": "test_instance.description.no_test", "color": "red"}, None), a.test_statuses[-1]
-    # ...set, it keeps what it was set to; run, it says it has no structure to run it in.
+    # ...set, it keeps what it was set to; run, it says that nothing runs one here yet.
     a.mark_chat_read()
     a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(6) + data_of("minecraft:always_pass"))
     collect(a)
     said = a.recv_pending_chat()
-    assert len(said) == 1 and said[0]["translate"] == "test_instance_block.error.no_test_structure", said
+    assert said == [{"text": "Tests are not run by this server yet", "color": "red"}], said
     got = data((2, -60, 6))
     assert 'test: "minecraft:always_pass"' in got and "size: [I; 1, 1, 1]" in got, got
 
