@@ -304,6 +304,8 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
             e->source.uuid = ents_.uuid[cart];
         }
     }
+    // Who is only asked whom it has tells the source nothing: its answer does not wait for a game that is slow to read this.
+    if (e->kind == Errand::kFind) e->source.listener.reset();
     box_.send(kHub, MailKind::kErrand, {}, std::move(e));
 }
 
