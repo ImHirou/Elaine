@@ -6,7 +6,8 @@ What is in which file. The short map is in AGENTS.md.
 src/base/     types.hpp (u8..u64, LIKELY, DCHECK; Java's sums of ints and longs that wrap: java_add, java_sub, java_mul),
               among.hpp (is an id in a generated, sorted table), each_once.hpp (a list read as the LinkedHashSet it stands for), buf.hpp (ByteBuf, BufPool), spsc.hpp (lock-free queues), log, clock,
               platform.hpp (what the operating system is asked for - files, waits, the console's input, the request to
-              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), cgroup.hpp (what
+              stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), sanitizers.cpp (what a build
+              with sanitizers does at what it finds: in every executable of one, not in the library), cgroup.hpp (what
               Linux says of a process's share of the processors, read), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may

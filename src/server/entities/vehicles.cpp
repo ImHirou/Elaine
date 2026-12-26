@@ -6,6 +6,7 @@
 
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/items/loot.hpp"
 #include "server/mobs/piglins.hpp"
 #include "server/records/criteria.hpp"
 
@@ -94,8 +95,8 @@ Hold& Game::make_hold(u32 slot, u8 size) {
 }
 
 // unpackChestVehicleLootTable: by the seed it names, or without one by the world's sequence of the table, with ORIGIN where it
-// stands. (Nobody has any luck in a chest here, whoever opens it; and a map in one leads nowhere: what a chest's leads to is
-// searched for by its block - unpack_loot.)
+// stands ("this.position()") and, of a player, "withLuck(player.getLuck()).withParameter(THIS_ENTITY, player)". (A map in one leads
+// nowhere: what a chest's leads to is searched for by its block - unpack_loot.)
 void Game::unpack_hold(u32 slot, u32 pi) {
     Hold* const h = holds_.find(slot);
     if (!h || LIKELY(h->keep == kNone)) return;
@@ -108,9 +109,11 @@ void Game::unpack_hold(u32 slot, u32 pi) {
     if (pi != kNone && !name.empty()) Criteria::player_generates_container_loot(*this, pi, name);
     drop_kept(h->keep);  // setContainerLootTable(null)
     const u32 row = ents_.by_slot(slot);
-    if (!name.empty())
-        fill_loot(name, seed, {floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, h->items, nullptr,
-                  nullptr, h->size);
+    if (name.empty()) return;
+    loot::Params given;
+    given.at(ents_.x[row], ents_.y[row], ents_.z[row]);
+    if (pi != kNone) given.self = pi, given.luck = luck_of(pi);
+    fill_loot(name, seed, given, h->items, nullptr, nullptr, h->size);
 }
 
 // ServerPlayer.openMenu, of a ContainerEntity: a chest's three rows, or a hopper's five places, under the name the entity goes by

@@ -109,9 +109,10 @@ The whole of them; AGENTS.md has the gate.
   mended, not run until it passes. (Why it failed stands above its `FAIL` line.)
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
-  Undefined behaviour is a failure there: run.py starts the server, and `tools/check.py` the unit tests, with
-  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1` where nothing else is set. Without that a build with sanitizers says
-  what it found and goes on, and what it said of a scenario that passes goes with that server's log.
+  Undefined behaviour is a failure there: whatever is built with sanitizers ends at it, and looks for leaks as it ends
+  (`src/base/sanitizers.cpp`; `ASAN_OPTIONS` and `UBSAN_OPTIONS` stand over that). What is wrong with a number - an overflow, a shift, an
+  index - is said in words; a null or misaligned pointer, or one past its object, is a trap: "AddressSanitizer: ILL", and the stack
+  under it names the line (`MC_SANITIZE_TRAP` in CMakeLists.txt: what the words of those cost; `OFF` has them).
   That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
   exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
   (The dev build leaves the sanitizers off the terrain's arithmetic - noise, density, cells, biomes, aquifers, the

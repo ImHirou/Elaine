@@ -242,12 +242,8 @@ struct ClassCode<Panda> {
             });
         g.wake(slot);
         if (!g.mob_drops_) return;
-        loot::Drop drops[loot::kMaxDrops];
         const double x = g.ents_.x[row], y = g.ents_.y[row], z = g.ents_.z[row];
-        const u32 n = g.mob_loot(row, gen::loot::kPandaSneeze, nullptr, drops);
-        for (u32 i = 0; i < n; ++i)
-            if (drops[i].count > 0)
-                g.spawn_item(loot::stack_of(drops[i]).with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
+        for (ItemStack& stack : g.mob_loot(row, gen::loot::kPandaSneeze)) g.spawn_item(std::move(stack), x, y, z, 10);
     }
 
     // handleEating: one that sits with something in its paws begins to eat it, and is at it for five seconds or so. What of that

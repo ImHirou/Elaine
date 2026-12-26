@@ -92,6 +92,7 @@ def load_structures() -> dict[str, int]:
 
 
 IDS = load_ids()
+NAMES = {state: {i: name for name, i in ways["cb"].items()} for state, ways in IDS.items() if "cb" in ways}     # ...and what comes, by its id
 META = load_meta()
 BLOCK = _constants("blocks.hpp", "proto::gen::block")   # default block state id per block: BLOCK["kStone"]
 ITEM = _constants("items.hpp", "proto::gen::item")      # item registry id: ITEM["kStone"]
@@ -244,18 +245,26 @@ def mc_str(s: str) -> bytes:
 
 
 class Reader:
+    # (A run of all scenarios reads some hundred million numbers with these: the ones that packets are made of are written out.)
+    __slots__ = ("d", "i")
+
     def __init__(self, data: bytes):
         self.d = data
         self.i = 0
 
     def take(self, n: int) -> bytes:
-        if self.i + n > len(self.d):
-            raise AssertionError(f"short packet: want {n} bytes at {self.i}, have {len(self.d)}")
-        out = self.d[self.i:self.i + n]
-        self.i += n
-        return out
+        i = self.i
+        end = i + n
+        if end > len(self.d):
+            raise AssertionError(f"short packet: want {n} bytes at {i}, have {len(self.d)}")
+        self.i = end
+        return self.d[i:end]
 
     def varint(self) -> int:
+        d, i = self.d, self.i
+        if i < len(d) and d[i] < 0x80:      # (one byte: nearly every one)
+            self.i = i + 1
+            return d[i]
         v = 0
         for shift in range(0, 35, 7):
             b = self.take(1)[0]
@@ -273,10 +282,16 @@ class Reader:
                 return v - (1 << 64) if v >> 63 else v
         raise AssertionError("varlong too long")
 
-    def u8(self) -> int: return self.take(1)[0]
+    def u8(self) -> int:
+        i = self.i
+        if i >= len(self.d):
+            self.take(1)        # (which says how short it is)
+        self.i = i + 1
+        return self.d[i]
+
     def i8(self) -> int: return struct.unpack(">b", self.take(1))[0]
     def u32(self) -> int: return struct.unpack(">I", self.take(4))[0]
-    def bool(self) -> bool: return self.take(1)[0] != 0
+    def bool(self) -> bool: return self.u8() != 0
     def i16(self) -> int: return struct.unpack(">h", self.take(2))[0]
     def i32(self) -> int: return struct.unpack(">i", self.take(4))[0]
     def i64(self) -> int: return struct.unpack(">q", self.take(8))[0]
@@ -333,6 +348,22 @@ class Reader:
         assert self.i == len(self.d), f"{len(self.d) - self.i} trailing bytes"
 
 
+_READ: dict[tuple, object] = {}
+
+
+def read_once(read, r: Reader):
+    """read(r), of a packet that is the same for thousands of clients - the registries, the tags, the tree of commands: most of what a
+    join costs one -, and nothing of it left. The same bytes are read once: whoever comes after is given what was made of them
+    then, and so nobody may change it. (run.py has read them before it forks for its scenarios.)"""
+    body = bytes(r.d[r.i:])
+    if (read, body) not in _READ:
+        made = read(r)
+        r.done()
+        _READ[(read, body)] = made
+    r.i = len(r.d)
+    return _READ[(read, body)]
+
+
 # ----------------------------------------------------------------------------- NBT
 #
 # Tags as Python values, both ways, written from NbtIo and the TagTypes of the jar. A string is
@@ -352,7 +383,7 @@ class LongArray(tuple): pass
 
 def _mutf8_decode(b: bytes) -> str:
     """DataInput.readUTF: UTF-16 units in one, two or three bytes each."""
-    if not b or (max(b) < 0xED and 0xC0 not in b):      # as in UTF-8, but for NUL and from the surrogates' bytes on
+    if b.isascii() or (max(b) < 0xED and 0xC0 not in b):      # as in UTF-8, but for NUL and from the surrogates' bytes on
         return b.decode()
     units = []
     i = 0
@@ -1738,8 +1769,7 @@ class Client:
             body = frame
         r = Reader(body)
         pid = r.varint()
-        names = IDS[self.state]["cb"]
-        name = next((k for k, v in names.items() if v == pid), None)
+        name = NAMES[self.state].get(pid)
         assert name is not None, f"unknown {self.state} packet id {pid:#x}"
         if self.order is not None and self.state == "play" and name != "waypoint":     # (a bar's come as a tick ends: waypoint_log)
             self.order.append(name)
@@ -1866,17 +1896,11 @@ class Client:
         while True:
             got, r = self.recv()
             if got == "registry_data":
-                key = r.str()
-                entries = []
-                for _ in range(r.varint()):
-                    entries.append(r.str())
-                    assert not r.bool(), f"{key}: unexpected inline NBT"
-                r.done()
+                key, entries = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key] = entries
             elif got == "update_tags":
-                cfg["tags"] = self.tags = read_tags(r)
-                r.done()
+                cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":
                 r.done()
                 break
@@ -1900,6 +1924,16 @@ def read_tags(r) -> dict:
             name = r.str()
             tags[key][name] = [r.varint() for _ in range(r.varint())]
     return tags
+
+
+def _read_registry(r: Reader) -> tuple[str, list]:
+    """registry_data: the registry, and its entries by name - each without its value, which is the client's own (select_known_packs)."""
+    key = r.str()
+    entries = []
+    for _ in range(r.varint()):
+        entries.append(r.str())
+        assert not r.bool(), f"{key}: unexpected inline NBT"
+    return key, entries
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did
@@ -2756,7 +2790,7 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         r.i64()  # seed
         r.done()
     elif name == "commands":
-        self.commands = parse_commands(r)
+        self.commands = read_once(parse_commands, r)
         return
     elif name == "stop_sound":   # ClientboundStopSoundPacket: bit 0 a source follows, bit 1 a sound
         flags = r.u8()

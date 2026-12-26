@@ -151,6 +151,28 @@ TEST(MobPickup, WhatAStackMakesOfAnAttribute) {
     EXPECT_EQ(given[1].id, "a:c");
 }
 
+// Whoever is in creative mode says how many modifiers a stack has. So many bytes of them are read, whichever slot they are for,
+// and what is behind them gives nothing.
+TEST(MobPickup, AStackOfFiftyThousandModifiersGivesAFew) {
+    base::ByteBuf value;
+    value.commit(proto::put_varint(value.reserve(16), 50000));
+    for (u32 i = 0; i < 50000; ++i) {
+        u8* p = value.reserve(64);
+        p = proto::put_str(proto::put_varint(p, attr::kAttackDamage), "a:" + std::to_string(i));
+        p = proto::put_varint(proto::put_varint(proto::put_varint(proto::put_f64(p, 1.0), 0), 0), 0);
+        value.commit(p);
+    }
+    item::PatchBuilder b;
+    b.set(comp::kAttributeModifiers, {value.data, value.len});
+    const ItemStack heavy = built(it::kStick, b);
+    ASSERT_FALSE(heavy.empty());
+    std::vector<item::Given> given;
+    item::item_modifiers(heavy, eq::kMainhand, given);
+    EXPECT_GT(given.size(), 100u);
+    EXPECT_LT(given.size(), item::kMostModifierBytes / 15);  // (fifteen bytes is the shortest there is)
+    EXPECT_EQ(given.back().id, "a:" + std::to_string(given.size() - 1));
+}
+
 // AbstractSkeleton.getPreferredWeaponType: a bow before any sword - of a wither skeleton: null, the harder hit.
 TEST(MobPickup, ASkeletonWouldRatherHaveABow) {
     const ItemStack bow(it::kBow, 1), sword(it::kNetheriteSword, 1), stick(it::kStick, 1);

@@ -153,17 +153,104 @@ def loot_comes_out_of_what_the_line_names(srv: Server):
 
 
 @test()
+def loot_a_stack_of_too_many_modifiers_stops_nobody(srv: Server):
+    """`attribute_modifiers` of a stack that a client in creative mode made up: twenty thousand of one attribute. In the hand and out of
+    it, tick after tick, the game goes on; those that count are as many as a command may put on anybody."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    damage = mc.ATTRIBUTE["kAttackDamage"]
+    many = b"".join(varint(damage) + mc.mc_str(f"a:{i}") + struct.pack(">d", 1.0) + varint(0) + varint(0) + varint(0) for i in range(20000))
+    stack = mc.item_stack(I["kStick"], 1, {"kAttributeModifiers": varint(20000) + many})
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + stack)
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kStick"], 1))
+    settle(a)
+    assert a.slots[36] is None or a.slots[36][0] == I["kStick"]
+    for i in range(40):
+        a.send("set_carried_item", struct.pack(">h", i % 2))
+        settle(a, ticks=1)
+    a.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, ticks=4)
+    make_op(srv, a, "Alice")
+    said = run_command(a, "attribute @s attack_damage get")["said"][0]
+    assert said["translate"] == "commands.attribute.value.get.success", said
+    worth = float(said["with"][-1])
+    assert 100 < worth < 400, worth
+    a.send("set_carried_item", struct.pack(">h", 1))
+    settle(a, ticks=4)
+    assert float(run_command(a, "attribute @s attack_damage get")["said"][0]["with"][-1]) == 1.0
+
+
+@test()
+def loot_comes_to_an_end(srv: Server):
+    """What a line may cost has an end: a table that rolls for ever, a modifier that draws for ever, stacks past counting to put down are
+    refused in words of ours, nobody is given a part of it, and the game goes on. What a player may carry is what /give gives."""
+    a = wet_start(srv)
+    much = "! That is more to draw than one command may here"
+    for table in ("{pools:[{rolls:2147483647,entries:[{type:item,name:stone}]}]}",
+                  "{pools:[{rolls:2147483647,entries:[{type:empty,condition:{type:all_of,terms:[%s]}}]}]}" % ",".join(["{type:random_chance,chance:2f}"] * 300),
+                  "{pools:[{rolls:9,entries:[{type:item,name:stone,modifier:{type:set_count,count:4194304}}]}]}"):
+        assert _loot(a, f"loot give @s loot {table}") == much, table
+    # (Sixty-five thousand stacks are made, and are too many to lie about.)
+    assert _loot(a, "loot spawn ~ ~ ~ loot {pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:4194304}}]}]}") == much
+    assert a.slots[36:45] == [None] * 9, a.slots[36:45]
+    run_command(a, "item fill entity @s hotbar.* with stone 5")
+    draws = "{type:set_count,count:{type:binomial,n:{type:uniform,min:60000,max:60000},p:0.5f}}"
+    assert _loot(a, f"item modify entity @s hotbar.* [{','.join([draws] * 5)}]") == much
+    assert a.slots[36:45] == [plain("kStone", 5)] * 9, a.slots[36:45]
+    assert _loot(a, "compute default integer {type:add,inputs:[%s]}" % ",".join(["{type:binomial,n:60000,p:0.5f}"] * 10)) == much
+    # Four hundred stacks of thirty thousand letters: more than a client is given to hold.
+    heavy = "{type:set_components,components:{custom_data:{a:\"%s\"}}}" % ("a" * 30000)
+    line = "loot give @s loot {pools:[{rolls:400,entries:[{type:item,name:stick,modifier:%s}]}]}" % heavy
+    assert _loot(a, line) == "! Alice cannot carry that much data in items on this server"
+    assert _loot(a, "compute default integer {type:constant,value:1}") == "unnamed.exact 1"
+
+
+@test()
+def loot_goes_to_two_dimensions(srv: Server):
+    """/loot for players who are in two: the table is run once, each is given what it made, and one of the games says how many stacks
+    that were. (A stack is counted for each who took it.)"""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+    got = reaches(a, f"loot give @a loot {_loot_table('stone*3', 'dirt')}", (b,))
+    assert [_loot_words(m) for m in got] == ["success.multiple 4"], got
+    both = [plain("kStone", 3), plain("kDirt")]
+    pass_ticks((a, b), lambda _: a.slots[36:38] == both and b.slots[36:38] == both)
+    # What has no count may be drawn by one alone: the same for both.
+    reaches(a, "clear @a", (b,))
+    pass_ticks((a, b), lambda _: not a.slots[36] and not b.slots[36])
+    reaches(a, "loot give @a loot {pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:{type:uniform,min:1,max:64}}}]}]}", (b,))
+    pass_ticks((a, b), lambda _: a.slots[36] and b.slots[36])
+    assert a.slots[36] == b.slots[36], (a.slots[36], b.slots[36])
+
+
+@test()
 def compute_works_a_number_out(srv: Server):
     """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
-    assert _loot(a, "compute default integer 7") == "unnamed.exact 7"
+    # A bare number is a name to the argument (createGrammar: an identifier first, and one may be of digits): it has to be written out.
+    assert _loot(a, "compute default integer 7") == "! argument.resource_or_id.no_such_element minecraft:7 minecraft:context_int_provider"
+    assert _loot(a, "compute default integer {type:constant,value:7}") == "unnamed.exact 7"
     assert _loot(a, "compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "unnamed.exact 15"
     assert _loot(a, "compute default integer {type:div,left:1,right:0}") == "! unnamed.invalid / by zero"
-    assert _loot(a, "compute default float 2.5") == "unnamed.rounded 2.5 2"
-    assert _loot(a, "compute default float 2.0") == "unnamed.exact 2"
-    assert _loot(a, "compute default float 2.5 10") == "unnamed.rounded 2.5 25"
+    assert _loot(a, "compute default float {type:constant,value:2.5}") == "unnamed.rounded 2.5 2"
+    assert _loot(a, "compute default float {type:constant,value:2.0}") == "unnamed.exact 2"
+    assert _loot(a, "compute default float {type:constant,value:2.5} 10") == "unnamed.rounded 2.5 25"
     assert _loot(a, "compute default float {type:div,left:1,right:0}") == "! unnamed.invalid Infinity"
+    assert _loot(a, "compute default float {type:ceil,input:3000000000.0f}") == "unnamed.exact 2147483647"
+    assert _loot(a, 'compute default integer "brewing/uses_default"').startswith("! argument.resource_or_id.failed_to_parse ")
     assert _loot(a, "compute default integer brewing/uses_default").startswith("named.exact minecraft:brewing/uses_default ")
     run_command(a, f"setblock {x + 2} {y} {z} oak_log")
     log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:0}"
@@ -175,6 +262,108 @@ def compute_works_a_number_out(srv: Server):
     run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
     run_command(a, "scoreboard players set @e[tag=c] coins 5")
     assert _loot(a, "compute entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "unnamed.exact 5"
+
+
+@test()
+def compute_asks_for_what_things_are_made_of(srv: Server):
+    """Components of what is no stack: Entity.get of a painting, a cushion, a cloud, a mannequin, a cube that has swallowed a block;
+    collectImplicitComponents of a sign and a command block. Each has those its class names, and of the others none."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    has = "{type:conditional,condition:{type:%s,%s},on_true:1,on_false:0}"
+
+    def entity(kind: str, component: str) -> str:
+        return _loot(a, f"compute entity @e[type={kind},limit=1] integer " + has % (
+            "entity_properties", 'entity:target_entity,predicate:{predicates:{"%s":{}}}' % component))
+
+    def block(pos: str, component: str, more: str = "") -> str:
+        return _loot(a, f"compute block {pos} integer " + has % ("match_block", more or 'predicates:{"%s":{}}' % component))
+
+    run_command(a, f"setblock {x + 3} {y} {z} stone")
+    run_command(a, f'summon painting {x + 2} {y} {z} {{facing:1b,variant:"minecraft:kebab"}}')
+    run_command(a, f"summon cushion {x + 5} {y} {z}")
+    run_command(a, f"summon area_effect_cloud {x + 6} {y} {z} {{Duration:2000}}")
+    run_command(a, f"summon mannequin {x + 7} {y} {z}")
+    run_command(a, f'summon sulfur_cube {x + 9} {y} {z} {{NoAI:1b,Tags:[full],equipment:{{body:{{id:"minecraft:dirt"}}}}}}')
+    for kind, its in (("painting", "painting/variant"), ("cushion", "cushion/color"), ("area_effect_cloud", "potion_contents"),
+                      ("area_effect_cloud", "potion_duration_scale"), ("mannequin", "profile"), ("sulfur_cube", "sulfur_cube_content")):
+        assert entity(kind, its) == "unnamed.exact 1", (kind, its)
+        assert entity(kind, "cow/variant") == "unnamed.exact 0", kind
+    run_command(a, "item replace entity @e[tag=full] armor.body with air")
+    assert entity("sulfur_cube", "sulfur_cube_content") == "unnamed.exact 0"
+    sign, command = f"{x + 2} {y} {z + 3}", f"{x + 4} {y} {z + 3}"
+    run_command(a, f"setblock {sign} oak_sign")
+    assert [block(sign, c) for c in ("sign_text_front", "sign_text_back", "waxed")] == ["unnamed.exact 1", "unnamed.exact 1", "unnamed.exact 0"]
+    run_command(a, f"setblock {sign} air")
+    run_command(a, f"setblock {sign} oak_sign{{is_waxed:1b}}")
+    assert block(sign, "waxed") == "unnamed.exact 1"
+    run_command(a, f"setblock {command} command_block{{CustomName:\"Bo\"}}")
+    assert block(command, "", 'components:{custom_name:"Bo"}') == "unnamed.exact 1"
+    # A barrel to the south lies between north and east: a Direction goes by its ordinal.
+    run_command(a, f"setblock {command} barrel[facing=south]")
+    assert block(command, "", "state:{facing:{min:north,max:east}}") == "unnamed.exact 1"
+
+
+@test(level_seed=20261123)
+def loot_of_a_mob_goes_by_its_seed_or_its_sequence(srv: Server):
+    """A mob with a DeathLootTableSeed leaves what its type's table gives by that seed, every time the same. Without one it is the world's
+    sequence of the table, which goes on - of a table that makes a map too, though nobody waits for where that leads."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+
+    def leaves(kind: str, tag: str) -> list:
+        run_command(a, f"summon {kind} {x + 4} {y} {z} {{NoAI:1b,Tags:[m],{tag}}}")
+        run_command(a, "kill @e[tag=m]", 4)
+        left = sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values())
+        run_command(a, "kill @e[type=item]")
+        run_command(a, "tick step 25", 30)
+        assert not of_type(a, "kItem"), a.entities
+        return left
+
+    by_seed = {seed: leaves("witch", f"DeathLootTableSeed:{seed}L") for seed in (5, 6, 7, 8)}
+    for seed, left in by_seed.items():
+        assert leaves("witch", f"DeathLootTableSeed:{seed}L") == left, (seed, left)
+    assert len({str(left) for left in by_seed.values()}) > 1, by_seed
+    maps = 'DeathLootTable:"minecraft:chests/shipwreck_map"'
+    assert leaves("pig", maps) != leaves("pig", maps)
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def loot_gives_a_map_when_its_place_is_found(srv: Server):
+    """/loot of a table that makes maps: the line is answered when a worker has found where they lead. Each leads to a place of its
+    own - where a map leads to is passed over from then on (skip_existing_chunks) -, two of one roll and the next one too."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    one = "{type:item,name:map,modifier:{type:exploration_map,destination:\"#minecraft:on_treasure_maps\"}}"
+
+    def given(rolls: int) -> None:
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:{rolls},entries:[{one}]}}]}}"))
+        for _ in range(2000):
+            settle(a, ticks=1)
+            if len(a.said(mark)) >= 1:
+                break
+        assert [_loot_words(m).split()[0] for m in a.said(mark)] == ["success.multiple" if rolls > 1 else "success.single"], a.said(mark)
+
+    given(2)
+    # Who has gone when the place is found gets nothing, and holds nobody up.
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    make_op(srv, b, "Bob")
+    b.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:1,entries:[{one}]}}]}}"))
+    settle(b)  # (it is read: a search takes longer than this answer, or it has his map)
+    b.close()
+    given(1)
+    maps = [s for s in a.slots[36:45] if s]
+    places = [(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps]
+    assert len(places) == 3 and len(set(places)) == 3, maps
+    numbers = sorted(s[2]["kMapId"] for s in maps)
+    assert numbers in ([0, 1, 2], [0, 1, 3]), maps
 
 
 @test()

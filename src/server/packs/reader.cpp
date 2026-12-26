@@ -112,6 +112,7 @@ void read_registries(const Resources& all, Library& out, u32& broken) {
     if (all.may().over()) return;
     std::vector<std::string> problems;
     if (!loot_problems(out, problems)) ++broken;
+    out.tables_changed = tables_changed_by(out);
     for (const std::string& problem : problems) LOG_WARN("Found loot table element validation problem in %s", problem.c_str());
 }
 

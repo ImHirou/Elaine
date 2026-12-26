@@ -217,12 +217,13 @@ void Game::show_vault(BlockPos pos) {
 // LootTable.getRandomItems of a table that something names - a container's, or what a mob is dressed from: of the world's
 // sequence of the table (getRandomItems(params): what a reward is), of the level's source (what a vault shows), or of a seed
 // (getRandomItems(params, seed): what an ominous trial spawner drops; a seed of nought is none, and the sequence's) - each
-// stack no larger than its item stacks. `at`: LootContextParams.ORIGIN; null: the table is given none.
-void Game::roll_table(std::string_view name, LootDraws by, const BlockPos* at, std::vector<ItemStack>& out, i64 seed) {
+// stack no larger than its item stacks. `given`: LootParams, as far as the caller has them; the jar's own tables ask for the biome of
+// the ORIGIN alone.
+void Game::roll_table(std::string_view name, LootDraws by, const loot::Params& given, std::vector<ItemStack>& out, i64 seed) {
     out.clear();
     const u32 table = loot::named_table(name);
     if (const LootTable* const other = Tables::named(*this, name, table != 0); UNLIKELY(other != nullptr))
-        return Tables::roll(*this, *other, by, at, seed, out);
+        return Tables::roll(*this, *other, by, given, seed, out);
     if (!table) return;
     static const ItemStack kNoTool;
     const bool seeded = by == LootDraws::kSeed && seed != 0, sequence = !seeded && by != LootDraws::kLevel;
@@ -257,7 +258,7 @@ void Game::roll_table(std::string_view name, LootDraws by, const BlockPos* at, s
         Run& r = *static_cast<Run*>(user);
         return r.by_sequence ? r.sequence.next_boolean() : r.by_seed ? r.legacy.next_boolean() : r.game->random_int(2) != 0;
     };
-    if (at) ctx.biome = biome_at(at->x, at->y, at->z);
+    if (given.placed) ctx.biome = biome_at(floor_int(given.origin[0]), floor_int(given.origin[1]), floor_int(given.origin[2]));
     loot::table_stacks(ctx, table, out);
     if (kept) kept->lo = run.sequence.lo, kept->hi = run.sequence.hi;
 }
@@ -274,7 +275,7 @@ void Game::vault_display(Vault& v, const ItemStack& stack) {
 void Game::vault_cycle(Vault& v, u32 state, BlockPos pos) {
     if (v.key.empty() || state == kInactive) return vault_display(v, {});  // canEjectReward
     std::vector<ItemStack> made;
-    roll_table(v.display_table.empty() ? v.loot_table : v.display_table, LootDraws::kLevel, &pos, made);
+    roll_table(v.display_table.empty() ? v.loot_table : v.display_table, LootDraws::kLevel, loot::Params().middle_of(pos), made);
     vault_display(v, made.empty() ? ItemStack() : made[random_int(static_cast<u32>(made.size()))]);  // Util.getRandom
 }
 
@@ -446,7 +447,10 @@ Game::Used Game::use_vault(u32 pi, BlockPos pos, BlockState state, const ItemSta
         return Used::kSuccessServer;
     }
     std::vector<ItemStack> items;
-    roll_table(v.loot_table, LootDraws::kSequence, &pos, items);  // resolveItemsToEject
+    loot::Params given;  // resolveItemsToEject: ORIGIN, withLuck(player.getLuck()), THIS_ENTITY the player, TOOL the key
+    given.middle_of(pos);
+    given.self = pi, given.luck = luck_of(pi), given.tool = &held;
+    roll_table(v.loot_table, LootDraws::kSequence, given, items);
     if (items.empty()) return Used::kSuccessServer;
     award_stat(pi, stat::used(held.item()));
     const u32 key_count = v.key.count();

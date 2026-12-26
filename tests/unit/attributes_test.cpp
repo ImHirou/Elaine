@@ -362,6 +362,45 @@ TEST(Attributes, ModifiersComeAndGo) {
     EXPECT_EQ(kept, 0u);
 }
 
+// change_modifiers is removeModifier and addTransientModifier of each, one after the other - the order on the wire, the order
+// they are summed in, what is left of the permanent ones -, and only the sum is made once.
+TEST(Attributes, ManyModifiersAtOnceAreEachOneByOne) {
+    std::mt19937 random(20261226);
+    const auto any = [&](u32 n) { return static_cast<u32>(random() % n); };
+    for (u32 round = 0; round < 200; ++round) {
+        World w;
+        const u32 one = w.make(et::kPlayer, true), all = w.make(et::kPlayer, true, {7, 10});
+        Attributes& a = w.s.attrs;
+        for (u32 k = 0, n = any(6); k < n; ++k) {  // what is there: some of it permanent, as a command leaves it
+            const Modifier m = entity::make_modifier("a:m" + std::to_string(k), 0.1 * k, any(3));
+            for (const u32 who : {one, all}) a.add_modifier(who, attr::kArmor, m, (k & 1) != 0);
+        }
+        std::vector<std::string> names;
+        for (u32 k = 0, n = any(40); k < n; ++k) names.push_back("a:m" + std::to_string(any(30)));
+        const std::vector<std::string_view> gone(names.begin(), names.end());
+        std::vector<Modifier> come;
+        for (u32 k = 0, n = any(60); k < n; ++k)
+            come.push_back(entity::make_modifier("a:m" + std::to_string(any(50)), any(1000) * 0.001, any(3)));
+        a.synced(one), a.synced(all);
+        for (const std::string_view id : gone) a.remove_modifier(one, attr::kArmor, id);
+        for (const Modifier& m : come) {
+            a.remove_modifier(one, attr::kArmor, m.id());
+            a.add_modifier(one, attr::kArmor, m, false);
+        }
+        a.change_modifiers(all, attr::kArmor, gone, come);
+        ASSERT_EQ(bits(a.value(one, attr::kArmor)), bits(a.value(all, attr::kArmor))) << round;
+        ASSERT_EQ(a.to_sync(one), a.to_sync(all)) << round;
+        for (const bool permanent : {false, true}) {
+            std::string said[2];
+            for (const u32 k : {0u, 1u})
+                a.each_modifier(k ? all : one, attr::kArmor, permanent, [&](std::string_view id, double amount, u32 op) {
+                    said[k] += std::string(id) + "=" + std::to_string(amount) + "/" + std::to_string(op) + " ";
+                });
+            ASSERT_EQ(said[0], said[1]) << round;
+        }
+    }
+}
+
 // addOrUpdateTransientModifier compares objects: the same static again is nothing at all.
 TEST(Attributes, AStaticModifierIsPutOnce) {
     World w;

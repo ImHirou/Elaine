@@ -43,8 +43,9 @@ table, a condition, a modifier or a number that a line names or writes out** is 
 `loot_predicate`, `loot_modifier`, `int_provider`, `float_provider`; `parse_loot` in `command_args.cpp`): a name is held against what the packs
 and the jar have as it is read, and what is behind it is found when the line runs - by `Game::Tables` (`mining-and-loot.md`, "Tables that are
 read while the server runs"). What such a value nests is looked at once for each level (a line is read again for every letter of it:
-`command_suggestion`), no deeper than `resource_or_id` lets it; what it costs to carry out is counted down as it is carried out
-(`LootContext::pay`), and a line that comes to the end of it is refused - so what changes slots is tried on copies first (`/item modify`),
+`command_suggestion`), no deeper than `resource_or_id` lets it; what it costs to carry out is counted down as it is carried out,
+for all that a line asks out of one purse (`Tables::Line`, `LootContext::pay`; `mining-and-loot.md`, "What it may cost"), and a line that comes to the
+end of it is refused - so what changes slots is tried on copies first (`/item modify`),
 as a stack put together stops at `item::kMaxPatchBytes` and what is brought from elsewhere at `Slots::kMostPacked`. **What an item predicate
 asks** (`stone[damage=3,count~{min:2}]`) is `item_predicate.cpp`; `ItemArg::test` takes a stack, never an item's number: it may ask for more
 than that.

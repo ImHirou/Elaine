@@ -49,7 +49,8 @@ struct SlotSource {
     u32 component = 0;
 
     static SlotSource named(const item::SlotRange& range);
-    bool asks_who_runs_it() const;  // a range of kThis is in it
+    // A range of kThis is in it, or in what it names of these. (Of names that lead on for ever: it is said to be.)
+    bool asks_who_runs_it(const packs::Library* packs) const;
 };
 // SlotSources.CODEC: a name, one written out, or a list of them.
 bool read_slot_source(LootReading& r, nbt::Tag tag, SlotSource& out);
@@ -63,6 +64,7 @@ struct SlotOwners {
     SlotHolder* self = nullptr;
     SlotHolder* target[kLootTargets] = {};  // (kThis is `self`)
     SlotHolder* block = nullptr;
+    LootWork* work = nullptr;  // what it is paid from (null: whoever asks counts the cost another way)
 };
 
 // ItemProvider: the stacks that are put in, one after another.
@@ -88,7 +90,7 @@ class SlotCollection {
   public:
     // SlotSource.provide: of `container`, whose slots the line is about, and `self`, who runs it (null: nobody).
     SlotCollection(const SlotSource& source, SlotHolder& container, SlotHolder* self)
-        : SlotCollection(source, SlotOwners{nullptr, &container, self, {}, nullptr}) {}
+        : SlotCollection(source, SlotOwners{nullptr, &container, self, {}, nullptr, nullptr}) {}
     SlotCollection(const SlotSource& source, const SlotOwners& owners, u32 names = 0);
 
     void copies(std::vector<item::ItemStack>& out) const;  // itemCopies: appended
@@ -106,7 +108,10 @@ class SlotCollection {
     i32 replace_with(ItemProvider& items, const Selector& sel) const;
     i32 modify_with(const Each& each, const Selector& sel) const;  // ...and all of them together
 
+    bool paid(usize n) const;
+
     const SlotSource* source_;
+    LootWork* work_;
     SlotHolder* holder_ = nullptr;
     std::vector<i32> slots_;  // kRange: those the holder has
     std::vector<SlotCollection> terms_;

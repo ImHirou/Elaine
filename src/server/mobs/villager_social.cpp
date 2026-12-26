@@ -430,13 +430,10 @@ void VillagerMind::throw_gift(T& t, u32 target_slot) {
     const u32 table = Behaviors::is_baby(g, t.row) ? gen::loot::kGiftBaby
                       : trade < std::size(kGifts)  ? kGifts[trade]
                                                    : gen::loot::kGiftUnemployed;
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = g.mob_loot(t.row, table, nullptr, drops);
-    for (u32 i = 0; i < n; ++i) {
+    for (const ItemStack& stack : g.mob_loot(t.row, table)) {
         const u32 target = g.ents_.by_slot(target_slot);
-        if (drops[i].count <= 0 || target == kNone) continue;
-        Behaviors::throw_item(g, t.slot, loot::stack_of(drops[i]).with_count(static_cast<u32>(drops[i].count)),
-                              {g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]});
+        if (target == kNone) continue;
+        Behaviors::throw_item(g, t.slot, stack, {g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]});
     }
     t.row = g.ents_.by_slot(t.slot);
 }

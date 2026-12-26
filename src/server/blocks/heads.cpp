@@ -155,7 +155,11 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
-    const bool container = chest_kind(kind) || kind == block_kind::kFurnace;
+    // (A campfire, a chiseled bookshelf, a shelf and a pot have CONTAINER of themselves; an ender chest, a jukebox and a lectern
+    // have not.)
+    const bool container = (chest_kind(kind) && kind != block_kind::kEnderChest && kind != block_kind::kJukebox &&
+                            kind != block_kind::kLectern) ||
+                           kind == block_kind::kFurnace;
     const u32 keep = kept_of(*ref, kind);
     nbt::Doc doc;
     const auto read = [&](nbt::Tag t) { return t && item::value_from_nbt(type, t, out) == item::Verdict::kOk; };
@@ -169,18 +173,40 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
             return true;
         }
     }
+    // SignBlockEntity.collectImplicitComponents: "if (this.isWaxed) components.set(WAXED, Unit.INSTANCE)"
+    if (sign_kind(kind)) {
+        const Sign& sign = signs_[ref->data];
+        if (type == comp::kWaxed && sign.waxed) return true;  // (Unit: no bytes)
+        if (type == comp::kSignTextFront || type == comp::kSignTextBack) {
+            const std::span<const u8> text = sign_side(sign, type == comp::kSignTextBack);
+            out.append(text.data(), text.size());
+            return true;
+        }
+    }
+    // CommandBlockEntity.collectImplicitComponents: its name
+    if (kind == block_kind::kCommandBlock && type == comp::kCustomName) {
+        const CommandBlockState* const c = const_cast<Game*>(this)->command_block_of(ref->data);
+        if (!c || c->custom_name.empty()) return false;
+        out.append(c->custom_name.data(), c->custom_name.size());
+        return true;
+    }
     // BeehiveBlockEntity.collectImplicitComponents: its bees (server/blocks/hives.cpp).
     if (kind == block_kind::kBeehive && type == comp::kBees) return hive_bees_component(pos, out);
     // DecoratedPotBlockEntity.collectImplicitComponents: its sherds (and what it holds, below).
-    if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) return read(kept_entry(keep, "sherds", doc));
+    if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) {
+        if (const nbt::Tag sherds = kept_entry(keep, "sherds", doc)) return read(sherds);
+        constexpr u8 kNoSides[4] = {0, 0, 0, 0};  // PotDecorations.EMPTY - which is not what the item has, that is four bricks
+        out.append(kNoSides, sizeof kNoSides);
+        return true;
+    }
     // (BeaconBlockEntity's and EnchantingTableBlockEntity's: its name)
-    if ((container || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) && type == comp::kCustomName)
+    if ((base_container(kind) || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) && type == comp::kCustomName)
         return read(kept_entry(keep, "CustomName", doc));
     if (kind == block_kind::kBeacon && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
     // BaseContainerBlockEntity.collectImplicitComponents besides: its lock, if it has one ("lockKey.equals(NO_LOCK)":
     // none), and what it holds - ItemContainerContents.fromItems: up to the last stack that is one, the slots
     // before it as they are, and a container of nothing all the same.
-    if (container && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
+    if (base_container(kind) && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
     if (container && type == comp::kContainer) {
         const ItemStack* items = chest_kind(kind) ? chests_[ref->data].items : furnaces_[ref->data].items;
         u32 slots = chest_kind(kind) ? container_size(kind) : Furnace::kSlots;

@@ -69,6 +69,9 @@ struct Library {
     // there is none of that name (server/items/jar_loot.cpp asks). Of a loot table one that makes nothing is above, for the game
     // to draw from.
     std::vector<std::string> gone;
+    // Which of the jar's loot tables are others with these: tables_changed_by (server/items/jar_loot.hpp), asked by whoever makes
+    // this, when all above is in it. Empty: none is.
+    std::vector<bool> tables_changed;
 
     // By an id in full; null: there is none.
     const Function* function(std::string_view id) const;
