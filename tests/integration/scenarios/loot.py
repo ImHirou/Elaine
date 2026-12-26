@@ -187,7 +187,8 @@ def loot_comes_to_an_end(srv: Server):
     assert _loot(a, "compute default integer {type:add,inputs:[%s]}" % ",".join(["{type:binomial,n:60000,p:0.5f}"] * 10)) == much
     # Four hundred stacks of thirty thousand letters: more than a client is given to hold.
     heavy = "{type:set_components,components:{custom_data:{a:\"%s\"}}}" % ("a" * 30000)
-    line = "loot give @s loot {pools:[{rolls:400,entries:[{type:item,name:stick,modifier:%s}]}]}" % heavy
+    # (Written once and counted: each written by itself would be more than the line may cost, and be said to be that.)
+    line = "loot give @s loot {pools:[{rolls:1,entries:[{type:item,name:stick,modifier:[%s,{type:set_count,count:25600}]}]}]}" % heavy
     assert _loot(a, line) == "! Alice cannot carry that much data in items on this server"
     assert _loot(a, "compute default integer {type:constant,value:1}") == "unnamed.exact 1"
 
