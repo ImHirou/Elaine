@@ -36,6 +36,7 @@
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -604,6 +605,11 @@ void Game::show_age_lock(u32 row, i32 left) {
 // LivingEntity.dropFromLootTable(level, key, params, consumer), of a table the game names for what a mob gives
 // while it lives (LootContextParamSets.SHEARING: the entity, the place, the tool; GIFT: the entity, the place).
 u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loot::kMaxDrops]) {
+    if (const LootTable* const other = Tables::in_place_of_row(*this, table); UNLIKELY(other != nullptr)) {
+        std::vector<ItemStack> made;
+        Tables::of_mob(*this, *other, row, tool, made);
+        return Tables::as_drops(made, out);
+    }
     static const ItemStack kNoTool;
     struct Asked {
         Game* game;

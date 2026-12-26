@@ -26,5 +26,9 @@ const FunctionTag* Library::function_tag(std::string_view id) const { return nam
 const LootCondition* Library::predicate(std::string_view id) const { return what(predicates, id); }
 const ItemModifier* Library::modifier(std::string_view id) const { return what(modifiers, id); }
 const LootTable* Library::loot_table(std::string_view id) const { return what(loot_tables, id); }
+const SlotSource* Library::slot_source(std::string_view id) const { return what(slot_sources, id); }
+const LootNumber* Library::number(std::string_view id, bool whole) const {
+    return what(whole ? int_providers : float_providers, id);
+}
 
 }  // namespace server::packs

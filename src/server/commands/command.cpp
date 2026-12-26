@@ -20,6 +20,7 @@
 #include "server/clock.hpp"
 #include "server/dimensions.hpp"
 #include "server/game_mode.hpp"
+#include "server/items/jar_loot.hpp"
 #include "server/records/scoreboard.hpp"
 #include "text/component.hpp"
 #include "world/poi.hpp"
@@ -239,6 +240,11 @@ constexpr TypeName kTypes[] = {
     {"recipe", Type::kRecipe},
     {"advancement", Type::kAdvancement},
     {"criterion", Type::kCriterion},
+    {"loot_table", Type::kLootTable},
+    {"loot_predicate", Type::kLootPredicate},
+    {"int_provider", Type::kIntProvider},
+    {"float_provider", Type::kFloatProvider},
+    {"slot", Type::kSlot},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -640,8 +646,15 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
         case Type::kNbtPath: ok = parse_nbt_path(line, r.at, out.path, err); break;
-        case Type::kSlotSource: ok = parse_slot_source(line, r.at, out.text, out.slots, err); break;
-        case Type::kLootModifier: ok = parse_loot_modifier(line, r.at, out.modifier, err); break;
+        case Type::kSlotSource:
+            ok = parse_slot_source(line, r.at, packs_ ? packs_->get() : nullptr, out.text, out.slots, err);
+            break;
+        case Type::kLootModifier:
+        case Type::kLootTable:
+        case Type::kLootPredicate:
+        case Type::kIntProvider:
+        case Type::kFloatProvider: ok = parse_loot(line, r.at, packs_ ? packs_->get() : nullptr, n.type, out, err); break;
+        case Type::kSlot: ok = parse_slot(line, r.at, out.integer, err); break;
         case Type::kPoiOrTag: {  // ResourceOrTagArgument.parse over minecraft:point_of_interest_type: `integer` is the types
             out.flag = r.can_read() && r.peek() == '#';
             if (out.flag) ++r.at;
@@ -1158,6 +1171,11 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kDimension: p = put_varint(p, argument::kDimension); break;
                 case Type::kSlotSource: p = put_varint(p, argument::kSlotSource); break;
                 case Type::kLootModifier: p = put_varint(p, argument::kLootModifier); break;
+                case Type::kLootTable: p = put_varint(p, argument::kLootTable); break;
+                case Type::kLootPredicate: p = put_varint(p, argument::kLootPredicate); break;
+                case Type::kIntProvider: p = put_varint(p, argument::kContextIntProvider); break;
+                case Type::kFloatProvider: p = put_varint(p, argument::kContextFloatProvider); break;
+                case Type::kSlot: p = put_varint(p, argument::kItemSlot); break;
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
                 case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
@@ -1253,6 +1271,11 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         // SuggestionsBuilder.suggest: not what is there already
         if (text != line.substr(from)) found.push_back({from, std::string(text), std::string(tip)});
     };
+    const auto loot_names = [&](LootRegistry which) {
+        each_loot_name(packs_ ? packs_->get() : nullptr, which, [&](std::string_view id) {
+            if (suggests_resource(typed, id)) offer(start, id);
+        });
+    };
     std::vector<std::string> asked;
     for (const u32 c : nodes_[parent].children) {
         const Node& n = nodes_[c];
@@ -1288,9 +1311,19 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kDimension) {  // DimensionArgument.listSuggestions: the levels there are
             for (const DimensionRow& d : kDimensions)
                 if (suggests_resource(typed, d.name)) offer(start, d.name);
-        } else if (n.type == Type::kSlotSource) {  // SlotSourceArgument.listSuggestions: the names (and no element of a registry)
+        } else if (n.type == Type::kSlotSource || n.type == Type::kSlot) {
+            // SlotSourceArgument.listSuggestions: the names, and the elements of the registry; SlotArgument's: singleSlotNames
             for (const item::SlotRange& range : item::slot_ranges())
-                if (matches_sub_str(typed, lower(range.name))) offer(start, range.name);
+                if ((n.type == Type::kSlotSource || range.slots.size() == 1) && matches_sub_str(typed, lower(range.name)))
+                    offer(start, range.name);
+            if (n.type == Type::kSlotSource) loot_names(LootRegistry::kSlotSource);
+        } else if (n.type == Type::kLootTable || n.type == Type::kLootPredicate || n.type == Type::kLootModifier ||
+                   n.type == Type::kIntProvider || n.type == Type::kFloatProvider) {  // ResourceOrIdArgument: ELEMENTS
+            loot_names(n.type == Type::kLootTable       ? LootRegistry::kTable
+                       : n.type == Type::kLootPredicate ? LootRegistry::kPredicate
+                       : n.type == Type::kLootModifier  ? LootRegistry::kModifier
+                       : n.type == Type::kIntProvider   ? LootRegistry::kInt
+                                                        : LootRegistry::kFloat);
         } else if (n.type == Type::kAttribute) {  // ResourceArgument.listSuggestions: the registry's elements
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);

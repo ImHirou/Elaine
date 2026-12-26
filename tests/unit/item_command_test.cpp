@@ -12,8 +12,10 @@
 
 #include "item/codec.hpp"
 #include "item/slot_range.hpp"
+#include "loot_world.hpp"
 #include "nbt/snbt.hpp"
 #include "server/commands/command.hpp"
+#include "server/items/item_modifier.hpp"
 #include "server/items/slot_source.hpp"
 #include "world/block.hpp"
 
@@ -57,32 +59,18 @@ ItemStack of(std::string_view text, u32 count = 1) {  // as /give reads it
     return arg.stack.with_count(count);
 }
 
-// The level's random source, as a list: whole numbers (no more than the bound has), and floats; nought when it is used up.
-struct Script {
-    std::vector<i32> ints;
-    std::vector<float> floats;
-    usize i = 0, f = 0;
-    loot::Draws draws() {
-        return {this,
-                [](void* p, i32 bound) {
-                    Script& s = *static_cast<Script*>(p);
-                    return s.i < s.ints.size() ? std::min(s.ints[s.i++], bound - 1) : 0;
-                },
-                [](void* p) {
-                    Script& s = *static_cast<Script*>(p);
-                    return s.f < s.floats.size() ? s.floats[s.f++] : 0.0f;
-                }};
-    }
-};
-
 // What the modifier makes of the stack - or what is wrong with it.
 std::string made(std::string_view modifier, const ItemStack& s, Script script = {}, bool raining = false) {
-    std::shared_ptr<const ItemModifier> how;
+    cmd::Value how;
     cmd::Error err;
     u32 cursor = 0;
-    if (!cmd::parse_loot_modifier(modifier, cursor, how, err)) return err.message.plain() + " @" + std::to_string(err.cursor);
+    if (!cmd::parse_loot(modifier, cursor, nullptr, cmd::Type::kLootModifier, how, err))
+        return err.message.plain() + " @" + std::to_string(err.cursor);
     EXPECT_EQ(cursor, modifier.size());
-    return told(modified(*how, s, {script.draws(), raining, false}));
+    LootWorld level;
+    level.rain = raining;
+    LootContext ctx{level, script.draws()};
+    return told(modified(*how.modifier, s, ctx));
 }
 
 // ---------------------------------------------------------------------------- names
@@ -130,7 +118,7 @@ TEST(SlotSources, AreANameOrWrittenOut) {
         std::shared_ptr<const SlotSource> source;
         cmd::Error err;
         u32 cursor = 0;
-        if (!cmd::parse_slot_source(text, cursor, name, source, err))
+        if (!cmd::parse_slot_source(text, cursor, nullptr, name, source, err))
             return err.message.plain() + " @" + std::to_string(err.cursor);
         return "ok " + std::to_string(cursor) + " " + name;
     };
@@ -204,7 +192,7 @@ std::shared_ptr<const SlotSource> source(std::string_view text) {
     std::shared_ptr<const SlotSource> out;
     cmd::Error err;
     u32 cursor = 0;
-    EXPECT_TRUE(cmd::parse_slot_source(text, cursor, name, out, err)) << text << ": " << err.message.plain();
+    EXPECT_TRUE(cmd::parse_slot_source(text, cursor, nullptr, name, out, err)) << text << ": " << err.message.plain();
     return out;
 }
 
@@ -394,27 +382,30 @@ TEST(ItemModifiers, AreReadInTheTimeTheirLengthTakes) {
     std::shared_ptr<const SlotSource> where;
     cmd::Error err;
     u32 cursor = 0;
-    EXPECT_TRUE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 120), cursor, name,
-                                       where, err));
+    EXPECT_TRUE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 120), cursor,
+                                       nullptr, name, where, err));
     cursor = 0;
-    EXPECT_FALSE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 128), cursor, name,
-                                        where, err));
+    EXPECT_FALSE(cmd::parse_slot_source(nested("{type:limit_slots,limit:1,slot_source:", "{type:empty}", "}", 128), cursor,
+                                        nullptr, name, where, err));
 }
 
-// How much may be drawn for one stack is known before anything is: the rounds of every binomial in it, and what lies in a stack.
-TEST(ItemModifiers, SayHowMuchTheyMayDraw) {
-    const auto rounds = [](std::string_view modifier) {
-        std::shared_ptr<const ItemModifier> how;
+// However much a modifier would draw, it comes to an end: what is behind it is not drawn, and who asked is told.
+TEST(ItemModifiers, DrawNoMoreThanALineMay) {
+    const auto spent = [](std::string_view modifier, const ItemStack& stack, u32 times) {
+        cmd::Value how;
         cmd::Error err;
         u32 cursor = 0;
-        return cmd::parse_loot_modifier(modifier, cursor, how, err) ? how->rounds : -1;
+        EXPECT_TRUE(cmd::parse_loot(modifier, cursor, nullptr, cmd::Type::kLootModifier, how, err)) << err.message.plain();
+        LootWorld level;
+        Script script;
+        LootContext ctx{level, script.draws()};
+        for (u32 i = 0; i < times; ++i) modified(*how.modifier, stack, ctx);
+        return ctx.spent;
     };
-    const std::string_view kMany = "{type:set_count,count:{type:binomial,n:{type:uniform,min:2,max:60000},p:0.5}}";
-    EXPECT_EQ(rounds("{type:set_count,count:{type:uniform,min:1,max:9}}"), 0);
-    EXPECT_EQ(rounds(kMany), 60000);
-    EXPECT_EQ(rounds("[" + std::string(kMany) + ",{type:sequence,functions:[" + std::string(kMany) + "]}]"), 120000);
-    EXPECT_EQ(rounds("{type:modify_contents,component:container,modifier:" + std::string(kMany) + "}"), 60000 * 1024);
-    EXPECT_EQ(rounds("{type:set_random_dyes,number_of_dyes:7}"), 7);
+    const std::string_view kMany = "{type:set_count,count:{type:binomial,n:{type:uniform,min:60000,max:60000},p:0.5}}";
+    EXPECT_FALSE(spent(kMany, of("stone"), 60));
+    EXPECT_TRUE(spent(kMany, of("stone"), 80));  // 4.8 of 4.2 millions
+    EXPECT_FALSE(spent("{type:set_count,count:9}", of("stone"), 1000));
 }
 
 TEST(ItemModifiers, AreOnCondition) {
@@ -519,17 +510,14 @@ TEST(ItemModifiers, WhatIsNotReadIsRefusedByItsName) {
         const std::string_view begins = "Failed to parse structure: ";
         return got.starts_with(begins) ? got.substr(begins.size(), got.rfind(" @") - begins.size()) : "taken: " + got;
     };
-    EXPECT_EQ(refused("{type:copy_name,source:this}"), "The item modifier 'minecraft:copy_name' is not read by this server yet");
-    EXPECT_EQ(refused("{type:set_count,count:{type:score}}"), "The number 'minecraft:score' is not read by this server yet");
+    EXPECT_EQ(refused("{type:set_count,count:{type:score}}"), "No key target");
+    EXPECT_EQ(refused("{type:set_count,count:{type:environment_attribute}}"),
+              "The number 'minecraft:environment_attribute' is not read by this server yet");
     EXPECT_EQ(refused("{type:set_count}"), "No key count");
     EXPECT_EQ(refused("{count:1}"), "No key type");
     EXPECT_EQ(refused("7b"), "taken: Can't find element 'minecraft:7b' in registry 'minecraft:item_modifier' @2");
-    EXPECT_EQ(refused("{type:discard,condition:{type:entity_properties,entity:this}}"),
-              "The condition 'minecraft:entity_properties' is not read by this server yet");
-    EXPECT_EQ(refused(R"({type:set_name,name:"x",entity:this})"),
-              "A text that is resolved for an entity is not read by this server yet");
-    EXPECT_EQ(refused(R"({type:set_lore,lore:["x"],mode:append,entity:this})"),
-              "A text that is resolved for an entity is not read by this server yet");
+    EXPECT_EQ(refused("{type:discard,condition:{type:environment_attribute_check}}"),
+              "The condition 'minecraft:environment_attribute_check' is not read by this server yet");
     EXPECT_EQ(refused(R"({type:set_lore,lore:["x"],mode:append,entity:nonsense})"), "Unknown entity target 'nonsense'");
     // A list is no element of a list.
     EXPECT_EQ(refused("[[{type:discard}]]"), "Not an item modifier");
@@ -538,8 +526,7 @@ TEST(ItemModifiers, WhatIsNotReadIsRefusedByItsName) {
     EXPECT_EQ(refused("{type:set_count,count:{type:binomial,n:2147483647,p:0.5}}"),
               "A binomial number of more than 65536 rounds is not read by this server yet");
     EXPECT_EQ(refused("{type:set_count,count:{type:uniform,min:-2147483648,max:2147483647}}"), "Too wide a range for a number");
-    EXPECT_EQ(refused("{type:filtered,item_filter:{predicates:{damage:{}}}}"),
-              "A predicate of a component is not read by this server yet");
+    EXPECT_EQ(refused("{type:filtered,item_filter:{predicates:{nonsense:{}}}}"), "Unknown predicate of a component 'nonsense'");
 }
 
 }  // namespace

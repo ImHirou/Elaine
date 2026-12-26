@@ -38,6 +38,7 @@
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/scores.hpp"
@@ -636,6 +637,9 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                     });
                     break;
                 }
+                case cmd::Selector::Test::kPredicate:
+                    if (!Tables::selects(*this, t.text, t.inverted, row)) return false;
+                    continue;
             }
             if (is == t.inverted) return false;
         }
@@ -1923,7 +1927,7 @@ struct Game::Commands {
         const cmd::Value* max_count = in.value("maxCount");
         const i32 limit = max_count ? max_count->integer : -1;
         const bool counting = limit == 0;
-        const auto matches = [item](const ItemStack& s) { return !item || item->item.test(s.item()); };
+        const auto matches = [item](const ItemStack& s) { return !item || item->item.test(s); };
         i32 total = 0;
         u32 found = 0;  // the players something was found on
         Text only;
@@ -2706,29 +2710,22 @@ struct Game::Commands {
         if (row != kNone) slot = in.game.ents_.slot[row];
         return true;
     }
+    static SlotOwners item_owners(Game& g, SlotHolder& of, SlotHolder* self) {
+        return {g.library_.get(), &of, self, {}, nullptr};
+    }
     static void item_copies(Game& g, const SlotSource& source, SlotHolder& of, u32 self, std::vector<ItemStack>& out) {
         Slots::OfEntity runs(g, self);
-        SlotCollection(source, of, self != kNone ? &runs : nullptr).copies(out);
+        SlotCollection(source, item_owners(g, of, self != kNone ? &runs : nullptr)).copies(out);
     }
-    // LootContext, for a modifier: what applyModifier makes of the level.
-    static ModifierContext item_context(Game& g) {
-        return {{&g,
-                 [](void* game, i32 bound) {
-                     return static_cast<i32>(static_cast<Game*>(game)->random_int(static_cast<u32>(bound)));
-                 },
-                 [](void* game) { return static_cast<Game*>(game)->random_float(); }},
-                g.raining(),
-                g.thundering()};
-    }
-    // What a modifier may draw for so many stacks is no more than the thread stands still for. (Said here by a game that does not
-    // speak for the others too: what it leaves undone nobody else knows.)
-    static bool item_draws(Invocation& in, const ItemModifier& how, usize stacks) {
-        if (how.rounds == 0 || stacks == 0 || how.rounds <= kMostRoundsOfALine / static_cast<i64>(stacks)) return true;
+    // What a modifier may cost is no more than the thread stands still for. (Said here by a game that does not speak for the
+    // others too: what it leaves undone nobody else knows.)
+    static bool item_spent(Invocation& in) {
         in.failed = true;
-        in.game.command_failure(in.source, Text::literal("That is more to draw than one command may here"));
+        in.game.command_failure(in.source, Text::literal(Tables::kTooMuch));
         return false;
     }
     // ItemCommands.getItems: copies of what lies in the slots of all it names, each changed by the modifier.
+    // False with nothing said: it is a map to somewhere, and the line waits until that is found (Tables::wait_for_maps).
     static bool item_source(Invocation& in, std::vector<ItemStack>& out) {
         Game& g = in.game;
         const cmd::Value& where = *in.value("sourceSlots");
@@ -2764,9 +2761,11 @@ struct Game::Commands {
             }
         }
         if (const cmd::Value* how = in.value("modifier")) {
-            if (!item_draws(in, *how->modifier, out.size())) return false;
-            const ModifierContext ctx = item_context(g);
-            for (ItemStack& s : out) s = modified(*how->modifier, s, ctx);
+            Tables::Asked asked(g);
+            Tables::source_of(asked, in.source);
+            for (ItemStack& s : out) s = modified(*how->modifier, s, asked.ctx);
+            if (asked.ctx.spent) return item_spent(in);
+            if (Tables::wait_for_maps(in, asked)) return false;
         }
         if (out.empty())
             return in.fail(where.text.empty() ? tr("commands.item.source.no_such_slot.unnamed")
@@ -2812,7 +2811,8 @@ struct Game::Commands {
         if (!item_self(in, *where.slots, in.share == Invocation::kWhole, self) ||
             (block && !item_container(in, pos, "commands.item.target.not_a_container")))
             return 0;
-        if (changes && in.value("modifier")->modifier->rounds) {
+        // What it costs, and which maps it makes, is found out with copies: a slot that is changed is not changed back.
+        if (changes && !Tables::again(g)) {
             std::vector<ItemStack> all;
             if (block) {
                 Slots::OfBlock its(g, pos);
@@ -2822,21 +2822,25 @@ struct Game::Commands {
                 Slots::OfEntity its(g, slot);
                 item_copies(g, *where.slots, its, self, all);
             }
-            const auto lie = std::count_if(all.begin(), all.end(), [](const ItemStack& s) { return !s.empty(); });
-            if (!item_draws(in, *in.value("modifier")->modifier, static_cast<usize>(lie))) return 0;
+            Tables::Asked dry(g);
+            Tables::source_of(dry, in.source);
+            for (const ItemStack& s : all)
+                if (!s.empty()) modified(*in.value("modifier")->modifier, s, dry.ctx);
+            if (dry.ctx.spent) return item_spent(in);
+            if (Tables::wait_for_maps(in, dry)) return 0;
         }
+        Tables::Asked asked(g);  // applyModifier's one context, for all of them
+        if (changes) Tables::source_of(asked, in.source);
         // CommandResponseTracker: how many slots were set, of how many - and the one, if it is one.
         i32 total = 0, selected = 0;
         u32 counted = 0;
         Text only;
         const auto carry_out = [&](SlotHolder& its) {
             Slots::OfEntity runs(g, self);
-            const SlotCollection meant(*where.slots, its, self != kNone ? &runs : nullptr);
-            if (changes) {
-                const ModifierContext ctx = item_context(g);
-                return meant.modify([&](const ItemStack& s) { return modified(*in.value("modifier")->modifier, s, ctx); },
+            const SlotCollection meant(*where.slots, item_owners(g, its, self != kNone ? &runs : nullptr));
+            if (changes)
+                return meant.modify([&](const ItemStack& s) { return modified(*in.value("modifier")->modifier, s, asked.ctx); },
                                     selected);
-            }
             items.restart();
             return meant.replace(items, selected);
         };
@@ -3398,6 +3402,10 @@ struct Game::Commands {
         return Gate::ban_ip(in, &reason);
     }
 
+    // ---- /loot, /compute (server/commands/loot.cpp)
+    static i32 loot(Invocation& in) { return Tables::loot(in); }
+    static i32 compute(Invocation& in) { return Tables::compute(in); }
+
     // ---- /bossbar (server/commands/bossbar.cpp)
     static i32 bossbar(Invocation& in) { return in.game.run_bossbar(in); }
 
@@ -3430,8 +3438,52 @@ struct Game::Commands {
 // (`execute in`): every other is refused there (run_command).
 bool Game::reaches_across(cmd::Handler run) { return run == &Commands::teleport_cmd; }
 
+// What of these server/commands/loot.cpp uses.
+bool Game::Tables::Arguments::entities(Invocation& in, std::string_view name, std::vector<u32>& slots) {
+    return Commands::entities(in, name, slots);
+}
+bool Game::Tables::Arguments::players(Invocation& in, std::string_view name, std::vector<u32>& slots) {
+    return Commands::players(in, name, slots);
+}
+bool Game::Tables::Arguments::entity(Invocation& in, std::string_view name, u32& row) {
+    cmd::Named who;
+    if (!Commands::entity_read(in, name, who)) return false;
+    const u32 slot = Commands::slot_here(in, who);
+    if (slot == kNone) return in.fail(Text::literal("Who is in another dimension is not asked for loot from here"));
+    row = in.game.ents_.by_slot(slot);
+    return true;
+}
+bool Game::Tables::Arguments::self(Invocation& in, u32& row) {
+    u32 slot;
+    if (!Commands::self(in, slot)) return false;
+    row = in.game.ents_.by_slot(slot);
+    return true;
+}
+bool Game::Tables::Arguments::loaded_pos(Invocation& in, std::string_view name, BlockPos& pos) {
+    return Commands::loaded_block_pos(in, name, pos);
+}
+void Game::Tables::Arguments::position(const Invocation& in, std::string_view name, double (&out)[3]) {
+    Commands::position(in, in.value(name)->coords, out);
+}
+bool Game::Tables::Arguments::container(Invocation& in, BlockPos pos) {
+    return Commands::item_container(in, pos, "commands.item.target.not_a_container");
+}
+// CommandResponseTracker.sendFeedback(source, false, ...): of one that was tracked what `single` says, of more - or none - how
+// many.
+i32 Game::Tables::Arguments::say(Invocation& in, u32 n, Text single, std::string_view multiple, const std::string* table) {
+    const auto many = [&](u32 all) {
+        Text t = tr(multiple).arg(all);
+        if (table) t.arg(*table);
+        return t;
+    };
+    if (!alone(in)) return Commands::feedback(in, n, std::move(single), many);
+    in.success(n == 1 ? std::move(single) : many(n), false);
+    return static_cast<i32>(n);
+}
+
 // What a line that is run by several games brings to all of them (brings_stacks). False: it said why not.
 bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
+    if (in.steps[0].name == "loot") return Tables::pack_drops(in, out);
     std::vector<ItemStack> stacks;
     if (!Commands::item_source(in, stacks)) return false;
     return Slots::pack(stacks, out) || in.fail(text::Text::literal(Commands::kTooMuchToBring));
@@ -3443,6 +3495,7 @@ bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
 void Game::init_commands() {
     using C = Commands;
     cmd::Registry& r = commands_;
+    r.names_of(&library_);
     const std::string sources = "(" + std::string(kSoundSources) + ")";
 
     // AdvancementCommands
@@ -3478,6 +3531,12 @@ void Game::init_commands() {
     r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
     r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
+    // ComputeCommand (LootContextSources.addContextSources)
+    for (const std::string_view of : {"default", "block <computePos:block_pos>", "entity <computeTarget:entity>"}) {
+        const std::string compute = "compute " + std::string(of) + " ";
+        r.add(compute + "float <provider:float_provider> [<scale:float>]", cmd::kGamemasters, &C::compute);
+        r.add(compute + "integer <provider:int_provider>", cmd::kGamemasters, &C::compute);
+    }
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.
     for (const std::string_view target : {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"})
@@ -3547,6 +3606,19 @@ void Game::init_commands() {
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_biome);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_poi);
+    // LootCommand (addTargets: what stands behind a slot stands there again behind a count)
+    for (const std::string_view to :
+         {"replace entity <entities:entities> <slot:slot>", "replace entity <entities:entities> <slot:slot> <count:int(0)>",
+          "replace block <targetPos:block_pos> <slot:slot>", "replace block <targetPos:block_pos> <slot:slot> <count:int(0)>",
+          "insert <targetPos:block_pos>", "give <players:players>", "spawn <targetPos:vec3>"}) {
+        const std::string loot = "loot " + std::string(to) + " ";
+        for (const std::string_view with : {"[<tool:item>]", "mainhand", "offhand"})
+            r.add(loot + "fish <loot_table:loot_table> <pos:block_pos> " + std::string(with), cmd::kGamemasters, &C::loot);
+        r.add(loot + "loot <loot_table:loot_table>", cmd::kGamemasters, &C::loot);
+        r.add(loot + "kill <target:entity>", cmd::kGamemasters, &C::loot);
+        for (const std::string_view with : {"[<tool:item>]", "mainhand", "offhand"})
+            r.add(loot + "mine <pos:block_pos> " + std::string(with), cmd::kGamemasters, &C::loot);
+    }
     r.add("msg <targets:players> <message:message>", cmd::kAll, &C::msg);
     r.alias("tell", "msg", cmd::kAll);
     r.alias("w", "msg", cmd::kAll);

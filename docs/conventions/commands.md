@@ -38,12 +38,16 @@ with the new command's cases and compare with the vanilla server before it is ca
 **A slot by its number** - `Entity.getSlot`, `Container.getSlot` - is `Game::Slots` (`server/items/slots.hpp`) and nothing else: whose it
 is, what lies in it, and all that setting it sets off, a refusal among it. A class of mob with stacks of its own enters them by its hook
 (`ClassHooks::slots`: its slots from 300 on), any other class of entity or of block entity that has slots is a case in `slots.cpp`. Their
-names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot modifier
-or a condition that somebody types** is read by `server/items/item_modifier.cpp`, which refuses by its name what it has no case for: a
-new case is written from its class, with a line in `tests/unit/item_command_test.cpp` and one in the probe's `item` part. What such a
-value nests is looked at once for each level (a line is read again for every letter of it: `command_suggestion`), no deeper than
-`resource_or_id` lets it; and what it may cost to carry out is known, and refused, before anything is done (`ItemModifier::rounds`,
-`item::kMaxPatchBytes` while a stack is put together, `Slots::kMostPacked`).
+names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot
+table, a condition, a modifier or a number that a line names or writes out** is an argument type of `ResourceOrIdArgument`'s (`loot_table`,
+`loot_predicate`, `loot_modifier`, `int_provider`, `float_provider`; `parse_loot` in `command_args.cpp`): a name is held against what the packs
+and the jar have as it is read, and what is behind it is found when the line runs - by `Game::Tables` (`mining-and-loot.md`, "Tables that are
+read while the server runs"). What such a value nests is looked at once for each level (a line is read again for every letter of it:
+`command_suggestion`), no deeper than `resource_or_id` lets it; what it costs to carry out is counted down as it is carried out
+(`LootContext::pay`), and a line that comes to the end of it is refused - so what changes slots is tried on copies first (`/item modify`),
+as a stack put together stops at `item::kMaxPatchBytes` and what is brought from elsewhere at `Slots::kMostPacked`. **What an item predicate
+asks** (`stone[damage=3,count~{min:2}]`) is `item_predicate.cpp`; `ItemArg::test` takes a stack, never an item's number: it may ask for more
+than that.
 
 **What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
 the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed

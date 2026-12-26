@@ -12,6 +12,8 @@
 #include "item/codec.hpp"
 #include "item/food.hpp"
 #include "nbt/snbt.hpp"
+#include "server/items/item_modifier.hpp"
+#include "server/items/jar_loot.hpp"
 
 namespace server {
 
@@ -20,16 +22,6 @@ namespace component = item::component;
 
 // ---------------------------------------------------------------------------- read
 
-namespace {
-
-bool no(std::string& why, std::string text) {
-    why = std::move(text);
-    return false;
-}
-std::string string_of(nbt::Tag tag) { return tag.type == nbt::kString ? nbt::to_utf8(tag.str()) : std::string(); }
-
-}  // namespace
-
 SlotSource SlotSource::named(const item::SlotRange& range) {
     SlotSource s;
     s.kind = kRange;
@@ -37,90 +29,95 @@ SlotSource SlotSource::named(const item::SlotRange& range) {
     return s;
 }
 
+// (Of one that is only named it is asked of what a pack has under the name: Game::Commands::item_self.)
 bool SlotSource::asks_who_runs_it() const {
     return (kind == kRange && of == kThis) ||
            std::any_of(terms.begin(), terms.end(), [](const SlotSource& t) { return t.asks_who_runs_it(); });
 }
 
 namespace {
-bool typed_source(nbt::Tag tag, SlotSource& out, std::string& why);
-}
-
-bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
-    if (tag.type != nbt::kList) return typed_source(tag, out, why);
-    out.kind = SlotSource::kGroup;  // GroupSlotSource.INLINE_CODEC
-    for (const nbt::Tag t : tag.elements())
-        if (!typed_source(t, out.terms.emplace_back(), why)) return false;
-    return true;
-}
-
-namespace {
 
 // SlotSources.TYPED_CODEC: what a list of them holds - itself no list.
-bool typed_source(nbt::Tag tag, SlotSource& out, std::string& why) {
-    if (tag.type == nbt::kString)
-        return no(why, "Unknown slot source '" + string_of(tag) + "'");  // (a data pack's: there is none)
-    if (tag.type != nbt::kCompound) return no(why, "Not a slot source");
-    std::string type = string_of(tag.get("type"));
-    if (type.starts_with("minecraft:")) type.erase(0, 10);
+bool typed_source(LootReading& r, nbt::Tag tag, SlotSource& out) {
+    if (tag.type == nbt::kString) {
+        out.kind = SlotSource::kNamed;
+        out.name = loot_name(tag);
+        if (out.name.empty()) return r.no("Not a slot source");
+        return !r.known || named_slot_source(r.known, out.name) || r.no("Unknown slot source '" + out.name + "'");
+    }
+    if (tag.type != nbt::kCompound) return r.no("Not a slot source");
+    if (!tag.get("type")) return r.missing("type");
+    const std::string full = loot_name(tag.get("type"));
+    const std::string_view type = plain_loot_name(full);
     const auto inner = [&] {  // TransformedSlotSource.commonFields
         const nbt::Tag of = tag.get("slot_source");
-        return of ? read_slot_source(of, out.terms.emplace_back(), why) : no(why, "No key slot_source");
+        return of ? read_slot_source(r, of, out.terms.emplace_back()) : r.missing("slot_source");
     };
     if (type == "empty") return true;
     if (type == "group") {
         const nbt::Tag terms = tag.get("terms");
-        if (!terms) return no(why, "No key terms");
-        if (terms.type == nbt::kList) return read_slot_source(terms, out, why);
         out.kind = SlotSource::kGroup;
-        return typed_source(terms, out.terms.emplace_back(), why);
+        return terms ? each_of_set(r, terms, "slot sources",
+                                   [&](nbt::Tag t) { return typed_source(r, t, out.terms.emplace_back()); })
+                     : r.missing("terms");
     }
     if (type == "slot_range") {
         out.kind = SlotSource::kRange;
         if (const nbt::Tag of = tag.get("source")) {
-            const std::string whose = string_of(of);
-            // LootContext.EntityTarget and BlockEntityTarget: a command's context has `this` of them, and no other.
-            if (whose == "this")
-                out.of = SlotSource::kThis;
-            else if (whose == "attacker" || whose == "direct_attacker" || whose == "attacking_player" ||
-                     whose == "target_entity" || whose == "interacting_entity" || whose == "block_entity")
-                out.of = SlotSource::kNobody;
+            const std::string whose = of.type == nbt::kString ? nbt::to_utf8(of.str()) : std::string();
+            if (loot_target_named(whose, out.target))
+                out.of = out.target == LootTarget::kThis ? SlotSource::kThis : SlotSource::kTarget;
+            else if (whose == "block_entity")
+                out.of = SlotSource::kBlockEntity;
             else if (whose != "container")
-                return no(why, "Unknown source of slots '" + whose + "'");
+                return r.no("Unknown source of slots '" + whose + "'");
         }
-        const nbt::Tag slots = tag.get("slots");
-        if (!slots) return no(why, "No key slots");
-        const std::string name = string_of(slots);
+        std::string name;
+        if (!read_string(r, tag, "slots", name)) return false;
         const item::SlotRange* const range = item::slot_range(name);
-        if (!range) return no(why, "Unknown slots '" + name + "'");
+        if (!range) return r.no("Unknown slots '" + name + "'");
         out.slots = range->slots;
         return true;
     }
     if (type == "filtered") {
         out.kind = SlotSource::kFiltered;
         const nbt::Tag filter = tag.get("item_filter");
-        return inner() && (filter ? read_item_filter(filter, out.filter, why) : no(why, "No key item_filter"));
+        return inner() && (filter ? read_item_filter(r, filter, out.filter) : r.missing("item_filter"));
     }
     if (type == "limit_slots") {
         out.kind = SlotSource::kLimited;
         const nbt::Tag limit = tag.get("limit");
         if (!inner()) return false;
-        if (!limit.numeric() || limit.as_int() <= 0) return no(why, "Value must be positive: limit");
+        if (!limit.numeric() || limit.as_int() <= 0) return r.no("Value must be positive: limit");
         out.limit = limit.as_int();
         return true;
     }
     if (type == "contents") {
         out.kind = SlotSource::kContents;
-        const std::string name = string_of(tag.get("component"));
+        std::string name;
+        if (!inner() || !read_string(r, tag, "component", name)) return false;
         out.component = item::find_component(name);
-        if (!inner()) return false;
         return (out.component != item::kNoComponent && holds_stacks(out.component)) ||
-               no(why, "No items in component '" + name + "'");
+               r.no("No items in component '" + name + "'");
     }
-    return no(why, "Unknown type of slot source '" + type + "'");
+    return r.no("Unknown type of slot source '" + full + "'");
 }
 
 }  // namespace
+
+bool read_slot_source(LootReading& r, nbt::Tag tag, SlotSource& out) {
+    const LootReading::Deeper deeper(r);
+    if (!deeper) return false;
+    if (!tag.collection()) return typed_source(r, tag, out);
+    out.kind = SlotSource::kGroup;  // GroupSlotSource.INLINE_CODEC
+    for (const nbt::Tag t : tag.elements())
+        if (!typed_source(r, t, out.terms.emplace_back())) return false;
+    return true;
+}
+bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why) {
+    LootReading r{nullptr, why};
+    return read_slot_source(r, tag, out);
+}
 
 // ---------------------------------------------------------------------------- what is put in
 
@@ -270,15 +267,28 @@ struct SlotCollection::Within {
 
 // ---------------------------------------------------------------------------- the slots
 
-SlotCollection::SlotCollection(const SlotSource& source, SlotHolder& container, SlotHolder* self) : source_(&source) {
+SlotCollection::SlotCollection(const SlotSource& asked, const SlotOwners& owners, u32 names) {
+    // (A name stands for what a pack has under it - of nothing there is no slot, and of a pack's circle of names there is an
+    // end.)
+    static const SlotSource kNothing;
+    const SlotSource* is = &asked;
+    while (is->kind == SlotSource::kNamed) {
+        is = names++ < LootContext::kMostNames ? named_slot_source(owners.packs, is->name) : nullptr;
+        if (!is) is = &kNothing;
+    }
+    source_ = is;
+    const SlotSource& source = *is;
     if (source.kind == SlotSource::kRange) {
-        holder_ = source.of == SlotSource::kContainer ? &container : source.of == SlotSource::kThis ? self : nullptr;
+        holder_ = source.of == SlotSource::kContainer     ? owners.container
+                  : source.of == SlotSource::kThis        ? owners.self
+                  : source.of == SlotSource::kBlockEntity ? owners.block
+                                                          : owners.target[static_cast<u32>(source.target)];
         if (holder_)
             for (const i32 number : source.slots)
                 if (holder_->has(number)) slots_.push_back(number);
     }
     terms_.reserve(source.terms.size());
-    for (const SlotSource& t : source.terms) terms_.emplace_back(t, container, self);
+    for (const SlotSource& t : source.terms) terms_.emplace_back(t, owners, names);
 }
 
 void SlotCollection::copies(std::vector<ItemStack>& out) const {

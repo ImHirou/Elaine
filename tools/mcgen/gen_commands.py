@@ -34,7 +34,10 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:team", "minecraft:team_color",
                   # (the scoreboard's: server/commands/scoreboard.cpp)
                   "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
-                  "minecraft:scoreboard_slot", "minecraft:style"]
+                  "minecraft:scoreboard_slot", "minecraft:style",
+                  # (of loot tables: server/commands/loot.cpp)
+                  "minecraft:loot_table", "minecraft:loot_predicate", "minecraft:context_int_provider",
+                  "minecraft:context_float_provider", "minecraft:item_slot"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.

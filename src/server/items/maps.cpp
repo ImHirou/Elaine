@@ -1605,11 +1605,25 @@ void Game::locate_for_map(MapWork& work) {
     search.max_radius = map.radius;
     search.zoom = map.zoom;
     search.skip_known = map.skip;
-    if (map.skip)
-        for (const MapStart& s : Shared::Held(shared_).map_starts())
-            if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
-                search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
+    if (map.skip) known_starts(search);
     queue_map_search(work, std::move(search));
+}
+void Game::known_starts(worldgen::Search& search) {
+    for (const MapStart& s : Shared::Held(shared_).map_starts())
+        if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
+            search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
+}
+void Game::claim_starts(const worldgen::Search& search) {
+    if (!search.skip_known) return;
+    const auto claim = [&](const worldgen::Search::Claim& c) {
+        const std::string name(worldgen::structure_name(c.structure));
+        Shared::Held held(shared_);
+        for (const MapStart& s : held.map_starts())
+            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
+        held.map_starts().push_back({name, c.cx, c.cz});
+    };
+    if (search.inside) claim(search.here);
+    if (search.found) claim(search.start);
 }
 
 // A map's search is back. The start it found - and the one the container stands in - are a map's
@@ -1619,17 +1633,7 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
         std::erase_if(map_work_.list, [&](const auto& w) { return w.get() == &work; });
         return;
     }
-    const auto claim = [&](const worldgen::Search::Claim& c) {
-        const std::string name(worldgen::structure_name(c.structure));
-        Shared::Held held(shared_);
-        for (const MapStart& s : held.map_starts())
-            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
-        held.map_starts().push_back({name, c.cx, c.cz});
-    };
-    if (search.skip_known) {
-        if (search.inside) claim(search.here);
-        if (search.found) claim(search.start);
-    }
+    claim_starts(search);
     MapWork::Answer answer;
     answer.found = search.found;
     std::copy_n(search.at, 3, answer.at);
@@ -1675,7 +1679,10 @@ ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& w
 }
 ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery) {
     const gen::loot::Map& map = gen::loot::kMaps[row];
-    const u32 id = new_map(at[0], at[2], map.zoom);
+    return found_map(stack, map.decoration, map.zoom, at, watery);
+}
+ItemStack Game::found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery) {
+    const u32 id = new_map(at[0], at[2], zoom);
     if (watery.size() == MapData::kSide * MapData::kSide) map_preview(watery.data(), *maps_[id]);
     item::PatchBuilder patch(stack.patch());
     u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
@@ -1685,7 +1692,7 @@ ItemStack Game::found_map(const ItemStack& stack, u32 row, const i32 at[3], std:
     nbt::Writer w(tag);
     w.root(nbt::kCompound);
     w.begin_compound("+");
-    w.put_string("type", gen::static_registry::kMapDecorationTypeNames[map.decoration]);
+    w.put_string("type", gen::static_registry::kMapDecorationTypeNames[decoration]);
     w.put_double("x", static_cast<double>(at[0]));
     w.put_double("z", static_cast<double>(at[2]));
     w.put_float("rotation", 180.0f);
