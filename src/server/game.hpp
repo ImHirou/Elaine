@@ -42,6 +42,7 @@
 #include "server/boss_bars.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/listener.hpp"
 #include "server/console.hpp"
 #include "server/custom_bars.hpp"
 #include "server/end/dragon.hpp"
@@ -3977,6 +3978,7 @@ class Game {
     u32 errand_ids_ = 0;
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
+    cmd::Source console_source(const cmd::ConsoleLine& line) const;
     u32 player_of(const cmd::Source& source) const;
     u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
     void send_commands(u32 pi);
@@ -6054,7 +6056,7 @@ class Game {
         u64 moved_ms = 0;
     };
     Seen seen_[kOwners];
-    std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
+    std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
     Roster others_;                           // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of

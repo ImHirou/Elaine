@@ -542,7 +542,7 @@ void Game::carry_on(Held held) {
 
 void Game::not_done(const cmd::Source& source, std::string_view line) {
     LOG_WARN("the server stops, and this is not done: /%.*s", static_cast<int>(line.size()), line.data());
-    if (source.player != cmd::kNone)
+    if (source.player != cmd::kNone || source.listener)
         command_failure(source, Text::literal("The server stops, and this is not done: /" + std::string(line)));
 }
 
@@ -566,9 +566,9 @@ void Game::run_last_lines() {
     errands.swap(errands_in_);
     for (const std::unique_ptr<Errand>& e : errands)
         if (e->kind == Errand::kRun) last(e->source, e->line);
-    std::vector<std::string> lines;
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) last(console_source(), line);
+    for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
 
     std::vector<Held> held;
     held.swap(held_);

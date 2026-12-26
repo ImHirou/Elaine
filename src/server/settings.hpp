@@ -116,6 +116,17 @@ struct Settings {
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
+    // The remote console (server/remote_console.hpp): enable-rcon, rcon.port, rcon.password. A port or a password that cannot be
+    // is no mistake that keeps the server from starting: it is said, and there is no remote console (RconThread.create).
+    bool enable_rcon = false;
+    i32 rcon_port = 25575;
+    std::string rcon_password;
+    // broadcast-rcon-to-ops, broadcast-console-to-ops: whether the operators read what a line that came by RCON, or was typed on
+    // the console, has done.
+    bool broadcast_rcon_to_ops = true, broadcast_console_to_ops = true;
+    // The server list's old question (UDP): enable-query, query.port.
+    bool enable_query = false;
+    i32 query_port = 25565;
 };
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.

@@ -606,7 +606,8 @@ void Game::read_mail() {
                       case MailKind::kNote: notes_in_.emplace_back(bytes.begin(), bytes.end()); break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:
-                          console_lines_.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                          console_lines_.push_back({{reinterpret_cast<const char*>(bytes.data()), bytes.size()},
+                                                    parcel ? static_cast<cmd::Listening&>(*parcel).listener : nullptr});
                           break;
                       case MailKind::kKick: {
                           Kick kick;
