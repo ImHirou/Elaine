@@ -402,6 +402,9 @@ TEST(Hub, ASaveIsDoneWhenEveryGameHasHandedOverAndTheDiskHasIt) {
     EXPECT_EQ(got[0].id, 11u);
     EXPECT_EQ(got[0].ok, 0u);
     // ...and one that has left its loop is not asked at all.
+    std::vector<SaveWord> before = words_of(rig.two, MailKind::kSaveAll);  // (which it was until now: nobody has read that)
+    ASSERT_EQ(before.size(), 3u);
+    EXPECT_EQ(before.back().id, 11u);
     rig.two.send(kHub, MailKind::kStopped);
     rig.pass(now);
     rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{12, 0, 0, 1});

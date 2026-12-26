@@ -108,7 +108,8 @@ struct Visitor {
                     if (i >= kMaxLength) break;
                     plain(" ");
                     styled(std::to_string(e.as_long()), kNumber);
-                    if (tag.type == nbt::kByteArray) styled("B", kType);
+                    if (tag.type == nbt::kByteArray)
+                        styled("b", kType);  // (BYTE_SUFFIX: a small one, where its SNBT has a large)
                     if (tag.type == nbt::kLongArray) styled("L", kType);
                     if (i != n - 1) plain(",");
                     ++i;

@@ -641,7 +641,7 @@ TEST(PrettyNbt, OneLine) {
     EXPECT_EQ(shown("{a:1b}"), "{a: 1b}");
     EXPECT_EQ(shown("{a:\"x y\",\"b c\":[1,2]}"), "{a: \"x y\", \"b c\": [1, 2]}");
     EXPECT_EQ(shown("[I;1,2]"), "[I; 1, 2]");
-    EXPECT_EQ(shown("[B;1,2]"), "[B; 1B, 2B]");
+    EXPECT_EQ(shown("[B;1,2]"), "[B; 1b, 2b]");
     EXPECT_EQ(shown("[L;1]"), "[L; 1L]");
     EXPECT_EQ(shown("[a,b]"), "[\"a\", \"b\"]");
     EXPECT_EQ(shown("1.5f"), "1.5f");

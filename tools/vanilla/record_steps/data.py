@@ -112,14 +112,14 @@ def record(p) -> dict:
         p.console(f"summon armor_stand {p.w(6, 0, 3)} {{Tags:[it]}}")
         p.run(1)
         log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:2}"
-        for n, line in enumerate(("n set compute default integer 7", "n set compute default integer 7", "n set compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}",
-                                  "n set compute default float 2.5", "n set compute default float -0.0", "n set compute default integer {type:div,left:1,right:0}", "n set compute default float {type:div,left:1,right:0}",
-                                  "n set compute default float {type:mul,inputs:[1e30,1e30]}", "n set compute default integer 1e20", "list append compute default integer 1", "list append compute default float 1",
-                                  "list prepend compute default integer 0", "list insert 1 compute default integer 5", "list insert 9 compute default integer 5", "list merge compute default integer 5", "n append compute default integer 5",
-                                  "ints[0] set compute default integer 5", f"n set compute block {p.w(4, 0, 2)} integer {log}", f"n set compute block {p.w(4, 1, 2)} integer {log}", f"n set compute block {p.w(4, 1, 2)} float {log}",
-                                  "n set compute block 30000000 0 0 integer 1", "n set compute entity @e[tag=it,limit=1] integer 4", "n set compute entity @e[tag=nobody,limit=1] integer 1", "n set compute entity @a integer 1",
+        for n, line in enumerate(("n set compute default integer 7", "n set compute default integer +7", "n set compute default integer +7", "n set compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}",
+                                  "n set compute default float +2.5", "n set compute default float {type:constant,value:-0.0}", "n set compute default integer {type:div,left:1,right:0}", "n set compute default float {type:div,left:1,right:0}",
+                                  "n set compute default float {type:mul,inputs:[1e30,1e30]}", "n set compute default integer +1e20", "list append compute default integer +1", "list append compute default float +1",
+                                  "list prepend compute default integer +0", "list insert 1 compute default integer +5", "list insert 9 compute default integer +5", "list merge compute default integer +5", "n append compute default integer +5",
+                                  "ints[0] set compute default integer +5", f"n set compute block {p.w(4, 0, 2)} integer {log}", f"n set compute block {p.w(4, 1, 2)} integer {log}", f"n set compute block {p.w(4, 1, 2)} float {log}",
+                                  "n set compute block 30000000 0 0 integer +1", "n set compute entity @e[tag=it,limit=1] integer +4", "n set compute entity @e[tag=nobody,limit=1] integer +1", "n set compute entity @a integer +1",
                                   "n set compute default integer minecraft:brewing/uses_default", "n set compute default float minecraft:cooking/fast_speed_multiplier", "n set compute default integer nonsense",
-                                  "n set compute", "n set compute default", "n set compute default integer", "n set compute default float 2.5 10")):
+                                  "n set compute", "n set compute default", "n set compute default integer", "n set compute default float +2.5 10")):
             out[part].append((f"{n}: {line}".replace(p.w(4, 0, 2), "there").replace(p.w(4, 1, 2), "above"), {"said": words(p.said(a, f"data modify {it} {line}")), "then": p.said(a, f"data get {it}")}))
         p.console("kill @e[type=!player]")
         p.run(22)
