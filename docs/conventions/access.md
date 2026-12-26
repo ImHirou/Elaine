@@ -31,6 +31,9 @@ else of it. `refusal` is the first three; the fourth is whoever's who counts (th
 Vanilla tells it while the login is one - `login_disconnect`, JSON - and so is it here: `Refusal::json`; `text()` is the same for a connection
 that is past that.
 
+**Behind a proxy** (`proxies.md`) who somebody is, and the address, are what the proxy says and is believed in: `may_come_in` is asked behind that,
+and "online mode" on this page is `Settings::authenticates()`.
+
 **Seats**: `bypassesPlayerLimit` stands in `ops.json` alone (`/op` gives none), so how many may pass a full server is known at the start:
 `Settings::spare_seats`, and `Settings::seats()` is what everything that has a row a seat is made with. `max_players` is what is told and
 counted against.

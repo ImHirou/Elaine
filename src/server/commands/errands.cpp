@@ -310,6 +310,8 @@ void Game::send_errand(std::unique_ptr<Errand> e, const cmd::Source& source) {
             e->source.uuid = ents_.uuid[cart];
         }
     }
+    // Who is only asked whom it has tells the source nothing: its answer does not wait for a game that is slow to read this.
+    if (e->kind == Errand::kFind) e->source.listener.reset();
     box_.send(kHub, MailKind::kErrand, {}, std::move(e));
 }
 
@@ -548,7 +550,7 @@ void Game::carry_on(Held held) {
 
 void Game::not_done(const cmd::Source& source, std::string_view line) {
     LOG_WARN("the server stops, and this is not done: /%.*s", static_cast<int>(line.size()), line.data());
-    if (source.player != cmd::kNone)
+    if (source.player != cmd::kNone || source.listener)
         command_failure(source, Text::literal("The server stops, and this is not done: /" + std::string(line)));
 }
 
@@ -570,11 +572,15 @@ void Game::run_last_lines() {
     };
     std::vector<std::unique_ptr<Errand>> errands;
     errands.swap(errands_in_);
-    for (const std::unique_ptr<Errand>& e : errands)
-        if (e->kind == Errand::kRun) last(e->source, e->line);
-    std::vector<std::string> lines;
+    for (std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kRun)
+            last(e->source, e->line);
+        else
+            errands_in_.push_back(std::move(e));
+    }
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) last(console_source(), line);
+    for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);
 
     std::vector<Held> held;
     held.swap(held_);
@@ -592,6 +598,34 @@ void Game::run_last_lines() {
         else
             run_found(h);  // (whom a selector names: those that are here, and whom the list of who is online tells of)
     }
+    say_too_late();
+    // What was done here of a line that others did too is said as far as they have told of it.
+    std::vector<Report> reports;
+    reports.swap(reports_);
+    for (Report& r : reports) say_report(r);
+}
+
+// This game has done its last line. What another answers one of its sources is said still, and whoever sends one more is told
+// that it is not done: an answer of nothing is what a line gets that was. (A line for another game the hub hands on no more:
+// Hub::read_mail.)
+void Game::say_too_late() {
+    if (errands_in_.empty() && console_lines_.empty()) return;
+    std::vector<std::unique_ptr<Errand>> errands;
+    errands.swap(errands_in_);
+    for (const std::unique_ptr<Errand>& e : errands) {
+        if (e->kind == Errand::kSay || e->kind == Errand::kActed)
+            on_errand(*e);
+        else if (e->kind == Errand::kAct && e->voice == dimension_)
+            not_done(e->source, e->line);
+    }
+    std::vector<cmd::ConsoleLine> lines;
+    lines.swap(console_lines_);
+    for (const cmd::ConsoleLine& l : lines) {
+        std::string_view line = l.line;
+        if (line.starts_with('/')) line.remove_prefix(1);
+        if (line != "stop") not_done(console_source(l), line);
+    }
+    box_.flush();
 }
 
 // ---------------------------------------------------------------------------- what comes by mail

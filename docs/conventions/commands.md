@@ -73,7 +73,9 @@ Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` /
 `command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
 (`/version`). A source that is a command block (`Source::block` and where it stands)
 has what it is told written into the block's `LastOutput` (server/blocks/command_blocks.cpp); a `silent` source is told
-nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
+nothing (`CommandSource.NULL`); one with a `listener` is the remote console, which is told all of it in one piece when the last copy of its
+source has gone (`remote-console.md`): **a `cmd::Source` is kept for as long as it may still be told something, and no longer.** One without a player is the console's, or - `was_player` - of somebody
+who has left since: that is told where the console is, and the operators read of it as of any player's. `Game::run_command` returns whether the line succeeded: a handler that called
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
 or sent on for another dimension has not succeeded yet when it returns, and is counted as none. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
