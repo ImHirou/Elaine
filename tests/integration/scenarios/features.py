@@ -121,7 +121,7 @@ def features_without_a_recipe_book_nothing_is_learnt(srv: Server):
     knowledge book is not used up; a click on a recipe lays nothing. With the rule limited_crafting nobody could make anything, so
     everybody makes everything, and the log says that."""
     a = _features_start(srv, freeze=False)
-    a.ignore = {"block_changed_ack"}
+    a.ignore = {"block_changed_ack"} | SURVIVES                 # (the rule's own event, and what a change of her mode tells)
     empty = {"replace": True, "added": {}, "removed": []}
     assert a.book_packets == [empty], a.book_packets
     mark = len(srv.read_log())
@@ -137,8 +137,6 @@ def features_without_a_recipe_book_nothing_is_learnt(srv: Server):
     for line in ("give @s *", "take @s *", "give @s stick"):
         assert said_one(a, "recipe " + line) == FEATURES_NO_BOOK, line
     said_one(a, "gamemode survival")                            # (whoever has infinite materials keeps a book in any case)
-    a.ignore |= SURVIVES
-    settle(a)
     said_one(a, 'give @s knowledge_book[recipes=["minecraft:torch"]]')
     settle(a)
     (slot,) = [i for i in range(36, 45) if a.slots[i] and a.slots[i][0] == I["kKnowledgeBook"]]
@@ -381,20 +379,26 @@ def features_a_mob_without_a_mind_is_a_body(srv: Server):
     assert cow.id not in a.entities
 
 
-def _features_night(srv: Server) -> Client:
-    """The beginning of a night on flat ground, where monsters come by themselves, and nobody has come yet."""
+def _features_night(srv: Server, at: int | None = None) -> Client:
+    """The beginning of a night on flat ground, where monsters come by themselves, and nobody has come yet. `at`: so many ticks behind a
+    whole four hundred of the world's time."""
     a = _features_start(srv, view=5)
     clear_mobs(a)
+    if at is not None and (ticks := (at - _features_time(a)) % 400):
+        step_game(a, ticks)
     run_command(a, "time set 14000")                            # (and nine thousand ticks of it are to come)
     run_command(a, "gamerule spawn_mobs true")
     run_command(a, "difficulty hard")                           # (whether monsters come is settled as it is set)
     return a
 
 
+def _features_time(a: Client) -> int:
+    return int(said_one(a, "time query gametime", ticks=1)["with"][0])
+
+
 def _features_count(a: Client) -> int:
     """How many there are, of whatever kind, wherever they are - and there are no more of them."""
-    run_command(a, "tag @e[type=!player] add there")
-    said = run_command(a, "kill @e[tag=there]")["said"]
+    said = run_command(a, "kill @e[type=!player]")["said"]
     if said == [FEATURES_NOBODY]:
         return 0
     return 1 if said[0]["translate"].endswith("single") else said[0]["with"][0]
@@ -418,15 +422,10 @@ def features_there_are_as_many_as_the_caps_say(srv: Server):
 @test(view_distance=5, spawn_mobs="true", options={"mobs.spawn_every": "400"})
 def features_a_round_of_spawning_comes_as_often_as_is_said(srv: Server):
     """mobs.spawn_every: in the three hundred and ninety-odd ticks between two rounds nobody comes, and with one of them somebody does."""
-    a = _features_night(srv)
-
-    def game_time() -> int:
-        return int(said_one(a, "time query gametime", ticks=1)["with"][0])
-
+    a = _features_night(srv, at=5)
     for _ in range(12):
-        if ticks := (395 - game_time()) % 400:
-            step_game(a, ticks)                                 # ...to five ticks before the next
-        assert _features_count(a) == 0, game_time()
+        step_game(a, 390)                                       # ...to five ticks before the next
+        assert _features_time(a) % 400 == 395 and _features_count(a) == 0, _features_time(a)
         step_game(a, 10)
         if _features_count(a):
             break
@@ -462,18 +461,14 @@ def features_what_lies_about_lies_as_long_as_is_said(srv: Server):
 
 @test(options={"entities.push": "false"})
 def features_nobody_pushes_anybody(srv: Server):
-    """entities.push off: two pigs that stand in each other go on doing so, and so many in one place that they would crush each other are
-    not hurt. A minecart still pushes whom it runs into."""
+    """entities.push off: pigs that stand in each other go on doing so, and thirty in one place, who would crush each other, are not
+    hurt."""
     a = _features_start(srv)
     x, y, z = SPAWN[0] + 5, SPAWN[1], SPAWN[2]
     pigs = [_mob(a, "kPig", f'summon pig {x + i % 2 * 0.25} {y} {z} {{Tags:["pig"],OnGround:1b,{NO_SPEED}}}') for i in range(30)]
     step_game(a, 60)
     assert [p.pos for p in pigs] == [(x + i % 2 * 0.25, y, z) for i in range(30)], [p.pos for p in pigs][:4]
     assert len(of_type(a, "kPig")) == 30 and not a.damage_events, a.damage_events[:3]
-    sheep = _mob(a, "kSheep", f"summon sheep {x} {y} {z + 6} {{OnGround:1b,{NO_SPEED}}}")
-    run_command(a, f"summon minecart {x + 0.6} {y} {z + 6}")
-    step_game(a, 20)
-    assert sheep.pos != (x, y, z + 6), sheep.pos
 
 
 # ---------------------------------------------------------------------------- the world

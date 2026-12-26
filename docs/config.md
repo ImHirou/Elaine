@@ -89,7 +89,7 @@ lose, and fights.
 | `entities.item_seconds` | `300` | How long an item lies about, 1 to 1600 seconds. |
 | `entities.arrow_seconds` | `60` | How long an arrow or a trident sticks where it hit, 1 to 1600 seconds. |
 | `entities.orb_seconds` | `300` | How long an orb of experience lies about, 1 to 300 seconds: after those every client takes it for gone, whatever the server says. |
-| `entities.push` | `true` | Whether what lives pushes what lives. Without it crowds stand in each other, players walk through mobs, nobody is crushed (the game rule `max_entity_cramming` does nothing then), and no golem or warden minds whom it bumps into. Boats and minecarts push as ever. |
+| `entities.push` | `true` | Whether what lives pushes what lives. Without it crowds stand in each other, players walk through mobs, nobody is crushed (the game rule `max_entity_cramming` does nothing then), nobody pushes a boat or a minecart by walking into it, and no golem or warden minds whom it bumps into. |
 
 ## world
 
