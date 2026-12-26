@@ -64,7 +64,7 @@ There are two evaluators of loot, and which of them runs is decided in one place
   They know the contexts those tables ask for and no more, and draw nothing a table does not.
 - **The evaluator of what is written** (`server/items/loot_context.hpp`, `loot_table.hpp`, `item_modifier.hpp`, `predicates.hpp`) runs a tree a codec
   has read: out of a line, out of a data pack - and out of the jar, where a line or a pack names one of its tables
-  (`jar_loot.hpp`: the jar's own files are in the program, `gen_loot_data.py`, each read when somebody first asks). It has every entry, function,
+  (`jar_loot.hpp`: the jar's own files are in the program, `packs/own.hpp`, each read when somebody first asks). It has every entry, function,
   condition and number of 26.3 but those of environment attributes, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
   evaluators to the same golden file. Nothing it has read is a thread's own: a stack's components are bytes (never an `item::PatchId`), a name
   stays a name until it is asked for.
@@ -83,11 +83,16 @@ gives its `LootParams.Builder`, read there and no others. Who needs a context ma
 **A pack's table in the place of the jar's.** Wherever the game draws from a row it asks `Tables::in_place_of` (by the jar's table),
 `in_place_of_row` (by the row) or `named` (by a name a tag has) first. While no pack changes any of the jar's that is one comparison: which are
 others (`tables_changed_by`: those that are replaced, and those that lean on a table, a condition or a number that is) is worked out by whoever makes the
-`Library`, and lies in it (`Library::tables_changed`). A new place that draws
+`Library`, and lies in it (`packs::Loot::tables_changed`). A new place that draws
 from rows asks too, and hands on who breaks, kills or opens: a pack's table may ask what the jar's never did. A mob with a `DeathLootTableSeed` goes by
 the jar's table as it is written, too: what a seed gives is vanilla's to the last draw, and the rows do not draw as it does. A block that a player mines
 is asked for its table while it stands, for its block entity - and who asks about its place is told what is left there (`gone`: vanilla has removed it). A name that is neither a
 row's nor a pack's is run as the jar has it (a chest whose `LootTable` is a block's).
+
+**What the packs have of loot** is `packs::Loot`, a part of the `Library`: of each of the six registries that a pack touches *all there is*, by its name - what a pack
+says, or nothing behind the name where it is the jar's still. So what is not in such a list is nowhere (a filter took the jar's away), and of a registry that is not
+`touched` the jar's hold. Nobody asks it by hand: `named_loot_table`, `named_condition`... and `loot_name_there` know both, and who draws asks `drawn_loot_table`, which gives
+one that makes nothing where there is none (`LootTable.EMPTY`).
 
 **What it may cost.** Vanilla goes on for as long as a table takes. A line of a few hundred letters says one that takes days, and so do four small
 files that name one another a thousand times each - so all that is done is paid for where it is done, in units of some fifty nanoseconds, out of a

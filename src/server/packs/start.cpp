@@ -141,13 +141,14 @@ std::vector<Pack> without_refused(const Resources& all, u32 time) {
     return packs;
 }
 
-// The packs laid over one another, those left out that are refused.
+// The packs laid over one another, those left out that are refused. Null: there is none left but the program's own.
 std::shared_ptr<const Resources> laid(std::vector<Pack> packs, u32& refused) {
-    for (;;) {
+    while (!only_own(packs)) {
         auto all = std::make_shared<const Resources>(std::move(packs));
         if (LIKELY(!all->may().over())) return all;
         packs = without_refused(*all, ++refused);
     }
+    return nullptr;
 }
 
 }  // namespace
@@ -188,6 +189,7 @@ bool find_packs(const Settings& s, WorldInfo& world, std::string& err) {
 }
 
 bool read_once(WorldInfo& world, std::string&) {
+    if (LIKELY(!world.packs.resources)) return true;
     warn_of_unread(*world.packs.resources, When::kOnce);
     return true;
 }
@@ -195,8 +197,9 @@ bool read_once(WorldInfo& world, std::string&) {
 void read_first(WorldInfo& world, void (*commands)(cmd::Registry&)) {
     Opened& o = world.packs;
     o.commands = commands;
+    const Compilation lines{o.level, commands};
     u32 broken = 0;
-    for (u32 refused = 0; !(o.library = read_library(*o.resources, {o.level, commands}, 1, broken));)
+    for (u32 refused = 0; !(o.library = read_library(o.resources.get(), lines, 1, broken));)
         o.resources = laid(without_refused(*o.resources, ++refused), refused);
     if (broken) LOG_WARN("%u of what the data packs hold cannot be read, and is left out (above)", broken);
     o.resources.reset();

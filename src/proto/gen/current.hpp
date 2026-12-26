@@ -69,7 +69,9 @@
     "proto/gen/v777/riding.hpp"  // who can sit on whom, and where (through entity/riding.hpp, phys/riding.hpp)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"  // the loot tables of blocks (server/items/loot.cpp only)
 #define PROTO_GEN_LOOT_DATA_HPP \
-    "proto/gen/v777/loot_data.hpp"  // ...and the jar's as its data pack has them (server/items/jar_loot.cpp only)
+    "proto/gen/v777/loot_data.hpp"  // ...which of the jar's a block's and an entity's are (server/items/jar_loot.cpp only)
+#define PROTO_GEN_VANILLA_PACK_HPP \
+    "proto/gen/v777/vanilla_pack.hpp"                     // the jar's own data pack, as files (server/packs/own.cpp only)
 #define PROTO_GEN_TRADES_HPP "proto/gen/v777/trades.hpp"  // what merchants sell (server/items/trades.cpp)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)

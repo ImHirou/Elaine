@@ -32,7 +32,7 @@ namespace packs {
 struct Library;   // server/packs/library.hpp
 class Resources;  // server/packs/resources.hpp
 
-inline constexpr std::string_view kVanilla = "vanilla";
+inline constexpr std::string_view kVanilla = "vanilla";  // what the program holds: server/packs/own.hpp has its files
 
 // DataPackConfig: what a world keeps of it - which are on, the lowest first, and which there were and were not.
 struct Config {
@@ -53,6 +53,9 @@ struct Pack {
     // its name for the line that is being typed.
     text::Text link(bool enabled) const;
 };
+
+// There is nothing among them that lies in a world's folder: what they hold is what the program does.
+bool only_own(const std::vector<Pack>& packs);
 
 struct Repository {
     std::vector<Pack> available;        // by id
@@ -76,7 +79,7 @@ struct Place {
 // What a server is started with: made by the thread that opens the world, before any other is there (server/packs/start.hpp).
 struct Opened {
     std::shared_ptr<const Repository> repository;  // null: nobody has looked (a test)
-    std::shared_ptr<const Resources> resources;    // all they hold, while the server starts; null once it has
+    std::shared_ptr<const Resources> resources;  // all they hold, while the server starts; null once it has - and without a pack
     std::shared_ptr<const Library> library;
     Place place;
     u8 level = 2;                                // function-permission-level

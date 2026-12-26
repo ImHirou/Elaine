@@ -14,5 +14,6 @@ TEST(PackLibrary, AFunctionIsFoundByItsName) {
     EXPECT_EQ(library.function(""), nullptr);
     ASSERT_NE(library.function_tag("minecraft:tick"), nullptr);
     EXPECT_EQ(library.function_tag("minecraft:load"), nullptr);
-    EXPECT_EQ(library.predicate("minecraft:a"), nullptr);
+    ASSERT_TRUE(library.loot);  // (of no pack, and there all the same)
+    EXPECT_FALSE(library.loot->predicates.touched);
 }

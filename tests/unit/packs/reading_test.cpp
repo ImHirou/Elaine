@@ -50,26 +50,37 @@ struct Packs : testing::Test {
         for (const Pack& p : all.available) out.push_back(p.id);
         return out;
     }
-    std::shared_ptr<const Library> read(const Strings& on, u32* broken = nullptr) const {
+    // (The program's own is always among them: beneath all others where a test says nothing of it.)
+    std::shared_ptr<const Library> read(Strings on, u32* broken = nullptr) const {
+        if (std::find(on.begin(), on.end(), kVanilla) == on.end()) on.emplace(on.begin(), kVanilla);
         const Resources all(look().those(on));
         u32 wrong = 0;
-        std::shared_ptr<const Library> library = read_library(all, {}, 1, wrong);
+        std::shared_ptr<const Library> library = read_library(&all, {}, 1, wrong);
         if (broken) *broken = wrong;
         return library;
     }
-    // The files a view has of a folder: "id = what stands in each of its stack, the lowest first".
+    // The files a view has of a folder: "id = what stands in each of its stack, the lowest first" - of the jar's own "(jar)", and
+    // those of which no pack says anything are left out.
     static Strings view(const Resources& all, std::string_view folder, std::string_view ending = ".json") {
         Strings out;
         all.each(folder, ending, [&](const std::string& id, std::span<const Resources::Resource> stack) {
+            if (stack.size() == 1 && all.own(stack[0])) return;
             std::string line = id + " =";
             for (const Resources::Resource& r : stack) {
                 std::string bytes, why;
                 EXPECT_TRUE(all.read(r, bytes, why)) << why;
-                line += " " + bytes;
+                line += all.own(r) ? " (jar)" : " " + bytes;
             }
             out.push_back(line);
         });
         return out;
+    }
+    // What a pack says of a name (the jar's is none).
+    static const LootTable* table(const std::shared_ptr<const Library>& l, std::string_view id) {
+        return l->loot->tables.named(id);
+    }
+    static const LootCondition* predicate(const std::shared_ptr<const Library>& l, std::string_view id) {
+        return l->loot->predicates.named(id);
     }
     static Strings lines(const std::shared_ptr<const Library>& l, std::string_view id) {
         const Function* const f = l->function(id);
@@ -173,9 +184,12 @@ TEST_F(Packs, AViewHasWhateverLiesUnderData) {
     put("b/data/x/tags/block/logs.json", "b");
     put("b/o/data/x/tags/block/logs.json", "o");
     put("b/o/data/x/recipe/new.json", "o");
+    put("a/data/minecraft/recipe/torch.json", "a");
+    put("b/data/minecraft/recipe/stick.json", "b");
     const Resources all(look().those({"file/a", "vanilla", "file/b"}));
-    // By the path, then the namespace (Identifier.compareTo).
-    EXPECT_EQ(view(all, "recipe"), (Strings{"x:deep/er = a", "x:new = o", "a:stick = a", "x:stick = a b"}));
+    // By the path, then the namespace (Identifier.compareTo). The jar's own files have their place among the packs'.
+    EXPECT_EQ(view(all, "recipe"), (Strings{"x:deep/er = a", "x:new = o", "a:stick = a", "minecraft:stick = (jar) b",
+                                            "x:stick = a b", "minecraft:torch = a (jar)"}));
     EXPECT_EQ(view(all, "worldgen/biome"), (Strings{"x:b = a"}));
     EXPECT_EQ(view(all, "tags/block"), (Strings{"x:logs = a o"}));
     EXPECT_EQ(view(all, "tags/worldgen/biome"), (Strings{"x:hot = a"}));
@@ -183,10 +197,14 @@ TEST_F(Packs, AViewHasWhateverLiesUnderData) {
     EXPECT_TRUE(view(all, "structure").empty());
     EXPECT_TRUE(view(all, "rec").empty());
     ASSERT_EQ(all.stack("x", "recipe/stick.json").size(), 2u);
-    EXPECT_FALSE(all.over_own(all.stack("x", "recipe/stick.json")[0]));  // under the jar's
-    EXPECT_TRUE(all.over_own(all.stack("x", "recipe/stick.json")[1]));
     EXPECT_TRUE(all.stack("x", "recipe/none.json").empty());
-    EXPECT_FALSE(all.filters_own());
+    ASSERT_EQ(all.stack("minecraft", "recipe/chest.json").size(), 1u);
+    std::string bytes, why;
+    ASSERT_TRUE(all.read(all.stack("minecraft", "recipe/chest.json")[0], bytes, why)) << why;
+    EXPECT_NE(bytes.find("\"result\":{\"id\":\"minecraft:chest\"}"), std::string::npos) << bytes;
+    // Of a structure the jar has the name; what it holds is rows of the program.
+    ASSERT_EQ(all.stack("minecraft", "structure/igloo/top.nbt").size(), 1u);
+    EXPECT_FALSE(all.read(all.stack("minecraft", "structure/igloo/top.nbt")[0], bytes, why));
 }
 
 TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
@@ -204,9 +222,48 @@ TEST_F(Packs, AFilterTakesWhatLiesBelowOfAnyKindTheJarsToo) {
     const Resources all(look().those({"file/low", "vanilla", "file/mid", "file/top"}));
     EXPECT_EQ(view(all, "recipe"), (Strings{"x:a = low"}));
     EXPECT_EQ(view(all, "tags/item"), (Strings{"x:t = top"}));
-    EXPECT_TRUE(all.filters_own());
-    EXPECT_TRUE(all.own_is_blocked("minecraft", "tags/item/logs.json"));
-    EXPECT_FALSE(all.own_is_blocked("minecraft", "recipe/stick.json"));  // (the lowest's filter lies under the jar's)
+    EXPECT_TRUE(all.stack("minecraft", "tags/item/logs.json").empty());
+    EXPECT_EQ(all.stack("minecraft", "tags/block/logs.json").size(), 1u);
+    EXPECT_EQ(all.stack("minecraft", "recipe/stick.json").size(), 1u);  // (the lowest's filter lies under the jar's)
+}
+
+// Which kinds are to be read: those a pack has a file of, those a filter has taken one of the jar's from, and those whose files
+// name a tag of which one of the two is so. Of all others the program's tables hold.
+TEST_F(Packs, AKindIsReadWhereAPackTouchesIt) {
+    const auto touched = [&](const Strings& on) {
+        const Resources all(look().those(on));
+        Strings out;
+        for (const char* kind : {"advancement", "damage_type", "enchantment", "function", "loot_table", "recipe", "structure",
+                                 "tags/block", "tags/item", "worldgen/biome", "worldgen/feature"})
+            if (all.touched(kind)) out.push_back(kind);
+        return out;
+    };
+    EXPECT_EQ(touched({"vanilla"}), (Strings{}));
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    put("a/data/x/enchantment/e.json", "{}");
+    EXPECT_EQ(touched({"vanilla", "file/a"}), (Strings{"enchantment", "function"}));
+    EXPECT_EQ(touched({"file/a"}), (Strings{"enchantment", "function"}));
+    put("b/pack.mcmeta", kMeta);
+    put("b/data/minecraft/recipe/stick.json", "{}");  // beneath the jar's: it says nothing, but nobody looks so closely
+    EXPECT_EQ(touched({"file/b", "vanilla"}), (Strings{"recipe"}));
+    // `#planks` is named by recipes (and by advancements that ask for one), and by no damage type.
+    put("c/pack.mcmeta", kMeta);
+    put("c/data/minecraft/tags/item/planks.json", "{\"values\":[]}");
+    const Strings of_planks = touched({"vanilla", "file/c"});
+    for (const char* kind : {"recipe", "tags/item"})
+        EXPECT_NE(std::find(of_planks.begin(), of_planks.end(), kind), of_planks.end()) << kind;
+    for (const char* kind : {"damage_type", "function", "tags/block", "worldgen/biome"})
+        EXPECT_EQ(std::find(of_planks.begin(), of_planks.end(), kind), of_planks.end()) << kind;
+    // A tree's feature names `#logs`, which is made of `#logs_that_burn`, and that of `#oak_logs`.
+    put("d/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[{\"path\":"
+        "\"^(tags/block/oak_logs|structure/igloo/top)\"}]}}");
+    const Strings of_logs = touched({"vanilla", "file/d"});
+    for (const char* kind : {"structure", "tags/block", "worldgen/feature"})
+        EXPECT_NE(std::find(of_logs.begin(), of_logs.end(), kind), of_logs.end()) << kind;
+    for (const char* kind : {"damage_type", "tags/item"})
+        EXPECT_EQ(std::find(of_logs.begin(), of_logs.end(), kind), of_logs.end()) << kind;
 }
 
 TEST(PackKinds, WhichFolderAPathIsOf) {
@@ -323,7 +380,7 @@ TEST_F(Packs, AListIsNoFileOfARegistry) {
         put(file, one);
     }
     const std::shared_ptr<const Library> l = read({"file/a"});
-    EXPECT_TRUE(l->modifier("x:m") && l->slot_source("x:m") && l->predicate("x:m"));
+    EXPECT_TRUE(l->loot->modifiers.named("x:m") && l->loot->slot_sources.named("x:m") && predicate(l, "x:m"));
 }
 
 // Everything a loot table is made of is read; and what one of them names is there, or nothing of it is taken.
@@ -339,8 +396,8 @@ TEST_F(Packs, WhatLootNamesHasToBeThere) {
     put("a/data/x/loot_table/other.json", "{}");
     std::shared_ptr<const Library> l = read({"file/a"}, &broken);
     EXPECT_EQ(broken, 0u);
-    EXPECT_TRUE(l->loot_table("x:t") && l->number("x:n", true) && l->number("x:f", false));
-    EXPECT_FALSE(l->number("x:n", false));
+    EXPECT_TRUE(table(l, "x:t") && l->loot->ints.named("x:n") && l->loot->floats.named("x:f"));
+    EXPECT_FALSE(l->loot->floats.named("x:n"));
     put("a/data/x/loot_table/other.json",
         "{\"pools\":[{\"rolls\":1,\"entries\":[{\"type\":\"minecraft:loot_table\",\"value\":\"x:t\"}]}]}");
     read({"file/a"}, &broken);
@@ -363,7 +420,7 @@ TEST_F(Packs, AFunctionNamesWhatItsPackHolds) {
     const auto with = [&](const Strings& on) {
         const Resources all(look().those(on));
         u32 broken = 0;
-        return read_library(all,
+        return read_library(&all,
                             {2,
                              [](cmd::Registry& r) {
                                  const cmd::Handler run = [](cmd::Invocation&) { return 1; };
@@ -392,12 +449,14 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
     put("a/data/minecraft/predicate/mine.json", kAlways);
     put("a/data/minecraft/loot_table/blocks/stone.json", "{}");
     std::shared_ptr<const Library> l = read({"vanilla", "file/a"});
-    EXPECT_TRUE(l->predicate("minecraft:tool/can_shear") && l->loot_table("minecraft:blocks/stone"));
+    EXPECT_TRUE(predicate(l, "minecraft:tool/can_shear") && table(l, "minecraft:blocks/stone"));
     l = read({"file/a", "vanilla"});
-    EXPECT_FALSE(l->predicate("minecraft:tool/can_shear"));
-    EXPECT_FALSE(l->loot_table("minecraft:blocks/stone"));
-    EXPECT_TRUE(l->predicate("minecraft:mine"));
-    EXPECT_TRUE(l->gone.empty());
+    EXPECT_FALSE(predicate(l, "minecraft:tool/can_shear"));
+    EXPECT_FALSE(table(l, "minecraft:blocks/stone"));
+    EXPECT_TRUE(named_loot_table(l.get(), "minecraft:blocks/stone"));  // (the jar's, that is)
+    EXPECT_TRUE(l->loot->tables_changed.empty());
+    EXPECT_TRUE(predicate(l, "minecraft:mine"));
+    EXPECT_FALSE(l->loot->modifiers.touched);
 
     const auto filter = [&](const std::string& paths) {
         put("b/pack.mcmeta",
@@ -407,16 +466,18 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
     u32 broken = 0;
     l = read({"vanilla", "file/a", "file/b"}, &broken);
     EXPECT_EQ(broken, 0u);
-    EXPECT_TRUE(l->predicate("minecraft:tool/can_shear"));
-    EXPECT_TRUE(l->took_away("context_int_provider", "minecraft:brewing/uses_default"));
-    EXPECT_FALSE(l->took_away("context_float_provider", "minecraft:brewing/speed_default"));
-    EXPECT_TRUE(l->took_away("loot_table", "minecraft:blocks/stone"));
+    EXPECT_TRUE(predicate(l, "minecraft:tool/can_shear"));
+    EXPECT_FALSE(loot_name_there(l.get(), LootRegistry::kInt, "minecraft:brewing/uses_default"));
+    EXPECT_TRUE(loot_name_there(l.get(), LootRegistry::kFloat, "minecraft:brewing/speed_default"));
     EXPECT_FALSE(loot_name_there(l.get(), LootRegistry::kTable, "minecraft:blocks/stone"));
     EXPECT_TRUE(loot_name_there(nullptr, LootRegistry::kTable, "minecraft:blocks/stone"));
-    ASSERT_TRUE(named_loot_table(l.get(), "minecraft:blocks/stone"));  // (what the game draws from: one that makes nothing)
-    EXPECT_TRUE(named_loot_table(l.get(), "minecraft:blocks/stone")->pools.empty());
+    EXPECT_FALSE(named_loot_table(l.get(), "minecraft:blocks/stone"));
+    EXPECT_TRUE(drawn_loot_table(l.get(), "minecraft:blocks/stone").pools.empty());  // (what the game draws from)
+    EXPECT_FALSE(drawn_loot_table(l.get(), "minecraft:blocks/dirt").pools.empty());
     EXPECT_FALSE(named_number(l.get(), "minecraft:brewing/uses_default", true));
-    EXPECT_TRUE(tables_changed_by(*l)[jar_table_named("minecraft:blocks/stone")]);
+    ASSERT_EQ(l->loot->tables_changed.size(), jar_table_count());
+    EXPECT_TRUE(l->loot->tables_changed[jar_table_named("minecraft:blocks/stone")]);
+    EXPECT_FALSE(l->loot->tables_changed[jar_table_named("minecraft:blocks/dirt")]);
     const auto offered = [&](LootRegistry which, std::string_view name) {
         u32 times = 0;
         each_loot_name(l.get(), which, [&](std::string_view id) { times += id == name; });
@@ -432,13 +493,12 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
     l = read({"vanilla", "file/a", "file/b"}, &broken);
     EXPECT_EQ(broken, 1u);
     EXPECT_FALSE(named_condition(l.get(), "minecraft:tool/can_silk_touch"));
-    EXPECT_TRUE(l->predicate("minecraft:mine"));
+    EXPECT_TRUE(predicate(l, "minecraft:mine"));
     for (const char* name : {"can_shear", "can_silk_touch"})
         put(std::string("b/data/minecraft/predicate/tool/") + name + ".json", kAlways);
     l = read({"vanilla", "file/a", "file/b"}, &broken);
     EXPECT_EQ(broken, 0u);
-    EXPECT_TRUE(l->gone.empty());  // (a pack's own are not meant by its filter)
-    EXPECT_TRUE(named_condition(l.get(), "minecraft:tool/can_silk_touch"));
+    EXPECT_TRUE(named_condition(l.get(), "minecraft:tool/can_silk_touch"));  // (a pack's own are not meant by its filter)
 }
 
 // ---------------------------------------------------------------------------- the start
@@ -493,6 +553,13 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
     WorldInfo safe;
     ASSERT_TRUE(find_packs(s, safe, err)) << err;
     EXPECT_EQ(safe.kept.packs, Config{});
+    // With no pack on but the program's own nothing is laid over anything, and there is a library of nothing.
+    EXPECT_FALSE(safe.packs.resources);
+    EXPECT_TRUE(read_once(safe, err));
+    read_first(safe, nullptr);
+    ASSERT_TRUE(safe.packs.library);
+    EXPECT_EQ(safe.packs.library->version, 1u);
+    EXPECT_TRUE(safe.packs.library->functions.empty() && !safe.packs.library->loot->tables.touched);
 }
 
 // A file that says which packs are off, and cannot be read, is no world without one: the server does not start - or every pack
@@ -550,13 +617,13 @@ TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
     constexpr std::array<u64, 3> kLittle = {1 << 20, 1 << 20, 20'000'000};
     const Resources all(packs, nullptr, kLittle);
     u32 broken = 0;
-    EXPECT_EQ(read_library(all, {}, 1, broken), nullptr);
+    EXPECT_EQ(read_library(&all, {}, 1, broken), nullptr);
     EXPECT_TRUE(all.may().over());
     EXPECT_EQ(all.refused().id, "file/z");
     EXPECT_LE(all.may().taken(Allowance::kSteps), kLittle[Allowance::kSteps]);
     packs.pop_back();
     const Resources rest(packs, nullptr, kLittle);
-    const std::shared_ptr<const Library> l = read_library(rest, {}, 1, broken);
+    const std::shared_ptr<const Library> l = read_library(&rest, {}, 1, broken);
     ASSERT_NE(l, nullptr);
     EXPECT_EQ(lines(l, "x:f"), (Strings{"say a"}));
 }
@@ -575,7 +642,7 @@ TEST_F(Packs, APackOfAPersonsSizeIsFarBelowTheLimits) {
         put(std::string("a/data/x/tags/function/") + name + ".json", "{\"values\":[" + tag + "]}");
     const Resources all(look().those({"file/a"}));
     u32 broken = 0;
-    const std::shared_ptr<const Library> l = read_library(all, {}, 1, broken);
+    const std::shared_ptr<const Library> l = read_library(&all, {}, 1, broken);
     ASSERT_NE(l, nullptr);
     EXPECT_EQ(l->functions.size(), 1000u);
     for (const Allowance::Of what : {Allowance::kRead, Allowance::kKept, Allowance::kSteps})
@@ -685,6 +752,24 @@ TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
     EXPECT_EQ(got[0]->answers, 1u);
 }
 
+// The last pack that is switched off takes all it held along.
+TEST_F(Packs, WithoutAPackThereIsNothing) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    desk.ask(2, PackRequest::kDisable, 1, "file/a");
+    desk.pass();
+    const auto got = desk.read(2);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0]->outcome, PackWord::kDone);
+    ASSERT_TRUE(got[0]->library);
+    EXPECT_EQ(got[0]->library->version, 2u);
+    EXPECT_FALSE(got[0]->library->function("x:f"));
+    EXPECT_EQ(got[0]->repository->selected, (Strings{"vanilla"}));
+}
+
 // function-permission-level is what the lines are read with, and what whoever reads one of them later goes by.
 TEST_F(Packs, ALibraryKnowsWhatItsLinesMayDo) {
     put("a/pack.mcmeta", kMeta);
@@ -694,7 +779,7 @@ TEST_F(Packs, ALibraryKnowsWhatItsLinesMayDo) {
     const Resources all(look().those({"file/a"}));
     const auto with = [&](u8 level) {
         u32 broken = 0;
-        return read_library(all,
+        return read_library(&all,
                             {level,
                              [](cmd::Registry& r) {
                                  const cmd::Handler run = [](cmd::Invocation&) { return 1; };

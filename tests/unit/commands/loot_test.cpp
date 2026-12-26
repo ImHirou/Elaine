@@ -237,7 +237,9 @@ TEST(LootTables, ComeToAnEnd) {
         tag_of("{pools:[{rolls:1,entries:[{type:item,name:stone}]},{rolls:1,entries:[{type:loot_table,value:'a:b'}]}]}");
     ASSERT_EQ(doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
     ASSERT_TRUE(read_loot_table(doc.root(), *table, why)) << why;
-    round.level.library->loot_tables.push_back({"a:b", table});
+    const auto loot = loot_of_packs();
+    put(loot->tables, "a:b", table);
+    round.level.library->loot = loot;
     EXPECT_EQ(round.drops("a:b"), "stone*1");
     std::vector<std::string> problems;
     EXPECT_FALSE(loot_problems(*round.level.library, problems));  // vanilla takes no such pack
@@ -261,7 +263,7 @@ std::string numbered(usize i) {
 }
 // `n` files of each kind, each of which names the next `times` times over; the last draws.
 std::shared_ptr<packs::Library> fanned(usize n, usize times) {
-    auto all = std::make_shared<packs::Library>();
+    const auto all = loot_of_packs();
     for (usize i = 0; i < n; ++i) {
         std::string next, entries;
         for (usize k = 0; k < times; ++k) {
@@ -270,23 +272,26 @@ std::shared_ptr<packs::Library> fanned(usize n, usize times) {
         }
         const bool last = i + 1 == n;
         const std::string id = numbered(i);
-        all->predicates.push_back(
-            {id, file<LootCondition>(last ? "{type:random_chance,chance:2f}" : "{type:all_of,terms:[" + next + "]}",
-                                     [](auto t, auto& o, auto& w) { return read_loot_condition(t, o, w); })});
-        all->int_providers.push_back(
-            {id, file<LootNumber>(last ? "{type:uniform,min:0,max:1}" : "{type:max,inputs:[" + next + "]}",
-                                  [](auto t, auto& o, auto& w) { return read_loot_number(t, true, o, w); })});
-        all->modifiers.push_back(
-            {id, file<ItemModifier>(last ? "{type:set_count,count:{type:uniform,min:1,max:2}}" : "[" + next + "]",
-                                    [](auto t, auto& o, auto& w) { return read_item_modifier(t, o, w); })});
-        all->slot_sources.push_back({id, file<SlotSource>(last ? "{type:empty}" : "[" + next + "]",
-                                                          [](auto t, auto& o, auto& w) { return read_slot_source(t, o, w); })});
-        all->loot_tables.push_back(
-            {id, file<LootTable>(
-                     last ? "{pools:[{rolls:{type:uniform,min:1,max:2},entries:[{type:empty}]}]}" : "{pools:[" + entries + "]}",
-                     [](auto t, auto& o, auto& w) { return read_loot_table(t, o, w); })});
+        put(all->predicates, id,
+            file<LootCondition>(last ? "{type:random_chance,chance:2f}" : "{type:all_of,terms:[" + next + "]}",
+                                [](auto t, auto& o, auto& w) { return read_loot_condition(t, o, w); }));
+        put(all->ints, id,
+            file<LootNumber>(last ? "{type:uniform,min:0,max:1}" : "{type:max,inputs:[" + next + "]}",
+                             [](auto t, auto& o, auto& w) { return read_loot_number(t, true, o, w); }));
+        put(all->modifiers, id,
+            file<ItemModifier>(last ? "{type:set_count,count:{type:uniform,min:1,max:2}}" : "[" + next + "]",
+                               [](auto t, auto& o, auto& w) { return read_item_modifier(t, o, w); }));
+        put(all->slot_sources, id, file<SlotSource>(last ? "{type:empty}" : "[" + next + "]", [](auto t, auto& o, auto& w) {
+                return read_slot_source(t, o, w);
+            }));
+        put(all->tables, id,
+            file<LootTable>(
+                last ? "{pools:[{rolls:{type:uniform,min:1,max:2},entries:[{type:empty}]}]}" : "{pools:[" + entries + "]}",
+                [](auto t, auto& o, auto& w) { return read_loot_table(t, o, w); }));
     }
-    return all;
+    auto library = std::make_shared<packs::Library>();
+    library->loot = all;
+    return library;
 }
 
 // Four small files say what takes days: each names the next a thousand times. It comes to an end after as much as a line may cost
@@ -303,14 +308,14 @@ TEST(LootWork, NamesThatFanOutComeToAnEnd) {
         const std::string first = numbered(0);
         std::vector<ItemStack> out;
         switch (kind) {
-            case 0: holds(*packs->predicate(first), ctx); break;
-            case 1: int_of(*packs->number(first, true), ctx); break;
-            case 2: modified(*packs->modifier(first), of("stone"), ctx); break;
-            case 3: random_items(*packs->loot_table(first), ctx, out); break;
+            case 0: holds(*named_condition(packs.get(), first), ctx); break;
+            case 1: int_of(*named_number(packs.get(), first, true), ctx); break;
+            case 2: modified(*named_modifier(packs.get(), first), of("stone"), ctx); break;
+            case 3: random_items(*named_loot_table(packs.get(), first), ctx, out); break;
             default: {
                 SlotOwners owners;
                 owners.packs = packs.get(), owners.work = level.work;
-                SlotCollection(*packs->slot_source(first), owners).copies(out);
+                SlotCollection(*named_slot_source(packs.get(), first), owners).copies(out);
             }
         }
         spent = ctx.spent();
@@ -336,17 +341,19 @@ TEST(LootWork, NamesThatFanOutComeToAnEnd) {
 // A pack may have a quarter of a million files, and each may name the next: that is gone through on no stack of ours.
 TEST(LootWork, AChainOfNamesIsAsLongAsItLikes) {
     packs::Library all;
+    const auto loot = loot_of_packs();
+    all.loot = loot;
     constexpr usize kMany = 100000;  // (each a condition by a name: a line has 262 144)
     for (usize i = 0; i < kMany; ++i) {
         auto c = std::make_shared<LootCondition>();
         if (i + 1 < kMany) c->kind = LootCondition::kNamed, c->name = numbered(i + 1);
-        all.predicates.push_back({numbered(i), std::move(c)});
+        put(loot->predicates, numbered(i), std::move(c));
     }
     std::vector<std::string> problems;
     EXPECT_TRUE(loot_problems(all, problems)) << problems.size();
     auto back = std::make_shared<LootCondition>();
     back->kind = LootCondition::kNamed, back->name = numbered(0);
-    all.predicates.back().what = std::move(back);
+    loot->predicates.all.back().what = std::move(back);
     EXPECT_FALSE(loot_problems(all, problems));
     EXPECT_EQ(problems.size(), 1u);
 }
@@ -405,21 +412,28 @@ TEST(LootWork, IsPaidForWhereItIsDone) {
 
 // A pack's table in the place of one of the jar's: that one is another, and so is whatever names it; nothing else.
 TEST(JarLoot, KnowsWhichTablesAPackChanges) {
-    packs::Library packs;
+    EXPECT_TRUE(tables_changed_by(*packs::Loot::none()).empty());
+    packs::Loot packs = *loot_of_packs();
     EXPECT_TRUE(tables_changed_by(packs).empty());
-    packs.loot_tables.push_back({"a:b", std::make_shared<LootTable>()});
+    put(packs.tables, "a:b", std::make_shared<LootTable>());
     EXPECT_TRUE(tables_changed_by(packs).empty());
-    packs.loot_tables.push_back({"minecraft:gameplay/fishing/junk", std::make_shared<LootTable>()});
+    put(packs.tables, "minecraft:gameplay/fishing/junk", std::make_shared<LootTable>());
     const std::vector<bool> changed = tables_changed_by(packs);
     ASSERT_EQ(changed.size(), jar_table_count());
     EXPECT_TRUE(changed[jar_table_named("minecraft:gameplay/fishing/junk")]);
     EXPECT_TRUE(changed[jar_table_named("minecraft:gameplay/fishing")]);
     EXPECT_FALSE(changed[jar_table_named("minecraft:gameplay/fishing/fish")]);
     EXPECT_FALSE(changed[jar_table_named("minecraft:blocks/stone")]);
-    packs.loot_tables.clear();
-    packs.predicates.push_back({"minecraft:tool/can_silk_touch", std::make_shared<LootCondition>()});
+    packs = *loot_of_packs();
+    put(packs.predicates, "minecraft:tool/can_silk_touch", std::make_shared<LootCondition>());
     EXPECT_TRUE(tables_changed_by(packs)[jar_table_named("minecraft:blocks/stone")]);
     EXPECT_FALSE(tables_changed_by(packs)[jar_table_named("minecraft:blocks/dirt")]);
+    // ...and so it is where a filter has taken it away.
+    packs = *loot_of_packs();
+    std::erase_if(packs.tables.all, [](const auto& e) { return e.id == "minecraft:gameplay/fishing/fish"; });
+    EXPECT_TRUE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing/fish")]);
+    EXPECT_TRUE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing")]);
+    EXPECT_FALSE(tables_changed_by(packs)[jar_table_named("minecraft:gameplay/fishing/junk")]);
 }
 
 // ---------------------------------------------------------------------------- numbers

@@ -1074,7 +1074,7 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     if (UNLIKELY(seeded || Tables::any_changed(*this))) {
         const u32 jar = table == kNone ? jar_table_of_type(ents_.type[row]) : Tables::jar_table_of_row(table);
         const LootTable* const other =
-            seeded && jar != kNoTable ? named_loot_table(library_.get(), jar_table_name(jar)) : Tables::in_place_of(*this, jar);
+            seeded && jar != kNoTable ? &drawn_loot_table(library_.get(), jar_table_name(jar)) : Tables::in_place_of(*this, jar);
         if (other) return drop_from_table_of(row, source, player_killed, *other);
     }
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);

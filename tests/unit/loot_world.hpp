@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "nbt/snbt.hpp"
+#include "server/items/jar_loot.hpp"
 #include "server/items/loot_context.hpp"
 #include "server/packs/library.hpp"
 
@@ -30,6 +32,29 @@ struct Script {
                 }};
     }
 };
+
+// The loot of packs that touch all six registries and have said nothing yet: everything is the jar's still.
+inline std::shared_ptr<server::packs::Loot> loot_of_packs() {
+    auto all = std::make_shared<server::packs::Loot>();
+    const auto fill = [](auto& of, server::LootRegistry which) {
+        of.touched = true;
+        server::each_loot_name(nullptr, which, [&](std::string_view id) { of.all.push_back({std::string(id), nullptr}); });
+    };
+    fill(all->tables, server::LootRegistry::kTable), fill(all->predicates, server::LootRegistry::kPredicate);
+    fill(all->modifiers, server::LootRegistry::kModifier), fill(all->slot_sources, server::LootRegistry::kSlotSource);
+    fill(all->ints, server::LootRegistry::kInt), fill(all->floats, server::LootRegistry::kFloat);
+    return all;
+}
+// ...what one of them says of a name.
+template <class T>
+void put(server::packs::Loot::Registry<T>& of, const std::string& id, std::type_identity_t<std::shared_ptr<const T>> what) {
+    const auto at =
+        std::lower_bound(of.all.begin(), of.all.end(), id, [](const auto& e, const auto& name) { return e.id < name; });
+    if (at != of.all.end() && at->id == id)
+        at->what = std::move(what);
+    else
+        of.all.insert(at, {id, std::move(what)});
+}
 
 // SNBT as the bytes of its tag, in the network form.
 inline std::vector<u8> tag_of(std::string_view snbt) {

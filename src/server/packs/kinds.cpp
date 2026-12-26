@@ -117,9 +117,11 @@ void warn_of_unread(const Resources& all, When when) {
         std::string folder;
         When moment{};
         bool read = false;
+        if (all.own(stack.back()) && stack.size() == 1) return;
         if (!all.may().step(kLookSteps * stack.size())) return;
         if (!kind_of(path, &folder, &moment, &read) || read || moment != when) return;
-        for (const Resources::Resource& r : stack) ++unread[r.pack][folder];
+        for (const Resources::Resource& r : stack)
+            if (!all.own(r)) ++unread[r.pack][folder];
     });
     for (usize p = 0; p < unread.size(); ++p) {
         if (unread[p].empty()) continue;

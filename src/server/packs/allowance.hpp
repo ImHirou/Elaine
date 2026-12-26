@@ -42,9 +42,12 @@ class Allowance {
 
     // Whose what is taken from here on is: the pack's place among those that are read.
     void of(usize pack) {
+        own_ = false;
         pack_ = pack;
         if (pack >= by_pack_.size()) by_pack_.resize(pack + 1);
     }
+    // ...the program's own: it is no stranger's number, and is counted for nobody.
+    void of_own() { own_ = true; }
 
     bool over() const { return over_ || given_up(); }  // nothing more is read
     bool given_up() const { return give_up_ && give_up_->load(std::memory_order_relaxed); }
@@ -68,6 +71,7 @@ class Allowance {
   private:
     bool take(Of what, u64 n) {
         if (UNLIKELY(over())) return false;
+        if (own_) return true;
         if (UNLIKELY(n > most_[what] - taken_[what])) {
             by_pack_[pack_][what] += n;  // (whoever asks for all of it at once has had the most)
             over_ = true, ran_out_ = what;
@@ -83,7 +87,7 @@ class Allowance {
     std::vector<std::array<u64, 3>> by_pack_{1};
     usize pack_ = 0;
     Of ran_out_ = kSteps;
-    bool over_ = false;
+    bool over_ = false, own_ = false;
 };
 
 }  // namespace server::packs

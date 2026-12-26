@@ -39,7 +39,9 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   trials.hpp          the configs a trial spawner may name (gen_trials.py)
   trades.hpp          what merchants sell, by set (gen_trades.py, by way of gen_mining's LootCompiler)
-  loot_data.hpp       the jar's loot tables as its data pack has them (loot_data.bin), for who names one (gen_loot_data.py)
+  loot_data.hpp       which of the jar's loot tables a block's and an entity type's are (gen_loot_data.py)
+  vanilla_pack.hpp    the jar's own data pack as files (vanilla_pack.deflate), for who lays a world's packs over it
+                      (gen_vanilla_pack.py)
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   upgrade.hpp         what the jar's data fixes have as tables: templates of older versions (gen_upgrade.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
@@ -70,6 +72,7 @@ import re
 import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import gamedata
@@ -100,6 +103,7 @@ import gen_riding
 import gen_spawning
 import gen_stats
 import gen_steps
+import gen_vanilla_pack
 import gen_worldgen
 import mcgen
 from mcgen import ROOT, die, javap, jar_for, vdir, version_info
@@ -4104,7 +4108,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
-    tables.update(gen_loot_data.emit(hdr, data, game, static_regs, varint, nbt_of_json))
+    tables.update(gen_loot_data.emit(hdr, data, game, static_regs))
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)
@@ -4113,6 +4117,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                            flatten_tags, cfloat32, dict(regs)["enchantment"])
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
+    tables.update(gen_vanilla_pack.emit(hdr, data, varint, mc_str))
     for name, content in tables.items():
         save(name, content)
     stats["files"] = len(saved)
@@ -4147,8 +4152,15 @@ def lock_path(out: Path) -> Path:
     return out.with_name(out.name + ".sha256")
 
 
+def said(path: Path) -> bytes:
+    """What the lock's hash of a file is made of: its bytes - of a `.deflate` those it unpacks to, for how something is deflated is
+    the library's who did it (zlib, zlib-ng, another version of either), and the lock is one for every machine."""
+    data = path.read_bytes()
+    return gen_vanilla_pack.unpacked(data) if path.suffix == ".deflate" else data
+
+
 def lock_of(out: Path, names: list[str]) -> str:
-    return "".join(f"{hashlib.sha256((out / n).read_bytes()).hexdigest()}  {n}\n" for n in sorted(names))
+    return "".join(f"{hashlib.sha256(said(out / n)).hexdigest()}  {n}\n" for n in sorted(names))
 
 
 def lock_problems(out: Path) -> list[str] | None:
@@ -4162,7 +4174,12 @@ def lock_problems(out: Path) -> list[str] | None:
         path = out / name
         if not path.is_file():
             bad.append(f"{name} (missing)")
-        elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            continue
+        try:
+            same = hashlib.sha256(said(path)).hexdigest() == digest
+        except (ValueError, IndexError, zlib.error):  # (a `.deflate` that does not unpack)
+            same = False
+        if not same:
             bad.append(name)
     return bad
 
