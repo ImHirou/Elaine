@@ -252,30 +252,20 @@ u32 Game::sign_rotation(BlockState s) {
     return (s - info.first_state) / props::sign::kRotationStride % 16;  // (the hanging sign's stride is the same)
 }
 
+// (A side nobody has written on: SignText.EMPTY - four lines of nothing, no other text for who has a filter, black, and dark.)
+std::span<const u8> Game::sign_side(const Sign& sign, u32 side) {
+    static constexpr u8 kEmpty[] = {
+        kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], kEmptyLine[0], kEmptyLine[1],
+        kEmptyLine[2], kEmptyLine[0], kEmptyLine[1], kEmptyLine[2], 0,             kBlack,        0};
+    return sign.text[side].empty() ? std::span<const u8>(kEmpty) : std::span<const u8>(sign.text[side]);
+}
+
 // SignBlockEntity.saveCustomOnly: what a client is shown of it. Its entries as saveAdditional puts them.
 void Game::write_sign_tag(const Sign& sign, nbt::Writer& w) const {
     static_assert(props::sign::kRotationStride == props::hanging_sign::kRotationStride);
     if (sign.allow_op) w.put_byte("allow_op_features", 1);
-    const u8 empty[] = {kEmptyLine[0],
-                        kEmptyLine[1],
-                        kEmptyLine[2],
-                        kEmptyLine[0],
-                        kEmptyLine[1],
-                        kEmptyLine[2],
-                        kEmptyLine[0],
-                        kEmptyLine[1],
-                        kEmptyLine[2],
-                        kEmptyLine[0],
-                        kEmptyLine[1],
-                        kEmptyLine[2],
-                        0,
-                        kBlack,
-                        0};
-    for (u32 side = 0; side < 2; ++side) {
-        const std::span<const u8> text =
-            sign.text[side].empty() ? std::span<const u8>(empty) : std::span<const u8>(sign.text[side]);
-        item::value_to_nbt(comp::kSignTextFront, text, w, side == 0 ? "front_text" : "back_text");
-    }
+    for (u32 side = 0; side < 2; ++side)
+        item::value_to_nbt(comp::kSignTextFront, sign_side(sign, side), w, side == 0 ? "front_text" : "back_text");
     w.put_byte("is_waxed", sign.waxed);
 }
 

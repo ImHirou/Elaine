@@ -75,14 +75,17 @@ a case in the reader and one in the evaluator, with a line in `tests/unit/comman
 by its name as it is read ("... is not read by this server yet"), never when it runs.
 
 **A context is `Game::Tables::Asked`**: it has the level, the source - `draws_of(table, seed)`: a seed that is not nought, else the table's
-`random_sequence` (`Shared`'s: held until the context is gone), else the level's own - and the parameters the caller sets, each where vanilla's
-`LootParams.Builder` sets it. Who needs one makes one: `holds` (`execute if predicate`), `selects` (a selector's `predicate=`), `loot`,
+`random_sequence` (`Shared`'s: held until the context is gone), else the level's own - and the parameters of the caller. A place that draws by a
+name or a row says them in `loot::Params` - ORIGIN, who is THIS_ENTITY, TARGET_ENTITY, INTERACTING_ENTITY, the tool, the luck: those vanilla's caller
+gives its `LootParams.Builder`, read there and no others. Who needs a context makes one: `holds` (`execute if predicate`), `selects` (a selector's `predicate=`), `loot`,
 `compute`, `/item`.
 
 **A pack's table in the place of the jar's.** Wherever the game draws from a row it asks `Tables::in_place_of` (by the jar's table),
 `in_place_of_row` (by the row) or `named` (by a name a tag has) first. With no packs that is one comparison of a version; with packs that change none of
 the jar's (`tables_changed_by`: those that are replaced, and those that lean on a table, a condition or a number that is) one more. A new place that draws
-from rows asks too, and hands on who breaks, kills or opens: a pack's table may ask what the jar's never did. A name that is neither a
+from rows asks too, and hands on who breaks, kills or opens: a pack's table may ask what the jar's never did. A mob with a `DeathLootTableSeed` goes by
+the jar's table as it is written, too: what a seed gives is vanilla's to the last draw, and the rows do not draw as it does. A block that a player mines
+is asked for its table while it stands, for its block entity - and who asks about its place is told what is left there (`gone`: vanilla has removed it). A name that is neither a
 row's nor a pack's is run as the jar has it (a chest whose `LootTable` is a block's).
 
 **What it may cost.** Every roll, every round of a binomial and every stack is paid for out of one budget a context (`LootContext::pay`,
@@ -92,8 +95,12 @@ that comes back to itself ends there (`visited`), as in vanilla; packs whose nam
 
 **Maps** (`exploration_map`). Where one leads is a worker's search, as for the rows. A line that makes one, and a container that a pack's table
 fills, are put off until the answers are back and then carried out again from the beginning (`Tables::wait_for_maps`, `wait_for_chest`; the table's
-sequence is not moved on by what was only tried) - no more than sixteen maps each and sixty-four that wait. Anywhere else the stack stays the
-empty map it was.
+sequence is not moved on by what was only tried) - no more than sixteen maps each and sixty-four that wait. The places are looked for one after
+the other: with `skip_existing_chunks` what one map leads to is passed over by the next. A container asks the `MapThrottle`, as for the rows, and opens for who clicked
+it. Anywhere else a map is as where there is no such place: what it was - which the jar's tables, with a filter behind every map, throw away -, and the sequence goes on.
+
+**A stack without a count** (`set_count` to nothing) is nothing to who asks it, and keeps what is set on it: a function reads by `value_of(w, ..)` and
+writes `w.one`, and only the five that ask `isEmpty()` in the jar are passed over. What is drawn is drawn.
 
 Held to a vanilla server by `compare.py records_probe -k loot_command` (and `loot_tables`, `loot_conditions`, `loot_modifiers`, `loot_numbers`,
 `loot_items`: `tools/vanilla/record_steps/loot.py`): tables, conditions and numbers whose outcome is no matter of chance. What a draw comes to

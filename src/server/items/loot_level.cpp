@@ -3,7 +3,7 @@
 // answers it for the rest of the game, so that a predicate says of a cow what the tracker shows of it. From the 26.3 jar, what is
 // asked and of whom: LootParams and LootContext.Builder; Entity.get(DataComponentType) and its overrides (Chicken, Cow, Pig,
 // Wolf, Cat, Frog, MushroomCow, Sheep, Shulker, Horse, Llama, Fox, Axolotl, Salmon, TropicalFish, ZombieNautilus, Villager,
-// ZombieVillager, Parrot, Rabbit), Entity.getOnPos, NbtPredicate.getEntityTagToCompare, Nameable;
+// ZombieVillager, Parrot, Rabbit, Painting, Cushion, AreaEffectCloud, Mannequin, SulfurCube), Entity.getOnPos, NbtPredicate.getEntityTagToCompare, Nameable;
 // ExecuteCommand.checkCustomPredicate, EntitySelectorOptions ("predicate"); BlockBehaviour.getDrops, ShulkerBoxBlock.getDrops,
 // DecoratedPotBlock.getDrops, BeehiveBlock's is Game::explode's; LivingEntity.dropFromLootTable.
 //
@@ -11,9 +11,11 @@
 #include "server/items/loot_level.hpp"
 
 #include <algorithm>
+#include <bit>
 
 #include "entity/bucketed.hpp"
 #include "entity/variants.hpp"
+#include "item/bundle.hpp"
 #include "item/codec.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/dimensions.hpp"
@@ -41,6 +43,10 @@ struct Game::Tables::Waiting {
     u32 id = 0;
     bool chest = false;  // the container at `pos`; else a line
     proto::BlockPos pos{};
+    bool has_finder = false, has_opener = false;
+    Uuid finder{};  // whose luck it is filled by: "unpackLootTable(player)"
+    Uuid opener{};  // who has clicked it, and how: it opens for them
+    u32 hand = 0, face = 0;
     cmd::Source source;
     std::string line;
     std::vector<MapPlace> places;
@@ -57,6 +63,8 @@ struct Game::TableWaits::State {
 struct Game::Tables::Level final : LootLevel {
     explicit Level(Game& game) : g(game) {}
     Game& g;
+    std::optional<BlockPos> gone;                   // a block that is mined and stands there still: to who asks, `left` does
+    world::BlockState left = world::kAir;
     std::vector<MapPlace> wanted;                   // maps whose places nobody has looked for
     const std::vector<MapPlace>* places = nullptr;  // ...and those that are known, for a line that is run again
 
@@ -73,7 +81,9 @@ struct Game::Tables::Level final : LootLevel {
     bool loaded(BlockPos p) override {
         return p.y >= g.world_.min_y() && p.y <= g.world_.max_y() && g.world_.find(p.x >> 4, p.z >> 4) != nullptr;
     }
-    world::BlockState state(BlockPos p) override { return g.world_.block(p.x, p.y, p.z); }
+    world::BlockState state(BlockPos p) override {
+        return UNLIKELY(gone == p) ? left : g.world_.block(p.x, p.y, p.z);
+    }
     u32 fluid(BlockPos p, i32& level, bool& falling) override {
         const u32 f = gen::state::kFluid[state(p)];
         level = gen::fluid::kAmount[f], falling = (gen::fluid::kFlags[f] & gen::fluid::kIsFalling) != 0;
@@ -93,19 +103,20 @@ struct Game::Tables::Level final : LootLevel {
     i32 light(BlockPos p) override { return static_cast<i32>(g.raw_brightness(p)); }
     bool sees_sky(BlockPos p) override { return g.sees_sky(p); }
 
-    bool block_entity(BlockPos p) override { return g.world_.block_entity(p.x, p.y, p.z) != nullptr; }
+    bool block_entity(BlockPos p) override { return gone != p && g.world_.block_entity(p.x, p.y, p.z) != nullptr; }
     bool block_tag(BlockPos p, base::ByteBuf& out) override { return g.save_block_entity(p.x, p.y, p.z, out) == Saved::kOk; }
     bool block_component(BlockPos p, u32 type, base::ByteBuf& value) override { return g.block_entity_component(p, type, value); }
+    // "maybeNameable instanceof Nameable": what is a BaseContainerBlockEntity, a banner, a beacon, an enchanting table. (A head that
+    // has a name, a command block, are none.)
     bool block_name(BlockPos p, std::vector<u8>& text) override {
-        base::ByteBuf name;
-        if (g.block_entity_component(p, comp::kCustomName, name)) {
-            text.assign(name.data, name.data + name.len);
-            return true;
-        }
-        // (Nameable without one. What is neither has no name to take away either: a sign, a skull.)
-        const u32 kind = world::block_info_of(state(p)).kind;
+        const u32 kind = world::block_info_of(g.world_.block(p.x, p.y, p.z)).kind;
         text.clear();
-        return block_entity(p) && (chest_kind(kind) || kind == gen::block_kind::kFurnace);
+        if (!base_container(kind) && !banner_kind(kind) && kind != gen::block_kind::kBeacon &&
+            kind != gen::block_kind::kEnchantingTable)
+            return false;
+        base::ByteBuf name;
+        if (g.block_entity_component(p, comp::kCustomName, name)) text.assign(name.data, name.data + name.len);
+        return true;
     }
     std::unique_ptr<SlotHolder> block_slots(BlockPos p) override {
         auto slots = std::make_unique<Slots::OfBlock>(g, p);
@@ -337,19 +348,23 @@ struct Game::Tables::Level final : LootLevel {
             return p.from == from && p.wanted.structures == map.structures && p.wanted.radius == map.radius &&
                    p.wanted.skip == map.skip;
         };
+        // The how manyeth of such maps this is: each leads to a place of its own, where those that are a map's are passed over.
+        usize nth = 0;
+        if (map.skip)
+            for (const MapPlace& p : asked) nth += same(p);
+        MapPlace& mine = asked.emplace_back();
+        mine.wanted = map, mine.from = from;
         if (places) {
-            const auto its = std::find_if(places->begin(), places->end(), same);
-            if (its != places->end())
-                return its->found ? g.found_map(stack, map.decoration, map.zoom, its->at, its->watery) : stack;
+            usize n = 0;
+            for (const MapPlace& p : *places)
+                if (same(p) && n++ == nth)
+                    return p.found ? g.found_map(stack, map.decoration, map.zoom, p.at, p.watery) : stack;
+            nth -= n;
         }
-        // (Of several that ask for the same place the first finds it for all: vanilla looks again for each, and finds another
-        // where those a map leads to are passed over.)
-        if (std::none_of(wanted.begin(), wanted.end(), same)) {
-            MapPlace& p = wanted.emplace_back();
-            p.wanted = map, p.from = from;
-        }
+        if (static_cast<usize>(std::count_if(wanted.begin(), wanted.end(), same)) <= nth) wanted.push_back(mine);
         return stack;
     }
+    std::vector<MapPlace> asked;  // every map this run has asked for
 };
 
 // Entity.get(type), of its class: what a mob is one of, as an item's component has it. (Of what a class has no component for it
@@ -416,6 +431,36 @@ bool Game::Tables::Level::entity_component(u32 who, u32 type, base::ByteBuf& val
         case entity_type::kVillager:
         case entity_type::kZombieVillager:
             return type == comp::kVillagerVariant && number(c ? c->villager_type : entity::kPlainsVillager);
+        case entity_type::kPainting:  // (a Holder: the entry's id and one)
+            return type == comp::kPaintingVariant && number(g.ents_.fuse[r] + 1);
+        case entity_type::kCushion: return type == comp::kCushionColor && number(g.ents_.fuse[r]);
+        case entity_type::kAreaEffectCloud: {
+            if (!g.is_cloud(who) || (type != comp::kPotionContents && type != comp::kPotionDurationScale)) return false;
+            const Cloud& cloud = g.clouds_[g.cloud_of_slot_[who]];
+            if (type == comp::kPotionDurationScale) {
+                value.commit(put_be32(value.reserve(4), std::bit_cast<u32>(cloud.duration_scale)));
+                return true;
+            }
+            const item::Patches::Found has = item::effective(cloud.potion, comp::kPotionContents);
+            constexpr u8 kNoPotion[] = {0, 0, 0, 0};  // PotionContents.EMPTY: no potion, no colour, no effects, no name
+            const std::span<const u8> its =
+                has.state == item::Patches::State::kSet ? has.value : std::span<const u8>(kNoPotion);
+            value.append(its.data(), its.size());
+            return true;
+        }
+        case entity_type::kMannequin: {  // (it has no profile here but the one it is made with: ResolvableProfile.Static.EMPTY)
+            if (type != comp::kProfile) return false;
+            // no whole one: no name, no id, no properties - and of a skin no texture and no model
+            constexpr u8 kNobodys[] = {0, 0, 0, 0, 0, 0, 0, 0};
+            value.append(kNobodys, sizeof kNobodys);
+            return true;
+        }
+        case entity_type::kSulfurCube: {  // "itemStack.isEmpty() ? null : SulfurCubeContent.ofNonEmpty(itemStack)"
+            const ItemStack held = g.equipment(r, item::equip::kBody);
+            if (type != comp::kSulfurCubeContent || held.empty()) return false;
+            item::put_template(value, held);
+            return true;
+        }
         default: return false;
     }
 }
@@ -460,7 +505,7 @@ Game::Tables::Asked::Asked(Game& game)
 Game::Tables::Asked::~Asked() {
     // (Found again: a table that was run on the way may have begun another sequence. What a line that waits for its maps has
     // drawn is drawn again when it is run again.)
-    if (source_->by != Source::kSequence || wants_maps()) return;
+    if (source_->by != Source::kSequence || put_off_) return;
     RandomSequence& kept = source_->held->sequence(source_->name);
     kept.lo = source_->sequence.lo, kept.hi = source_->sequence.hi;
 }
@@ -479,6 +524,14 @@ void Game::Tables::Asked::draws_of(const LootTable& table, i64 seed) {
 }
 
 void Game::Tables::Asked::who(LootTarget as, u32 row) { ctx.of(as) = level_->slot_of(row); }
+void Game::Tables::Asked::given(const loot::Params& all) {
+    if (all.placed) origin(all.origin);
+    who(LootTarget::kThis, all.self);
+    who(LootTarget::kTargetEntity, all.target);
+    who(LootTarget::kInteractingEntity, all.interacting);
+    ctx.tool = all.tool, ctx.luck = all.luck;
+}
+void Game::Tables::Asked::gone(BlockPos pos, world::BlockState left) { level_->gone = pos, level_->left = left; }
 void Game::Tables::Asked::block(BlockPos pos, world::BlockState state) {
     ctx.has_state = true, ctx.state = state, ctx.block = pos;
     ctx.has_entity = level_->block_entity(pos);
@@ -539,10 +592,12 @@ const LootTable* Game::Tables::in_place_of(Game& g, u32 table) {
     return named_loot_table(g.library_.get(), jar_table_name(table));
 }
 const LootTable* Game::Tables::in_place_of_row(Game& g, u32 row) {
-    if (LIKELY(!any_changed(g))) return nullptr;
+    return LIKELY(!any_changed(g)) ? nullptr : in_place_of(g, jar_table_of_row(row));
+}
+u32 Game::Tables::jar_table_of_row(u32 row) {
     const auto* const at = std::lower_bound(std::begin(gen::loot::kNamedRows), std::end(gen::loot::kNamedRows), row,
                                             [](const gen::loot::NamedRow& r, u32 n) { return r.table < n; });
-    return at != std::end(gen::loot::kNamedRows) && at->table == row ? in_place_of(g, jar_table_named(at->name)) : nullptr;
+    return at != std::end(gen::loot::kNamedRows) && at->table == row ? jar_table_named(at->name) : kNoTable;
 }
 const LootTable* Game::Tables::named(Game& g, std::string_view id, bool rows) {
     if (id.find(':') == std::string_view::npos) return named(g, "minecraft:" + std::string(id), rows);
@@ -553,11 +608,12 @@ const LootTable* Game::Tables::named(Game& g, std::string_view id, bool rows) {
 
 // BlockBehaviour.getDrops(state, params): ORIGIN, TOOL, BLOCK_STATE, BLOCK_ENTITY, THIS_ENTITY and EXPLOSION_RADIUS.
 void Game::Tables::block(Game& g, const LootTable& table, world::BlockState state, BlockPos pos, const ItemStack& tool,
-                         u32 breaker, bool interact, const float* radius, std::vector<ItemStack>& out) {
+                         u32 breaker, bool interact, const float* radius, bool gone, std::vector<ItemStack>& out) {
     Asked asked(g);
     asked.middle_of(pos);
     asked.block(pos, state);
     asked.drops_of_block();
+    if (gone) asked.gone(pos, static_cast<world::BlockState>(gen::state::fluid_legacy_of(state)));
     asked.who(interact ? LootTarget::kInteractingEntity : LootTarget::kThis, breaker);
     asked.ctx.tool = &tool;
     asked.ctx.explosion_radius = radius;
@@ -578,77 +634,31 @@ void Game::Tables::death(Game& g, const LootTable& table, u32 row, const DamageS
     asked.who(LootTarget::kDirectAttacker, row_of(source.direct));
     asked.who(LootTarget::kAttackingPlayer, player);
     asked.ctx.damage = &source;
-    if (player != kNone) asked.ctx.luck = static_cast<float>(g.ents_.attrs.value(g.ents_.slot[player], entity::attr::kLuck));
+    if (player != kNone) asked.ctx.luck = g.luck_of(player);
     asked.draws_of(table, seed);
     random_items(table, asked.ctx, out);
     std::erase_if(out, [](const ItemStack& s) { return s.empty(); });
 }
 
-// LivingEntity.dropFromShearingLootTable (ORIGIN, THIS_ENTITY, TOOL), dropFromGiftLootTable (the first two). (Of
-// dropFromEntityInteractLootTable, which is the armadillo's brushing alone, the mob is TARGET_ENTITY: it is that of all of them
-// here.)
-void Game::Tables::of_mob(Game& g, const LootTable& table, u32 row, const ItemStack* tool, std::vector<ItemStack>& out) {
+void Game::Tables::roll(Game& g, const LootTable& table, LootDraws by, const loot::Params& given, i64 seed,
+                        std::vector<ItemStack>& out, bool empties) {
     Asked asked(g);
-    asked.origin(g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);
-    asked.who(LootTarget::kThis, row);
-    asked.who(LootTarget::kTargetEntity, row);
-    asked.ctx.tool = tool;
-    asked.draws_of(table);
-    random_items(table, asked.ctx, out);
-    std::erase_if(out, [](const ItemStack& s) { return s.empty(); });
-}
-
-// FishingHook.retrieve: ORIGIN, TOOL, THIS_ENTITY - the hook - "and withLuck(this.luck + owner.getLuck())".
-void Game::Tables::fishing(Game& g, const LootTable& table, u32 hook, const double (&at)[3], const ItemStack& rod, float luck,
-                           std::vector<ItemStack>& out) {
-    Asked asked(g);
-    asked.origin(at);
-    asked.who(LootTarget::kThis, hook);
-    asked.ctx.tool = &rod, asked.ctx.luck = luck;
-    asked.draws_of(table);
-    random_items(table, asked.ctx, out);
-    std::erase_if(out, [](const ItemStack& s) { return s.empty(); });
-}
-
-void Game::Tables::roll(Game& g, const LootTable& table, LootDraws by, const BlockPos* at, i64 seed,
-                        std::vector<ItemStack>& out) {
-    Asked asked(g);
-    if (at) asked.middle_of(*at);
+    asked.given(given);
     if (by != LootDraws::kLevel) asked.draws_of(table, by == LootDraws::kSeed ? seed : 0);
     random_items(table, asked.ctx, out);
-    std::erase_if(out, [](const ItemStack& s) { return s.empty(); });
+    if (!empties) std::erase_if(out, [](const ItemStack& s) { return s.empty(); });
 }
 
-bool Game::Tables::fill(Game& g, const LootTable& table, i64 seed, BlockPos pos, ItemStack* slots, u32 n, bool one, u32 opener,
-                        bool may_wait) {
+bool Game::Tables::fill(Game& g, const LootTable& table, i64 seed, const loot::Params& given, ItemStack* slots, u32 n,
+                        const BlockPos* waits, u32 by) {
     Asked asked(g);
-    asked.middle_of(pos);
-    if (opener != kNone) {
-        asked.who(LootTarget::kThis, opener);
-        asked.ctx.luck = static_cast<float>(g.ents_.attrs.value(g.ents_.slot[opener], entity::attr::kLuck));
-    }
+    asked.given(given);
     asked.draws_of(table, seed);
-    if (one) {  // BrushableBlockEntity: "switch (loot.size()) { case 0: EMPTY; default: loot.getFirst() }"
-        std::vector<ItemStack> made;
-        random_items(table, asked.ctx, made);
-        if (!made.empty()) slots[0] = made.front();
-        return true;
-    }
     std::vector<ItemStack> filled(slots, slots + n);
     fill_from(table, asked.ctx, filled.data(), n);
-    if (may_wait && wait_for_chest(g, pos, asked)) return false;
+    if (waits && wait_for_chest(g, *waits, asked, by)) return false;
     std::move(filled.begin(), filled.end(), slots);
     return true;
-}
-
-u32 Game::Tables::as_drops(const std::vector<ItemStack>& stacks, loot::Drop* out) {
-    u32 n = 0;
-    for (const ItemStack& s : stacks) {
-        if (n == loot::kMaxDrops) break;
-        loot::Drop& d = out[n++] = loot::Drop{s.item(), static_cast<i32>(s.count()), false};
-        if (s.has_patch()) d.shaped = s.with_count(1);
-    }
-    return n;
 }
 
 // ---------------------------------------------------------------------------- maps
@@ -669,19 +679,24 @@ bool Game::Tables::wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked) {
         return false;
     }
     what->id = ++all.ids;
-    const usize first = what->places.size();
     for (const MapPlace& p : wanted) what->places.push_back(p);
-    Waiting& waits = *all.list.emplace_back(std::move(what));
-    for (usize i = first; i < waits.places.size(); ++i) {
-        const MapPlace& p = waits.places[i];
-        worldgen::Search search;  // "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)"
-        search.wanted = p.wanted.structures;
-        search.x = p.from.x, search.y = p.from.y, search.z = p.from.z;
-        search.max_radius = p.wanted.radius, search.zoom = p.wanted.zoom, search.skip_known = p.wanted.skip;
-        if (p.wanted.skip) g.known_starts(search);
-        g.queue_search_for(static_cast<u64>(waits.id) << 32 | i, std::move(search), &Tables::found);
-    }
+    asked.put_off_ = true;
+    look_for_next(g, *all.list.emplace_back(std::move(what)));
     return true;
+}
+
+// "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)", of the first place that is not known:
+// one after the other, for what one map leads to the next is not led to.
+void Game::Tables::look_for_next(Game& g, Waiting& what) {
+    const usize i = static_cast<usize>(std::find_if(what.places.begin(), what.places.end(), [](const MapPlace& p) { return !p.done; }) -
+                                       what.places.begin());
+    const MapPlace& p = what.places[i];
+    worldgen::Search search;
+    search.wanted = p.wanted.structures;
+    search.x = p.from.x, search.y = p.from.y, search.z = p.from.z;
+    search.max_radius = p.wanted.radius, search.zoom = p.wanted.zoom, search.skip_known = p.wanted.skip;
+    if (p.wanted.skip) g.known_starts(search);
+    g.queue_search_for(static_cast<u64>(what.id) << 32 | i, std::move(search), &Tables::found);
 }
 
 void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& search) {
@@ -693,13 +708,21 @@ void Game::Tables::found(Game& g, entity::Handle which, const worldgen::Search& 
     g.claim_starts(search);
     p.done = true, p.found = search.found, p.watery = search.watery;
     std::copy_n(search.at, 3, p.at);
-    if (!std::all_of(places.begin(), places.end(), [](const MapPlace& x) { return x.done; })) return;
+    if (!std::all_of(places.begin(), places.end(), [](const MapPlace& x) { return x.done; })) return look_for_next(g, **its);
     const std::unique_ptr<Waiting> what = std::move(*its);
     all.list.erase(its);
     const Waiting* const was = std::exchange(all.now, what.get());
     if (what->chest) {
+        const auto row_of = [&](const Uuid& who) {
+            for (u32 pi = 0; pi < g.players_.size(); ++pi)
+                if (g.players_[pi].uuid == who) return pi;
+            return kNone;
+        };
         const world::BlockEntityRef* const ref = g.world_.block_entity(what->pos.x, what->pos.y, what->pos.z);
-        if (ref && !(ref->data & kOpaqueBlockEntity) && g.has_loot_table(ref->data)) g.unpack_loot(ref->data);
+        if (ref && !(ref->data & kOpaqueBlockEntity) && chest_kind(world::block_info_of(g.world_.block(what->pos.x, what->pos.y, what->pos.z)).kind) &&
+            g.has_loot_table(ref->data) &&
+            g.unpack_loot(ref->data, false, 0, kNone, what->has_finder ? row_of(what->finder) : kNone) && what->has_opener)
+            g.open_waited(what->pos, what->opener, what->hand, what->face);
     } else {
         g.run_command(what->source, what->line);
     }
@@ -724,11 +747,24 @@ bool Game::Tables::wait_for_maps(cmd::Invocation& in, Asked& asked) {
     held->source = in.source, held->line = line;
     return wait(in.game, std::move(held), asked);
 }
-bool Game::Tables::wait_for_chest(Game& g, BlockPos pos, Asked& asked) {
+bool Game::Tables::wait_for_chest(Game& g, BlockPos pos, Asked& asked, u32 by) {
     if (!asked.wants_maps()) return false;
+    // A map is there for good: whoever has had many made of late has this container as it is (Game::unpack_loot).
+    MapThrottle& made = by != kNone ? g.players_[by].maps_made : g.chest_maps_;
+    if (made.spent(g.tick_)) return asked.put_off_ = true;
+    const u32 maps = static_cast<u32>(asked.level_->wanted.size());
     auto held = std::make_unique<Waiting>();
     held->chest = true, held->pos = pos;
-    return wait(g, std::move(held), asked);
+    if (const u32 who = asked.level_->row(asked.ctx.of(LootTarget::kThis)); who < g.players_.size())
+        held->has_finder = true, held->finder = g.players_[who].uuid;
+    if (!wait(g, std::move(held), asked)) return false;
+    made.take(g.tick_, maps * (by != kNone ? MapThrottle::kPlayer : MapThrottle::kWorld));
+    return true;
+}
+void Game::Tables::opens_for(Game& g, BlockPos pos, u32 pi, u32 hand, u32 face) {
+    if (LIKELY(!g.table_waits_.state)) return;
+    for (const auto& w : g.table_waits_.state->list)
+        if (w->chest && w->pos == pos) w->has_opener = true, w->opener = g.players_[pi].uuid, w->hand = hand, w->face = face;
 }
 bool Game::Tables::again(const Game& g) { return g.table_waits_.state && g.table_waits_.state->now; }
 bool Game::Tables::chest_waits(Game& g, BlockPos pos) {

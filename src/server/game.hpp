@@ -102,6 +102,7 @@ namespace server {
 namespace loot {
 struct Who;
 struct Drop;
+struct Params;
 }  // namespace loot
 namespace pickup {
 struct Bases;
@@ -127,6 +128,11 @@ constexpr bool bare_container(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kShelf || kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox ||
            kind == k::kCampfire || kind == k::kLectern;
+}
+// BaseContainerBlockEntity: what has a name, a lock and stacks.
+constexpr bool base_container(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kFurnace || (chest_kind(kind) && !bare_container(kind) && kind != k::kDecoratedPot);
 }
 // ...and the ones that keep numbers beside their stacks (Chest::num): a record of their own on disk.
 constexpr bool numbered(u32 kind) {
@@ -1858,7 +1864,7 @@ class Game {
     float armadillo_damage(u32 row, float damage) const;
     void armadillo_hurt(u32 row, const entity::DamageSource& source);
     Used armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held);
-    bool brush_off_scute(u32 row, const ItemStack& tool);
+    bool brush_off_scute(u32 row, const ItemStack& tool, u32 by = kNone);
     bool brush_armadillo(proto::BlockPos at, const ItemStack& tool);  // a dispenser's
     void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
     static u32 armadillo_state_named(std::string_view name);
@@ -1995,7 +2001,7 @@ class Game {
     void finalize_animal(u32 row, SpawnGroup& group);
     const proto::gen::mobs::SoundSet* sound_set(u32 row) const;
     void loot_who(u32 row, loot::Who& who) const;
-    u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
+    std::vector<ItemStack> mob_loot(u32 row, u32 table, const ItemStack* tool = nullptr, u32 by = kNone);
     u32 convert_mob(u32 row, u32 type, bool keep = false, bool keep_pick_up = true);
     void convert_common(u32 old_slot, u32 slot, bool keep_pick_up);  // ...and what any mob that another became has of it
     void shear_sheep(u32 row, const ItemStack& tool, u32 source = proto::cb::Sound::kSourcePlayers);
@@ -3584,7 +3590,7 @@ class Game {
     void create_wither_rose(u32 row, u32 killer);  // (server/mobs/mob_wither.cpp)
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
-    u32 drop_from_table_of(u32 row, const DamageSource& source, bool player_killed, const LootTable& table, i64 seed = 0);
+    u32 drop_from_table_of(u32 row, const DamageSource& source, bool player_killed, const LootTable& table);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
     void tell_owner_died(u32 pi);  // ...the other games, for the pearls it has there
@@ -4273,9 +4279,11 @@ class Game {
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit, u32 by = kNone);
     // ---- what a block drops (server/items/loot.cpp)
     // `radius`: that of an explosion whose drops decay (LootContextParams.EXPLOSION_RADIUS); null: none. `breaker`: the row of
-    // who breaks it - or, of a table that is named, of who has to do with it -, which only a data pack's table can ask about.
+    // who breaks it - or, of a table that is named, of who has to do with it -, which only a data pack's table can ask about. `gone`:
+    // it is a player's to mine, and what is asked of its place is asked of what is left there (ServerPlayerGameMode.destroyBlock).
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
-                     std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr, u32 breaker = kNone);
+                     std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr, u32 breaker = kNone,
+                     bool gone = false);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
     void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false,
@@ -4436,9 +4444,9 @@ class Game {
     ItemStack brushable_item(u32 keep) const;
     void set_brushable_item(u32 gadget, const ItemStack& stack);
     void show_brushable(proto::BlockPos pos);
-    void unpack_brushable(u32 gadget, proto::BlockPos pos, u32 by);
+    void unpack_brushable(u32 gadget, proto::BlockPos pos, u32 by, const ItemStack& brush);
     void tick_brushable(world::BlockState state, proto::BlockPos pos);
-    bool brush_block(u32 pi, proto::BlockPos pos, u32 direction);
+    bool brush_block(u32 pi, proto::BlockPos pos, u32 direction, const ItemStack& brush);
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
@@ -5462,7 +5470,10 @@ class Game {
     void store_vault(const Vault& v);
     void show_vault(proto::BlockPos pos);
     enum class LootDraws : u8 { kSequence, kLevel, kSeed };
-    void roll_table(std::string_view name, LootDraws by, const proto::BlockPos* at, std::vector<ItemStack>& out, i64 seed = 0);
+    void roll_table(std::string_view name, LootDraws by, const loot::Params& given, std::vector<ItemStack>& out, i64 seed = 0);
+    float luck_of(u32 pi) const {  // Player.getLuck
+        return static_cast<float>(ents_.attrs.value(ents_.slot[pi], entity::attr::kLuck));
+    }
     void eject_upwards(proto::BlockPos pos, ItemStack stack);
     void vault_display(Vault& v, const ItemStack& stack);
     void vault_cycle(Vault& v, u32 state, proto::BlockPos pos);
@@ -5756,6 +5767,7 @@ class Game {
     static u32 sign_rotation(world::BlockState s);  // of the two that do not: sixteenths of a turn
     u32 new_sign(proto::BlockPos pos);
     void write_sign_tag(const Sign& sign, nbt::Writer& w) const;
+    static std::span<const u8> sign_side(const Sign& sign, u32 side);  // SignText of the front (0) or the back, in the wire form
     void show_sign(u32 data);
     void sign_changed(u32 data);
     bool sign_front_faces(u32 pi, const Sign& sign) const;
@@ -5837,12 +5849,14 @@ class Game {
     bool forget_map_searches(MapWork& work);
     void map_located(MapWork& work, worldgen::Search& search);
     void wait_for_loot(proto::BlockPos pos, u32 pi, u32 hand, u32 face);
+    void open_waited(proto::BlockPos pos, Uuid who, u32 hand, u32 face);
     // LootTable.fill of the table by its name into a container's slots at `pos`, by the seed or the
     // world's sequence. `work`: where the table's maps lead. `dry`: nothing is filled or drawn for
     // good - the maps the table would make are listed (rows of gen::loot::kMaps, in its order).
     // `one`: LootTable.getRandomItems instead - what the table makes, unsplit and in its order, of which the first
     // stack is slots[0] (what a brush brings out).
-    void fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
+    void fill_loot(std::string_view name, i64 seed, const loot::Params& given, ItemStack* slots, MapWork* work,
+                   std::vector<u32>* dry,
                    u32 size = Chest::kSlots, bool one = false);
     ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
     i32 map_id_of(const ItemStack& stack) const;

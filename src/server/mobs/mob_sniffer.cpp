@@ -111,14 +111,8 @@ bool Game::sniffer_before(u32 slot, u32& row) {
                    row);
     if (ents_.cold(row)->drop_seed_at != tick_count(row)) return true;
     const BlockPos head = head_block(ents_.x[row], ents_.y[row], ents_.z[row], ents_.pitch[row], ents_.yaw[row]);
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kSnifferDigging, nullptr, drops);  // dropFromGiftLootTable
-    for (u32 i = 0; i < n; ++i) {
-        if (drops[i].count <= 0) continue;
-        const ItemStack stack = loot::stack_of(drops[i]);
-        spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), static_cast<double>(head.x), static_cast<double>(head.y),
-                   static_cast<double>(head.z), 10);
-    }
+    for (ItemStack& stack : mob_loot(row, gen::loot::kSnifferDigging))  // dropFromGiftLootTable
+        spawn_item(std::move(stack), static_cast<double>(head.x), static_cast<double>(head.y), static_cast<double>(head.z), 10);
     if (UNLIKELY((row = ents_.by_slot(slot)) == kNone)) return false;
     mob_play_sound(row, gen::sound::kEntitySnifferDropSeed, 1.0f, 1.0f);
     return true;

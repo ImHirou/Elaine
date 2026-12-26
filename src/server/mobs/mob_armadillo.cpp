@@ -205,15 +205,9 @@ void Game::armadillo_step(MobTick& t) {
     if (!mob_drops_ || Behaviors::is_baby(*this, t.row)) return;  // shouldDropLoot: "!isBaby() && mob_drops"
     const u32 slot = t.slot;
     const double x = t.self.x, y = t.self.y, z = t.self.z;
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(t.row, gen::loot::kArmadilloShed, nullptr, drops);
-    bool any = false;
-    for (u32 i = 0; i < n; ++i) {
-        if (drops[i].count <= 0) continue;
-        any = true;
-        const ItemStack stack = loot::stack_of(drops[i]);  // "this::spawnAtLocation"
-        spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
-    }
+    std::vector<ItemStack> shed = mob_loot(t.row, gen::loot::kArmadilloShed);
+    const bool any = !shed.empty();
+    for (ItemStack& stack : shed) spawn_item(std::move(stack), x, y, z, 10);  // "this::spawnAtLocation"
     if (UNLIKELY((t.row = ents_.by_slot(slot)) == kNone)) return;
     // "playSound(SoundEvents.ARMADILLO_SCUTE_DROP, 1.0f, (random.nextFloat() - random.nextFloat()) * 0.2f + 1.0f)"
     if (any) {
@@ -257,17 +251,12 @@ void Game::armadillo_hurt(u32 row, const DamageSource& source) {
 }
 
 // Armadillo.brushOffScute, of a grown one: what the table of it gives lies where it stands, and it is heard. False: a young one.
-bool Game::brush_off_scute(u32 row, const ItemStack& tool) {
+// (`by`: the row of who brushes it; kNone: a dispenser.)
+bool Game::brush_off_scute(u32 row, const ItemStack& tool, u32 by) {
     if (Behaviors::is_baby(*this, row)) return false;
     const u32 slot = ents_.slot[row];
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    loot::Drop drops[loot::kMaxDrops];
-    const u32 n = mob_loot(row, gen::loot::kArmadilloBrush, &tool, drops);
-    for (u32 i = 0; i < n; ++i) {
-        if (drops[i].count <= 0) continue;
-        const ItemStack stack = loot::stack_of(drops[i]);
-        spawn_item(stack.with_count(static_cast<u32>(drops[i].count)), x, y, z, 10);
-    }
+    for (ItemStack& stack : mob_loot(row, gen::loot::kArmadilloBrush, &tool, by)) spawn_item(std::move(stack), x, y, z, 10);
     if ((row = ents_.by_slot(slot)) != kNone) mob_play_sound(row, gen::sound::kEntityArmadilloBrush, 1.0f, 1.0f);
     if (row != kNone) game_event_of(events::kEntityInteract, row);
     return true;
@@ -286,7 +275,7 @@ bool Game::brush_armadillo(BlockPos at, const ItemStack& tool) {
 // Armadillo.mobInteract, before Animal's: a brush takes a scute off a grown one and wears by sixteen; one that hides takes
 // nothing from a hand. kPass: Animal's is asked.
 Game::Used Game::armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held) {
-    if (!held.empty() && held.item() == it::kBrush && brush_off_scute(row, held)) {
+    if (!held.empty() && held.item() == it::kBrush && brush_off_scute(row, held, pi)) {
         hurt_and_break(pi, hand, 16);
         return Used::kSuccess;
     }

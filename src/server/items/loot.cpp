@@ -740,6 +740,13 @@ ItemStack stack_of(const Drop& d) {
     return stack;
 }
 
+void split(const Drop& d, std::vector<ItemStack>& out) {
+    if (d.count <= 0 || d.item == 0) return;
+    const ItemStack stack = stack_of(d);
+    const i32 most = static_cast<i32>(stack.max_stack());
+    for (i32 left = d.count; left > 0; left -= most) out.push_back(stack.with_count(static_cast<u32>(std::min(left, most))));
+}
+
 ItemStack goat_horn(u32 instrument) {
     ItemStack stack(gen::item::kGoatHorn, 1);
     set_varint(stack, item::component::kInstrument, instrument + 1);  // InstrumentComponent, a Holder: the entry's id and one
@@ -903,11 +910,11 @@ bool never_drops(const ItemStack& stack) {
 // (`interact`), Block.dropFromBlockInteractLootTable: the same questions, another table. The block entity is the one at
 // `pos`: asked while it is still there.
 void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, std::vector<ItemStack>& out,
-                       u32 interact, const float* radius, u32 breaker) {
+                       u32 interact, const float* radius, u32 breaker, bool gone) {
     if (UNLIKELY(Tables::any_changed(*this)))  // (a data pack has another table in the place of one of the jar's)
         if (const LootTable* const other = interact ? Tables::in_place_of_row(*this, interact)
                                                     : Tables::in_place_of(*this, jar_table_of_block(world::block_of(state))))
-            return Tables::block(*this, *other, state, pos, tool, breaker, interact != 0, radius, out);
+            return Tables::block(*this, *other, state, pos, tool, breaker, interact != 0, radius, gone, out);
     struct Asked {
         Game* game;
         BlockPos pos;
@@ -989,7 +996,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const entity::Cold* const own = ents_.cold(row);
     if (own && UNLIKELY(!own->death_table.empty())) {  // Mob.getLootTable: "this.lootTable.isPresent() ? this.lootTable : ..."
         const LootTable* const its = named_loot_table(library_.get(), own->death_table);
-        if (its) drop_from_table_of(row, source, player_killed, *its, own->death_seed);
+        if (its) drop_from_table_of(row, source, player_killed, *its);
     } else {
         drop_from_loot_table(row, source, player_killed, kNone);
     }
@@ -1060,10 +1067,16 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     entity::Ref& by = vitals_of(row).by_player;
     const bool killer_player = by.some && (referred(by) < np || others_.who(by.id) != nullptr);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
-    if (UNLIKELY(Tables::any_changed(*this)))
-        if (const LootTable* const other = table == kNone ? Tables::in_place_of(*this, jar_table_of_type(ents_.type[row]))
-                                                          : Tables::in_place_of_row(*this, table))
-            return drop_from_table_of(row, source, player_killed, *other);
+    // A pack's table - or the jar's as it is written, where the mob has a seed of its own (getLootTableSeed): what a seed gives is
+    // vanilla's to the last draw, and the rows do not draw as it does.
+    const entity::Cold* const own = ents_.cold(row);
+    const bool seeded = own && own->death_seed != 0;
+    if (UNLIKELY(seeded || Tables::any_changed(*this))) {
+        const u32 jar = table == kNone ? jar_table_of_type(ents_.type[row]) : Tables::jar_table_of_row(table);
+        const LootTable* const other = seeded && jar != kNoTable ? named_loot_table(library_.get(), jar_table_name(jar))
+                                                                 : Tables::in_place_of(*this, jar);
+        if (other) return drop_from_table_of(row, source, player_killed, *other);
+    }
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
     ItemStack held[3];
@@ -1110,8 +1123,11 @@ u32 Game::drop_from_loot_table(u32 row, const entity::DamageSource& source, bool
     return made;
 }
 
-// ...of a table that is no row: a pack's, or one that the mob itself names.
-u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool player_killed, const LootTable& table, i64 seed) {
+// ...of a table that is no row: a pack's, or one that the mob itself names. "table.getRandomItems(params, this.getLootTableSeed(),
+// itemStackConsumer)": by the seed it has, whichever the table is.
+u32 Game::drop_from_table_of(u32 row, const entity::DamageSource& source, bool player_killed, const LootTable& table) {
+    const entity::Cold* const own = ents_.cold(row);
+    const i64 seed = own ? own->death_seed : 0;
     entity::Ref& by = vitals_of(row).by_player;
     // (A player who is in another dimension by now is nobody a predicate can ask here.)
     const u32 player = player_killed && by.some ? referred(by) : kNone;

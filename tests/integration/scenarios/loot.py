@@ -194,6 +194,8 @@ def compute_works_a_number_out(srv: Server):
     assert _loot(a, "compute default float 2.0") == "unnamed.exact 2"
     assert _loot(a, "compute default float 2.5 10") == "unnamed.rounded 2.5 25"
     assert _loot(a, "compute default float {type:div,left:1,right:0}") == "! unnamed.invalid Infinity"
+    assert _loot(a, "compute default float {type:ceil,input:3000000000.0f}") == "unnamed.exact 2147483647"
+    assert _loot(a, 'compute default integer "brewing/uses_default"').startswith("! argument.resource_or_id.failed_to_parse ")
     assert _loot(a, "compute default integer brewing/uses_default").startswith("named.exact minecraft:brewing/uses_default ")
     run_command(a, f"setblock {x + 2} {y} {z} oak_log")
     log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:0}"
@@ -205,6 +207,99 @@ def compute_works_a_number_out(srv: Server):
     run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
     run_command(a, "scoreboard players set @e[tag=c] coins 5")
     assert _loot(a, "compute entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "unnamed.exact 5"
+
+
+@test()
+def compute_asks_for_what_things_are_made_of(srv: Server):
+    """Components of what is no stack: Entity.get of a painting, a cushion, a cloud, a mannequin, a cube that has swallowed a block;
+    collectImplicitComponents of a sign and a command block. Each has those its class names, and of the others none."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    has = "{type:conditional,condition:{type:%s,%s},on_true:1,on_false:0}"
+
+    def entity(kind: str, component: str) -> str:
+        return _loot(a, f"compute entity @e[type={kind},limit=1] integer " + has % (
+            "entity_properties", 'entity:target_entity,predicate:{predicates:{"%s":{}}}' % component))
+
+    def block(pos: str, component: str, more: str = "") -> str:
+        return _loot(a, f"compute block {pos} integer " + has % ("match_block", more or 'predicates:{"%s":{}}' % component))
+
+    run_command(a, f"setblock {x + 3} {y} {z} stone")
+    run_command(a, f'summon painting {x + 2} {y} {z} {{facing:1b,variant:"minecraft:kebab"}}')
+    run_command(a, f"summon cushion {x + 5} {y} {z}")
+    run_command(a, f"summon area_effect_cloud {x + 6} {y} {z} {{Duration:2000}}")
+    run_command(a, f"summon mannequin {x + 7} {y} {z}")
+    run_command(a, f'summon sulfur_cube {x + 9} {y} {z} {{NoAI:1b,Tags:[full],equipment:{{body:{{id:"minecraft:dirt"}}}}}}')
+    for kind, its in (("painting", "painting/variant"), ("cushion", "cushion/color"), ("area_effect_cloud", "potion_contents"),
+                      ("area_effect_cloud", "potion_duration_scale"), ("mannequin", "profile"), ("sulfur_cube", "sulfur_cube_content")):
+        assert entity(kind, its) == "unnamed.exact 1", (kind, its)
+        assert entity(kind, "cow/variant") == "unnamed.exact 0", kind
+    run_command(a, "item replace entity @e[tag=full] armor.body with air")
+    assert entity("sulfur_cube", "sulfur_cube_content") == "unnamed.exact 0"
+    sign, command = f"{x + 2} {y} {z + 3}", f"{x + 4} {y} {z + 3}"
+    run_command(a, f"setblock {sign} oak_sign")
+    assert [block(sign, c) for c in ("sign_text_front", "sign_text_back", "waxed")] == ["unnamed.exact 1", "unnamed.exact 1", "unnamed.exact 0"]
+    run_command(a, f"setblock {sign} air")
+    run_command(a, f"setblock {sign} oak_sign{{is_waxed:1b}}")
+    assert block(sign, "waxed") == "unnamed.exact 1"
+    run_command(a, f"setblock {command} command_block{{CustomName:\"Bo\"}}")
+    assert block(command, "", 'components:{custom_name:"Bo"}') == "unnamed.exact 1"
+    # A barrel to the south lies between north and east: a Direction goes by its ordinal.
+    run_command(a, f"setblock {command} barrel[facing=south]")
+    assert block(command, "", "state:{facing:{min:north,max:east}}") == "unnamed.exact 1"
+
+
+@test(level_seed=20261123)
+def loot_of_a_mob_goes_by_its_seed_or_its_sequence(srv: Server):
+    """A mob with a DeathLootTableSeed leaves what its type's table gives by that seed, every time the same. Without one it is the world's
+    sequence of the table, which goes on - of a table that makes a map too, though nobody waits for where that leads."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+
+    def leaves(kind: str, tag: str) -> list:
+        run_command(a, f"summon {kind} {x + 4} {y} {z} {{NoAI:1b,Tags:[m],{tag}}}")
+        run_command(a, "kill @e[tag=m]", 4)
+        left = sorted(e.data[D_ITEM][1][:2] for e in of_type(a, "kItem").values())
+        run_command(a, "kill @e[type=item]")
+        run_command(a, "tick step 25", 30)
+        assert not of_type(a, "kItem"), a.entities
+        return left
+
+    by_seed = {seed: leaves("witch", f"DeathLootTableSeed:{seed}L") for seed in (5, 6, 7, 8)}
+    for seed, left in by_seed.items():
+        assert leaves("witch", f"DeathLootTableSeed:{seed}L") == left, (seed, left)
+    assert len({str(left) for left in by_seed.values()}) > 1, by_seed
+    maps = 'DeathLootTable:"minecraft:chests/shipwreck_map"'
+    assert leaves("pig", maps) != leaves("pig", maps)
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def loot_gives_a_map_when_its_place_is_found(srv: Server):
+    """/loot of a table that makes maps: the line is answered when a worker has found where they lead. Each leads to a place of its
+    own - where a map leads to is passed over from then on (skip_existing_chunks) -, two of one roll and the next one too."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tick freeze")
+    one = "{type:item,name:map,modifier:{type:exploration_map,destination:\"#minecraft:on_treasure_maps\"}}"
+
+    def given(rolls: int) -> None:
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:{rolls},entries:[{one}]}}]}}"))
+        for _ in range(2000):
+            settle(a, ticks=1)
+            if len(a.said(mark)) >= 1:
+                break
+        assert [_loot_words(m).split()[0] for m in a.said(mark)] == ["success.multiple" if rolls > 1 else "success.single"], a.said(mark)
+
+    given(2)
+    given(1)
+    maps = [s for s in a.slots[36:45] if s]
+    places = [(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps]
+    assert len(places) == 3 and len(set(places)) == 3, maps
+    assert sorted(s[2]["kMapId"] for s in maps) == [0, 1, 2], maps
 
 
 @test()

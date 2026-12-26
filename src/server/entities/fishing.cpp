@@ -461,8 +461,12 @@ i32 Game::draw_in_hook(u32 pi, u32 slot, const ItemStack& rod) {
 // of the table (MinecraftServer.getRandomSequence: server/shared.hpp).
 void Game::roll_fishing(u32 hook_row, const ItemStack& rod, const double (&at)[3], bool open_water, float luck,
                         std::vector<ItemStack>& out) {
-    if (const LootTable* const other = Tables::in_place_of_row(*this, gen::loot::kFishing); UNLIKELY(other != nullptr))
-        return Tables::fishing(*this, *other, hook_row, at, rod, luck, out);
+    if (const LootTable* const other = Tables::in_place_of_row(*this, gen::loot::kFishing); UNLIKELY(other != nullptr)) {
+        loot::Params given;  // ORIGIN, TOOL, THIS_ENTITY - the hook -, "withLuck(this.luck + owner.getLuck())"
+        given.at(at[0], at[1], at[2]);
+        given.self = hook_row, given.tool = &rod, given.luck = luck;
+        return Tables::roll(*this, *other, LootDraws::kSequence, given, 0, out);
+    }
     Shared::Held held(shared_);
     RandomSequence& kept = held.sequence(kSequence);
     worldgen::XoroshiroRandom random(kept.lo, kept.hi);

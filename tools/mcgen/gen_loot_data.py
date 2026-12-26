@@ -5,7 +5,7 @@ another in the place of `minecraft:tool/can_silk_touch`.
 
 They are read by the reader that reads a pack's (server/items/jar_loot.cpp), each when it is first asked for. What the game itself
 draws from in a tick are the rows of gen_mining.LootCompiler, made of the same files; that the two come to the same is what
-tests/unit/loot_table_test.cpp looks at.
+tests/unit/chest_loot_test.cpp looks at.
 
     loot_data.bin   for each of REGISTRIES [varint n] and n x ([varint length][name][varint length][a nameless tag]), by name
     loot_data.hpp   the number of a block's table and of an entity type's among them

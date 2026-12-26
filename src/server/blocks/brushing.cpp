@@ -116,7 +116,7 @@ void Game::show_brushable(BlockPos pos) {
 
 // BrushableBlockEntity.unpackLootTable: the one stack its table makes - of its seed, or of the world's sequence -
 // is what it holds from now on. (`by`: the player who brushes it.)
-void Game::unpack_brushable(u32 gadget, BlockPos pos, u32 by) {
+void Game::unpack_brushable(u32 gadget, BlockPos pos, u32 by, const ItemStack& brush) {
     nbt::Doc doc;
     const nbt::Tag named = kept_entry(gadgets_[gadget].keep, "LootTable", doc);
     if (named.type != nbt::kString) return;
@@ -126,7 +126,10 @@ void Game::unpack_brushable(u32 gadget, BlockPos pos, u32 by) {
     if (Criteria::heard(*this, by, trigger::kPlayerGeneratesContainerLoot))
         Criteria::player_generates_container_loot(*this, by, name.find(':') == std::string::npos ? "minecraft:" + name : name);
     ItemStack made;
-    fill_loot(name, seed, pos, &made, nullptr, nullptr, 1, true);
+    loot::Params given;  // ORIGIN, "withLuck(user.getLuck())", THIS_ENTITY who brushes, TOOL the brush
+    given.middle_of(pos);
+    given.self = by, given.luck = luck_of(by), given.tool = &brush;
+    fill_loot(name, seed, given, &made, nullptr, nullptr, 1, true);
     set_brushable_item(gadget, made);
 }
 
@@ -162,7 +165,7 @@ void Game::tick_brushable(BlockState state, BlockPos pos) {
 
 // BrushableBlockEntity.brush: one stroke, from the side `direction` - no oftener than every ten ticks. The third
 // and the sixth show (`dusted`); the tenth brings the stack out, and the block is what it turns into. True then.
-bool Game::brush_block(u32 pi, BlockPos pos, u32 direction) {
+bool Game::brush_block(u32 pi, BlockPos pos, u32 direction, const ItemStack& brush) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
     const u32 gadget = ref->data;
@@ -173,7 +176,7 @@ bool Game::brush_block(u32 pi, BlockPos pos, u32 direction) {
     b->resets_at = time_ + kResetAfter;
     if (time_ < b->cooldown_end) return false;
     b->cooldown_end = time_ + kCooldown;
-    unpack_brushable(gadget, pos, pi);
+    unpack_brushable(gadget, pos, pi, brush);
     const u32 before = completion(b->count);
     if (++b->count >= kStrokesToBreak) {
         // brushingCompleted: dropContent - what it holds lies before the side it was brushed from, still, to be
@@ -262,7 +265,10 @@ void Game::brush_tick(u32 pi, u32 hand, i32 remaining) {
     const bool brushable = info.kind == block_kind::kBrushable;
     play_sound(brushable ? info.alt[1] : gen::sound::kItemBrushBrushingGeneric, cb::Sound::kSourceBlocks, pos.x + 0.5,
                pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
-    if (brushable && brush_block(pi, pos, hit.face)) hurt_and_break(pi, hand, 1);
+    if (!brushable) return;
+    const auto& its = players_[pi].menu.inv;
+    const ItemStack brush = hand == 0 ? its.selected_item() : its.items[inv::kOffhand];
+    if (brush_block(pi, pos, hit.face, brush)) hurt_and_break(pi, hand, 1);
 }
 
 }  // namespace server
