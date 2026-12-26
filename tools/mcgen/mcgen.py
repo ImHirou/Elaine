@@ -42,6 +42,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import urllib.request
@@ -279,6 +280,51 @@ def javap(version: str, classes: list[str], client: bool = False) -> str:
     return javap_text(version, ["-p", "-c", "-constants"], classes, client)
 
 
+def class_strings(data: bytes) -> dict[int, str]:
+    """The strings of a class file, by the number they have in its constant pool."""
+    at, i, count = 10, 1, struct.unpack_from(">H", data, 8)[0]
+    texts: dict[int, bytes] = {}
+    strings: dict[int, int] = {}
+    size = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
+    while i < count:
+        tag = data[at]
+        if tag == 1:
+            n = struct.unpack_from(">H", data, at + 1)[0]
+            texts[i] = data[at + 3:at + 3 + n]
+            at += 3 + n
+        else:
+            if tag == 8:
+                strings[i] = struct.unpack_from(">H", data, at + 1)[0]
+            at += 1 + size[tag]
+        i += 2 if tag in (5, 6) else 1      # (a long and a double take two numbers)
+    return {k: texts[v].replace(b"\xc0\x80", b"\0").decode("utf-8", "surrogatepass") for k, v in strings.items()}
+
+
+STRING_END = "\x7f"      # stands behind a string in what with_strings gives, for whoever strips the line
+
+
+def with_strings(text: str, version: str, client: bool = False) -> str:
+    """What `javap` printed, with every string as it is in the class: javap leaves out the blanks a line ends with, so that ", "
+    is printed as "," and four spaces as nothing. For reading; the generators' digests are of javap's own text."""
+    short_of = {"\n": "\\n", "\t": "\\t", "\r": "\\r", "\b": "\\b", "\f": "\\f", '"': '\\"', "\\": "\\\\"}
+    head = re.compile(r"^(?:[\w@-]+ )*(?:class|interface) ([\w.$]+)")
+    used = re.compile(r"^(\s+\d+: ldc(?:_w)?\s+#(\d+)\s+// String)\b.*$|^(      #(\d+)) (?!REF_)\S?.*$")
+    out: list[str] = []
+    strings: dict[int, str] = {}
+    with zipfile.ZipFile(jar_for(version, client)) as jar:
+        for line in text.split("\n"):
+            if m := head.match(line):
+                try:
+                    strings = class_strings(jar.read(m.group(1).replace(".", "/") + ".class"))
+                except KeyError:    # (a class of the JDK)
+                    strings = {}
+            elif (m := used.match(line)) and (s := strings.get(int(m.group(2) or m.group(4)))) is not None:
+                s = "".join(short_of.get(c) or (c if " " <= c < "\x7f" else f"\\u{ord(c):04x}") for c in s)
+                line = f"{m.group(1) or m.group(3)} {s}{STRING_END}"
+            out.append(line)
+    return "\n".join(out)
+
+
 _NOISE = re.compile(
     r"^\s+\d+: (aload|astore|iload|istore|lload|lstore|fload|fstore|dload|dstore|areturn|ireturn|lreturn|return|dup|pop|"
     r"new|checkcast|goto|nop|aconst_null|athrow|monitorenter|monitorexit|arraylength|i2l|l2i|i2b|i2f|f2d|d2f|i2d)"
@@ -333,10 +379,12 @@ def only_methods(text: str, pattern: str) -> str:
 
 
 def cmd_javap(args) -> None:
-    text = javap(args.version, args.classes, args.client)
+    text = with_strings(javap(args.version, args.classes, args.client), args.version, args.client)
     if args.method:
         text = only_methods(text, args.method)
-    print(text if args.full else brief(text))
+    # (A string that begins or ends with a blank is shown in quotes.)
+    text = re.sub(r"String ( .*|.* |)" + STRING_END, r'String "\1"', text if args.full else brief(text))
+    print(text.replace(STRING_END, ""))
 
 
 _TOK = [
