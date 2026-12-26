@@ -838,7 +838,12 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
     // ServerPlayer.teleportTo(..., resetCamera): who looked through another's eyes looks through its own.
-    if (reset_camera && row < players_.size()) set_camera(row, row);
+    // (And behind it "connection.resetFlyingTicks()". Vanilla does that for whom it takes to what they look through, too - who
+    // does watches, and may fly.)
+    if (reset_camera && row < players_.size()) {
+        set_camera(row, row);
+        players_[row].aloft.ticks = players_[row].aloft.vehicle_ticks = 0;
+    }
     // What travels: offsets for the relative parts, the rest as they are.
     Transition t;
     t.x = relatives & kRelX ? x - ents_.x[row] : x;
@@ -1044,6 +1049,7 @@ bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, 
     // before it is anywhere else.
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
     set_camera(pi, pi);
+    players_[pi].aloft.ticks = players_[pi].aloft.vehicle_ticks = 0;  // "connection.resetFlyingTicks()"
     return true;
 }
 

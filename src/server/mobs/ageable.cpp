@@ -248,11 +248,13 @@ bool Game::fudge_position(double pos[3], float old_width, float old_height, floa
     const double centre[3] = {pos[0], pos[1] + static_cast<double>(old_height) / 2.0, pos[2]};
     const double width_delta = static_cast<double>(std::max(0.0f, new_width - old_width)) + 1.0E-6;
     const double height_delta = static_cast<double>(std::max(0.0f, new_height - old_height)) + 1.0E-6;
+    world::Who who;  // (CollisionContext.of(this): a scaffold is something to who is above it)
+    who.somebody = true, who.bottom = pos[1];
     double free[3];
     {
         const double reach[3] = {width_delta / 2.0, height_delta / 2.0, width_delta / 2.0};  // AABB.ofSize
         const double size[3] = {static_cast<double>(new_width), static_cast<double>(new_height), static_cast<double>(new_width)};
-        if (find_free_position(centre, reach, size, free)) {
+        if (find_free_position(centre, reach, size, who, free)) {
             pos[0] = free[0], pos[1] = free[1] + static_cast<double>(-new_height) / 2.0, pos[2] = free[2];
             return true;
         }
@@ -260,7 +262,7 @@ bool Game::fudge_position(double pos[3], float old_width, float old_height, floa
     if (new_width > old_width && new_height > old_height) {
         const double reach[3] = {width_delta / 2.0, 1.0E-6 / 2.0, width_delta / 2.0};
         const double size[3] = {static_cast<double>(new_width), static_cast<double>(old_height), static_cast<double>(new_width)};
-        if (find_free_position(centre, reach, size, free)) {
+        if (find_free_position(centre, reach, size, who, free)) {
             pos[0] = free[0], pos[1] = free[1] + (static_cast<double>(-old_height) / 2.0 + 1.0E-6), pos[2] = free[2];
             return true;
         }

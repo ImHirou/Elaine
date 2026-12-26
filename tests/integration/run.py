@@ -113,6 +113,7 @@ class Server:
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
+                "allow-flight": "true",     # (the test client has no weight: @test(allow_flight="false"), of who is to be put out for it)
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
                 "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
@@ -17294,7 +17295,7 @@ def said_one(c: Client, line: str, ticks: int = 3) -> dict:
     return got[0]
 
 
-def come_back(c: Client) -> dict:
+def come_back(c: Client, view: int = 2) -> dict:
     """The death screen's button (client_command: PERFORM_RESPAWN) and what answers it, up to the
     chunks of the new level: the packets that are not the model's, in order, and the teleport."""
     before = len(c.respawns)
@@ -17319,7 +17320,7 @@ def come_back(c: Client) -> dict:
         else:
             assert name == "set_default_spawn_position", f"unexpected {name} as a player comes back"
     assert len(c.respawns) == before + 1
-    c.sync_chunks(2)
+    c.sync_chunks(view)
     c.send("move_player_status_only", b"\x00")
     return {"order": order, "teleport": tp}
 
@@ -19704,8 +19705,8 @@ def a_player_falls_off_a_ladder():
         settle(a, b)
 
         # A fall that is not over goes with who leaves: five blocks of it, ended when it is back.
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 6, 3.5, 0))
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 1, 3.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 6, 9.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 1, 9.5, 0))
         settle(a, b)
         b.close()
         settle(a, ticks=6)
@@ -19713,7 +19714,7 @@ def a_player_falls_off_a_ladder():
         join(c, "Bob")
         c.send("player_loaded")
         settle(a, c, ticks=6)
-        c.send("move_player_pos", struct.pack(">dddB", 3.5, by, 3.5, 1))
+        c.send("move_player_pos", struct.pack(">dddB", 9.5, by, 9.5, 1))
         settle(a, c)
         assert c.health == 17.0, c.health            # six blocks in all: three points
     finally:

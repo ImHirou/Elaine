@@ -642,6 +642,7 @@ if(MC_TESTS)
       tests/unit/riding_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/moves_test.cpp
       tests/unit/amphibious_test.cpp
       tests/unit/swim_test.cpp
       tests/unit/fly_test.cpp
