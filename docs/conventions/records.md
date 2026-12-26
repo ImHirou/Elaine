@@ -283,7 +283,8 @@ game needs in the tick it asks. What keeps a tick from wanting it twice:
   mutex, and what counts itself (a kill looks up two teams, which nothing that is counted changes) or reads the teams alone (`follow_teams`).
 - **What clients are told is a log**, written under the mutex in the order things happened. Each game says the log's records to its own players
   and knows how far it has come; that there is more is one atomic load a loop (`Game::tell_scoreboard`, as a loop ends). A command that wrote
-  something tells it at once, before its answer, as in vanilla; the players of other dimensions hear it with their game's next loop
+  something tells it at once, before its answer, as in vanilla - but where nobody hears an answer, which is every line of a function, it is
+  told as the loop ends, the last of what a score was in it; the players of other dimensions hear it with their game's next loop
   (difference 4 of `dimensions.md`) - of a frozen server, whose games begin a loop together, in the same loop or in the next, as the threads
   fall: a scenario or a probe step across dimensions waits for it and counts no loops.
 - **A traveller is told nothing twice and misses nothing**: how far its client has been told goes along with it (`Traveller::scores_told`), and the
@@ -298,8 +299,10 @@ sends no packet and looks up no row, so names and displays are made before it is
 that stands for a minute and a traveller who waits at a portal hold nothing back. Who comes back for something older than what is kept is told
 everything anew (`Reading::lost`): what its client has is taken away - a game remembers which objectives and teams that is, `ScoreboardSeen` -
 and all there is follows. A game nobody is in reads nothing. The bytes are read without the mutex: a piece is written behind what anybody has
-been handed (`State::unheard`), and is held by whoever reads it. A score that one hold writes a thousand times is one record, written over in its
-place, or a line of `operation` would go past the 4 MiB by itself.
+been handed (`State::unheard`), and is held by whoever reads it. A score that is written a thousand times before anybody has read the log is one
+record, written over in its place - or a line of `operation` would go past the 4 MiB by itself, and a pack that counts in a hundred lines of a tick
+would tell every player of each. Whatever else is told in between (an objective that is hidden, a team) stands where it was said: no score is
+written ahead of it.
 
 **How long it is held.** Every dimension that counts or tells something waits for whoever holds it. So a line looks each holder up once and not
 once for each pair (`operation`), who wants all the scores of an objective stops at the last (`Kept::scores`), the file is written with the

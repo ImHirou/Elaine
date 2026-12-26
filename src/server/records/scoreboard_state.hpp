@@ -77,9 +77,10 @@ struct Scoreboard::State {
     std::unordered_map<u32, Kept*> by_number;                            // One::number
     std::array<Kept*, display_slot::kCount> shown{};
     ScoreLog told;
-    // What stands in the log from here on nobody has been handed: it was written in this very hold, behind whatever was read in
-    // it. A score that is written a thousand times in one line is one record there, which says the last. (A line of `operation`
-    // writes a record for each pair: past ScoreLog::kKept everybody would be told everything anew, each time it is run.)
+    // What stands in the log from here on nobody has been handed, and only scores are written there. So a score that is written a
+    // thousand times before anybody reads the log - in one line, or in the lines a pack runs in a tick - is one record, which
+    // says the last. (A line of `operation` writes one for each pair: past ScoreLog::kKept everybody would be told everything
+    // anew, each time it is run.) Whatever else is written there stands behind the scores that came before it: State::log.
     u64 unheard = 0;
     u32 numbers = 0;  // how many objectives there ever were
     u32 tracked = 0;  // how many are shown

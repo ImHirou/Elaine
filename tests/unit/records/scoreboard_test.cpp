@@ -438,8 +438,9 @@ TEST(Scoreboard, OfManyWritesOfAScoreTheLastIsTold) {
 }
 
 // ...and one record, if nobody has read the log since: a line of `operation` that writes one score for each of a thousand others
-// leaves everybody where they can be told the rest. What was read is never written again.
-TEST(Scoreboard, OfManyWritesInOneHoldThereIsOneRecord) {
+// leaves everybody where they can be told the rest, and so does a pack that writes one in a thousand lines of a tick. What was
+// read is never written again, and a score that is written behind something else is told behind it.
+TEST(Scoreboard, OfManyWritesThatNobodyHasReadThereIsOneRecord) {
     Scoreboard board;
     {
         Scoreboard::Held held(board);
@@ -450,8 +451,14 @@ TEST(Scoreboard, OfManyWritesInOneHoldThereIsOneRecord) {
     {
         Scoreboard::Held held(board);
         for (i32 n = 1; n <= 1'000'000; ++n) held.access("Steve", *held.objective("a")).set(n % 100);
-        held.access("Steve", *held.objective("a")).set(7);
+    }
+    for (i32 n = 1; n <= 7; ++n) {
+        Scoreboard::Held held(board);
+        held.access("Steve", *held.objective("a")).set(n);
         EXPECT_EQ(board.logged(), before + ScoreLog::room_for(16));  // (the packet: id, "Steve", "a", a number, two flags)
+    }
+    {
+        Scoreboard::Held held(board);
         Scoreboard::Reading r, after;
         held.read(before, r);
         const u64 heard = board.logged();
@@ -469,6 +476,25 @@ TEST(Scoreboard, OfManyWritesInOneHoldThereIsOneRecord) {
         EXPECT_EQ((c.scores[{"Steve", "a"}].value), 8);
     }
     EXPECT_EQ(all_of(board), expected(board));
+    // ...and in another hold than it was hidden in.
+    {
+        Scoreboard::Reading r;
+        Scoreboard::Held(board).read(0, r);
+    }
+    const u64 shown = board.logged();
+    {
+        Scoreboard::Held held(board);
+        held.access("Steve", *held.objective("a")).set(9);
+    }
+    Scoreboard::Held(board).show(display_slot::kSidebar, {});
+    Scoreboard::Held(board).show(display_slot::kSidebar, "a");
+    Scoreboard::Reading r;
+    Scoreboard::Held(board).read(shown, r);
+    Client c;
+    c.objectives["a"] = {text("T a"), 0};
+    c.slots[display_slot::kSidebar] = "a";
+    c.hear(r);
+    EXPECT_EQ(c, expected(board));
 }
 
 // The same of anything that is done, many things in a hold, read in the middle of one or not at all.
@@ -552,8 +578,10 @@ TEST(Scoreboard, WhoComesBackForMoreThanIsKeptIsToldAnew) {
     }
     {
         const std::string who(200, 'x');
-        for (i32 n = 0; board.logged() < heard + 2 * ScoreLog::kKept; ++n) {  // (a hold each: of one it would be one record)
+        for (i32 n = 0; board.logged() < heard + 2 * ScoreLog::kKept; ++n) {
             Scoreboard::Held held(board);
+            Scoreboard::Reading another;  // (somebody reads each: of those that nobody has read it would be one record)
+            held.read(board.logged(), another);
             held.access(who, *held.objective("a")).set(n);
         }
         Scoreboard::Reading more;
