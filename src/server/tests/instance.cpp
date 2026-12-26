@@ -269,10 +269,10 @@ bool Game::TestBlocks::place_structure(Game& g, BlockPos block) {
 void Game::TestBlocks::reset(Game& g, BlockPos block, const Say& say) {
     remove_barriers(g, block);
     clear_errors(g, block);
-    const bool placed = place_structure(g, block);
     TestBlockData d;
-    if (!at(g, block, d)) return;  // (its own structure may lie over it, where its size is a stranger's)
-    if (placed)
+    if (!at(g, block, d)) return;
+    // (A room of no size at all is the two blocks the block itself is one of: then it is gone, and has said so all the same.)
+    if (place_structure(g, block))
         say(std::move(Text::translatable("test_instance_block.reset_success").arg(name_of(d)).color(text::Color::kGreen)));
     d.status = kTestCleared, d.error.clear();  // Data.withStatus
     set(g, block, d);
@@ -289,8 +289,8 @@ bool Game::TestBlocks::save(Game& g, BlockPos block, const Say& say) {
         return false;
     }
     // (What comes of it nobody is told: "StructureBlockEntity.saveStructure(...)", and its answer is dropped.)
-    Structures::Area area{structure_pos(block, d), {d.size[0], d.size[1], d.size[2]}, d.ignore_entities, true, true};
-    if (Templates::Ptr made = Structures::save(g, name, area, "")) Structures::to_disk(g, name, std::move(made), kNone);
+    const Structures::Area area{structure_pos(block, d), {d.size[0], d.size[1], d.size[2]}, d.ignore_entities, true};
+    if (Templates::Ptr made = Structures::make(g, name, area, "")) Structures::to_disk(g, name, std::move(made), kNone);
     return true;
 }
 

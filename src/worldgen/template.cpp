@@ -562,11 +562,13 @@ bool template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirro
     if (doc.parse(e.tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
         return false;
     // "tag.put("Pos", ...); tag.remove("UUID"); if (tag.contains("block_pos")) tag.store("block_pos", ...)" - and its Rotation,
-    // which its load reads and entity.rotate, entity.mirror turn.
+    // which its load reads and entity.rotate, entity.mirror turn. Who rode it stays behind: "EntityType.create(input, level,
+    // request)" ends in entity.load(input), and Passengers is loadEntityRecursive's to read.
     base::ByteBuf entries;
     nbt::Writer w(entries);
     for (const nbt::Tag t : doc.root().entries())
-        if (const std::string_view name = t.name(); name != "Pos" && name != "UUID" && name != "Rotation" && name != "block_pos")
+        if (const std::string_view name = t.name(); name != "Pos" && name != "UUID" && name != "Rotation" && name != "block_pos" &&
+            name != "Passengers")
             w.put_raw(name, t.type, t.bytes());
     float turned[2] = {0.0f, 0.0f};
     if (const nbt::Tag as_saved = doc.root().get("Rotation"); as_saved.type == nbt::kList && as_saved.size() >= 2) {

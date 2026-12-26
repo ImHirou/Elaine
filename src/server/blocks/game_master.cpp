@@ -242,8 +242,9 @@ nbt::Tag Game::game_master_entries(BlockPos pos, base::ByteBuf& tag, nbt::Doc& d
 }
 
 // A block entity's entries are these (written as a compound's payload by `fill`): kept with its components, shown,
-// saved again (BlockEntity.setChanged, Level.sendBlockUpdated).
-void Game::keep_game_master(BlockPos pos, std::span<const u8> entries) {
+// saved again (BlockEntity.setChanged, Level.sendBlockUpdated). `told`: not so, and whoever sees the block hears nothing of it;
+// who is sent its chunk from here on has it as it is.
+void Game::keep_game_master(BlockPos pos, std::span<const u8> entries, bool told) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     Gadget& g = gadgets_[ref->data];
@@ -258,15 +259,15 @@ void Game::keep_game_master(BlockPos pos, std::span<const u8> entries) {
     drop_kept(g.keep);
     g.keep = keep_tag({tag.data, tag.len});
     show_decor(pos);
-    world_.block_changed(pos.x, pos.y, pos.z);
+    if (told) world_.block_changed(pos.x, pos.y, pos.z);
     world_.mark_dirty(pos.x, pos.z);
 }
 template <class F>
-void Game::set_game_master(BlockPos pos, F&& fill) {
+void Game::set_game_master(BlockPos pos, F&& fill, bool told) {
     base::ByteBuf entries;
     nbt::Writer w(entries);
     fill(w);
-    keep_game_master(pos, {entries.data, entries.len});
+    keep_game_master(pos, {entries.data, entries.len}, told);
 }
 
 // BlockEntity.getUpdateTag of the four: saveCustomOnly - what each saves of its own.
@@ -364,13 +365,18 @@ void Game::game_master_neighbor_changed(const BlockInfo& info, BlockPos pos) {
     StructureBlockData data;
     if (!Structures::block_at(*this, pos, data) || signal == data.powered) return;
     data.powered = signal;
-    Structures::set_block(*this, pos, data);
+    Structures::set_block(*this, pos, data, false);  // ("this.powered = powered;", and no more)
     if (!signal) return;
     switch (data.mode) {
-        case kStructureSave: Structures::save_block(*this, pos, data, false); break;
+        case kStructureSave: {  // "structureBlock.saveStructure(false)"
+            Structures::Area area;
+            if (!data.name.empty() && Structures::area_of(pos, data, area))
+                Structures::remember(*this, data.name, Structures::make(*this, data.name, area, data.author));
+            break;
+        }
         case kStructureLoad:  // "placeStructure(level)": whatever its size
-            if (data.name.empty()) break;
-            if (const Templates::Ptr t = shared_.templates().get(data.name)) Structures::load_block(*this, pos, data, *t, false);
+            if (data.name.empty() || !Structures::may_load_by_signal(*this, pos)) break;
+            if (const Templates::Ptr t = shared_.templates().get(data.name)) Structures::load_block(*this, pos, data, *t, true);
             break;
         case kStructureCorner:  // unloadStructure
             if (!data.name.empty()) shared_.templates().remove(data.name);
@@ -535,31 +541,50 @@ bool Game::Structures::block_at(Game& g, BlockPos at, StructureBlockData& out) {
     return true;
 }
 
-void Game::Structures::set_block(Game& g, BlockPos at, const StructureBlockData& data) {
-    g.set_game_master(at, [&](nbt::Writer& w) { data.write(w); });
+void Game::Structures::set_block(Game& g, BlockPos at, const StructureBlockData& data, bool told) {
+    g.set_game_master(at, [&](nbt::Writer& w) { data.write(w); }, told);
 }
 
-// StructureBlockEntity.saveStructure(saveToDisk), but for the disk.
-Templates::Ptr Game::Structures::save_block(Game& g, BlockPos at, const StructureBlockData& d, bool bring) {
-    if (d.mode != kStructureSave || d.name.empty()) return nullptr;
-    return save(
-        g, d.name,
-        {{at.x + d.pos[0], at.y + d.pos[1], at.z + d.pos[2]}, {d.size[0], d.size[1], d.size[2]}, d.ignore_entities, false, bring},
-        d.author);
+// What one that saves lies before. False: "if (this.mode != StructureMode.SAVE) return false".
+bool Game::Structures::area_of(BlockPos at, const StructureBlockData& d, Area& out) {
+    if (d.mode != kStructureSave) return false;
+    out.at = {at.x + d.pos[0], at.y + d.pos[1], at.z + d.pos[2]};
+    std::copy_n(d.size, 3, out.size);
+    out.ignore_entities = d.ignore_entities;
+    return true;
+}
+
+// Whether a structure block that a signal has come to may load: in vanilla always, and one whose structure lies over itself and
+// powers it again does so until a million updates have run, each time with all that a structure has to be asked. So many in one
+// tick, then no more of them in it.
+bool Game::Structures::may_load_by_signal(Game& g, BlockPos at) {
+    constexpr u32 kMost = 64;
+    constexpr usize kMostSaid = 64;
+    SignalLoads& s = g.signal_loads_;
+    if (s.tick != g.tick_) s.tick = g.tick_, s.count = 0;
+    if (LIKELY(s.count++ < kMost)) return true;
+    if (s.count == kMost + 1 && s.said.size() < kMostSaid && std::ranges::find(s.said, at) == s.said.end()) {
+        s.said.push_back(at);
+        LOG_WARN(
+            "Structure blocks were told by a signal to load %u structures in one tick: the one at %d, %d, %d is left out, and "
+            "whatever comes behind it",
+            kMost, at.x, at.y, at.z);
+    }
+    return false;
 }
 
 // StructureBlockEntity.placeStructure(level, structureTemplate): it takes the template's author and size, then it is placed.
-void Game::Structures::load_block(Game& g, BlockPos at, StructureBlockData d, const worldgen::LooseTemplate& t, bool bring) {
+void Game::Structures::load_block(Game& g, BlockPos at, StructureBlockData d, const worldgen::LooseTemplate& t, bool by_signal) {
     d.author = t.author;
     d.size[0] = t.size.x, d.size[1] = t.size.y, d.size[2] = t.size.z;
-    set_block(g, at, d);
+    set_block(g, at, d, false);  // (loadStructureInfo: "this.setChanged()"; who sees it is told by the screen's handler)
     Settings settings;
     settings.rotation = d.rotation, settings.mirror = d.mirror;
     settings.known_shape = d.strict, settings.ignore_entities = d.ignore_entities;
-    settings.bring = bring;
+    settings.bring = !by_signal;
     worldgen::LegacyRandom rot = random_of(d.seed), loot = random_of(d.seed);
-    if (!(d.integrity >=
-          1.0f)) {  // "clearProcessors().addProcessor(new BlockRotProcessor(Mth.clamp(this.integrity, 0.0F, 1.0F)))"
+    if (d.integrity < 1.0f) {  // (of what is no number: nothing is left out)
+        // "clearProcessors().addProcessor(new BlockRotProcessor(Mth.clamp(this.integrity, 0.0F, 1.0F)))"
         settings.integrity = d.integrity >= 0.0f ? d.integrity : 0.0f;
         settings.random = &rot;
     }
@@ -591,7 +616,10 @@ void Game::on_set_structure_block(u32 pi, const sb::SetStructureBlock& p) {
     if (d.name.empty()) {
         system_message(pi, text::Text::translatable("structure_block.invalid_structure_name").arg(p.name), false);
     } else if (p.update_type == kSaveArea) {
-        if (Templates::Ptr made = Structures::save_block(*this, p.pos, d, true))
+        Structures::Area area;
+        Templates::Ptr made;
+        if (Structures::area_of(p.pos, d, area)) made = Structures::make(*this, d.name, area, d.author);
+        if (made)
             Structures::to_disk(*this, d.name, std::move(made), pi);  // (which says what came of it, when it is there)
         else
             say("structure_block.save_failure");
@@ -601,7 +629,7 @@ void Game::on_set_structure_block(u32 pi, const sb::SetStructureBlock& p) {
         if (!t) {
             say("structure_block.load_not_found");
         } else if (t->size == worldgen::Pos{d.size[0], d.size[1], d.size[2]}) {
-            Structures::load_block(*this, p.pos, d, *t, true);
+            Structures::load_block(*this, p.pos, d, *t, false);
             say("structure_block.load_success");
         } else {
             d.author = t->author;

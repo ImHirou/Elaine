@@ -5669,8 +5669,8 @@ class Game {
     static bool read_game_master(u32 kind, nbt::Tag in, world::BlockState state, nbt::Tag old, nbt::Writer& w);
     nbt::Tag game_master_entries(proto::BlockPos pos, base::ByteBuf& bytes, nbt::Doc& doc) const;
     template <class F>
-    void set_game_master(proto::BlockPos pos, F&& fill);
-    void keep_game_master(proto::BlockPos pos, std::span<const u8> entries);  // ...what `fill` wrote
+    void set_game_master(proto::BlockPos pos, F&& fill, bool told = true);
+    void keep_game_master(proto::BlockPos pos, std::span<const u8> entries, bool told = true);  // ...what `fill` wrote
     void show_game_master(proto::BlockPos pos);
     world::BlockState jigsaw_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
     world::BlockState test_block_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
@@ -5687,6 +5687,11 @@ class Game {
     bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
     void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
     u32 structures_out_ = 0;  // templates that a worker is writing (Structures::to_disk)
+    struct SignalLoads {      // structures that signals have had loaded in this tick (Structures::may_load_by_signal)
+        u64 tick = 0;
+        u32 count = 0;
+        std::vector<proto::BlockPos> said;  // where they were too many once: each is in the log once
+    } signal_loads_;
     // ---- trees in the live world (server/blocks/trees.cpp)
     bool live_begin(proto::BlockPos around, bool whole = false);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);

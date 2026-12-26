@@ -60,20 +60,21 @@ struct Game::Structures {
     // StructureBlockEntity.createRandom: of a seed, or - of nought - of the clock.
     static worldgen::LegacyRandom random_of(i64 seed);
 
-    // StructureTemplate.fillFromWorld: `size` blocks from `at` on, each at least one. A structure void is not taken, nor air
-    // where that is `no_air`. False: it is more than a template may hold (template_limits), which is an end of ours.
+    // StructureTemplate.fillFromWorld: `size` blocks from `at` on, each at least one; its chunks are brought, as vanilla brings
+    // them. A structure void is not taken, nor air where that is `no_air`. False: it is more than a template may hold
+    // (template_limits), which is an end of ours.
     struct Area {
         proto::BlockPos at{};
         i32 size[3] = {0, 0, 0};
         bool ignore_entities = true, no_air = false;
-        bool bring = true;  // as Settings::bring
     };
     static bool fill(Game& g, const Area& of, worldgen::LooseTemplate& out);
-    // StructureBlockEntity.saveStructure(level, structureName, pos, size, ignoreEntities, author, saveToDisk, ignoreBlocks), but
-    // for the disk: it is the template of that name from now on. Null: it is not.
-    static Templates::Ptr save(Game& g, std::string_view name, const Area& of, std::string_view author);
-    // ...and that: "manager.save(structureName)", done by a worker. `who`: the player that is told what came of it (kNone: nobody
-    // is, and what goes wrong is in the log).
+    // StructureBlockEntity.saveStructure(level, structureName, pos, size, ignoreEntities, author, saveToDisk, ignoreBlocks), up
+    // to where it is kept. Null: it could not be made. Then either: `remember`, which is all that a signal does - it is the
+    // template of that name from now on, and in no file (Templates::put) -; or `to_disk`, "manager.save(structureName)", by a
+    // worker. `who`: the player that is told what came of it (kNone: nobody is, and what goes wrong is in the log).
+    static Templates::Ptr make(Game& g, std::string_view name, const Area& of, std::string_view author);
+    static void remember(Game& g, const std::string& name, Templates::Ptr what);
     static void to_disk(Game& g, const std::string& name, Templates::Ptr what, u32 who);
     static void finish(Game& g);  // every one that is out has come back: the server stops
 
@@ -82,9 +83,12 @@ struct Game::Structures {
 
     // ---- a structure block (server/blocks/game_master.cpp)
     static bool block_at(Game& g, proto::BlockPos at, StructureBlockData& out);  // false: there is none
-    static void set_block(Game& g, proto::BlockPos at, const StructureBlockData& data);
-    static Templates::Ptr save_block(Game& g, proto::BlockPos at, const StructureBlockData& data, bool bring);
-    static void load_block(Game& g, proto::BlockPos at, StructureBlockData data, const worldgen::LooseTemplate& t, bool bring);
+    // `told`: whoever sees it is shown it as it is now.
+    static void set_block(Game& g, proto::BlockPos at, const StructureBlockData& data, bool told = true);
+    static bool area_of(proto::BlockPos at, const StructureBlockData& data, Area& out);  // false: it is in no mode to save
+    static bool may_load_by_signal(Game& g, proto::BlockPos at);
+    static void load_block(Game& g, proto::BlockPos at, StructureBlockData data, const worldgen::LooseTemplate& t,
+                           bool by_signal);
 
   private:
     struct Writing;

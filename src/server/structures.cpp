@@ -258,11 +258,10 @@ void Game::Structures::place_entity(Game& g, const LooseTemplate::Entity& e, Blo
         return;
     }
     // (What no structure of the jar's has, and somebody's own may: an item, a boat.)
-    const nbt::Tag id = doc.root().get("id");
-    const u32 type = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+    const u32 type = entity_type_of(doc.root().get("id"));
     std::string why;
-    if (type != world::kNoId && world::summonable(type))
-        g.summon_with_riders(type, stands[0], stands[1], stands[2], doc.root(), why);
+    if (type != world::kNoId && world::summonable(type) && g.can_spawn(type))
+        g.summon(type, stands[0], stands[1], stands[2], doc.root(), why, 0.0f, true);
 }
 
 // What hangs is turned by the way it faces and not by its angle (HangingEntity.rotate, mirror), and it is put where the template
@@ -298,20 +297,18 @@ void Game::Structures::turn_hung(Game& g, u32 slot, u32 rotation, u32 mirror, co
 bool Game::Structures::fill(Game& g, const Area& of, LooseTemplate& out) {
     out = {};
     out.size = {of.size[0], of.size[1], of.size[2]};
+    // (Each side ahead of the three together, which a stranger's are more than sixty-four bits of.)
+    if (std::ranges::any_of(of.size, [](i32 v) { return v < 1 || v > template_limits::kSide; })) return false;
     const BlockPos lo = of.at;
     const BlockPos hi{java_add(lo.x, of.size[0] - 1), java_add(lo.y, of.size[1] - 1), java_add(lo.z, of.size[2] - 1)};
     const i64 cells = i64{of.size[0]} * of.size[1] * of.size[2];
-    if (cells > static_cast<i64>(template_limits::kBlocks) ||
-        std::ranges::any_of(of.size, [](i32 v) { return v > template_limits::kSide; }) || !in_the_world(lo.x, lo.z) ||
-        !in_the_world(hi.x, hi.z))
+    if (cells > static_cast<i64>(template_limits::kBlocks) || !in_the_world(lo.x, lo.z) || !in_the_world(hi.x, hi.z))
         return false;
-    if (of.bring) {
-        bool brought = false;
-        for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
-            for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx)
-                if (!g.world_.find(cx, cz)) g.world_.load(cx, cz), brought = true;
-        if (UNLIKELY(brought)) g.pump_chunks(0);
-    }
+    bool brought = false;
+    for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
+        for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx)
+            if (!g.world_.find(cx, cz)) g.world_.load(cx, cz), brought = true;
+    if (UNLIKELY(brought)) g.pump_chunks(0);
 
     // "level.findBlocksIn(minCorner, maxCorner).filterState(state -> !ignoreBlocks.contains(state.getBlock()))": above the world
     // and below it all is air. Read in the order a template keeps its blocks in.
@@ -395,20 +392,39 @@ bool Game::Structures::fill(Game& g, const Area& of, LooseTemplate& out) {
         if (weighs > template_limits::kBytes) return false;
         e.tag.assign(bytes.data, bytes.data + bytes.len);
         out.entities.push_back(std::move(e));
+        // "if (e instanceof EnderDragon enderDragon) for (EnderDragonPart subEntity : enderDragon.getSubEntities())": its parts
+        // stand behind it, wherever they are, and save nothing.
+        if (UNLIKELY(type == entity_type::kEnderDragon))
+            for (const auto& part : g.dragon_of(row).body.part) {
+                LooseTemplate::Entity p;
+                p.x = part[0] - static_cast<double>(lo.x), p.y = part[1] - static_cast<double>(lo.y);
+                p.z = part[2] - static_cast<double>(lo.z);
+                p.block = {proto::floor_int(p.x), proto::floor_int(p.y), proto::floor_int(p.z)};
+                p.tag = {nbt::kCompound, nbt::kEnd};
+                out.entities.push_back(std::move(p));
+            }
     }
     return true;
 }
 
-Templates::Ptr Game::Structures::save(Game& g, std::string_view name, const Area& of, std::string_view author) {
-    Templates& all = g.shared_.templates();
+Templates::Ptr Game::Structures::make(Game& g, std::string_view name, const Area& of, std::string_view author) {
     auto made = std::make_shared<LooseTemplate>();
     if (std::ranges::all_of(of.size, [](i32 v) { return v >= 1; })) {
-        if (!fill(g, of, *made)) return nullptr;
-    } else if (const Templates::Ptr was = all.get(name)) {
+        if (!fill(g, of, *made)) {
+            LOG_WARN("The structure %.*s is not saved: it is more than this server keeps in one", static_cast<int>(name.size()),
+                     name.data());
+            return nullptr;
+        }
+    } else if (const Templates::Ptr was = g.shared_.templates().get(name)) {
         *made = *was;  // "if (size.getX() >= 1 && ...)": of nothing nothing is taken, and the template stays what it was
     }
     made->author = author;
-    return all.put(name, made) ? made : nullptr;
+    return made;
+}
+
+void Game::Structures::remember(Game& g, const std::string& name, Templates::Ptr what) {
+    if (what && !g.shared_.templates().put(name, std::move(what)))
+        LOG_WARN("The structure %s is not remembered: signals have saved more than this server keeps in memory", name.c_str());
 }
 
 // ---------------------------------------------------------------------------- to the disk
@@ -444,7 +460,7 @@ void Game::Structures::to_disk(Game& g, const std::string& name, Templates::Ptr 
     auto* w = new Writing{&g, name, g.shared_.templates().begin_save(name, std::move(what)), false, {}, {}};
     if (who != kNone) w->source = g.source_of(who);
     ++g.structures_out_;
-    g.workers_.submit({&write_work, &write_done, &g, w, 0, 0, 0, 0}, 2);
+    g.workers_.submit_long({&write_work, &write_done, &g, w, 0, 0, 0, 0}, 8);
     g.workers_.kick();
 }
 
