@@ -648,7 +648,7 @@ def land_a_save_that_fails_is_said_to_and_the_next_does_not():
             assert len(said) == 2 and said[0] == tr("commands.save.saving"), said
             return said[1]
         assert saved("save-all flush") == tr("commands.save.success")
-        blocked = os.path.join(world, "world.json.tmp")       # (what it is written into: a directory has the name)
+        blocked = os.path.join(world, f"world.json.{srv.proc.pid}.tmp")       # (what it is written into: a directory has the name)
         os.mkdir(blocked)
         assert saved("save-all flush") == failure(tr("commands.save.failed"))
         assert "cannot write " + os.path.join(world, "world.json") in srv.read_log()
@@ -713,3 +713,24 @@ def land_players_are_saved_while_saving_is_off():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def land_a_server_that_sleeps_saves_and_one_that_only_reads_does_not():
+    """/save-all on the console of a server that nobody is on, and that is paused: it wakes for as long as that takes. And where the
+    world is not written at all (elaine.json: saving.world) nobody is told that it was saved."""
+    srv = Server(EXE, pause_when_empty_seconds=1)
+    try:
+        srv.wait_log("pausing")
+        for line in ("save-all flush", "save-all"):
+            since = len(srv.read_log())
+            srv.console(line)
+            srv.wait_log("Saved the game", since=since)
+        assert srv.stop() == 0
+        srv = Server(EXE, options={"saving.world": "false", "saving.players": "false"})
+        assert _asked(srv, "save-all") == "This server does not write its world"
+        assert srv.stop() == 0
+        srv = None
+    finally:
+        if srv:
+            srv.stop()

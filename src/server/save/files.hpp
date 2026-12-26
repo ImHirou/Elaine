@@ -2,7 +2,7 @@
 // Files: the small files of a world - a player's, world.json, a map's - read and written by workers,
 // and what their owner knows about them in between.
 //
-// A file is written whole and beside its place, then moved there (`<path>.tmp`, rename): what a
+// A file is written whole and beside its place, then moved there (temporary_name, rename): what a
 // reader finds is one write or another, never part of one. One write of a file is out at a time;
 // what is written while it is out waits, and only the latest of it. Until its last write has come
 // back a file is answered from memory - a player who leaves and is back the next tick, or who logs
@@ -24,13 +24,19 @@
 
 namespace server {
 
+// Beside `path`, and of this process alone: two servers may write one file - the lists of who may come in, where they run in one
+// directory -, and what is moved into its place is then one's or the other's, whole. (One that is killed in between leaves it
+// lying.)
+std::string temporary_name(const std::string& path);
+
 class Files {
   public:
     // `found` false: there is no such file (or it could not be read, which the log says).
     using Done = void (*)(void* ctx, u64 tag, std::span<const u8> bytes, bool found);
 
-    // `sync`: a write is on the disk (fdatasync) before it takes its file's place.
-    Files(base::Workers& workers, bool sync) : workers_(workers), sync_(sync) {}
+    // `sync`: a write is on the disk (fdatasync) before it takes its file's place. Without `writes` nothing that is written gets
+    // there: files of a world that is only read (elaine.json: saving.world).
+    Files(base::Workers& workers, bool sync, bool writes = true) : workers_(workers), sync_(sync), writes_(writes) {}
     ~Files() { finish(); }
     Files(const Files&) = delete;
     Files& operator=(const Files&) = delete;
@@ -43,7 +49,7 @@ class Files {
 
     // ---- for `/save-all flush`, which waits for no more than what was written when it was asked for
     // How many times write() has been called...
-    u64 written() const { return writes_; }
+    u64 written() const { return asked_; }
     // ...and is all of what was written by then where it belongs? (Or was it tried, and went wrong: `failures` is another.)
     bool settled(u64 mark) const {
         for (const auto& [path, e] : writing_)
@@ -82,9 +88,9 @@ class Files {
     static void write_done(base::Task& t);
 
     base::Workers& workers_;
-    bool sync_, sync_all_ = false;
+    bool sync_, writes_, sync_all_ = false;
     u32 jobs_ = 0, failures_ = 0;
-    u64 writes_ = 0;
+    u64 asked_ = 0;
     // Files with a write out. Cold: a join, a leave, an autosave.
     std::unordered_map<std::string, Entry> writing_;
     std::unordered_map<std::string, std::vector<u8>> failed_;  // ...that could not be written: what they were to hold

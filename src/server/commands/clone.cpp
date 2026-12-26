@@ -77,7 +77,7 @@ i32 Game::Land::clone(Invocation& in) {
         out = in.source.dimension;
         const cmd::Value* named = in.value(name);
         if (!named) return true;
-        out = dimension_named(named->text);
+        out = in.game.there_.named(named->text);
         if (out != kDimensionCount) return true;
         in.fail(tr("argument.dimension.invalid").arg(named->text));
         return false;

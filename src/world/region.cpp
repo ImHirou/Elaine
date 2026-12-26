@@ -98,9 +98,10 @@ void RegionFile::close() {
     fd = base::kNoFile;
 }
 
-bool RegionFile::open(const std::string& path, bool create, std::string& err) {
+bool RegionFile::open(const std::string& path, bool create, std::string& err, bool writes) {
     err.clear();
-    fd = base::open_file(path.c_str(), base::kOpenRead | base::kOpenWrite | (create ? u32{base::kOpenCreate} : 0u));
+    fd = base::open_file(
+        path.c_str(), base::kOpenRead | (writes ? u32{base::kOpenWrite} : 0u) | (create && writes ? u32{base::kOpenCreate} : 0u));
     if (fd < 0) {
         if (!base::file_missing() || create) err = os_error(path.c_str());
         return false;
@@ -110,6 +111,7 @@ bool RegionFile::open(const std::string& path, bool create, std::string& err) {
         err = os_error(path.c_str());
         return false;
     }
+    if (size == 0 && !writes) return false;
     u8 head[16];
     if (size == 0) {  // a new region: nothing but a header
         std::memcpy(head, kMagic, 8);

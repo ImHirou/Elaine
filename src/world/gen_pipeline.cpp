@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <utility>
 
 namespace world {
 
@@ -512,6 +513,12 @@ void GenPipeline::tick(u64 now) {
     now_ = now;
     if (stale_) start();
     if (now_ - swept_ >= kSweepEvery) sweep();
+}
+
+void GenPipeline::drop_kept() {
+    const u64 keep = std::exchange(keep_, 0);
+    sweep();
+    keep_ = keep;
 }
 
 void GenPipeline::sweep() {

@@ -19,7 +19,6 @@
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/clock.hpp"
-#include "server/dimensions.hpp"
 #include "server/game_mode.hpp"
 #include "server/records/scoreboard.hpp"
 #include "text/component.hpp"
@@ -1387,9 +1386,11 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);
-        } else if (n.type == Type::kDimension) {  // DimensionArgument.listSuggestions: the levels there are
-            for (const DimensionRow& d : kDimensions)
-                if (suggests_resource(typed, d.name)) offer(start, d.name);
+        } else if (n.type == Type::kDimension) {  // DimensionArgument.listSuggestions: the levels there are, which the game knows
+            asked.clear();
+            if (ask) ask(ctx, {n.type, context, typed}, asked);
+            for (const std::string& name : asked)
+                if (suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kSlotSource) {  // SlotSourceArgument.listSuggestions: the names (and no element of a registry)
             for (const item::SlotRange& range : item::slot_ranges())
                 if (matches_sub_str(typed, lower(range.name))) offer(start, range.name);

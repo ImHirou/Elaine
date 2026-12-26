@@ -622,7 +622,11 @@ void Game::save_chunk(world::Chunk& c, bool leaving) {
 // ChunkMap.tick's unloading and saving, a few chunks a tick. Called where no list of this tick
 // names a chunk: right after the block and light changes have gone out.
 void Game::tend_chunks() {
-    if (!world_.persistent()) return;  // a world that is not kept: nothing leaves, there is nowhere to
+    // (MinecraftServer.autoSave of a server that is paused: everything, in this loop - but what `/save-off` holds back.)
+    const bool all = std::exchange(save_all_, false);
+    if (UNLIKELY(all)) save_time();
+    if (!world_.persistent()) return;             // a world that is not kept: nothing leaves, there is nowhere to
+    const bool writes = world_.store().writes();  // (else what leaves is kept in memory, and what stays need not be)
     const u32 n = static_cast<u32>(players_.size());
     leaving_.clear();
     saving_.clear();
@@ -647,8 +651,13 @@ void Game::tend_chunks() {
             return;
         }
         if (UNLIKELY(c.still || !forced_.empty())) note_still(c, !seen && (c.still || only_held(c)));
-        if (LIKELY(autosave_) && tick_ - c.saved_tick >= save_every && may(c)) c.unloading = true, saving_.push_back(&c);
+        if (LIKELY(autosave_) && tick_ - c.saved_tick >= save_every && writes && !all && may(c))
+            c.unloading = true, saving_.push_back(&c);
     });
+    if (UNLIKELY(all) && writes && autosave_)
+        world_.for_each([&](world::Chunk& c) {
+            if (!c.unloading && may(c)) c.unloading = true, saving_.push_back(&c);
+        });
     // What goes to disk beside a file that says it is there (Game::save_with_fight), or because somebody said so (begin_saves):
     // in this loop, wherever the walk is.
     if (UNLIKELY(save_now_) && writes_level()) {
@@ -672,6 +681,7 @@ void Game::tend_chunks() {
         sky_chunks_.leave(c->x, c->z);
         world_.unload(*c);
     }
+    if (UNLIKELY(all) && writes) world_.store().flush();  // (as soon as each region can be written)
     if (!leaving_.empty())
         LOG_DEBUG("%zu chunk(s) left the world, %zu are loaded (%s)", leaving_.size(), world_.chunk_count(), dim_.path.data());
     // The chunks around one that left no longer tick, and nothing rests in such a one.
@@ -682,10 +692,10 @@ void Game::tend_chunks() {
 // Everything that is loaded goes to disk, and the caller waits until it is there: the server stops.
 void Game::save_world() {
     autosave_ = true;  // (MinecraftServer.stopServer: "level.noSave = false" of every level, ahead of saveAllChunks)
-    save_time();       // (the hub writes world.json, and the players' files, which leaving has just handed it)
+    if (!keeps_world()) return files_.finish();
+    save_time();  // (the hub writes world.json, and the players' files, which leaving has just handed it)
     finish_poi();
     files_.finish();  // the maps' files, and that one
-    if (!world_.persistent()) return;
     const u64 t0 = base::now_ns();
     saving_.clear();
     world_.for_each([&](world::Chunk& c) { saving_.push_back(&c); });

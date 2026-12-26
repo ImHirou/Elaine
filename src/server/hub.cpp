@@ -59,7 +59,9 @@ Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors
       access_files_(s),
       kept_(world.kept),
       loops_(mail.owners()) {
-    DCHECK(mail.owners() >= 2);
+    for (u32 owner = kHub + 1; owner < mail.owners(); ++owner)
+        if (box_.has(owner)) games_.push_back(owner);
+    DCHECK(is_game(kOverworldGame));
     if (access_.door_is_old) write_ |= kDoorFile;  // (what `white-list` is now: access.json)
 }
 
@@ -75,7 +77,7 @@ void Hub::post(u32 ri, const OutMsg& m) {
 }
 
 bool Hub::done() const {
-    for (u32 game = 1; game <= games(); ++game)
+    for (const u32 game : games_)
         if (!loops_[game].stopped) return false;
     return true;
 }
@@ -90,11 +92,15 @@ void Hub::run(const std::atomic<bool>& stop) {
         if (done()) break;
         // Until it is rung - or until a loop is due that the games wait for. (Four times a second
         // at the least: nothing depends on it, and a ring that was lost would not hang the server.)
+        // A server that nobody is on, and that has nothing to do, sleeps for as long as nobody rings.
         const u64 now = base::now_ns();
-        if (next_begin_ == 0)
-            bell.sleep(seen, 250 * base::kNsPerMs);
-        else if (next_begin_ > now)
+        if (next_begin_ > now) {
             bell.sleep(seen, next_begin_ - now);
+        } else if (next_begin_ == 0) {
+            const bool sound = sleeps() && now - stirred_ns_ > kWindsDownNs;
+            if (sound) base::give_memory_back();
+            bell.sleep(seen, sound ? base::Bell::kUntilRung : 250 * base::kNsPerMs);
+        }
     }
     // What the games handed over as they stopped is on the disk before the reactors stop - and what was still being read of
     // the whitelist, and the names of the last second.
@@ -108,7 +114,7 @@ void Hub::run(const std::atomic<bool>& stop) {
 // worker has read, the joins those let go on, the console, the loops that are due.
 void Hub::pass(u64 now) {
     for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
-    for (u32 game = 1; game <= games(); ++game) read_mail(game);
+    for (const u32 game : games_) read_mail(game);
     io_.poll();
     advance_joins();
     if (UNLIKELY(!savings_.empty())) tend_savings();
@@ -116,7 +122,7 @@ void Hub::pass(u64 now) {
     // connection that was on its way to a game has been handed over, the games are told to leave
     // their loops. (A game that waits to be led is begun with it: conduct.)
     if (UNLIKELY(stopping_) && !stop_sent_ && joining_.empty()) {
-        for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kStop);
+        for (const u32 game : games_) box_.send(game, MailKind::kStop);
         stop_sent_ = true;
     }
     // ...and when each has said that it has (kQuiet), nobody is sent from one to another any more:
@@ -125,15 +131,16 @@ void Hub::pass(u64 now) {
     // what is kept of each comes back here to be written.
     if (UNLIKELY(stop_sent_) && !last_sent_) {
         bool quiet = true;
-        for (u32 game = 1; game <= games(); ++game) quiet &= loops_[game].quiet || loops_[game].stopped;
+        for (const u32 game : games_) quiet &= loops_[game].quiet || loops_[game].stopped;
         if (quiet) {
-            for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kLast);
+            for (const u32 game : games_) box_.send(game, MailKind::kLast);
             last_sent_ = true;
         }
     }
     if (!stop_sent_) read_console();
     if (UNLIKELY(names_changed_)) tell_names();
     if (UNLIKELY(!started_)) start_games();
+    watch_empty(now);
     watch_loops(now);
     conduct(now);
     keep_access(now);
@@ -191,6 +198,7 @@ void Hub::read_mail(u32 game) {
                 std::memcpy(&ended, bytes.data(), sizeof ended);
                 loops_[game].waiting = true;
                 loops_[game].due_ns = ended.due_ns;
+                loops_[game].busy = ended.busy != 0;
                 break;
             }
             case MailKind::kSet: on_set(game, bytes); break;
@@ -229,7 +237,7 @@ void Hub::read_mail(u32 game) {
             case MailKind::kCross: {
                 if (!parcel) break;
                 const u32 to = static_cast<const Crossers&>(*parcel).to;
-                if (to == kHub || to > games() || to == game) {
+                if (!is_game(to) || to == game) {
                     LOG_ERROR("entities from %u for %u, which is no game of theirs: dropped", game, to);
                     break;
                 }
@@ -242,7 +250,7 @@ void Hub::read_mail(u32 game) {
                 Errand& e = static_cast<Errand&>(*parcel);
                 // The games have been told to leave their loops: a line for another one is not done, and whoever waits for its
                 // answer - whose game has not said its last word, or it would have sent none - is told so.
-                if (UNLIKELY(stop_sent_) && e.source.home < games() &&
+                if (UNLIKELY(stop_sent_) && is_game(owner_of_dimension(e.source.home)) &&
                     (e.kind == Errand::kRun || (e.kind == Errand::kAct && e.voice == e.to && e.counts == 0))) {
                     LOG_WARN("the server stops, and this is not done: /%s", e.line.c_str());
                     base::ByteBuf text;
@@ -253,7 +261,7 @@ void Hub::read_mail(u32 game) {
                     break;
                 }
                 const u32 to = owner_of_dimension(e.to);
-                if (to == kHub || to > games() || to == game) {
+                if (!is_game(to) || to == game) {
                     LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
                     break;
                 }
@@ -274,8 +282,7 @@ void Hub::read_mail(u32 game) {
                     // often it was handed back - Note::hops - and is dropped by the game that has had enough.)
                     for (const Online& o : roster_)
                         if (o.here && o.uuid == who && !loops_[o.game].stopped) box_.send(o.game, kind, bytes);
-                } else if (const u32 to = owner_of_dimension(note.to);
-                           to != kHub && to <= games() && to != game && !loops_[to].stopped) {
+                } else if (const u32 to = owner_of_dimension(note.to); is_game(to) && to != game && !loops_[to].stopped) {
                     box_.send(to, kind, bytes);
                 }
                 break;
@@ -442,10 +449,14 @@ bool Hub::route(Joining& j) {
 
 // Whose player it is: the game of the dimension its file says it is in (the file's first field
 // behind its version - the rest is handed on unread), and of a newcomer the one the world's spawn
-// is in (PlayerList.placeNewPlayer: "the saved dimension, or the respawn data's").
+// is in (PlayerList.placeNewPlayer: "the saved dimension, or the respawn data's"). One whose file names a dimension that this
+// server leaves out comes where a newcomer does ("loadedPosition.dimension().map(server::getLevel).orElseGet(...)" - the spawn's
+// - PrepareSpawnTask.start; where it stands there, Game::begin_at_spawn).
 u32 Hub::game_of(const Joining& j) const {
-    const u32 game = owner_of_dimension(j.has_file ? player_dimension(j.file) : spawn_.dimension);
-    return game <= games() ? game : kOverworldGame;
+    if (j.has_file)
+        if (const u32 game = owner_of_dimension(player_dimension(j.file)); is_game(game)) return game;
+    const u32 game = owner_of_dimension(spawn_.dimension);
+    return is_game(game) ? game : kOverworldGame;
 }
 
 void Hub::on_routed(ConnId conn) {
@@ -522,7 +533,7 @@ void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& par
     const Traveller& t = static_cast<const Traveller&>(*parcel);
     const u32 to = travel.to;
     Online* o = t.seat < roster_.size() ? &roster_[t.seat] : nullptr;
-    if (to == kHub || to > games() || to == from || !o || !o->here || !(o->conn == t.conn) || o->game != from) {
+    if (!is_game(to) || to == from || !o || !o->here || !(o->conn == t.conn) || o->game != from) {
         // (A game sends on only a player of its own, to a game there is: this is a bug, and the connection
         // is nobody's from here on - it stays open until its client gives up.)
         LOG_ERROR("a traveller from %u to %u that the roster does not know: dropped", from, to);
@@ -536,7 +547,7 @@ void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& par
         moved.dimension = static_cast<u8>(dimension_of(to));
         moved.seat = t.seat;
         moved.uuid_hi = o->uuid.hi, moved.uuid_lo = o->uuid.lo;
-        for (u32 game = 1; game <= games(); ++game)
+        for (const u32 game : games_)
             if (game != from && game != to && !loops_[game].stopped) box_.send_as(game, MailKind::kRoster, moved);
     }
     const u32 seat = t.seat;
@@ -606,7 +617,7 @@ void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
     e.kind = kind;
     e.from_index = ++counts_[from].read;
     e.bytes.assign(bytes.begin(), bytes.end());
-    for (u32 game = 1; game <= games(); ++game) {
+    for (const u32 game : games_) {
         const Loop& l = loops_[game];
         e.sent[game] = to_all || (game != from && !l.stopped && !l.stands);
         if (!e.sent[game]) continue;
@@ -616,7 +627,7 @@ void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
 }
 
 void Hub::pass_on(u32 from, MailKind kind, std::span<const u8> bytes) {
-    for (u32 game = 1; game <= games(); ++game) {
+    for (const u32 game : games_) {
         const Loop& l = loops_[game];
         if (game == from || l.stopped || (l.stands && kind != MailKind::kRoster)) continue;
         box_.send(game, kind, bytes);
@@ -697,7 +708,8 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
             Pace pace;
             if (value.size() != sizeof pace) break;
             std::memcpy(&pace, value.data(), sizeof pace);
-            conducting_ = pace.frozen || pace.scheduled_sprint_ticks > 0;
+            sprinting_ = pace.scheduled_sprint_ticks > 0;
+            conducting_ = pace.frozen || sprinting_;
             break;
         }
         default:  // a number: the games have it, and the hub keeps the game rules among them for world.json
@@ -853,7 +865,7 @@ void Hub::on_bar(u32 from, std::span<const u8> record) {
     h.from = static_cast<u8>(from);
     std::vector<u8> word(record.begin(), record.end());
     std::memcpy(word.data(), &h, sizeof h);
-    for (u32 game = 1; game <= games(); ++game)
+    for (const u32 game : games_)
         if (!loops_[game].stopped) box_.send(game, MailKind::kBar, word);
 }
 
@@ -863,7 +875,8 @@ void Hub::on_world(const WorldState& state) {
     if (state.dimension >= kDimensionCount) return;
     kept_.set_game_time(state.dimension, state.game_time);
     for (u32 clock = 0; clock < kClocks; ++clock)
-        if (clock_owner(clock) == state.dimension) kept_.time.clocks[clock] = state.clocks[clock];
+        if (clock_owner(clock, DimensionSet::of_owners(box_.there())) == state.dimension)
+            kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
     kept_.borders[state.dimension] = state.border;
     kept_.forced[state.dimension] = state.forced;
@@ -877,9 +890,10 @@ void Hub::on_world(const WorldState& state) {
 // world.json: what the world was opened with, the spawn it has now, what each game last handed
 // over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file.
 void Hub::write_world() {
-    if (info_.dir.empty()) return;
+    if (info_.dir.empty() || !info_.writes) return;
     shared_.copy_to(kept_);
-    const std::string json = world_json(info_, spawn_, kept_);
+    const bool elsewhere = info_.spawn_elsewhere.has && (!spawn_.has || spawn_.stands_in);
+    const std::string json = world_json(info_, elsewhere ? info_.spawn_elsewhere : spawn_, kept_);
     if (UNLIKELY(json.empty())) {  // (a string in it that is no text: the file that is there is better than none)
         LOG_ERROR("%s/world.json could not be written: it is what it was", info_.dir.c_str());
         return;
@@ -890,7 +904,7 @@ void Hub::write_world() {
 // scoreboard.bin, where anything of it is another than it was when it was last written (server/records/scoreboard_file.cpp) - or
 // where that did not come to the disk.
 void Hub::write_scoreboard() {
-    if (info_.dir.empty()) return;
+    if (info_.dir.empty() || !info_.writes) return;
     const std::string path = scoreboard_file(info_.dir);
     if (UNLIKELY(files_.failed(path))) shared_.scoreboard().unsaved();
     if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
@@ -898,7 +912,7 @@ void Hub::write_scoreboard() {
 
 u32 Hub::playing() const {
     u32 out = 0;
-    for (u32 game = 1; game <= games(); ++game)
+    for (const u32 game : games_)
         if (!loops_[game].stopped && !loops_[game].quiet) out |= 1u << game;
     return out;
 }
@@ -956,12 +970,14 @@ void Hub::tend_savings() {
 // begun together, when all have ended and the latest of them is due - a frozen server is one
 // sequence of loops (docs/conventions/dimensions.md, "Time"). A game that waits while the server is
 // not conducted - it has not heard yet that the game runs again - is begun by itself, when it is due.
+// Of a server that nobody is on a loop is begun only for what there is to do in one: a line of the console, a chunk to be
+// written.
 void Hub::conduct(u64 now) {
     next_begin_ = 0;
-    const bool together = conducting_ && !stopping_;  // (a server that stops leads nobody: each game ends by itself)
+    const bool together = (conducting_ || paused_) && !stopping_;  // (a server that stops leads nobody: each game ends by itself)
     bool all = true, any = false;
     u64 latest = 0;
-    for (u32 game = 1; game <= games(); ++game) {
+    for (const u32 game : games_) {
         const Loop& l = loops_[game];
         if (l.stopped) continue;
         all &= l.waiting;
@@ -975,23 +991,66 @@ void Hub::conduct(u64 now) {
         return false;
     };
     if (together) {
-        if (!all || !due(latest)) return;  // the others are still in their loops, or the loop is not due
+        if (!all || sleeps() || !due(latest))
+            return;  // the others are still in their loops, or nobody needs one, or it is not due
         ++loop_;
-        for (u32 game = 1; game <= games(); ++game) {
+        for (const u32 game : games_) {
             if (!loops_[game].waiting) continue;
             loops_[game].waiting = false;
             box_.begin(game, loop_);
         }
         box_.set_loop(loop_);  // (what is mailed from here on is this loop's: the next reads it)
+        // (What found no room in a ring is read by none of them in this loop: it is something for the next.)
+        sent_at_loop_ = box_.sent() - static_cast<u32>(box_.waiting());
+        stirred_ns_ = now;
         return;
     }
-    for (u32 game = 1; game <= games(); ++game) {
+    for (const u32 game : games_) {
         Loop& l = loops_[game];
         if (!l.waiting || !due(l.due_ns)) continue;
         l.waiting = false;
         box_.begin(game, ++loop_);
         box_.set_loop(loop_);
     }
+}
+
+// ---------------------------------------------------------------------------- a server that nobody is on
+
+// MinecraftServer.tickServer: "if (playerList.getPlayerCount() == 0 && !tickRateManager.isSprinting()) emptyTicks++; else
+// emptyTicks = 0; if (emptyTicks >= emptyTickThreshold) { if (emptyTicks == emptyTickThreshold) { LOGGER.info("Server empty for
+// {} seconds, pausing"); autoSave(); } tickConnection(); return; }". Vanilla counts ticks, twenty for a second whatever the tick
+// rate is; here it is the time that has passed, as wherever a setting has seconds. And vanilla goes on with its loop, in which it
+// sees to its connections and its console and to nothing else: here those are the reactors' and the hub's, which wait to be
+// woken, and no game loops at all but for what one of them has for it (conduct). A game that is frozen is paused as well.
+void Hub::watch_empty(u64 now) {
+    if (s_.pause_when_empty_seconds <= 0 || !started_ || stopping_) return;
+    if (online_count_ != 0 || sprinting_) {
+        empty_since_ns_ = 0;
+        if (UNLIKELY(paused_)) pause(false, now);
+        return;
+    }
+    if (paused_) return;
+    if (empty_since_ns_ == 0) empty_since_ns_ = now;
+    if (now - empty_since_ns_ < static_cast<u64>(s_.pause_when_empty_seconds) * base::kNsPerSec) return;
+    LOG_INFO("Server empty for %d seconds, pausing", s_.pause_when_empty_seconds);
+    pause(true, now);
+}
+
+void Hub::pause(bool on, u64 now) {
+    paused_ = on;
+    stirred_ns_ = now;
+    for (const u32 game : games_) {
+        if (!loops_[game].stopped) box_.send_as(game, MailKind::kPause, static_cast<u8>(on));
+        loops_[game].moved_ns = now;  // (it stood because it was let: watch_loops)
+    }
+}
+
+// Every game waits, none needs a loop, and there is nothing for one that it has not had one for.
+bool Hub::sleeps() const {
+    if (!paused_ || stopping_ || box_.sent() != sent_at_loop_ || !box_.settled()) return false;
+    for (const u32 game : games_)
+        if (!loops_[game].stopped && (!loops_[game].waiting || loops_[game].busy)) return false;
+    return true;
 }
 
 // ---------------------------------------------------------------------------- the console, stopping
@@ -1030,11 +1089,11 @@ void Hub::tell_names() {
 // same: each reads that it stops.)
 void Hub::start_games() {
     if (!stop_sent_)
-        for (u32 game = 1; game <= games(); ++game)
+        for (const u32 game : games_)
             if (!loops_[game].ready) return;
     started_ = true;
     ++loop_;
-    for (u32 game = 1; game <= games(); ++game) box_.begin(game, loop_);
+    for (const u32 game : games_) box_.begin(game, loop_);
     box_.set_loop(loop_);
 }
 
@@ -1043,13 +1102,13 @@ void Hub::start_games() {
 // "Stopping, and a game that stands".)
 void Hub::watch_loops(u64 now) {
     if (stop_sent_) return;  // (a game that saves its world has left its loop)
-    for (u32 game = 1; game <= games(); ++game) {
+    for (const u32 game : games_) {
         Loop& l = loops_[game];
         const u32 loops = box_.loops_of(game);
         if (l.stopped || loops == 0) continue;  // (it has not begun: it opens its world)
         const u32 d = dimension_of(game);
         const std::string_view name = d < kDimensionCount ? kDimensions[d].name : std::string_view("a game");
-        if (loops != l.loops || l.moved_ns == 0) {
+        if (loops != l.loops || l.moved_ns == 0 || (paused_ && l.waiting)) {
             if (l.stands) LOG_INFO("%.*s ticks again", static_cast<int>(name.size()), name.data());
             l.loops = loops;
             l.moved_ns = now;

@@ -32,6 +32,8 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 // SaveAllCommand.saveAll
 i32 Game::Land::save_all(Invocation& in) {
     Game& g = in.game;
+    // (elaine.json: saving.world. "Saved the game" would be what somebody goes by who then turns the server off.)
+    if (!g.keeps_world()) return in.fail(Text::literal("This server does not write its world"));
     in.success(tr("commands.save.saving"), false);
     const SaveWord ask{++g.saves_.ids, static_cast<u8>(g.owner_), static_cast<u8>(in.has("flush")), 1};
     g.saves_.asked.push_back({ask.id, in.source});
@@ -92,7 +94,7 @@ void Game::begin_saves() {
                 save.players.push_back(players_[pi].uuid);  // (what it rode is in no chunk's bytes yet: tend_save)
         }
     save_time();
-    if (!world_.persistent()) return;
+    if (!keeps_world()) return;
     world_.for_each([&](world::Chunk& c) {
         c.saved_tick = world::Chunk::kSaveNow;
         save_now_ = true;

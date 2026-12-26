@@ -151,7 +151,8 @@ there, and a new command that names a place asks it there:
   game" is said when the last is done, some loops after "Saving the game (this may take a moment!)". With `flush` that is when all that was handed over by then is synced: the
   chunks that are loaded, those that have left and waited for others of their region (`ChunkStore::flush` / `flushed`), a level's own files, the hub's (`Files::written` / `settled`) -
   each asked by a number it was given, so that what is written behind it holds nobody up. Each save is a thing of its own (`Saves::One`, `Hub::Saving`): two at once are answered
-  each. What cannot be written is said at once, for that save alone (`failures` grew), and kept to be tried again: by itself, or with the next (`Files::retry`).
+  each. What cannot be written is said at once, for that save alone (`failures` grew), and kept to be tried again: by itself, or with the next (`Files::retry`). A server that is
+  paused loops for it (`Game::unsettled` asks `saving()`); one that only reads its world refuses it.
 - `/save-off` is `Game::autosave_`: whatever writes a level's own files on a schedule asks `writes_level()` (`save_time`, `tend_chunks`, `save_fight`), and a new such file must too. The maps are the
   server's and are written as ever, and so are players: no file of theirs waits for a chunk then (`vehicle_let_go`).
 Held to vanilla by `records_probe.py -k land` (`record_steps/land.py`); what a line does to who looks on, over a restart, in two dimensions: `tests/integration/scenarios/land.py`.

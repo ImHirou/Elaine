@@ -523,7 +523,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{19, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{server::record::kPlayerVersion + 1, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 
@@ -879,7 +879,7 @@ TEST(Files, AreWrittenWholeAndReadBack) {
             files.finish();
             EXPECT_EQ(files.busy(), 0u);
             EXPECT_EQ(on_disk(path), first);
-            EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
+            EXPECT_FALSE(std::filesystem::exists(temporary_name(path)));
 
             Answer there;
             files.read(path, &there, 8, &Answer::take);
@@ -921,7 +921,7 @@ TEST(Files, AFileOnItsWayIsAnsweredFromMemory) {
         files.finish();
         EXPECT_EQ(on_disk(path), (Bytes{3, 3, 3}));
         EXPECT_EQ(on_disk(other), (Bytes{9, 9}));
-        EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
+        EXPECT_FALSE(std::filesystem::exists(temporary_name(path)));
     }
 }
 
@@ -949,7 +949,7 @@ TEST(Files, AWriteThatWentWrongIsTriedAgain) {
     base::Workers workers(1);
     Files files(workers, false);
     const std::string path = dir.path + "/a.bin", other = dir.path + "/b.bin";
-    std::filesystem::create_directory(path + ".tmp");  // (what it is written into: a directory has the name)
+    std::filesystem::create_directory(temporary_name(path));  // (what it is written into: a directory has the name)
     files.write(path, Bytes{1, 2, 3});
     files.write(other, Bytes{4});
     const u64 mark = files.written();
@@ -963,7 +963,7 @@ TEST(Files, AWriteThatWentWrongIsTriedAgain) {
     EXPECT_EQ(a.calls, 1u);
     EXPECT_TRUE(a.found);
     EXPECT_EQ(a.bytes, (Bytes{1, 2, 3}));
-    std::filesystem::remove(path + ".tmp");
+    std::filesystem::remove(temporary_name(path));
     files.retry();
     EXPECT_FALSE(files.settled(files.written()));
     files.finish();

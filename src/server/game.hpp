@@ -776,6 +776,7 @@ class Game {
     void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view key);  // (as kick()'s; none: without a word)
     void finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved);
+    void begin_at_spawn(PlayerData& d, const std::string& name, const Placed& at);
     void run_strays(ConnId conn, const Strays& strays);
     void run_hub_kicks();
     void run_hub_words();
@@ -830,6 +831,7 @@ class Game {
     void close_menus_to_leave(u32 pi);
     // A loop of a game that stands or sprints begins when the hub says so (server/hub.hpp, "conducting").
     void await_begin(u64 due_ns);
+    bool unsettled();
     void stop_with_the_hub();
     // What the server is set to (server/setting.hpp): this game has changed its copy, and says so;
     // and the hub's word of a change, here or elsewhere.
@@ -855,6 +857,7 @@ class Game {
     // What is kept of a player (server/save/player_data.hpp): the hub reads it before the player joins,
     // and is handed it when the player leaves and every autosave-seconds while it stays.
     bool keeps_players() const { return !info_.player_dir.empty(); }
+    bool keeps_world() const { return !info_.dir.empty() && info_.writes; }  // (elaine.json: saving.world)
     std::unique_ptr<Bytes> save_player(u32 pi);
     void autosave_players();
     // ---- /save-all, /save-off (server/commands/saving.cpp)
@@ -895,7 +898,8 @@ class Game {
     bool file_has_vehicle(u32 pi);
     void keep_vehicles();
     bool vehicle_let_go(u32 pi);
-    void bring_vehicle(u32 pi, std::span<const u8> kept);  // ServerPlayer.loadAndSpawnParentVehicle
+    // ServerPlayer.loadAndSpawnParentVehicle
+    void bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at = nullptr, i64 ahead = 0);
     u32 make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach);
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
@@ -3910,6 +3914,8 @@ class Game {
     }
     bool in_any_water(u32 row) const;
     void find_spawn();
+    void find_spawn_in_files();
+    void world_begins_here();
     proto::BlockPos world_begins() const;
     proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
     void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)
@@ -6139,11 +6145,15 @@ class Game {
     const DimensionRow& dim_;
     u32 dimension_;
     bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
+    // Which dimensions the server runs, this one among them: whoever means another asks first (elaine.json: dimensions.*).
+    const DimensionSet there_;
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;                   // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
     u32 begun_ = 0;               // the last loop the hub told it to begin (Mail::Box::begun)
     bool led_ = false;            // this loop was begun by the hub: only what was mailed before it is read
+    bool paused_ = false;         // nobody is on, and nothing ticks (MailKind::kPause): it is led, and rarely
+    bool save_all_ = false;       // ...and all that is loaded is to be written, now (tend_chunks)
     bool hub_stop_ = false;       // the hub has said that the server stops (MailKind::kStop)
     bool hub_last_ = false;       // ...and that nothing more comes (MailKind::kLast)
     bool respawn_waits_ = false;  // some player's respawn_waiting may be set: looked at among the next loop's packets

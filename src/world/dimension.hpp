@@ -71,9 +71,9 @@ class Dimension {
     };
 
     // `type_id` is the network id in the dimension_type registry (reg::dimension_type). Without
-    // workers everything runs on the calling thread; without a directory nothing is kept.
+    // workers everything runs on the calling thread; without a directory nothing is kept, and without `writes` it is read alone.
     Dimension(u32 type_id, std::string name, ChunkGenerator& gen, i32 compression_threshold, base::Workers* workers = nullptr,
-              std::string dir = {}, bool sync = true);
+              std::string dir = {}, bool sync = true, bool writes = true);
     ~Dimension();
     Dimension(const Dimension&) = delete;
     Dimension& operator=(const Dimension&) = delete;
@@ -360,6 +360,8 @@ class Dimension {
     LightEngine& light() { return light_; }
     const LightEngine& light() const { return light_; }
     usize memory_bytes() const;  // pools + cached frames, for diagnostics
+    // Nobody is in this world, and nobody comes for a while: what it keeps to be quick with the next chunk is given back.
+    void shrink();
 
   private:
     struct FrameJob;
