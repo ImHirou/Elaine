@@ -1591,6 +1591,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
         write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)
+        if (!c.death_table.empty()) w.put_string("DeathLootTable", c.death_table);
+        if (c.death_seed) w.put_long("DeathLootTableSeed", c.death_seed);
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }
@@ -1796,6 +1798,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
         w.put_string("Dimension", dim_.name);
+        // "output.store("post_effects", Codec.list(Identifier.CODEC), this.postEffects)"
+        w.begin_list("post_effects", p.post_effects.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(p.post_effects.size()));
+        for (const std::string& effect : p.post_effects) w.put_string(effect);
         static constexpr std::string_view kShoulders[2] = {"ShoulderEntityLeft", "ShoulderEntityRight"};
         for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
             if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))

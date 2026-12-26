@@ -56,9 +56,9 @@ std::vector<u8> written(const PlayerData& d) {
 }  // namespace
 
 // Near the end of a player's file: a byte of which places there are, each as three doubles, and the ticks of grace. (Behind them
-// stand two bytes more: that it has no tags, and no icon of its own on a locator bar.)
+// stand three bytes more: that it has no tags, no post effects and no icon of its own on a locator bar.)
 TEST(Deeds, ItsFileKeepsThreePlaces) {
-    constexpr usize kBehind = 2;
+    constexpr usize kBehind = 3;
     PlayerData d, back;
     const std::vector<u8> none = written(d);
     ASSERT_GE(none.size(), kBehind + 2);

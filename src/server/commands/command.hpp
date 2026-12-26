@@ -59,8 +59,18 @@
 namespace server {
 
 class Game;
-struct SlotSource;    // server/items/slot_source.hpp
-struct ItemModifier;  // server/items/item_modifier.hpp
+struct SlotSource;     // server/items/slot_source.hpp
+struct ItemModifier;   // server/items/item_modifier.hpp
+struct LootTable;      // server/items/loot_table.hpp
+struct LootCondition;  // server/items/loot_context.hpp
+struct LootNumber;     // ...
+namespace packs {
+struct Library;  // server/packs/library.hpp
+}
+namespace chat {  // server/chat_session.hpp
+struct Signed;
+struct SignedArguments;
+}  // namespace chat
 
 namespace cmd {
 
@@ -126,7 +136,7 @@ enum class Type : u8 {
     // slot_source: which slots of somebody - a name ("container.*": `text`), or a slot source as SNBT (SlotSourceArgument).
     // `slots`.
     kSlotSource,
-    // loot_modifier: an item modifier as SNBT - or the name of a data pack's, of which there are none (ResourceOrIdArgument).
+    // loot_modifier: an item modifier as SNBT, or the name of one that a data pack has (ResourceOrIdArgument).
     // `modifier`.
     kLootModifier,
     // ---- the scoreboard's (server/commands/scoreboard.cpp)
@@ -150,12 +160,26 @@ enum class Type : u8 {
     // server suggests the criteria of the advancement the line names.
     kAdvancement,
     kCriterion,
+    // ---- what a command shows (server/commands/shown.hpp)
+    kParticle,    // particle: a particle and its options - dust{color:[1,0,0],scale:2}: its type in `integer`, all of it in `tag`
+                  // as a packet has it (server::Particle::wire)
+    kDialog,      // dialog: the name of one of minecraft:dialog, its id in `integer` - or one written out, which is `tag`, and -1
+    kPostEffect,  // post_effect: an identifier the client completes from the shaders it has
+    kVec3Exact,   // vec3_exact: a vec3 whose whole numbers are those numbers (Vec3Argument.vec3(false)): `coords`
     // ---- /enchant, /random, /fetchprofile, /stopwatch
     kIntRange,     // int_range: "1..6", "3", "..5", "2.." (RangeArgument.Ints): `range`
     kUuid,         // uuid: `uuid` (UuidArgument)
     kEnchantment,  // enchantment: one of minecraft:enchantment, its id in `integer`
     kStopwatch,    // stopwatch: an identifier; the server suggests the stopwatches there are
-    kHexColor,     // hex_color: "F00" or "FF0000" (HexColorArgument): 0xFFRRGGBB in `integer`
+    // ---- of loot tables (ResourceOrIdArgument: the name of one there is, a pack's or the jar's, or one as SNBT). The server
+    // suggests the names. loot_table: `table`; loot_predicate: `condition`; int_provider, float_provider: `provider`.
+    // Of a table and of a provider that is a name `text` is that.
+    kLootTable,
+    kLootPredicate,
+    kIntProvider,
+    kFloatProvider,
+    kSlot,      // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
+    kHexColor,  // hex_color: "F00" or "FF0000" (HexColorArgument): 0xFFRRGGBB in `integer`
 };
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
@@ -190,10 +214,10 @@ struct Range {
 struct Selector {
     enum Order : u8 { kArbitrary, kNearest, kFurthest, kRandom };
     struct Test {
-        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt, kAdvancements } kind;
+        enum Kind : u8 { kName, kType, kTypeTag, kGamemode, kTag, kTeam, kAlive, kNbt, kAdvancements, kPredicate } kind;
         bool inverted = false;
         u32 id = 0;            // kType: the entity type. kGamemode: the GameType id
-        std::string text;      // kName, kTag, kTeam
+        std::string text;      // kName, kTag, kTeam; kPredicate: what the predicate is called
         std::vector<u16> ids;  // kTypeTag: the entity types of the tag
         std::vector<u8> nbt;   // kNbt: the compound the entity's tag is to hold, in the network form
         // kAdvancements: an advancement that is to be done or not, a criterion that is to be met or not - each by its number
@@ -243,6 +267,9 @@ struct BlockArg {
     bool test(world::BlockState s) const;
 };
 
+// What an item predicate asks of a stack beside its item: "[damage=3,count~{min:2}]" (server/commands/item_predicate.cpp).
+struct ItemTest;
+
 // ItemParser's result, and ItemPredicateArgument's: an item, a tag, or "*".
 struct ItemArg {
     u32 item = 0;
@@ -251,7 +278,8 @@ struct ItemArg {
     // An item (not a predicate): one of it with the components that were spelled out,
     // "diamond_sword[damage=3,!lore]" - ItemInput's item and patch.
     item::ItemStack stack;
-    bool test(u32 item_id) const;
+    std::shared_ptr<const ItemTest> tests = nullptr;  // a predicate's; null: none
+    bool test(const item::ItemStack& s) const;
 };
 
 // MessageArgument.Part: a selector inside a message, and where it stands in the text. Or one that stands for the holder of a
@@ -282,6 +310,9 @@ struct Value {
     std::shared_ptr<const ItemModifier> modifier;
     Range range;
     Uuid uuid{};
+    std::shared_ptr<const LootTable> table;
+    std::shared_ptr<const LootCondition> condition;
+    std::shared_ptr<const LootNumber> provider;
 };
 
 // A parser's complaint: CommandSyntaxException. `cursor` is where in the line (createWithContext),
@@ -310,9 +341,9 @@ struct Source {
     double x = 0, y = 0, z = 0;  // where "~" is
     float yaw = 0, pitch = 0;    // where "^" points
     std::string name;            // getTextName(): the player's name, "Server", "Rcon"
-    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments
-    // say is said by the player (player_chat) and not for it (disguised_chat).
-    bool signs = false;
+    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments say its player says
+    // (player_chat: Commands::chat_message), and nobody for it (disguised_chat). Null: ANONYMOUS, of every other line.
+    std::shared_ptr<const chat::SignedArguments> signing;
     // CommandSource.NULL: nobody hears what the command answers (a sign's click command).
     bool silent = false;
     // A command block that runs the line (BaseCommandBlock.createCommandSourceStack): its Gadget, where it stands -
@@ -504,6 +535,10 @@ class Registry {
     // The node a path of words leads to from the root ("execute"; "execute in dimension"), kNone for none.
     u32 find(std::string_view path) const;
 
+    // The packs whose loot tables, predicates, modifiers and numbers a line may name, wherever they are held: another version of
+    // them takes that place with a reload. None: the jar's alone.
+    void names_of(const std::shared_ptr<const packs::Library>* packs) { packs_ = packs; }
+
     // ---- suggestions (CommandDispatcher.getCompletionSuggestions). A client completes most of
     // a line by itself; for the arguments the tree marks minecraft:ask_server it asks, and is
     // answered with what every node that could stand at the end of the line offers.
@@ -525,6 +560,8 @@ class Registry {
     void suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const;
 
   private:
+    const std::shared_ptr<const packs::Library>* packs_ = nullptr;
+
     struct Node {
         enum Kind : u8 { kRoot, kLiteral, kArgument } kind = kRoot;
         Type type{};
@@ -562,6 +599,7 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
 bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_selectors, Selector& out, Error& err);
 bool parse_block(std::string_view line, u32& cursor, bool predicate, BlockArg& out, Error& err);
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err);
+bool parse_item_predicate(std::string_view line, u32& cursor, ItemArg& out, Error& err);
 // ScoreHolderArgument.parse. `text`: what stands there, "@" for a selector. What is neither "*" nor begins with a '#' is read
 // as a selector too: a name, a UUID.
 bool parse_score_holder(std::string_view line, u32& cursor, bool multiple, bool allow_selectors, std::string& text, Selector& out,
@@ -575,9 +613,16 @@ bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err)
 bool parse_uuid_argument(std::string_view line, u32& cursor, Uuid& out, Error& err);
 // NbtPathArgument.parse: up to the next space.
 bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& err);
-// SlotSourceArgument.parse (`name`: that of the slots, if they were named), ResourceOrIdArgument.lootModifier's.
-bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out, Error& err);
-bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err);
+// SlotSourceArgument.parse (`name`: that of the slots, if they were named), and ResourceOrIdArgument.parse of the five registries
+// of loot. `packs`: whose names there are beside the jar's; null: none.
+bool parse_slot_source(std::string_view line, u32& cursor, const packs::Library* packs, std::string& name,
+                       std::shared_ptr<const SlotSource>& out, Error& err);
+bool parse_loot(std::string_view line, u32& cursor, const packs::Library* packs, Type type, Value& out, Error& err);
+bool parse_slot(std::string_view line, u32& cursor, i32& slot, Error& err);
+// ParticleArgument.parse: the type, and all of it as a packet has it. ResourceOrIdArgument.dialog's: the id of one of the
+// registry, or -1 and one as a tag (item::inline_dialog_from_nbt).
+bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err);
+bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 

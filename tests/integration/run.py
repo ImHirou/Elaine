@@ -114,7 +114,8 @@ class Server:
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
-                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
+                "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
@@ -12382,7 +12383,9 @@ def chat(srv: Server):
     # ---- what a client says about what it has seen: nothing, as nothing it is sent is signed.
     # The checksum of nothing is 1, and 0 is "not checked"; a chat_ack of 0 moves nothing.
     b.send("chat_ack", varint(0))
-    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + bytes(294) + varint(512) + bytes(512))
+    # A session is no use to a server that has nothing to check its key by: what Bob says stays as it is. (Mojang's keys, and what is
+    # said where they are there: scenarios/chat.py.)
+    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + mc.RsaKey.of("Bob").spki + varint(512) + bytes(512))
     fine = by_player("Bob", "fine")
     assert say(b, "fine", seen=last_seen(0, 0, 1)) == [[fine], [fine], [], [fine]]
     # Anything else is out of step with a server that keeps no window - and is put out.
@@ -12510,7 +12513,7 @@ def chat_commands(srv: Server):
 
     # ---- a client with a key signs its message arguments and names them: those and no others.
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE}) == [[by_player("Alice", "signed", "say_command")]] * 3
-    bad = {"text": "", "extra": [tr("chat.disabled.invalid_command_signature")], "color": "red"}
+    bad = {**tr("chat.disabled.invalid_command_signature"), "color": "red"}
     assert typed(a, "say signed", signatures={"reason": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE, "other": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "list", signatures={"message": A_SIGNATURE}) == [[bad], [], []]
@@ -13573,7 +13576,7 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+PLAYER_VERSION = 21    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
 
 
 def player_file(name: str) -> str:
@@ -22575,11 +22578,11 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
             out.setdefault("tab", []).append((name, r))
     order, c.order = c.order, None
-    # From the `respawn` to the menu - and the effects behind it - and to who typed, the answer. (An operator
+    # From the `respawn` to the menu - and the effects behind it, those of its picture too - and to who typed, the answer. (An operator
     # reads what the others did, too: such a line may stand before the `respawn`, and behind the answer.)
     first = order.index("respawn")
     last = order.index("set_held_slot", first)
-    while order[last + 1:last + 2] == ["update_mob_effect"]:
+    while order[last + 1:last + 2] in (["update_mob_effect"], ["post_effects"]):
         last += 1
     if said:
         last = order.index("system_chat", last)
@@ -22608,10 +22611,11 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
 # is kept of the player (3: its data and its attributes), the difficulty and what it may do
 # (PlayerList.sendPlayerPermissionLevel: the event, the commands), where it stands and where its view is
 # (addDuringTeleport), its abilities, the level's border, clocks, spawn and weather (sendLevelInfo: none here - no
-# rain), the menu it holds (sendAllPlayerInfo), and then what the command said.
+# rain), the menu it holds (sendAllPlayerInfo), its effects - none -, those of its picture, which are told though there be none
+# (sendPostEffects), and then what the command said.
 CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_position", "set_chunk_cache_center",
             "player_abilities", "initialize_border", "set_time", "set_default_spawn_position", "game_event", "ticking_state", "ticking_step",
-            "container_set_content", "set_held_slot", "system_chat"]
+            "container_set_content", "set_held_slot", "post_effects", "system_chat"]
 
 
 def announcing(order: list) -> list:
@@ -24638,7 +24642,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     settle(a, b)
     assert a.cursor == plain("kDiamond", 2) and a.slots[1] == plain("kDiamond", 1) and a.slots[36] is None, (a.cursor, a.slots[1])
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 0.5 80 0.5")
-    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-2] + ["update_mob_effect", "post_effects", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[1] is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[1], a.slots[36])
     assert a.held_slot == 2
     assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
@@ -24661,7 +24665,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 80 0.5")
     # (The sound of the lid is told to it too, in the level it has arrived in by then: vanilla's player is out of
     # the old level's list and in the server's still when the chest is closed - PlayerList.broadcast finds it.)
-    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-2] + ["update_mob_effect", "post_effects", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[36])
     settle(a, b, ticks=4)
     assert [e[1:3] for e in b.block_events if e[0] == (8, -60, 10)][-1] == (1, 0), b.block_events

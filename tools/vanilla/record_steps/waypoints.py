@@ -246,6 +246,22 @@ def record(p) -> dict:
                      "team modify reds color blue", f"waypoint modify {b.name} color reset", f"team leave {b.name}", f"team join reds {b.name}", "team remove reds"):
             p.console(line)
             steps.append((line.replace(b.name, "B"), news()))
+        # What is tame is of its owner's team, as that is by the time that somebody comes to know of it.
+        owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(b.name)))))
+        for line in ("team add reds", "team modify reds color red"):
+            p.console(line)
+        p.console("summon wolf %s %s %s {Tags:[w],Sitting:1b,Silent:1b,Owner:[I;%s],attributes:[{id:\"minecraft:movement_speed\",base:0d},{id:\"%s\",base:5d}]}"
+                  % (*middle(0), owner, TRANSMITS))
+        p.run(3)
+        steps.append(("a wolf of B's", news()))
+        for line in (f"team join reds {b.name}", "team modify reds color blue", f"team leave {b.name}"):
+            p.console(line)
+            steps.append((f"a wolf of B's: {line.replace(b.name, 'B')}", news()))
+            walks(a, middle(-8))
+            steps.append((f"...and A goes, after {line.replace(b.name, 'B')}", news()))
+            walks(a, middle(-2))
+            steps.append((f"...and comes back, after {line.replace(b.name, 'B')}", news()))
+        p.console("team remove reds")
         as_begun()
 
     if wants("waypoints_dimension"):

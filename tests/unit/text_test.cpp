@@ -356,8 +356,35 @@ TEST(TextComponent, ClickEvents) {
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://example.com/#a#b")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "ftp://example.com")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://")}), kUnsupported);
-    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "minecraft:x")}), kUnsupported);
-    EXPECT_EQ(click({s("action", "custom"), s("id", "a:b")}), kUnsupported);
+}
+
+// ClickEvent.ShowDialog: "dialog", a Holder<Dialog> - one of the registry by its name, or one written out (item/dialog.hpp).
+// ClickEvent.Custom: "id", an identifier, and "payload", any tag there is, which is passed on. In the order of a HashMap: a
+// dialog and a payload before the action, an id behind it.
+TEST(TextComponent, ClicksThatOpenADialogOrTellTheServer) {
+    const auto click = [](std::initializer_list<Bytes> event) {
+        return transcode(record({s("text", "t"), c("click_event", event)}));
+    };
+    const auto kept = [](std::initializer_list<Bytes> event) { return ok(record({c("click_event", event), s("text", "t")})); };
+    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "server_links")}),
+              kept({s("dialog", "minecraft:server_links"), s("action", "show_dialog")}));
+    EXPECT_EQ(click({s("action", "show_dialog"), c("dialog", {s("type", "notice"), s("title", "Hi"), b("pause", 1)})}),
+              kept({c("dialog", {s("title", "Hi"), s("type", "minecraft:notice")}), s("action", "show_dialog")}));
+    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "minecraft:x")}), kInvalid);
+    EXPECT_EQ(click({s("action", "show_dialog"), c("dialog", {s("type", "notice")})}), kInvalid);
+    EXPECT_EQ(click({s("action", "show_dialog")}), kInvalid);
+    EXPECT_EQ(click({s("action", "custom"), s("id", "b")}), kept({s("action", "custom"), s("id", "minecraft:b")}));
+    EXPECT_EQ(click({s("action", "custom"), s("id", "a:b"), l("payload", 3, {be32(1), be32(2)})}),
+              kept({l("payload", 3, {be32(1), be32(2)}), s("action", "custom"), s("id", "a:b")}));
+    // Sixty-five thousand letters are a string, and with "minecraft:" before them they are none: it is written as nothing
+    // (NbtIo.StringFallbackDataOutput). A font is a name of the same kind.
+    const std::string most(65535 - 10, 'a'), more(65535 - 9, 'a');
+    EXPECT_EQ(click({s("action", "custom"), s("id", most)}), kept({s("action", "custom"), s("id", "minecraft:" + most)}));
+    EXPECT_EQ(click({s("action", "custom"), s("id", more)}), kept({s("action", "custom"), s("id", "")}));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", most)})), ok(record({s("text", "t"), s("font", "minecraft:" + most)})));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", more)})), ok(record({s("text", "t"), s("font", "")})));
+    EXPECT_EQ(click({s("action", "custom"), s("id", "A")}), kInvalid);
+    EXPECT_EQ(click({s("action", "custom"), i("payload", 1)}), kInvalid);
 }
 
 TEST(TextComponent, HoverEvents) {

@@ -596,11 +596,11 @@ TEST(CommandArguments, ItemsAndTags) {
     item = {};
     cursor = 0;
     ASSERT_TRUE(cmd::parse_item("#minecraft:planks", cursor, true, item, err));
-    EXPECT_TRUE(item.test(world::find_item("minecraft:oak_planks")));
-    EXPECT_FALSE(item.test(world::find_item("minecraft:stone")));
+    EXPECT_TRUE(item.test(item::ItemStack(world::find_item("minecraft:oak_planks"), 1)));
+    EXPECT_FALSE(item.test(item::ItemStack(world::find_item("minecraft:stone"), 1)));
     cursor = 0;
     ASSERT_TRUE(cmd::parse_item("*", cursor, true, item, err));
-    EXPECT_TRUE(item.test(1));
+    EXPECT_TRUE(item.test(item::ItemStack(1, 1)));
 
     std::vector<u16> members;
     EXPECT_TRUE(cmd::tag_members("minecraft:block", "minecraft:snow", members));
@@ -896,7 +896,7 @@ TEST(CommandPackets, Layouts) {
     end = chat.encode(buf.reserve(chat.bound()));
     EXPECT_EQ(std::vector<u8>(buf.data, end), (std::vector<u8>{8, 0, 2, 'h', 'i', 0}));
 
-    // Serverbound: the plain command, and the signed one with everything behind it read past.
+    // Serverbound: the plain command, and the signed one.
     const u8 plain[] = {4, 'l', 'i', 's', 't'};
     proto::Reader a(plain, sizeof plain);
     EXPECT_EQ(proto::sb::ChatCommand::decode(a).command, "list");
@@ -917,6 +917,7 @@ TEST(CommandPackets, Layouts) {
     EXPECT_TRUE(kick.is_signed);
     ASSERT_EQ(kick.signatures, 1u);
     EXPECT_EQ(kick.signed_names[0], "reason");
+    EXPECT_EQ(std::vector<u8>(kick.signature[0], kick.signature[0] + 256), std::vector<u8>(256, 0xAB));
     EXPECT_EQ(kick.last_seen.offset, 0u);
     EXPECT_EQ(kick.last_seen.acknowledged, 2u);
     EXPECT_EQ(kick.last_seen.checksum, 0x21);

@@ -2139,6 +2139,7 @@ TEST(Packets, TheWidestOfEachIsWithinItsLimit) {
     });
     check(id::kContainerClose, Widest().var(1), sb::ContainerClose::decode);
     check(id::kContainerSlotStateChanged, Widest().var(1).var(1).raw(1), sb::ContainerSlotStateChanged::decode);
+    check(id::kCustomClickAction, Widest().name(32767).var(65536).raw(65536), sb::CustomClickAction::decode, false);
     Widest debug;
     debug.var(32);
     for (u32 i = 0; i < 32; ++i) debug.var(i);

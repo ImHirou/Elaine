@@ -16,7 +16,8 @@
 #include "item/slot_range.hpp"
 #include "item/stack.hpp"
 #include "nbt/nbt.hpp"
-#include "server/items/item_modifier.hpp"
+#include "server/items/loot_context.hpp"
+#include "server/items/predicates.hpp"
 
 namespace server {
 
@@ -33,14 +34,14 @@ struct SlotHolder {
 };
 
 struct SlotSource {
-    enum Kind : u8 { kEmpty, kRange, kGroup, kFiltered, kLimited, kContents };
-    enum Of : u8 {
-        kContainer,
-        kThis,
-        kNobody
-    };  // whose slots a range is of (LootContextArg): of whom the line names, of who runs it
+    enum Kind : u8 { kEmpty, kRange, kGroup, kFiltered, kLimited, kContents, kNamed };
+    // Whose slots a range is of (LootContextArg): of whom the line names, of who runs it - and, of what only a loot table's
+    // context has, of `target` or of the block entity.
+    enum Of : u8 { kContainer, kThis, kTarget, kBlockEntity };
     Kind kind = kEmpty;
     Of of = kContainer;
+    LootTarget target = LootTarget::kThis;
+    std::string name;  // kNamed: a pack's
     std::vector<i32> slots;
     std::vector<SlotSource> terms;  // kGroup: all of them; those that change another: the one
     ItemFilter filter;
@@ -50,8 +51,19 @@ struct SlotSource {
     static SlotSource named(const item::SlotRange& range);
     bool asks_who_runs_it() const;  // a range of kThis is in it
 };
-// SlotSources.DIRECT_CODEC. False, and `why` in words of our own.
+// SlotSources.CODEC: a name, one written out, or a list of them.
+bool read_slot_source(LootReading& r, nbt::Tag tag, SlotSource& out);
+// ...DIRECT_CODEC. False, and `why` in words of our own.
 bool read_slot_source(nbt::Tag tag, SlotSource& out, std::string& why);
+
+// Whose slots there are, for a source that asks (null: there is no such).
+struct SlotOwners {
+    const packs::Library* packs = nullptr;
+    SlotHolder* container = nullptr;
+    SlotHolder* self = nullptr;
+    SlotHolder* target[kLootTargets] = {};  // (kThis is `self`)
+    SlotHolder* block = nullptr;
+};
 
 // ItemProvider: the stacks that are put in, one after another.
 struct ItemProvider {
@@ -75,7 +87,9 @@ struct ItemProvider {
 class SlotCollection {
   public:
     // SlotSource.provide: of `container`, whose slots the line is about, and `self`, who runs it (null: nobody).
-    SlotCollection(const SlotSource& source, SlotHolder& container, SlotHolder* self);
+    SlotCollection(const SlotSource& source, SlotHolder& container, SlotHolder* self)
+        : SlotCollection(source, SlotOwners{nullptr, &container, self, {}, nullptr}) {}
+    SlotCollection(const SlotSource& source, const SlotOwners& owners, u32 names = 0);
 
     void copies(std::vector<item::ItemStack>& out) const;  // itemCopies: appended
     // replaceSlotItems with SlotSelector.tracking(selected): how many took their stack. `selected` counts the slots a stack was

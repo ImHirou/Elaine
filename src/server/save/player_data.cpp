@@ -140,6 +140,8 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (!tag.empty()) p = proto::put_bytes(p, reinterpret_cast<const u8*>(tag.data()), tag.size());
         out.commit(p);
     }
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), static_cast<u32>(d.post_effects.size())));
+    for (const std::string& e : d.post_effects) out.commit(proto::put_str(out.reserve(proto::str_bound(e)), e));
     const entity::WaypointIcon& icon = d.icon;
     p = out.reserve(1 + proto::str_bound(icon.style) + 4);
     p = proto::put_u8(p, static_cast<u8>((icon.style.empty() ? 0 : record::kPlayerIconStyle) |
@@ -410,8 +412,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             out.tags.emplace_back(reinterpret_cast<const char*>(tag.data()), tag.size());
         }
     }
+    out.post_effects.clear();
+    if (version >= 20) {  // Codec.list(Identifier.CODEC)
+        const u32 shaders = r.varint();
+        if (!r.ok || shaders > r.remaining()) return false;  // (one is a byte at the least)
+        for (u32 i = 0; i < shaders; ++i) {
+            const std::string_view effect = r.str(~0u);
+            if (proto::Identifier id; !r.ok || !proto::parse_identifier(effect, id)) return false;
+            out.post_effects.emplace_back(effect);
+        }
+    }
     out.icon = {};
-    if (version >= 20) {
+    if (version >= 21) {
         const u8 has = r.u8v();
         if (has & ~(record::kPlayerIconStyle | record::kPlayerIconColor)) return false;
         if (has & record::kPlayerIconStyle) {

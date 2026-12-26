@@ -55,3 +55,46 @@ breaks it - a player, a zombie at a door: to who is within 32 blocks, and not to
 who wore it dies (a curse of vanishing) is `loot::never_drops`. New behaviour gets its steps in the section `mine` of
 `tools/vanilla/swing_probe.py` - the bot counts the server's ticks of mining and ends every case in the middle of a
 stage of the cracks - and is compared with the vanilla server (`compare.py swing_probe -k mine`) before it is called done.
+
+## Tables that are read while the server runs
+
+There are two evaluators of loot, and which of them runs is decided in one place each time.
+
+- **The rows** (`gen::loot`, `server/items/loot.cpp`; all of the above) are the jar's tables compiled: what the game draws from by itself.
+  They know the contexts those tables ask for and no more, and draw nothing a table does not.
+- **The evaluator of what is written** (`server/items/loot_context.hpp`, `loot_table.hpp`, `item_modifier.hpp`, `predicates.hpp`) runs a tree a codec
+  has read: out of a line, out of a data pack - and out of the jar, where a line or a pack names one of its tables
+  (`jar_loot.hpp`: the jar's own files are in the program, `gen_loot_data.py`, each read when somebody first asks). It has every entry, function,
+  condition and number of 26.3 but those of environment attributes, and draws what vanilla draws, in vanilla's order: `ChestLoot` holds both
+  evaluators to the same golden file. Nothing it has read is a thread's own: a stack's components are bytes (never an `item::PatchId`), a name
+  stays a name until it is asked for.
+
+**It asks the world through `LootLevel`** and nothing else. The game's is `Game::Tables::Level` (`loot_level.cpp`), a test's `tests/unit/loot_world.hpp`:
+a new question is a virtual function there with an answer for "there is no such thing", and a new kind of condition, number or function
+a case in the reader and one in the evaluator, with a line in `tests/unit/commands/loot_test.cpp` and one in the probe. What a kind does not know it says
+by its name as it is read ("... is not read by this server yet"), never when it runs.
+
+**A context is `Game::Tables::Asked`**: it has the level, the source - `draws_of(table, seed)`: a seed that is not nought, else the table's
+`random_sequence` (`Shared`'s: held until the context is gone), else the level's own - and the parameters the caller sets, each where vanilla's
+`LootParams.Builder` sets it. Who needs one makes one: `holds` (`execute if predicate`), `selects` (a selector's `predicate=`), `loot`,
+`compute`, `/item`.
+
+**A pack's table in the place of the jar's.** Wherever the game draws from a row it asks `Tables::in_place_of` (by the jar's table),
+`in_place_of_row` (by the row) or `named` (by a name a tag has) first. With no packs that is one comparison of a version; with packs that change none of
+the jar's (`tables_changed_by`: those that are replaced, and those that lean on a table, a condition or a number that is) one more. A new place that draws
+from rows asks too, and hands on who breaks, kills or opens: a pack's table may ask what the jar's never did. A name that is neither a
+row's nor a pack's is run as the jar has it (a chest whose `LootTable` is a block's).
+
+**What it may cost.** Every roll, every round of a binomial and every stack is paid for out of one budget a context (`LootContext::pay`,
+`kMostRoundsOfALine`): what is behind the end is not made and `spent` is set, which a command says and a block, a mob or a chest does not. A table
+that comes back to itself ends there (`visited`), as in vanilla; packs whose names go round in a circle are not taken
+(`loot_problems`, for who reads the packs).
+
+**Maps** (`exploration_map`). Where one leads is a worker's search, as for the rows. A line that makes one, and a container that a pack's table
+fills, are put off until the answers are back and then carried out again from the beginning (`Tables::wait_for_maps`, `wait_for_chest`; the table's
+sequence is not moved on by what was only tried) - no more than sixteen maps each and sixty-four that wait. Anywhere else the stack stays the
+empty map it was.
+
+Held to a vanilla server by `compare.py records_probe -k loot_command` (and `loot_tables`, `loot_conditions`, `loot_modifiers`, `loot_numbers`,
+`loot_items`: `tools/vanilla/record_steps/loot.py`): tables, conditions and numbers whose outcome is no matter of chance. What a draw comes to
+is the golden file's.

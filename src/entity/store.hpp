@@ -376,6 +376,10 @@ struct Cold {
     // What its class does nothing with but keep it - what a zombie villager sold and had heard as a villager
     // (mob_zombie_villager.cpp) -: a compound, type and payload, of those entries of the tag it was made of. Empty: none.
     std::vector<u8> unread;
+    // Mob.lootTable and lootTableSeed ("DeathLootTable", "DeathLootTableSeed"): what it leaves when it dies in the place of its
+    // type's, by its name in full; empty: its type's.
+    std::string death_table;
+    i64 death_seed = 0;
     // What its classes show of themselves and none of the fields above is for: the words of gen::shown's values of its type
     // (Store::set_shown). Empty: every one is what it was made as.
     std::vector<i64> shown;

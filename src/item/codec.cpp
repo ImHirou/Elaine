@@ -15,6 +15,7 @@
 #include "proto/static_data.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_ENTITIES_HPP
 
 namespace item {
@@ -30,6 +31,8 @@ namespace {
 using Names = std::span<const std::string_view>;
 
 // DyeColor, Rarity, FireworkExplosion.Shape: StringRepresentable, by ordinal.
+constexpr std::string_view kOperations[] = {"add_value", "add_multiplied_base", "add_multiplied_total"};
+constexpr std::string_view kDisplays[] = {"default", "hidden", "override"};  // ItemAttributeModifiers.Display.Type
 constexpr std::string_view kDyes[] = {"white",      "orange", "magenta", "light_blue", "yellow", "lime",  "pink", "gray",
                                       "light_gray", "cyan",   "purple",  "blue",       "brown",  "green", "red",  "black"};
 constexpr std::string_view kRarities[] = {"common", "uncommon", "rare", "epic"};
@@ -822,6 +825,39 @@ Verdict from(u32 type, Tag t, Out& out) {
             }
             return kOk;
         }
+        case component::kAttributeModifiers: {  // ItemAttributeModifiers.CODEC: a list of {type, id, amount, operation, slot,
+                                                // display}
+            if (!t.collection()) return kBad;
+            out.varint(t.size());
+            for (const Tag e : t.elements()) {
+                if (e.type != nbt::kCompound) return kBad;
+                std::string attribute, id;
+                u32 operation, slot;
+                if (!as_identifier(e.get("type"), attribute) || !as_identifier(e.get("id"), id) || !e.get("amount").numeric() ||
+                    !as_enum(e.get("operation"), kOperations, operation) ||
+                    !optional(e, "slot", slot, 0u, [](Tag f, u32& v) { return as_enum(f, kSlotGroupNames, v); }))
+                    return kBad;
+                const auto* const all = proto::gen::attribute::kInfo;
+                const auto* const its =
+                    std::find_if(all, all + proto::gen::attribute::kCount, [&](const auto& a) { return a.name == attribute; });
+                if (its == all + proto::gen::attribute::kCount) return kBad;
+                out.varint(static_cast<u32>(its - all));
+                out.str(id);
+                u8 amount[8];
+                proto::put_f64(amount, e.get("amount").as_double());
+                out.bytes(amount);
+                out.varint(operation);
+                out.varint(slot);
+                const Tag display = e.get("display");
+                u32 shown = 0;
+                if (display && (display.type != nbt::kCompound || !as_enum(display.get("type"), kDisplays, shown))) return kBad;
+                out.varint(shown);
+                if (shown != 2) continue;
+                if (!display.get("value")) return kBad;
+                if (const Verdict v = text_from(display.get("value"), out); v != kOk) return v;
+            }
+            return kOk;
+        }
         case component::kCustomData:
         case component::kBucketEntityData: {  // CustomData.COMPOUND_TAG_CODEC: a compound, or its SNBT in a string
             if (t.type == nbt::kString) {
@@ -1351,6 +1387,28 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             put_tags(w, name, lines);
             break;
         }
+        case component::kAttributeModifiers: {
+            const u32 n = in.varint();
+            w.begin_list(name, n ? nbt::kCompound : nbt::kEnd, n);
+            for (u32 i = 0; i < n; ++i) {
+                w.put_string("type", proto::gen::attribute::kInfo[in.varint()].name);
+                w.put_string("id", take_str(in));
+                w.put_double("amount", in.f64());
+                w.put_string("operation", kOperations[in.varint()]);
+                if (const u32 slot = in.varint()) w.put_string("slot", kSlotGroupNames[slot]);
+                if (const u32 shown = in.varint()) {
+                    w.begin_compound("display");
+                    w.put_string("type", kDisplays[shown]);
+                    if (shown == 2) {
+                        const Stored text = take_tag(in);
+                        w.put_raw("value", text.type, text.payload);
+                    }
+                    w.end_compound();
+                }
+                w.end_compound();
+            }
+            break;
+        }
         case component::kEntityData:
         case component::kBlockEntityData:
             w.entry(passed_on(nbt::kCompound), name);
@@ -1697,6 +1755,27 @@ Verdict tag_component(u32 type, Tag t, base::ByteBuf& out) {
     return v == kOk ? finish_tag(built, out) : v;
 }
 
+const std::string_view kSlotGroupNames[kSlotGroups] = {"any",   "mainhand", "offhand", "hand", "feet",  "legs",
+                                                       "chest", "head",     "armor",   "body", "saddle"};
+u32 slots_of_group(u32 group) {
+    constexpr auto bit = [](u32 slot) { return 1u << slot; };
+    constexpr u32 kHands = bit(equip::kMainhand) | bit(equip::kOffhand);
+    // EquipmentSlot.isArmor: HUMANOID_ARMOR and ANIMAL_ARMOR - a horse's too, and no saddle
+    constexpr u32 kArmor = bit(equip::kFeet) | bit(equip::kLegs) | bit(equip::kChest) | bit(equip::kHead) | bit(equip::kBody);
+    constexpr u32 kSlots[kSlotGroups] = {~0u,
+                                         bit(equip::kMainhand),
+                                         bit(equip::kOffhand),
+                                         kHands,
+                                         bit(equip::kFeet),
+                                         bit(equip::kLegs),
+                                         bit(equip::kChest),
+                                         bit(equip::kHead),
+                                         kArmor,
+                                         bit(equip::kBody),
+                                         bit(equip::kSaddle)};
+    return group < kSlotGroups ? kSlots[group] : 0;
+}
+
 std::string_view component_name(u32 type) { return component::kNames[type]; }
 
 u32 find_component(std::string_view name) {
@@ -1808,9 +1887,13 @@ u32 hash_compound(const u8*& p, bool passed, const std::pair<u32, u32>* first = 
     if (first) entries.push_back(*first);
     while (const u8 type = *p++) {
         const u16 len = load_be16(p);
-        const u32 key = hash_string({reinterpret_cast<const char*>(p + 2), len});
+        const std::string_view name{reinterpret_cast<const char*>(p + 2), len};
         p += 2 + len;
-        entries.emplace_back(key, hash_payload(type, p, passed));
+        // What a click hands on is a tag passed on as it is, in a text that is none: ClickEvent.Custom's `payload`
+        // (ExtraCodecs.NBT) and, of a dialog that a click opens, CustomAll's `additions` (CompoundTag.CODEC) - their bytes are
+        // bytes. (By their names: a text is kept as its tag. No Codec has a boolean, or a map with one in it, under either.)
+        const bool handed_on = name == "payload" || name == "additions";
+        entries.emplace_back(hash_string(name), hash_payload(type, p, passed || handed_on));
     }
     std::sort(entries.begin(), entries.end());
     Crc h;
@@ -2231,6 +2314,17 @@ void stack_to_nbt(const ItemStack& stack, nbt::Writer& w) {
     if (!stack.patch()) return;
     w.begin_compound("components");
     patch_to_nbt(stack.patch(), w);
+    w.end_compound();
+}
+
+Verdict template_from_nbt(Tag tag, base::ByteBuf& out) {
+    Out to{out};
+    return template_from(tag, to);
+}
+void template_to_nbt(std::span<const u8> value, nbt::Writer& w, std::string_view name) {
+    Reader in(value.data(), value.size());
+    w.begin_compound(name);
+    template_to(in, w);
     w.end_compound();
 }
 

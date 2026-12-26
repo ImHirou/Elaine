@@ -191,6 +191,20 @@ void Game::tell_team(Tell::Audience audience, std::string_view team, const Uuid&
     say(MailKind::kTell, head, what);
 }
 
+// A player's words to its team, for those of this game's who are of it: the line is begun once.
+void Game::Teams::hear_words(Game& g, std::span<const u8> rest) {
+    g.follow_teams();  // (as below)
+    TeamTell whom;
+    if (rest.size() < sizeof whom) return;
+    std::memcpy(&whom, rest.data(), sizeof whom);
+    rest = rest.subspan(sizeof whom);
+    if (whom.name_len > rest.size()) return;
+    const std::string_view name{reinterpret_cast<const char*>(rest.data()), whom.name_len};
+    if (!g.begin_heard_chat(rest.subspan(whom.name_len), chat::Relay::Reach::kSome)) return;
+    for (u32 pi = 0; pi < g.players_.size(); ++pi)
+        if (const u32 its = g.team_of(pi); its != 0 && g.team_name(its) == name) g.chat_one(pi);
+}
+
 void Game::Teams::hear(Game& g, u32 pi, u8 audience, std::span<const u8> rest) {
     g.follow_teams();  // (whoever says it to them may have joined them to the team in the same tick)
     TeamTell whom;
@@ -204,7 +218,10 @@ void Game::Teams::hear(Game& g, u32 pi, u8 audience, std::span<const u8> rest) {
     const bool of = its != 0 && g.team_name(its) == name;
     if (of == (audience == Tell::kOthersShown)) return;
     if (g.players_[pi].uuid == Uuid{whom.but_hi, whom.but_lo}) return;
-    if (audience == Tell::kTeamChat) return g.chat_one(pi, what);
+    if (audience == Tell::kTeamChat) {  // (to one who was on the way when its team heard it: hear_words)
+        if (g.begin_heard_chat(what, chat::Relay::Reach::kLate)) g.chat_one(pi);
+        return;
+    }
     const u8 chat = g.chat_visibility_[pi];
     if (audience == Tell::kTeamChatFull ? chat != sb::ClientInformation::kChatFull : chat == sb::ClientInformation::kChatHidden)
         return;
@@ -248,13 +265,13 @@ i32 Game::Teams::message(Game& g, u32 row, const ChatMessage& m, const Text& sen
     if (receivers + away == 0) return 0;
     if (row < np) g.send_chat(row, m, reg::chat_type::kTeamMsgCommandOutgoing, sender, &team);
     if (receivers + away > (row < np)) {
-        g.encode_chat(m, reg::chat_type::kTeamMsgCommandIncoming, sender, &team);
+        g.encode_chat(m, reg::chat_type::kTeamMsgCommandIncoming, sender, &team, chat::Relay::Reach::kSome);
         for (u32 pi = 0; pi < np; ++pi)
             if (pi != row && g.team_of(pi) == its) g.deliver_chat(pi, m.system());
         if (m.system())
             g.tell_team(Tell::kTeamChatFull, g.team_name(its), {}, {g.scratch_.data, g.scratch_.len});
         else
-            g.tell_team(Tell::kTeamChat, g.team_name(its), {}, {g.chat_tail_.data, g.chat_tail_.len});
+            g.tell_team(Tell::kTeamChat, g.team_name(its), {}, g.chat_relay_.record());
     }
     return receivers + away;
 }
