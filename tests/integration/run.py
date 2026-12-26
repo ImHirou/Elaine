@@ -113,6 +113,8 @@ class Server:
                 "natural-health-regeneration": "false", "spawn-mobs": "false",
                 "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
+        # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
+        opts.update(args.pop("options", {}))
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         opts = {k: v for k, v in opts.items() if v is not None}     # (None: the server's own default)
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick

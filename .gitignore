@@ -13,6 +13,7 @@ __pycache__/
 
 # What a server started from the source tree leaves behind
 /server.properties
+/elaine.json
 /ops.json
 /logs/
 /world/

@@ -68,6 +68,7 @@
 #include "server/mobs/raids.hpp"
 #include "server/mobs/spawning.hpp"
 #include "server/note.hpp"
+#include "server/packs/library.hpp"
 #include "server/precipitation.hpp"
 #include "server/records/deeds.hpp"
 #include "server/records/records.hpp"
@@ -224,6 +225,7 @@ class Game {
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
     struct Borders;  // /worldborder (server/world_border.hpp)
+    struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -5987,6 +5989,8 @@ class Game {
     // What the server has one of and this game writes in the tick it needs it: the random sequences,
     // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
     Shared& shared_;
+    // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
+    std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
     u32 dimension_;

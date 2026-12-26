@@ -27,6 +27,7 @@
 
 #include "base/types.hpp"
 #include "server/access.hpp"
+#include "server/commands/stopwatches.hpp"
 #include "server/names.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
@@ -90,6 +91,9 @@ class Shared {
     Door& door() { return door_; }
     Names& names() { return names_; }
 
+    // The stopwatches of `/stopwatch`, behind a mutex of their own.
+    Stopwatches& stopwatches() { return stopwatches_; }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -107,6 +111,7 @@ class Shared {
     Scoreboard scoreboard_;
     Door door_;
     Names names_;
+    Stopwatches stopwatches_;
 };
 
 }  // namespace server
