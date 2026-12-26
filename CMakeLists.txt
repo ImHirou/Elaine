@@ -381,6 +381,7 @@ add_library(core STATIC
   src/text/nbt_text.cpp
   src/crypto/cfb8.cpp
   src/crypto/auth.cpp
+  src/crypto/hmac.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
@@ -494,6 +495,7 @@ add_library(core STATIC
   src/entity/riding.cpp
   src/entity/tracker.cpp
   src/server/login/prelogin.cpp
+  src/server/login/forwarding.cpp
   src/server/blocks/block_entity.cpp
   src/server/save/import.cpp
   src/server/save/import_structures.cpp
@@ -598,6 +600,7 @@ if(MC_TESTS)
       tests/unit/workers_test.cpp
       tests/unit/platform_test.cpp
       tests/unit/options_test.cpp
+      tests/unit/proxy_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
       tests/unit/dimensions_test.cpp

@@ -148,6 +148,21 @@ struct LoginFinished {
     }
 };
 
+// ClientboundCustomQueryPacket: the question's number, a channel, and whatever is asked there. (No client knows a channel:
+// ClientHandshakePacketListenerImpl.handleCustomQuery answers with nothing. A proxy knows its own.)
+struct CustomQuery {
+    static constexpr u32 kId = ids::login::cb::kCustomQuery;
+    u32 question;
+    std::string_view channel;
+    std::span<const u8> data;
+    usize bound() const { return kVarIntMaxBytes + str_bound(channel) + data.size(); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, question);
+        p = put_str(p, channel);
+        return put_bytes(p, data.data(), data.size());
+    }
+};
+
 // ---------------------------------------------------------------- configuration
 struct ConfigBrand {  // custom_payload minecraft:brand
     static constexpr u32 kId = ids::configuration::cb::kCustomPayload;
@@ -2106,10 +2121,10 @@ struct Handshake {
     std::string_view host;
     u16 port;
     u32 intent;  // 1 status, 2 login, 3 transfer
-    static Handshake decode(Reader& r) {
+    static Handshake decode(Reader& r, u32 most_host = 255) {
         Handshake h;
         h.protocol = r.varint();
-        h.host = r.utf(255);
+        h.host = r.utf(most_host);
         h.port = r.be16();
         h.intent = r.varint();
         return h;
@@ -2135,6 +2150,20 @@ struct EncryptionResponse {
         e.secret = r.byte_array(512);
         e.challenge = r.byte_array(512);
         return e;
+    }
+};
+
+// ServerboundCustomQueryAnswerPacket: the number of the question, and - writeNullable - the answer, if it was understood.
+struct CustomQueryAnswer {
+    u32 question;
+    bool understood;
+    std::span<const u8> data;
+    static CustomQueryAnswer decode(Reader& r) {
+        CustomQueryAnswer a;
+        a.question = r.varint();
+        a.understood = r.boolean();
+        a.data = r.bytes(r.remaining());
+        return a;
     }
 };
 

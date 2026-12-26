@@ -23,9 +23,18 @@ namespace {
 #define FIELD(member) [](Options& o) -> auto& { return o.member; }
 
 constexpr OptionRow kRows[] = {
-    {"dimensions.nether", FIELD(dimensions.nether)},     {"dimensions.end", FIELD(dimensions.end)},
-    {"players.statistics", FIELD(players.statistics)},   {"players.advancements", FIELD(players.advancements)},
+    {"dimensions.nether", FIELD(dimensions.nether)},
+    {"dimensions.end", FIELD(dimensions.end)},
+    {"players.statistics", FIELD(players.statistics)},
+    {"players.advancements", FIELD(players.advancements)},
     {"players.recipe_book", FIELD(players.recipe_book)},
+    {"proxy.mode", FIELD(proxy.mode), "none|velocity|bungeecord|bungeeguard"},
+    {"proxy.online_mode", FIELD(proxy.online_mode)},
+    {"proxy.secret", FIELD(proxy.secret)},
+    {"proxy.secret_file", FIELD(proxy.secret_file)},
+    {"proxy.tokens", FIELD(proxy.tokens)},
+    {"proxy.trusted", FIELD(proxy.trusted)},
+    {"proxy.haproxy", FIELD(proxy.haproxy)},
 };
 #undef FIELD
 
