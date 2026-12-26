@@ -33,6 +33,11 @@ struct Options {
         bool hunger = true;         // whether anybody gets hungry (docs/conventions/hunger.md)
         bool join_messages = true;  // "Steve joined the game", "Steve left the game"
     } players;
+    // What comes to the disk. Without `world` the world is read and nothing of it is written, nor is it held against another
+    // server that does the same; without `players` nobody's file is read or written, and whoever comes is new.
+    struct {
+        bool world = true, players = true;
+    } saving;
     struct {
         bool think = true;     // whether mobs are asked what they want (docs/conventions/mob-ai.md, "Who dozes")
         i32 awake_within = 0;  // ...of how many blocks from a player; 0: everywhere

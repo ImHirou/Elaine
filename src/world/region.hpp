@@ -57,8 +57,8 @@ struct RegionFile {
 
     // Open `path`; with `create`, make an empty region if there is no file. False with `err` set
     // when it cannot be opened or is not a region file. A missing file without `create`: false,
-    // err empty.
-    bool open(const std::string& path, bool create, std::string& err);
+    // err empty. Without `writes` it is read and no more: one with nothing in it is as good as none.
+    bool open(const std::string& path, bool create, std::string& err, bool writes = true);
     void close();
 
     // One chunk to store: `raw` is deflated and written to free sectors.

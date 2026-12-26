@@ -613,6 +613,7 @@ if(MC_TESTS)
       tests/unit/reactor_cipher_test.cpp
       tests/unit/reactor_wake_test.cpp
       tests/unit/dimensions_test.cpp
+      tests/unit/dims_test.cpp
       tests/unit/bars_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp

@@ -173,6 +173,7 @@ struct ReactorConfig {
     u32 recv_bufs = 2048;  // io_uring: provided-buffer ring entries (power of two)
     u32 recv_buf_size = 2048;
     u32 owners = 2;                     // the hub and the games: a port each
+    u32 there = ~0u;                    // ...of those that there are, a bit each: one that is not has no port
     u32 inbound_ring_bytes = 8u << 20;  // of a game's port: four times the largest body, at the least
     u32 hub_ring_bytes = 1u << 20;      // of the hub's: joins, and what little a connection sends before a game has it
     u64 prelogin_timeout_ns = 30ull * 1'000'000'000ull;
@@ -462,7 +463,7 @@ class Reactor {
     base::BufPool pool_;                          // reactor-owned buffers (pre-play output)
     u16 listen_port_ = 0;
 
-    std::vector<std::unique_ptr<Port>> ports_;  // by owner
+    std::vector<std::unique_ptr<Port>> ports_;  // by owner; none of one that is not there (ReactorConfig::there)
 
     std::mutex task_mu_;
     std::vector<std::function<void()>> tasks_;

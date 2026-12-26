@@ -399,7 +399,7 @@ def _stats_kept(path: str) -> tuple[bytes, int, int, dict]:
     client has for them. (What stands ahead of all that is of any length: the place is the one where both agree on that number.)"""
     with open(path, "rb") as f:
         kept = f.read()
-    assert kept[0] == 18, kept[0]
+    assert kept[0] == PLAYER_VERSION, kept[0]
     found = []
     for at in range(1, len(kept) - 5):
         r = mc.Reader(kept)

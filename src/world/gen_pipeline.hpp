@@ -86,6 +86,8 @@ class GenPipeline {
     // How much may be kept that nobody has asked for, and for how many ticks.
     void set_budget(usize bytes) { budget_ = bytes; }
     void set_keep(u64 ticks) { keep_ = ticks; }
+    // Everything that nobody has asked for, at once.
+    void drop_kept();
 
     usize waiting() const { return requests_.size(); }  // chunks asked for and not made yet
     u32 running() const { return running_; }            // tasks out with the workers

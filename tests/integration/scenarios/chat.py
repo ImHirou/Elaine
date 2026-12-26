@@ -700,6 +700,8 @@ def chat_behind_a_proxy():
         a, b = (_proxy_velocity(srv, _proxy_signed(_proxy_said(name, "203.0.113.7", props=[]))) for name in ("Alice", "Bob"))
         comes = threading.Thread(target=lambda: _chat_joins(a, mock, "Alice", online=False))
         comes.start()
+        while a.state == "handshake":
+            time.sleep(0.005)
         p = srv.client()        # (the server answers others meanwhile)
         p.handshake(1)
         p.send("status_request")
