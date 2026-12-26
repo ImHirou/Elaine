@@ -1280,7 +1280,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement ||
+                   n.type == Type::kAdvancement || n.type == Type::kStorage ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

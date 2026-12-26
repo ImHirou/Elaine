@@ -123,4 +123,32 @@ void Files::write_done(base::Task& t) {
     delete job;
 }
 
+bool file_there(const std::string& path, std::vector<u8>& bytes) {
+    bytes.clear();
+    const base::File file = base::open_file(path.c_str(), base::kOpenRead);
+    if (file == base::kNoFile) return !base::file_missing();
+    const i64 size = base::file_size(file);
+    if (size > 0) bytes.resize(static_cast<usize>(size));
+    if (size > 0 && !base::pread_all(file, bytes.data(), bytes.size(), 0)) bytes.clear();
+    base::close_file(file);
+    return true;
+}
+
+void set_aside(const std::string& path, const char* then) {
+    // (The first that was moved aside stays the first: a second one stands beside it.)
+    const auto there = [](const std::string& name) {
+        const base::File f = base::open_file(name.c_str(), base::kOpenRead);
+        if (f == base::kNoFile) return !base::file_missing();
+        base::close_file(f);
+        return true;
+    };
+    std::string aside = path + ".unreadable";
+    for (u32 n = 2; there(aside); ++n) aside = path + ".unreadable-" + std::to_string(n);
+    if (base::replace_file(path.c_str(), aside.c_str()))
+        LOG_ERROR("%s is not a file this server reads: it is %s now, and %s", path.c_str(), aside.c_str(), then);
+    else
+        LOG_ERROR("%s is not a file this server reads, and cannot be moved aside (%s): %s", path.c_str(),
+                  base::file_error().c_str(), then);
+}
+
 }  // namespace server

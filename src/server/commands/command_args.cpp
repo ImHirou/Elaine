@@ -1346,6 +1346,7 @@ bool path_node(Reader& r, bool first, nbt::Path::Node& node, Error& err) {
     // readObjectNode
     if (name.empty()) return invalid();
     node.name = mutf8(name);
+    if (node.name.size() > nbt::kMaxStringBytes) return invalid();  // (no tag can be saved with such a name: writeUTF throws)
     node.kind = Node::kChild;
     if (r.can_read() && r.peek() == '{') {
         node.kind = Node::kMatchObject;
@@ -1377,6 +1378,13 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
             }
         }
     }
+    // "nodeToOriginalPosition.put(node, ...)": a map by the node itself, and every "[]" is one (AllElementsNode.INSTANCE) - so each
+    // of them ends, where an error names it, where the last one does.
+    u32 last_all = 0;
+    for (const nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) last_all = n.end;
+    for (nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) n.end = last_all;
     out.text.assign(line.substr(cursor, r.at - cursor));
     cursor = r.at;
     return true;

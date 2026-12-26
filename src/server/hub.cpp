@@ -850,7 +850,7 @@ void Hub::on_world(const WorldState& state) {
     write_world();
     // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,
     // while no game writes one: once an autosave, then; and behind each that stops, whose last counts are in it.
-    if (state.dimension == kOverworldDimension || stopping_) write_scoreboard();
+    if (state.dimension == kOverworldDimension || stopping_) write_scoreboard(), write_storages();
 }
 
 // world.json: what the world was opened with, the spawn it has now, what each game last handed
@@ -873,6 +873,14 @@ void Hub::write_scoreboard() {
     const std::string path = scoreboard_file(info_.dir);
     if (UNLIKELY(files_.failed(path))) shared_.scoreboard().unsaved();
     if (base::ByteBuf board; shared_.scoreboard().save(board)) files_.write(path, {board.data, board.len});
+}
+
+// storages.bin, likewise (server/commands/storages.hpp).
+void Hub::write_storages() {
+    if (info_.dir.empty()) return;
+    const std::string path = storages_file(info_.dir);
+    if (UNLIKELY(files_.failed(path))) shared_.storages().unsaved();
+    if (base::ByteBuf all; shared_.storages().save(all)) files_.write(path, {all.data, all.len});
 }
 
 // ---------------------------------------------------------------------------- conducting

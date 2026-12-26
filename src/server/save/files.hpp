@@ -69,4 +69,11 @@ class Files {
     std::unordered_set<std::string> failed_;
 };
 
+// ---- a file of the server's own that is read as the world opens, by the thread that opens it, before there is a game
+// (scoreboard.bin, storages.bin). What it holds; false: there is no such file. One that is there and cannot be read has nothing.
+bool file_there(const std::string& path, std::vector<u8>& bytes);
+// One that is there and is none of ours - a later version's, one that names a block there is no more, a disk that fails - is
+// somebody's all the same: it is moved aside, and nothing is written over it. `then`: what that comes to, for the log.
+void set_aside(const std::string& path, const char* then);
+
 }  // namespace server

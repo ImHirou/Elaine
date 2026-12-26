@@ -189,6 +189,7 @@ class Hub {
     void on_world(const WorldState& state);
     void write_world();
     void write_scoreboard();
+    void write_storages();
 
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);

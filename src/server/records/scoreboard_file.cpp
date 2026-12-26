@@ -15,8 +15,6 @@
 // A name, a component: VarInt how many bytes, the bytes. A format: u8 kind; of one that has a tag, that, as a component stands.
 // Everything stands in the order vanilla's tables are written in and read again (their streams), so that what comes in the order
 // of a table - the sidebar's packets, `objectives list` - is in the same order after a restart as it is there.
-#include "base/log.hpp"
-#include "base/platform.hpp"
 #include "nbt/snbt.hpp"
 #include "server/records/scoreboard_state.hpp"
 #include "server/save/files.hpp"
@@ -371,37 +369,12 @@ u32 Scoreboard::Held::import(nbt::Tag packed) {
 
 std::string scoreboard_file(const std::string& world_dir) { return world_dir + "/scoreboard.bin"; }
 
-// One that is there and cannot be read - a later version's, one that names a block there is no more, a disk that fails - is
-// somebody's all the same: it is moved aside, and nothing is written over it.
 void load_scoreboard(const std::string& world_dir, Scoreboard& board) {
     if (world_dir.empty()) return;
     const std::string path = scoreboard_file(world_dir);
-    const base::File file = base::open_file(path.c_str(), base::kOpenRead);
-    if (file == base::kNoFile && base::file_missing()) return;
     std::vector<u8> bytes;
-    bool whole = false;
-    if (file != base::kNoFile) {
-        const i64 size = base::file_size(file);
-        if (size > 0) bytes.resize(static_cast<usize>(size));
-        whole = size > 0 && base::pread_all(file, bytes.data(), bytes.size(), 0);
-        base::close_file(file);
-    }
-    if (whole && Scoreboard::Held(board).read(bytes)) return;
-    // (The first that was moved aside stays the first: a second one stands beside it.)
-    const auto there = [](const std::string& name) {
-        const base::File f = base::open_file(name.c_str(), base::kOpenRead);
-        if (f == base::kNoFile) return !base::file_missing();
-        base::close_file(f);
-        return true;
-    };
-    std::string aside = path + ".unreadable";
-    for (u32 n = 2; there(aside); ++n) aside = path + ".unreadable-" + std::to_string(n);
-    if (base::replace_file(path.c_str(), aside.c_str()))
-        LOG_ERROR("%s is not a file this server reads: it is %s now, and the scoreboard begins empty", path.c_str(),
-                  aside.c_str());
-    else
-        LOG_ERROR("%s is not a file this server reads, and cannot be moved aside (%s): the scoreboard begins empty", path.c_str(),
-                  base::file_error().c_str());
+    if (!file_there(path, bytes)) return;
+    if (!Scoreboard::Held(board).read(bytes)) set_aside(path, "the scoreboard begins empty");
 }
 
 }  // namespace server
