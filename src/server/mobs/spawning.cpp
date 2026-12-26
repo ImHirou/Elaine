@@ -296,7 +296,8 @@ void Game::tick_spawning() {
         spawn_near(cell);
         if (!cell.near_count) continue;  // anyPlayerCloseEnoughForSpawningInternal
         // ServerChunkCache.tickSpawningChunk. (Its "chunk.incrementInhabitedTime()": count_inhabited.)
-        if (!chunk->sim_refs) continue;  // ServerLevel.canSpawnEntitiesInChunk: it ticks its entities
+        // ServerLevel.canSpawnEntitiesInChunk: it ticks its entities, and all of it is within the world border.
+        if (!chunk->sim_refs || UNLIKELY(!world_.border().within_chunk(chunk->x, chunk->z))) continue;
         for (u32 left = open; left; left &= left - 1) {
             const u32 c = static_cast<u32>(std::countr_zero(left));
             // SpawnState.canSpawnForCategoryLocal: a player near the chunk who has fewer than a cap of them.
@@ -384,7 +385,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             const world::Chunk* in = &chunk;
             if (cx != chunk.x || cz != chunk.z) {
                 in = world_.find(cx, cz);
-                if (!in || !in->ticking || !in->sim_refs) continue;
+                if (!in || !in->ticking || !in->sim_refs || UNLIKELY(!world_.border().within_chunk(cx, cz))) continue;
             }
             const u32 biome = biome_at(x, y, z);
             const sp::List* list = spawns_at(*in, category, pos, biome);

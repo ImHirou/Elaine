@@ -90,7 +90,7 @@ Game::Used Game::use_spawn_egg(u32 pi, const ItemStack& held) {
     const EggType egg = egg_type(held);
     if (!egg.ok || !can_spawn(egg.type)) return Used::kPass;  // "!type.canSpawn(level)": FAIL
     if (world::block_info_of(world_.block(hit.x, hit.y, hit.z)).kind != gen::block_kind::kLiquid) return Used::kPass;
-    // (Level.mayInteract, Player.mayUseItemAt: no spawn protection here, and everyone may build.)
+    if (UNLIKELY(!may_interact({hit.x, hit.y, hit.z}))) return Used::kPass;  // (FAIL. Player.mayUseItemAt: everyone may build)
     const Used used = hatch_egg(pi, held, egg, {hit.x, hit.y, hit.z}, false, false);
     if (used == Used::kSuccess) award_stat(pi, stat::used(held.item()));
     return used;

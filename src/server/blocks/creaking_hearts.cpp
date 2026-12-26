@@ -50,7 +50,6 @@ constexpr i32 kHurtParticleTicks = 50;                 // HURT_CALL_PARTICLE_TIC
 constexpr i64 kGracePeriod = 30;                       // TICKS_GRACE_PERIOD
 constexpr u32 kResinDepth = 2, kResinCount = 64;       // MAX_DEPTH, MAX_COUNT
 constexpr i32 kOrange = 16545810, kGray = 6250335;     // Creaking.CREAKING_ORANGE, CREAKING_GRAY
-constexpr double kBorder = 29999984.0;                 // WorldBorder, of which this server has the one it is made as
 constexpr u8 kPoof = 60;                               // "level.broadcastEntityEvent(creaking, 60)"
 
 // CreakingHeartState, as the state's index has it.
@@ -313,7 +312,7 @@ void Game::tick_hearts() {
         if (gadget == kNone) continue;
         const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (awakeness(state) != kUprooted) heart_tick(gadget, pos, state);
     }
@@ -417,7 +416,7 @@ u32 Game::spawn_protector(BlockPos pos) {
         const i32 dx = static_cast<i32>(random_int(2 * kSpawnRangeXz + 1)) - kSpawnRangeXz;  // Mth.randomBetweenInclusive
         const i32 dz = static_cast<i32>(random_int(2 * kSpawnRangeXz + 1)) - kSpawnRangeXz;
         BlockPos at{pos.x + dx, pos.y + kSpawnRangeY, pos.z + dz};
-        if (!(at.x >= -kBorder && at.x < kBorder && at.z >= -kBorder && at.z < kBorder)) continue;  // WorldBorder.isWithinBounds
+        if (UNLIKELY(!in_border(at))) continue;  // "level.getWorldBorder().isWithinBounds(searchPos)"
         // (Vanilla has a chunk loaded that is not: a heart ticks only in the middle of others, and sixteen blocks are one.)
         if (!world_.find(at.x >> 4, at.z >> 4) || !finds_ground(at)) continue;
         const double x = static_cast<double>(at.x) + 0.5, y = static_cast<double>(at.y), z = static_cast<double>(at.z) + 0.5;

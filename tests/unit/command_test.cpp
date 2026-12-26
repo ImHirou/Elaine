@@ -339,6 +339,12 @@ TEST(CommandArguments, Coordinates) {
     EXPECT_EQ(c.c[0].value, 1.0);
     EXPECT_EQ(c.c[1].value, -0.5);
     EXPECT_EQ(c.c[2].value, 3.0);
+    // ...and in a vec2, which is x and z: its height is the source's own.
+    EXPECT_EQ(coords("1 ~-3 rest", cmd::Type::kVec2, &c), "ok 5");
+    EXPECT_EQ(c.c[0].value, 1.5);
+    EXPECT_TRUE(!c.c[0].relative && c.c[1].relative && c.c[2].relative);
+    EXPECT_EQ(c.c[1].value, 0.0);
+    EXPECT_EQ(c.c[2].value, -3.0);
     EXPECT_EQ(coords("90 ~-10", cmd::Type::kRotation, &c), "ok 7");
     EXPECT_EQ(c.c[0].value, 90.0);
     EXPECT_TRUE(c.c[1].relative);

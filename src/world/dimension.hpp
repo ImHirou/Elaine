@@ -35,6 +35,7 @@
 
 #include "base/buf.hpp"
 #include "base/workers.hpp"
+#include "world/border.hpp"
 #include "world/chunk.hpp"
 #include "world/chunk_map.hpp"
 #include "world/generator.hpp"
@@ -86,6 +87,10 @@ class Dimension {
     u32 sections() const { return sections_; }
     bool has_skylight() const { return has_sky_; }
     const Layout& layout() const { return layout_; }
+    // Level.getWorldBorder: here, because whoever asks about blocks asks it too. The game moves it, and says so to whom it
+    // concerns (server/world_border.cpp).
+    const Border& border() const { return border_; }
+    Border& border() { return border_; }
     // Whether a block whose collision shape reaches out of its own cell (a fence, a wall: 1.5
     // blocks tall) may be anywhere in this dimension. Only then does a collision query have to
     // read the cells beside its box; never cleared.
@@ -363,6 +368,7 @@ class Dimension {
     bool has_sky_;
     bool fast_lava_, water_evaporates_;
     Layout layout_;
+    Border border_;
     bool large_shapes_ = false, entity_blocks_ = false;
     MovingShape moving_shape_ = nullptr;
     mutable u64 shapes_asked_ = 0;

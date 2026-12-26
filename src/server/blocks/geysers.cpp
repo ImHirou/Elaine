@@ -255,7 +255,7 @@ void Game::tick_geysers() {
         Gadget& g = gadgets_[id];
         const BlockPos pos{g.x, g.y, g.z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;  // Level.shouldTickBlocksAt
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;  // Level.shouldTickBlocksAt
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         const u32 which = geyser_state(state);
         if (which == kDry) continue;

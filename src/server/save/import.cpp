@@ -828,6 +828,40 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         if (const nbt::Tag v = said.get("spawn_delay"); v.numeric()) info.kept.trader.spawn_delay = v.as_int();
         if (const nbt::Tag v = said.get("spawn_chance"); v.numeric()) info.kept.trader.spawn_chance = v.as_int();
     }
+    // The world borders (WorldBorder's saved data, a dimension's own: WorldBorder.Settings' codec, whose fields have to be there,
+    // all of them - of a file that is not so vanilla makes a new border).
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        std::vector<u8> border_bytes;
+        nbt::Doc border_doc;
+        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/world_border.dat",
+                         border_bytes, border_doc))
+            continue;
+        const nbt::Tag said = border_doc.root().get("data");
+        world::BorderSettings border;
+        bool whole = true;
+        // (A tag that is not there has no payload to be read.)
+        const auto real = [&](const char* name, double& to) {
+            const nbt::Tag v = said.get(name);
+            if (v.numeric())
+                to = v.as_double();
+            else
+                whole = false;
+        };
+        const auto number = [&](const char* name, auto& to) {
+            const nbt::Tag v = said.get(name);
+            if (v.numeric())
+                to = static_cast<std::remove_reference_t<decltype(to)>>(sizeof to == 8 ? v.as_long() : v.as_int());
+            else
+                whole = false;
+        };
+        real("center_x", border.center_x), real("center_z", border.center_z);
+        real("damage_per_block", border.damage_per_block), real("safe_zone", border.safe_zone);
+        number("warning_blocks", border.warning_blocks), number("warning_time", border.warning_time);
+        real("size", border.size), number("lerp_time", border.lerp_time), real("lerp_target", border.lerp_target);
+        whole = whole && std::fabs(border.center_x) <= world::Border::kMaxCenter &&
+                std::fabs(border.center_z) <= world::Border::kMaxCenter;
+        if (whole) info.kept.borders[d] = border;
+    }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
     // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
     // of this one.)

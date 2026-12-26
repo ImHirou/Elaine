@@ -78,6 +78,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
 | The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The world border (`world_.border()`: a level's own in vanilla too), kept in `WorldKept::borders` | its game | never see it; where a world's spawn is that it leaves out, the game that spawn is in tells them (`Setting::kSpawnMoved`, `Game::spawn_moved_`: `world-border.md`) |
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
 | A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
@@ -400,7 +401,7 @@ is put.
   that goes into the end or out of it in the tick it lands in is a block on this side all the same, and falls on the other
   too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) The three game rules a portal
   asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
-  enter), and so is the border (29999984). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  enter). It is the count as it was that is held against them ("portalTime++ >= ..."): of
   80 the eighty-first tick in the portal takes a player, of none the first.
 - **Who may go** is asked twice: `can_use_portal` before anything counts (it lives, does not sleep, and rides nothing: who does
   goes where that goes; the types that answer for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and
@@ -409,7 +410,8 @@ is put.
 - **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an
   `Arrival` of the portal's kind. An entity goes through the hub as a player does (`MailKind::kCross`,
   `kCrossed`: `Crossers`, each the bytes a chunk keeps of it and its `Arrival`).
-- **The game it arrives in finds the place** (`Game::find_place`: placed, waits, bounces, goes on). What the
+- **The game it arrives in finds the place** (`Game::find_place`: placed, waits, bounces, goes on), and holds it within its
+  own world border (`WorldBorder.clampToBounds` of the level that is gone to). What the
   place needs of the world is asked for, and the traveller waits *whole* - neither a player nor an entity yet: a
   player's stays in `arrivals_` (what everyone hears meanwhile is owed to it, a kick or a word of the hub for its
   connection is held in the `Traveller`), an entity's in `came_across_`. A place that needs blocks *changed* - a new
@@ -424,7 +426,7 @@ is put.
 - **A new portal** is `PortalForcer.createPortal` read for read (`create_portal`), down to what a vanilla server
   does not know: a column's height is asked before a block of it is read, and a chunk nothing holds has none
   (`Level.getHeight`), so the first column of every such chunk is passed by - `Arrival::had` is which of the
-  sixteen chunks were held (`chunk_held`: a player within the view distance, or a portal's ticket) when the
+  sixteen chunks were held (`chunk_held`: a player within the view distance and two chunks more, or a portal's ticket) when the
   traveller came, before any was asked for. `PortalShape.findCollisionFreePosition` is `collision_free_position`.
 - **A portal's ticket** (`PLACE_PORTAL_TICKET`: 300 ticks, three chunks about) is a row of `tickets_`, which
   `tend_chunks` asks as it asks the players' views.
@@ -448,7 +450,7 @@ is put.
 - **A gateway in the end that has no exit yet** finds one (`find_gateway_exit`, `server/end/gateways.cpp`; `end.md`): who
   goes in waits in `locals_` as a `kGatewayWithoutExit` until it is there, and is then a `kGateway` like any other. In
   any other dimension such a gateway takes nothing, as in vanilla.
-- **Left out**: the world border as anything but its default; an import's portals, which the index
+- **Left out**: an import's portals, which the index
   learns as their chunks are first read (`index_portals`) - until then a portal that leads there builds a new
   one.
 - **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`

@@ -19,7 +19,7 @@
 //
 // What is elsewhere: a firework rocket (server/entities/fireworks.cpp), a trident (tridents.cpp), a fishing hook (fishing.cpp),
 // a wind charge, a ghast's fireball, and how a blow throws those back (wind_charges.cpp), a wither's skull
-// (server/mobs/wither_skulls.cpp). What is NOT here: the world border.
+// (server/mobs/wither_skulls.cpp).
 #include <algorithm>
 #include <cmath>
 
@@ -576,9 +576,7 @@ void Game::arrow_meets(u32 slot, u32 row, const double from[3], const double to[
             if (!(margin > 0.0f) || !world::clip_box(world::inflated(box, wide, wide, wide), from, to, where)) return;
             double towards[3] = {(box.min[0] + box.max[0]) / 2.0, (box.min[1] + box.max[1]) / 2.0,
                                  (box.min[2] + box.max[2]) / 2.0};
-            if (const world::ClipHit block =
-                    world::clip(world_, where, towards, world::ClipBlock::kCollider, world::ClipFluid::kNone);
-                block.hit)
+            if (const world::ClipHit block = world::clip_to_border(world_, where, towards); block.hit)
                 towards[0] = block.at[0], towards[1] = block.at[1], towards[2] = block.at[2];
             double surface[3];
             if (!world::clip_box(box, where, towards, surface)) return;
@@ -675,9 +673,11 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
     if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any()) && !unhurt)
         ents_.flags[row] |= flag::kSyncVelocity;
     // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)".
+    // (Of a player's each cell is asked by itself.)
     if (UNLIKELY(body.melted)) {
-        if (shot_may_interact(slot))
-            melt_all(body, row);
+        const u32 owner = shot_owner(slot);
+        if (owner < players_.size() || owner == kNone || mob_griefing_)
+            melt_all(body, row, owner);
         else
             body.melted = 0;
     }
@@ -1075,10 +1075,14 @@ void Game::pull_owner(u32 slot, const double to[3]) {
 
 // Projectile.hitTargetOrDeflectSelf + onHit, of a block: one that is air by now is no hit at all - it flies on
 // from there. Else onHitBlock (the block is told: BlockState.onProjectileHit), and what its class does.
+// ...or of the world border (isWorldBorderHit): an arrow, a trident and a hook come back from it (shouldBounceOnWorldBorder:
+// "deflect(ProjectileDeflection.REVERSE, null, owner, false, 0.2)"); to anything else it is a hit like another, of whatever
+// block is where that was, air too.
 void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
+    if (UNLIKELY(hit.border) && (arrow_kind(shots_[slot].kind) || shots_[slot].kind == kShotHook)) return deflect_shot(slot, 0.2);
     // (AbstractArrow.onHitBlock: "lastState = level().getBlockState(pos)" - before the block hears of it.)
     const BlockState state = world_.block(hit.x, hit.y, hit.z);
-    if (world::is_air(state)) return;
+    if (world::is_air(state) && LIKELY(!hit.border)) return;
     if (shots_[slot].kind == kShotSmallFireball) return fireball_hit_block(slot, hit, state);  // (server/mobs/mob_blaze.cpp)
     if (shots_[slot].kind == kShotRocket) return rocket_hit_block(slot, hit, state);           // (server/entities/fireworks.cpp)
     if (wind_charge_kind(shots_[slot].kind)) {  // (server/entities/wind_charges.cpp)
@@ -1112,12 +1116,14 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
     thrown_hit(slot);
 }
 
-// Projectile.mayInteract: a player's (Level.mayInteract: there is no spawn protection and no border), and nobody's, always; of
+// Projectile.mayInteract: a player's where that one may (Level.mayInteract: within the world border), and nobody's, always; of
 // anybody else by the game rule mob_griefing.
-bool Game::shot_may_interact(u32 slot) {
-    if (LIKELY(mob_griefing_)) return true;
+bool Game::shot_may_interact(u32 slot, BlockPos pos) {
+    const bool within = LIKELY(in_border(pos));
+    if (LIKELY(mob_griefing_ && within)) return true;
     const u32 owner = shot_owner(slot);
-    return owner == kNone || owner < players_.size();
+    if (owner < players_.size()) return within;
+    return owner == kNone || mob_griefing_;
 }
 
 // Projectile.mayBreak: what is in the type tag #impact_projectiles - an arrow, a trident, a snowball, an egg, a fireball, a wind
@@ -1138,7 +1144,6 @@ bool Game::shot_may_break(u32 slot) {
 // BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
 // its middle the hit, the stronger; what burns sets off TNT and lights candles and campfires; what breaks blocks breaks a
 // chorus flower and a decorated pot; amethyst chimes.
-// (Where "mayInteract && mayBreak" is asked, mayBreak alone is asked here: what a mob shot may break nothing anyway.)
 void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state) {
     const BlockInfo& info = world::block_info_of(state);
     const BlockPos pos{hit.x, hit.y, hit.z};
@@ -1174,7 +1179,7 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             // stack has a can_break here - "level.removeBlock(pos, false)".
             const u32 owner = shot_owner(slot);
             const bool adventurer = owner < players_.size() && players_[owner].mode == GameType::kAdventure;
-            if (!burns || adventurer || !shot_may_interact(slot)) break;
+            if (!burns || adventurer || !shot_may_interact(slot, pos)) break;
             if (prime_tnt(pos, 80, true, owner)) set_block(pos, world::kAir);
             break;
         }
@@ -1185,12 +1190,12 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
         case block_kind::kCampfire:
             // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - where its shooter may interact
             // ("mayInteract"), which an adventurer may.
-            if (burns && shot_may_interact(slot) && campfire_can_light(state))
+            if (burns && shot_may_interact(slot, pos) && campfire_can_light(state))
                 set_block(pos, static_cast<BlockState>(state - gen::props::campfire::kLitStride));
             break;
         // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - "destroyBlock(pos, true)".
         case block_kind::kChorusFlower:
-            if (shot_may_break(slot)) break_block(pos, true, kUpdateLimit, ents_.by_slot(slot));
+            if (shot_may_interact(slot, pos) && shot_may_break(slot)) break_block(pos, true, kUpdateLimit, ents_.by_slot(slot));
             break;
         case block_kind::kBuddingAmethyst:
         case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
@@ -1199,14 +1204,16 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             break;  // server/blocks/dripleaf.cpp
         // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak".
         case block_kind::kDecoratedPot:
-            if (shot_may_break(slot)) pot_shot(state, pos, ents_.by_slot(slot));
+            if (shot_may_interact(slot, pos) && shot_may_break(slot)) pot_shot(state, pos, ents_.by_slot(slot));
             break;  // server/blocks/decorated_pots.cpp
         // SpeleothemBlock.onProjectileHit: "mayInteract && mayBreak && projectile instanceof ThrownTrident &&
         // projectile.getDeltaMovement().length() > 0.6" - "level.destroyBlock(pos, true)".
         case block_kind::kSpeleothem: {
             const u32 row = ents_.by_slot(slot);
             const double x = ents_.vx[row], y = ents_.vy[row], z = ents_.vz[row];
-            if (s.kind == kShotTrident && std::sqrt(x * x + y * y + z * z) > 0.6 && shot_may_break(slot)) break_block(pos, true);
+            if (s.kind == kShotTrident && std::sqrt(x * x + y * y + z * z) > 0.6 && shot_may_interact(slot, pos) &&
+                shot_may_break(slot))
+                break_block(pos, true);
             break;
         }
         // BellBlock.onProjectileHit: rung on the side that was hit, as by a hand (server/blocks/bells.cpp).

@@ -168,9 +168,7 @@ bool Game::summon_warden(BlockPos start) {
         const auto within = [&] { return static_cast<i32>(random_int(2 * kRangeXz + 1)) - kRangeXz; };
         BlockPos at{start.x + within(), start.y + kRangeY, 0};
         at.z = start.z + within();
-        // WorldBorder.isWithinBounds, of the one this server has (portals.cpp)
-        constexpr i32 kBorder = 29999984;
-        if (at.x < -kBorder || at.x >= kBorder || at.z < -kBorder || at.z >= kBorder) continue;
+        if (UNLIKELY(!in_border(at))) continue;  // "level.getWorldBorder().isWithinBounds(searchPos)"
         // moveToPossibleSpawnPosition: down to the first block with a whole top under one nothing runs into
         const auto nothing_there = [&](i32 y) {
             bool dynamic = false;

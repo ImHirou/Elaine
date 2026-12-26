@@ -35,6 +35,7 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
     p.shift = i.secondary;  // "player.setShiftKeyDown(packet.usingSecondaryAction())"
     ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);
     if (row == kNone || row == pi) return;
+    if (UNLIKELY(!in_border(block_of_target(row, kNone)))) return;  // "getWorldBorder().isWithinBounds(target.blockPosition())"
     if (!within_entity_reach(pi, row, 3.0)) return;  // isWithinEntityInteractionRange(target.getBoundingBox(), 3.0)
     const bool heard = Criteria::heard(*this, pi, trigger::kPlayerInteractedWithEntity);
     const entity::Handle target = ents_.handle(row);

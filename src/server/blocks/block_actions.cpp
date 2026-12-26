@@ -275,7 +275,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     acted(pi);
     if (pos.y > world_.max_y() || pos.y < world_.min_y()) return build_limit_message(pi, pos.y > world_.max_y());
 
-    if (UNLIKELY(p.awaiting_teleport)) {
+    if (UNLIKELY(p.awaiting_teleport || !may_interact(pos))) {
         // (The one thing handleUseItemOn has to say of any click it passes over, wherever that was.)
         build_limit_message(pi, true);
     } else {
@@ -754,8 +754,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // and what is there has to give way.
     if (kind == block_flag::kPlaceBed) {
         const u32 facing = horizontal_direction(ents_.yaw[pi]);
-        if (!replaceable(state_for_client({at.x + world::kStepX[facing], at.y, at.z + world::kStepZ[facing]}), false))
-            return false;
+        const BlockPos head{at.x + world::kStepX[facing], at.y, at.z + world::kStepZ[facing]};
+        if (!replaceable(state_for_client(head), false) || !in_border(head)) return false;
     }
     // (A growing plant's head is of an age that is drawn: not a question to ask twice.)
     const BlockState state = kind == block_flag::kPlaceGrowing ? growing_for_placement(block, at)

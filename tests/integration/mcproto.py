@@ -637,6 +637,8 @@ class Client:
         self.weather_log: list[tuple] = []
         # player_info_update with nothing but latencies, which comes every six hundred ticks: {uuid: milliseconds} of each.
         self.latency_log: list[dict] = []
+        self.border: dict | None = None
+        self.border_log: list[tuple[str, dict]] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
@@ -913,6 +915,8 @@ class Client:
             self.apply_map_packet(r)
         elif name in TICK_PACKETS:
             self.apply_tick_packet(name, r)
+        elif name in BORDER_PACKETS:
+            self.apply_border_packet(name, r)
         elif name in HEALTH_PACKETS:
             self.apply_health_packet(name, r)
         elif name == "boss_event":
@@ -1071,6 +1075,31 @@ class Client:
         else:
             self.tick_steps = r.varint()
         r.done()
+
+    def apply_border_packet(self, name: str, r: Reader) -> None:
+        """handleInitializeBorder and the five that say what has changed of it. `border`: as the last of them left it (a client moves
+        one that moves by itself: `size` is where it was then); `border_log`: each packet, field by field."""
+        if name == "initialize_border":
+            self.border = dict(zip(("x", "z", "size", "target", "ticks", "most", "warning_distance", "warning_time"),
+                                   (r.f64(), r.f64(), r.f64(), r.f64(), r.varlong(), r.varint(), r.varint(), r.varint())))
+            self.border_log.append((name, dict(self.border)))
+            r.done()
+            return
+        assert self.border is not None, f"{name} before initialize_border"
+        if name == "set_border_center":
+            got = {"x": r.f64(), "z": r.f64()}
+        elif name == "set_border_lerp_size":
+            got = {"size": r.f64(), "target": r.f64(), "ticks": r.varlong()}
+        elif name == "set_border_size":
+            size = r.f64()
+            got = {"size": size, "target": size, "ticks": 0}
+        elif name == "set_border_warning_delay":
+            got = {"warning_time": r.varint()}
+        else:
+            got = {"warning_distance": r.varint()}
+        r.done()
+        self.border.update(got)
+        self.border_log.append((name, got))
 
     def apply_weather_packet(self, r: Reader) -> None:
         """handleGameEvent, of the weather: "it rains" puts the rain at none and "it stopped" at all of it
@@ -1378,6 +1407,8 @@ class Client:
                     self.apply_time_packet(r)
                 elif name in TICK_PACKETS:
                     self.apply_tick_packet(name, r)
+                elif name in BORDER_PACKETS:
+                    self.apply_border_packet(name, r)
                 elif name in RECORD_PACKETS:
                     self.apply_record_packet(name, r)
                 elif name == "keep_alive":
@@ -1915,6 +1946,8 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+BORDER_PACKETS = {"initialize_border", "set_border_center", "set_border_lerp_size", "set_border_size", "set_border_warning_delay",
+                  "set_border_warning_distance"}
 # ClientboundBossEventPacket.OperationType, BossEvent.BossBarColor and BossBarOverlay, by their ordinals.
 BAR_OPERATIONS = ("add", "remove", "progress", "name", "style", "properties")
 BAR_COLORS = ("pink", "blue", "red", "green", "yellow", "purple", "white")

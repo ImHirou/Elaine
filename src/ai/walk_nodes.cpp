@@ -145,11 +145,13 @@ double floor_level(Search& q, i32 x, i32 y, i32 z) {
     return top;  // (a moving shape is told in the world's coordinates)
 }
 
-// WalkNodeEvaluator.hasCollisions(box): CollisionGetter.noCollision(mob, box), negated - the blocks alone
-// (a region a path is searched in has no entities). Vanilla remembers the answer by box for the length of
+// WalkNodeEvaluator.hasCollisions(box): CollisionGetter.noCollision(mob, box), negated - the blocks and the world border alone
+// (a region a path is searched in has no entities, but its level's border). Vanilla remembers the answer by box for the length of
 // a search; a box is asked once or twice, and here asking costs less than remembering.
 ALWAYS_INLINE bool has_collisions(Search& q, const world::Aabb& box) {
-    return !world::no_collision(q.cells.world(), box, world::kAskSections, q.who.who);
+    const world::Dimension& w = q.cells.world();
+    return !world::no_collision(w, box, world::kAskSections, q.who.who) ||
+           UNLIKELY(world::border_meets(w.border(), q.who.x, q.who.z, box));
 }
 
 // WalkNodeEvaluator.getNodeAndUpdateCostToMax, getBlockedNode, getClosedNode

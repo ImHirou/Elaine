@@ -44,8 +44,6 @@ namespace {
 // GameRules.PLAYERS_NETHER_PORTAL_DEFAULT_DELAY and PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, as they are made: the two
 // rules are not ones this server can be set (docs/status.md), nor is ALLOW_ENTERING_NETHER_USING_PORTALS, which is true.
 constexpr i32 kNetherDelay = 80, kNetherCreativeDelay = 0;
-// WorldBorder as it is made - this server has none to set: "absoluteMaxSize = 29999984", the same in every level.
-constexpr double kBorder = 29999984.0;
 
 // BlockState.hasProperty(HORIZONTAL_AXIS) && is(NETHER_PORTAL): the one block that has the property and is a
 // portal. Its two states are its axis: x, then z.
@@ -295,7 +293,10 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             out.as_saved = true;
             return Found::kPlaced;
         case Arrival::kNetherPortal: {
-            // NetherPortalBlock.getExitPortal: the nearest portal there is, or a new one.
+            // NetherPortalBlock.getExitPortal: the nearest portal there is, or a new one - about the place it comes to by the
+            // scale of the two, held within the border of this one ("newWorldBorder.clampToBounds(...)": a block. To hold it
+            // once more, as each loop that it waits does, changes nothing - unless the border has come in meanwhile).
+            a.x = floor_int(world_.border().clamp_x(a.x)), a.z = floor_int(world_.border().clamp_z(a.z));
             const BlockPos approx{static_cast<i32>(a.x), static_cast<i32>(a.y), static_cast<i32>(a.z)};
             BlockPos exit{};
             Rectangle area;
@@ -360,7 +361,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // ...out of it, what is no player: "Vec3.atBottomCenterOf(entity.adjustSpawnLocation(newLevel,
             // respawnData.pos()))" - on top of what stands at the world's spawn (Entity.adjustSpawnLocation:
             // MOTION_BLOCKING_NO_LEAVES) - turned by what the spawn says ("Relative.union(DELTA, ROTATION)").
-            const i32 sx = world_begins().x, sz = world_begins().z;
+            const i32 sx = spawn_now().x, sz = spawn_now().z;
             if (!chunks_here(sx, sz, sx, sz, at_once)) return Found::kWaits;
             const world::Chunk* c = world_.find(sx >> 4, sz >> 4);
             const u32 top = c ? c->motion_blocking_no_leaves.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16) : 0;
@@ -393,8 +394,8 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 out.on_kind = missing ? Arrival::kHomeMissing : Arrival::kHome;
                 return Found::kGoesOn;
             }
-            place_spawn(false);
-            out.x = spawn_[0], out.y = spawn_[1], out.z = spawn_[2];
+            const double* const place = place_spawn(false);
+            out.x = place[0], out.y = place[1], out.z = place[2];
             out.yaw = out.told_yaw = world_spawn_.yaw, out.pitch = out.told_pitch = world_spawn_.pitch;
             out.keep_ground = true;
             out.missing_respawn = missing;
@@ -747,12 +748,11 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
             to = dimension_ == kNetherDimension ? kOverworldDimension : kNetherDimension;
             const double scale = type_of(kDimensions[dimension_]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
             // "newWorldBorder.clampToBounds(entity.getX() * teleportationScale, entity.getY(), entity.getZ() *
-            // teleportationScale)": a block, held within the border (clampVec3ToBound).
-            const double hi = kBorder - 9.999999747378752E-6;
+            // teleportationScale)" - which is the border of the dimension it comes to, and so that game's to ask (find_place).
             a.kind = Arrival::kNetherPortal;
-            a.x = floor_int(std::clamp(ents_.x[row] * scale, -kBorder, hi));
+            a.x = ents_.x[row] * scale;
             a.y = floor_int(ents_.y[row]);
-            a.z = floor_int(std::clamp(ents_.z[row] * scale, -kBorder, hi));
+            a.z = ents_.z[row] * scale;
             // getDimensionTransitionFromExit: where in the portal it left by it was - of a block that is a portal
             // still; else "axis = Direction.Axis.X; offset = new Vec3(0.5, 0.0, 0.0)".
             const world::BlockState in = world_.block(st.entry.x, st.entry.y, st.entry.z);
@@ -1052,7 +1052,7 @@ bool Game::find_portal(BlockPos near, bool at_once, BlockPos& out, bool& waits) 
                 for (const u32 packed : at->second) {
                     const BlockPos pos{cx * 16 + static_cast<i32>(packed & 15), world_.min_y() + static_cast<i32>(packed >> 8),
                                        cz * 16 + static_cast<i32>(packed >> 4 & 15)};
-                    if (std::abs(pos.x - near.x) > radius || std::abs(pos.z - near.z) > radius) continue;
+                    if (std::abs(pos.x - near.x) > radius || std::abs(pos.z - near.z) > radius || !in_border(pos)) continue;
                     const double dx = pos.x - near.x, dy = pos.y - near.y, dz = pos.z - near.z;
                     const double distance = dx * dx + dy * dy + dz * dz;  // Vec3i.distSqr
                     if (!any || distance < best_distance || (distance == best_distance && pos.y < best.y)) {
@@ -1076,14 +1076,16 @@ bool Game::find_portal(BlockPos near, bool at_once, BlockPos& out, bool& waits) 
     }
 }
 
-// ServerChunkCache.hasChunk, as near as this server can say it of a vanilla one: the chunk is in the world and
-// something holds it there - a player within the server's view distance of it, or a portal's ticket. (What this
-// server keeps a while longer with nobody near, a vanilla server has let go.)
+// ServerChunkCache.hasChunk, as near as this server can say it of a vanilla one: something holds the chunk in the world - a
+// player, or a portal's ticket. A player's tickets are of the level that ticks entities (PLAYER_TICKET_LEVEL: 31), one for each
+// chunk within the server's view distance, and a chunk is whole up to level 33: two further out than that (compared: a player
+// so many chunks away, records_probe -k border_portal). This server need not have those two: the caller asks for them. (What it
+// keeps a while longer with nobody near, a vanilla server has let go.)
 bool Game::chunk_held(i32 cx, i32 cz) {
-    if (!world_.find(cx, cz)) return false;
+    const i32 far = static_cast<i32>(s_.view_distance) + 2;
     for (u32 pi = 0; pi < players_.size(); ++pi)
-        if (std::abs(pcx_[pi] - cx) <= s_.view_distance && std::abs(pcz_[pi] - cz) <= s_.view_distance) return true;
-    return ticketed(cx, cz, true);
+        if (std::abs(pcx_[pi] - cx) <= far && std::abs(pcz_[pi] - cz) <= far) return true;
+    return world_.find(cx, cz) && ticketed(cx, cz, true);
 }
 
 // PortalForcer.createPortal(origin, portalAxis): a frame of obsidian, two by three inside, as near `origin` as
@@ -1139,9 +1141,9 @@ bool Game::create_portal(BlockPos origin, u8 axis, u16 had, Rectangle& out) {
             leg_size = leg / 2 + 1;
         }
         ++leg_index;
-        // "Math.min(maxPlaceableY, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z))"; the column then steps
-        // back by one against the portal's direction ("columnPos.move(direction, 1)" asks the border, and
-        // "columnPos.move(direction.getOpposite(), 1)" puts it back: this server has no border to ask).
+        // "Math.min(maxPlaceableY, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z))"; then the border is asked for the
+        // column and the one beside it, the portal's way.
+        if (UNLIKELY(!in_border({x, 0, z}) || !in_border({x + dx, 0, z + dz}))) continue;
         const world::Chunk* c = had & bit(x, z) ? world_.find(x >> 4, z >> 4) : nullptr;
         const u32 top = c ? c->motion_blocking.get(static_cast<u32>(x & 15) + static_cast<u32>(z & 15) * 16) : 0;
         const i32 height = std::min(max_placeable, min_y + static_cast<i32>(top));
@@ -1174,7 +1176,8 @@ bool Game::create_portal(BlockPos origin, u8 axis, u16 had, Rectangle& out) {
         const i32 min_start = std::max(min_y + 1, 70), max_start = max_placeable - 9;
         if (max_start < min_start) return false;
         full = {origin.x - dx, std::clamp(origin.y, min_start, max_start), origin.z - dz};
-        // (worldBorder.clampToBounds: the origin was held within it where the entity left.)
+        full.x = floor_int(world_.border().clamp_x(full.x)),
+        full.z = floor_int(world_.border().clamp_z(full.z));  // clampToBounds
         for (i32 box = -1; box < 2; ++box)
             for (i32 width = 0; width < 2; ++width)
                 for (i32 height = -1; height < 3; ++height)
@@ -1204,7 +1207,8 @@ bool Game::create_portal(BlockPos origin, u8 axis, u16 had, Rectangle& out) {
 // The grid is cut once, by every coordinate (vanilla joins shape by shape and cuts again by the boxes that were
 // left: the same points, the same order but where two free places are as near to the thousandth of a pixel).
 // Asked as nobody in particular: what arrives is not in this world yet (powder snow and scaffolding are what
-// they are to a block being placed). No world border.
+// they are to a block being placed). A block that is not whole within the world border is in nobody's way
+// ("filter(shape -> getWorldBorder() == null || getWorldBorder().isWithinBounds(shape.bounds()))").
 void Game::collision_free_position(double pos[3], float width, float height) const {
     if (width > 4.0f || height > 4.0f) return;
     const double w = static_cast<double>(width), h = static_cast<double>(height);
@@ -1215,7 +1219,7 @@ void Game::collision_free_position(double pos[3], float width, float height) con
         {{centre[0] - w / 2.0, centre[1], centre[2] - w / 2.0}, {centre[0] + w / 2.0, centre[1] + 1.0, centre[2] + w / 2.0}},
         1.0E-6, 1.0E-6, 1.0E-6);
     std::vector<world::Aabb> boxes;
-    world::block_collision_boxes(world_, world::inflated(allowed, w, h, w), boxes);
+    world::block_collision_boxes(world_, world::inflated(allowed, w, h, w), boxes, {}, true);
     std::vector<double> cuts[3];
     usize kept = 0;
     for (world::Aabb& b : boxes) {

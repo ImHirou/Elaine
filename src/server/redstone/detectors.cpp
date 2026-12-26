@@ -400,7 +400,7 @@ void Game::tick_daylight_detectors() {
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (world::block_info_of(state).kind != block_kind::kDaylightDetector) continue;
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (chunk && chunk->ticking) update_daylight_detector(state, pos);
+        if (chunk && chunk->ticking && in_border(pos)) update_daylight_detector(state, pos);
     }
 }
 

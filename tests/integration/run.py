@@ -10871,7 +10871,7 @@ def command_tree_and_operators(srv: Server):
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "pardon", "pardon-ip", "playsound", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
-                            "weather", "whitelist", "xp"], sorted(tree)
+                            "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -22530,10 +22530,10 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
 # ServerPlayer.teleport, of one that changes dimension, as its client hears it: the new level and what
 # is kept of the player (3: its data and its attributes), the difficulty and what it may do
 # (PlayerList.sendPlayerPermissionLevel: the event, the commands), where it stands and where its view is
-# (addDuringTeleport), its abilities, the level's clocks, spawn and weather (sendLevelInfo: none here - no
+# (addDuringTeleport), its abilities, the level's border, clocks, spawn and weather (sendLevelInfo: none here - no
 # rain), the menu it holds (sendAllPlayerInfo), and then what the command said.
 CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_position", "set_chunk_cache_center",
-            "player_abilities", "set_time", "set_default_spawn_position", "game_event", "ticking_state", "ticking_step",
+            "player_abilities", "initialize_border", "set_time", "set_default_spawn_position", "game_event", "ticking_state", "ticking_step",
             "container_set_content", "set_held_slot", "system_chat"]
 
 

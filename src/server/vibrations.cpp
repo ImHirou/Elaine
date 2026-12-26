@@ -366,7 +366,8 @@ void Game::tick_ears() {
         if (LIKELY(n <= kMostAwake) || (i + n - turn) % n < kMostAwake) {
             const u32 gadget = ears_[one.entry].gadget;
             const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
-            if (const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4); chunk && chunk->block_ticking())
+            if (const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+                chunk && chunk->block_ticking() && in_border(pos))
                 tick_vibrations(gadget, pos);
             if (ears_[one.entry].made != one.made) continue;  // (...or did just now)
         }

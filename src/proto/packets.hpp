@@ -306,6 +306,56 @@ struct Transfer {
     u8* encode(u8* p) const { return put_varint(put_str(p, host), port); }
 };
 
+// initialize_border (ClientboundInitializeBorderPacket): the world border of the level a player comes into - its middle, how wide
+// it is and is to be, in how many ticks (none: it stands), how far from nought it may reach at all, and how near to it (in
+// blocks) and how soon before it comes (in ticks: 26.x; they were seconds) a client is warned of it.
+struct InitializeBorder {
+    static constexpr u32 kId = ids::play::cb::kInitializeBorder;
+    double center_x, center_z;
+    double old_size, new_size;
+    i64 lerp_time;
+    u32 absolute_max_size;
+    u32 warning_blocks, warning_time;
+    usize bound() const { return 4 * 8 + kVarLongMaxBytes + 3 * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_f64(put_f64(put_f64(put_f64(p, center_x), center_z), old_size), new_size);
+        p = put_varlong(p, static_cast<u64>(lerp_time));
+        return put_varint(put_varint(put_varint(p, absolute_max_size), warning_blocks), warning_time);
+    }
+};
+// ...and each of it that changes (PlayerList.addWorldborderListener), to who is in that level.
+struct SetBorderCenter {
+    static constexpr u32 kId = ids::play::cb::kSetBorderCenter;
+    double x, z;
+    usize bound() const { return 16; }
+    u8* encode(u8* p) const { return put_f64(put_f64(p, x), z); }
+};
+struct SetBorderLerpSize {
+    static constexpr u32 kId = ids::play::cb::kSetBorderLerpSize;
+    double old_size, new_size;
+    i64 lerp_time;  // ticks
+    usize bound() const { return 16 + kVarLongMaxBytes; }
+    u8* encode(u8* p) const { return put_varlong(put_f64(put_f64(p, old_size), new_size), static_cast<u64>(lerp_time)); }
+};
+struct SetBorderSize {
+    static constexpr u32 kId = ids::play::cb::kSetBorderSize;
+    double size;
+    usize bound() const { return 8; }
+    u8* encode(u8* p) const { return put_f64(p, size); }
+};
+struct SetBorderWarningDelay {
+    static constexpr u32 kId = ids::play::cb::kSetBorderWarningDelay;
+    u32 ticks;
+    usize bound() const { return kVarIntMaxBytes; }
+    u8* encode(u8* p) const { return put_varint(p, ticks); }
+};
+struct SetBorderWarningDistance {
+    static constexpr u32 kId = ids::play::cb::kSetBorderWarningDistance;
+    u32 blocks;
+    usize bound() const { return kVarIntMaxBytes; }
+    u8* encode(u8* p) const { return put_varint(p, blocks); }
+};
+
 // ticking_state (TickRateManager): ticks a second, and whether the world stands still.
 struct TickingState {
     static constexpr u32 kId = ids::play::cb::kTickingState;

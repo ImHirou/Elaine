@@ -24,7 +24,10 @@
 // every block is (air, a full cube, one box), and `slow::` - vanilla's algorithms written out
 // the long way, cell by cell. The unit tests hold the two against each other.
 //
-// Not here: the world border. Who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat) is known to the game
+// The world border (world/border.hpp) is a wall to who asks for himself, and only near it: its wall is one more shape of a
+// move (`source`), and border_meets() what Level.noCollision asks of it.
+//
+// Who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat) is known to the game
 // alone, and is handed in as a box (`walls`). The shapes that depend on
 // who asks are: powder snow's and scaffolding's (`Who`). The ones that are a block entity's - what a piston is
 // moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
@@ -107,7 +110,8 @@ inline bool clip_box(const Aabb& box, const double from[3], const double to[3], 
 struct Collider {
     Aabb box;  // a shape of one cell: that cell. A grid: the block's own cube (its coordinates are in the shape)
     i32 x, y, z;
-    u16 shape;  // 0 for a shape of one cell, else its index in gen::physics::kShapes
+    u16 shape;                              // 0 for a shape of one cell, else its index in gen::physics::kShapes - or...
+    static constexpr u16 kBorder = 0xFFFF;  // ...the world border: everything but `box`
 };
 struct CollideScratch {  // reused between calls: no allocation once it has grown
     std::vector<Collider> colliders, step_colliders;
@@ -146,9 +150,16 @@ inline constexpr u32 kAskSections = ~0u;
 // axis in Direction.axisStepOrder - y first, then the longer of x and z - and, for what can
 // step (`max_up_step`: Entity.maxUpStep(); `on_ground`: Entity.onGround() as the move begins),
 // up onto what is in the way. `walls`: the boxes of who is one (Level.getEntityCollisions), asked for where the whole of the
-// move and the step reach: they are in the way as a block is, and are looked at before any.
+// move and the step reach: they are in the way as a block is, and are looked at before any. `source`: where who moves is
+// (its x, y and z), of whom the world border may be near - it is in the way behind the walls and before the blocks, if it is as
+// near as collectCollidersIgnoringWorldBorder asks (which looks at it all the same: isInsideCloseToBorder). Null: it is far.
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near = kAskSections, Who who = {}, std::span<const Aabb> walls = {});
+             CollideScratch& scratch, u32 near = kAskSections, Who who = {}, std::span<const Aabb> walls = {},
+             const double* source = nullptr);
+
+// "!noBorderCollision(source, box)", of a source at (x, z): is the world border near enough to it to be a wall, and does that
+// wall reach into the box?
+bool border_meets(const Border& border, double x, double z, const Aabb& box);
 
 // CollisionGetter.noBlockCollision(entity, box): does no block's collision shape overlap `box`? (Level.noCollision, which asks
 // for walls that live as well, is Game::no_collision.)
@@ -168,7 +179,8 @@ Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z);
 // CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
 // full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a
 // free place is looked for (CollisionGetter.findFreePosition).
-void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who = {});
+// `within`: of the shapes that are whole within the world border alone.
+void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who = {}, bool within = false);
 
 // Level.findSupportingBlock(entity, box): of the blocks whose collision shape `box` overlaps,
 // the one whose centre is nearest to (x, y, z); of several as near, the one that
@@ -198,8 +210,14 @@ struct ClipHit {
     u8 face = 0;          // BlockHitResult.getDirection: the side that was met
     i32 x = 0, y = 0, z = 0;
     double at[3] = {0, 0, 0};  // getLocation
+    bool border =
+        false;  // isWorldBorderHit: what was hit is the world border, and x, y, z is where that is, no block that was met
 };
 ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipBlock block, ClipFluid fluid);
+// CollisionGetter.clipIncludingBorder, by the shapes that stop a body and through any fluid - what flies looks so along its way,
+// and what is aimed as if it flew (ProjectileUtil): a look that begins within the world border and ends outside of it ends at
+// that instead, on no block (ClipHit::border).
+ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3]);
 // How far clip() looks along a line, in the blocks it goes through. (Vanilla looks to its end.) A look is 128 blocks at the
 // most; what a player throws, and the reach of its spear, are longer by the step it has just taken, and a step is what
 // a client says it was: a few blocks, 3,200 with movement_speed at its most (1024) - or sixty million, of one that says it
@@ -228,7 +246,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 // The same answers the long way round (see top). For tests and for nothing else.
 namespace slow {
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             std::span<const Aabb> walls = {});
+             std::span<const Aabb> walls = {}, const double* source = nullptr);
 bool no_collision(const Dimension& w, const Aabb& box);
 bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3]);
 double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box);

@@ -191,6 +191,27 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         };
         trader_int("spawn_delay", out.kept.trader.spawn_delay);
         trader_int("spawn_chance", out.kept.trader.spawn_chance);
+        // The world borders, by the names of WorldBorder.Settings' codec: one that is as it is made is not there. What a number
+        // may be, Border::restore knows.
+        yyjson_val* borders = yyjson_obj_get(root, "world_border");
+        for (u32 d = 0; d < kDimensionCount; ++d) {
+            yyjson_val* b = yyjson_obj_getn(borders, kDimensions[d].name.data(), kDimensions[d].name.size());
+            if (!yyjson_is_obj(b)) continue;
+            world::BorderSettings& to = out.kept.borders[d];
+            const auto number = [&](const char* key, double& v) {
+                if (yyjson_val* n = yyjson_obj_get(b, key); yyjson_is_num(n)) v = yyjson_get_num(n);
+            };
+            const auto whole = [&](const char* key, i64 most, i64 otherwise) {
+                yyjson_val* n = yyjson_obj_get(b, key);
+                return yyjson_is_int(n) && yyjson_get_sint(n) >= 0 && yyjson_get_sint(n) <= most ? yyjson_get_sint(n) : otherwise;
+            };
+            number("center_x", to.center_x), number("center_z", to.center_z);
+            number("damage_per_block", to.damage_per_block), number("safe_zone", to.safe_zone);
+            to.warning_blocks = static_cast<i32>(whole("warning_blocks", INT32_MAX, to.warning_blocks));
+            to.warning_time = static_cast<i32>(whole("warning_time", INT32_MAX, to.warning_time));
+            number("size", to.size), number("lerp_target", to.lerp_target);
+            to.lerp_time = whole("lerp_time", INT64_MAX, 0);
+        }
     }
     if (ok) {  // the game rules: one that is none, or is what it may not be, is as if nobody had set it
         usize at, count;
@@ -321,6 +342,24 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_val* trader = yyjson_mut_obj_add_obj(doc, root, "wandering_trader");
     yyjson_mut_obj_add_int(doc, trader, "spawn_delay", kept.trader.spawn_delay);
     yyjson_mut_obj_add_int(doc, trader, "spawn_chance", kept.trader.spawn_chance);
+    yyjson_mut_val* borders = nullptr;
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        const world::BorderSettings& b = kept.borders[d];
+        if (b == world::Border().settings() || b == world::BorderSettings()) continue;
+        if (!borders) borders = yyjson_mut_obj_add_obj(doc, root, "world_border");
+        yyjson_mut_val* border = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_real(doc, border, "center_x", b.center_x);
+        yyjson_mut_obj_add_real(doc, border, "center_z", b.center_z);
+        yyjson_mut_obj_add_real(doc, border, "damage_per_block", b.damage_per_block);
+        yyjson_mut_obj_add_real(doc, border, "safe_zone", b.safe_zone);
+        yyjson_mut_obj_add_int(doc, border, "warning_blocks", b.warning_blocks);
+        yyjson_mut_obj_add_int(doc, border, "warning_time", b.warning_time);
+        yyjson_mut_obj_add_real(doc, border, "size", b.size);
+        yyjson_mut_obj_add_sint(doc, border, "lerp_time", b.lerp_time);
+        yyjson_mut_obj_add_real(doc, border, "lerp_target", b.lerp_target);
+        const std::string_view name = kDimensions[d].name;
+        yyjson_mut_obj_add(borders, yyjson_mut_strncpy(doc, name.data(), name.size()), border);
+    }
     if (std::ranges::find(kept.rules.has, true) != std::end(kept.rules.has)) {
         yyjson_mut_val* rules = yyjson_mut_obj_add_obj(doc, root, "game_rules");
         for (u32 i = 0; i < kGameRuleCount; ++i) {

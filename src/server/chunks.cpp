@@ -589,7 +589,10 @@ void Game::tend_chunks() {
     }
     for (world::Chunk* c : leaving_) {
         // (Who appears at the world's spawn while its chunk is away does so where there is room for one now.)
-        if (const BlockPos begin = world_begins(); UNLIKELY(c->x == begin.x >> 4 && c->z == begin.z >> 4)) place_spawn(false);
+        if (const BlockPos begin = world_begins(); UNLIKELY(c->x == begin.x >> 4 && c->z == begin.z >> 4))
+            place_spawn(false, true);
+        if (const BlockPos now = spawn_now(); UNLIKELY(spawn_moved_.moved && c->x == now.x >> 4 && c->z == now.z >> 4))
+            place_spawn(false);
         save_chunk(*c, true);
         sky_chunks_.leave(c->x, c->z);
         world_.unload(*c);

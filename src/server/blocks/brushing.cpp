@@ -13,7 +13,7 @@
 //
 // What is NOT here:
 //   * the dust (BrushItem.spawnDustParticles): Level.addParticle is the client's, which makes its own;
-//   * the world border in the brush's way (clipIncludingBorder), a spectator in it (it is looked through);
+//   * a spectator in the brush's way (it is looked through);
 //   * `hit_direction` of a tag that is loaded: a side is the first stroke's.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
@@ -209,7 +209,7 @@ bool Game::brush_hit(u32 pi, world::ClipHit& hit) {
     const double reach = block_reach(pi);
     const double from[3] = {ents_.x[pi], eye_y(pi), ents_.z[pi]};
     double to[3] = {from[0] + view[0] * reach, from[1] + view[1] * reach, from[2] + view[2] * reach};
-    hit = world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
+    hit = world::clip_to_border(world_, from, to);
     if (hit.hit) to[0] = hit.at[0], to[1] = hit.at[1], to[2] = hit.at[2];
     // getEntityHitResult(level, source, from, to, "source.getBoundingBox().expandTowards(delta).inflate(1)", matching, 0): what
     // the way to there enters - by "entity.getBoundingBox().inflate(entityMargin)", which is the box itself, and by AABB.clip,

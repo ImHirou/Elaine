@@ -299,14 +299,14 @@ DONE_AREAS = [
     "Protocol 26.3", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
     "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
     "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
-    "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans",
+    "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
 IN_PROGRESS = [
     ("Commands", "commands"),
 ]
-NEXT = ["World border"]
+NEXT = []
 LATER = [
     "Movement checks", "RCON", "Proxy support", "Secure chat", "500 players in online mode", "Lua plugins",
 ]
@@ -318,6 +318,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-26", "World border", "/worldborder works, in each dimension by itself: the border grows and shrinks, throws arrows back, hurts "
+     "whoever is outside, and stops hoppers, pistons and hands there. The world keeps it, and one from a vanilla world comes along.", ""),
     ("2026-12-23", "Advancements & statistics", "Advancements are made: pick up cobblestone and it is Stone Age, build a beacon, breed the "
      "animals, find a stronghold, win a raid. They slide in at the corner, are told to everybody and fill their screen; /advancement gives and "
      "takes them.", ""),

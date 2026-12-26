@@ -16,7 +16,6 @@
 // (entity::Cold::monster's kCreepy and kStaredAt, Cold::carried).
 //
 // What is NOT here:
-//   * a world border to hold a teleport within;
 //   * the stare's sound: a client plays it by itself, of the two flags it is told.
 #include <algorithm>
 #include <cmath>
@@ -339,6 +338,7 @@ bool Game::random_teleport(u32 slot, double x, double y, double z, bool particle
     constexpr u8 kEventTeleport = 46;  // EntityEvent.TELEPORT
     const u32 row = ents_.by_slot(slot);
     if (row == kNone) return false;
+    x = world_.border().clamp_x(x), z = world_.border().clamp_z(z);  // "worldBorder.clampVec3ToBound(xx, y, zz)"
     // (BlockPos.containing of a place a tag may have put it at: floor_int saturates, and a chunk that far is not there.)
     const i32 bx = floor_int(x), bz = floor_int(z);
     if (!world_.find(bx >> 4, bz >> 4)) return false;  // "level.hasChunkAt(pos)"
@@ -386,7 +386,7 @@ bool Game::enderman_teleport_to(u32 slot, double x, double y, double z) {
     if (row == kNone || UNLIKELY(is_passenger(row))) return false;
     const double x0 = ents_.x[row], y0 = ents_.y[row], z0 = ents_.z[row];
     if (!random_teleport(slot, x, y, z, true, mobs::kEndermanDoesNotTeleportTo)) return false;
-    y = ents_.y[row];  // (as far down as it went)
+    x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];  // (as far down as it went, and within the world border)
     game_event(events::kTeleport, x0, y0, z0, row);
     if (const entity::Cold* c = ents_.cold(row); c && (c->bits & cold::kSilent)) return true;
     // BlockUtil.clampedPackDifferenceInPosition(oldBlockPos, blockPosition(), 127, 127, 127)

@@ -193,6 +193,7 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     // Level.getEntityOrPart: a dragon is hit where a part of it is, and is as far away as that.
     u32 part = kNone, row = named_by(pi, a.id);
     if (row == kNone && (row = part_named_by(pi, a.id, part)) == kNone) return;
+    if (UNLIKELY(!in_border(block_of_target(row, part)))) return;  // "getWorldBorder().isWithinBounds(target.blockPosition())"
     const ItemStack held = p.menu.inv.selected_item();
     if (!within_attack_range(pi, held, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     // A weapon that stabs has its own packet (player_action STAB): a hit with it is none.
@@ -319,8 +320,9 @@ void Game::attack(u32 pi, u32 row, u32 part) {
     Player& p = players_[pi];
     const u32 type = ents_.type[row];
     // cannotAttack: "!entity.isAttackable() || entity.skipAttackInteraction(this)" - the second is
-    // spawn protection's (ArmorStand), of which there is none, and what hangs, which is taken down by it.
+    // an armor stand's where the player may not interact, and that of what hangs, which is taken down by it.
     if (combat::kAttackable[type] & combat::kNotAttackable) return;
+    if (UNLIKELY(out_of_hand(row))) return;
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return;
     // (BlockAttachedEntity.skipAttackInteraction: "hurtOrSimulate(damageSources().playerAttack(player), 0.0f)", and that is all.)
     if (UNLIKELY(type == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, weapon_item(pi)))) return;
@@ -702,8 +704,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
     const auto dist2 = [](const double u[3], const double v[3]) {
         return (u[0] - v[0]) * (u[0] - v[0]) + (u[1] - v[1]) * (u[1] - v[1]) + (u[2] - v[2]) * (u[2] - v[2]);
     };
-    if (const world::ClipHit block = world::clip(world_, eye, to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
-        block.hit) {
+    if (const world::ClipHit block = world::clip_to_border(world_, eye, to); block.hit) {
         for (u32 a = 0; a < 3; ++a) to[a] = block.at[a];
         if (dist2(eye, to) < dist2(eye, from)) return;
     }
@@ -744,9 +745,7 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<Touched>&
             if (world::clip_box(wide, from, to, outside)) {
                 double towards[3];
                 for (u32 a = 0; a < 3; ++a) towards[a] = (box.min[a] + box.max[a]) / 2.0;
-                if (const world::ClipHit block =
-                        world::clip(world_, outside, towards, world::ClipBlock::kCollider, world::ClipFluid::kNone);
-                    block.hit)
+                if (const world::ClipHit block = world::clip_to_border(world_, outside, towards); block.hit)
                     for (u32 a = 0; a < 3; ++a) towards[a] = block.at[a];
                 met = world::clip_box(box, outside, towards, at);
             }
@@ -784,6 +783,7 @@ bool Game::stab_attack(u32 pi, u32 slot, Touched touched, float base, bool deals
     const bool whole = LIKELY(touched.part == kNone);  // (else: a part of a dragon, as in attack())
     u32 row = ents_.resolve(target);
     if (row == kNone || (combat::kAttackable[ents_.type[row]] & combat::kNotAttackable)) return false;  // cannotAttack
+    if (UNLIKELY(out_of_hand(row))) return false;                                                       // (skipAttackInteraction)
     if (UNLIKELY(hangs(row)) && hung_struck(pi, row)) return false;  // (...skipAttackInteraction)
     if (UNLIKELY(ents_.type[row] == entity_type::kLeashKnot) && hurt_knot(row, attack_source(pi, equipment(pi, slot))))
         return false;

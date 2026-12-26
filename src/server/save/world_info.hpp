@@ -32,6 +32,7 @@
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
 #include "server/settings.hpp"
+#include "world/border.hpp"
 #include "world/generator.hpp"
 
 namespace server {
@@ -74,9 +75,10 @@ struct WorldKept {
     std::vector<RandomSequence> sequences;
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
-    CustomBars bars;      // CustomBossEvents: the bars of /bossbar
-    TraderVisits trader;  // WanderingTraderData: when the next trader may come
-    KeptRules rules;      // GameRuleMap: the game rules somebody has set
+    CustomBars bars;                                 // CustomBossEvents: the bars of /bossbar
+    TraderVisits trader;                             // WanderingTraderData: when the next trader may come
+    KeptRules rules;                                 // GameRuleMap: the game rules somebody has set
+    world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
@@ -85,7 +87,7 @@ struct WorldKept {
 };
 static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
 // What one game keeps there, as it hands it to the hub, which writes the file (MailKind::kWorld):
-// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) - and,
+// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) -, its world border and,
 // of the game that has any, the weather; and the overworld's, when a trader comes.
 struct WorldState final : Parcel {
     u32 dimension = 0;
@@ -93,6 +95,7 @@ struct WorldState final : Parcel {
     Clock clocks[kClocks];
     Weather weather;
     TraderVisits trader;
+    world::BorderSettings border;
 };
 
 // What the server was started with. Nothing here changes once the threads run: what does change of a

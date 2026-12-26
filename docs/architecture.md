@@ -2677,7 +2677,7 @@ latter, and one cache miss an item was two thirds of the pass.
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
-- The world border, climbing. (What a
+- Climbing. (What a
   piston moves and a shulker box's lid are shapes that are asked for - `Dimension::moving_shape` - and
   what they push is pushed by `Game::move_entity`: "Redstone", docs/conventions/redstone.md.)
   Pointed dripstone, whose shape is offset by where it stands, has none.
@@ -2897,7 +2897,7 @@ told that somebody glides, and when it is over.
 ### What is not there
 
 The game rules (vanilla's defaults: an inventory drops, everything that can hurt does); a mob's own
-`DeathLootTable`; the world border. What a hit and a death say of who did it is counted and told: `docs/conventions/records.md`,
+`DeathLootTable`. What a hit and a death say of who did it is counted and told: `docs/conventions/records.md`,
 "What a body, a fight and a death say".
 
 ## Combat (src/server/entities/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)

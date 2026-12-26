@@ -357,7 +357,7 @@ void Game::tick_spawners() {
         const u32 gadget = spawners_[i].gadget;
         const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         spawner_tick(spawners_[i], pos);  // (what it makes is added after: spawners_ is not grown by a tick)
     }
 }

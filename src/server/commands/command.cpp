@@ -193,6 +193,7 @@ constexpr TypeName kTypes[] = {
     {"profile", Type::kProfile},
     {"block_pos", Type::kBlockPos},
     {"vec3", Type::kVec3},
+    {"vec2", Type::kVec2},
     {"rotation", Type::kRotation},
     {"block_state", Type::kBlockState},
     {"block_predicate", Type::kBlockPredicate},
@@ -903,6 +904,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kBlockPos:
         case Type::kVec3:
+        case Type::kVec2:
         case Type::kRotation: ok = parse_coordinates(line, r.at, n.type, out.coords, err); break;
         case Type::kEntity:
         case Type::kEntities:
@@ -1139,6 +1141,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kProfile: p = put_varint(p, argument::kGameProfile); break;
                 case Type::kBlockPos: p = put_varint(p, argument::kBlockPos); break;
                 case Type::kVec3: p = put_varint(p, argument::kVec3); break;
+                case Type::kVec2: p = put_varint(p, argument::kVec2); break;
                 case Type::kRotation: p = put_varint(p, argument::kRotation); break;
                 case Type::kBlockState: p = put_varint(p, argument::kBlockState); break;
                 case Type::kBlockPredicate: p = put_varint(p, argument::kBlockPredicate); break;

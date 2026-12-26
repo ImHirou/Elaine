@@ -139,7 +139,7 @@ bool VillagerMind::walk_inside(T& t, const Row& row, void*) {
     const BlockPos me = feet(t);
     if (g.sees_sky(me)) return false;
     // "level.noCollision(body)": it is asked of each place, and is about where it stands
-    if (!g.no_collision(g.box_of(t.row), t.row, t.self.who)) return true;
+    if (!g.no_collision(g.box_of(t.row), t.slot, t.self.who)) return true;
     i8 order[27];
     for (i32 i = 0; i < 27; ++i) order[i] = static_cast<i8>(i);
     for (u32 i = 27; i > 1; --i) std::swap(order[i - 1], order[t.next_int(i)]);  // Collections.shuffle

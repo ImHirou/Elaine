@@ -223,14 +223,17 @@ bool local_double(Reader& r, u32 start, Coordinate& out, Error& err) {
 
 }  // namespace
 
-// BlockPosArgument.parse, Vec3Argument.parse, RotationArgument.parse
+// BlockPosArgument.parse, Vec3Argument.parse, Vec2Argument.parse, RotationArgument.parse
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err) {
     Reader r{line, cursor};
     const u32 start = r.at;
-    const u32 parts = type == Type::kRotation ? 2 : 3;
-    const std::string_view incomplete = type == Type::kRotation ? "argument.rotation.incomplete" : "argument.pos3d.incomplete";
-    out.local = type != Type::kRotation && r.can_read() && r.peek() == '^';
-    if (type == Type::kRotation && !r.can_read()) {
+    const bool two = type == Type::kRotation || type == Type::kVec2;
+    const u32 parts = two ? 2 : 3;
+    const std::string_view incomplete = type == Type::kRotation ? "argument.rotation.incomplete"
+                                        : type == Type::kVec2   ? "argument.pos2d.incomplete"
+                                                                : "argument.pos3d.incomplete";
+    out.local = !two && r.can_read() && r.peek() == '^';
+    if (two && !r.can_read()) {
         err = here(r, tr(incomplete));
         return false;
     }
@@ -245,9 +248,14 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
         }
         const bool ok = out.local                 ? local_double(r, start, out.c[i], err)
                         : type == Type::kBlockPos ? world_int(r, out.c[i], err)
-                        : type == Type::kRotation ? world_double(r, false, out.c[i], err)
-                                                  : world_double(r, i != 1, out.c[i], err);  // x and z are centred, y is not
+                        : type == Type::kRotation
+                            ? world_double(r, false, out.c[i], err)
+                            : world_double(r, i != 1 || two, out.c[i], err);  // x and z are centred, y is not
         if (!ok) return false;
+    }
+    if (type == Type::kVec2) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
+        out.c[2] = out.c[1];
+        out.c[1].relative = true, out.c[1].value = 0.0;
     }
     cursor = r.at;
     return true;

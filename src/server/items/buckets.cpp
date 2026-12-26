@@ -92,7 +92,7 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     if (!hit.hit) return Used::kPass;
     const BlockPos pos{hit.x, hit.y, hit.z};
     const BlockPos beside{hit.x + world::kStepX[hit.face], hit.y + world::kStepY[hit.face], hit.z + world::kStepZ[hit.face]};
-    // (Level.mayInteract, Player.mayUseItemAt: no spawn protection here, and everyone may build.)
+    if (UNLIKELY(!may_interact(pos))) return Used::kPass;  // (FAIL. Player.mayUseItemAt: everyone may build)
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     if (content != fluid::kEmpty) {
         const BlockPos into = (st::kFluidFacts[clicked] & st::kFluidContainer) && content == fluid::kWater ? pos : beside;

@@ -48,7 +48,7 @@
 //     (Body::heard), and its keeper plays it (Game::play_step); so are the game events of a move (Body::happened,
 //     Body::step_from), which its keeper posts. The honey block's slide - its sound, its particles - is not said;
 //   * who is a wall itself (Entity.canBeCollidedWith: a shulker, a boat): the game says where one is (World::walls_in);
-//   * the world border, pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
+//   * pistons, climbing a ladder or a vine, of a mob (LivingEntity.onClimbable by the block it is in: a
 //     player's is here, and a spider's own, by what it ran into);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
 //     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what swims or flops) are not moved.
@@ -541,6 +541,9 @@ struct World {
     // cache line of the chunk: an item on the ground 185 -> 156, one thrown 268 -> 228.)
     u32 near = world::kAskSections;
     bool open = false;
+    // ...and whether the world border may be anything to it in this tick (look_around): a wall that is not of blocks. Where it
+    // is, nothing is open. Nobody has looked: it may.
+    bool edge = true;
     // ...and whether there is fluid in them at all (LevelChunkSection.hasFluid: what vanilla asks
     // too before it looks at a cell - EntityFluidInteraction.hasFluidAndLoaded).
     bool wet = true;

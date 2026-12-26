@@ -500,7 +500,7 @@ void Game::tick_gateways() {
         const Gadget& gadget = gadgets_[gateways_[i].gadget];
         const BlockPos pos{gadget.x, gadget.y, gadget.z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         Gateway& g = gateways_[i];
         const bool spawning = g.age < kGatewaySpawnTime, cooling = g.cooldown > 0;
         g.age = java_add(g.age, i64{1});  // (a tag may have said 2^63 - 1)

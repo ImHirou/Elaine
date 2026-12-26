@@ -316,6 +316,8 @@ def warden_minds_nothing_beyond_the_border(srv: Server):
         assert _place(a, e, "disturbance_location") == ((math.floor(far), 64, math.floor(far)) if within else None), (far, _brain(a, e))
         assert ("investigate" in _brain(a, e)["activities"]) == within, (far, _brain(a, e))
     # ---- at the border itself. (The answer to a command that asks for no more than what is near comes at once.)
+    # (A block that breaks leaves nothing: what lay in the border's wall would be pushed out of it, and be heard where it lands.)
+    run_command(a, "gamerule block_drops false")
     sent_to_chunk(srv, a, {"view": 2}, "Alice", EDGE - 13.5, y, z)
     a.send("player_loaded")
     settle(a)

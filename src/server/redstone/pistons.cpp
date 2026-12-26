@@ -23,7 +23,6 @@
 // entity is: its client does the same by itself, and the place it then reports is the place it has here.
 //
 // What is NOT here:
-//   * the world border (a piston pushes no further than the build height);
 //   * the shape of a block on its way is its boxes, each for itself, not the grid Shapes.or makes of them
 //     (world::block_collisions).
 #include <algorithm>
@@ -69,7 +68,7 @@ bool same(BlockPos a, BlockPos b) { return a.x == b.x && a.y == b.y && a.z == b.
 // PistonBaseBlock.isPushable
 bool is_pushable(const world::Dimension& w, BlockState state, BlockPos pos, u32 direction, bool allow_destroyable,
                  u32 connection_direction) {
-    if (pos.y < w.min_y() || pos.y > w.max_y()) return false;
+    if (pos.y < w.min_y() || pos.y > w.max_y() || !w.border().within_block(pos.x, pos.z)) return false;
     if (world::is_air(state)) return true;
     if (direction == world::kDown && pos.y == w.min_y()) return false;
     if (direction == world::kUp && pos.y == w.max_y()) return false;
@@ -302,7 +301,7 @@ void Game::tick_moving_pistons() {
         MovingPiston& m = moving_[data];
         const BlockPos pos{m.x, m.y, m.z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         world_.mark_dirty(pos.x, pos.z);
         m.last_ticked = time_;
         m.progress_o = m.progress;

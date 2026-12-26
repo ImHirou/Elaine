@@ -166,12 +166,13 @@ void boat_float(World& w, Motion& m, Body& b, BoatWay& way) {
             free = w.scratch.walls.empty();
             w.walled |= !free;
         }
+        free = free && !world::border_meets(w.blocks.border(), m.pos[0], m.pos[2], there);
         if (free) {
             m.pos[1] = target_y;
             m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * 0.0, m.vel[2] = m.vel[2] * 1.0;
             way.last_yd = 0.0;
             // (As far up as its fall took it down: what the tick knew of the sections about it was of where it came to.)
-            w.near = world::kAskSections, w.open = false, w.wet = true;
+            w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;
         }
         way.status = BoatStatus::kInWater;
         return;

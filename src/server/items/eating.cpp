@@ -326,12 +326,12 @@ void Game::teleport_randomly(u32 pi, float diameter) {
     float height = pose_size(ents_.pose[pi]).height;
     double x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
     for (u32 attempt = 0; attempt < 16; ++attempt) {
-        const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
         // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)": not over the nether's roof
         const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
         double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
-        const double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
         if (UNLIKELY(is_passenger(pi))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
             stop_riding(pi);
             x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
@@ -412,11 +412,11 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter) {
     constexpr u32 kLevelEventTeleport = 2017;
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         u32 row = ents_.by_slot(slot);
-        const double xx = ents_.x[row] + (random_double() - 0.5) * static_cast<double>(diameter);
+        double xx = ents_.x[row] + (random_double() - 0.5) * static_cast<double>(diameter);
         const double drawn = ents_.y[row] + (random_double() - 0.5) * static_cast<double>(diameter);
         const i32 top = world_.min_y() + type_of(kDimensions[dimension_]).logical_height - 1;
         double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(top));
-        const double zz = ents_.z[row] + (random_double() - 0.5) * static_cast<double>(diameter);
+        double zz = ents_.z[row] + (random_double() - 0.5) * static_cast<double>(diameter);
         if (UNLIKELY(is_passenger(row))) {  // "if (user.isPassenger()) user.stopRiding()", whatever comes of the try
             stop_riding(row);
             if ((row = ents_.by_slot(slot)) == kNone) return false;
@@ -443,8 +443,10 @@ bool Game::mob_teleports_randomly(u32 slot, float diameter) {
 
 // LivingEntity.randomTeleport(x, y, z, .., #consumable_does_not_teleport_to - a tag with nothing in it): down from there to the
 // first block that can be stood on (#entities_can_teleport_to), and there if a body so large fits in and is in no liquid. `y`:
-// where that is. (No world border to hold it to; and where no chunk is there is air all the way down.)
-bool Game::lands_at(double x, double& y, double z, float width, float height) {
+// where that is; and it is held within the world border ("worldBorder.clampVec3ToBound(xx, y, zz)"), which moves `x` and `z`.
+// (Where no chunk is there is air all the way down.)
+bool Game::lands_at(double& x, double& y, double& z, float width, float height) {
+    x = world_.border().clamp_x(x), z = world_.border().clamp_z(z);
     const i32 bx = floor_int(x), bz = floor_int(z);
     for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
         --by;

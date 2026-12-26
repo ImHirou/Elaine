@@ -178,7 +178,7 @@ void Game::tick_shulker_boxes() {
         }
         const BlockPos pos{chests_[data].x, chests_[data].y, chests_[data].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         const auto neighbours = [&] {
             update_neighbour_shapes(state, pos, kUpdateAll, kUpdateLimit);

@@ -82,10 +82,13 @@ bool slime_chunk(u64 seed, i32 cx, i32 cz) {
 }
 
 // SpawnPlacements.isSpawnPositionOk: the type's placement - on the ground (a block below that lets it spawn,
-// room for it in the two cells over it), in water, in lava, anywhere. (The world's border is not asked: there
-// is none short of where coordinates end.)
+// room for it in the two cells over it), in water, in lava, anywhere.
 bool Game::spawn_position_ok(u32 type, BlockPos pos) const {
     const sp::Type& t = sp::kTypes[type];
+    // "level.getWorldBorder().isWithinBounds(blockPos)", which all but NO_RESTRICTIONS begin with. (A chunk that is made asks
+    // it too - WorldGenRegion.getWorldBorder: its level's -: what is made beyond the border has no herd.)
+    if (UNLIKELY(!in_border(pos)) && (t.placement == sp::kOnGround || t.placement == sp::kInWater || t.placement == sp::kInLava))
+        return false;
     switch (t.placement) {
         case sp::kOnGround:
             if (!valid_spawn(world_.block(pos.x, pos.y - 1, pos.z), type)) return false;
@@ -377,7 +380,8 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
             // asks what is wet and who is in that, and what is wet in the block over it, where the box ends.)
             const world::Aabb whole = box;
             if (why == SpawnReason::kTriggered) box.max[1] = y + 1.0;
-            return !liquid() && unobstructed() && spawn_no_collision(why, whole);
+            return !liquid() && unobstructed() && spawn_no_collision(why, whole) &&
+                   !world::border_meets(world_.border(), x, z, whole);  // ("noCollision(this, ...)": it asks for itself)
         }
         default: return !liquid() && unobstructed();  // Mob's (ZombifiedPiglin's asks the two the other way round)
     }

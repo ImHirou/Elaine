@@ -83,6 +83,7 @@ enum class Type : u8 {
     kProfile,            // profile: players by name, online or not (GameProfileArgument)
     kBlockPos,           // block_pos: "1 2 3", "~ ~1 ~", "^ ^ ^2"
     kVec3,               // vec3: the same with fractions; whole numbers mean the middle of the block
+    kVec2,               // vec2: x and z, as vec3 has them (c[1]: the source's own height)
     kRotation,           // rotation: yaw and pitch
     kBlockState,         // block_state: stone, oak_stairs[facing=east]
     kBlockPredicate,     // block_predicate: the same, or #tag

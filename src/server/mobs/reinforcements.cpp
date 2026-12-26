@@ -13,6 +13,8 @@
 //     is a place.
 #include "server/mobs/goals.hpp"
 
+#include PROTO_GEN_SPAWNING_HPP
+
 namespace server {
 
 using namespace proto;
@@ -79,7 +81,11 @@ void Game::call_reinforcement(entity::Handle self, const DamageSource& source) {
         // "level.isUnobstructed(reinforcement) && level.noCollision(reinforcement) && (reinforcement.canSpawnInLiquids()
         // || !level.containsAnyLiquid(reinforcement.getBoundingBox()))": the first and the last are what the
         // checkSpawnObstruction of these classes asks - a drowned's, which may spawn in liquids, the first alone.
+        // (And the world border, which "noCollision(reinforcement)" asks of one that is there already.)
+        const proto::gen::spawning::Type& its = proto::gen::spawning::kTypes[type];
         if (!spawn_box_free(type, SpawnReason::kReinforcement, px, py, pz) ||
+            world::border_meets(world_.border(), px, pz,
+                                world::entity_box(px, py, pz, its.scale * its.width, its.scale * its.height)) ||
             !mob_may_spawn(type, SpawnReason::kReinforcement, px, py, pz, false))
             continue;
 

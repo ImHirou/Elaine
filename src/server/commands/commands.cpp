@@ -42,6 +42,7 @@
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
+#include "server/world_border.hpp"
 #include "text/component.hpp"
 #include "text/nbt_text.hpp"
 
@@ -3651,6 +3652,14 @@ void Game::init_commands() {
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
     r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);
+    r.add("worldborder add <distance:double(-59999968,59999968)> [<time:time(0)>]", cmd::kGamemasters, &Borders::add);
+    r.add("worldborder set <distance:double(-59999968,59999968)> [<time:time(0)>]", cmd::kGamemasters, &Borders::set);
+    r.add("worldborder center <pos:vec2>", cmd::kGamemasters, &Borders::center);
+    r.add("worldborder damage amount <damagePerBlock:float(0)>", cmd::kGamemasters, &Borders::damage_amount);
+    r.add("worldborder damage buffer <distance:float(0)>", cmd::kGamemasters, &Borders::damage_buffer);
+    r.add("worldborder get", cmd::kGamemasters, &Borders::get);
+    r.add("worldborder warning distance <distance:int(0)>", cmd::kGamemasters, &Borders::warning_distance);
+    r.add("worldborder warning time <time:time(0)>", cmd::kGamemasters, &Borders::warning_time);
     r.add("ban-ip <target:word> [<reason:message>]", cmd::kAdmins, &C::ban_ip);
     r.add("banlist", cmd::kAdmins, &Gate::banlist);
     r.add("banlist ips", cmd::kAdmins, &Gate::banlist);

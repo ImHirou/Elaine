@@ -119,7 +119,10 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         return;
     }
     if (a.action == A::kStartDestroyBlock) {
-        // (Spawn protection and the world border, Level.mayInteract: there is neither.)
+        if (UNLIKELY(!may_interact(pos))) {  // "may not interact" (Level.mayInteract)
+            send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+            return;
+        }
         if (p.instabuild()) return destroy_and_ack(pi, pos);  // "creative destroy"
         // Player.blockActionRestricted: a spectator mines nothing, and an adventurer nothing
         // either - no stack has a can_break here. They are told what is there.

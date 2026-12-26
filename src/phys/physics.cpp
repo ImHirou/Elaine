@@ -51,12 +51,16 @@ ALWAYS_INLINE void look_around(World& w, const Kind& k, const Motion& m) {
     if (UNLIKELY(!(rx < 64.0 && ry < 64.0 && rz < 64.0))) {  // (or a velocity that is not a number)
         w.near = world::kAskSections;
         w.open = false;
+        w.edge = true;
         w.wet = true;
         return;
     }
+    // WorldBorder.isInsideCloseToBorder asks no further from the border than twice as far as the box of a move is wide, and no
+    // less than two blocks: here for as far as the tick takes it, and what may push it on its way.
+    w.edge = UNLIKELY(std::fabs(w.blocks.border().distance(m.pos[0], m.pos[2])) < 4.0 * std::max(rx, rz) + 6.0);
     w.near = w.blocks.holds(floor_i(m.pos[0] - rx) - 2, floor_i(m.pos[1] - ry) - 2, floor_i(m.pos[2] - rz) - 2,
                             floor_i(m.pos[0] + rx) + 2, floor_i(m.pos[1] + height + ry) + 2, floor_i(m.pos[2] + rz) + 2);
-    w.open = !(w.near & world::Dimension::kBlocks);
+    w.open = !(w.near & world::Dimension::kBlocks) && !w.edge;
     w.wet = (w.near & world::Dimension::kFluids) != 0;
 }
 ALWAYS_INLINE Aabb box_of(const Kind& k, const double pos[3]) {
@@ -73,6 +77,11 @@ NOINLINE std::span<const Aabb> walls_about(World& w, const Aabb& area) {
 }
 // "!getEntityCollisions(entity, box).isEmpty()": what Level.noCollision asks beside the blocks.
 ALWAYS_INLINE bool wall_in(World& w, const Aabb& box) { return UNLIKELY(w.walls_in != nullptr) && !walls_about(w, box).empty(); }
+// ...and "noBorderCollision(entity, box)", of an entity that asks for itself (`m`: where it is). Nobody in particular - a box
+// alone - has no border.
+ALWAYS_INLINE bool wall_in(World& w, const Motion& m, const Aabb& box) {
+    return wall_in(w, box) || (UNLIKELY(w.edge) && world::border_meets(w.blocks.border(), m.pos[0], m.pos[2], box));
+}
 
 // Entity.getOnPos(offset): the block `offset` below the feet, in the column of the block the
 // entity is known to stand on if there is one. A fence or wall it stands on is that block
@@ -1213,7 +1222,7 @@ bool can_fall(World& w, const Kind& k, const Motion& m, const Body& b, double dx
                      {(at.max[0] - 1.0e-7) + dx, at.min[1], (at.max[2] - 1.0e-7) + dz}};
     const bool looked = deep <= 2.0;  // (look_around has, no deeper: how high it steps is an attribute, up to ten blocks)
     return ((looked && w.open) || world::no_collision(w.blocks, under, looked ? w.near : world::kAskSections, who_of(k, m, b))) &&
-           !wall_in(w, under);
+           !wall_in(w, m, under);
 }
 
 // Player.maybeBackOffFromEdge, of a move that does not go up: who stands, or is no deeper over the ground than a step, goes on
@@ -1300,7 +1309,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     }
     if (!w.open || UNLIKELY(!walls.empty()))
         world::collide(w.blocks, box_of(k, m.pos), delta, k.max_up_step, b.on_ground, mv, w.scratch.collide, w.near,
-                       who_of(k, m, b), walls);
+                       who_of(k, m, b), walls, w.edge ? m.pos : nullptr);
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (len2 > 1.0e-7 || (dx * dx + dy * dy + dz * dz) - len2 < 1.0e-7) {
         if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
@@ -1375,7 +1384,7 @@ void steered_moved(World& w, const Kind& k, Motion& m, Body& b, const double wen
 bool steered_astray(World& w, const Kind& k, const Motion& was, const Body& b, const double to[3], bool wrong) {
     const Aabb old_box = box_of(k, was.pos);
     const world::Who who = who_of(k, was, b);
-    if (wrong && world::no_collision(w.blocks, old_box, world::kAskSections, who) && !wall_in(w, old_box)) return true;
+    if (wrong && world::no_collision(w.blocks, old_box, world::kAskSections, who) && !wall_in(w, was, old_box)) return true;
     constexpr double kLess = -9.999999747378752e-6;  // AABB.deflate(1.0E-5f), of either box
     const Aabb now = world::inflated(box_of(k, to), kLess, kLess, kLess), old = world::inflated(old_box, kLess, kLess, kLess);
     if (UNLIKELY(w.walls_in != nullptr))
@@ -1450,7 +1459,7 @@ Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*ran
     if (UNLIKELY(w.wet)) look_around(w, kItem, m);  // (a current may have given it a velocity that reaches further)
 
     const Aabb box = box_of(kItem, m.pos), within = world::inflated(box, -1.0e-7, -1.0e-7, -1.0e-7);
-    b.no_physics = (!w.open && !world::no_collision(w.blocks, within, w.near, who_of(kItem, m, b))) || wall_in(w, within);
+    b.no_physics = (!w.open && !world::no_collision(w.blocks, within, w.near, who_of(kItem, m, b))) || wall_in(w, m, within);
     if (UNLIKELY(b.no_physics))
         move_towards_closest_space(w, m, m.pos[0], (box.min[1] + box.max[1]) / 2.0, m.pos[2], random_float, rng);
 
@@ -1613,8 +1622,8 @@ ALWAYS_INLINE void set_rot(float rot[2], float yaw, float pitch) {
 ALWAYS_INLINE void look_along(World& w, const Motion& m, const double way[3], Flight& f) {
     for (u32 a = 0; a < 3; ++a) f.from[a] = m.pos[a], f.to[a] = m.pos[a] + way[a];
     f.block = {};
-    if (LIKELY(w.open)) return;  // (no block near: nothing to hit)
-    f.block = world::clip(w.blocks, f.from, f.to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
+    if (LIKELY(w.open)) return;  // (no block near, and no border: nothing to hit)
+    f.block = world::clip_to_border(w.blocks, f.from, f.to);
     if (f.block.hit) f.to[0] = f.block.at[0], f.to[1] = f.block.at[1], f.to[2] = f.block.at[2];
 }
 
@@ -2055,7 +2064,8 @@ ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const B
     if (!b.horizontal_collision) return;
     // Entity.isFree: no block and no wall that lives in the way of its box moved there, and no fluid in it
     const Aabb box = world::moved(box_of(k, m.pos), m.vel[0], ((m.vel[1] + 0.6000000238418579) - m.pos[1]) + old_y, m.vel[2]);
-    if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !wall_in(w, box) && !contains_liquid(w, box))
+    if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !wall_in(w, m, box) &&
+        !contains_liquid(w, box))
         m.vel[1] = 0.30000001192092896;
 }
 
@@ -2478,7 +2488,7 @@ bool glides_through(BlockState state) {
 
 bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], bool on_ground, float yaw,
                   Movement& leg) {
-    w.near = world::kAskSections, w.open = false, w.wet = true;  // (a packet may take it anywhere)
+    w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;  // (a packet may take it anywhere)
     const double d[3] = {m.pos[0] - from[0], m.pos[1] - from[1], m.pos[2] - from[2]};
     for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = m.pos[a];
     leg.ordered = true;
@@ -2544,7 +2554,7 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
 }
 
 bool player_answered(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, const double from[3], float yaw) {
-    w.near = world::kAskSections, w.open = false, w.wet = true;  // (it may be anywhere)
+    w.near = world::kAskSections, w.open = false, w.edge = true, w.wet = true;  // (it may be anywhere)
     const double dy = m.pos[1] - from[1];
     const bool jumped = own.on_ground && dy > 0;
     if (UNLIKELY(jumped)) {
@@ -2866,7 +2876,7 @@ bool item_rests(World& w, const Motion& m, const Body& b, u32 tick_count, i32 id
     if (!b.on_ground || b.no_physics || b.no_gravity || b.sync_position) return false;
     if (!(std::fabs(m.vel[0]) < 1.0e-7 && std::fabs(m.vel[2]) < 1.0e-7)) return false;  // it still moves, if by a hair
     // What item_tick() multiplies by when the item is stopped by the ground it lies on.
-    w.near = world::kAskSections, w.open = false;
+    w.near = world::kAskSections, w.open = false, w.edge = true;
     rest.factor = static_cast<double>(block_speed_factor(w, kItem, m, b));
     rest.friction = static_cast<double>(0.98f * material(block_at(w, on_pos(w, m, b, kItem.below_offset))).friction);
     Motion real = m, guess = m;
@@ -2903,7 +2913,7 @@ world::BlockState block_that_affects(const World& w, const Motion& m, const Body
 
 void set_on_ground(World& w, float width, float height, const Motion& m, Body& b, bool on_ground) {
     const Kind size{width, height, 0.0f, 0.0, 0.0f, false};  // only the box is asked for
-    w.near = world::kAskSections, w.open = false;
+    w.near = world::kAskSections, w.open = false, w.edge = true;
     b.on_ground = on_ground;
     check_supporting_block(w, size, m, b, on_ground, nullptr);
 }

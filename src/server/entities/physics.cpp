@@ -355,6 +355,15 @@ bool Game::find_free_position(const double centre[3], const double reach[3], con
                 if (LIKELY(world::is_air(s))) continue;
                 bool dynamic = false;
                 const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
+                // ("filter(shape -> getWorldBorder() == null || getWorldBorder().isWithinBounds(shape.bounds()))")
+                if (UNLIKELY(!world_.border().within_box(origin[0], origin[2], origin[0] + 1.0, origin[2] + 1.0))) {
+                    double x0 = 1.0, z0 = 1.0, x1 = 0.0, z1 = 0.0;
+                    for (const world::Box& box : world::collision_boxes(s, dynamic)) {
+                        x0 = std::min(x0, double{box.min[0]}), z0 = std::min(z0, double{box.min[2]});
+                        x1 = std::max(x1, double{box.max[0]}), z1 = std::max(z1, double{box.max[2]});
+                    }
+                    if (!world_.border().within_box(origin[0] + x0, origin[2] + z0, origin[0] + x1, origin[2] + z1)) continue;
+                }
                 for (const world::Box& box : world::collision_boxes(s, dynamic)) {
                     Grown g;
                     bool near = true;
@@ -1280,9 +1289,12 @@ bool Game::wall_boxes(const world::Aabb& area, u32 but, std::vector<world::Aabb>
 }
 
 // CollisionGetter.noCollision(entity, box): no block's collision shape reaches into the box, and nobody who is a wall (`but`:
-// the slot of the entity that asks). (There is no world border.)
+// the slot of the entity that asks) - and, of an entity that asks, the world border does not, where it is near that one
+// (noBorderCollision: of nobody in particular, "if (entity == null) return true").
 bool Game::no_collision(const world::Aabb& box, u32 but, world::Who who) const {
-    return world::no_collision(world_, box, world::kAskSections, who) && !walls_in(box, but);
+    if (!world::no_collision(world_, box, world::kAskSections, who) || walls_in(box, but)) return false;
+    const u32 row = but == kNone ? kNone : ents_.by_slot(but);
+    return row == kNone || LIKELY(!world::border_meets(world_.border(), ents_.x[row], ents_.z[row], box));
 }
 
 // Somebody who is a wall is where it was not: an item at rest that it is in now has its own tick again, and looks for a way out

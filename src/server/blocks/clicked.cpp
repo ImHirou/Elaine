@@ -48,7 +48,7 @@ void Game::teleport_dragon_egg(BlockState state, BlockPos pos) {
         const i32 dy = static_cast<i32>(random_int(8)) - static_cast<i32>(random_int(8));
         const i32 dz = static_cast<i32>(random_int(16)) - static_cast<i32>(random_int(16));
         const BlockPos to{pos.x + dx, pos.y + dy, pos.z + dz};
-        if (to.y < world_.min_y() || to.y > world_.max_y()) continue;  // isInsideBuildHeight (there is no world border)
+        if (to.y < world_.min_y() || to.y > world_.max_y() || !in_border(to)) continue;  // isInsideBuildHeight, isWithinBounds
         if (!world::is_air(state_for_client(to)) || world::is_air(state_for_client({to.x, to.y - 1, to.z}))) continue;
         // BlockUtil.packDifferenceInPosition(pos, to, 16, 8, 16)
         level_event(kLevelEventDragonEggTeleport, pos, ((dx + 16) & 255) << 16 | ((dy + 8) & 255) << 8 | ((dz + 16) & 255));

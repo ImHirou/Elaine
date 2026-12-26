@@ -1440,6 +1440,36 @@ TEST(Packets, TickingLayoutsAreTheJars) {
     EXPECT_EQ(body_hex(cb::TickingStep{300}), "ac02");
 }
 
+TEST(Packets, BorderLayoutsAreTheJars) {
+    // ClientboundInitializeBorderPacket.write: writeDouble x 4 (newCenterX, newCenterZ, oldSize, newSize),
+    // writeVarLong(lerpTime), writeVarInt x 3 (newAbsoluteMaxSize, warningBlocks, warningTime).
+    const std::string whole = body_hex(cb::InitializeBorder{1.5, -2.0, 100.0, 50.0, 300, 29999984, 5, 300});
+    EXPECT_EQ(whole,
+              "3ff8000000000000"
+              "c000000000000000"
+              "4059000000000000"
+              "4049000000000000"
+              "ac02"
+              "f086a70e"
+              "05"
+              "ac02");
+    // The longest there is fits what it says it may take.
+    const cb::InitializeBorder longest{0, 0, 0, 0, INT64_MAX, 29999984, INT32_MAX, INT32_MAX};
+    EXPECT_LE(body_hex(longest).size() / 2, longest.bound());
+    // ClientboundSetBorderCenterPacket: two doubles; LerpSize: two and a VarLong; Size: one; WarningDelay, WarningDistance: a
+    // VarInt.
+    EXPECT_EQ(body_hex(cb::SetBorderCenter{1.5, -2.0}),
+              "3ff8000000000000"
+              "c000000000000000");
+    EXPECT_EQ(body_hex(cb::SetBorderLerpSize{100.0, 50.0, 300}),
+              "4059000000000000"
+              "4049000000000000"
+              "ac02");
+    EXPECT_EQ(body_hex(cb::SetBorderSize{100.0}), "4059000000000000");
+    EXPECT_EQ(body_hex(cb::SetBorderWarningDelay{300}), "ac02");
+    EXPECT_EQ(body_hex(cb::SetBorderWarningDistance{5}), "05");
+}
+
 TEST(Packets, BossEventLayoutsAreTheJars) {
     using cb::BossEvent;
     const Uuid id{0x0123456789ABCDEFull, 0xFEDCBA9876543210ull};

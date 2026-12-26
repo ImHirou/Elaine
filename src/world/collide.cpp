@@ -525,10 +525,33 @@ NOINLINE double collide_grid(const Voxels& s, const Aabb& m, u32 a, double d) {
     return d;
 }
 
+// WorldBorder.getCollisionShape: "Shapes.join(Shapes.INFINITY, Shapes.box(...), BooleanOp.ONLY_FIRST)" - three cells by three,
+// each as high as there is height, and all of them full but the one in the middle.
+struct BorderShape {
+    static constexpr double kEnd = std::numeric_limits<double>::infinity();
+    static constexpr unsigned long long kCells = 0b111'101'111;
+    double x[4], y[2], z[4];
+    explicit BorderShape(const Aabb& hole)
+        : x{-kEnd, hole.min[0], hole.max[0], kEnd}, y{-kEnd, kEnd}, z{-kEnd, hole.min[2], hole.max[2], kEnd} {}
+    Voxels voxels() const { return {{x, y, z}, {0.0, 0.0, 0.0}, {3, 1, 3}, &kCells}; }
+};
+Aabb hole_of(const Border& border) {
+    const Border::Hole& h = border.hole();
+    return {{h.x0, -BorderShape::kEnd, h.z0}, {h.x1, BorderShape::kEnd, h.z1}};
+}
+NOINLINE double collide_border(const Aabb& hole, const Aabb& moving, u32 axis, double d) {
+    const BorderShape shape(hole);
+    return collide_grid(shape.voxels(), moving, axis, d);
+}
+
 // Shapes.collide(axis, moving, shapes, distance)
 ALWAYS_INLINE double collide_axis(std::span<const Collider> colliders, const Aabb& moving, u32 axis, double d) {
     for (const Collider& c : colliders) {
         if (std::fabs(d) < kEps) return 0.0;
+        if (UNLIKELY(c.shape == Collider::kBorder)) {
+            d = collide_border(c.box, moving, axis, d);
+            continue;
+        }
         d = LIKELY(c.shape == 0) ? collide_cell(c.box, moving, axis, d)
                                  : collide_grid(voxels_of(c.shape, c.x, c.y, c.z), moving, axis, d);
     }
@@ -570,6 +593,7 @@ ALWAYS_INLINE void for_each_y(const Collider& c, F&& f) {
 u32 step_heights(const Aabb& grounded, std::span<const Collider> colliders, float max_step, float skip, float out[], u32 cap) {
     u32 n = 0;
     for (const Collider& c : colliders) {
+        if (UNLIKELY(c.shape == Collider::kBorder)) continue;  // (its two are below all feet and above every step)
         for_each_y(c, [&](double coord) {
             const float relative = static_cast<float>(coord - grounded.min[1]);
             if (relative < 0.0f || relative == skip) return false;
@@ -591,18 +615,23 @@ inline constexpr u32 kMaxStepHeights = 64;
 template <bool kLiteral>
 ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground,
                                 double out[3], std::vector<Collider>& colliders, std::vector<Collider>& step_colliders, u32 near,
-                                Who who, std::span<const Aabb> walls) {
+                                Who who, std::span<const Aabb> walls, const double* source) {
     out[0] = move[0], out[1] = move[1], out[2] = move[2];
     if (move[0] * move[0] + move[1] * move[1] + move[2] * move[2] == 0) return;  // movement.lengthSqr() == 0
     // collectCollidersIgnoringWorldBorder: "entityColliders" - the same ones of the move and of the step up, each
-    // "Shapes.create(entity.getBoundingBox())" -, then the blocks'.
-    const auto begin = [&](std::vector<Collider>& list) {
+    // "Shapes.create(entity.getBoundingBox())" -, the world border (for all the method's name:
+    // "worldBorder.isInsideCloseToBorder( source, boundingBox)", of each of the two boxes), then the blocks'.
+    const auto begin = [&](std::vector<Collider>& list, const Aabb& all) {
         list.clear();
         for (const Aabb& wall : walls) list.push_back({wall, 0, 0, 0, 0});
+        if (UNLIKELY(source != nullptr) &&
+            w.border().close_to(source[0], source[2], all.max[0] - all.min[0], all.max[2] - all.min[2]))
+            list.push_back({hole_of(w.border()), 0, 0, 0, Collider::kBorder});
     };
     // collideBoundingBox
-    begin(colliders);
-    block_collisions<kLiteral>(w, expand_towards(box, move[0], move[1], move[2]), near, who, [&](const Collider& c) {
+    const Aabb way = expand_towards(box, move[0], move[1], move[2]);
+    begin(colliders, way);
+    block_collisions<kLiteral>(w, way, near, who, [&](const Collider& c) {
         colliders.push_back(c);
         return false;
     });
@@ -617,7 +646,7 @@ ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const doubl
     const Aabb grounded = on_ground_after ? moved(box, 0.0, out[1], 0.0) : box;
     Aabb area = expand_towards(grounded, move[0], static_cast<double>(max_up_step), move[2]);
     if (!on_ground_after) area = expand_towards(area, 0.0, -9.999999747378752e-6, 0.0);
-    begin(step_colliders);
+    begin(step_colliders, area);
     block_collisions<kLiteral>(w, area, near, who, [&](const Collider& c) {
         step_colliders.push_back(c);
         return false;
@@ -680,8 +709,17 @@ ALWAYS_INLINE double spawn_offset_impl(const Dimension& w, i32 x, i32 y, i32 z, 
 }  // namespace
 
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near, Who who, std::span<const Aabb> walls) {
-    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near, who, walls);
+             CollideScratch& scratch, u32 near, Who who, std::span<const Aabb> walls, const double* source) {
+    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near, who, walls,
+                        source);
+}
+
+bool border_meets(const Border& border, double x, double z, const Aabb& box) {
+    if (LIKELY(!border.close_to(x, z, box.max[0] - box.min[0], box.max[2] - box.min[2]))) return false;
+    const BorderShape shape(hole_of(border));
+    BoxShape asked;
+    make_box_shape(box, asked);
+    return !asked.empty && join_is_not_empty(shape.voxels(), asked.v);
 }
 
 bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
@@ -723,13 +761,17 @@ Reach collision_reach(const Dimension& w, i32 x, i32 y, i32 z) {
     return r;
 }
 
-void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who) {
+void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who, bool within) {
+    const auto outside = [&](double x0, double z0, double x1, double z1) {
+        return within && UNLIKELY(!w.border().within_box(x0, z0, x1, z1));
+    };
     block_collisions<false>(w, box, kAskSections, who, [&](const Collider& c) {
         if (c.shape == 0) {
-            out.push_back(c.box);
+            if (!outside(c.box.min[0], c.box.min[2], c.box.max[0], c.box.max[2])) out.push_back(c.box);
             return false;
         }
         const Voxels v = voxels_of(c.shape, c.x, c.y, c.z);
+        if (outside(shape_min(v, 0), shape_min(v, 2), shape_max(v, 0), shape_max(v, 2))) return false;
         for (u32 x = 0; x < v.n[0]; ++x)
             for (u32 y = 0; y < v.n[1]; ++y)
                 for (u32 z = 0; z < v.n[2]; ++z)
@@ -792,9 +834,9 @@ bool block_meets(const Dimension& w, BlockState s, i32 x, i32 y, i32 z, const Aa
 namespace slow {
 
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             std::span<const Aabb> walls) {
+             std::span<const Aabb> walls, const double* source) {
     std::vector<Collider> colliders, step_colliders;
-    collide_impl<true>(w, box, move, max_up_step, on_ground, out, colliders, step_colliders, kAskSections, {}, walls);
+    collide_impl<true>(w, box, move, max_up_step, on_ground, out, colliders, step_colliders, kAskSections, {}, walls, source);
 }
 
 bool no_collision(const Dimension& w, const Aabb& box) {
@@ -1025,6 +1067,20 @@ ClipHit clip(const Dimension& w, const double from[3], const double to[3], ClipB
         if (cell_hit(cell[0], cell[1], cell[2])) return found;
     }
     return found;
+}
+
+ClipHit clip_to_border(const Dimension& w, const double from[3], const double to[3]) {
+    ClipHit hit = clip(w, from, to, ClipBlock::kCollider, ClipFluid::kNone);
+    const Border& border = w.border();
+    const double* const end = hit.hit ? hit.at : to;  // (BlockHitResult.miss is at the end of the way)
+    if (LIKELY(border.within(end[0], end[2])) || !border.within(from[0], from[2])) return hit;
+    const double d[3] = {end[0] - from[0], end[1] - from[1], end[2] - from[2]};
+    ClipHit met;
+    met.hit = met.border = true;
+    met.face = static_cast<u8>(nearest_direction(d[0], d[1], d[2]));  // (the way it went, and no side that was met)
+    met.at[0] = border.clamp_x(end[0]), met.at[1] = end[1], met.at[2] = border.clamp_z(end[2]);
+    met.x = floor_i(met.at[0]), met.y = floor_i(met.at[1]), met.z = floor_i(met.at[2]);
+    return met;
 }
 
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]) {

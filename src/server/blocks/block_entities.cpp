@@ -1503,7 +1503,7 @@ void Game::tick_furnaces() {
         if (LIKELY(f.idle()) || !f.alive) continue;
         // Level.shouldTickBlocksAt: block entities tick where chunks do.
         world::Chunk* chunk = world_.find(f.x >> 4, f.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border({f.x, f.y, f.z}))) continue;
         chunk->dirty = true;  // BlockEntity.setChanged: what it holds is no longer what is on disk
         Furnace::Ticked t = f.tick();
         const BlockPos pos{f.x, f.y, f.z};

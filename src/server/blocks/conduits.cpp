@@ -172,7 +172,7 @@ void Game::tick_conduits() {
         if (!looks && !c.active) continue;
         // Level.shouldTickBlocksAt: block entities tick where chunks do.
         const world::Chunk* chunk = world_.find(c.x >> 4, c.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border({c.x, c.y, c.z}))) continue;
         const double x = c.x + 0.5, y = c.y + 0.5, z = c.z + 0.5;
         if (looks) {
             const u32 frame = conduit_frame(c);

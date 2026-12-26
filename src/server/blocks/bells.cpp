@@ -203,7 +203,7 @@ void Game::tick_bells() {
         if (LIKELY(b.gadget != kNone)) {
             const BlockPos pos{gadgets_[b.gadget].x, gadgets_[b.gadget].y, gadgets_[b.gadget].z};
             const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-            if (UNLIKELY(!chunk || !chunk->ticking)) {  // Level.shouldTickBlocksAt: it waits
+            if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) {  // Level.shouldTickBlocksAt: it waits
                 ++i;
                 continue;
             }

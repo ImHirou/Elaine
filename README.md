@@ -20,11 +20,10 @@ is compared with a real vanilla server before it is called done.
 
 ### In progress
 
-- Commands (56/89)
+- Commands (57/89)
 
 ### Plans
 
-- World border
 - Movement checks
 - RCON
 - Proxy support

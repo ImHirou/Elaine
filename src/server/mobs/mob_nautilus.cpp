@@ -20,8 +20,7 @@
 //
 // What is NOT here:
 //   * what moves one that a player steers, for that is the player's client's: getRiddenInput, getRiddenSpeed, onPlayerJump,
-//     executeRidersJump, getJumpCooldown; and the bubbles behind it (spawnBubbles), a client's too;
-//   * the world's border, which a charge asks: there is none.
+//     executeRidersJump, getJumpCooldown; and the bubbles behind it (spawnBubbles), a client's too.
 #include <algorithm>
 #include <cmath>
 
@@ -410,9 +409,11 @@ struct ClassCode<AbstractNautilus> {
     }
 
     // NautilusAi.ATTACK_TARGET_CONDITIONS: "TargetingConditions.forCombat().selector((target, level) ->
-    // (level.getGameRules().get(GameRules.MOB_GRIEFING) || !target.is(EntityTypes.ARMOR_STAND)) && ...)", of no range.
+    // (level.getGameRules().get(GameRules.MOB_GRIEFING) || !target.is(EntityTypes.ARMOR_STAND)) &&
+    // level.getWorldBorder().isWithinBounds(target.getBoundingBox()))", of no range.
     static bool charge_would_hit(T& t, u32 who) {
         if (!t.g.mob_griefing_ && t.g.ents_.type[who] == entity_type::kArmorStand) return false;
+        if (UNLIKELY(!t.g.box_in_border(t.g.box_of(who)))) return false;
         Game::Targeting how;
         how.combat = true;
         return t.g.can_target(t, who, how);

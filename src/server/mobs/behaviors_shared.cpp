@@ -13,8 +13,6 @@
 // and what they, and whoever comes next, ask of a mob: who a UUID is, whether it would pick something up. TriggerGate and
 // BehaviorBuilder.sequence are shapes of the engine's (ai/brain.hpp). docs/conventions/mob-brains.md, "What brains share", says
 // how each is entered.
-//
-// What is NOT here: the world border (GoToWantedItem: "getWorldBorder().isWithinBounds(item.blockPosition())"): there is none.
 #include <algorithm>
 #include <cmath>
 
@@ -238,8 +236,8 @@ bool Behaviors::door_trigger(T& t, const Row&, void* state) {
 // ---------------------------------------------------------------------------- GoToWantedItem
 
 // Its trigger, of one that remembers an item it wants: "cooldown.isEmpty() && predicate.test(body) && item.closerThan(body,
-// maxDistToWalk) && ... && body.canPickUpLoot()" - it looks at it and walks to it. (The predicate is the row's `pre`: whether
-// it is asked before or behind the cooldown nobody can tell, it draws nothing.)
+// maxDistToWalk) && getWorldBorder().isWithinBounds(item.blockPosition()) && body.canPickUpLoot()" - it looks at it and walks to
+// it. (The predicate is the row's `pre`: whether it is asked before or behind the cooldown nobody can tell, it draws nothing.)
 bool Behaviors::wanted_item_trigger(T& t, const Row& row, void*) {
     Game& g = t.g;
     const ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleWantedItem);
@@ -247,7 +245,8 @@ bool Behaviors::wanted_item_trigger(T& t, const Row& row, void*) {
     // (Gone since the sensor looked: vanilla's walks to where it was until the sensor's next turn.)
     if (item == kNone || ai::has_memory(*t.brain, *t.def, mobs::kMemoryItemPickupCooldownTicks)) return false;
     const double far = static_cast<double>(row.n[0]);
-    if (!(t.distance_sqr(item) < far * far) || !can_pick_up_loot(t)) return false;
+    if (!(t.distance_sqr(item) < far * far) || UNLIKELY(!g.in_border(g.block_of_target(item, kNone))) || !can_pick_up_loot(t))
+        return false;
     set_look_target(t, entity_tracker(g, item, true));
     set_walk_target(t, entity_tracker(g, item, false), row.f[0], 0);
     return true;

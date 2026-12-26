@@ -338,6 +338,7 @@ void Game::tick_signs() {
     for (usize i = sign_editors_.open.size(); i-- > 0;) {  // (backwards: the last takes the place of one that goes)
         const u32 data = sign_editors_.open[i];
         const Sign& sign = signs_[data];
+        if (UNLIKELY(!in_border({sign.x, sign.y, sign.z}))) continue;  // (SignBlockEntity.tick is a block entity's)
         const u32 pi = ents_.resolve(sign.editor);
         if (pi >= players_.size() || (ents_.flags[pi] & entity::flag::kGone) || !within_reach(pi, {sign.x, sign.y, sign.z}, 4.0))
             sign_editors_.end(signs_, data);

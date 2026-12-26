@@ -84,7 +84,8 @@ void Game::lower_cauldron(BlockState state, BlockPos pos) {
 // false)"), a cauldron of water loses a level, and one of snow is one of water a level lower
 // (LayeredCauldronBlock.handleEntityOnFireInside). `by`: what burns, by its row - the snow is gone "if (getGameRules().get(
 // MOB_GRIEFING) || e instanceof Player)".
-void Game::melt(BlockPos pos, u32 by) {
+void Game::melt(BlockPos pos, u32 by, u32 asks) {
+    if (UNLIKELY(asks < players_.size() && !may_interact(pos))) return;  // "e.mayInteract(level, pos)": Entity's is yes
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::block_info_of(state).kind != block_kind::kCauldron) {
         if (!mob_griefing_ && by >= players_.size()) return;
@@ -99,7 +100,8 @@ void Game::melt(BlockPos pos, u32 by) {
 }
 
 // ...each cell of the two that something burns in as its tick ended (phys::Body::melted), in the order it was in them.
-void Game::melt_all(phys::Body& body, u32 by) {
+void Game::melt_all(phys::Body& body, u32 by, u32 asks) {
+    if (asks == kNone) asks = by;
     const u32 n = body.melted, near = std::min(n, phys::Body::kMaxMelts);
     body.melted = 0;
     melts_.clear();
@@ -107,7 +109,7 @@ void Game::melt_all(phys::Body& body, u32 by) {
     if (n > near && phys_scratch_.melts_of == &body)
         for (u32 i = 0; i < std::min<usize>(n - near, phys_scratch_.melt_past.size()); ++i)
             melts_.push_back(phys_scratch_.melt_past[i]);
-    for (const auto& at : melts_) melt({at[0], at[1], at[2]}, by);
+    for (const auto& at : melts_) melt({at[0], at[1], at[2]}, by, asks);
 }
 
 // AbstractCauldronBlock.useItemOn: what the table of the cauldron's kind has for the item (the three full

@@ -395,7 +395,7 @@ void Game::tick_vaults() {
         const u32 gadget = vaults_[i].gadget;
         const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;  // Level.shouldTickBlocksAt
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;  // Level.shouldTickBlocksAt
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (world::block_info_of(state).kind != block_kind::kVault) continue;
         if (!vaults_[i].parsed) show_vault(pos);

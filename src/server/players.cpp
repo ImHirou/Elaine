@@ -47,6 +47,9 @@ bool Game::in_range_of_ground(u32 pi) const {
     const PoseSize size = pose_size(ents_.pose[pi]);
     const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
     if (!no_collision(box)) return true;
+    // (collectAllColliders has the border among them as soon as it is near, whether the box is in its wall or not.)
+    if (UNLIKELY(world_.border().close_to(ents_.x[pi], ents_.z[pi], box.max[0] - box.min[0], box.max[2] - box.min[2])))
+        return true;
     // Entity.getAvailableSpaceBelow(1): how far the box can go down, of one block.
     const double down[3] = {0.0, -1.0, 0.0};
     double left[3];
@@ -718,6 +721,7 @@ void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     u32 part = kNone;
     u32 row = named_by(pi, a.entity_id);
     if (row == kNone && (row = part_named_by(pi, a.entity_id, part)) == kNone) return;
+    if (UNLIKELY(!in_border(block_of_target(row, part)))) return;  // "getWorldBorder().isWithinBounds(target.blockPosition())"
     if (!within_entity_reach(pi, part == kNone ? box_of(row) : dragon_part_box(row, part), 3.0)) return;
     if (part == kNone && (ents_.type[row] == entity_type::kItem || ents_.type[row] == entity_type::kEnderDragon ||
                           (row < players_.size() && players_[row].spectator())))
@@ -841,7 +845,7 @@ void Game::update_pose(u32 pi) {
 }
 
 // Player.canPlayerFitWithinBlocksAndEntitiesWhen: Level.noCollision for a box of this height at
-// the player's feet: the blocks, and who is a wall (a shulker, a boat). There is no world border.
+// the player's feet: the blocks, who is a wall (a shulker, a boat), and the world border.
 bool Game::fits(u32 pi, float height) const {
     const double half = static_cast<double>(kWidth / 2.0f);  // EntityDimensions.makeBoundingBox
     const double lo[3] = {ents_.x[pi] - half + kDeflate, ents_.y[pi] + kDeflate, ents_.z[pi] - half + kDeflate};
@@ -864,7 +868,9 @@ bool Game::fits(u32 pi, float height) const {
             }
         }
     }
-    return LIKELY(wall_grid_.size() == 0) || !walls_in({{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}}, kNone);
+    const world::Aabb body{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+    if (UNLIKELY(world::border_meets(world_.border(), ents_.x[pi], ents_.z[pi], body))) return false;
+    return LIKELY(wall_grid_.size() == 0) || !walls_in(body, kNone);
 }
 
 }  // namespace server

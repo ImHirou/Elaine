@@ -67,8 +67,11 @@ enum class Setting : u8 {
     kTickRate,  // `/tick rate`: a float's bits
     // ---- more than a number
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/save/world_info.hpp): `/setworldspawn`, a new world's first
-    kOperator,    // SetHeader with the profile's UUID as its key, then an OpValue and the name: `/op`, `/deop`
-    kPace,        // SetHeader, then a Pace: `/tick freeze | unfreeze | step | sprint` and their `stop`s
+    // Where it is instead while the world border leaves it out: SetHeader, then a SpawnMoved - from the game of the dimension it
+    // is in, whose border that is and whose ground (Game::tend_world_spawn). Nothing that is kept.
+    kSpawnMoved,
+    kOperator,  // SetHeader with the profile's UUID as its key, then an OpValue and the name: `/op`, `/deop`
+    kPace,      // SetHeader, then a Pace: `/tick freeze | unfreeze | step | sprint` and their `stop`s
     // A world clock, with its index as the key: SetHeader, then a ClockWord - `/time`, a night that
     // was slept through (ServerClockManager.modifyClock). Every game has every clock and runs it by
     // itself; the game that owns it (clock_owner) is whose world.json keeps, and says how it stands
@@ -148,6 +151,14 @@ struct ClockSync {
     u32 clock;
     u32 changes;
     ClockWord state;
+};
+// Setting::kSpawnMoved: MinecraftServer.effectiveRespawnData, where it is another than the world's spawn.
+struct SpawnMoved {
+    u8 dimension = 0;  // the one that says so: of a spawn that is in another by then it is no more
+    u8 moved = 0;
+    u8 pad[2] = {};
+    i32 pos[3] = {0, 0, 0};
+    bool operator==(const SpawnMoved&) const = default;
 };
 // Setting::kWeather: WeatherData, whole.
 struct WeatherWord {

@@ -514,7 +514,7 @@ void Game::tick_crafters() {
         if (LIKELY(left < 0)) continue;
         const BlockPos pos{chests_[id].x, chests_[id].y, chests_[id].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         world_.mark_dirty(pos.x, pos.z);
         if ((chests_[id].crafting = left) != 0) continue;
         const BlockState state = world_.block(pos.x, pos.y, pos.z);

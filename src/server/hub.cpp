@@ -651,6 +651,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
             // (world.json has it when the game next hands over what it keeps there, as level.dat has.)
             if (value.size() == sizeof spawn_) std::memcpy(&spawn_, value.data(), sizeof spawn_);
             break;
+        case Setting::kSpawnMoved: break;  // (the games' to know)
         case Setting::kOperator: {
             OpValue v;
             if (value.size() < sizeof v) break;
@@ -836,7 +837,7 @@ void Hub::on_bar(u32 from, std::span<const u8> record) {
         if (!loops_[game].stopped) box_.send(game, MailKind::kBar, word);
 }
 
-// A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, and - of
+// A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, its world border, and - of
 // the one that has any - the weather, and of the one it comes to when a trader does.
 void Hub::on_world(const WorldState& state) {
     if (state.dimension >= kDimensionCount) return;
@@ -844,6 +845,7 @@ void Hub::on_world(const WorldState& state) {
     for (u32 clock = 0; clock < kClocks; ++clock)
         if (clock_owner(clock) == state.dimension) kept_.time.clocks[clock] = state.clocks[clock];
     if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
+    kept_.borders[state.dimension] = state.border;
     if (state.dimension == kOverworldDimension) kept_.trader = state.trader;
     write_world();
     // The scoreboard is one for all of them, and to write it is to hold it - tens of milliseconds of a hundred thousand scores,

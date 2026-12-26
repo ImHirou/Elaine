@@ -277,7 +277,7 @@ void Game::tick_beacons() {
         const Gadget& g = gadgets_[b.gadget];
         const BlockPos pos{g.x, g.y, g.z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;  // Level.shouldTickBlocksAt
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;  // Level.shouldTickBlocksAt
         // The look for its beam: from itself, ten blocks a tick, up to the top of its column.
         i32 check_y;
         if (b.last_check_y < pos.y) {

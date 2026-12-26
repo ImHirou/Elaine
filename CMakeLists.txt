@@ -348,6 +348,7 @@ set(MC_GAME_SOURCES
   src/server/items/transformers.cpp
   src/server/time.cpp
   src/server/weather.cpp
+  src/server/world_border.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -657,6 +658,7 @@ if(MC_TESTS)
       tests/unit/chat_test.cpp
       tests/unit/time_test.cpp
       tests/unit/weather_test.cpp
+      tests/unit/border_test.cpp
       tests/unit/worldgen_test.cpp
       tests/unit/worldgen_ways_test.cpp
       tests/unit/region_test.cpp

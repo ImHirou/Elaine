@@ -18,7 +18,6 @@
 // stood on, walked into and lain on, and its lid lifts who stands on it.
 //
 // What is NOT here:
-//   * a world border to hold a teleport within;
 //   * the blocks an open shulker's lid is in, where it does not sit on a floor: the physics asks the blocks of a box
 //     that stands on its place (a fluid, a fire);
 //   * the scale attribute (its box is of the size it is made with). (A spawn egg's shulker_color is put on by
@@ -286,6 +285,7 @@ bool Game::shulker_teleport(u32 row) {
         target.z = old.z + static_cast<i32>(random_int(17)) - 8;
         if (target.y <= world_.min_y()) continue;
         if (!world::is_air(world_.block(target.x, target.y, target.z))) continue;  // isEmptyBlock
+        if (!in_border(target)) continue;
         // "level.noCollision(this, new AABB(target).deflate(1.0E-6))"
         const world::Aabb cell{{target.x + 1.0E-6, target.y + 1.0E-6, target.z + 1.0E-6},
                                {target.x + 1.0 - 1.0E-6, target.y + 1.0 - 1.0E-6, target.z + 1.0 - 1.0E-6}};
@@ -644,7 +644,7 @@ void Game::tick_bullet(u32 slot, u32 row) {
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const double to[3] = {from[0] + m.vel[0], from[1] + m.vel[1], from[2] + m.vel[2]};
-    const world::ClipHit block = world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
+    const world::ClipHit block = world::clip_to_border(world_, from, to);
     const double end[3] = {block.hit ? block.at[0] : to[0], block.hit ? block.at[1] : to[1], block.hit ? block.at[2] : to[2]};
     double at[3];
     const u32 met = shot_meets(slot, row, from, end, m.vel, owner, at);

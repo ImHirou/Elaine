@@ -208,7 +208,7 @@ void Game::tick_tickers(u32 before) {
             if (LIKELY(idle)) continue;
         }
         const world::Chunk* chunk = world_.find(c.x >> 4, c.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border({c.x, c.y, c.z}))) continue;
         if (c.ticker == Chest::kJukeboxTicker)
             tick_jukebox(id);
         else if (c.ticker == Chest::kBrewingTicker)

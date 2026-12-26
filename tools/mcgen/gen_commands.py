@@ -24,7 +24,7 @@ from mcgen import die, jar_for
 
 # The argument types the server's command tree can name (the others have no parser here).
 ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brigadier:integer", "brigadier:string",
-                  "minecraft:entity", "minecraft:game_profile", "minecraft:block_pos", "minecraft:vec3",
+                  "minecraft:entity", "minecraft:game_profile", "minecraft:block_pos", "minecraft:vec3", "minecraft:vec2",
                   "minecraft:block_state", "minecraft:block_predicate", "minecraft:item_stack",
                   "minecraft:item_predicate", "minecraft:message", "minecraft:rotation", "minecraft:resource_location",
                   "minecraft:entity_anchor", "minecraft:resource", "minecraft:time", "minecraft:nbt_compound_tag",

@@ -13,8 +13,7 @@
 //
 // What is NOT here:
 //   * the lowering of its head (isLoweringHead, lowerHeadTick, getRammingXHeadRot): a client's, which is told when it
-//     begins and when it ends - the entity events 58 and 59;
-//   * the world's border ("level.getWorldBorder().isWithinBounds(target.getBoundingBox())"): it is not built.
+//     begins and when it ends - the entity events 58 and 59.
 #include <algorithm>
 #include <cmath>
 
@@ -55,10 +54,11 @@ constexpr Range kScreamerRams{100, 300};  // ...TIME_BETWEEN_RAMS_SCREAMER
 // ---------------------------------------------------------------------------- PrepareRamNearestTarget
 
 // GoatAi.RAM_TARGET_CONDITIONS: "TargetingConditions.forCombat().selector(...)" - of no range, so whoever it sees that may
-// be attacked, but no goat - and no armor stand without the game rule mob_griefing.
+// be attacked, but no goat - and no armor stand without the game rule mob_griefing -, and is within the world border.
 bool Behaviors::ram_would_hit(T& t, u32 target) {
     if (t.g.ents_.type[target] == entity_type::kGoat) return false;
     if (!t.g.mob_griefing_ && t.g.ents_.type[target] == entity_type::kArmorStand) return false;
+    if (UNLIKELY(!t.g.box_in_border(t.g.box_of(target)))) return false;
     Game::Targeting how;
     how.combat = true;
     return t.g.can_target(t, target, how);

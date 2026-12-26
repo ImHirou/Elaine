@@ -505,7 +505,7 @@ void Game::tick_trial_spawners() {
         if (gadget == kNone) continue;
         const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;
         const BlockState block = world_.block(pos.x, pos.y, pos.z);
         if (UNLIKELY(world::block_info_of(block).kind != block_kind::kTrialSpawner)) continue;
         trial_spawner_tick(trial_spawners_[i], pos, block);  // (nothing it does places another: trial_spawners_ does not grow)

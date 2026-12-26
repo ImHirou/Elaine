@@ -487,8 +487,8 @@ void Game::tick_hives() {
         const u32 gadget = hives_[i].gadget;
         const BlockPos pos{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
         const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
-        if (UNLIKELY(!chunk || !chunk->ticking)) continue;  // Level.shouldTickBlocksAt
-        if (hives_[i].bees.empty()) continue;               // (an empty hive draws nothing: "if (!stored.isEmpty() && ...)")
+        if (UNLIKELY(!chunk || !chunk->ticking || !in_border(pos))) continue;  // Level.shouldTickBlocksAt
+        if (hives_[i].bees.empty()) continue;  // (an empty hive draws nothing: "if (!stored.isEmpty() && ...)")
         bool changed = false;
         // (What the block was as the tick began: of two bees that bring their nectar in one tick the second sets what the first
         // did. And whether it lets anybody out, asked once, and only when the time of one is up.)

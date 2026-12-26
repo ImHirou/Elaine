@@ -108,8 +108,8 @@ struct Arrival {
         kSpawn,
         // ---- by a portal (server/portals.cpp). None of these knows where it will stand: the game it arrives in
         // looks (the other side of a portal is in its chunks), and what cannot be placed goes back (kBounce).
-        // A nether portal: `x`, `y`, `z` are where it stood, scaled to the dimension it goes to and held within
-        // its border (NetherPortalBlock.getPortalDestination: approximateExitPos, a block), `axis` the entry
+        // A nether portal: `x`, `y`, `z` are where it stood, scaled to the dimension it goes to - whose game holds
+        // that within its border (NetherPortalBlock.getPortalDestination: approximateExitPos, a block), `axis` the entry
         // portal's, `offset` where in that portal's frame it was (Entity.getRelativePortalPosition).
         kNetherPortal,
         kEndPortal,  // into the end: the platform, and END_SPAWN_POINT (EndPortalBlock.getPortalDestination)

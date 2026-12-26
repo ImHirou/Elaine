@@ -464,7 +464,8 @@ void Game::tick_catalysts() {
         const u32 gadget = spreads_[i].gadget;
         if (gadget != kNone) {
             const BlockPos origin{gadgets_[gadget].x, gadgets_[gadget].y, gadgets_[gadget].z};
-            if (const world::Chunk* chunk = world_.find(origin.x >> 4, origin.z >> 4); chunk && chunk->block_ticking()) {
+            if (const world::Chunk* chunk = world_.find(origin.x >> 4, origin.z >> 4);
+                chunk && chunk->block_ticking() && in_border(origin)) {
                 // (A block that is set may do anything - take the catalyst away, light another: the cursors are
                 // worked on apart from the list, and put back if it is still theirs.)
                 std::vector<SculkCursor> cursors = std::move(spreads_[i].cursors);

@@ -251,21 +251,25 @@ bool Game::hung_alone(u32 type, const world::Aabb& box, u32 dir, u32 but, bool s
 static bool holds_hung(BlockState state) { return world::is_solid(state) || (st::kRedstone[state] & st::kDiode) != 0; }
 
 // survives, of one of that type in the block `pos`, facing `dir`, that has the box `box`; `but`: itself, or kNone where it is
-// not made yet. (There is no world border: noBorderCollision.)
+// not made yet. (HangingEntity.hasLevelCollision: "!noBlockCollision(this, popBox) || !noBorderCollision(this, popBox)".)
 bool Game::hung_fits(u32 type, BlockPos pos, u32 dir, const world::Aabb& box, u32 but) const {
     // (Who asks is an entity where it hangs: scaffolding stops nobody who is not above it.)
     world::Who who;
     who.somebody = true, who.bottom = box.min[1] + 0.5 * (box.max[1] - box.min[1]);
+    // (Where it is is the middle of its box.)
+    const auto at_border = [&](const world::Aabb& in) {
+        return world::border_meets(world_.border(), (in.min[0] + in.max[0]) / 2.0, (in.min[2] + in.max[2]) / 2.0, in);
+    };
     if (entity::is_frame(type)) {
         // ItemFrame.survives - with getPopBox, which is a small frame's whatever it holds
         const world::Aabb small = hanging::frame_box(pos, dir, false);
-        if (!world::no_collision(world_, small, world::kAskSections, who)) return false;
+        if (!world::no_collision(world_, small, world::kAskSections, who) || at_border(small)) return false;
         const BlockState behind =
             world_.block(pos.x - world::kStepX[dir], pos.y - world::kStepY[dir], pos.z - world::kStepZ[dir]);
         if (!world::is_solid(behind) && (is_vertical(dir) || !(st::kRedstone[behind] & st::kDiode))) return false;
         return hung_alone(type, small, dir, but, false);
     }
-    if (!world::no_collision(world_, box, world::kAskSections, who)) return false;
+    if (!world::no_collision(world_, box, world::kAskSections, who) || at_border(box)) return false;
     // calculateSupportBox: "getBoundingBox().move(getDirection().step().mul(-0.5f)).deflate(1.0E-7)", and every block it is in
     world::Aabb behind = box;
     const double move[3] = {-0.5 * world::kStepX[dir], -0.5 * world::kStepY[dir], -0.5 * world::kStepZ[dir]};
@@ -400,7 +404,8 @@ bool Game::hurt_hung(u32 row, const DamageSource& source) {
     const u32 by = cause < np ? cause : kNone;                                                  // ...if that is a player
     const Hung& h = hung_[hung_of_slot_[slot]];
     // Cushion.isBreakingDeniedFor: "source.getEntity() instanceof Player player && !player.mayBuild()"
-    if (UNLIKELY(is_cushion(row)) && by != kNone && !players_[by].may_build()) return false;
+    // - or isBreakingDeniedAtPosFor: "... && !level.mayInteract(player, this.pos)"
+    if (UNLIKELY(is_cushion(row)) && by != kNone && (!players_[by].may_build() || !may_interact(h.pos))) return false;
     // canHurtWhenFixed: "source.is(DamageTypeTags.BYPASSES_INVULNERABILITY) || source.isCreativePlayer()"
     if (h.fixed && !source.is(dmg::kTagBypassesInvulnerability) && !(by != kNone && players_[by].instabuild())) return false;
     if (invulnerable_to_base(row, source)) return false;
@@ -427,8 +432,9 @@ bool Game::hurt_hung(u32 row, const DamageSource& source) {
 
 // BlockAttachedEntity.skipAttackInteraction: a player's hit is no attack, but takes it down where it can - "hurtOrSimulate(
 // damageSources().playerAttack(player), 0.0F)" -, whatever is in the hand and however rested the arm is. False: it could not,
-// and the attack goes on. (Level.mayInteract: everybody may.)
+// and the attack goes on.
 bool Game::hung_struck(u32 pi, u32 row) {
+    if (UNLIKELY(!may_interact(hung_of(row)->pos))) return true;  // "if (!level().mayInteract(player, pos)) return true"
     DamageSource source = entity::damage_of(dmg::kPlayerAttack);
     source.cause = source.direct = ents_.slot[pi];
     return hurt_hung(row, source);

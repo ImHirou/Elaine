@@ -426,7 +426,8 @@ double Game::floor_height(BlockPos at, bool climbs) const {
 }
 
 // DismountHelper.canDismountTo: is it in no block there, as large as it is in that pose (LivingEntity.getLocalBoundsForPose)?
-// Whoever stands there is nothing to it, nor is what else is a wall. (There is no world border.) `width`: another than its own.
+// Whoever stands there is nothing to it, nor is what else is a wall; but it has to be within the world border. `width`: another
+// than its own.
 bool Game::can_dismount_to(u32 row, const double at[3], u32 pose, float width) const {
     const bool player = row < players_.size();
     PoseSize size = player ? pose_size(pose) : size_of(row);
@@ -438,7 +439,8 @@ bool Game::can_dismount_to(u32 row, const double at[3], u32 pose, float width) c
         who = phys::who_is(player_kind(row), motion_of(row), movers_[slot].body);
     else if (slot < movers_.size() && movers_[slot].kind == gp::kMoverLiving)
         who = phys::who_is(kind_of(slot, row), motion_of(row), movers_[slot].body);
-    return world::no_collision(world_, world::entity_box(at[0], at[1], at[2], size.width, size.height), world::kAskSections, who);
+    const world::Aabb box = world::entity_box(at[0], at[1], at[2], size.width, size.height);
+    return world::no_collision(world_, box, world::kAskSections, who) && box_in_border(box);
 }
 
 // getDismountLocationForPassenger, of the vehicle's class: beside it, where there is a floor and room - for a player that stands,

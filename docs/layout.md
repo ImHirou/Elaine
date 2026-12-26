@@ -290,7 +290,8 @@ src/server/   one namespace (`server`) in ten directories and what is left besid
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
-              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), precipitation.* (what falls and what
+              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), world_border.* (the border as a
+              game has it: its tick, who is told and hurt, whom it wakes, `/worldborder`: docs/conventions/world-border.md), precipitation.* (what falls and what
               freezes: snow, ice, what is handed to a cauldron, and which chunks are asked), lightning.cpp (where a storm strikes, the bolt,
               whom and what it changes: rods, copper, fire), locate.cpp (`/locate structure`: a search handed to a worker in steps,
               the answer when it is back - and a map's search and a dolphin's, which wait in the same queue; `/locate poi`), game_rules.*
@@ -374,7 +375,7 @@ src/world/    poi.* (points of interest: the index of a dimension, tickets, sear
               structures holds it), gen_pipeline.* (chunks made in
               stages: the one order features are placed in, as tasks for the workers; the squares of starts they wait for;
               what is kept of it), block.* (state/item
-              tables), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
+              tables), border.hpp (the world border: its numbers, its sides, its tick), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
               rail.hpp (which way a rail lies, what of it carries a signal),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),

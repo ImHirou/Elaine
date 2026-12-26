@@ -448,7 +448,9 @@ u32 Game::make_boat(u32 type, const double at[3], float yaw, const ItemStack& st
 // player that puts it down among them. `slot`: the boat, kNone of one that is not there yet.
 bool Game::boat_fits(const world::Aabb& box, u32 slot) {
     if (!no_collision(box, slot, {world::Who::kSnowNone, box.min[1], true})) return false;
-    if (slot != kNone) return true;  // (walls_in knows whom a boat is stopped by, by its slot)
+    if (slot != kNone) return true;  // (walls_in knows whom a boat is stopped by, by its slot, and no_collision where it is)
+    if (UNLIKELY(world::border_meets(world_.border(), (box.min[0] + box.max[0]) / 2.0, (box.min[2] + box.max[2]) / 2.0, box)))
+        return false;
     boat_near_.clear();
     pushables_in(world::inflated(box, 1.0E-7, 1.0E-7, 1.0E-7), kNone, boat_near_);
     return boat_near_.empty();

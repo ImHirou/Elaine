@@ -472,7 +472,8 @@ bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, u32 type, d
     if (check_dangerous && floor <= 0.0 && (st::kStand[below] & st::kStandDangerous)) return false;
     const double x = static_cast<double>(at.x) + 0.5, y = static_cast<double>(at.y) + floor, z = static_cast<double>(at.z) + 0.5;
     const entity_type::Info& its = entity_type::kInfo[type];
-    if (!world::no_collision(world_, world::entity_box(x, y, z, its.width, its.height))) return false;
+    const world::Aabb box = world::entity_box(x, y, z, its.width, its.height);
+    if (!world::no_collision(world_, box) || !box_in_border(box)) return false;
     if (type == entity_type::kPlayer &&
         ((st::kStand[in] | st::kStand[state_for_client({at.x, at.y + 1, at.z})]) & st::kStandNoSpawn))
         return false;

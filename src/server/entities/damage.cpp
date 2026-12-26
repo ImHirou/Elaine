@@ -1259,7 +1259,11 @@ bool Game::tick_base_health(u32 row, u8 hurts, bool burned, double eye_y) {
     if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
     if (alive(row)) {
         // (LivingEntity.isInWall: "!isSleeping() && super.isInWall()". Of a player that sleeps the bed says so.)
-        if ((hurts & phys::kHurtInWall) && LIKELY(!sleeping(row)) && !strike(dmg::kInWall, 1.0f)) return false;
+        if (UNLIKELY(hurts & phys::kHurtInWall) && LIKELY(!sleeping(row))) {
+            if (!strike(dmg::kInWall, 1.0f)) return false;
+        } else if (row < players_.size()) {  // "else if (isPlayer && !level.getWorldBorder().isWithinBounds(getBoundingBox()))"
+            if (const float hurt = border_hurts(row); UNLIKELY(hurt > 0.0f) && !strike(dmg::kOutsideBorder, hurt)) return false;
+        }
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
     if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
@@ -1931,10 +1935,11 @@ void Game::tick_player_body(u32 pi) {
         body.happened = 0;
         game_event(gen::game_event::kBounce, p.own.at[0], p.own.at[1], p.own.at[2], pi);
     }
-    // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
+    // Nothing took anything of it, nothing counts down, it has all its breath, it is where the world border hurts nobody: nearly
+    // always.
     if (LIKELY(!burnt.any() && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
-               ents_.frozen(pi) == 0 && !ents_.effects.any(slot))) {
+               ents_.frozen(pi) == 0 && !ents_.effects.any(slot) && border_hurts(pi) == 0.0f)) {
         if (UNLIKELY(body.heard)) play_step(pi, body);
         if (UNLIKELY(body.extinguished)) hiss(pi, body);
         if (UNLIKELY(told)) entities_told(slot);

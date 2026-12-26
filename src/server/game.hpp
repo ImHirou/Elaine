@@ -223,7 +223,8 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;  // who may come in, as commands have it (server/commands/access.hpp)
+    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;  // /worldborder (server/world_border.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -1278,7 +1279,7 @@ class Game {
     static float shot_margin(const Shot& s);
     bool shot_deflected(u32 slot, u32 target);
     bool shot_may_break(u32 slot);
-    bool shot_may_interact(u32 slot);
+    bool shot_may_interact(u32 slot, proto::BlockPos pos);
     void deflect_shot(u32 slot, double power);
     void deflect_shot(u32 slot, const double (&power)[3]);  // ...an axis its own
     void shot_knocks(u32 slot, u32 victim, u32 owner);      // AbstractArrow.doKnockback
@@ -3512,7 +3513,7 @@ class Game {
     void mob_consumes(u32 slot, u32 equip_slot);
     void mob_consumed(u32 slot, const ItemStack& used);  // Consumable.onConsume, of a mob
     bool mob_teleports_randomly(u32 slot, float diameter);
-    bool lands_at(double x, double& y, double z, float width, float height);
+    bool lands_at(double& x, double& y, double& z, float width, float height);
     void teleport_trail(u32 type, proto::BlockPos origin, proto::BlockPos target);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
@@ -3784,6 +3785,22 @@ class Game {
     // Level.updateSkyBrightness: of the overworld's clock and the weather, whenever either changed.
     void update_sky_brightness();
 
+    // ---- the world border (server/world_border.cpp; the border itself is world_'s: world/border.hpp)
+    void tick_border();
+    void border_moved(const world::Border& was);
+    float border_hurts(u32 pi) const;
+    void send_border(u32 pi);
+    // WorldBorder.isWithinBounds: of a block, and of a box
+    bool in_border(proto::BlockPos pos) const { return world_.border().within_block(pos.x, pos.z); }
+    bool box_in_border(const world::Aabb& box) const {
+        return world_.border().within_box(box.min[0], box.min[2], box.max[0], box.max[2]);
+    }
+    // Level.mayInteract, of a player: "!server.isUnderSpawnProtection(this, pos, player) && getWorldBorder().isWithinBounds(pos)"
+    // - of which there is the second.
+    bool may_interact(proto::BlockPos pos) const { return in_border(pos); }
+    bool out_of_hand(u32 row) const;
+    proto::BlockPos block_of_target(u32 row, u32 part) const;
+
     // ---- the weather (server/weather.cpp)
     void tick_weather();
     void send_weather(u32 pi);
@@ -3808,10 +3825,13 @@ class Game {
     bool in_any_water(u32 row) const;
     void find_spawn();
     proto::BlockPos world_begins() const;
+    proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
+    void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)
     bool room_to_appear(proto::BlockPos at) const;
-    void place_spawn(bool read);
+    const double* place_spawn(bool read, bool newcomer = false);
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
-    proto::cb::SetDefaultSpawnPosition spawn_position() const;
+    proto::cb::SetDefaultSpawnPosition spawn_position(proto::BlockPos at) const;
+    proto::cb::SetDefaultSpawnPosition spawn_position() const { return spawn_position(spawn_now()); }
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
     void answer_suggestions();
     struct AskContext {  // who asks what a line could go on with
@@ -4448,9 +4468,11 @@ class Game {
     // ---- cauldrons (server/blocks/cauldrons.cpp)
     Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     void lower_cauldron(world::BlockState state, proto::BlockPos pos);
-    void melt(proto::BlockPos pos, u32 by);   // what burns in powder snow or in a cauldron (phys::Body::melted)
-    void melt_all(phys::Body& body, u32 by);  // ...all that it was in, taken (`body` may be another's then: the Movers move)
-    std::vector<std::array<i32, 3>> melts_;   // (its cells, while it is at it)
+    void melt(proto::BlockPos pos, u32 by, u32 asks);  // what burns in powder snow or in a cauldron (phys::Body::melted)
+    // ...all that it was in, taken (`body` may be another's then: the Movers move). `asks`: whose the leave is to do so, where
+    // it is another's than `by` (Projectile.mayInteract: who shot it).
+    void melt_all(phys::Body& body, u32 by, u32 asks = kNone);
+    std::vector<std::array<i32, 3>> melts_;  // (its cells, while it is at it)
     void tick_cauldron(world::BlockState state, proto::BlockPos pos);
     bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
     u32 cauldron_output_signal(world::BlockState state) const;
@@ -6046,6 +6068,7 @@ class Game {
     u64 keepalives_ns_ = 0;            // when keepalives() last looked
     u32 clock_changes_[kClocks] = {};  // how many changes of each clock the hub has passed on (ClockSync)
     WorldSpawn world_spawn_;           // the world's spawn: the hub's, and this is this game's copy
+    SpawnMoved spawn_moved_;           // ...and where it is instead, while the world border leaves it out (tend_world_spawn)
     bool made_by_world_;               // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
@@ -6055,8 +6078,9 @@ class Game {
     world::ChunkGenerator& generator_;
     i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
-    world::poi::Index poi_;            // the dimension's points of interest, and its villages (docs/conventions/villages.md)
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player appears, as place_spawn last found it; turned as world_spawn_ says
+    world::poi::Index poi_;              // the dimension's points of interest, and its villages (docs/conventions/villages.md)
+    double spawn_[3] = {8.5, 0, 8.5};    // where a player appears, as place_spawn last found it; turned as world_spawn_ says
+    double moved_spawn_[3] = {0, 0, 0};  // ...and where one does that comes back, by spawn_moved_
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;

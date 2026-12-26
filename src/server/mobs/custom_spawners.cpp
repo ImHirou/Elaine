@@ -46,7 +46,7 @@ u32 Game::spawn_type(u32 type, BlockPos at, SpawnReason why) {
 // finished, and heard; kNone: no try found a place.
 //
 // Vanilla makes the mob first and asks its class after; here the class is asked by its type (mob_may_spawn), and what a try that
-// comes to nothing would have drawn in finalizeSpawn is not drawn. "level.getWorldBorder().isWithinBounds": there is no border.
+// comes to nothing would have drawn in finalizeSpawn is not drawn.
 u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts, i32 xz, i32 y, SpawnStrategy strategy,
                         bool check_collisions) {
     // "aboveState.getCollisionShape(level, abovePos).isEmpty()": to nobody in particular - powder snow is nothing
@@ -85,6 +85,7 @@ u32 Game::try_spawn_mob(u32 type, SpawnReason why, BlockPos start, i32 attempts,
     for (i32 i = 0; i < attempts; ++i) {
         const i32 dx = random_between(-xz, xz), dz = random_between(-xz, xz);
         BlockPos at{start.x + dx, start.y + y, start.z + dz};
+        if (UNLIKELY(!in_border(at))) continue;            // "level.getWorldBorder().isWithinBounds(searchPos)"
         if (!world_.find(at.x >> 4, at.z >> 4)) continue;  // (vanilla has a chunk loaded that is not)
         // moveToPossibleSpawnPosition
         BlockState above = state_for_client(at);

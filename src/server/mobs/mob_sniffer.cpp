@@ -41,9 +41,8 @@ namespace sniffer = entity::sniffer;
 namespace {
 
 constexpr u32 kNone = entity::kNone;
-constexpr i32 kSeedAfter = 120;         // onDiggingStart: "tickCount + 120"
-constexpr i64 kSniffCooldown = 9600;    // SnifferAi.Digging.stop: SNIFF_COOLDOWN's time to live
-constexpr double kBorder = 29999984.0;  // WorldBorder, of which this server has the one it is made as (portals.cpp)
+constexpr i32 kSeedAfter = 120;       // onDiggingStart: "tickCount + 120"
+constexpr i64 kSniffCooldown = 9600;  // SnifferAi.Digging.stop: SNIFF_COOLDOWN's time to live
 
 // Behavior.timedOut, asked by a stop: its state is behind the tick its row runs until.
 ALWAYS_INLINE bool timed_out(const Game::MobTick& t, const void* state) {
@@ -164,8 +163,7 @@ bool Behaviors::sniffer_dig_position(T& t, BlockPos& out) {
         double at[3];
         if (!ai::land_random_pos(Goals::pos_ask(t), 10 + 2 * i, 3, at)) continue;
         const BlockPos pos{floor_int(at[0]), floor_int(at[1]) - 1, floor_int(at[2])};
-        const double x = static_cast<double>(pos.x), z = static_cast<double>(pos.z);
-        if (!(x >= -kBorder && x < kBorder && z >= -kBorder && z < kBorder)) continue;  // WorldBorder.isWithinBounds
+        if (UNLIKELY(!t.g.in_border(pos))) continue;  // "level().getWorldBorder().isWithinBounds(position)"
         if (!sniffer_can_dig(t, pos)) continue;
         out = pos;
         return true;

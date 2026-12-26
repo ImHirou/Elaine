@@ -99,19 +99,25 @@ bool Game::room_to_appear(BlockPos at) const {
 // (fixupSpawnHeight). It is looked for anew for whoever appears - a house stands there by now, a boat lies there - while its
 // chunk is in the world; a chunk that is not is as it was when it left, and was asked then (tend_chunks). `read`: the chunk is
 // read for it, here and now, as /fill reads its own: when a game begins, and when the spawn is another.
-void Game::place_spawn(bool read) {
-    const BlockPos begin = world_begins();
-    spawn_[0] = begin.x + 0.5, spawn_[2] = begin.z + 0.5;
+//
+// `newcomer`: whoever has never been here appears where the spawn was set, though the world border may leave that out by now
+// (PrepareSpawnTask: "server.getWorldData().overworldData().getRespawnData()"); who comes back, where it is within it
+// (spawn_now). The place is returned, which is one of two.
+const double* Game::place_spawn(bool read, bool newcomer) {
+    const bool moved = UNLIKELY(spawn_moved_.moved != 0) && !newcomer;
+    double* const spawn = moved ? moved_spawn_ : spawn_;
+    const BlockPos begin = moved ? spawn_now() : world_begins();
+    spawn[0] = begin.x + 0.5, spawn[2] = begin.z + 0.5;
     // The world's spawn is a place in one dimension: who is new, and who comes back without a place of
     // its own, is that dimension's game's (Hub::game_of, Game::respawn). A game of another has one use
     // for it - a player whose file names this dimension and cannot be read begins anew here - and reads
     // no chunk for that: the same column, at the spawn's own height.
     if (world_spawn_.dimension != dimension_) {
-        spawn_[1] = begin.y;
-        return;
+        spawn[1] = begin.y;
+        return spawn;
     }
     if (read) world_.load(begin.x >> 4, begin.z >> 4);
-    if (!world_.find(begin.x >> 4, begin.z >> 4)) return;
+    if (!world_.find(begin.x >> 4, begin.z >> 4)) return spawn;
     BlockPos at = begin;
     const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
     const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
@@ -136,7 +142,8 @@ void Game::place_spawn(bool read) {
         while (!room_to_appear(at) && at.y < world_.max_y()) ++at.y;
         while (at.y > world_.min_y() + 1 && room_to_appear({at.x, at.y - 1, at.z})) --at.y;
     }
-    spawn_[1] = at.y;
+    spawn[1] = at.y;
+    return spawn;
 }
 
 // MinecraftServer.setRespawnData (/setworldspawn): a spawn that differs from what it was, in its
@@ -144,7 +151,7 @@ void Game::place_spawn(bool read) {
 // now on, everyone is told (it is what a compass points at), and newcomers appear there. The hub
 // is told: the spawn is the server's, and world.json has it with the next save, as level.dat does.
 void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
-    const cb::SetDefaultSpawnPosition was = spawn_position();
+    const cb::SetDefaultSpawnPosition was = spawn_position(world_begins());
     if (world_spawn_.dimension == dimension_ && was.x == pos.x && was.y == pos.y && was.z == pos.z &&
         std::bit_cast<u32>(was.yaw) == std::bit_cast<u32>(yaw) && std::bit_cast<u32>(was.pitch) == std::bit_cast<u32>(pitch))
         return;
@@ -152,16 +159,16 @@ void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
     world_spawn_.dimension = static_cast<u8>(dimension_);  // (RespawnData.of(level.dimension(), ...): where it was typed)
     world_spawn_.pos[0] = pos.x, world_spawn_.pos[1] = pos.y, world_spawn_.pos[2] = pos.z;
     world_spawn_.yaw = yaw, world_spawn_.pitch = pitch;
-    broadcast(spawn_position());  // PlayerList.broadcastAll
-    place_spawn(true);
+    spawn_moved_ = {};
+    broadcast(spawn_position());  // PlayerList.broadcastAll: as it was set, wherever the world border is
+    place_spawn(true, true);
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
+    tend_world_spawn();
 }
 
 // LevelData.RespawnData as a client is told it: the world's spawn and how one faces there.
-cb::SetDefaultSpawnPosition Game::spawn_position() const {
-    const WorldSpawn& at = world_spawn_;
-    const BlockPos begin = world_begins();
-    return {kDimensions[at.dimension].name, begin.x, begin.y, begin.z, at.yaw, at.pitch};
+cb::SetDefaultSpawnPosition Game::spawn_position(BlockPos at) const {
+    return {kDimensions[world_spawn_.dimension].name, at.x, at.y, at.z, world_spawn_.yaw, world_spawn_.pitch};
 }
 
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
@@ -240,6 +247,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;
     }
+    world_.border().restore(world.kept.borders[dimension]);  // ServerLevel.getWorldBorder: applyInitialSettings
     update_sky_brightness();
     world_.set_time(time_);
     world_.keep_adopted(true);
@@ -253,7 +261,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
-    place_spawn(true);
+    place_spawn(true, true);
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
@@ -362,8 +370,10 @@ void Game::run() {
         // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
         rate_.tick();
         const bool runs = rate_.runs_normally();
-        tick_clocks(runs);  // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
-        if (LIKELY(runs)) tick_weather();                        // ServerLevel.tick begins with it: advanceWeatherCycle
+        tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
+        tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
+        if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
+        if (LIKELY(runs)) tick_weather();                        // ...then advanceWeatherCycle
         if (UNLIKELY(sleep_.sleeping > 0)) tick_sleep_status();  // ...then a night that is slept through - frozen or not
         update_sky_brightness();                                 // ...then Level.updateSkyBrightness
         const u64 t_blocks = base::now_ns();
@@ -1122,7 +1132,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     }
     // ServerPlayer.load: where it was and how it looked about, or the world's spawn and the way
     // one faces there (PrepareSpawnTask: "new Vec2(respawnData.yaw(), respawnData.pitch())").
-    if (!saved) place_spawn(false);
+    if (!saved) place_spawn(false, true);
     const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_[1], z = saved ? saved->z : spawn_[2];
     const float yaw = saved ? saved->yaw : world_spawn_.yaw, pitch = saved ? saved->pitch : world_spawn_.pitch;
     // ChunkMap.getPlayerViewDistance: what the client asked for, within 2 and the server's own.
@@ -1338,6 +1348,7 @@ void Game::bring_vehicle(u32 pi, std::span<const u8> kept) {
 // begins to load - and ServerTickRateManager.updateJoiningPlayer, at its end: how fast the world ticks,
 // whether it stands still, and how many ticks it is still to step.
 void Game::send_level_info(u32 pi) {
+    send_border(pi);
     send_clocks(pi);
     send(pi, spawn_position());
     send_weather(pi);
@@ -1376,8 +1387,8 @@ void Game::respawn(u32 pi) {
     // The blocks there are asked: a place whose chunks are not in the world waits for them
     // (vanilla loads them where it stands; here a worker does, and the player's tick asks again).
     // (TeleportTransition.createDefault, missingRespawnBlock: turned as the world's spawn says.)
-    place_spawn(false);
-    double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
+    double place[3];
+    std::copy_n(place_spawn(false), 3, place);
     float place_yaw = world_spawn_.yaw, place_pitch = world_spawn_.pitch;
     bool missing_respawn_block = players_[pi].no_respawn_block;  // (said by the dimension its place was in)
     // "respawnLevel = server.getLevel(RespawnConfig.getDimensionOrDefault(respawnConfig))": the place is in a
@@ -2018,9 +2029,17 @@ void Game::hear_setting(std::span<const u8> record) {
         case Setting::kWorldSpawn:
             if (value.size() != sizeof world_spawn_) break;
             std::memcpy(&world_spawn_, value.data(), sizeof world_spawn_);
+            spawn_moved_ = {};  // (whose dimension it is in says so again, if it is to be another)
             broadcast(spawn_position());
-            place_spawn(true);
+            place_spawn(true, true);
             break;
+        case Setting::kSpawnMoved: {
+            SpawnMoved moved;
+            if (value.size() != sizeof moved) break;
+            std::memcpy(&moved, value.data(), sizeof moved);
+            if (moved.dimension == world_spawn_.dimension && moved.dimension != dimension_) spawn_moved_ = moved;
+            break;
+        }
         case Setting::kOperator: {
             OpValue op;
             if (value.size() < sizeof op) break;

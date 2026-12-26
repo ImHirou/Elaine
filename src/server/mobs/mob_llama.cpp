@@ -270,7 +270,7 @@ void Game::tick_spit(u32 slot, u32 row) {
     // ProjectileUtil.getHitResultOnMoveVector: the way is cut short at a block, and an entity in what is left counts.
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
     const double to[3] = {from[0] + movement[0], from[1] + movement[1], from[2] + movement[2]};
-    const world::ClipHit block = world::clip(world_, from, to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
+    const world::ClipHit block = world::clip_to_border(world_, from, to);
     const double end[3] = {block.hit ? block.at[0] : to[0], block.hit ? block.at[1] : to[1], block.hit ? block.at[2] : to[2]};
     double at[3];
     if (const u32 met = shot_meets(slot, row, from, end, movement, owner, at); met != kNone)
