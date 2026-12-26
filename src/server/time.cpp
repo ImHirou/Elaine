@@ -32,14 +32,14 @@ constexpr u32 kSyncEvery = 20;  // MinecraftServer.tickChildren: tickCount % 20 
 // is one with rate 0 to a client.
 cb::SetTime::Clock Game::clock_state(u32 clock) const {
     const Clock& c = clocks_[clock];
-    return {clock, c.total_ticks, c.partial_tick, c.paused || !s_.advance_time ? 0.0f : c.rate};
+    return {clock, c.total_ticks, c.partial_tick, c.paused || !advance_time_ ? 0.0f : c.rate};
 }
 
 // ServerClockManager.tick - of a game that runs (`runs`: not one that is frozen) - then, on every
 // twentieth tick, forceGameTimeSynchronization: the game time, as it is before this tick counts
 // it on, and no clock. (Level.updateSkyBrightness follows in ServerLevel.tick, behind the weather.)
 void Game::tick_clocks(bool runs) {
-    if (runs && s_.advance_time)
+    if (runs && advance_time_)
         for (Clock& c : clocks_) c.tick();
     if ((tick_ + 1) % kSyncEvery != 0) return;
     if (!players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});

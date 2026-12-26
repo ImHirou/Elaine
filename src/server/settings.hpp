@@ -99,6 +99,9 @@ struct Settings {
     // it, over solid ground or a third, become a source itself (FlowingFluid.getNewLiquid)?
     bool water_source_conversion = true;
     bool lava_source_conversion = false;  // lava-source-conversion: the same of lava
+    // respawn-radius: the game rule respawn_radius - how far about the world's spawn, in blocks, a newcomer and who has no
+    // place of its own to come back to may appear.
+    i32 respawn_radius = 10;
     // tick-rate: ticks a second, what vanilla's /tick rate sets (1 to 10000) - until there is a /tick.
     // What is counted in seconds (keep-alives, autosaves, chunk-unload-seconds) stays in seconds.
     float tick_rate = 20.0f;

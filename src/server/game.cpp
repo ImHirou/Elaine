@@ -93,57 +93,74 @@ bool Game::room_to_appear(BlockPos at) const {
     return no_collision(world::entity_box(at.x + 0.5, at.y, at.z + 0.5, player.width, player.height));
 }
 
-// Where players appear: PlayerSpawnFinder.findSpawn, with no radius about the world's spawn (vanilla draws one of the columns
-// ten blocks around it). On the ground of the spawn's column, if one has room there (getLevelRespawnPos); if not, and where
-// players are adventurers from the start, on what is under the first place with room from the spawn itself up
-// (fixupSpawnHeight). It is looked for anew for whoever appears - a house stands there by now, a boat lies there - while its
-// chunk is in the world; a chunk that is not is as it was when it left, and was asked then (tend_chunks). `read`: the chunk is
-// read for it, here and now, as /fill reads its own: when a game begins, and when the spawn is another.
+// Where players appear: PlayerSpawnFinder.findSpawn. One of the columns within respawn_radius of the world's spawn, in the
+// order SpawnSearch has them in: on the ground of the first that has some and room on it (getLevelRespawnPos); where none
+// has, and where players are adventurers from the start, on what is under the first place with room from the spawn itself up
+// (fixupSpawnHeight). False: the chunk of the column it has come to is not in the world - it is asked for, and `search` goes on
+// with it when it is asked again (vanilla waits for each where it stands). `at_once`: it is read here and now.
 //
-// `newcomer`: whoever has never been here appears where the spawn was set, though the world border may leave that out by now
-// (PrepareSpawnTask: "server.getWorldData().overworldData().getRespawnData()"); who comes back, where it is within it
-// (spawn_now). The place is returned, which is one of two.
-const double* Game::place_spawn(bool read, bool newcomer) {
-    const bool moved = UNLIKELY(spawn_moved_.moved != 0) && !newcomer;
-    double* const spawn = moved ? moved_spawn_ : spawn_;
-    const BlockPos begin = moved ? spawn_now() : world_begins();
-    spawn[0] = begin.x + 0.5, spawn[2] = begin.z + 0.5;
-    // The world's spawn is a place in one dimension: who is new, and who comes back without a place of
-    // its own, is that dimension's game's (Hub::game_of, Game::respawn). A game of another has one use
-    // for it - a player whose file names this dimension and cannot be read begins anew here - and reads
-    // no chunk for that: the same column, at the spawn's own height.
+// `about`: whoever has never been here appears where the spawn was set, though the world border may leave that out by now
+// (PrepareSpawnTask: "server.getWorldData().overworldData().getRespawnData()": world_begins); who comes back, where it is
+// within it (spawn_now).
+bool Game::find_spawn_place(SpawnSearch& search, BlockPos about, double out[3], bool at_once) {
+    // The world's spawn is a place in one dimension: who is new, and who comes back without a place of its own, is that
+    // dimension's game's (Hub::game_of, Game::respawn). A game of another has one use for it - a player whose file names this
+    // dimension and cannot be read begins anew here - and reads no chunk for that: the same column, at the spawn's own height.
     if (world_spawn_.dimension != dimension_) {
-        spawn[1] = begin.y;
-        return spawn;
+        out[0] = about.x + 0.5, out[1] = about.y, out[2] = about.z + 0.5;
+        return true;
     }
-    if (read) world_.load(begin.x >> 4, begin.z >> 4);
-    if (!world_.find(begin.x >> 4, begin.z >> 4)) return spawn;
-    BlockPos at = begin;
-    const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
-    const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
-    if (default_mode_ == GameType::kAdventure ||
-        !worldgen::spawn_in_column(at.x, at.z, world_.min_y(), static_cast<i32>(world_.sections() * 16), under_ceiling, block,
-                                   at.y) ||
-        !room_to_appear(at)) {
-        at = begin;
-        // (The way down from a spawn that somebody put a million blocks over the world begins where there is anything in it: over
-        // what reaches out of the highest block that is nobody but who is a wall.)
-        if (const i32 over = world_.max_y() + 2; UNLIKELY(at.y > over)) {
-            const gen::entity_type::Info& player = gen::entity_type::kInfo[gen::entity_type::kPlayer];
-            world::Aabb column = world::entity_box(at.x + 0.5, over, at.z + 0.5, player.width, player.height);
-            column.max[1] = at.y + 2.0;
-            std::vector<world::Aabb>& walls = phys_scratch_.walls;
-            walls.clear();
-            walls_in(column, kNone, &walls);
-            i32 from = over;
-            for (const world::Aabb& wall : walls) from = std::max(from, floor_int(wall.max[1]) + 1);
-            at.y = std::min(at.y, from);
+    if (default_mode_ != GameType::kAdventure) {
+        if (!search.begun())
+            search = SpawnSearch::begin(about, respawn_radius_, world_.border().distance(about.x, about.z),
+                                        [this](u32 n) { return random_int(n); });
+        const i32 under_ceiling = type_of(dim_).has_ceiling ? generator_.spawn_height() : worldgen::kNoCeiling;
+        const auto block = [this](i32 x, i32 y, i32 z) { return world_.block(x, y, z); };
+        for (; !search.over(); ++search.next) {
+            BlockPos at{};
+            search.column(at.x, at.z);
+            if (!spawn_chunk_ready(at, at_once)) return false;
+            if (!worldgen::spawn_in_column(at.x, at.z, world_.min_y(), static_cast<i32>(world_.sections() * 16), under_ceiling,
+                                           block, at.y) ||
+                !room_to_appear(at))
+                continue;
+            out[0] = at.x + 0.5, out[1] = at.y, out[2] = at.z + 0.5;
+            return true;
         }
-        while (!room_to_appear(at) && at.y < world_.max_y()) ++at.y;
-        while (at.y > world_.min_y() + 1 && room_to_appear({at.x, at.y - 1, at.z})) --at.y;
+        about = search.about;
     }
-    spawn[1] = at.y;
-    return spawn;
+    if (!spawn_chunk_ready(about, at_once)) return false;
+    BlockPos at = about;
+    // (The way down from a spawn that somebody put a million blocks over the world begins where there is anything in it: over
+    // what reaches out of the highest block that is nobody but who is a wall.)
+    if (const i32 over = world_.max_y() + 2; UNLIKELY(at.y > over)) {
+        const gen::entity_type::Info& player = gen::entity_type::kInfo[gen::entity_type::kPlayer];
+        world::Aabb column = world::entity_box(at.x + 0.5, over, at.z + 0.5, player.width, player.height);
+        column.max[1] = at.y + 2.0;
+        std::vector<world::Aabb>& walls = phys_scratch_.walls;
+        walls.clear();
+        walls_in(column, kNone, &walls);
+        i32 from = over;
+        for (const world::Aabb& wall : walls) from = std::max(from, floor_int(wall.max[1]) + 1);
+        at.y = std::min(at.y, from);
+    }
+    while (!room_to_appear(at) && at.y < world_.max_y()) ++at.y;
+    while (at.y > world_.min_y() + 1 && room_to_appear({at.x, at.y - 1, at.z})) --at.y;
+    out[0] = at.x + 0.5, out[1] = at.y, out[2] = at.z + 0.5;
+    return true;
+}
+
+// The chunk of that column is in the world; if not, it is asked for - in every loop, as whoever waits for one does: a view
+// that goes takes with it what it wanted too (forget_view) - or read.
+bool Game::spawn_chunk_ready(BlockPos at, bool at_once) {
+    const i32 cx = at.x >> 4, cz = at.z >> 4;
+    if (world_.find(cx, cz)) return true;
+    if (at_once) {
+        world_.load(cx, cz);
+        return true;
+    }
+    world_.request(cx, cz);
+    return false;
 }
 
 // MinecraftServer.setRespawnData (/setworldspawn): a spawn that differs from what it was, in its
@@ -161,7 +178,6 @@ void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
     world_spawn_.yaw = yaw, world_spawn_.pitch = pitch;
     spawn_moved_ = {};
     broadcast(spawn_position());  // PlayerList.broadcastAll: as it was set, wherever the world border is
-    place_spawn(true, true);
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
     tend_world_spawn();
 }
@@ -223,6 +239,9 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     advance_weather_ = s.advance_weather;
     spawn_mobs_ = s.spawn_mobs, spawn_monsters_ = s.spawn_monsters;
+    advance_time_ = s.advance_time;
+    water_source_conversion_ = s.water_source_conversion, lava_source_conversion_ = s.lava_source_conversion;
+    respawn_radius_ = s.respawn_radius;
     // What /gamerule has set is the world's (GameRuleMap), and stands over what the settings say.
     for (u32 rule = 0; rule < kGameRuleCount; ++rule)
         if (world.kept.rules.has[rule]) put_game_rule(rule, world.kept.rules.value[rule]);
@@ -261,11 +280,13 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     load_bars(world.kept.bars);
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
-    place_spawn(true, true);
-    pump_chunks(0);  // (what the spawn chunk holds of the game's)
+    // (The spawn's chunk is here before anybody is, and so waited for by nobody who comes soon.)
+    if (world_spawn_.dimension == dimension_) world_.load(world_begins().x >> 4, world_begins().z >> 4);
+    pump_chunks(0);  // (what it holds of the game's)
     pcx_.reserve(s.seats());
     pcz_.reserve(s.seats());
     pview_.reserve(s.seats());
+    pload_.reserve(s.seats());
     ack_.reserve(s.seats());
     chat_index_.reserve(s.seats());
     chat_visibility_.reserve(s.seats());
@@ -834,8 +855,12 @@ void Game::admit_arrivals() {
     // (And who comes with what it rides, for as long as that takes: it is not there without that.)
     bool ridden = false;
     for (const auto& t : arrivals_) {
+        if (!t->session) {
+            t->waits = newcomer_waits(*t);
+            continue;
+        }
         const bool rides = t->arrival.rides, asks = t->arrival.by_portal() || ((rides || t->arrival.beside) && !t->found);
-        t->waits = t->session && asks && place_traveller(*t) == Found::kWaits;
+        t->waits = asks && place_traveller(*t) == Found::kWaits;
         ridden |= rides;
     }
     if (UNLIKELY(ridden))
@@ -849,6 +874,18 @@ void Game::admit_arrivals() {
         if (!t->waits && t->session) settle(*t);
     std::erase_if(arrivals_, [](const std::unique_ptr<Traveller>& t) { return !t->waits; });
     if (arrivals_.empty()) owed_.clear();
+}
+
+// A join of somebody who has never been here: it waits until its place is found (PrepareSpawnTask: "loadedPosition.position()
+// ... .orElseGet(() -> PlayerSpawnFinder.findSpawn(spawnLevel, respawnData.pos()))", for whose future the configuration
+// waits). Not one that is turned away, or gone, in any case (admit).
+bool Game::newcomer_waits(Traveller& t) {
+    if (t.has_file || t.closed || t.strays.full || t.found) return false;
+    double at[3];
+    if (!find_spawn_place(t.arrival.search, world_begins(), at)) return true;
+    t.found = true;
+    t.placed.x = at[0], t.placed.y = at[1], t.placed.z = at[2];
+    return false;
 }
 
 // Where one that came by a portal will stand (find_place), as its arrival says from here on.
@@ -916,7 +953,21 @@ void Game::admit(Traveller& t) {
     PlayerData data;
     const bool has_data = t.has_file && read_player(t.file, data);
     if (t.has_file && !has_data) LOG_WARN("what is kept of %s cannot be read: it joins as a new player", info.name.c_str());
+    if (!has_data && !t.found) {  // (its file is no good, which nobody knew before: its place is looked for here and now)
+        double at[3];
+        find_spawn_place(t.arrival.search, world_begins(), at, true);
+        t.placed.x = at[0], t.placed.y = at[1], t.placed.z = at[2];
+    }
     finish_join(t, info, has_data ? &data : nullptr);
+    if (UNLIKELY(!t.words.empty() || !t.kicks.empty())) {  // (the hub's, for it alone, while it waited for its place)
+        const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
+        for (const std::vector<u8>& word : t.words) {
+            For f;
+            std::memcpy(&f, word.data(), sizeof f);
+            say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word).subspan(sizeof f));
+        }
+        if (!t.kicks.empty()) return kick(pi, t.kicks.front());
+    }
     // What it sent before it was a player here, in the order it sent it: what the hub read of it,
     // then what this game did.
     run_strays(t.conn, t.strays);
@@ -1056,6 +1107,7 @@ u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, flo
     pcz_.push_back(chunk_of(z));
     forget_near();  // (players_near's lists are of the rows there were)
     pview_.push_back(view);
+    pload_.push_back(0);  // (it has no view yet: apply_view)
     tracker_.set_view_distance(pi, static_cast<u32>(view));
     senders_.emplace_back();
     ack_.push_back(-1);
@@ -1132,8 +1184,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     }
     // ServerPlayer.load: where it was and how it looked about, or the world's spawn and the way
     // one faces there (PrepareSpawnTask: "new Vec2(respawnData.yaw(), respawnData.pitch())").
-    if (!saved) place_spawn(false, true);
-    const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_[1], z = saved ? saved->z : spawn_[2];
+    const double x = saved ? saved->x : t.placed.x, y = saved ? saved->y : t.placed.y, z = saved ? saved->z : t.placed.z;
     const float yaw = saved ? saved->yaw : world_spawn_.yaw, pitch = saved ? saved->pitch : world_spawn_.pitch;
     // ChunkMap.getPlayerViewDistance: what the client asked for, within 2 and the server's own.
     const i32 view = std::min<i32>(std::max<i32>(j.view_distance, 2), static_cast<i32>(s_.view_distance));
@@ -1243,7 +1294,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.max_players = s_.max_players;
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
-    login.show_death_screen = true;
+    login.reduced_debug_info = reduced_debug_info_;
+    login.show_death_screen = !immediate_respawn_;
     login.limited_crafting = limited_crafting_;
     login.dimension_type = dim_.type;
     login.dimension = dim_.name;
@@ -1379,16 +1431,15 @@ void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) c
 // mode it had, the bases of its attributes; nothing else of what it was. Its client makes a new
 // level of the `respawn` packet, so everything it was shown is forgotten here too: the entities
 // (Tracker::vanish, when it was taken out of the level), the chunks of its view (restart_view).
-// It stands beside its bed, or where a command said - or where a newcomer does: the world's spawn
-// is one block (vanilla draws a spot around it).
+// It stands beside its bed, or where a command said - or where a newcomer does: about the world's spawn.
 void Game::respawn(u32 pi) {
     // findRespawnPositionAndUseSpawnBlock, before anything: where it comes back to - the bed it last
     // lay down in or the place a command said, if that is still one, else where a newcomer stands.
     // The blocks there are asked: a place whose chunks are not in the world waits for them
     // (vanilla loads them where it stands; here a worker does, and the player's tick asks again).
     // (TeleportTransition.createDefault, missingRespawnBlock: turned as the world's spawn says.)
-    double place[3];
-    std::copy_n(place_spawn(false), 3, place);
+    double place[3] = {};
+    bool placed = false;
     float place_yaw = world_spawn_.yaw, place_pitch = world_spawn_.pitch;
     bool missing_respawn_block = players_[pi].no_respawn_block;  // (said by the dimension its place was in)
     // "respawnLevel = server.getLevel(RespawnConfig.getDimensionOrDefault(respawnConfig))": the place is in a
@@ -1400,6 +1451,7 @@ void Game::respawn(u32 pi) {
         Arrival arrival;
         arrival.kind = kind;
         players_[pi].respawn_waiting = false;
+        players_[pi].spawn_search = {};
         if (!mark_leaving(pi, dimension, arrival)) wait_to_respawn(pi);
     };
     if (UNLIKELY(dirty_[pi] & kLeaving)) return;  // (on its way already: asked twice in one loop)
@@ -1409,7 +1461,8 @@ void Game::respawn(u32 pi) {
         if (in != dimension_ && in < kDimensionCount) return send_on(in, Arrival::kRespawn);
         if (!respawn_chunks_ready(players_[pi].respawn.pos)) return wait_to_respawn(pi);
         // (PlayerList.respawn: "if (!missingRespawnBlock) copyRespawnPosition" - a place that is none is forgotten.)
-        if (!find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch)) {
+        placed = find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch);
+        if (!placed) {
             missing_respawn_block = true;
             players_[pi].respawn = {};
             // TeleportTransition.missingRespawnBlock: "level = server.findRespawnDimension()" - the world's spawn,
@@ -1420,6 +1473,11 @@ void Game::respawn(u32 pi) {
         // TeleportTransition.createDefault: where a newcomer stands, which is in the dimension of the world's spawn.
         return send_on(spawn_dimension, missing_respawn_block ? Arrival::kSpawn : Arrival::kRespawn);
     }
+    if (!placed && !find_spawn_place(players_[pi].spawn_search, spawn_now(), place)) {
+        players_[pi].no_respawn_block = missing_respawn_block;  // (what it asked for its own place it does not ask again)
+        return wait_to_respawn(pi);
+    }
+    players_[pi].spawn_search = {};
     players_[pi].respawn_waiting = false;
     players_[pi].no_respawn_block = false;
     // "players.remove(player) ... players.add(newPlayer)": who comes back is the last of who is online.
@@ -1474,9 +1532,12 @@ void Game::respawn(u32 pi) {
     p.in_water = p.eyes_in_water = false;
     p.sent_health = -1.0f;    // lastSentHealth
     if (!whole) p.food = {};  // a new FoodData: death keeps nothing of what it ate
-    // ServerPlayer.restoreFrom: its experience and its score are the old player's only where the
-    // rule keep_inventory holds (as it is made: it does not) or it was a spectator.
-    if (!whole && !p.spectator()) {
+    // ServerPlayer.restoreFrom: "if (level().getGameRules().get(GameRules.KEEP_INVENTORY) || oldPlayer.isSpectator())
+    // transferInventoryXpAndScore(oldPlayer)" - what it carries, its experience and its score are the old player's only then,
+    // and with one that comes back whole. (The rule is asked twice: as it died, whether anything falls - player_dies -, and
+    // here.)
+    const bool keeps = whole || keep_inventory_ || p.spectator();
+    if (!keeps) {
         p.xp = {};
         ents_.set_score(pi, 0);
     }
@@ -1524,9 +1585,13 @@ void Game::respawn(u32 pi) {
         for (u32 side = 0; side < 2; ++side)
             if (ents_.make_cold(pi).shoulder_parrot[side])
                 ents_.dirty[pi] |= 1u << (proto::gen::entity_data::player::kShoulderParrotLeft + side);
-    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays. (Who has died can have
-    // what lies in its grid, or on its cursor, put into the inventory behind that - a recipe asked for, a menu shut -: gone.)
-    if (!whole && !p.spectator()) p.menu.forget();
+    // Its inventory fell where it died (Player.dropEquipment). (Who has died can have what lies in its grid, or on its cursor,
+    // put into the inventory behind that - a recipe asked for, a menu shut -: gone.)
+    if (!keeps) p.menu.forget();
+    // What it wears and holds is new to the new player (LivingEntity.lastEquipmentItems: nothing): with its first tick all of
+    // it gives its attributes what it gives - which was taken off them above - and is shown.
+    tracker_.wears_nothing_yet(pi);
+    if (!p.menu.inv.selected_item().empty()) p.attack_reset = 1;  // (Player.lastItemInMainHand, of that tick: nothing either)
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
     // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;
@@ -1649,7 +1714,7 @@ void Game::drop_player_row(u32 pi) {
     unride(pi, true);
     const bool had_view = senders_[pi].has_view;
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
-    if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
+    if (had_view && pload_[pi] != 0) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
     if (UNLIKELY(!shown_bars_.empty())) drop_from_bars(pi);
     const u32 last = static_cast<u32>(players_.size()) - 1;
@@ -1663,6 +1728,7 @@ void Game::drop_player_row(u32 pi) {
         pcx_[pi] = pcx_[last];
         pcz_[pi] = pcz_[last];
         pview_[pi] = pview_[last];
+        pload_[pi] = pload_[last];
         senders_[pi] = senders_[last];
         ack_[pi] = ack_[last];
         chat_index_[pi] = chat_index_[last];
@@ -1676,6 +1742,7 @@ void Game::drop_player_row(u32 pi) {
     pcx_.pop_back();
     pcz_.pop_back();
     pview_.pop_back();
+    pload_.pop_back();
     senders_.pop_back();
     ack_.pop_back();
     chat_index_.pop_back();
@@ -2031,7 +2098,6 @@ void Game::hear_setting(std::span<const u8> record) {
             std::memcpy(&world_spawn_, value.data(), sizeof world_spawn_);
             spawn_moved_ = {};  // (whose dimension it is in says so again, if it is to be another)
             broadcast(spawn_position());
-            place_spawn(true, true);
             break;
         case Setting::kSpawnMoved: {
             SpawnMoved moved;

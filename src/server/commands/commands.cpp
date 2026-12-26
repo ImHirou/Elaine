@@ -60,7 +60,6 @@ using world::BlockState;
 namespace {
 
 constexpr u8 kEventPermissionLevel = 24;       // EntityEvent.PERMISSION_LEVEL_ALL; + the level
-constexpr i32 kMaxBlockModifications = 32768;  // GameRules.MAX_BLOCK_MODIFICATIONS
 constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMSTACKS
 // net.minecraft.world.entity.Relative, as the bits of player_position.
 // SoundSource, by ordinal.
@@ -1677,7 +1676,9 @@ struct Game::Commands {
         const BlockPos lo{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
         const BlockPos hi{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
         const i64 area = static_cast<i64>(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1);
-        if (area > kMaxBlockModifications) return in.fail(tr("commands.fill.toobig").arg(kMaxBlockModifications).arg_long(area));
+        // (As many as somebody has said: whoever sets the rule to two thousand million may have that many laid in one tick.)
+        if (const i32 most = g.max_block_modifications_; area > most)
+            return in.fail(tr("commands.fill.toobig").arg(most).arg_long(area));
         const cmd::Value* filter = in.value("filter");
         const bool keep = in.has("keep"), strict = in.has("strict"), destroy = in.has("destroy");
         const bool outline = in.has("outline"), hollow = in.has("hollow");
@@ -1980,6 +1981,7 @@ struct Game::Commands {
         const u64 seed = g.random();
         u32 heard = 0;
         Text first;
+        if (in.source.dimension != g.dimension_) slots.clear();  // "if (player.level() == level)": the source's
         for (const u32 slot : slots) {
             const u32 pi = g.ents_.by_slot(slot);
             const double dx = at[0] - g.ents_.x[pi], dy = at[1] - g.ents_.y[pi], dz = at[2] - g.ents_.z[pi];

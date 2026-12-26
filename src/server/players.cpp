@@ -87,6 +87,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kSpectator) |
                                        (mode == GameType::kSpectator ? entity::flag::kSpectator : 0));
     forget_near();  // (players_near: a step in this very loop may have asked whether anybody is there who is no spectator)
+    view_asks_again(pi);
     // Whoever flew and may go on flying comes down if it is at the ground.
     if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
     send_abilities(pi);

@@ -564,7 +564,7 @@ void Game::tick_sleep_status() {
     i32 deep = 0;
     for (u32 pi = 0; pi < n; ++pi) deep += sleeping(pi) && players_[pi].sleep_counter >= 100;
     if (!sleep::enough_deep_sleeping(sleep_, sleeping_percentage_, deep)) return;
-    if (s_.advance_time) {  // (the game rule advance_time; DimensionType.defaultClock: the overworld's)
+    if (advance_time_) {  // (the game rule advance_time; DimensionType.defaultClock: the overworld's)
         move_to_marker(clocks_[reg::world_clock::kOverworld], reg::world_clock::kOverworld, "minecraft:wake_up_from_sleep");
         clock_changed(reg::world_clock::kOverworld);
     }

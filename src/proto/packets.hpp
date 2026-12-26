@@ -267,6 +267,7 @@ struct GameEvent {
     static constexpr u8 kThunderLevelChange = 8;
     static constexpr u8 kPufferFishSting = 9;        // the client hears it, where its player is
     static constexpr u8 kGuardianElderEffect = 10;   // the client sees an elder guardian before it; param 1: and hears it
+    static constexpr u8 kImmediateRespawn = 11;      // the game rule immediate_respawn is on (param 1): no death screen
     static constexpr u8 kLimitedCrafting = 12;       // the game rule limited_crafting is on (param 1) or off (0)
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -1273,6 +1274,8 @@ struct SwingAnimation {
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
     static constexpr u8 kDeath = 3;  // EntityEvent.DEATH: it dies (LivingEntity.die)
+    // EntityEvent.REDUCED_DEBUG_INFO, FULL_DEBUG_INFO: a client's own player, by the game rule reduced_debug_info
+    static constexpr u8 kReducedDebugInfo = 22, kFullDebugInfo = 23;
     // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
     static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
     static constexpr u8 kSwapHands = 55;           // LivingEntity.handleHandSwap: main and off hand traded places

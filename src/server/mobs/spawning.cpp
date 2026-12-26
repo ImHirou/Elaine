@@ -140,7 +140,7 @@ const sp::List* Game::spawns_at(const world::Chunk& c, u32 category, BlockPos po
 
 // DistanceManager.addPlayer / removePlayer (Game::move_simulation's caller): the chunks within eight of the
 // chunk a player is in are where mobs spawn, and their number is what the caps are measured by. (Every
-// player counts, a spectator too: the game rule spectators_generate_chunks is not built, and is true.)
+// player counts for whom chunks are loaded: a spectator by the game rule spectators_generate_chunks.)
 void Game::move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz) {
     if (had && has && old_cx == cx && old_cz == cz) return;
     const auto in = [](i32 x, i32 z, i32 mx, i32 mz) {

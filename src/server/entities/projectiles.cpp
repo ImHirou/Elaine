@@ -688,10 +688,9 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
 // of who threw it, Entity.baseTick - and what it hit is told.
 void Game::tick_thrown(u32 slot, u32 row) {
     Shot& s = shots_[slot];
-    // ThrownEnderpearl.tick: the pearl of a player who has died is gone (the game rule ender_pearls_vanish_on_death,
-    // which is as it is made).
+    // ThrownEnderpearl.tick: the pearl of a player who has died is gone, by the game rule ender_pearls_vanish_on_death.
     // (An owner that died in another dimension: its game says so - Note::kOwnerDied, Game::owner_died.)
-    if (s.kind == kShotPearl) {
+    if (s.kind == kShotPearl && LIKELY(pearls_vanish_)) {
         if (const u32 owner = shot_owner(slot, true); owner != kNone && owner < players_.size() && dead_or_dying(owner))
             return remove_shot(slot);
     }

@@ -41,10 +41,6 @@ namespace entity_type = proto::gen::entity_type;
 
 namespace {
 
-// GameRules.PLAYERS_NETHER_PORTAL_DEFAULT_DELAY and PLAYERS_NETHER_PORTAL_CREATIVE_DELAY, as they are made: the two
-// rules are not ones this server can be set (docs/status.md), nor is ALLOW_ENTERING_NETHER_USING_PORTALS, which is true.
-constexpr i32 kNetherDelay = 80, kNetherCreativeDelay = 0;
-
 // BlockState.hasProperty(HORIZONTAL_AXIS) && is(NETHER_PORTAL): the one block that has the property and is a
 // portal. Its two states are its axis: x, then z.
 bool is_nether_portal(world::BlockState s) {
@@ -394,7 +390,11 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
                 out.on_kind = missing ? Arrival::kHomeMissing : Arrival::kHome;
                 return Found::kGoesOn;
             }
-            const double* const place = place_spawn(false);
+            double place[3];
+            if (!find_spawn_place(a.search, spawn_now(), place, at_once)) {
+                if (missing) a.kind = Arrival::kHomeMissing;  // (its own place is not looked at again)
+                return Found::kWaits;
+            }
             out.x = place[0], out.y = place[1], out.z = place[2];
             out.yaw = out.told_yaw = world_spawn_.yaw, out.pitch = out.told_pitch = world_spawn_.pitch;
             out.keep_ground = true;
@@ -497,6 +497,7 @@ void Game::place_crossers(bool at_once) {
             came_across_.push_back(std::move(c));
             continue;
         }
+        if (c.one.record.empty()) continue;  // (nobody: open_other_side)
         if (found == Found::kBounces) {
             // Back the way it came, as it left - or, where that game ticks no more, it stays here, at the place it
             // left there: it is not lost.
@@ -629,11 +630,11 @@ bool Game::can_use_portal(u32 row) const {
 }
 
 // Portal.getPortalTransitionTime: NetherPortalBlock's - a player waits for as long as the rule of its game mode
-// says ("player.getAbilities().invulnerable": the creative one), anything else not at all; the other two portals
-// have the interface's 0.
+// says (players_nether_portal_creative_delay, if "player.getAbilities().invulnerable", or .._default_delay), anything else
+// not at all; the other two portals have the interface's 0.
 i32 Game::portal_transition_time(u32 row, PortalKind kind) const {
     if (kind != PortalKind::kNether || row >= players_.size()) return 0;
-    return players_[row].abilities().flags & Abilities::kInvulnerable ? kNetherCreativeDelay : kNetherDelay;
+    return players_[row].abilities().flags & Abilities::kInvulnerable ? portal_delay_creative_ : portal_delay_;
 }
 
 // Entity.handlePortal, of the one at `i` in the list: its cooldown, then the portal it is in. True: that takes it.
@@ -744,7 +745,7 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
     switch (st.kind) {
         case PortalKind::kNether: {
             // NetherPortalBlock.getPortalDestination: "currentLevel.dimension() == Level.NETHER ? Level.OVERWORLD :
-            // Level.NETHER"; ServerLevel.isAllowedToEnterPortal asks a rule that is true.
+            // Level.NETHER".
             to = dimension_ == kNetherDimension ? kOverworldDimension : kNetherDimension;
             const double scale = type_of(kDimensions[dimension_]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
             // "newWorldBorder.clampToBounds(entity.getX() * teleportationScale, entity.getY(), entity.getZ() *
@@ -789,7 +790,10 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
         }
         case PortalKind::kGateway: return go_through_gateway(row, st);
     }
-    // Entity.teleportToPortalDestination: "newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
+    // Entity.teleportToPortalDestination: "level.isAllowedToEnterPortal(newLevel)" - the game rule
+    // allow_entering_nether_using_portals, of any portal into the nether; what comes out of there comes -...
+    if (UNLIKELY(!enters_nether_) && to == kNetherDimension) return open_other_side(to, a);
+    // ..."newLevel.dimension() == level.dimension() || canTeleport(level, newLevel)" -
     // which asks about who rides it, and of a pearl about who threw it.
     if (UNLIKELY(!can_teleport(row, to))) return;
     describe_arrival(row, a);
@@ -802,6 +806,21 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
         mark_leaving(row, to, a);
     else
         cross_entity(row, to, a);
+}
+
+// Nobody goes, by a game rule - which is asked behind "portalProcess.getPortalDestination(level, this)": by then the portal on
+// the other side has been found, or made. An arrival of nobody.
+void Game::open_other_side(u32 dimension, const Arrival& a) {
+    if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return;
+    std::unique_ptr<Crossers>& going = crossing_[owner_of_dimension(dimension)];
+    if (!going) {
+        going = std::make_unique<Crossers>();
+        going->version = record::kEntitiesVersion;
+        going->to = owner_of_dimension(dimension);
+    }
+    Crossers::One& one = going->list.emplace_back();
+    one.arrival = a;
+    one.arrival.from = static_cast<u8>(dimension_);
 }
 
 // ServerPlayer.showEndCredits: out of the level, and told that the game is won - once: its client shows the
@@ -1084,7 +1103,7 @@ bool Game::find_portal(BlockPos near, bool at_once, BlockPos& out, bool& waits) 
 bool Game::chunk_held(i32 cx, i32 cz) {
     const i32 far = static_cast<i32>(s_.view_distance) + 2;
     for (u32 pi = 0; pi < players_.size(); ++pi)
-        if (std::abs(pcx_[pi] - cx) <= far && std::abs(pcz_[pi] - cz) <= far) return true;
+        if (pload_[pi] != 0 && std::abs(pcx_[pi] - cx) <= far && std::abs(pcz_[pi] - cz) <= far) return true;
     return world_.find(cx, cz) && ticketed(cx, cz, true);
 }
 
@@ -1388,6 +1407,7 @@ void Game::place_locals() {
         Placed at;
         const Found found = find_place(a, who, false, at);
         if (found == Found::kWaits) {
+            l.arrival.kind = a.kind, l.arrival.search = a.search;  // (how far the look has got)
             locals_.push_back(l);
             continue;
         }

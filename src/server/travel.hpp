@@ -33,6 +33,7 @@
 #include "server/boss_bars.hpp"
 #include "server/mail.hpp"
 #include "server/records/scoreboard.hpp"
+#include "server/spawn_search.hpp"
 
 namespace server {
 
@@ -150,6 +151,9 @@ struct Arrival {
     // the search runs in the tick it arrives in, and a chunk nothing holds says nothing of its heights.
     bool looked = false;
     u16 had = 0;
+    // kHome, and a join of somebody who has never been here: how far the look for a place about the world's spawn has got
+    // (Game::find_spawn_place).
+    SpawnSearch search;
     // ---- kExact. Where it is, how it is turned and how it moves when it is there - the server's side of
     // ServerGamePacketListenerImpl.teleport (PositionMoveRotation.calculateAbsolute) and of what
     // TeleportCommand.performTeleport does behind it, worked out where it left: nothing of it needs the world ...
@@ -218,6 +222,7 @@ struct Traveller final : Parcel {
     // do with it meanwhile is kept here (MailKind::kFor, kKick).
     // Or it rides what has not come yet: `found` - where it will stand is known, and it waits for that alone, for a while
     // (`waited`).
+    // Or it joins, has never been here, and waits for the chunks it may appear in (Game::newcomer_waits).
     bool waits = false, found = false;
     u32 waited = 0;
     Placed vehicle_at;        // ...where what it rides will be,
@@ -294,7 +299,7 @@ struct Crossers final : Parcel {
     // process, which is of a portal it stands in no more, runs out by itself and is not carried.)
     struct One {
         Arrival arrival;
-        std::vector<u8> record;
+        std::vector<u8> record;  // (empty: nobody comes, and its place is found for the portal's sake: Game::open_other_side)
         // The game time it left at, by the clock of the game that wrote the record: what the record holds of game times
         // is that clock's, and is moved to the clock of the game that reads it (Game::rebase).
         u64 time = 0;
