@@ -547,6 +547,10 @@ bool has_bonus(nbt::Tag mob) {
 bool add_spawned(Region& region, u32 type, std::span<const u8> tag, Region::Pos at, const SpawnedBy& by) {
     base::ByteBuf made;
     const bool mob = et::kInfo[type].mob;
+    if (UNLIKELY(region.live_mobs() != nullptr) && mob) {
+        region.live_mobs()->emplace_back(tag.begin(), tag.end());
+        return true;
+    }
     if (!mob || !finalize(place_in(region, at), type, tag, at, by, made)) {
         region.add_entity(at.x, at.z, tag);
         return !mob;

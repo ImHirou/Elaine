@@ -7,6 +7,7 @@ The two servers' worlds have seeds of their own: what is drawn from one - which 
 what it is made of."""
 import collections
 import json
+import re
 from pathlib import Path
 
 import mcproto as mc
@@ -190,14 +191,23 @@ def record(p) -> dict:
                      "execute in minecraft:the_nether run forceload query", "execute in minecraft:the_nether run forceload add 5 5",
                      "execute in minecraft:the_nether run forceload remove all"):
             step(part, line)
-        # One where nobody is goes on: a hopper hands what it has to the chest under it.
+        # One where nobody is goes on: a hopper hands what it has to the chest under it. (From when on is the disk's and the generator's
+        # to say - the chunks about it have to be there, and the ticks of a step wait for none -, so it is waited for; how fast is not.)
         p.console("forceload add 1600 1600")
-        for line in ("setblock 1600 -60 1600 chest", 'setblock 1600 -59 1600 hopper{Items:[{Slot:0b,id:"minecraft:stone",count:4}]}'):
-            step(part, line)
-        p.run(20)
-        step(part, "data get block 1600 -60 1600 Items")
-        p.run(20)
-        step(part, "data get block 1600 -60 1600 Items")
+        step(part, "setblock 1600 -60 1600 chest")
+        step(part, 'setblock 1600 -59 1600 hopper{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
+
+        def handed() -> int:
+            said = json.dumps(p.said(a, "data get block 1600 -60 1600 Items[0].count"))
+            found = [int(t) for t in re.findall(r'"text": "(\d+)"', said)]
+            return found[0] if found else 0
+        for _ in range(400):
+            if handed():
+                break
+            p.run(1)
+        first = handed()
+        p.run(40)
+        out[part].append(("a hopper of a chunk that is forced, forty ticks after its first", {"has handed on": handed() - first}))
         step(part, "setblock 1600 -60 1600 air")
         step(part, "setblock 1600 -59 1600 air")
         p.console("forceload remove all")
@@ -226,7 +236,7 @@ def record(p) -> dict:
         corner = ((x0 >> 4) * 16 - x0, 0, (z0 >> 4) * 16 - z0)
         step(part, f"place structure minecraft:swamp_hut {p.w(0, 0, 0)}",
              lambda: {"made of": made_of(corner, (corner[0] + 15, 10, corner[2] + 15)), "witch": p.said(a, "data get entity @e[type=witch,limit=1] PersistenceRequired"),
-                      "cat": p.said(a, "data get entity @e[type=cat,limit=1] variant")}, 1)
+                      "cat": p.said(a, "data get entity @e[type=cat,limit=1] PersistenceRequired")}, 1)      # (which cat it is, is drawn)
         p.console("kill @e[type=!player]")
         p.console(f"fill {p.w(*corner)} {p.w(corner[0] + 15, 10, corner[2] + 15)} air")
         for line in ("place jigsaw minecraft:village/plains/town_centers minecraft:no_name 1", "place jigsaw minecraft:no_pool minecraft:bottom 1",
