@@ -303,8 +303,8 @@ struct Walkers : Sim {
         }
     }
 
-    // The packets of a tick alone: what one costs the thread that reads it, but for who is told of it. Their ticks lie between,
-    // out of the count. Seconds.
+    // The packets of a tick alone: what one costs the thread that reads it, but for who is told of it - with whether there is
+    // anything about who goes up from nothing (Game::floats). Their ticks lie between, out of the count. Seconds.
     double packets() {
         phys::World world{dim, scratch};
         clients_move();
@@ -314,8 +314,11 @@ struct Walkers : Sim {
             phys::Motion m{{store.x[e], store.y[e], store.z[e]}, {store.vx[e], store.vy[e], store.vz[e]}};
             if (UNLIKELY(phys::too_quick(w.from, m.pos, m.vel, 1, w.own.glides))) continue;
             phys::Checked check;
+            const bool stood = w.body.vertical_collision_below;
+            const double up = m.pos[1] - w.from[1];
             phys::player_moved(world, kind, m, w.body, w.own, w.from, w.on_ground, store.yaw[e], w.leg, check);
             back += check.put_back;
+            if (up >= -0.03125 && !stood) aloft += phys::nothing_around(world, kind, m.pos);
             store.vx[e] = m.vel[0], store.vy[e] = m.vel[1], store.vz[e] = m.vel[2];
             for (u32 a = 0; a < 3; ++a) w.from[a] = m.pos[a];
         }
@@ -330,7 +333,8 @@ struct Walkers : Sim {
         }
         return spent;
     }
-    u64 back = 0;  // (nobody is put back: the crowd goes by the rules)
+    u64 back = 0;   // (nobody is put back: the crowd goes by the rules)
+    u64 aloft = 0;  // (who has nothing about it: read, that it is asked at all)
 
     void tick(bool encrypt) {
         const u32 np = store.players();
@@ -432,7 +436,8 @@ void step_benchmarks(F&& uniform) {
         }
         report(way.name, best / (100.0 * made->store.players()) * 1e9, "ns");
         if (made->back != 0) std::printf("!! %s: %llu were put back\n", way.name, static_cast<unsigned long long>(made->back));
-        made->back = 0;
+        if (made->aloft > made->tick_no * made->store.players()) std::printf("!! more were in the air than there are\n");
+        made->back = made->aloft = 0;
     }
 }
 

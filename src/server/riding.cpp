@@ -930,8 +930,8 @@ void Game::on_move_vehicle(u32 pi, const sb::MoveVehicle& m) {
         }
     ents_.yaw[row] = std::fmod(yaw, 360.0f), ents_.pitch[row] = pitch;  // absSnapTo, either way
     if (UNLIKELY(check.put_back)) {
-        body.last[0] = way, body.moves = ways;  // removeLatestMovementRecording
-        body.heard = 0;
+        body.last[0] = way, body.moves = ways;           // removeLatestMovementRecording
+        if (UNLIKELY(body.heard)) play_step(row, body);  // (Entity.move ended with it before anybody asked where it is)
         return tell();
     }
     if (ways != 0 && body.moves != 0)

@@ -235,8 +235,10 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // isFallFlying(), and "playerStandsOnSomething = player.verticalCollisionBelow": by the last move its body made here.
     const bool glides = p.own.glides, stands = b.vertical_collision_below;
     // The answer to a teleport is handled as a way like any other (handleAcceptTeleportPacket: handlePlayerPositionChange), and
-    // is one of nothing, as a rule: there is no more to it than that it is in the air.
-    if (UNLIKELY(!body) && went[0] == 0 && went[1] == 0 && went[2] == 0) {
+    // is one of nothing, as a rule: there is no more to it than that it is in the air. (Whom a web has held since - it stood in
+    // one while it was waited for - is let go by it all the same, as by any move: stuckSpeedMultiplier.)
+    const bool held = b.stuck[0] != 0 || b.stuck[1] != 0 || b.stuck[2] != 0;
+    if (UNLIKELY(!body) && !held && went[0] == 0 && went[1] == 0 && went[2] == 0) {
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kOnGround) | flag::kMoved);
         p.known[0] = p.known[1] = p.known[2] = 0;
         p.moved_this_tick = true;
@@ -357,7 +359,7 @@ void Game::put_back(u32 pi, const phys::Motion& goes, const double from[3], bool
 
 // clientIsFloating, of a packet that took it `up` so far: it does not fall, stood on nothing (`stood`) before that, and nothing
 // is about it; and it is nobody who may fly, rises by an effect, glides or spins. (`glides`: as the packet came.) What is about
-// it is asked last, of nearly nobody: who stands stands on something, and who jumps is up for two ticks.
+// it is asked last, and of few: who stands stands on something, and of a jump's twelve ticks it is the five that go up.
 bool Game::floats(u32 pi, double up, bool stood, bool glides) {
     const Player& p = players_[pi];
     if (LIKELY(up < -0.03125 || stood) || p.may_fly() || s_.allow_flight || glides) return false;
