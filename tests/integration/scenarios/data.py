@@ -225,7 +225,10 @@ def data_changes_other_entities_that_somebody_sees(srv: Server):
     step_game(a, 1)
     assert item.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kDiamond"], 2), item.data
     _data_changed(a, f"modify {it} Motion set value [0d,1d,0d]")
-    step_game(a, 4)                                                      # (one that is on the ground moves in every fourth tick alone, unless it slides)
+    for _ in range(24):     # (one that is on the ground moves in every fourth tick alone, and an item's place is told every twentieth)
+        step_game(a, 1)
+        if item.pos[1] > y + 0.5:
+            break
     assert item.pos[1] > y + 0.5, item.pos
     _data_changed(a, f"modify {it} Age set value 5995s")
     assert _data_shows(a, it, "Age") == "5995s"
