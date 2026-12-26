@@ -924,7 +924,7 @@ def a_world_of_terrain_comes_back():
         # now. Four chunks west - she has those chunks already, as they were saved - there is water
         # that has somewhere to go, and she is told.
         x, y, z = jc["teleport"]["pos"]
-        c.send("move_player_pos", struct.pack(">dddB", x - 16.0 * 7, y, z, 1))
+        sent_to_chunk(srv, c, jc, "Carol", x - 16.0 * 7, y, z)     # (so far in one packet nobody goes)
         c.sync_chunks(4, (cx - 7, cz))
         ran_now = {(pos[0] >> 4, pos[2] >> 4) for pos in collect(c)}
         assert any(cx - pos[0] >= 4 for pos in ran_now), sorted(ran_now)
