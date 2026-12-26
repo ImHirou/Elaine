@@ -253,7 +253,7 @@ void Game::Scores::kill_from_afar(Game& g, u32 victim) {
 // server that keeps none pays a load for it.
 void Game::Scores::gone(Game& g, u32 row) {
     if (row < g.players_.size()) return;
-    g.remember_name(row);
+    g.remember(row);
     if (UNLIKELY(g.counted_uuids_)) g.write_counted();  // (what it was counted for in this loop goes with it)
     if (LIKELY(!g.shared_.scoreboard().knows_uuids())) return;
     const bool of_team = g.ents_.teams.of(g.ents_.slot[row]) != 0;

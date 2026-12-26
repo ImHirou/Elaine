@@ -33,12 +33,6 @@ namespace {
 Text tr(std::string_view key) { return Text::translatable(key); }
 constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 
-// "@s", and nothing more is asked of who that is.
-bool plainly_self(const cmd::Selector& s) {
-    return s.current_entity && s.tests.empty() && s.scores.empty() && s.type == cmd::kNone && !s.has_distance && !s.has_level &&
-           !s.has_rot_x && !s.has_rot_y && !s.has_delta[0] && !s.has_delta[1] && !s.has_delta[2];
-}
-
 // Those of `who` that `stays` says yes to, by their places.
 template <class Runner, class F>
 void keep_if(std::vector<Runner>& who, F&& stays) {
@@ -91,101 +85,6 @@ bool Game::Run::summon(Game& g, u32 type, std::string_view name, const double (&
     g.loaded_without_tag(slot);  // (SummonCommand.createEntity loads {id} all the same)
     g.finalize_spawn(slot);      // ...and Mob.finalizeSpawn, for one that no tag describes
     return true;
-}
-
-// ---------------------------------------------------------------------------- whom a selector names
-
-Game::Run::Whom Game::Run::whom_at(const Game& g, u32 row, u32 of) {
-    const entity::Store& e = g.ents_;
-    Whom w;
-    w.entity = e.handle(row);
-    w.uuid = e.uuid[row];
-    w.x = e.x[row], w.y = e.y[row], w.z = e.z[row];
-    w.yaw = e.yaw[row], w.pitch = e.pitch[row];
-    w.eyes = g.size_of(row).eyes;
-    w.of = of;
-    w.game = static_cast<u8>(g.dimension_);
-    w.player = row < g.players_.size();
-    return w;
-}
-
-void Game::Run::whom(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out) {
-    out.clear();
-    const bool self = plainly_self(sel);
-    for (u32 k = 0; k < who.size() && out.size() <= most; ++k) {
-        const cmd::Source& s = who[k].source;
-        if (LIKELY(self)) {
-            if (UNLIKELY(g.elsewhere(s))) return whom_everywhere(sel, who, most, out);
-            if (const u32 row = g.entity_of(s); row != kNone) out.push_back(whom_at(g, row, k));
-            continue;
-        }
-        if (UNLIKELY(g.asks(sel, s, false, false) != 0)) return whom_everywhere(sel, who, most, out);
-        g.select(sel, s, false, slots_);
-        for (const u32 slot : slots_) out.push_back(whom_at(g, g.ents_.by_slot(slot), k));
-    }
-}
-
-// ...where another dimension may have somebody for one of them. All of them anew: this game may have waited for the floor when
-// the others have answered, and has whoever is here as they are then.
-struct Game::Run::WhomThere {
-    const cmd::Selector* sel;
-    std::span<const Runner> who;
-    std::vector<u32> of;  // the places of those that are asked for here
-    std::vector<cmd::NamedList> named;
-};
-void Game::Run::whom_there(Game& g, WhomThere& ask) {
-    ask.named.resize(ask.of.size());
-    for (usize i = 0; i < ask.of.size(); ++i) g.name_here(*ask.sel, ask.who[ask.of[i]].source, false, ask.named[i], false);
-}
-void Game::Run::whom_everywhere(const cmd::Selector& sel, std::span<const Runner> who, usize most, std::vector<Whom>& out) {
-    out.clear();
-    WhomThere there[kDimensionCount];
-    u32 any = 0, hang = 0;
-    for (u32 k = 0; k < who.size(); ++k) {
-        const u32 ask = g.asks(sel, who[k].source, false, false);
-        any |= ask;
-        for (u32 d = 0; d < kDimensionCount; ++d)
-            if (ask & bit(d)) there[d].of.push_back(k);
-    }
-    for (u32 d = 0; d < kDimensionCount; ++d)
-        if ((any & bit(d)) && g.game_stands(d)) hang |= bit(owner_of_dimension(d));
-    if (std::popcount(any) > 1) g.floor_.reach_all(any << owner_of_dimension(0), hang);
-    for (u32 d = 0; d < kDimensionCount; ++d) {
-        if (!(any & bit(d))) continue;
-        there[d].sel = &sel, there[d].who = who;
-        g.have(d, &whom_there, there[d]);
-    }
-    usize at[kDimensionCount] = {};
-    cmd::NamedList all, mine;
-    for (u32 k = 0; k < who.size() && out.size() <= most; ++k) {
-        const cmd::Source& s = who[k].source;
-        all.all.clear();
-        g.name_here(sel, s, false, mine, false);
-        for (u32 d = 0; d < kDimensionCount; ++d) {  // MinecraftServer.getAllLevels
-            std::vector<cmd::Named>* from = d == g.dimension_ ? &mine.all : nullptr;
-            if (at[d] < there[d].of.size() && there[d].of[at[d]] == k) {
-                if (at[d] < there[d].named.size()) from = &there[d].named[at[d]].all;
-                ++at[d];
-            }
-            if (!from) continue;
-            for (cmd::Named& n : *from) all.all.push_back(std::move(n));
-        }
-        g.choose(sel, s, false, all);
-        for (const cmd::Named& n : all.all)
-            out.push_back({n.entity, n.uuid, n.x, n.y, n.z, n.yaw, n.pitch, n.eyes, k, n.game, n.player});
-    }
-}
-
-bool Game::Run::anybody(const cmd::Selector& sel, const Runner& who) {
-    const cmd::Source& s = who.source;
-    if (LIKELY(!sel.current_entity || !g.elsewhere(s))) {
-        g.select(sel, s, false, slots_, false, true);
-        if (!slots_.empty()) return true;
-        if (LIKELY(g.asks(sel, s, false, false) == 0)) return false;
-    }
-    std::vector<Whom> found;
-    whom_everywhere(sel, {&who, 1}, 1, found);
-    return !found.empty();
 }
 
 // ---------------------------------------------------------------------------- `on`
@@ -245,8 +144,12 @@ void Game::Run::related_there(Game& g, RelatedThere& ask) {
             case Relation::kTarget:
                 if (mind) add(g.target_of(row, *mind));
                 break;
-            case Relation::kAttacker:
-                if (g.living(row)) add(g.last_hurt_by_mob(row));
+            case Relation::kAttacker:  // Attackable.getLastAttacker (an `interaction`, which is one too, cannot be hit here yet)
+                if (!g.living(row)) break;
+                if (const u32 by = g.last_hurt_by_mob(row); by != kNone)
+                    add(by);
+                else if (const entity::Ref* const away = g.hurt_from_elsewhere(row))
+                    elsewhere(away->id, true);
                 break;
             case Relation::kVehicle: add(g.vehicle_of(row)); break;
             case Relation::kController: add(g.controlling_passenger(row)); break;
@@ -355,6 +258,7 @@ struct Game::Run::Asked {
     Answer* answers;
     Text* why;
     i32 count;
+    bool goes_on;  // though the server stops
 };
 void Game::Run::ask_there(Game& g, Asked& ask) {
     const KeptLine::Part* part = ask.part;
@@ -364,7 +268,8 @@ void Game::Run::ask_there(Game& g, Asked& ask) {
         if (!own || ask.stage > own->parts.size()) return;
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
-    for (usize k = 0; k < ask.who.size(); ++k) ask.answers[k] = here(g, *part, ask.who[k].source, ask.why, ask.count);
+    for (usize k = 0; k < ask.who.size() && !(g.shared_.stopping() && !ask.goes_on); ++k)
+        ask.answers[k] = here(g, *part, ask.who[k].source, ask.why, ask.count);
 }
 void Game::Run::ask_levels(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
     answers_.assign(who.size(), Answer::kWrong);
@@ -372,7 +277,7 @@ void Game::Run::ask_levels(const KeptLines::Line& line, u32 stage, std::span<Run
     for (usize k = 0, end; k < who.size(); k = end) {
         const u32 d = who[k].source.dimension;
         for (end = k + 1; end < who.size() && who[end].source.dimension == d;) ++end;
-        Asked ask{&part, line->name, stage, &g, who.subspan(k, end - k), answers_.data() + k, why, 0};
+        Asked ask{&part, line->name, stage, &g, who.subspan(k, end - k), answers_.data() + k, why, 0, last};
         if (UNLIKELY(!g.have(d, &ask_there, ask)) && why)
             *why = Text::literal("That dimension does not tick: nothing is known of it");
         if (count) *count = ask.count;
@@ -493,6 +398,7 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
             const bool there = Scoreboard::Held(g.scoreboard()).objective(name) != nullptr;
             keep_if(who, [&](usize k) {
                 Queue::Callback store = queue.writes();
+                if (UNLIKELY(!store)) return false;  // (the run is over)
                 Write& w = store->write;
                 w.kind = Write::kScores;
                 w.result = part.wanted;
@@ -520,6 +426,7 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
             }
             for (Runner& r : who) {
                 Queue::Callback store = queue.writes();
+                if (UNLIKELY(!store)) break;
                 Write& w = store->write;
                 w.kind = Write::kBar;
                 w.result = part.wanted;
@@ -531,12 +438,19 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
         case Stage::kStoreData:
             keep_if(who, [&](usize k) {
                 Queue::Callback store = queue.writes();
+                if (UNLIKELY(!store)) return false;
                 Write& w = store->write;
                 w.kind = Write::kData;
                 w.result = part.wanted;
                 w.line = line, w.part = &part;
-                if (const Text* const why = target_of(*part.v[0], who[k], w.target, w.game, w.who))
-                    return no(who[k].source, *why);
+                if (part.v[0]->type == cmd::Type::kStorage) {
+                    w.of = DataTarget::kStorage, w.words = part.v[0]->text, w.game = static_cast<u8>(g.dimension_);
+                } else {
+                    DataTarget target;
+                    if (const Text* const why = target_of(*part.v[0], who[k], target, w.game, w.who))
+                        return no(who[k].source, *why);
+                    w.of = target.kind, w.pos = target.pos, w.slot = target.slot;
+                }
                 who[k].told = queue.both(who[k].told, store);
                 return true;
             });
@@ -553,59 +467,6 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
 }
 
 // ---------------------------------------------------------------------------- `store`
-
-const Text* Game::Run::score_names(const cmd::Value& v, const cmd::Source& who, bool wildcard, bool one, std::string& words,
-                                   std::vector<u32>& ends) {
-    static const Text kNobody = tr("argument.entity.notfound.entity"), kNoScores = tr("argument.scoreHolder.empty");
-    const usize before = ends.size();
-    const auto add = [&](std::string_view name) {
-        words += name;
-        ends.push_back(static_cast<u32>(words.size()));
-    };
-    const cmd::Selector& sel = v.selector;
-    // "@s": who that is its source says, wherever it is
-    if (sel.current_entity && plainly_self(sel)) {
-        if (who.entity == 0) return &kNobody;
-        char uuid[36];
-        if (!who.is_player) return add(text::uuid_letters(who.uuid, uuid)), nullptr;
-        if (const u32 row = g.player_of(who); LIKELY(row != kNone)) return add(g.players_[row].name), nullptr;
-        const Roster::Row* const away = g.others_.who(who.uuid);
-        return away ? (add(away->name), nullptr) : &kNobody;
-    }
-    if (UNLIKELY(v.text == "*")) {
-        if (wildcard) {
-            const std::vector<std::string> all = Scoreboard::Held(g.scoreboard()).tracked();
-            for (const std::string& name : all) add(name);
-        }
-        return ends.size() == before ? &kNoScores : nullptr;
-    }
-    if (sel.by_name) {
-        // "getPlayerList().getPlayerByName(text)", whatever the case: whoever is online, in whichever dimension
-        if (LIKELY(g.nobody_called(sel.name))) return add(v.text), nullptr;
-        g.select(sel, who, false, slots_);
-        if (!slots_.empty()) return add(g.players_[g.ents_.by_slot(slots_[0])].name), nullptr;
-        const std::string* away = nullptr;
-        g.others_.each([&](const Roster::Row& row) {
-            if (!away && same_name(row.name, sel.name)) away = &row.name;
-        });
-        return add(away ? *away : v.text), nullptr;
-    }
-    if (!sel.uses_selector && !sel.by_uuid) return add(v.text), nullptr;  // "#anything"
-    const Runner runs{who, {}};
-    whom(sel, {&runs, 1}, queue.kMostQueued, found_);
-    for (const Whom& w : found_) {
-        char uuid[36];
-        const u32 row = w.player ? g.ents_.resolve(w.entity) : kNone;
-        const Roster::Row* const away = w.player && row == kNone ? g.others_.who(w.uuid) : nullptr;
-        add(row != kNone ? std::string_view(g.players_[row].name)
-            : away       ? std::string_view(away->name)
-                         : text::uuid_letters(w.uuid, uuid));
-        if (one) break;
-    }
-    if (ends.size() != before) return nullptr;
-    if (sel.by_uuid) return add(v.text), nullptr;
-    return &kNobody;
-}
 
 const Text* Game::Run::target_of(const cmd::Value& v, const Runner& who, DataTarget& target, u8& game, Uuid& entity) {
     static const Text kNobody = tr("argument.entity.notfound.entity"), kMany = tr("argument.entity.toomany"),

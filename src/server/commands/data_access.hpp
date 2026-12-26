@@ -4,6 +4,7 @@
 #pragma once
 
 #include <deque>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -94,6 +95,11 @@ struct Game::DataAccess {
     // not among `found`. False: `why`, there is no such target; a path that finds nothing is no error here (`missing`).
     static bool read(Game& g, const DataTarget& target, const nbt::Path* path, Want want, DataRead& out, text::Text& why,
                      u64* left = nullptr, usize most = ~usize{0});
+    // ...and of the one compound that it names only these of its entries, as a compound (type, payload) behind `out`: what a
+    // function is given out of a storage of megabytes is a word or two. `read` is as of kSize; where it names something else
+    // `out` is as it was.
+    static bool members(Game& g, const DataTarget& target, const nbt::Path* path, std::span<const std::string> names,
+                        DataRead& read, base::ByteBuf& out, text::Text& why);
     // ...of what was read already, or has come with the line (Named::stacks).
     static bool whole(Game& g, const DataTarget& target, DataWhole& out, text::Text& why);
     static bool hold(std::span<const u8> tag, DataWhole& out);

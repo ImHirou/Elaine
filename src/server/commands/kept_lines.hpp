@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The lines a game has read, and the functions they are of - docs/conventions/command-execution.md, "Read once".
 //
-// A data pack runs the same lines thousands of times a second, a command block its own with every tick, and to read one takes ten
-// times what it takes to run it. So each is read once: those of a function are kept for as long as that version of the packs is
-// what there is, any other by its text for as long as it comes again. Every game keeps its own: a value may hold a stack, whose
-// components are a thread's (item::Patches).
+// A data pack runs the same lines thousands of times a second, a command block its own with every tick, and to read one takes a
+// hundred times what it takes to run it. So each is read once: those of a function are kept for as long as that version of the
+// packs is what there is, a command block's beside its command (ReadLine), any other by its text for as long as it comes again.
+// Every game keeps its own: a value may hold a stack, whose components are a thread's (item::Patches).
 //
 // What is kept of a line is small: its nodes are names and pointers, and a value - a cmd::Value is some seven hundred bytes - is
 // one for all lines of the packs that have the same words in the same kind of place: "@s", "~ ~ ~", an objective.
@@ -21,6 +21,7 @@
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
 #include "server/commands/macros.hpp"
+#include "server/commands/read_line.hpp"
 #include "server/commands/run_queue.hpp"
 #include "server/packs/library.hpp"
 
@@ -122,13 +123,20 @@ class KeptLines {
     KeptLines(const KeptLines&) = delete;
     KeptLines& operator=(const KeptLines&) = delete;
 
-    // A line by its words, as a source of that permission may write it. None: it is no command, and `why` says so.
-    Line read(std::string_view words, u8 level, cmd::Error& why);
+    // A line by its words, as a source of that permission may write it. None: it is no command, and `why` says so. `beside`: who
+    // says it keeps there what was read, and is asked first.
+    Line read(std::string_view words, u8 level, cmd::Error& why, ReadLine* beside = nullptr);
     // ...by its name, for another game: which has read it, so it is one.
     Line find(const LineName& name);
     // CommandFunction.instantiate: a function of the packs there are now, by its place among them. `arguments`: a compound, or no
-    // tag at all. None: it is a macro, and cannot be filled in - FunctionInstantiationException, whose message is `why`.
-    Body function(u32 index, nbt::Tag arguments, text::Text& why);
+    // tag at all. None: it is a macro, and cannot be filled in - FunctionInstantiationException, whose message is `why` -, or
+    // `thrown` is what vanilla's own code throws there, which nobody catches.
+    Body function(u32 index, nbt::Tag arguments, text::Text& why, std::string& thrown);
+    // What a macro asks for by name; nothing: it is none.
+    const std::vector<std::string>& parameters(u32 index) {
+        look();
+        return known(index).parameters;
+    }
 
   private:
     friend struct KeptBody;
@@ -145,7 +153,9 @@ class KeptLines {
         std::vector<Filled> filled;  // the last that was asked for at the end
     };
     static constexpr u32 kSets = 64, kWays = 4;
-    static constexpr usize kLongest = 4096;  // of a line that is kept by its words
+    static constexpr usize kLongest = 4096;              // of a line that is kept by its words
+    static constexpr usize kHeaviest = usize{64} << 10;  // ...and what is read of it: a line may be five hundred stages
+    static bool may_be_kept(const Line& line);
     struct Known {
         Line line;
         u64 used = 0;
@@ -164,6 +174,7 @@ class KeptLines {
     run::Pool<KeptBody> bodies_;
     // ---- of the packs and the tree as they are
     u32 version_ = ~0u;
+    u32 edition_ = 0;  // another whenever either is
     std::shared_ptr<const packs::Library> library_;
     std::vector<std::unique_ptr<Function>> functions_;  // by their place in the library; null: not called yet
     Known known_[kSets * kWays];

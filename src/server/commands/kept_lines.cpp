@@ -97,6 +97,7 @@ void KeptLines::look() {
     if (LIKELY(version_ == registry_.version() && library_ == packs_)) return;
     version_ = registry_.version();
     library_ = packs_;
+    ++edition_;
     functions_.clear();
     functions_.resize(library_->functions.size());
     for (Known& k : known_) k = {};
@@ -187,8 +188,47 @@ KeptLines::Line KeptLines::keep(std::string_view words, u8 level, bool share, cm
     return made;
 }
 
-KeptLines::Line KeptLines::read(std::string_view words, u8 level, cmd::Error& why) {
+// (What is not kept is read each time, as vanilla reads every line: a line of a thousand stages is nobody's who has a thousand of
+// them.)
+bool KeptLines::may_be_kept(const Line& line) {
+    return line->values.size() * sizeof(cmd::Value) + line->parts.size() * sizeof(KeptLine::Part) <= kHeaviest;
+}
+
+namespace {
+// What a ReadLine holds: the line, or what is wrong with those words.
+struct Beside {
+    KeptLines::Line line;
+    u32 edition = 0;
+    u8 level = 0;
+    std::string words;  // of what is no line
+    cmd::Error why{};
+};
+}  // namespace
+void ReadLine::forget() {
+    delete static_cast<Beside*>(line_);
+    line_ = nullptr;
+}
+
+KeptLines::Line KeptLines::read(std::string_view words, u8 level, cmd::Error& why, ReadLine* beside) {
     look();
+    if (beside) {
+        if (Beside* const its = static_cast<Beside*>(beside->line_); its && its->edition == edition_ && its->level == level) {
+            if (LIKELY(its->line)) {
+                if (LIKELY(its->line->name.words == words)) return its->line;
+            } else if (its->words == words) {
+                why = its->why;
+                return {};
+            }
+        }
+        *beside = {};
+        Line line = read(words, level, why);
+        if (!line || may_be_kept(line)) {
+            auto* const its = new Beside{line, edition_, level, {}, {}};
+            if (!line) its->words = words, its->why = why;
+            beside->line_ = its;
+        }
+        return line;
+    }
     if (words.size() > kLongest) return keep(words, level, false, why);
     const usize hash = std::hash<std::string_view>{}(words) + level;
     Known* const set = &known_[hash % kSets * kWays];
@@ -201,7 +241,7 @@ KeptLines::Line KeptLines::read(std::string_view words, u8 level, cmd::Error& wh
         if (k->used < place->used) place = k;  // (the one that was used longest ago makes room)
     }
     Line made = keep(words, level, false, why);
-    if (made) *place = {made, ++uses_};
+    if (made && may_be_kept(made)) *place = {made, ++uses_};
     return made;
 }
 
@@ -253,7 +293,7 @@ KeptLines::Function& KeptLines::known(u32 index) {
     return *at;
 }
 
-KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why) {
+KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why, std::string& thrown) {
     look();
     Function* const at = &known(index);
     if (LIKELY(at->templates.empty())) return at->plain;
@@ -290,10 +330,11 @@ KeptLines::Body KeptLines::function(u32 index, nbt::Tag arguments, Text& why) {
             continue;
         }
         cmd::Error wrong;
-        if (macros::fill(at->templates[macro++], values, words))
-            made->lines[i] = keep(words, library_->level, false, wrong);
-        else
-            wrong.message = Text::literal("Command too long: " + std::to_string(proto::utf16_length(words)) + " characters");
+        if (const u32 units = macros::fill(at->templates[macro++], values, words); UNLIKELY(units != 0)) {
+            thrown = macros::too_long(units, words);  // IllegalStateException
+            return {};
+        }
+        made->lines[i] = keep(words, library_->level, false, wrong);
         if (made->lines[i]) continue;
         why = Text::translatable("commands.function.error.parse").arg(f.id).arg(words).arg(cmd::error_text(wrong, words));
         return {};

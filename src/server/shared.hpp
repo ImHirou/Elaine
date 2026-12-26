@@ -32,6 +32,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/clock.hpp"
 #include "base/types.hpp"
 #include "server/access.hpp"
 #include "server/commands/stopwatches.hpp"
@@ -164,6 +165,15 @@ class Shared {
     // The structure templates, by name, behind a mutex of their own (docs/conventions/game-tests.md, "Templates").
     Templates& templates() { return templates_; }
 
+    // The server stops: the hub says so, and a game hears it by mail, where its loop begins. What it is in the middle of is done
+    // before that; but a run of commands may be as long as a pack has made it. So whoever may be long asks this as it goes on
+    // (Game::Run::stops): has the server been stopping for a second? Once it has it always has, whichever thread asks.
+    void stop() { stops_ns_.store(base::now_ns(), std::memory_order_relaxed); }
+    bool stopping() const {
+        const u64 since = stops_ns_.load(std::memory_order_relaxed);
+        return UNLIKELY(since != 0) && base::now_ns() - since > base::kNsPerSec;
+    }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         out.scheduled = timers_.all();
@@ -182,7 +192,8 @@ class Shared {
         return s.sequence_id ? worldgen::sequence_seed(seed, name) : worldgen::sequence_seed(seed);
     }
 
-    std::recursive_mutex mutex_;
+    CACHE_ALIGNED std::atomic<u64> stops_ns_{0};  // (looked at with every command: beside nothing that is written)
+    CACHE_ALIGNED std::recursive_mutex mutex_;
     i64 seed_;
     std::vector<RandomSequence> sequences_;  // in the order they were begun
     std::map<std::string, u32, std::less<>> by_name_;

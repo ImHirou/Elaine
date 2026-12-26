@@ -361,7 +361,7 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
             begun = held->peek_sequence(name);
         }
     }
-    struct Run {
+    struct Filling {
         worldgen::LegacyRandom legacy;
         worldgen::XoroshiroRandom sequence;
         bool by_sequence;
@@ -376,23 +376,23 @@ void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given,
                       &run,
                       [](void*, i32) { return world::kAir; },
                       [](void* user) {
-                          Run& r = *static_cast<Run*>(user);
+                          Filling& r = *static_cast<Filling*>(user);
                           return r.by_sequence ? r.sequence.next_float() : r.legacy.next_float();
                       },
                       [](void* user, u32 bound) {
-                          Run& r = *static_cast<Run*>(user);
+                          Filling& r = *static_cast<Filling*>(user);
                           const i32 b = static_cast<i32>(bound);
                           return static_cast<u32>(r.by_sequence ? r.sequence.next_int(b) : r.legacy.next_int(b));
                       }};
     ctx.next_bool = [](void* user) {
-        Run& r = *static_cast<Run*>(user);
+        Filling& r = *static_cast<Filling*>(user);
         return r.by_sequence ? r.sequence.next_boolean() : r.legacy.next_boolean();
     };
     ctx.biome = biome_at(floor_int(given.origin[0]), floor_int(given.origin[1]), floor_int(given.origin[2]));
     // ExplorationMapFunction: the place its map leads to was found before the table is run (and a dry
     // run only says that it will be asked for).
     ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {
-        Run& r = *static_cast<Run*>(user);
+        Filling& r = *static_cast<Filling*>(user);
         const u32 asked = r.maps++;
         if (r.dry) {
             r.dry->push_back(map);

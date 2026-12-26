@@ -1858,7 +1858,7 @@ void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
     slot_to_player_[p.reactor][p.slot] = kNone;
-    remember_name(pi);  // (`/kick @s` names who it was behind that)
+    remember(pi);  // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     if (LIKELY(s_.options.players.join_messages))
         broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
