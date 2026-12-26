@@ -2,6 +2,7 @@
 #include "item/components.hpp"
 
 #include "item/codec.hpp"
+#include "item/dialog.hpp"
 
 #include <immintrin.h>
 
@@ -977,9 +978,10 @@ Patches::Patches() : slots_(1, nullptr), table_(64, 0) {
     std::random_device device;
     for (u64& k : key_) k = static_cast<u64>(device()) << 32 | device();
     // A store is there before any stack is: with the first, the text codec learns to read the
-    // components of a stack that a hover event shows. Once for the process (a thread-safe static),
-    // not once a store: every game's thread makes one.
-    [[maybe_unused]] static const bool hooked = (text::set_item_components(&hover_components), true);
+    // components of a stack that a hover event shows, and a dialog that a click opens. Once for the
+    // process (a thread-safe static), not once a store: every game's thread makes one.
+    [[maybe_unused]] static const bool hooked =
+        (text::set_item_components(&hover_components), text::set_dialogs(&dialog_from_nbt), true);
 }
 
 Patches::~Patches() {

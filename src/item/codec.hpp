@@ -78,6 +78,10 @@ Verdict patch_from_nbt(nbt::Tag components, PatchId& out, bool partial = false);
 Verdict stack_from_nbt(nbt::Tag tag, ItemStack& out, bool partial = false);
 // ...and its three entries into the compound that is open: id, count, and components if it has any.
 void stack_to_nbt(const ItemStack& stack, nbt::Writer& w);
+// ItemStackTemplate.CODEC: {id, count, components}, or the name of the item alone - appended as ItemStackTemplate.STREAM_CODEC has
+// it (the item, how many, its patch); and such a one, as the entry `name` of the compound that is open.
+Verdict template_from_nbt(nbt::Tag tag, base::ByteBuf& out);
+void template_to_nbt(std::span<const u8> value, nbt::Writer& w, std::string_view name);
 // A patch's entries ("minecraft:damage": 3, "!minecraft:lore": {}) into the compound that is open.
 void patch_to_nbt(PatchId patch, nbt::Writer& w);
 // The tag of a patch as vanilla writes it into a packet - a compound whose entries, and those

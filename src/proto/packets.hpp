@@ -1471,8 +1471,8 @@ struct Animate {
 // and a RandomizationType ends it.
 struct LevelParticles {
     static constexpr u32 kId = ids::play::cb::kLevelParticles;
-    u32 particle;  // particle_type id; only particles without options, and those of an item, of a block, of a trail, of a
-                   // vibration and of a spell
+    u32 particle;  // particle_type id: of one without options, or with those of an item, of a block, of a trail, of a
+                   // vibration or of a spell, which are below (one of any type comes ready-made: `made`)
     bool override_limiter = false, always_show = false;
     double x, y, z;
     float dx, dy, dz;
@@ -1510,9 +1510,12 @@ struct LevelParticles {
         float power;
     };
     const Spell* spell = nullptr;
-    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5; }
+    // ...or the particle whole, its type and whatever options it has, as ParticleTypes.STREAM_CODEC has them (server::Particle::
+    // wire): in place of all of the above. Empty: there is none.
+    std::span<const u8> made = {};
+    usize bound() const { return 5 + 8 + 5 + (24 + 4 + 5) + (1 + 9 + 5) + 8 + 2 + 24 + 24 + 5 + 5 + made.size(); }
     u8* encode(u8* p) const {
-        p = put_varint(p, particle);
+        p = made.empty() ? put_varint(p, particle) : put_bytes(p, made.data(), made.size());
         if (item != 0) p = put_varint(put_varint(put_varint(put_varint(p, item), 1), 0), 0);
         if (block != kNoBlock) p = put_varint(p, block);
         if (trail)
@@ -1532,6 +1535,70 @@ struct LevelParticles {
         p = put_f32(put_f32(put_f32(p, speed_x), speed_y), speed_z);
         return put_varint(put_varint(p, static_cast<u32>(count)), randomization);
     }
+};
+
+// What a command puts on a client's screen. A text is a component's tag, ready-made (TRUSTED_STREAM_CODEC).
+//
+// set_title_text, set_subtitle_text, set_action_bar_text (ClientboundSetTitleTextPacket and its two likes): the line in the
+// middle of the screen - which shows it, and the one under it, that was said before - and the one over the hotbar.
+template <u32 Id>
+struct ScreenText {
+    static constexpr u32 kId = Id;
+    std::span<const u8> text;
+    usize bound() const { return text.size(); }
+    u8* encode(u8* p) const { return put_bytes(p, text.data(), text.size()); }
+};
+using SetTitleText = ScreenText<ids::play::cb::kSetTitleText>;
+using SetSubtitleText = ScreenText<ids::play::cb::kSetSubtitleText>;
+using SetActionBarText = ScreenText<ids::play::cb::kSetActionBarText>;
+// set_titles_animation (ClientboundSetTitlesAnimationPacket): for how many ticks a title comes, stays and goes - three ints.
+struct SetTitlesAnimation {
+    static constexpr u32 kId = ids::play::cb::kSetTitlesAnimation;
+    i32 fade_in, stay, fade_out;
+    usize bound() const { return 12; }
+    u8* encode(u8* p) const {
+        return put_be32(put_be32(put_be32(p, static_cast<u32>(fade_in)), static_cast<u32>(stay)), static_cast<u32>(fade_out));
+    }
+};
+// clear_titles (ClientboundClearTitlesPacket): no title any more - and those times are what they were at first.
+struct ClearTitles {
+    static constexpr u32 kId = ids::play::cb::kClearTitles;
+    bool reset_times;
+    usize bound() const { return 1; }
+    u8* encode(u8* p) const { return put_bool(p, reset_times); }
+};
+// post_effects (ClientboundPostEffectsPacket, 26.3): the shaders its picture goes through, by their names in its resource
+// packs, all of them each time: a count, identifiers.
+struct PostEffects {
+    static constexpr u32 kId = ids::play::cb::kPostEffects;
+    std::span<const std::string> effects;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const std::string& e : effects) n += str_bound(e);
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(effects.size()));
+        for (const std::string& e : effects) p = put_str(p, e);
+        return p;
+    }
+};
+// show_dialog (ClientboundShowDialogPacket): a Holder<Dialog> - an id of minecraft:dialog + 1, or 0 and one written out, its
+// tag as item::inline_dialog_from_nbt makes it.
+struct ShowDialog {
+    static constexpr u32 kId = ids::play::cb::kShowDialog;
+    u32 id = 0;
+    std::span<const u8> written = {};  // empty: it is the registry's
+    usize bound() const { return kVarIntMaxBytes + written.size(); }
+    u8* encode(u8* p) const {
+        return written.empty() ? put_varint(p, id + 1) : put_bytes(put_varint(p, 0), written.data(), written.size());
+    }
+};
+// clear_dialog (ClientboundClearDialogPacket): nothing in it.
+struct ClearDialog {
+    static constexpr u32 kId = ids::play::cb::kClearDialog;
+    usize bound() const { return 0; }
+    u8* encode(u8* p) const { return p; }
 };
 
 // player_combat_kill (ClientboundPlayerCombatKillPacket): the player died - its death screen,
@@ -3021,6 +3088,22 @@ struct SeenAdvancements {
         s.action = detail::ordinal(r, kActionCount);
         if (s.action == kOpenedTab && !parse_identifier(r.utf(32767), s.tab)) r.ok = false;
         return s;
+    }
+};
+
+// ServerboundCustomClickActionPacket (in play and in the configuration): what a click event or a dialog's button of the type
+// `custom` has to tell the server - an identifier, and within so many bytes a tag, or the one byte of none
+// ("optionalTagCodec(...).apply(lengthPrefixed(65536))": what lies behind the tag is passed over). Whether that is a tag:
+// server/custom_click.hpp.
+struct CustomClickAction {
+    static constexpr u32 kMostBytes = 65536;
+    Identifier id;                 // (views into the packet)
+    std::span<const u8> payload;
+    static CustomClickAction decode(Reader& r) {
+        CustomClickAction c;
+        if (!parse_identifier(r.utf(32767), c.id)) r.ok = false;
+        c.payload = r.byte_array(kMostBytes);
+        return c;
     }
 };
 

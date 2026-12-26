@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/identifier.hpp"
 #include "world/block.hpp"
@@ -71,7 +72,7 @@ constexpr NamedColor kColors[] = {
 };
 
 enum Contents : u8 { kPlain, kTranslatable, kKeybindContents, kScoreContents };
-enum Click : u8 { kOpenUrl, kRunCommand, kSuggestCommand, kChangePage, kCopyToClipboard };
+enum Click : u8 { kOpenUrl, kRunCommand, kSuggestCommand, kChangePage, kCopyToClipboard, kShowDialog, kCustom };
 enum Hover : u8 { kShowText, kShowEntity, kShowItem };
 
 constexpr u32 style_bit(u32 key) { return 1u << (key - kColor); }
@@ -86,7 +87,8 @@ struct Style {
     u32 rgb = 0;
     i32 shadow = 0;
     i32 page = 0;                                        // ...and its page, or
-    Tag click_value;                                     // ...its url / command / value
+    Tag click_value;                                     // ...its url / command / value; custom: its id
+    u32 click_data = 0, click_data_len = 0;              // ...show_dialog: the dialog; custom: its payload, if any - a tag, in side_
     Hover hover_kind{};                                  // hover_event: the action...
     u32 hover = kNone;                                   // ...show_text: the component; show_entity: its name, if it has one
     u32 hover_id = 0;                                    // ...show_entity: the entity type; show_item: the item
@@ -201,6 +203,7 @@ bool plain_url(std::string_view s) {
 }
 
 ItemComponents item_components = nullptr;
+Dialogs dialogs = nullptr;
 
 class Transcoder {
   public:
@@ -235,6 +238,22 @@ class Transcoder {
         map_order(fields, n);
         for (u32 i = 0; i < n; ++i) emit_field(comps_[at], fields[i].id, w);
         w.end_compound();
+        return Result::kOk;
+    }
+
+    // The fields of a click event without its action, which is `action` (ClickEvent.Action.valueCodec).
+    Result run_click(Tag in, std::string_view action, base::ByteBuf& out) {
+        clear();
+        if (in.type != nbt::kCompound) return Result::kInvalid;
+        Style s;
+        if (const Result r = click_of(in, action, s); r != Result::kOk) return r;
+        nbt::Writer w(out);
+        if (s.click == kShowDialog) emit_click_data(s, "dialog", w);
+        if (s.click == kCustom) {
+            put_identifier("id", s.click_value, w);
+            if (s.click_data_len != 0) emit_click_data(s, "payload", w);
+        }
+        emit_click_field(s, w);
         return Result::kOk;
     }
 
@@ -428,7 +447,8 @@ class Transcoder {
         if (takes(kShadowColor)) over.shadow = under.shadow;
         for (u32 k = kBold; k <= kObfuscated; ++k)
             if (takes(k)) over.flags |= static_cast<u8>(under.flags & (1u << (k - kBold)));
-        if (takes(kClickEvent)) over.click = under.click, over.click_value = under.click_value, over.page = under.page;
+        if (takes(kClickEvent)) over.click = under.click, over.click_value = under.click_value, over.page = under.page,
+                                over.click_data = under.click_data, over.click_data_len = under.click_data_len;
         if (takes(kHoverEvent)) {
             over.hover_kind = under.hover_kind, over.hover = under.hover, over.hover_id = under.hover_id;
             std::copy_n(under.hover_uuid, 4, over.hover_uuid);
@@ -518,11 +538,13 @@ class Transcoder {
 
     // ClickEvent.CODEC: "action" picks the record. open_file exists and is refused (not
     // allowed from a server: ClickEvent.Action.filterForSerialization).
-    static Result click(Tag t, Style& s) {
+    Result click(Tag t, Style& s) {
         if (t.type != nbt::kCompound) return Result::kInvalid;
         const Tag action = t.get("action");
-        if (action.type != nbt::kString) return Result::kInvalid;
-        const std::string_view a = action.str();
+        return action.type == nbt::kString ? click_of(t, action.str(), s) : Result::kInvalid;
+    }
+    // ...the record of the action `a`, whose fields are among those of `t`.
+    Result click_of(Tag t, std::string_view a, Style& s) {
         const auto string = [&](std::string_view key, Click what) {
             s.click = what;
             s.click_value = t.get(key);
@@ -545,7 +567,29 @@ class Transcoder {
             s.page = page.as_int();
             return Result::kOk;
         }
-        if (a == "show_dialog" || a == "custom") return Result::kUnsupported;
+        if (a == "show_dialog") {  // Dialog.CODEC, which is the item layer's to read
+            const Tag dialog = t.get("dialog");
+            if (!dialog) return Result::kInvalid;
+            if (!dialogs) return Result::kUnsupported;
+            s.click = kShowDialog;
+            s.click_data = side_.len;
+            if (const Result r = dialogs(dialog, side_); r != Result::kOk) return r;
+            s.click_data_len = side_.len - s.click_data;
+            return Result::kOk;
+        }
+        if (a == "custom") {  // an Identifier, and any tag (ExtraCodecs.NBT), which is passed on as it is
+            proto::Identifier id;
+            s.click = kCustom;
+            s.click_value = t.get("id");
+            if (s.click_value.type != nbt::kString || !proto::parse_identifier(s.click_value.str(), id)) return Result::kInvalid;
+            if (const Tag payload = t.get("payload")) {
+                s.click_data = side_.len;
+                nbt::Writer(side_).root(payload.type);
+                nbt::write_map_order(payload, side_);
+                s.click_data_len = side_.len - s.click_data;
+            }
+            return Result::kOk;
+        }
         return Result::kInvalid;
     }
 
@@ -693,16 +737,18 @@ class Transcoder {
             case kClickEvent: emit_click(c.style, w); break;
             case kHoverEvent: emit_hover(c.style, w); break;
             case kInsertion: w.put_string_raw(name, c.style.insertion.str()); break;
-            case kFont: {  // Identifier.toString: always with its namespace
-                proto::Identifier id;
-                proto::parse_identifier(c.style.font.str(), id);
-                u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
-                store_be16(p, static_cast<u16>(id.size()));
-                w.buf().commit(id.put(p + 2));
-                break;
-            }
+            case kFont: put_identifier(name, c.style.font, w); break;
             default: w.put_byte(name, static_cast<i8>((c.style.flags >> (key - kBold)) & 1)); break;  // bold .. obfuscated
         }
+    }
+
+    // Identifier.toString: always with its namespace
+    static void put_identifier(std::string_view name, Tag value, nbt::Writer& w) {
+        proto::Identifier id;
+        proto::parse_identifier(value.str(), id);
+        u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
+        store_be16(p, static_cast<u16>(id.size()));
+        w.buf().commit(id.put(p + 2));
     }
 
     static u8* put_tag_header(u8* p, nbt::Type type, std::string_view name) {
@@ -794,25 +840,41 @@ class Transcoder {
         w.end_compound();
     }
 
-    // {action: ..., <the action's field>: ...}: "action" lands in an earlier bucket than any of them.
-    static void emit_click(const Style& s, nbt::Writer& w) {
-        static constexpr std::string_view kAction[] = {"open_url", "run_command", "suggest_command", "change_page",
-                                                       "copy_to_clipboard"};
+    // {action: ..., <the action's field>: ...}: "action" lands in an earlier bucket than any of them - but for a dialog and
+    // a payload, which come before it.
+    void emit_click(const Style& s, nbt::Writer& w) const {
+        static constexpr std::string_view kAction[] = {"open_url",          "run_command", "suggest_command", "change_page",
+                                                       "copy_to_clipboard", "show_dialog", "custom"};
         w.begin_compound(kKeyName[kClickEvent]);
+        if (s.click == kShowDialog) emit_click_data(s, "dialog", w);
+        if (s.click == kCustom && s.click_data_len != 0) emit_click_data(s, "payload", w);
         w.put_string_raw("action", kAction[s.click]);
+        if (s.click == kCustom)
+            put_identifier("id", s.click_value, w);
+        else if (s.click != kShowDialog)
+            emit_click_field(s, w);
+        w.end_compound();
+    }
+    void emit_click_data(const Style& s, std::string_view name, nbt::Writer& w) const {
+        w.put_raw(name, static_cast<nbt::Type>(side_.data[s.click_data]),
+                  {side_.data + s.click_data + 1, s.click_data_len - 1});
+    }
+    // ...the one field of the others.
+    static void emit_click_field(const Style& s, nbt::Writer& w) {
         switch (s.click) {
             case kOpenUrl: w.put_string_raw("url", s.click_value.str()); break;
             case kRunCommand:
             case kSuggestCommand: w.put_string_raw("command", s.click_value.str()); break;
             case kChangePage: w.put_int("page", s.page); break;
             case kCopyToClipboard: w.put_string_raw("value", s.click_value.str()); break;
+            case kShowDialog:
+            case kCustom: break;
         }
-        w.end_compound();
     }
 
     std::vector<Comp> comps_;
     std::vector<Arg> args_;
-    base::ByteBuf side_;  // what the item layer wrote for the components of the stacks that are shown
+    base::ByteBuf side_;  // what the item layer wrote for the stacks and the dialogs that are shown; what a click hands over
     // resolve_scores: what is put in a score's place, for as long as the tags of it are read.
     struct Shown {
         base::ByteBuf bytes;
@@ -822,24 +884,27 @@ class Transcoder {
     std::deque<Shown> shown_;
 };
 
-// "action" before the field of every click and hover event: emit_click and emit rely on it.
+// "action" before the field of every click and hover event, but for two: emit_click and emit rely on it.
 constexpr u32 bucket16(std::string_view s) { return map_hash(s) & 15; }
 static_assert(bucket16("action") < bucket16("url") && bucket16("action") < bucket16("command") &&
-              bucket16("action") < bucket16("page") && bucket16("action") < bucket16("value"));
+              bucket16("action") < bucket16("page") && bucket16("action") < bucket16("value") &&
+              bucket16("dialog") < bucket16("action") && bucket16("payload") < bucket16("action") &&
+              bucket16("action") < bucket16("id"));
 static_assert(bucket16("name") < bucket16("objective"));
 // ...and the fields of show_entity and show_item, as emit_hover writes them.
 static_assert(bucket16("name") < bucket16("action") && bucket16("action") < bucket16("id") && bucket16("id") < bucket16("uuid") &&
               bucket16("count") < bucket16("action") && bucket16("components") < bucket16("count"));
 
-// One a level: the components of an item that a hover event shows hold text components of
-// their own, read while the one around them is.
-constexpr u32 kMaxLevels = 4;
+// One a level: the components of an item that a hover event shows, and a dialog that a click opens, hold text
+// components of their own, read while the one around them is.
+constexpr u32 kMaxLevels = 8;
 thread_local Transcoder transcoders[kMaxLevels];
 thread_local u32 level = 0;
 
 }  // namespace
 
 void set_item_components(ItemComponents codec) { item_components = codec; }
+void set_dialogs(Dialogs codec) { dialogs = codec; }
 
 namespace {
 
@@ -860,6 +925,10 @@ Result transcode(nbt::Tag tag, base::ByteBuf& out) {
 }
 Result transcode_style(nbt::Tag tag, base::ByteBuf& out) {
     return at_level(tag, [&](Transcoder& t) { return t.run_style(tag, out); });
+}
+
+Result transcode_click(nbt::Tag tag, std::string_view action, base::ByteBuf& out) {
+    return at_level(tag, [&](Transcoder& t) { return t.run_click(tag, action, out); });
 }
 
 bool holds_score(std::span<const u8> component) {

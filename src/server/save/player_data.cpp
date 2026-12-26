@@ -6,6 +6,7 @@
 
 #include "entity/attributes.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
 
@@ -116,6 +117,8 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (place->set)
             for (const double v : place->at) p = proto::put_f64(p, v);
     out.commit(proto::put_u8(p, d.impulse_grace));
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), static_cast<u32>(d.post_effects.size())));
+    for (const std::string& e : d.post_effects) out.commit(proto::put_str(out.reserve(proto::str_bound(e)), e));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -372,6 +375,16 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             place->put(x, y, z);
         }
         out.impulse_grace = r.u8v();
+    }
+    out.post_effects.clear();
+    if (version >= 19) {  // Codec.list(Identifier.CODEC)
+        const u32 shaders = r.varint();
+        if (!r.ok || shaders > r.remaining()) return false;  // (one is a byte at the least)
+        for (u32 i = 0; i < shaders; ++i) {
+            const std::string_view effect = r.str(~0u);
+            if (proto::Identifier id; !r.ok || !proto::parse_identifier(effect, id)) return false;
+            out.post_effects.emplace_back(effect);
+        }
     }
     return r.done();
 }

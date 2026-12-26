@@ -13,10 +13,10 @@
 // Read: plain text, translatable (with fallback and arguments), keybind, score; children ("extra");
 // the whole style - colour (named or #RRGGBB), shadow colour, bold, italic, underlined,
 // strikethrough, obfuscated, insertion, font - with click events open_url, run_command,
-// suggest_command, change_page, copy_to_clipboard and the hover events show_text, show_entity
-// and show_item (its stack's components through the item layer: set_item_components).
-// Not read, and answered kUnsupported: selector, nbt and object contents; the click
-// events show_dialog and custom; a show_item whose stack has a component the item layer does
+// suggest_command, change_page, copy_to_clipboard, custom and show_dialog (its dialog through the item
+// layer: set_dialogs), and the hover events show_text, show_entity and show_item (its stack's components
+// through the item layer too: set_item_components).
+// Not read, and answered kUnsupported: selector, nbt and object contents; a show_item whose stack has a component the item layer does
 // not read; a show_entity whose UUID is spelled otherwise than UUID.toString spells it; a shadow colour given as four floats;
 // a URL that is not plainly one (Java's URI parser decides those).
 #pragma once
@@ -42,6 +42,10 @@ enum class Result : u8 {
 // patch of the thread's store (item::patches()), so a thread with one only.
 Result transcode(nbt::Tag tag, base::ByteBuf& out);
 
+// The fields of a click event by themselves, its action said beside them ("run_command"), as entries of the compound
+// that is open: what an action of a dialog has (StaticAction), whose `type` is the action's name.
+Result transcode_click(nbt::Tag tag, std::string_view action, base::ByteBuf& out);
+
 // The same of a style by itself (Style.Serializer.CODEC): a compound of its fields, which may be none.
 Result transcode_style(nbt::Tag tag, base::ByteBuf& out);
 
@@ -61,5 +65,9 @@ bool holds_score(std::span<const u8> component);
 // is kUnsupported.
 using ItemComponents = Result (*)(nbt::Tag components, base::ByteBuf& out);
 void set_item_components(ItemComponents codec);
+// Likewise a dialog that a click opens (show_dialog): it reads one - by its name, or written out - as Dialog.CODEC does, and
+// appends the tag vanilla writes for it, its type first (item/dialog.hpp).
+using Dialogs = Result (*)(nbt::Tag dialog, base::ByteBuf& out);
+void set_dialogs(Dialogs codec);
 
 }  // namespace text

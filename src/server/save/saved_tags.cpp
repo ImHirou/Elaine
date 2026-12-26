@@ -1794,6 +1794,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
             w.end_compound();
         }
         w.put_string("Dimension", dim_.name);
+        // "output.store("post_effects", Codec.list(Identifier.CODEC), this.postEffects)"
+        w.begin_list("post_effects", p.post_effects.empty() ? nbt::kEnd : nbt::kString, static_cast<u32>(p.post_effects.size()));
+        for (const std::string& effect : p.post_effects) w.put_string(effect);
         static constexpr std::string_view kShoulders[2] = {"ShoulderEntityLeft", "ShoulderEntityRight"};
         for (u32 side = 0; side < 2; ++side)  // "if (!getShoulderEntityLeft().isEmpty())" (its first byte is that of a compound)
             if (const std::vector<u8>& who = p.shoulders[side].tag; UNLIKELY(!who.empty()))

@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (18)
+//     u8      version (19)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -64,7 +64,8 @@
 //             blast threw it (last_explosion_impact_pos), 4 from where its fall counts (LivingEntity's
 //             current_explosion_impact_pos); then f64 x3 of each of them, in that order
 //     u8      for how many ticks that last one is not to be forgotten (current_impulse_context_reset_grace_time)
-//   (No server was released that wrote version 18 without these last ones: such a file is refused, as any that ends too soon.)
+//     VarInt e + e x (VarInt n + n bytes)   its post effects (post_effects): an identifier each               not before version 19
+//   (No server was released that wrote version 18 without those places: such a file is refused, as any that ends too soon.)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -72,6 +73,8 @@
 #pragma once
 
 #include <span>
+#include <string>
+#include <vector>
 
 #include "base/buf.hpp"
 #include "entity/effects.hpp"
@@ -160,10 +163,12 @@ struct PlayerData {
     // version before 18).
     Deeds::Place left_for_nether, thrown_at, impulse;
     u8 impulse_grace = 0;
+    // ServerPlayer.postEffects: none where the file says nothing of them (of a version before 19).
+    std::vector<std::string> post_effects;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 18;
+inline constexpr u8 kPlayerVersion = 19;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;

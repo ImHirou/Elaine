@@ -226,6 +226,7 @@ class Game {
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
     struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
     struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Shown;       // what a command puts on a client's screen (server/commands/shown.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -435,6 +436,10 @@ class Game {
         // new, another of its random source's after every enchantment (server/blocks/enchanting.cpp).
         i32 enchant_seed = 0;
         Warnings warnings;  // ServerPlayer.wardenSpawnTracker
+        // Player.postEffects: the shaders its picture goes through, by their names, in the order they were added - what they are
+        // its client knows (/posteffect). `post_effects_dirty`: they are others than it was told (tell_post_effects).
+        std::vector<std::string> post_effects;
+        bool post_effects_dirty = false;
         // ServerPlayer.raidOmenPosition: where its bad omen became a raid omen, which is the place of the raid that comes of that
         // (server/entities/effects.cpp).
         bool has_raid_omen_at = false;
@@ -3764,6 +3769,11 @@ class Game {
     void tick_untickable_effects();
     void update_dirty_effects();
     void send_active_effects(u32 pi);
+    // ServerPlayer's post effects (server/commands/posteffect.cpp): sendPostEffects; whoever's have changed is told once a tick;
+    // whether anybody's have.
+    void send_post_effects(u32 pi);
+    void tell_post_effects();
+    bool post_effects_changed_ = false;
     void set_absorption(u32 row, float absorption);
     void consume_effects(u32 row, std::span<const proto::gen::food::Consumed> effects);
     void drink_potion(u32 pi, const ItemStack& stack);
