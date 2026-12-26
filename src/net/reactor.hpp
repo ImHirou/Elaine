@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Reactor: one event loop on one thread. Owns sockets, inbound decryption, frame
+// Reactor: one event loop on one thread. Owns sockets, the cipher of both directions, frame
 // splitting/inflating and the send queues. Everything protocol-specific before the play state
 // is delegated to a PreSink on this same thread; play-state packets are copied into an SPSC
 // byte ring for the connection's owner and never touch a lock.
@@ -18,6 +18,11 @@
 // client up. Order is kept, nothing is lost, nobody is closed for it, and it is told from a slow line
 // by nobody.
 //
+// What is sent is enciphered here, just before it goes to the system: whoever writes to a connection posts plain bytes, and the
+// cipher's state stays with the connection for as long as there is one (go_on(), encipher()). It costs an AES block a byte, so
+// it is done for eight connections side by side, and in parts: with many milliseconds of it to do, the first are sent before the
+// last are begun, and what comes meanwhile - from the system, from an owner - is seen to between two parts.
+//
 // What asks the system is the backend: io_uring on Linux (reactor_uring.inl - what the server is
 // built for and measured on), I/O completion ports on Windows (reactor_iocp.inl). Both report
 // completions, one receive and one send in flight per connection at most, and everything else -
@@ -28,8 +33,8 @@
 //   * Conn and every method marked [loop] belong to the reactor thread only.
 //   * An owner talks to a reactor only through its port - inbound() / recycled() / post() - and wake().
 //   * Before promote_to_play() the reactor thread writes a connection's outbound stream; after
-//     it, only the connection's owner does (the cipher state travels in the Join record, and with
-//     the player from one owner to the next).
+//     it, only the connection's owner does. The bytes are plain in either case: they are enciphered
+//     in the order in which they were queued, whoever queued them (go_on).
 #pragma once
 
 #if !defined(_WIN32)
@@ -67,11 +72,9 @@ struct InHeader {
     u32 reserved;
 };  // followed by: Packet -> packet body (id + payload); Join -> opaque join blob; Leave, Routed -> nothing
 
-// Join records carry the outbound transport state right after the header, then the sink's blob.
+// Join records carry what whoever writes to the connection has to know of it right after the header, then the sink's blob.
 struct JoinTransport {
-    crypto::Cfb8 enc;
-    i32 threshold;
-    u32 encrypted;
+    i32 threshold = proto::kNoCompression;
 };
 
 // ---- owner -> net messages ---------------------------------------------------------------
@@ -113,6 +116,9 @@ struct Conn {
     bool held = false;              // in play: the packet at the front of `in` waits for room in its owner's ring
     bool awaited = false;           // in play: its owner has no player of it yet, and only keeps what it reads
     bool paused = false;            // held, and enough of it waits: nothing more is received
+    // What is next of what waits to be sent goes through the cipher first, or waits for its turn to (encipher): little of it, or
+    // much. Nothing of the connection is on its way to the system meanwhile.
+    enum class InCipher : u8 { kNo, kLittle, kMuch } in_cipher = InCipher::kNo;
     i32 threshold = proto::kNoCompression;
     u32 max_frame = 0;
     // What it has put into its owner's ring in the epoch `epoch` of that port - awaited, since it is that owner's
@@ -121,13 +127,15 @@ struct Conn {
     u32 had_bytes = 0;
     u32 had_packets = 0;
     u32 unsent = 0;   // bytes from send_head on that the system has not taken yet
-    u64 took_ns = 0;  // when it last took some, or there was nothing to take
+    u32 ready = 0;    // ...of which so many may go as they are: enciphered, or queued while there was no cipher
+    u32 went = 0;     // bytes it has taken since `took_ns`
+    u64 took_ns = 0;  // when it had last taken kSendPiece more of them, or there was nothing to take
     base::ByteBuf* send_head = nullptr;
     base::ByteBuf* send_tail = nullptr;
     base::ByteBuf in;  // bytes of a frame that straddles recv buffers; of one that is held, all that came since
-    crypto::Cfb8 dec;
+    crypto::Cfb8 dec;  // `encrypted`: of what comes...
+    crypto::Cfb8 enc;  // ...and of what goes: its state behind the last byte that was enciphered
     // -- pre-play only
-    crypto::Cfb8 enc;
     base::ByteBuf out;    // staged pre-play output (plaintext until flushed)
     u64 deadline_ns = 0;  // must reach play (or finish closing) by then
     u64 told_ns = 0;      // when it was last told something, or came: since then it is its turn
@@ -188,12 +196,12 @@ struct ReactorConfig {
     // ---- the last resort: who is closed. Far from an honest client.
     // For what it sent before it plays, as it inflates. A vanilla client's login is half a kilobyte.
     u32 most_before_play = 1u << 20;
-    // Of what is to be sent to it, while none of it goes: a piece of kSendPiece not taken in `no_progress_ns`. At that pace
-    // the 16 MiB would take 160 seconds, and the keep-alive gives a client 15: this only spares what a tick after the other
-    // would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and one batch
-    // more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500 players
-    // in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries again,
-    // is far from this too.
+    // Of what is to be sent to it, while next to none of it goes: less than kSendPiece in `no_progress_ns`, in however many
+    // pieces. At that pace the 16 MiB would take 160 seconds, and the keep-alive gives a client 15: this only spares what a tick
+    // after the other would have piled up until then. An honest client on a line that carries little has a megabyte of chunks and
+    // one batch more waiting at the most, whatever its view distance (Game::send_chunks), and what goes on around it: with 500
+    // players in view 100 KB a second (measured: crowd_500). So one whose line stands still for ten seconds, and then carries
+    // again, is far from this too.
     u32 most_unsent = 16u << 20;
     u64 no_progress_ns = 10ull * 1'000'000'000ull;
     // ...and whatever goes: what a line of 70 megabits carries in the 30 seconds that an unanswered keep-alive can take.
@@ -205,6 +213,20 @@ struct ReactorConfig {
 
 // A large buffer is sent in pieces of this size, so that it is seen whether any of it goes.
 inline constexpr u32 kSendPiece = 1u << 20;
+
+// What is enciphered of a connection before it is sent, and others have their turn: a larger buffer goes in pieces of this size.
+// (1.5 ms with eight side by side, 0.8 ms alone, on the i5-9300H of docs/architecture.md, "AES-CFB8". A send costs some
+// microseconds: a hundredth of it.)
+inline constexpr u32 kCipherPiece = 64u << 10;
+// Up to here a connection is one of those that are told little: what a tick says of the world. Who is sent chunks has more.
+inline constexpr u32 kCipherLittle = 16u << 10;
+// So much of each stream is enciphered in one pass of the loop (0.2 ms of eight), which then sees what has come; and after so
+// much it looks whether an owner has rung. (A pass costs a call of the system, a microsecond or two.)
+inline constexpr u32 kCipherPass = 8u << 10;
+inline constexpr u32 kCipherLook = 2u << 10;
+// ...and no more sends than this come of a pass, however little each of them is: the system carries them all out in one call,
+// some microseconds or some ten for each, and hears nobody meanwhile.
+inline constexpr u32 kCipherSends = 16;
 
 class Reactor {
   public:
@@ -277,13 +299,14 @@ class Reactor {
 
   private:
     friend struct InboundBench;  // (bench/bench.cpp: a packet's way from a receive buffer to its game, without a socket)
+    friend struct OutboundRig;   // (tests/unit/outbound_rig.hpp: what is posted, on its way to the system, without a socket)
 
     // ---- the backend's (with listen(), run() and wake()) ------------------------------------
     void io_open();                 // in the constructor: what it needs before listen()
     void io_close();                // in the destructor, after the connections' sockets
     void arm_recv(Conn& c);         // one receive in flight: sets c.recv_armed
     void stop_recv(Conn& c);        // c.paused is set: the receive in flight ends, and none is armed until it is not
-    void start_send(Conn& c);       // send what is at c.send_head: sets c.send_busy
+    void start_send(Conn& c);       // send what is at c.send_head, as far as it is `ready`: sets c.send_busy
     void shut(Conn& c, bool both);  // our FIN (and, with `both`, whatever makes the operations in flight complete)
     static void close_socket(base::Socket fd);
     // TCP_NODELAY, and "ip:port" of the other end.
@@ -291,6 +314,12 @@ class Reactor {
 
     // ---- shared ------------------------------------------------------------------------------
     struct Port;
+    // A wake has come: before anything is looked at that it may be for. Whoever finds `wake_pending_` set does not ring, because
+    // the loop has yet to look; so where it is cleared the loop has to see all that was pushed by those who found it set - which
+    // an exchange does, and a store does not: the processor may read the rings before others see the store, and then a push
+    // between the two is neither seen nor rung for, and waits for whatever wakes the loop next
+    // (tests/unit/reactor_wake_test.cpp).
+    void woken() { wake_pending_.exchange(false, std::memory_order_acq_rel); }
     void adopt(base::Socket fd);  // a connection that was accepted: a slot, the sink, the first receive
     void make_room(const Conn& but);
     void begin_pass();           // what a pass of the loop does before the completions are handled
@@ -315,6 +344,10 @@ class Reactor {
     }
     void flush_staged(Conn& c);
     void queue_send(Conn& c, base::ByteBuf* b);
+    void go_on(Conn& c);
+    bool encipher();
+    bool fill_lane();
+    void leave_cipher(Conn& c);
     void finish_close(Conn& c);
     void tell_to_go(Conn& c);
     void begin_linger(Conn& c);
@@ -401,6 +434,26 @@ class Reactor {
         u32 slot, gen;
     };
     std::vector<Held> held_, held_before_, had_some_;
+    // Who waits for the cipher, first come first served; and whose turn it is: `who` of a lane is a slot.
+    struct Line {
+        std::vector<Held> who;
+        usize first = 0;
+        bool empty() const { return first == who.size(); }
+        void push(Held h) {
+            if (first >= 64 && first >= who.size() / 2) {  // (a line that never empties does not grow for that)
+                who.erase(who.begin(), who.begin() + static_cast<std::ptrdiff_t>(first));
+                first = 0;
+            }
+            who.push_back(h);
+        }
+        Held pop() {
+            const Held h = who[first++];
+            if (empty()) who.clear(), first = 0;
+            return h;
+        }
+    };
+    Line little_, much_;
+    crypto::Cfb8Lanes lanes_;
     bool ask_ = false;                            // whether there is room for them may have changed: they are asked again
     u32 epochs_ = 0;                              // the number of the last epoch that began, of any port
     u64 now_ns_ = 0;                              // when this pass of the loop began

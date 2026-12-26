@@ -13117,9 +13117,36 @@ def crowd(srv: Server):
         assert set(c.entities) == set(ids[1:]) - {c.entity_id}
 
 
+def goes_to(c: Client, dimension: str, x: float = 8.5, y: float = 70, z: float = 8.5) -> None:
+    """An operator's own command sends it to a place of another dimension, and it has the chunks about it. What else it hears on the way
+    its model takes, and what that does not is passed over (crossed() is for who looks at the burst)."""
+    before = len(c.respawns)
+    c.send("chat_command", mc.mc_str(f"execute in minecraft:{dimension} run tp @s {x} {y} {z}"))
+    while True:
+        name, r = c.recv()
+        if name == "player_position" and len(c.respawns) > before:
+            break
+        if name == "keep_alive":
+            c.send("keep_alive", r.take(8))
+    accept_teleport(c, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                        "rot": (r.f32(), r.f32()), "relative": r.i32()})
+    c.sync_chunks(2)
+    c.send("player_loaded")
+    assert c.dimension == f"minecraft:{dimension}" and len(c.respawns) == before + 1, c.respawns
+
+
+def sent_on(srv: Server) -> list:
+    """(players sent on to another dimension, how many of them a loop later than they left) of each game, as it last said it."""
+    last = {}
+    for game, on, late in re.findall(r"tick-(\w+): .* (\d+) players sent on, (\d+) of them a loop late", srv.read_log()):
+        last[game] = (int(on), int(late))
+    return sorted(last.items())
+
+
 def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
     """n players within sight of each other, all walking and turning 20 times a second. Reports
-    what a tick costs; three of them check that what they decode is where everyone is."""
+    what a tick costs; three of them check that what they decode is where everyone is. In online mode
+    one more goes back and forth between the nether and a place of the overworld out of everybody's sight."""
     import select
     watchers = 3
     t0 = time.time()
@@ -13142,6 +13169,25 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         assert len(c.entities) == n - 1, len(c.entities)
 
     stop = threading.Event()
+    away, crossings, astray = None, [], []
+    if online:
+        away = srv.client(timeout=60)
+        join(away, "Away", online=True)
+        away.ignore = {"player_info_update", "player_info_remove"}
+        away.send("player_loaded")
+        srv.console("op Away")
+        srv.wait_log("Made Away a server operator", clients=(*watch, away))
+        goes_to(away, "the_nether")
+
+        def cross():
+            try:
+                while not stop.is_set():
+                    goes_to(away, "overworld", 1000.5, SPAWN[1], 8.5)
+                    goes_to(away, "the_nether")
+                    crossings.append(2)
+            except Exception as e:  # noqa: BLE001
+                astray.append(repr(e))
+        crossing = threading.Thread(target=cross, daemon=True)
 
     answer(clients)     # (nothing is unanswered: the next question is let stand for fifteen seconds, and this is over in fourteen)
 
@@ -13155,6 +13201,8 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
                 except OSError:
                     pass
     threading.Thread(target=drain, daemon=True).start()
+    if online:
+        crossing.start()
 
     # Everyone walks a circle of its own inside a 16 x 16 block square: always within 32 blocks of
     # everyone else. Coordinates are multiples of 1/64, so what a watcher decodes must be exact.
@@ -13163,7 +13211,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         c.send("move_player_pos", struct.pack(">dddB", SPAWN[0] - 4 + (i % 23) * 0.34375, SPAWN[1], SPAWN[2] - 4 + (i // 23) * 0.34375, 1))
     for c in watch:
         c.tick_over()
-    cpu0, t1 = srv.cpu_seconds(), time.time()
+    cpu0, net0, t1 = srv.cpu_seconds(), plat.thread_cpu_seconds(srv.proc.pid, "net-"), time.time()
     walked = 0
     for tick in range(seconds * 20):
         if time.time() - t1 > seconds + 1:
@@ -13180,6 +13228,7 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         time.sleep(max(0.0, t1 + (tick + 1) * 0.05 - time.time()))
     wall = time.time() - t1
     cpu = srv.cpu_seconds() - cpu0
+    net = {name: used - net0.get(name, 0.0) for name, used in plat.thread_cpu_seconds(srv.proc.pid, "net-").items()}
     for c in watch:
         c.pump(0.6)
     for c in watch:
@@ -13187,16 +13236,26 @@ def crowd_load(srv: Server, n: int, seconds: int, online: bool) -> None:
         for eid, e in c.entities.items():
             assert e.pos == where[eid], f"entity {eid} is seen at {e.pos}, it is at {where[eid]}"
     stop.set()
-    full = [s for s in tick_stats(srv) if int(s[6]) == n]
+    full = [s for s in tick_stats(srv) if n <= int(s[6]) <= n + online]
     print(f"    {n} players x {walked / wall:.0f} moves/s for {wall:.1f}s, each seeing {n - 1}, {'encrypted' if online else 'plain'}: "
           f"server used {100 * cpu / wall:.0f}% of one core (all threads)")
+    print("    of it the reactors, which encipher and send: " + ", ".join(f"{name} {100 * used / wall:.0f}%" for name, used in sorted(net.items())))
     for avg, worst, ent, _, flush, kib, *_ in full[-2:]:
         print(f"    tick thread: {avg} ms avg, {worst} ms worst per tick - {ent} ms the entity tracker, {flush} ms the flush "
-              f"(encryption + hand-over); {kib} KiB sent per tick")
+              f"(the hand-over to the reactors); {kib} KiB sent per tick")
     assert full, "no tick statistics in the server log"
+    if online:
+        crossing.join(60)
+        print(f"    one went from dimension to dimension {sum(crossings)} times meanwhile: "
+              + "; ".join(f"{game} sent on {on}, {late} of them a loop late" for game, (on, late) in sent_on(srv)))
+        assert not astray and crossings, (astray, crossings)
+        away.close()
+    # What a flush does is hand buffers over: 0.1 ms for five hundred. (With the cipher in it, on the thread that ticks, it was 17 to
+    # 25 ms in online mode.)
+    assert all(float(s[4]) < 3.0 for s in full[-2:]), "the flush does more than hand over what was written"
     # The average must fit a tick with room to spare. The worst tick is only held to that without
-    # encryption: with it, this scenario is bound by AES on the tick thread (see "What a tick of
-    # this costs" in docs/architecture.md), and the bots share the machine's cores with it.
+    # encryption: with it the reactors are at work for a good part of every tick (see "What a tick of
+    # this costs" in docs/architecture.md), and they and the bots share the machine's cores with the game.
     assert all(float(s[0]) < 40.0 for s in full[-2:]), "ticks are taking too long on average"
     assert online or all(float(s[1]) < 50.0 for s in full[-2:]), "a tick took longer than a tick"
     for c in clients:
@@ -13298,11 +13357,12 @@ def crowd_500(srv: Server):
 
 @test(alone=True, slow=True)
 def crowd_500_online():
-    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the flush."""
+    """The same crowd in online mode: every byte of it goes through AES-CFB8 in the reactors, as many as there are by default - and the
+    five hundredth changes dimension all the while, whose connection a reactor hands from one game to the other between the crowd's."""
     mock = MockSessionServer()
     srv = Server(EXE, online_mode="true", session_server=mock.url, max_players=500, view_distance=2, debug="true", tick_rate=20)
     try:
-        crowd_load(srv, 500, 11, online=True)
+        crowd_load(srv, 499, 11, online=True)
     finally:
         code = srv.stop()
         mock.stop()

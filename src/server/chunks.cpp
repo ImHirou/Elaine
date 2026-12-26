@@ -46,9 +46,10 @@ constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
 // What a batch may come to in bytes: the rest of it waits a tick. No rule of vanilla's: its batches are counted in chunks, and
 // a chunk may be two megabytes of what was written on its signs - 64 of them a tenth of a gigabyte for one player in one tick, as
-// often as it steps over a border. It is this thread that enciphers them, and what one player alone is sent goes through the
-// cipher at a quarter of its speed (docs/architecture.md, "AES-CFB8"): so much of it takes 25 ms. Sixty-four chunks of 32 KiB
-// each are within it, which is more than ground deflates to as a rule, and it is 40 MiB a second.
+// often as it steps over a border. This thread copies them, and the one that sends them enciphers them for as long as that takes:
+// what one player alone is sent goes through the cipher at a quarter of its speed (docs/architecture.md, "AES-CFB8"), so much of
+// it in 25 ms (others have their turn meanwhile: net::Reactor::encipher). Sixty-four chunks of 32 KiB each are within it, which
+// is more than ground deflates to as a rule, and it is 40 MiB a second.
 constexpr usize kMaxBatchBytes = 2u << 20;
 // While more than this waits to be sent to a player, no further batch goes. Vanilla has no such rule: for a client that
 // takes little or nothing ten batches wait in its connection, up to 640 chunks. No line is slower for it: one that takes

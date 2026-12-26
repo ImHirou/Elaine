@@ -60,6 +60,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # one of them is kept for what is short, so of two one generates;
                                                            # 0, the default: as many as there are processors for the server,
                                                            # a container's quota counted, two at least and sixteen at most)
+                                                           # (`net-threads`: threads that read, encipher and send what goes over
+                                                           # the network; 0, the default: one, and in online mode one for every
+                                                           # 250 seats begun, a quarter of the processors at the most)
                                                            # (`white-list`: only who is on the whitelist, or an operator, comes in - off
                                                            # unless it is set, where vanilla 26.3's default is on; `/whitelist on` and
                                                            # `off` stand over it until it is changed (access.json); `enforce-whitelist`:

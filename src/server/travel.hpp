@@ -232,7 +232,7 @@ struct Traveller final : Parcel {
     std::vector<std::vector<u8>> words;
     std::vector<std::string> kicks;
     // ---- its connection: which, the seat the hub gave it (its slot in every entity table, and the id
-    // its client is told), and the cipher of its outbound stream as the last owner left it.
+    // its client is told), and how what is written to it is framed.
     ConnId conn{};
     u32 seat = 0;
     net::JoinTransport transport{};

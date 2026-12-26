@@ -218,9 +218,13 @@ void Reactor::run() {
     u64 next_house = base::now_ns() + base::kNsPerSec;
 
     while (!stop_.load(std::memory_order_acquire)) {
-        __kernel_timespec ts{0, static_cast<long long>(wait_ms()) * 1'000'000};
         io_uring_cqe* cqe = nullptr;
-        io_uring_submit_and_wait_timeout(&ring_, &cqe, 1, &ts, nullptr);
+        if (const u32 wait = wait_ms(); wait != 0) {
+            __kernel_timespec ts{0, static_cast<long long>(wait) * 1'000'000};
+            io_uring_submit_and_wait_timeout(&ring_, &cqe, 1, &ts, nullptr);
+        } else {
+            io_uring_submit_and_get_events(&ring_);  // (what has completed by now, and no sleep)
+        }
         begin_pass();
 
         unsigned head;
@@ -235,7 +239,7 @@ void Reactor::run() {
             }
             if (op == kProvide || op == kCancel) continue;  // (only a failure is told: the buffer is lost, nothing else is)
             if (op == kWake) {
-                wake_pending_.store(false, std::memory_order_release);
+                woken();
                 arm_wake();
                 continue;
             }
@@ -311,7 +315,7 @@ void Reactor::start_send(Conn& c) {
     io_uring_sqe* s = sqe();
     // MSG_WAITALL: the kernel keeps going on short writes, so one SQE covers the buffer - or a piece of a large one, after
     // which it is known that some of it went (ReactorConfig::most_unsent).
-    io_uring_prep_send(s, c.fd, b->data + b->rd, std::min(b->len - b->rd, kSendPiece), MSG_NOSIGNAL | MSG_WAITALL);
+    io_uring_prep_send(s, c.fd, b->data + b->rd, std::min({b->readable(), c.ready, kSendPiece}), MSG_NOSIGNAL | MSG_WAITALL);
     s->user_data = tag(kSend, c);
     c.send_busy = true;
 }

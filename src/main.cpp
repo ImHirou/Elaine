@@ -97,7 +97,9 @@ int main(int argc, char** argv) {
     server::Prelogin prelogin(s, online, shared.door());
     prelogin.stands_behind(proxy);
 
-    if (s.net_threads > net::Reactor::kMaxThreads) {
+    if (s.net_threads == 0) {
+        s.net_threads = std::min(server::net_threads_for(s, processors), net::Reactor::kMaxThreads);
+    } else if (s.net_threads > net::Reactor::kMaxThreads) {
         LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
         s.net_threads = net::Reactor::kMaxThreads;
     }
@@ -113,6 +115,7 @@ int main(int argc, char** argv) {
         // (Three bytes at the most for each letter of the address, and what stands about it in the packet.)
         if (proxy.in_the_handshake()) rc.most_handshake = 3 * server::kMostForwardedHost + 32;
         rc.header_first = proxy.haproxy;
+        rc.most_unsent_in_all /= s.net_threads;  // (what the server keeps for all of its connections, a share to each)
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
         // (A game does not: it reads its ports at the top of every loop.)

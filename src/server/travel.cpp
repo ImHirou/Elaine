@@ -9,8 +9,8 @@
 //                    command finds it in the other level already. Its row stays until the loop ends, and
 //                    what its connection sends behind the mark is kept for where it arrives (keep_for_arrival).
 //   leave_marked     where the loop ends, before its flush: what is kept of the player is written as a
-//                    file is (server/save/player_data.hpp), the bytes of this loop are encrypted by themselves
-//                    and posted - the last this game writes to the stream - and behind them the Route.
+//                    file is (server/save/player_data.hpp), the bytes of this loop are posted by
+//                    themselves - the last this game writes to the stream - and behind them the Route.
 //   finish_departures  behind the flush: the reactor's records are read on until it has said that the
 //                    connection is the other game's (InKind::Routed); what the connection sent until then
 //                    goes along (strays), what other connections sent is kept for the next loop's drain
@@ -328,18 +328,15 @@ void Game::leave(u32 pi, Departure& d) {
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 
-    // ---- the stream: what this loop wrote for it is the last this game sends it, encrypted by itself
+    // ---- the stream: what this loop wrote for it is the last this game sends it, posted ahead of the flush
     // (kick() is the precedent) - and behind it the connection is the other game's. The reactor answers
     // with Routed, to this game first: until then what the connection sends is read here.
     if (base::ByteBuf* b = out_[pi]; b->len) {
-        if (p.encrypted) p.enc.encrypt(b->data, b->len);
         b->tag = net::buf_tag(owner_);
         post(p.reactor, {p.slot, p.gen, OutKind::Send, 0, b});
         out_[pi] = pool_.get(kOutInitial);
     }
     post(p.reactor, {p.slot, p.gen, OutKind::Route, d.to, nullptr});
-    t->transport.enc = p.enc;
-    t->transport.encrypted = p.encrypted;
     t->transport.threshold = p.threshold;
 
     // ---- the roster: this game's players go on seeing it in their tab lists - it is on the server - and
@@ -542,9 +539,11 @@ void Game::finish_departures() {
     for (usize i = 0; i < departed_.size();) {
         Departed& d = departed_[i];
         if (!d.routed) {
+            if (!d.late) d.late = true, ++sent_on_late_;
             ++i;
             continue;
         }
+        ++sent_on_;
         box_.send_as(kHub, MailKind::kTravel, d.travel, {}, std::move(d.traveller));
         // ...and what the hub wanted of it meanwhile, back to the hub behind it: the roster then says who has it.
         for (const HubWord& word : d.held) box_.send(kHub, word.kind, word.bytes);

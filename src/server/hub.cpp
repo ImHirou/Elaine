@@ -308,10 +308,6 @@ void Hub::refuse(ConnId conn, const net::JoinTransport& t, const text::Text& why
     why.encode(reason);
     base::ByteBuf* b = pool_.get(256);
     proto::write_packet(*b, t.threshold, proto::cb::DisconnectComponent{{reason.data, reason.len}});
-    if (t.encrypted) {
-        crypto::Cfb8 enc = t.enc;
-        enc.encrypt(b->data, b->len);
-    }
     b->tag = net::buf_tag(kHub);
     post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, b});
 }

@@ -533,7 +533,7 @@ void Game::run() {
                 "flush, %.3f ms block ticks; "
                 "%.1f KiB/tick sent; %zu players, %u entities (%u at rest), %zu chunks (%zu on their way, %zu to be written, "
                 "%zu with random ticks to run), %llu scheduled ticks, %.1f MiB of world, %.1f MiB of chunks half made and %u "
-                "tasks out that make more; %zu mobs doze",
+                "tasks out that make more; %zu mobs doze; %u players sent on, %u of them a loop late",
                 dim_.thread, static_cast<double>(busy_ns) / kStatsEvery / 1e6, static_cast<double>(worst_ns) / 1e6,
                 static_cast<double>(track_ns) / kStatsEvery / 1e6, static_cast<double>(move_ns) / kStatsEvery / 1e6,
                 static_cast<double>(flush_ns) / kStatsEvery / 1e6, static_cast<double>(block_ns) / kStatsEvery / 1e6,
@@ -543,7 +543,7 @@ void Game::run() {
                 static_cast<double>(world_.memory_bytes()) / (1024.0 * 1024.0),
                 static_cast<double>(world_.store().generation() ? world_.store().generation()->kept_bytes() : 0) /
                     (1024.0 * 1024.0),
-                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size());
+                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size(), sent_on_, sent_on_late_);
             busy_ns = worst_ns = track_ns = move_ns = flush_ns = block_ns = sent_bytes = 0;
         }
 
@@ -803,15 +803,8 @@ void Game::on_record(u32 ri, const InHeader& h, const u8* payload, u32 plen) {
     }
 }
 
+// What this loop wrote for each player is handed over, plain: its connection's reactor enciphers it (net::Reactor::encipher).
 u64 Game::flush() {
-    // Encrypt all streams that have output, interleaved 8 at a time, then hand the buffers over.
-    jobs_.clear();
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        Player& p = players_[pi];
-        if (out_[pi]->len && p.encrypted) jobs_.push_back({&p.enc, out_[pi]->data, out_[pi]->len});
-    }
-    if (!jobs_.empty()) crypto::cfb8_encrypt_batch(jobs_);
-
     u64 bytes = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         base::ByteBuf* b = out_[pi];
@@ -841,10 +834,6 @@ void Game::turn_away(const Traveller& t, std::string_view key) {
         Text::translatable(key).encode(text_scratch_);
         b = pool_.get(256);
         write_packet(*b, t.transport.threshold, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
-        if (t.transport.encrypted) {
-            crypto::Cfb8 enc = t.transport.enc;
-            enc.encrypt(b->data, b->len);
-        }
         b->tag = net::buf_tag(owner_);
     }
     post(t.conn.reactor, {t.conn.slot, t.conn.gen, OutKind::SendClose, 0, b});
@@ -1179,8 +1168,6 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         const u8* end = put_profile_wire(made.profile_wire.data(), made.uuid, made.name, props);
         made.profile_wire.resize(static_cast<usize>(end - made.profile_wire.data()));
     }
-    made.enc = t.transport.enc;
-    made.encrypted = t.transport.encrypted != 0;
     made.threshold = t.transport.threshold;
     made.listed_ns = base::now_ns();  // PlayerList.placeNewPlayer: "players.add(player)"
     made.keepalive_due_ns = made.listed_ns + kKeepAliveEveryNs;
