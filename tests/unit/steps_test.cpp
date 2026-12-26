@@ -367,7 +367,8 @@ struct Goer : Walk {
         const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};
         m.pos[0] += dx, m.pos[1] += dy, m.pos[2] += dz;
         phys::World world{dim, scratch};
-        jumps += phys::player_moved(world, kind, m, b, own, from, on_ground, yaw, leg);
+        phys::Checked check;
+        jumps += phys::player_moved(world, kind, m, b, own, from, on_ground, yaw, leg, check);
         told += b.needs_sync, b.needs_sync = false;
         for (u32 a = 0; a < 3; ++a) known[a] = leg.to[a] - leg.from[a];
         legs = 1;

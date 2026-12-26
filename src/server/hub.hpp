@@ -12,6 +12,7 @@
 //     word about a player and the player itself reach a game in one order;
 //   * what everyone hears (server/everyone.hpp): what a game tells the whole server is passed on to
 //     every other game, in the order the hub heard it;
+//   * the data packs (server/packs/keeper.hpp): a worker reads them, and every game is given what they hold;
 //   * who may come in: ops.json, the whitelist, the bans (server/access.hpp), and the names it knows (server/names.hpp);
 //   * the players' files, world.json and those - one owner of a file, so that a leave and a join
 //     that pass each other cannot read what is not written yet;
@@ -44,6 +45,7 @@
 #include "server/everyone.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/packs/keeper.hpp"
 #include "server/remote_console.hpp"
 #include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
@@ -219,6 +221,7 @@ class Hub {
     void begin_stop();
     void watch_loops(u64 now);
     void start_games();
+    void tend_packs();
 
     const Settings& s_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
@@ -257,6 +260,7 @@ class Hub {
     bool reloading_ = false, reload_again_ = false;
     std::vector<std::pair<Uuid, std::vector<u8>>> since_reload_;
     u64 names_written_ns_ = 0;  // usercache.json, last
+    packs::Keeper packs_;       // the data packs: which there are, which are on, what they hold (docs/conventions/data-packs.md)
     WorldKept kept_;            // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.

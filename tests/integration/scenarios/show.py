@@ -191,7 +191,7 @@ def show_post_effects_stay_with_their_player():
         run_command(a, f'setblock {x} {y} {z} command_block[facing=east]{{Command:"posteffect add Bob one"}}')
         run_command(a, f'setblock {x + 1} {y} {z} chain_command_block[facing=east]{{auto:1b,Command:"posteffect add Bob two"}}')
         run_command(a, f"setblock {x} {y} {z + 1} redstone_block", ticks=6)
-        settle(b)
+        hears(4, b)                 # (he stands by, and sees the blocks that she puts there)
         assert b.post_effect_log[told:] == [["minecraft:one", "minecraft:two"]], b.post_effect_log
         run_command(a, "posteffect clear Bob")
         a.mark_chat_read()

@@ -116,7 +116,8 @@ struct Falls {
         m.pos[1] += dy;
         phys::World world{dim, scratch};
         phys::Movement leg{};
-        phys::player_moved(world, kind, m, b, own, from, on_ground, 0.0f, leg);
+        phys::Checked check;
+        phys::player_moved(world, kind, m, b, own, from, on_ground, 0.0f, leg, check);
         return std::exchange(b.fall_over, u8{0});
     }
 };

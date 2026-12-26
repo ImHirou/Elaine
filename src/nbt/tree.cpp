@@ -238,9 +238,13 @@ struct Written {
 }  // namespace
 
 void Tree::write(base::ByteBuf& out) const { Written{out, ~usize{0}, ~0u}.put(*this); }
-bool Tree::write(base::ByteBuf& out, usize most) const { return Written{out, out.len + most, ~0u}.put(*this); }
+namespace {
+// Where so many bytes more end: `most` may be all there is.
+usize end_of(const base::ByteBuf& out, usize most) { return most > ~usize{0} - out.len ? ~usize{0} : out.len + most; }
+}  // namespace
+bool Tree::write(base::ByteBuf& out, usize most) const { return Written{out, end_of(out, most), ~0u}.put(*this); }
 
-bool Tree::write_shown(base::ByteBuf& out, usize most) const { return Written{out, out.len + most, 129}.put(*this); }
+bool Tree::write_shown(base::ByteBuf& out, usize most) const { return Written{out, end_of(out, most), 129}.put(*this); }
 
 // ---------------------------------------------------------------------------- a list's row
 

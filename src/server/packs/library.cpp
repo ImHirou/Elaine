@@ -30,5 +30,14 @@ const SlotSource* Library::slot_source(std::string_view id) const { return what(
 const LootNumber* Library::number(std::string_view id, bool whole) const {
     return what(whole ? int_providers : float_providers, id);
 }
+bool Library::took_away(std::string_view registry, std::string_view id) const {
+    if (LIKELY(gone.empty())) return false;
+    return std::binary_search(gone.begin(), gone.end(), std::string(registry) + "/" + std::string(id));
+}
+
+// (None of the three is read out of packs yet: they are the program's, and what a client has of them is what it would be told.
+// Whoever puts one into the Library compares it here - by what is sent of it, not by its files - and gives it `now.version` where
+// it differs; Game::Packs::tell_some tells it.)
+Parts parts_of(const Library& last, const Library&) { return last.parts; }
 
 }  // namespace server::packs

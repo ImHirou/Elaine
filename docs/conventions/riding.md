@@ -136,7 +136,11 @@ slot: whoever calls one of these asks for the row again.
 
 - `player_input`: `Player::input` has all of its keys (`sb::PlayerInput::k*`), `shift` the one everybody asked for before.
 - `move_vehicle`: `on_move_vehicle` holds it to what it may be and moves the vehicle for everybody (a boat's fall: `boat_moved`), or
-  sends it back (`cb::MoveVehicle`). It is listened to only of what that player steered as its last tick ended (`Player::steers`). The
+  sends it back (`cb::MoveVehicle`): too far in a tick, wrongly, into something, by the rules a player on foot is held to
+  (`physics.md`, "What a client says of its place"; `phys::steered_goes`), and no mode, no gust and no rule excuses anybody. One that hangs in
+  the air is counted (`Player::Aloft::vehicle_floats`, `tick_aloft`): by *its* weight - a boat for a hundred and sixty ticks -, but not a
+  grown happy ghast (`isFlyingVehicle`), and whoever steers it is put out for it. Who sits there and does not steer is told where it is, once a
+  second or whenever that is a block off. It is listened to only of what that player steered as its last tick ended (`Player::steers`). The
   way it went is left in the vehicle's `Body` (`moves`, `last[0]`; two packets in a tick are one way), for the blocks on it, which the
   vehicle's tick asks; `Kind::steered` is what makes `phys::move` leave the ground and the fall to `steered_moved`. `paddle_boat`: `boat_paddles`. `player_command`: `on_riding_command` - a jump begins or ends
   (`horse_jump`, `mount_jump`), the inventory of what one sits on (`open_hold`, `open_horse_inventory`) -, each of a class entered by family by
