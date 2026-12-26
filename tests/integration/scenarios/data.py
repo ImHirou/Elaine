@@ -33,10 +33,10 @@ def _data_refused(a: Client, line: str, key: str, *args) -> None:
     assert got == failure(tr(key, *args)), (line, got)
 
 
-def _data_misread(a: Client, line: str, key: str) -> None:
+def _data_misread(a: Client, line: str, key: str, *args) -> None:
     """A line that is refused as it is read: what is wrong, and where in the line."""
     said = run_command(a, "data " + line)["said"]
-    assert len(said) == 2 and said[0] == failure(tr(key)), (line, said)
+    assert len(said) == 2 and said[0] == failure(tr(key, *args)), (line, said)
 
 
 UNCHANGED = "commands.data.merge.failed"
@@ -601,7 +601,8 @@ def data_changes_who_rides_and_who_thinks(srv: Server):
 @test()
 def data_computes_what_it_puts(srv: Server):
     """`modify ... compute`: what /compute works out, as an int or a float - nought where that says there is no such number -, of nothing, a
-    block, somebody; put in each of the five ways; and worked out where the line is typed for one that is in another dimension."""
+    block, somebody; put in each of the five ways; and worked out where the line is typed for one that is in another dimension. (A number is
+    written "+7": "7" is a name, ResourceOrIdArgument reads an identifier first - and there is none of that name.)"""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
     it = "storage a:b"
@@ -611,23 +612,24 @@ def data_computes_what_it_puts(srv: Server):
         return _data_shows(a, it, path)
 
     assert computed("default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "15"
-    assert computed("default float 2.5") == "2.5f"
+    assert computed("default float +2.5") == "2.5f"
     # getInt, getFloat: "catch (ArithmeticException) { return 0; }", and what is not finite is nought, too.
     assert computed("default integer {type:div,left:1,right:0}") == "0"
     assert computed("default float {type:div,left:1,right:0}") == "0.0f"
-    _data_refused(a, f"modify {it} n set compute default float 0", UNCHANGED)
+    _data_refused(a, f"modify {it} n set compute default float +0", UNCHANGED)
+    _data_misread(a, f"modify {it} n set compute default integer 7", "argument.resource_or_id.no_such_element", "minecraft:7", "minecraft:context_int_provider")
     # Each way of putting it.
-    assert computed("default integer 1", "append", "l") == "[1]"
-    assert computed("default integer 3", "append", "l") == "[1, 3]"
-    assert computed("default integer 0", "prepend", "l") == "[0, 1, 3]"
-    assert computed("default integer 2", "insert 2", "l") == "[0, 1, 2, 3]"
-    _data_refused(a, f"modify {it} l merge compute default integer 7", "commands.data.modify.expected_object", "7")
+    assert computed("default integer +1", "append", "l") == "[1]"
+    assert computed("default integer +3", "append", "l") == "[1, 3]"
+    assert computed("default integer +0", "prepend", "l") == "[0, 1, 3]"
+    assert computed("default integer +2", "insert 2", "l") == "[0, 1, 2, 3]"
+    _data_refused(a, f"modify {it} l merge compute default integer +7", "commands.data.modify.expected_object", "7")
     # Of a block - whatever kind of target the line has -, of somebody, by a name.
     run_command(a, f"setblock {x + 2} {y} {z} oak_log")
     log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:2}"
     assert computed(f"block {x + 2} {y} {z} integer {log}") == "1"
     assert computed(f"block {x + 3} {y} {z} integer {log}") == "2"
-    _data_refused(a, f"modify {it} n set compute block 1000000 64 0 integer 1", "argument.pos.unloaded")
+    _data_refused(a, f"modify {it} n set compute block 1000000 64 0 integer +1", "argument.pos.unloaded")
     run_command(a, "scoreboard objectives add coins dummy")
     run_command(a, "scoreboard players set @s coins 12")
     run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
@@ -636,7 +638,7 @@ def data_computes_what_it_puts(srv: Server):
     assert computed("entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "5"
     _data_changed(a, "modify entity @e[tag=c,limit=1] data.coins set compute default integer {type:score,target:this,score:coins}")
     assert _data_shows(a, "entity @e[tag=c,limit=1]", "data") == "{coins: 12}"
-    _data_refused(a, f"modify {it} n set compute entity @e[tag=nobody,limit=1] integer 1", "argument.entity.notfound.entity")
+    _data_refused(a, f"modify {it} n set compute entity @e[tag=nobody,limit=1] integer +1", "argument.entity.notfound.entity")
     said = run_command(a, "compute default integer brewing/uses_default")["said"][0]
     assert computed("default integer brewing/uses_default") == str(said["with"][1]), said
     # Another dimension's: the number is of here.
