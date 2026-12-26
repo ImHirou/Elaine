@@ -126,6 +126,8 @@ class Mail {
     Mail& operator=(const Mail&) = delete;
 
     u32 owners() const { return owners_; }
+    // Whether there is such an owner: the one question about it, for everybody (Box::has is this), and all there are, a bit each.
+    bool has(u32 owner) const { return owner < 32 && (there_ >> owner & 1) != 0; }
     u32 there() const { return there_; }
     // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
     // reactors' ports).
@@ -135,8 +137,7 @@ class Mail {
       public:
         u32 owner() const { return owner_; }
         u32 owners() const { return mail_->owners_; }
-        // Whether there is such an owner, and all there are, a bit each.
-        bool has(u32 owner) const { return owner < 32 && (mail_->there_ >> owner & 1) != 0; }
+        bool has(u32 owner) const { return mail_->has(owner); }
         u32 there() const { return mail_->there_; }
         base::Bell& bell() { return mail_->bell(owner_); }
 
@@ -178,9 +179,11 @@ class Mail {
 
         // The records `from` sent, in order: fn(MailKind, std::span<const u8> bytes,
         // std::unique_ptr<Parcel>&) - the bytes are the ring's until fn returns; a parcel fn leaves
-        // in place is freed. `before`: only records of an earlier loop than this (kEverything: all).
+        // in place is freed. `before`: only records of an earlier loop than this (kEverything: all). One that is not there has
+        // sent nothing.
         template <class F>
         u32 read(u32 from, u32 before, F&& fn) {
+            if (UNLIKELY(!mail_->has(from))) return 0;
             base::SpscBytes& ring = mail_->ring(from, owner_);
             const u8* rec;
             u32 n, count = 0;

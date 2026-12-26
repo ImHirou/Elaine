@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <tuple>
 #include <utility>
 
 #include "base/log.hpp"
@@ -121,6 +122,7 @@ ChunkStore::~ChunkStore() {
         delete job->out;
         delete job;
     }
+    for (auto& [key, k] : kept_) std::free(k.blob);
     for (auto& [key, r] : regions_) {
         for (const Item& it : r->pending) std::free(it.blob);
         for (const Item& it : r->in_flight) std::free(it.blob);
@@ -220,6 +222,7 @@ void ChunkStore::begin_loads() {
 // Is it known that there are no bytes of the chunk? (Of a region that has no file nothing is known, and
 // nothing is kept here for having been asked: a client may ask its way across the world.)
 bool ChunkStore::nothing_kept(i32 cx, i32 cz) {
+    if (UNLIKELY(!writes_) && kept_.contains(key_of(cx, cz))) return false;
     Region* r = persistent() ? find_region(cx >> 5, cz >> 5) : nullptr;
     if (!r) return true;
     const u16 index = local_of(cx, cz);
@@ -235,6 +238,13 @@ bool ChunkStore::nothing_kept(i32 cx, i32 cz) {
 // written, then what is being written, then what is in the file.
 void ChunkStore::begin(LoadJob* job) {
     ++begun_;
+    if (UNLIKELY(!writes_)) {
+        if (const auto it = kept_.find(key_of(job->cx, job->cz)); it != kept_.end()) {
+            job->blob = it->second.blob;
+            ++job->blob->refs;
+            return hand_out(job);
+        }
+    }
     Region* r = persistent() ? find_region(job->cx >> 5, job->cz >> 5) : nullptr;
     if (!r) return hand_out(job);
     r->last_used = now_;
@@ -442,18 +452,56 @@ void ChunkStore::open_done(base::Task& t) {
     s.begin_loads();
 }
 
+std::vector<std::pair<i32, i32>> ChunkStore::nearest_in_files(i32 cx, i32 cz, usize most) const {
+    constexpr i64 kFarthest = 1 << 21;  // (chunks: a file's name may say any number, and the world ends at thirty million blocks)
+    // How far a region's nearest chunk may be, squared: the regions are looked into in that order, and no more of them than it
+    // takes.
+    const auto off = [](i64 at, i64 first) { return at < first ? first - at : std::max<i64>(0, at - first - 31); };
+    std::vector<std::tuple<i64, i32, i32, const Region*>> regions;
+    for (const auto& [key, r] : regions_) {
+        if (r->state == Region::kNone || r->state == Region::kFailed) continue;
+        const i64 x = i64{r->rx} * 32, z = i64{r->rz} * 32;
+        if (std::max(std::abs(x), std::abs(z)) > kFarthest) continue;
+        const i64 dx = off(cx, x), dz = off(cz, z);
+        regions.emplace_back(dx * dx + dz * dz, r->rx, r->rz, r);
+    }
+    std::sort(regions.begin(), regions.end());
+    std::vector<std::tuple<i64, i32, i32>> found;
+    for (const auto& [nearest, rx, rz, r] : regions) {
+        if (found.size() >= most) {
+            std::sort(found.begin(), found.end());
+            found.resize(most);
+            if (most == 0 || std::get<0>(found.back()) <= nearest) break;
+        }
+        const auto file = std::make_unique<RegionFile>();
+        std::string err;
+        if (!file->open(path_of(*r), false, err, false)) continue;  // (whoever asks for a chunk of it is told: open_done)
+        for (i32 i = 0; i < static_cast<i32>(kRegionChunks); ++i) {
+            if (file->table[i].sector == 0) continue;
+            const i32 x = rx * 32 + (i & 31), z = rz * 32 + (i >> 5);
+            const i64 dx = i64{x} - cx, dz = i64{z} - cz;
+            found.emplace_back(dx * dx + dz * dz, x, z);
+        }
+    }
+    std::sort(found.begin(), found.end());
+    found.resize(std::min(found.size(), most));
+    std::vector<std::pair<i32, i32>> out;
+    for (const auto& [d2, x, z] : found) out.emplace_back(x, z);
+    return out;
+}
+
 // ---------------------------------------------------------------------------- saving
 
 void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     DCHECK(persistent());
-    Region& r = region(cx >> 5, cz >> 5);
-    r.last_used = now_;
     auto* blob = static_cast<Blob*>(std::malloc(sizeof(Blob) + bytes.size()));
     if (UNLIKELY(!blob)) std::abort();
     blob->refs = 1;
     blob->len = static_cast<u32>(bytes.size());
     copy_bytes(blob->data(), bytes.data(), bytes.size());
     if (UNLIKELY(!writes_)) return keep(cx, cz, blob);
+    Region& r = region(cx >> 5, cz >> 5);
+    r.last_used = now_;
     const u16 index = local_of(cx, cz);
     for (Item& it : r.pending) {
         if (it.index != index) continue;
@@ -470,46 +518,32 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     }
 }
 
-// ...where nothing is written: they wait for good, and are what the chunk is read from (begin) - until all of them are more than
-// is kept.
+// ...where nothing is written: they are what the chunk is read from (begin) for as long as the server runs - or until what was
+// saved since is more than is kept.
 void ChunkStore::keep(i32 cx, i32 cz, Blob* blob) {
-    std::vector<Item>& pending = region(cx >> 5, cz >> 5).pending;
-    const u16 index = local_of(cx, cz);
-    const auto at = std::find_if(pending.begin(), pending.end(), [&](const Item& it) { return it.index == index; });
-    if (at != pending.end()) {
-        kept_bytes_ -= at->blob->len;
-        release(at->blob);
-        at->blob = blob;
+    const u64 key = key_of(cx, cz);
+    const auto [it, fresh] = kept_.try_emplace(key);
+    Kept& k = it->second;
+    if (fresh) {
+        k.at = kept_order_.insert(kept_order_.end(), key);
     } else {
-        pending.push_back({index, blob});
-        ++kept_live_;
+        kept_bytes_ -= k.blob->len + kKeptOverhead;
+        release(k.blob);
+        kept_order_.splice(kept_order_.end(), kept_order_, k.at);
     }
-    kept_bytes_ += blob->len;
-    kept_.push_back({cx, cz, blob});
-    const auto bytes_of = [&](const Kept& k) {  // where the bytes are still what the chunk is read from; else their end
-        std::vector<Item>& of = region(k.cx >> 5, k.cz >> 5).pending;
-        const auto it = std::find_if(of.begin(), of.end(), [&](const Item& i) { return i.index == local_of(k.cx, k.cz); });
-        return std::pair{&of, it != of.end() && it->blob == k.blob ? it : of.end()};
-    };
-    while (kept_bytes_ > most_kept_ && kept_live_ > 1) {
-        const Kept oldest = kept_.front();
-        kept_.pop_front();
-        const auto [of, it] = bytes_of(oldest);
-        if (it == of->end()) continue;  // (it was saved again since: that is further on)
+    k.blob = blob;
+    kept_bytes_ += blob->len + kKeptOverhead;
+    while (kept_bytes_ > most_kept_ && kept_.size() > 1) {
+        const auto oldest = kept_.find(kept_order_.front());
         if (!forgot_)
             LOG_WARN("%s is not written, and more was changed in it than is kept: what is longest ago is as it was",
                      dir_.c_str());
         forgot_ = true;
-        kept_bytes_ -= it->blob->len;
-        --kept_live_;
-        release(it->blob);
-        of->erase(it);
+        kept_bytes_ -= oldest->second.blob->len + kKeptOverhead;
+        release(oldest->second.blob);
+        kept_order_.pop_front();
+        kept_.erase(oldest);
     }
-    if (kept_.size() > 64 && kept_.size() > 2 * kept_live_)
-        std::erase_if(kept_, [&](const Kept& k) {
-            const auto [of, it] = bytes_of(k);
-            return it == of->end();
-        });
 }
 
 bool ChunkStore::written(i32 cx, i32 cz) {
@@ -629,9 +663,7 @@ void ChunkStore::tick(u64 now) {
     if (flush_ && waiting_ == 0) flush_ = false;
     if (now % 200 == 0) {
         for (auto& [key, r] : regions_) {
-            if (r->state != Region::kOpen || r->readers || r->writing || (writes_ && !r->pending.empty()) ||
-                !r->in_flight.empty())
-                continue;
+            if (r->state != Region::kOpen || r->readers || r->writing || !r->pending.empty() || !r->in_flight.empty()) continue;
             if (now - r->last_used < kCloseAfter) continue;
             delete r->file;
             r->file = nullptr;

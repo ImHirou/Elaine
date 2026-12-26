@@ -947,7 +947,8 @@ void Hub::conduct(u64 now) {
             box_.begin(game, loop_);
         }
         box_.set_loop(loop_);  // (what is mailed from here on is this loop's: the next reads it)
-        sent_at_loop_ = box_.sent();
+        // (What found no room in a ring is read by none of them in this loop: it is something for the next.)
+        sent_at_loop_ = box_.sent() - static_cast<u32>(box_.waiting());
         stirred_ns_ = now;
         return;
     }
@@ -993,7 +994,7 @@ void Hub::pause(bool on, u64 now) {
 
 // Every game waits, none needs a loop, and there is nothing for one that it has not had one for.
 bool Hub::sleeps() const {
-    if (!paused_ || stopping_ || box_.sent() != sent_at_loop_) return false;
+    if (!paused_ || stopping_ || box_.sent() != sent_at_loop_ || !box_.settled()) return false;
     for (const u32 game : games_)
         if (!loops_[game].stopped && (!loops_[game].waiting || loops_[game].busy)) return false;
     return true;

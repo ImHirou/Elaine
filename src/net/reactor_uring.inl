@@ -218,8 +218,7 @@ void Reactor::run() {
     u64 next_house = base::now_ns() + base::kNsPerSec;
 
     while (!stop_.load(std::memory_order_acquire)) {
-        const u32 most_ms = wait_ms();
-        __kernel_timespec ts{most_ms / 1000, static_cast<long long>(most_ms % 1000) * 1'000'000};
+        __kernel_timespec ts{0, static_cast<long long>(wait_ms()) * 1'000'000};
         io_uring_cqe* cqe = nullptr;
         io_uring_submit_and_wait_timeout(&ring_, &cqe, 1, &ts, nullptr);
         begin_pass();

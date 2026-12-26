@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/log.hpp"
+#include "server/save/files.hpp"
 #include "server/save/import.hpp"
 #include "server/save/world_info.hpp"
 #include "world/block.hpp"
@@ -267,7 +268,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
 
 bool write_meta(const std::string& path, const WorldInfo& info, std::string& err) {
     // Written beside it and moved into place: a world.json is whole or not there.
-    const std::string tmp = path + ".tmp", json = world_json(info, info.spawn, info.kept);
+    const std::string tmp = temporary_name(path), json = world_json(info, info.spawn, info.kept);
     FILE* f = std::fopen(tmp.c_str(), "wb");
     bool ok = f && std::fwrite(json.data(), 1, json.size(), f) == json.size();
     if (f) ok = std::fclose(f) == 0 && ok;
@@ -408,10 +409,25 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
 }
 
 WorldInfo::~WorldInfo() {
-    if (lock_fd >= 0) base::close_file(lock_fd);
+    for (const base::File lock : {lock_fd, players_lock_fd})
+        if (lock >= 0) base::close_file(lock);
 }
 
 namespace {
+
+// A lock file, held for as long as this process keeps it open (base::lock_file). `shared`: together with others that hold it so,
+// and made by none of them - where there is none it is not held, and `lock` is none. False, with why.
+bool hold(const std::string& path, bool shared, base::File& lock, std::string& why) {
+    lock = base::open_file(path.c_str(), base::kOpenRead | (shared ? 0u : u32{base::kOpenWrite} | u32{base::kOpenCreate}));
+    if (lock < 0) {
+        if (shared && base::file_missing()) return true;
+        why = path + " cannot be opened: " + base::file_error();
+        return false;
+    }
+    if (base::lock_file(lock, shared)) return true;
+    why = path + " is locked";
+    return false;
+}
 
 bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
     out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
@@ -431,15 +447,19 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
     }
     // DirectoryLock: vanilla's file and vanilla's lock (FileChannel.tryLock; base::lock_file), so
     // that a world is run by one server, whichever kind. Those that only read it hold it together - as many as there are -, and
-    // no other runs it meanwhile: what that wrote where they look chunks up would be nonsense to them. (No file, no lock: nobody
-    // has run it.)
-    const std::string lock = out.dir + "/session.lock";
-    out.lock_fd =
-        base::open_file(lock.c_str(), base::kOpenRead | (out.writes ? u32{base::kOpenWrite} | u32{base::kOpenCreate} : 0u));
-    if (out.lock_fd < 0 ? out.writes || !base::file_missing() : !base::lock_file(out.lock_fd, !out.writes)) {
-        err = "the world in " + out.dir + " is in use by another server (" + lock + " is locked)";
+    // no other runs it meanwhile: what that wrote where they look chunks up would be nonsense to them.
+    const std::string meta = out.dir + "/world.json";
+    std::string why;
+    if (!hold(out.dir + "/session.lock", !out.writes, out.lock_fd, why)) {
+        err =
+            "the world in " + out.dir + (out.lock_fd < 0 ? " cannot be held" : " is in use by another server") + " (" + why + ")";
         return false;
     }
+    // (world.json is no lock in its place: who writes it puts another file there, and would hold one that is gone.)
+    if (out.lock_fd < 0 && std::filesystem::exists(meta, ec))
+        LOG_WARN(
+            "the world in %s has no session.lock, and who only reads it makes none: nothing keeps a server out that writes it",
+            out.dir.c_str());
     // Where players' files are (server/save/player_data.hpp). Without it nothing of a player is kept.
     if (s.options.saving.players) {
         out.player_dir = out.dir + "/playerstate";
@@ -447,6 +467,14 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
         if (ec) {
             LOG_ERROR("cannot make %s: %s - nothing of a player will be kept", out.player_dir.c_str(), ec.message().c_str());
             out.player_dir.clear();
+        } else if (!hold(out.player_dir + "/session.lock", false, out.players_lock_fd, why)) {
+            // One owner of a file (server/save/files.hpp): of two servers that keep the same players each would write over what a
+            // player did on the other since it read them. Those that only read the world may run it together - this is theirs
+            // apart.
+            err = "what is kept of players in " + out.player_dir +
+                  (out.players_lock_fd < 0 ? " cannot be held" : " is in use by another server") + " (" + why +
+                  "): this server needs a world of its own (level-name), or keeps nothing of players (saving.players=false)";
+            return false;
         }
     }
     if (!out.writes || !s.options.saving.players)
@@ -456,7 +484,6 @@ bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::str
                      ? "it is read and never written; what is kept of players is (saving.world)"
                      : "it is read and never written, and whoever comes is new (saving.world, saving.players)");
 
-    const std::string meta = out.dir + "/world.json";
     if (std::filesystem::exists(meta, ec)) {
         bool seeded = false;
         if (!read_meta(meta, out, seeded, err)) return false;

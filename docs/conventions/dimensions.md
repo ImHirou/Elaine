@@ -547,7 +547,8 @@ out what a frozen game's do and the count of a `/tick step` as well. But the hub
 everybody sleeps until they are rung, the hub too, and what was kept to be quick with the next chunk is given back (`world::Dimension::shrink`,
 `base::give_memory_back`). A loop is begun for all of them when the hub has mailed anything to any - a line of the console or of RCON, another game's
 errand - and again for as long as one says that it is not done (`LoopEnded::busy`, `Game::unsettled`: **what waits over a loop's end for a worker, an answer or a
-place is entered there**, or it waits for somebody to join). A player who joins, or a sprint, ends it. (Vanilla goes on with twenty loops a second in which it sees
+place is entered there**, or it waits for somebody to join). What finds no room in a ring - a file of commands piped into the console - is tried again while its
+sender sleeps (`Mail::Box::before_sleep`), and is something for a loop until it has been read. A player who joins, or a sprint, ends it. (Vanilla goes on with twenty loops a second in which it sees
 to its connections and its console and to nothing else - `MinecraftServer.tickServer`, `emptyTicks` -: what a client and the console see is the same.)
 That a game has not looped for an hour is then no game that stands (`watch_loops`, `watch_games`).
 

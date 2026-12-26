@@ -167,6 +167,7 @@ void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIO
 // (A job object may hold a process to less, as a container's does: that is not looked at.)
 u32 usable_processors() { return std::max(std::thread::hardware_concurrency(), 1u); }
 
+u32 process_id() { return GetCurrentProcessId(); }
 void give_memory_back() {}  // (the process's heap gives back by itself what it gives back)
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {

@@ -2,7 +2,7 @@
 // Files: the small files of a world - a player's, world.json, a map's - read and written by workers,
 // and what their owner knows about them in between.
 //
-// A file is written whole and beside its place, then moved there (`<path>.tmp`, rename): what a
+// A file is written whole and beside its place, then moved there (temporary_name, rename): what a
 // reader finds is one write or another, never part of one. One write of a file is out at a time;
 // what is written while it is out waits, and only the latest of it. Until its last write has come
 // back a file is answered from memory - a player who leaves and is back the next tick, or who logs
@@ -23,6 +23,11 @@
 #include "base/workers.hpp"
 
 namespace server {
+
+// Beside `path`, and of this process alone: two servers may write one file - the lists of who may come in, where they run in one
+// directory -, and what is moved into its place is then one's or the other's, whole. (One that is killed in between leaves it
+// lying.)
+std::string temporary_name(const std::string& path);
 
 class Files {
   public:

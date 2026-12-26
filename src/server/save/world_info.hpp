@@ -10,7 +10,8 @@
 //                                      been drawn: written again with every autosave
 //     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
 //                                      overworld, the_nether, the_end (server/dimensions.hpp)
-//     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp)
+//     playerstate/<uuid>.bin           what is kept of a player (server/save/player_data.hpp), and a session.lock of their
+//                                      own: a world that is only read may have many servers, its players one
 //
 // A directory that holds a vanilla world (level.dat) and no world.json is imported: every chunk of
 // its region files - the overworld's, the nether's, the end's - is written into ours, once, before
@@ -137,7 +138,8 @@ struct WorldInfo {
     WorldKept kept;         // what it kept when it was last saved
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
-    base::File lock_fd = base::kNoFile;
+    base::File lock_fd = base::kNoFile;          // session.lock: the world's, alone or with others that only read it
+    base::File players_lock_fd = base::kNoFile;  // ...and that of `player_dir`, always alone
 
     // A dimension's regions; empty with `dir`.
     std::string chunk_dir(u32 dimension) const {

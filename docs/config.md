@@ -48,10 +48,16 @@ What a player's file has of these is kept while they are off.
 
 For servers that play one round of something and end: any number of them may run one map's directory at once with `saving.world=false`, and the
 map's files are in memory once for all of them. A server that writes the world is kept out while one of those runs, and the other way about: to
-change the map, stop them, or change a copy. A directory that nobody has made begins as a new world does, in memory. A vanilla world has to be
-taken over once by a server that may write it. The two are two: with `saving.world` alone switched off, players keep what they have from one round
-to the next (their files are written into the world's directory); a server that is to write nothing there at all switches off both. The lists of
-who may come in (`ops.json`, `whitelist.json`...) are not the world's, and are written as ever.
+change the map, stop them, or change a copy. (By `session.lock` in the world's directory, which every server makes that has written the world. A copy
+without it is held by nobody, and the log says so.) A directory that nobody has made begins as a new world does, in memory. A vanilla world has to be
+taken over once by a server that may write it.
+
+**Players are another matter.** With `saving.world` alone switched off what players have is still kept, in the world's directory - by one server: a second one
+over the same directory does not start unless it says `saving.players=false`, for each would write over what a player did on the other. So: many servers over
+one map switch off both; one server whose map is to be as it was every time, and whose players keep what they have, switches off the first.
+
+The lists of who may come in (`ops.json`, `whitelist.json`, the bans, `usercache.json`) are not the world's, and are written as ever, each of them whole:
+servers that are started in one working directory would write theirs over each other's. `--ops-file=<directory>/ops.json` says where one server has its own.
 
 Of what was changed or made since it started, and is out of everybody's sight, such a server keeps 256 MB: some eighty by eighty chunks. Beyond that
 what went out of sight longest ago is as it was on the disk. The log says so when it happens first.

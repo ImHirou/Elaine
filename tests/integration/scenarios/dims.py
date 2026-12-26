@@ -41,6 +41,25 @@ def _dims_typed(srv: Server, line: str, answer: str) -> None:
     srv.wait_log(answer, since=since)
 
 
+def _dims_stands(srv: Server) -> int:
+    """No tick passes: the game time, five times the same. (Each question is a loop: a server that runs says five numbers.)"""
+    times = {_dims_time(srv) for _ in range(5)}
+    assert len(times) == 1, times
+    return times.pop()
+
+
+def _dims_world_json(world: str, **changed) -> dict:
+    """What the world's file says - with these of its keys as they are here, from now on."""
+    path = os.path.join(world, "world.json")
+    with open(path) as f:
+        meta = json.load(f)
+    if changed:
+        meta.update(changed)
+        with open(path, "w") as f:
+            json.dump(meta, f)
+    return meta
+
+
 def _dims_dies(c: Client) -> None:
     c.send("chat_command", mc.mc_str("kill @s"))
     pass_ticks((c,), lambda _: c.death_message is not None)
@@ -138,10 +157,6 @@ def dims_what_a_dimension_kept_is_there_again():
     world = tempfile.mkdtemp(prefix="world-dims-")
     nether = os.path.join(world, "chunks", "minecraft", "the_nether")
     srv = None
-
-    def world_json() -> dict:
-        with open(os.path.join(world, "world.json")) as f:
-            return json.load(f)
     try:
         srv = Server(EXE, world=world)
         b = srv.client()
@@ -160,7 +175,7 @@ def dims_what_a_dimension_kept_is_there_again():
         srv.wait_log("Bob left the game")
         assert srv.stop() == 0, srv.read_log()
         srv = None
-        files, before = _dims_files(nether), world_json()
+        files, before = _dims_files(nether), _dims_world_json(world)
         assert files and before["time"]["games"][DIMS_NETHER] > 0 and before["spawn_dimension"] == DIMS_NETHER, before
 
         srv = Server(EXE, world=world, options={"dimensions.nether": "false"})
@@ -184,7 +199,7 @@ def dims_what_a_dimension_kept_is_there_again():
         srv.wait_log("Bob left the game")
         assert srv.stop() == 0, srv.read_log()
         srv = None
-        after = world_json()
+        after = _dims_world_json(world)
         assert _dims_files(nether) == files
         assert after["time"]["game"] > before["time"]["game"], "the overworld went on"
         for key in ("spawn", "spawn_dimension", "spawn_angle"):
@@ -221,11 +236,6 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
     of a dimension wakes. What is typed on the console is done all the same, in either dimension, and no tick passes for it; a sprint
     goes through its ticks, and the server stands again behind it; whoever comes finds what was done, and time goes on."""
     paused = "Server empty for 1 seconds, pausing"
-
-    def stands() -> int:
-        times = {_dims_time(srv) for _ in range(5)}     # (each question is a loop: a server that runs says five numbers)
-        assert len(times) == 1, times
-        return times.pop()
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
@@ -236,12 +246,11 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
     since = len(srv.read_log())
     a.close()
     srv.wait_log(paused, since=since)
-    at = stands()
+    at = _dims_stands(srv)
     # Saved: world.json has the time at which it stands. (A worker writes it: it is waited for.)
     deadline = time.time() + 30
     while True:
-        with open(os.path.join(srv.world, "world.json")) as f:
-            kept = json.load(f)["time"]["game"]
+        kept = _dims_world_json(srv.world)["time"]["game"]
         if kept == at:
             break
         assert time.time() < deadline, (kept, at)
@@ -249,7 +258,7 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
 
     _dims_typed(srv, "setblock 8 -60 4 gold_block", "Changed the block at 8, -60, 4")
     _dims_typed(srv, f"execute in {DIMS_NETHER} run setblock 8 70 8 gold_block", "Changed the block at 8, 70, 8")
-    assert stands() == at, "a line of the console is no tick"
+    assert _dims_stands(srv) == at, "a line of the console is no tick"
     if _dims_threads(srv) is not None:
         def woken() -> list:
             out = []
@@ -274,7 +283,7 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
     srv.console("tick sprint 40")
     srv.wait_log("Sprint completed", since=since)
     srv.wait_log(paused, since=since)
-    later = stands()
+    later = _dims_stands(srv)
     assert later >= at + 40, (at, later)
 
     a = srv.client()
@@ -317,12 +326,225 @@ def dims_a_server_that_stands_stops():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(heavy=True, pause_when_empty_seconds=1, generate_nether_and_end="true", level_seed=1)
+def dims_another_dimension_answers_while_the_server_stands(srv: Server):
+    """A line of the console that is another dimension's to carry out, on a server that is paused: what that one's workers find for it -
+    where a fortress is - is said, and what it tells the whole server - where the world's spawn is - everybody knows: whoever is new
+    comes there, and is the first who does."""
+    srv.wait_log("Server empty for 1 seconds, pausing")
+    _dims_typed(srv, f"execute in {DIMS_NETHER} run locate structure minecraft:fortress", "The nearest minecraft:fortress is at")
+    _dims_typed(srv, f"execute in {DIMS_NETHER} run setworldspawn 8 90 8", "Set the world spawn point to 8, 90, 8")
+    _dims_stands(srv)
+    a = srv.client()
+    assert join(a, "Alice")["login"]["dimension"] == DIMS_NETHER
+
+
+@test(pause_when_empty_seconds=1)
+def dims_a_frozen_server_stands_and_is_joined(srv: Server):
+    """A game that is frozen is paused as one that runs: `tick freeze`, and nobody is on. A login that is turned away wakes nothing - and
+    the ban that turns it away was typed while it stood. Who is let in finds the game frozen as it was, and what it steps are its ticks."""
+    _dims_typed(srv, "tick freeze", "The game is frozen")
+    srv.wait_log("Server empty for 1 seconds, pausing")
+    at = _dims_stands(srv)
+    _dims_typed(srv, "ban Carol", "Banned Carol")
+    _access_refused(srv, "Carol")
+    assert _dims_stands(srv) == at
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a, ticks=10)
+    assert a.tick_frozen is True and _dims_time(srv) == at, (a.tick_frozen, at)
+    make_op(srv, a, "Alice")
+    step_game(a, 5)
+    assert _dims_time(srv) == at + 5
+    since = len(srv.read_log())
+    a.close()
+    srv.wait_log("Server empty for 1 seconds, pausing", since=since)
+    assert _dims_stands(srv) == at + 5
+    _access_refused(srv, "Carol")
+    b = srv.client()
+    join(b, "Bob")
+    since = len(srv.read_log())
+    srv.console("tick unfreeze")
+    srv.wait_log("The game is running", since=since)
+    settle(b, ticks=10)
+    assert _dims_time(srv) >= at + 15
+
+
+@test()
+def dims_what_a_player_brings_from_a_dimension_that_is_gone():
+    """A player who sat on somebody in the nether, with a map of it in hand, joins a server that has none: they come to the world's spawn
+    together, and what the mount keeps by its clock is as long ago there as it was. The map is what it was: nobody draws on it, nobody
+    is on it, and a copy that is locked on a table is of the nether too. On a server that has the nether again both are its own: whoever
+    carries them there is on them."""
+    world = tempfile.mkdtemp(prefix="world-dims-")
+    srv = None
+
+    def shows(number: int) -> int:
+        """The dimension that a map's file says it shows, by its index (server/items/maps.hpp)."""
+        with open(os.path.join(world, "maps", f"{number}.bin"), "rb") as f:
+            return f.read(12)[11]
+    try:
+        Server(EXE, world=world).stop()
+        # (The nether is forty-nine thousand ticks behind.)
+        _dims_world_json(world, time={**_dims_world_json(world)["time"], "game": 50000, "games": {DIMS_NETHER: 1000, DIMS_END: 1000}})
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        b.ignore.add("block_changed_ack")
+        settle(b)
+        make_op(srv, b, "Bob")
+        cross_over(b, f"execute in {DIMS_NETHER} run tp @s 8.5 70 8.5")
+        run_command(b, "fill 0 69 0 15 69 15 netherrack")
+        restocked = 700
+        run_command(b, f"summon villager 8.5 70 8.5 {{NoAI:1b,LastRestock:{restocked}L}}")
+        run_command(b, "ride @s mount @e[type=villager,limit=1,distance=..9]")
+        give(b, 36, I["kMap"])
+        hold(b, 0)
+        use_empty_map(b, 1)
+        settle(b)
+        hold(b, 1)              # (a creative player keeps the empty one: the map is beside it)
+        pass_ticks((b,), lambda _: 0 in b.maps and b.maps[0]["marks"] and any(b.maps[0]["colors"]))
+        run_command(b, "clear @s minecraft:map")
+        settle(b, ticks=40)     # (drawn: a sixteenth of its columns a tick)
+        b.close()
+        srv.wait_log("Bob left the game")
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+        assert shows(0) == 1
+        left = _dims_world_json(world)["time"]["games"][DIMS_NETHER]
+        assert 1000 < left < 40000
+
+        srv = Server(EXE, world=world, options={"dimensions.nether": "false"})
+        since = _dims_time(srv)
+        b = srv.client()
+        j = join(b, "Bob")
+        b.send("player_loaded")
+        b.ignore.add("block_changed_ack")
+        assert j["login"]["dimension"] == DIMS_OVERWORLD, j["login"]
+        pass_ticks((b,), lambda _: any(e.passengers == [b.entity_id] for e in of_type(b, "kVillager").values()))
+        (villager,) = of_type(b, "kVillager").values()
+        assert math.dist(villager.pos, SPAWN) < 2.0, villager.pos
+        by = _dims_time(srv)
+        make_op(srv, b, "Bob")
+        now = int(_entity_tag(b, "@e[type=villager,limit=1,distance=..9]", "LastRestock").rstrip("L"))
+        assert since <= now + (left - restocked) <= by, ("as long ago as it was when the nether was left", now, since, by, left)
+        run_command(b, "ride @s dismount", ticks=6)
+
+        pass_ticks((b,), lambda _: 0 in b.maps and any(b.maps[0]["colors"]))
+        drawn = bytes(b.maps[0]["colors"])
+        slot = next(k for k in range(36, 45) if b.slots[k] and b.slots[k][0] == I["kFilledMap"])
+        hold(b, slot - 36)
+        settle(b, ticks=40)
+        assert bytes(b.maps[0]["colors"]) == drawn and not b.maps[0]["marks"], ("nobody is there to draw it, or to be on it", b.maps[0]["marks"])
+        menu_click(b, slot, 0, PICKUP)
+        menu_click(b, 44, 0, PICKUP)
+        give(b, 43, I["kGlassPane"])
+        settle(b)
+        go_to(b, 8, 8)
+        open_station(b, "kCartographyTable")
+        w = b.window
+        menu_click(b, inv(w, 44), 0, QUICK_MOVE)
+        menu_click(b, inv(w, 43), 0, QUICK_MOVE)
+        settle(b)
+        assert w["slots"][2] == (I["kFilledMap"], 1, {"kMapId": 0, "kMapPostProcessing": 0}), w["slots"][:3]
+        menu_click(b, 2, 0, QUICK_MOVE)
+        pass_ticks((b,), lambda _: 1 in b.maps and any(b.maps[1]["colors"]))
+        assert bytes(b.maps[1]["colors"]) == drawn and b.maps[1]["locked"] is True, b.maps[1]["locked"]
+        close_window(b)
+        run_command(b, "give @s minecraft:filled_map[minecraft:map_id=0]")      # (the table took it for the copy)
+        settle(b)
+        b.close()
+        srv.wait_log("Bob left the game")
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+        assert (shows(0), shows(1)) == (1, 1)
+
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        join(b, "Bob")
+        b.send("player_loaded")
+        settle(b)
+        make_op(srv, b, "Bob")
+        pass_ticks((b,), lambda _: all(k in b.maps and bytes(b.maps[k]["colors"]) == drawn for k in (0, 1)))
+        assert not b.maps[0]["marks"] and not b.maps[1]["marks"]
+        cross_over(b, f"execute in {DIMS_NETHER} run tp @s 8.5 70 8.5")
+        b.send("player_loaded")
+        pass_ticks((b,), lambda _: all(len(b.maps[k]["marks"] or []) == 1 for k in (0, 1)))
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def dims_where_a_world_begins_whose_spawn_is_left_out():
+    """The world's spawn is in the nether, and the server has none: the overworld says where it begins. Whoever types /setworldspawn there
+    has set it, be it to the very place where it stood in: from then on the file has that. And a world over nothing - an import -
+    begins where its files have a chunk with a block to stand on, the nearest to the numbers the spawn has: nobody who is new falls out
+    of it."""
+    world = tempfile.mkdtemp(prefix="world-dims-")
+    nowhere = {"spawn": [1608, 90, 8], "spawn_angle": [0.0, 0.0], "spawn_dimension": DIMS_NETHER}
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "tp 1608.5 -60 8.5", ticks=6)
+        a.sync_chunks(2)
+        a.close()
+        srv.wait_log("Alice left the game")
+        assert srv.stop() == 0, srv.read_log()
+        flat = _dims_world_json(world, **nowhere)["generator"]
+
+        srv = Server(EXE, world=world, options={"dimensions.nether": "false"})
+        b = srv.client()
+        assert join(b, "Bob")["teleport"]["pos"] == SPAWN
+        b.send("player_loaded")
+        settle(b)
+        make_op(srv, b, "Bob")
+        assert said_one(b, "setworldspawn 8 -60 8")["with"][:3] == [8, -60, 8]
+        assert srv.stop() == 0, srv.read_log()
+        kept = _dims_world_json(world)
+        assert (kept["spawn"], kept["spawn_dimension"]) == ([8, -60, 8], DIMS_OVERWORLD), kept
+
+        # Nothing where the files have nothing, and of them only those about her second place: chunks from 96 on.
+        chunks = os.path.join(world, "chunks", "minecraft", "overworld")
+        there = [name for name in os.listdir(chunks) if name.endswith(".rgn")]
+        assert "r.3.0.rgn" in there and len(there) > 1, there
+        for name in there:
+            if name != "r.3.0.rgn":
+                os.unlink(os.path.join(chunks, name))
+        _dims_world_json(world, generator={**{k: v for k, v in flat.items() if k != "layers"}, "type": "void", "sea_level": 63}, **nowhere)
+        srv = Server(EXE, world=world, options={"dimensions.nether": "false"})
+        srv.wait_log("the world begins at 16")
+        c = srv.client()
+        x, y, z = join(c, "Carol")["teleport"]["pos"]
+        assert 1600 <= x < 1616 and y == -60.0 and 0 <= z < 16, (x, y, z)
+        assert srv.stop() == 0, srv.read_log()
+        kept = _dims_world_json(world)
+        assert (kept["spawn"], kept["spawn_dimension"]) == ([1608, 90, 8], DIMS_NETHER), kept
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def dims_two_servers_run_one_world_and_write_nothing():
     """saving.world=false, saving.players=false: two servers over one directory at once. Each has the world as the disk has it and
     changes its own: what was built is there when its chunk comes back, on that server and no other. Whoever comes is new. A server
     that would write the world is kept out meanwhile, and keeps such a one out. And when all have stopped, everything in the
-    directory is as it was."""
+    directory is as it was. With saving.players on what is kept of players is one server's: it has them as they were, and a second that
+    would keep them too is told what to do about it. Where there is no session.lock nobody makes one, and the log says that nobody
+    holds the world."""
     world = tempfile.mkdtemp(prefix="world-dims-")
     gold, dirt = mc.BLOCK["kGoldBlock"], mc.BLOCK["kDirt"]
     reads = {"saving.world": "false", "saving.players": "false"}
@@ -332,11 +554,11 @@ def dims_two_servers_run_one_world_and_write_nothing():
         running.append(Server(EXE, world=world, chunk_unload_seconds=1, **args))
         return running[-1]
 
-    def refused(**args) -> None:
+    def refused(why: str = "is in use by another server", **args) -> None:
         try:
             start(**args)
         except RuntimeError as e:
-            assert "in use by another server" in str(e), e
+            assert why in str(e), e
         else:
             raise AssertionError(f"a second server took the world: {args}")
     try:
@@ -382,8 +604,23 @@ def dims_two_servers_run_one_world_and_write_nothing():
         for s in (one, two):
             assert s.stop() == 0, s.read_log()
         assert _dims_files(world) == before
+
+        one = start(options={"saving.world": "false"})
+        refused("or keeps nothing of players (saving.players=false)", options={"saving.world": "false"})
+        two = start(options=reads)
+        a = one.client()
+        join(a, "Alice")
+        assert a.slots[36][:2] == (mc.ITEM["kDiamond"], 5), a.slots[36]
+        for s in (one, two):
+            assert s.stop() == 0, s.read_log()
         srv = start()       # (and it is one again that a server may run)
         assert srv.stop() == 0, srv.read_log()
+
+        os.unlink(os.path.join(world, "session.lock"))
+        one = start(options=reads)
+        assert "has no session.lock" in one.read_log(), one.read_log()
+        assert one.stop() == 0, one.read_log()
+        assert not os.path.exists(os.path.join(world, "session.lock"))
     finally:
         for s in running:
             s.stop()

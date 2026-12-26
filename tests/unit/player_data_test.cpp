@@ -851,7 +851,7 @@ TEST(Files, AreWrittenWholeAndReadBack) {
             files.finish();
             EXPECT_EQ(files.busy(), 0u);
             EXPECT_EQ(on_disk(path), first);
-            EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
+            EXPECT_FALSE(std::filesystem::exists(temporary_name(path)));
 
             Answer there;
             files.read(path, &there, 8, &Answer::take);
@@ -893,7 +893,7 @@ TEST(Files, AFileOnItsWayIsAnsweredFromMemory) {
         files.finish();
         EXPECT_EQ(on_disk(path), (Bytes{3, 3, 3}));
         EXPECT_EQ(on_disk(other), (Bytes{9, 9}));
-        EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
+        EXPECT_FALSE(std::filesystem::exists(temporary_name(path)));
     }
 }
 

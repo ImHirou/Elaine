@@ -69,6 +69,7 @@ void set_thread_background();
 // container's or a service's quota (base/cgroup.hpp), a part of a processor as a whole one. At least one.
 // (More threads at work than that, and what is left of the period all of them stand still, the one that ticks as well.)
 u32 usable_processors();
+u32 process_id();
 // What this process has freed and its allocator keeps goes back to the system. Takes milliseconds: for a server that nobody is
 // on.
 void give_memory_back();

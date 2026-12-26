@@ -855,7 +855,7 @@ class Game {
     void keep_vehicles();
     bool vehicle_let_go(u32 pi);
     // ServerPlayer.loadAndSpawnParentVehicle
-    void bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at = nullptr);
+    void bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at = nullptr, i64 ahead = 0);
     u32 make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead, Uuid& attach);
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
@@ -3831,6 +3831,8 @@ class Game {
     }
     bool in_any_water(u32 row) const;
     void find_spawn();
+    void find_spawn_in_files();
+    void world_begins_here();
     proto::BlockPos world_begins() const;
     proto::BlockPos spawn_now() const;  // MinecraftServer.getRespawnData().pos(): within the world border
     void tend_world_spawn();            // MinecraftServer.updateEffectiveRespawnData (server/world_border.cpp)

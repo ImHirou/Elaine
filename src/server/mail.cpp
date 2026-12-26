@@ -73,6 +73,7 @@ bool Mail::Box::push(u32 to, MailKind kind, Form form, u32 loop, std::span<const
 
 void Mail::Box::send(u32 to, MailKind kind, std::span<const u8> bytes, std::span<const u8> more, std::unique_ptr<Parcel> parcel) {
     DCHECK(to != owner_ && has(to) && has(owner_));
+    if (UNLIKELY(!has(to))) return;  // (a mistake of the sender's: what it sent is nobody's)
     ++sent_;
     Form form = parcel ? Form::kParcel : Form::kBytes;
     if (UNLIKELY(bytes.size() + more.size() > kMaxBytes)) {

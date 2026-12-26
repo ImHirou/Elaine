@@ -131,6 +131,8 @@ long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
 }
 }  // namespace
 
+u32 process_id() { return static_cast<u32>(::getpid()); }
+
 void give_memory_back() {
 #if defined(__GLIBC__)
     malloc_trim(0);

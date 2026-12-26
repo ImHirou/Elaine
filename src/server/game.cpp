@@ -46,7 +46,7 @@ constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdow
 // world's own, as they are made: with their trees. Asked once; the world has its spawn from then on.
 void Game::find_spawn() {
     i32 origin_x = 0, origin_z = 0;
-    if (!generator_.spawn_origin(origin_x, origin_z)) return;
+    if (!generator_.spawn_origin(origin_x, origin_z)) return find_spawn_in_files();
     const i32 cx = origin_x >> 4, cz = origin_z >> 4;
     world_spawn_.pos[0] = cx * 16 + 8;
     world_spawn_.pos[1] = generator_.spawn_height();
@@ -69,6 +69,33 @@ void Game::find_spawn() {
         dx += step_x;
         dz += step_z;
     }
+    world_begins_here();
+}
+
+// A world over nothing - an import -, whose own spawn lies in a dimension that this server leaves out: whoever is new would come
+// to the middle of the first chunk, whether there is one or not, and fall. So the overworld begins in the nearest of the chunks
+// its files have that has a block to stand on - near to where vanilla would have it, which is at the numbers the spawn has in the
+// other dimension (MinecraftServer.findRespawnDimension).
+void Game::find_spawn_in_files() {
+    if (!info_.spawn_elsewhere.has || info_.flat) return;
+    const i32* const at = info_.spawn_elsewhere.pos;
+    constexpr usize kMost = 256;  // (chunks that are looked at: each is read for it)
+    for (const auto& [cx, cz] : world_.store().nearest_in_files(at[0] >> 4, at[2] >> 4, kMost)) {
+        const i32 x0 = cx * 16, z0 = cz * 16;
+        world_.load(cx, cz);
+        if (worldgen::spawn_in_chunk(
+                cx, cz, world_.min_y(), static_cast<i32>(world_.sections() * 16),
+                [&](i32 x, i32 y, i32 z) { return world_.block(x0 + x, y, z0 + z); }, world_spawn_.pos))
+            return world_begins_here();
+    }
+    LOG_WARN(
+        "the overworld has nothing to stand on near %d, %d: whoever is new falls, until /setworldspawn says where the world "
+        "begins",
+        at[0], at[2]);
+}
+
+// world_spawn_.pos is where the world begins from now on, for nobody has said so yet.
+void Game::world_begins_here() {
     world_spawn_.has = true;
     world_spawn_.dimension = static_cast<u8>(dimension_);
     world_spawn_.stands_in = info_.spawn_elsewhere.has;
@@ -1141,8 +1168,11 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
 // with all it has, and with what it rode. That is where it is from now on - its file says so when it is written -, also when the
 // server has that dimension again. What was about the place it was in is over: how it fell, the pearls it had in the air there.
 // (Its own place to come back to stays its own, wherever that is: respawn.)
+// In vanilla it would stand in the spawn's level at the numbers it had in the other, whatever is there - PrepareSpawnTask.start:
+// "loadedPosition.position().map(CompletableFuture::completedFuture).orElseGet(...)".
 void Game::begin_at_spawn(PlayerData& d, const std::string& name) {
-    const std::string_view was = kDimensions[d.dimension].name;
+    const u32 left = d.dimension;
+    const std::string_view was = kDimensions[left].name;
     LOG_INFO("%s was in %.*s, which this server leaves out: it comes to the world's spawn", name.c_str(),
              static_cast<int>(was.size()), was.data());
     const double* const at = place_spawn(false, true);
@@ -1157,6 +1187,8 @@ void Game::begin_at_spawn(PlayerData& d, const std::string& name) {
     d.left_for_nether = d.thrown_at = d.impulse = {};
     d.impulse_grace = 0;
     d.moved = true;
+    // (That one's clock stands where it stood when the world was last written with it, which was as this file was or behind it.)
+    d.ahead = static_cast<i64>(time_) - info_.kept.game_time(left);
 }
 
 // `saved`: what is kept of this player from its last visit, null for a first one.
@@ -1375,7 +1407,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     if (saved && UNLIKELY(!saved->vehicle.empty())) {
         Placed at;
         at.x = x, at.y = y, at.z = z, at.yaw = yaw, at.pitch = pitch;
-        bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr);
+        bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr, saved->ahead);
     }
 }
 
@@ -1397,9 +1429,9 @@ u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 a
 // ServerPlayer.loadAndSpawnParentVehicle. One that is in the world already - of a file older than the chunk that kept it - is
 // that one, and its rider is on its feet ("!serverLevel.addWithUUID(e) ? null : e"). `at`: where it is, if that is not where it
 // was (begin_at_spawn).
-void Game::bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at) {
+void Game::bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead) {
     Uuid attach{};
-    const u32 slot = make_vehicle(pi, kept, at, 0, attach);
+    const u32 slot = make_vehicle(pi, kept, at, ahead, attach);
     if (slot == kNone) return;
     std::vector<u32> all;
     group_of(slot, all);

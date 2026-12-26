@@ -139,8 +139,9 @@ void Reactor::ask_held() {
 u32 Reactor::wait_ms() const {
     bool waits = !held_.empty();
     for (const auto& port : ports_) waits |= port && !port->backlog.empty();
-    // (With no connection there is no deadline either, and who posts something wakes it, as who stops it does: a second.)
-    return waits ? 5 : sockets() != 0 ? 250 : 1000;
+    // (With no connection there is no deadline either, and who posts something wakes it, as who stops it does. Under a second: a
+    // backend may make nanoseconds of this alone.)
+    return waits ? 5 : sockets() != 0 ? 250 : 900;
 }
 
 // What a pass of the loop does once the backend has handled its completions.

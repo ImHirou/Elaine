@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "proto/frame.hpp"
 #include "server/dimensions.hpp"
@@ -106,6 +107,11 @@ TEST(LeftOut, MailGoesByTheOwnersThereAre) {
     read += hub.read(3, Mail::kEverything,
                      [](MailKind kind, std::span<const u8>, std::unique_ptr<Parcel>&) { EXPECT_EQ(kind, MailKind::kReady); });
     EXPECT_EQ(read, 2u);
+    // One that is not there has sent nothing: whoever goes through all the numbers may ask it.
+    EXPECT_EQ(hub.read(owner_of_dimension(kNetherDimension), Mail::kEverything,
+                       [](MailKind, std::span<const u8>, std::unique_ptr<Parcel>&) {}),
+              0u);
+    EXPECT_TRUE(mail.has(3) && !mail.has(2) && !mail.has(77));
 }
 
 TEST(LeftOut, WorkersServeTheOwnersThereAre) {
@@ -201,7 +207,7 @@ struct Quiet {
     Settings s;
     WorldInfo info;
     std::vector<std::unique_ptr<net::Reactor>> reactors;  // none
-    Mail mail{kOwners, 1u << 16, without(false, true).owners()};
+    Mail mail;
     std::atomic<u32> online{0};
     base::Workers io{1, &mail.bell(kHub), "hub-io"};
     Shared shared{0, info.kept};
@@ -209,7 +215,7 @@ struct Quiet {
     Mail::Box* games[2] = {&mail.box(1), &mail.box(3)};
     u64 now = kSecond;
 
-    explicit Quiet(i32 seconds) {
+    explicit Quiet(i32 seconds, u32 ring_bytes = 1u << 16) : mail(kOwners, ring_bytes, without(false, true).owners()) {
         s.ops_file = tmp.path + "/ops.json";
         s.pause_when_empty_seconds = seconds;
         hub = std::make_unique<Hub>(s, reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});
@@ -329,6 +335,41 @@ TEST(Pause, NeverWhereItIsNotAsked) {
     EXPECT_EQ(q.told(), "");
 }
 
+// More at once than the rings have room for - a file of commands piped into the console -: what waits for room is something for a
+// game as well, and nobody sleeps before all of it has been read.
+TEST(Pause, WhatFindsNoRoomInARingIsReadBeforeItSleeps) {
+    Quiet q(1, 4 * Mail::kMaxBytes);
+    q.pass(kSecond);
+    q.ended();
+    q.pass(0);
+    q.ended();
+    q.pass(0);
+    EXPECT_EQ(q.told(), "1");
+    u32 last = q.begun();
+    constexpr u32 kWords = 2000;  // (seven rings' worth, to each)
+    SetHeader h{};
+    h.setting = Setting::kRandomTickSpeed;
+    std::vector<u8> word(sizeof h + sizeof(i64));
+    std::memcpy(word.data(), &h, sizeof h);
+    for (u32 i = 0; i < kWords; ++i) q.games[0]->send(kHub, MailKind::kSet, word);
+    ASSERT_FALSE(q.games[0]->settled());
+    u32 heard[2] = {};
+    for (u32 round = 0; round < 400; ++round) {
+        q.pass(kSecond / 20);
+        if (q.begun() == last) continue;
+        last = q.begun();
+        for (u32 i = 0; i < 2; ++i)  // (one that is led reads what was mailed before its loop, and nothing if it was not begun)
+            q.games[i]->read(kHub, last, [&](MailKind kind, std::span<const u8>, std::unique_ptr<Parcel>&) {
+                heard[i] += kind == MailKind::kSet;
+            });
+        q.ended();
+    }
+    EXPECT_EQ(heard[0], kWords);
+    EXPECT_EQ(heard[1], kWords);
+    for (u32 i = 0; i < 10; ++i) q.pass(kSecond);
+    EXPECT_EQ(q.begun(), last);
+}
+
 // `/stop`, or a signal, while it stands: every game is begun, and reads that.
 TEST(Pause, AServerThatStandsStops) {
     Quiet q(1);
@@ -360,7 +401,7 @@ TEST(ReadOnly, AWorldIsOpenedAndNothingOfItChanges) {
         // (That one that writes has it for itself is the scenarios' to say: fcntl's lock does not shut a process out by itself.)
         EXPECT_EQ(made.info.player_dir, dir.path + "/playerstate");
     }
-    fs::remove(dir.path + "/playerstate");
+    fs::remove_all(dir.path + "/playerstate");
     const auto before = all_of(dir.path);
     {
         const Opened a(dir.path, false, false), b(dir.path, false, false);
@@ -377,6 +418,15 @@ TEST(ReadOnly, AWorldIsOpenedAndNothingOfItChanges) {
         const Opened a(dir.path, false, true);
         ASSERT_TRUE(a.ok) << a.err;
         EXPECT_FALSE(a.info.player_dir.empty());
+        EXPECT_GE(a.info.players_lock_fd, 0);  // (one owner of what is kept of a player, whoever runs the world)
+    }
+    // A lock file that is not there is not made, and the world is run all the same: the log says that nobody holds it.
+    fs::remove(dir.path + "/session.lock");
+    {
+        const Opened a(dir.path, false, false);
+        ASSERT_TRUE(a.ok) << a.err;
+        EXPECT_LT(a.info.lock_fd, 0);
+        EXPECT_FALSE(fs::exists(dir.path + "/session.lock"));
     }
     // One that is not there is as new, and is not made.
     const std::string none = dir.path + "/none";
@@ -402,6 +452,9 @@ TEST(ReadOnly, FilesAreReadAndNotWritten) {
         files.write(path, one);
     }
     EXPECT_EQ(slurp(path), "\x01");
+    // (What is written beside a file on its way into its place is this process's own.)
+    EXPECT_NE(temporary_name(path), temporary_name(path + "2"));
+    EXPECT_NE(temporary_name(path).find("." + std::to_string(base::process_id()) + "."), std::string::npos);
     Files files(workers, false, false);
     files.write(path, two);
     files.write(dir.path + "/b.bin", two);
@@ -515,6 +568,63 @@ TEST(ReadOnly, WhatIsKeptHasABound) {
     EXPECT_EQ(w.at(199 * 160, 0), blk::kGlowstone);
     EXPECT_EQ(w.at(0, 0), blk::kAir);
     EXPECT_TRUE(fs::is_empty(dir.path));
+}
+
+// Who is let go of is whose bytes were saved longest ago, however often they were saved before that.
+TEST(ReadOnly, WhatWasSavedLastIsKeptLongest) {
+    TempDir dir;
+    Floor gen;
+    base::Workers workers(0);
+    world::ChunkStore store(workers, {-64, -4, 24, true}, gen, dir.path, false, false);
+    const std::vector<u8> bytes(300, 7);
+    store.save(1, 0, bytes);
+    store.set_most_kept(2 * store.kept_bytes());
+    store.save(2, 0, bytes);
+    EXPECT_TRUE(store.keeps(1, 0) && store.keeps(2, 0));
+    // (Again and again, which gives the same places on the heap out again: it is no address that tells which is which.)
+    store.save(1, 0, bytes);
+    store.save(1, 0, bytes);
+    store.save(3, 0, bytes);
+    EXPECT_TRUE(store.keeps(1, 0));
+    EXPECT_FALSE(store.keeps(2, 0));
+    EXPECT_TRUE(store.keeps(3, 0));
+    store.save(-2, -1, std::vector<u8>(5000, 7));  // (more by itself than is kept: it is all there is then)
+    EXPECT_TRUE(store.keeps(-2, -1));
+    EXPECT_FALSE(store.keeps(1, 0) || store.keeps(3, 0));
+    EXPECT_FALSE(store.busy());
+}
+
+// The nearest chunks that the files have, across regions; what is no region of this server's is passed by.
+TEST(LeftOut, TheNearestChunksOfAWorldAreFound) {
+    TempDir dir;
+    EXPECT_TRUE(World(dir.path, true).dim.store().nearest_in_files(0, 0, 8).empty());
+    {
+        World made(dir.path, true);
+        made.put(1600, 8, blk::kStone);     // chunk 100, 0
+        made.put(-3200, 320, blk::kStone);  // chunk -200, 20
+        made.leave();
+        made.dim.store().finish();
+    }
+    std::ofstream(dir.path + "/r.0.0.rgn", std::ios::binary) << "this is no region file";
+    std::ofstream(dir.path + "/r.2000000000.-7.rgn", std::ios::binary) << "nor is this in any world";
+    const auto before = all_of(dir.path);
+    World w(dir.path, true);
+    const auto nearest = w.dim.store().nearest_in_files(0, 0, 8);
+    ASSERT_EQ(nearest.size(), 8u);
+    // (With each came the chunks about it.)
+    EXPECT_TRUE(nearest[0].second == 0 && nearest[0].first > 90 && nearest[0].first <= 100) << nearest[0].first;
+    for (usize i = 1; i < nearest.size(); ++i) {
+        const auto away = [&](usize n) {
+            return i64{nearest[n].first} * nearest[n].first + i64{nearest[n].second} * nearest[n].second;
+        };
+        EXPECT_LE(away(i - 1), away(i));
+    }
+    const auto there = w.dim.store().nearest_in_files(-200, 20, 1);
+    ASSERT_EQ(there.size(), 1u);
+    EXPECT_EQ(there[0], (std::pair<i32, i32>{-200, 20}));
+    EXPECT_GT(w.dim.store().nearest_in_files(-200, 20, 100000).size(), 40u);
+    EXPECT_TRUE(w.dim.store().nearest_in_files(0, 0, 0).empty());
+    EXPECT_EQ(all_of(dir.path), before);
 }
 
 // A world that everybody has left gives back what its chunks lay in - if there is none in it, and not otherwise.
