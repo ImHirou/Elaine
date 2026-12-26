@@ -25,21 +25,10 @@ constexpr usize kArrayHead = 4;  // an array lies as its payload does: how many,
 Tree::Tree(Tag tag, usize& weighs) {
     switch (tag.type) {
         case kEnd: return;
-        case kString: {
-            const std::string_view s = tag.str();
-            weighs += 2 + s.size();
-            if (s.size() <= kNear) {
-                b_[1] = static_cast<u8>(s.size());
-                std::memcpy(b_ + 2, s.data(), s.size());
-            } else {
-                u8* const p = static_cast<u8*>(block(nullptr, sizeof(u32) + s.size()));
-                store_le<u32>(p, static_cast<u32>(s.size()));
-                std::memcpy(p + sizeof(u32), s.data(), s.size());
-                b_[1] = kFar;
-                set_far(p);
-            }
-            break;
-        }
+        case kString:
+            weighs += 2 + tag.str().size();
+            *this = string(tag.str());
+            return;
         case kByteArray:
         case kIntArray:
         case kLongArray: {
@@ -99,6 +88,23 @@ Tree Tree::number(Type type, const u8* payload) {
     Tree t;
     t.b_[0] = type;
     std::memcpy(t.b_ + 8, payload, kFixedSize[type]);
+    return t;
+}
+
+Tree Tree::string(std::string_view s) {
+    DCHECK(s.size() <= kMaxStringBytes);
+    Tree t;
+    if (s.size() <= kNear) {
+        t.b_[1] = static_cast<u8>(s.size());
+        copy_bytes(t.b_ + 2, s.data(), s.size());
+    } else {
+        u8* const p = static_cast<u8*>(block(nullptr, sizeof(u32) + s.size()));
+        store_le<u32>(p, static_cast<u32>(s.size()));
+        std::memcpy(p + sizeof(u32), s.data(), s.size());
+        t.b_[1] = kFar;
+        t.set_far(p);
+    }
+    t.b_[0] = kString;
     return t;
 }
 
