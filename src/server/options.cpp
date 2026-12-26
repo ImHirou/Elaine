@@ -23,9 +23,18 @@ namespace {
 #define FIELD(member) [](Options& o) -> auto& { return o.member; }
 
 constexpr OptionRow kRows[] = {
-    {"dimensions.nether", FIELD(dimensions.nether)},     {"dimensions.end", FIELD(dimensions.end)},
-    {"players.statistics", FIELD(players.statistics)},   {"players.advancements", FIELD(players.advancements)},
+    {"dimensions.nether", FIELD(dimensions.nether)},
+    {"dimensions.end", FIELD(dimensions.end)},
+    {"players.statistics", FIELD(players.statistics)},
+    {"players.advancements", FIELD(players.advancements)},
     {"players.recipe_book", FIELD(players.recipe_book)},
+    {"proxy.mode", FIELD(proxy.mode), "none|velocity|bungeecord|bungeeguard"},
+    {"proxy.online_mode", FIELD(proxy.online_mode)},
+    {"proxy.secret", FIELD(proxy.secret)},
+    {"proxy.secret_file", FIELD(proxy.secret_file)},
+    {"proxy.tokens", FIELD(proxy.tokens)},
+    {"proxy.trusted", FIELD(proxy.trusted)},
+    {"proxy.haproxy", FIELD(proxy.haproxy)},
 };
 #undef FIELD
 
@@ -242,7 +251,8 @@ bool load_options(const std::string& path, Options& out, std::string& err) {
         case ReadFile::kBad: err = path + ": " + why; return false;
         case ReadFile::kMissing: {
             // (A directory that is not there, or not this server's to write in: it goes by what it is built with.)
-            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate);
+            // It is its owner's alone to read: somebody may write a secret into it (proxy.secret).
+            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenPrivate);
             if (f == base::kNoFile) return true;
             json = options_json(out);
             const bool whole = base::pwrite_all(f, reinterpret_cast<const u8*>(json.data()), json.size(), 0);

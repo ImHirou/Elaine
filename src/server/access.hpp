@@ -32,6 +32,7 @@ namespace server {
 // Sixteen bytes; an IPv4 address is the IPv6 one that stands for it (::ffff:1.2.3.4), so that it is one address however a
 // socket came by it (java.net.InetAddress.getByAddress makes an Inet4Address of either). All nought: it is not known.
 using Address = Uuid;
+constexpr Address v4_address(u32 v) { return {0, 0xFFFFull << 32 | v}; }
 
 // com.google.common.net.InetAddresses.isInetAddress, and what it is: four numbers without a nought before them, or IPv6 in any of
 // its ways to be written. What stands behind a '%' - the interface - is not looked at. False: no address.
