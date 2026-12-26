@@ -7,7 +7,11 @@
 // a tag that is older than the fix, from 1.14 (1948) to now. A library over nbt::Tree with no ties to the rest of the server: no
 // state, no clock, no files, so any thread may call it.
 //
-// A file is a stranger's. What a step does not find as its version has it is left as it is; nothing here fails.
+// A file is a stranger's. What a step does not find as its version has it is left as it is.
+//
+// What it costs: a tag is walked once a step that is for something in it, and once more for each of those that ran, to see what
+// is there now; so a file costs its tags times the steps that touch them, twice. There is an end to that (Work, schema.hpp), at
+// ten times what the most costly template of a hundred packs takes; a file beyond it is given up, and that is said.
 #pragma once
 
 #include <string>
@@ -34,6 +38,7 @@ class Said {
         kBlockEntity,  // ...a block entity's
         kText,         // a text that is no JSON: it is kept as the plain string it is
         kEffect,       // an effect's number that names none
+        kTooMuch,      // a template or a tag that would cost more than a file may: it was given up
     };
     struct Line {
         Kind kind;
@@ -54,14 +59,17 @@ i32 version_of(Tag structure);
 
 // A structure template, whole: its entities, the tags of its blocks and its palettes are brought up from `from`; all else, and
 // every block without a tag, is copied as it lies. Appends a tag in the network form (Form::kNameless). False, and nothing
-// appended: it is of this version or of a newer one, and is read as it is.
+// appended: it is of this version or of a newer one, or was given up, and is read as it is.
+//
+// What is appended may be deeper than Doc::parse takes (512): a text is one string until 1.21.5 and has a depth of its own as a
+// tag. Who parses it asks whether that went well, and has a template that cannot be read if it did not.
 bool structure(Tag root, i32 from, base::ByteBuf& out, Said& said);
 
 // ...and the parts it is made of, each by itself. A tag may be gone when it comes back (no tag: a bed has no block entity any
-// more).
-void block_state(Tree& state, i32 from, Said& said);    // {Name, Properties} -> {id, properties}
-void block_entity(Tree& entity, i32 from, Said& said);  // with its id
-void item(Tree& stack, i32 from, Said& said);
-void entity(Tree& entity, i32 from, Said& said);  // with its id, and who sits on it
+// more). False: it was given up, and what is left of it is neither what it was nor what it should be.
+bool block_state(Tree& state, i32 from, Said& said);    // {Name, Properties} -> {id, properties}
+bool block_entity(Tree& entity, i32 from, Said& said);  // with its id
+bool item(Tree& stack, i32 from, Said& said);
+bool entity(Tree& entity, i32 from, Said& said);  // with its id, and who sits on it
 
 }  // namespace nbt::upgrade

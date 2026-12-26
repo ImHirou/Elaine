@@ -604,12 +604,12 @@ bool Walk::reads(Ref ref, const Tree& t) const {
         case Ref::kItemName:
         case Ref::kEntityName:
         case Ref::kGameEvent: return t.type() == kString;
-        case Ref::kText: return key >= key_of(4290) || t.type() == kString;
-        case Ref::kParticle: return key >= key_of(3818, 4) || t.type() == kString;
+        case Ref::kText: return t.type() == kString || (key >= key_of(4290) && !is_aside(t));
+        case Ref::kParticle: return t.type() == kString || (key >= key_of(3818, 4) && !is_aside(t));
         case Ref::kBlockEntity:
         case Ref::kEntity: {
             const Tree* const id = get(t, "id");
-            if (!is_text(id)) return false;
+            if (!is_text(id) || is_aside(t)) return false;
             const bool entity = ref == Ref::kEntity;
             const auto known = [&](sv name) {
                 const bool is = entity ? has_entity(name, key) : has_block_entity(name, key);
@@ -622,13 +622,28 @@ bool Walk::reads(Ref ref, const Tree& t) const {
     }
 }
 
+bool Walk::reads_now(Ref ref, Tree& t) const {
+    if (reads(ref, t)) return true;
+    if (!reading || is_aside(t)) return false;
+    if (t.type() == kCompound && (ref == Ref::kEntity || ref == Ref::kBlockEntity)) {
+        set(t, kAside, of_bool(true));
+        *aside = true;
+    } else if ((t.type() == kCompound || t.type() == kList) && (ref == Ref::kText || ref == Ref::kParticle)) {
+        Tree wrap = map();
+        set(wrap, kAside, std::move(t));
+        t = std::move(wrap);
+        *aside = true;
+    }
+    return false;
+}
+
 // Is there, under `in`, what a path of parts that all have to be there leads to?
-bool Walk::holds(const Tree& in, const char* path, Ref ref) const {
+bool Walk::holds(Tree& in, const char* path, Ref ref) const {
     const Part part(path);
     if (!part.needed) return true;
-    const Tree* const next = get(in, part.name);
+    Tree* const next = get(in, part.name);
     if (!next) return false;
-    return *part.rest ? holds(*next, part.rest, ref) : reads(ref, *next);
+    return *part.rest ? holds(*next, part.rest, ref) : reads_now(ref, *next);
 }
 
 void Walk::place(Tree& in, const char* path, Ref ref) const {
@@ -641,15 +656,20 @@ void Walk::at(Tree& t, bool each, const char* rest, Ref ref) const {
     if (!each) {
         if (*rest) {
             if (holds(t, rest, ref)) place(t, rest, ref);
-        } else if (reads(ref, t)) {
+        } else if (reads_now(ref, t)) {
             go(ref, t);
         }
         return;
     }
     const std::span<Tree> all = elements(t);
+    work.charge(all.size());
     // (A list is of its type if each of its elements is.)
-    for (const Tree& e : all)
-        if (*rest ? !holds(e, rest, ref) : !reads(ref, e)) return;
+    bool is = true;
+    for (Tree& e : all) {
+        is = (*rest ? holds(e, rest, ref) : reads_now(ref, e)) && is;
+        if (!is && !reading) return;
+    }
+    if (!is) return;
     for (Tree& e : all) {
         if (*rest)
             place(e, rest, ref);
@@ -662,6 +682,7 @@ void Walk::things(Ref owner, Tree& t) const {
     // By what is there and not by what may be: a stack has three components, and there are thirty places in them.
     const auto each = [&](std::span<const Place> places) {
         if (places.empty() || !t.fields()) return;
+        work.charge(t.fields()->size);
         for (Tree::Entry& e : t.own_fields().all()) {
             if (!e.value) continue;
             const sv name = e.name();
@@ -740,6 +761,8 @@ void Walk::read(Ref ref, Tree& t) const {
 }
 
 void Walk::go(Ref ref, Tree& t) const {
+    if (work.left == 0) return;
+    work.charge(1);
     if (reading) read(ref, t);
     things(ref, t);
     if (want & bit(ref)) on(self, ref, t);

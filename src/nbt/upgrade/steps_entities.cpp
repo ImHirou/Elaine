@@ -302,7 +302,7 @@ void abstract_arrow_pickup(Tree& t, const Step&, Said&) {
 void spawner_data(Tree& t, const Step&, Said&) {
     const auto is_entity = [&](const Tree& e) {
         const Tree* const id = get(e, "id");
-        return is_text(id) && has_entity(namespaced(id->str()), key_of(2831));
+        return is_text(id) && !is_aside(e) && has_entity(namespaced(id->str()), key_of(2831));
     };
     if (Tree* const data = get(t, "SpawnData"); data && is_entity(*data)) {
         Tree to = map();
@@ -873,7 +873,10 @@ void inline_block_pos_format(Tree& t, const Step&, Said&) {
 
 // NamedEntityConvertUncheckedFix ("AreaEffectCloudCustomParticleFix"): the same particle, of which the new schema says
 // "custom_particle".
-void area_effect_cloud_custom_particle(Tree& t, const Step&, Said&) { rename(t, "Particle", "custom_particle"); }
+void area_effect_cloud_custom_particle(Tree& t, const Step&, Said&) {
+    if (const Tree* const particle = get(t, "Particle"); particle && !is_aside(*particle))
+        rename(t, "Particle", "custom_particle");
+}
 
 // AddFieldFix. (The jar's own hands back what lies at the path in the place of the entity, which then has lost all else it was: a
 // waypoint's icon was in snapshots of 1.21.6 alone, and nobody can have missed it. Here the entity stays.)

@@ -411,10 +411,11 @@ void put_stable(std::string& s, const Tree& t) {
             break;
         }
         case kCompound: {
+            if (const Tree* const aside = get(t, kAside); aside && !aside->numeric()) return put_stable(s, *aside);
             std::vector<const Tree::Entry*> all;
             if (t.fields())
                 for (const Tree::Entry& e : t.fields()->all())
-                    if (e.value) all.push_back(&e);
+                    if (e.value && e.name() != kAside) all.push_back(&e);
             std::ranges::sort(all, {}, [](const Tree::Entry* e) { return e->name(); });
             s += '{';
             for (usize i = 0; i < all.size(); ++i) {

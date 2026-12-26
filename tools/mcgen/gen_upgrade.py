@@ -99,12 +99,37 @@ def registered(version: str) -> list[tuple[int, int, str]]:
     return out
 
 
+# Fixes that are a rule for each of several types: the step of each (schema.hpp, Ref).
+SEVERAL = {
+    "LegacyBlockRenameFix": ("kBlockName", "kBlockState", "kFlatState"),
+    "AttributesRenameLegacy": ("kItem", "kEntity"),
+    "EffectDurationFix": ("kEntity", "kItem"),
+    "MobEffectIdFix": ("kBlockEntity", "kEntity", "kItem"),
+    "BlockPosFormatAndRenamesFix": ("kEntity", "kBlockEntity", "kItem"),
+    "AttributeModifierIdFix": ("kItem", "kEntity"),
+    "OminousBannerRarityFix": ("kBlockEntity", "kItem"),
+    "AttributeIdPrefixFix": ("kComponents", "kEntity"),
+    "RenameNameplateToNameTagFix": ("kComponents", "kEntity"),
+    "RemoveBlockEntityTagFix": ("kItem", "kEntity"),     # (and a template's blocks: upgrade.cpp, block_entity_within)
+}
+
+
 def _not_in_the_chain(version: str) -> list[str]:
     """The fixes of PORTED that src/nbt/upgrade/steps.cpp has no step for at the version DataFixers registers them for."""
     chain = (mcgen.ROOT / "src/nbt/upgrade/steps.cpp").read_text()
-    have = {(int(v), int(s or 0), c) for v, s, c in re.findall(r'key_of\((\d+)(?:, (\d+))?\),\s*Ref::\w+,\s*"(\w+)"', chain)}
-    have |= {(int(v), 0, {"BLOCKS": "LegacyBlockRenameFix", "ITEMS": "ItemRenameFix"}[m]) for m, v in re.findall(r"\b(BLOCKS|ITEMS)\((\d+),", chain)}
-    return [f"{c} ({v}{f'.{s}' if s else ''})" for v, s, c in registered(version) if c in PORTED and (v, s, c) not in have]
+    have = {(int(v), int(s or 0), c, ref) for v, s, ref, c in re.findall(r'key_of\((\d+)(?:, (\d+))?\),\s*Ref::(\w+),\s*"(\w+)"', chain)}
+    for macro, v in re.findall(r"\b(BLOCKS|ITEMS)\((\d+),", chain):
+        fix = {"BLOCKS": "LegacyBlockRenameFix", "ITEMS": "ItemRenameFix"}[macro]
+        have |= {(int(v), 0, fix, ref) for ref in SEVERAL.get(fix, ("kItemName",))}
+    out = []
+    for v, s, c in registered(version):
+        if c not in PORTED:
+            continue
+        at = f"{c} ({v}{f'.{s}' if s else ''})"
+        out += [f"{at}, {ref}" for ref in SEVERAL.get(c, ()) if (v, s, c, ref) not in have]
+        if not any(h[:3] == (v, s, c) for h in have):
+            out.append(at)
+    return sorted(set(out))
 
 
 def _digest(version: str) -> str:
