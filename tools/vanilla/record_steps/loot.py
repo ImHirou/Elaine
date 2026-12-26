@@ -3,7 +3,7 @@
 while the server runs"): /loot in each of its forms and what it answers, tables whose outcome is no matter of chance, /compute, and
 item predicates of every kind in /clear and in a modifier. What a pack has under a name is packs.py's."""
 
-PARTS = {"loot_command", "loot_tables", "loot_conditions", "loot_modifiers", "loot_numbers", "loot_items"}
+PARTS = {"loot_seeds", "loot_command", "loot_tables", "loot_conditions", "loot_modifiers", "loot_numbers", "loot_items"}
 SLOTS = "clear @s"
 
 
@@ -45,7 +45,7 @@ def command(p) -> list:
     three = table(item("stone", "modifier:{type:set_count,count:3}"), item("dirt"))
     played(p, out, (SLOTS, f"loot give @s loot {table(item('stone'))}", f"loot give @s loot {three}", "loot give @s loot {}", f"loot give @a loot {table(item('apple'))}",
                     "loot give @a[tag=nobody] loot {}", "loot give @s loot nothing:here", "loot give @s loot", "loot give @s loot {pools:7}", "loot give @s loot {",
-                    "loot give @s loot minecraft:blocks/dirt", "loot give @s loot blocks/nonsense"))
+                    "loot give @s loot minecraft:blocks/dirt", "loot give @s loot blocks/nonsense", "loot give @s loot \"minecraft:blocks/dirt\""))
     out.append(("given", has(p)))
     played(p, out, (f"loot insert {chest} loot {three}", f"loot insert {chest} loot {three}", f"loot insert {stone} loot {three}", f"loot insert {far} loot {three}",
                     f"data get block {chest} Items", f"loot replace block {chest} container.5 loot {three}", f"loot replace block {chest} container.5 4 loot {three}",
@@ -160,6 +160,34 @@ def conditions(p) -> list:
     ask("entity @e[tag=c,limit=1]", "{type:entity_scores,entity:target_entity,scores:{coins:7}}")
     ask("entity @e[tag=c,limit=1]", "{type:entity_scores,entity:target_entity,scores:{coins:{min:8}}}")
     p.console("kill @e[type=!player]")
+    # Components of what is no stack: Entity.get of each class that has some, collectImplicitComponents of a sign and a command block.
+    p.console(f"setblock {p.w(9, 0, 6)} stone")
+    p.console(f"summon painting {p.w(8, 0, 6)} {{facing:1b,variant:\"minecraft:kebab\",Tags:[of_painting]}}")
+    p.console(f"summon cushion {p.w(11, 0, 6)} {{Tags:[of_cushion]}}")
+    p.console(f"summon area_effect_cloud {p.w(13, 0, 6)} {{Duration:2000,Tags:[of_cloud]}}")
+    p.console(f"summon mannequin {p.w(15, 0, 6)} {{Tags:[of_mannequin]}}")
+    p.console(f"summon sulfur_cube {p.w(17, 0, 6)} {{NoAI:1b,Tags:[of_cube],equipment:{{body:{{id:\"minecraft:dirt\"}}}}}}")
+    p.run(2)
+    for tag, its in (("painting", "painting/variant"), ("cushion", "cushion/color"), ("cloud", "potion_contents"), ("cloud", "potion_duration_scale"), ("mannequin", "profile"),
+                     ("cube", "sulfur_cube_content"), ("cube", "painting/variant")):
+        ask(f"entity @e[tag=of_{tag},limit=1]", "{type:entity_properties,entity:target_entity,predicate:{predicates:{\"%s\":{}}}}" % its)
+    ask("entity @e[tag=of_painting,limit=1]", "{type:entity_properties,entity:target_entity,predicate:{components:{\"painting/variant\":kebab}}}")
+    ask("entity @e[tag=of_cloud,limit=1]", "{type:entity_properties,entity:target_entity,predicate:{components:{potion_contents:{},potion_duration_scale:1.0f}}}")
+    p.console("kill @e[type=!player]")
+    for state, asked in (("oak_sign", ("sign_text_front", "sign_text_back", "waxed")), ("oak_sign{is_waxed:1b}", ("waxed",)), ("command_block{CustomName:\"Bo\"}", ("custom_name",)),
+                         ("jukebox", ("container",)), ("campfire", ("container",)), ("ender_chest", ("container", "custom_name")), ("chest", ("container", "custom_name", "lock"))):
+        p.console(f"setblock {log} air")
+        p.console(f"setblock {log} {state}")
+        for its in asked:
+            out.append((f"{state}: {its}", {"said": words(p.said(p.a, "compute block %s integer {type:conditional,condition:{type:match_block,predicates:{\"%s\":{}}},on_true:1,"
+                                                                      "on_false:0}" % (log, its)))}))
+    for facing in ("north", "east", "south", "west", "up", "down"):
+        p.console(f"setblock {log} air")
+        p.console(f"setblock {log} barrel[facing={facing}]")
+        for between in ("{min:north,max:east}", "{min:up}", "{max:south}"):
+            out.append((f"{facing} is {between}", {"said": words(p.said(p.a, "compute block %s integer {type:conditional,condition:{type:match_block,state:{facing:%s}},on_true:1,"
+                                                                        "on_false:0}" % (log, between)))}))
+    p.console(f"setblock {log} air")
     return out
 
 
@@ -182,9 +210,12 @@ def modifiers(p) -> list:
             ("writable_book", "{type:set_writable_book_pages,mode:replace_all,pages:[one,two]}"), ("stone", "{type:set_custom_model_data,floats:{mode:append,values:[1.5]}}"),
             ("stone[custom_data={a:{b:2}}]", "{type:copy_custom_data,source:this,ops:[{source:\"Health\",target:\"h\",op:replace}]}"),
             ("shulker_box", "{type:set_contents,component:container,entries:[{type:item,name:apple},{type:item,name:dirt}]}"),
-            ("chest", "{type:set_loot_table,type:chest,name:\"minecraft:chests/simple_dungeon\",seed:7L}"), ("stone 5", "{type:explosion_decay}"),
+            ("chest", "{type:set_loot_table,loot_table_id:\"minecraft:chests/simple_dungeon\",seed:7L}"), ("stone 5", "{type:explosion_decay}"),
             ("stone 5", "{type:enchanted_count_increase,enchantment:looting,count:1}"), ("stone 5", "{type:apply_bonus,enchantment:fortune,formula:ore_drops}"),
             ("stone 5", "{type:copy_state,block:stone,properties:[]}"), ("stone 5", "{type:copy_components,source:this,include:[custom_name]}"), ("stone 5", "{type:nonsense}"),
+            ("stone 5", "[{type:set_count,count:0},{type:set_name,name:x},{type:set_count,count:1}]"),
+            ("stone[lore=[a]]", "[{type:set_count,count:0},{type:set_lore,mode:append,lore:[b]},{type:set_count,count:1}]"),
+            ("diamond_sword[damage=3]", "[{type:set_count,count:0},{type:set_damage,damage:0.5},{type:set_components,components:{unbreakable:{}}},{type:set_count,count:1}]"),
             ("stone 5", "{type:set_instrument,options:\"#minecraft:goat_horns\"}"), ("stone 5", "{type:set_stew_effect,effects:[]}"), ("stone 5", "[]"), ("stone 5", "\"my:pack\"")):
         name, _, n = held.partition(" ")
         p.said(p.a, f"item replace entity @s weapon with {name} {n or 1}")
@@ -205,14 +236,37 @@ def numbers(p) -> list:
                  "{type:score,target:{type:fixed,name:nobody},score:nonsense}", "{type:score,target:{type:fixed,name:nobody},score:nonsense,fallback:5}",
                  "{type:storage,storage:\"a:b\",path:c}", "{type:storage,storage:\"a:b\",path:c,fallback:5}", "{type:storage,storage:\"a:b\",path:\"[\"}",
                  "{type:conditional,condition:{type:killed_by_player},on_true:1}", "{type:number_dispatcher,cases:[]}", "{type:number_dispatcher,cases:[],default:4}",
-                 "{type:weighted_list,distribution:[{data:3,weight:1}]}", "{type:weighted_list,distribution:[]}", "{type:nonsense}", "{}", "nonsense", "minecraft:brewing/uses_default"):
+                 "{type:weighted_list,distribution:[{data:3,weight:1}]}", "{type:weighted_list,distribution:[]}", "{type:nonsense}", "{}", "nonsense", "minecraft:brewing/uses_default", "\"minecraft:brewing/uses_default\""):
         played(p, out, (f"compute default integer {text}",))
-    for text in ("2.5", "2", "-2.5", "2.5 10", "0.1 3", "{type:sqrt,input:2}", "{type:sqrt,input:-1}", "{type:length,inputs:[3,4]}", "{type:round,input:-2.5}", "{type:round,input:2.5}",
+    for text in ("{type:ceil,input:3000000000.0f}", "{type:floor,input:3000000000.0f}", "{type:round,input:3000000000.0f}", "2.5", "2", "-2.5", "2.5 10", "0.1 3", "{type:sqrt,input:2}", "{type:sqrt,input:-1}", "{type:length,inputs:[3,4]}", "{type:round,input:-2.5}", "{type:round,input:2.5}",
                  "{type:truncate,input:-2.7}", "{type:floor,input:-2.2}", "{type:ceil,input:2.2}", "{type:cos,input:1}", "{type:sin,input:1}", "{type:div,left:1,right:0}",
                  "{type:mod,left:5.5,right:2}", "{type:mod,left:1,right:0}", "{type:pow,base:2,exponent:0.5}", "{type:pow,base:0,exponent:0}", "{type:from_int,input:7}",
                  "{type:avg,inputs:[]}", "{type:max,inputs:[]}", "{type:mul,inputs:[1e30,1e30]}", "1e20", "nonsense", "minecraft:cooking/fast_speed_multiplier"):
         played(p, out, (f"compute default float {text}",))
     played(p, out, ("compute", "compute default", "compute block ~ ~ ~", "compute block 30000000 0 0 integer 1", "compute entity @e[tag=nobody,limit=1] integer 1", "compute entity @a integer 1"))
+    return out
+
+
+def seeds(p) -> list:
+    """What a mob leaves by a seed of its own (DeathLootTableSeed): the same in every world, whatever was drawn before."""
+    out: list = []
+    for kind, tag in (("witch", ""), ("zombie", ""), ("evoker", ""), ("elder_guardian", ""), ("pig", ",DeathLootTable:\"minecraft:chests/simple_dungeon\""),
+                      ("cow", ",DeathLootTable:\"minecraft:chests/shipwreck_supply\"")):
+        for seed in (5, 6, 77):
+            p.console("kill @e[type=item]")
+            p.run(1)
+            p.console(f"summon {kind} {p.w(6, 0, 3)} {{NoAI:1b,Tags:[seeded],DeathLootTableSeed:{seed}L{tag}}}")
+            p.console("kill @e[tag=seeded]")
+            left: list = []
+            for _ in range(40):         # each of them, one after the other: which is first is no server's to say
+                said = p.said(p.a, "data get entity @e[type=item,limit=1] Item")
+                if not said or said[0].get("translate") != "commands.data.entity.query":
+                    break
+                left.append(str(said[0]["with"][-1]))
+                p.said(p.a, "kill @e[type=item,limit=1]")
+            out.append((f"{kind} {seed}", {"left": sorted(left)}))
+            p.run(22)
+    p.console("kill @e[type=item]")
     return out
 
 
@@ -241,7 +295,7 @@ def items(p) -> list:
 
 def record(p) -> dict:
     out: dict = {}
-    for part, play in (("loot_command", command), ("loot_tables", tables), ("loot_conditions", conditions), ("loot_modifiers", modifiers), ("loot_numbers", numbers),
+    for part, play in (("loot_seeds", seeds), ("loot_command", command), ("loot_tables", tables), ("loot_conditions", conditions), ("loot_modifiers", modifiers), ("loot_numbers", numbers),
                        ("loot_items", items)):
         if not p.only or part in p.only:
             out[part] = play(p)
