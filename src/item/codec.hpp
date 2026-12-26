@@ -34,6 +34,10 @@
 namespace item {
 
 inline constexpr u32 kNoComponent = ~0u;
+// EquipmentSlotGroup, by its id: its name, and of which slots it is (test: a bit for each EquipmentSlot).
+inline constexpr u32 kSlotGroups = 11;
+extern const std::string_view kSlotGroupNames[kSlotGroups];
+u32 slots_of_group(u32 group);
 std::string_view component_name(u32 type);  // "minecraft:damage"
 // Identifier.parse, then the registry: "damage" and "minecraft:damage" are the same. kNoComponent.
 u32 find_component(std::string_view name);

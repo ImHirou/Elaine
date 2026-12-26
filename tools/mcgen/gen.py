@@ -39,6 +39,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   trials.hpp          the configs a trial spawner may name (gen_trials.py)
   trades.hpp          what merchants sell, by set (gen_trades.py, by way of gen_mining's LootCompiler)
+  loot_data.hpp       the jar's loot tables as its data pack has them (loot_data.bin), for who names one (gen_loot_data.py)
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
   game_events.hpp     the game events: how far each is told, its frequency, what muffles it (gen_events.py)
@@ -87,6 +88,7 @@ import gen_commands
 import gen_criteria
 import gen_game
 import gen_leashes
+import gen_loot_data
 import gen_poi
 import gen_mining
 import gen_physics
@@ -4099,6 +4101,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"], version))
+    tables.update(gen_loot_data.emit(hdr, data, game, static_regs, varint, nbt_of_json))
     tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
                                        lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                        flatten_tags, cfloat32)

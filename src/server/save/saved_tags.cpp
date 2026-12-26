@@ -1589,6 +1589,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
         equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
         write_leash_tag(row, w);                          // `leash`, `home_radius`, `home_pos` (server/entities/leashes.cpp)
+        if (!c.death_table.empty()) w.put_string("DeathLootTable", c.death_table);
+        if (c.death_seed) w.put_long("DeathLootTableSeed", c.death_seed);
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }

@@ -2181,6 +2181,9 @@ COMPONENT_READERS = {
     "kAdditionalTradeCost": Reader.svarint, "kCreativeSlotLock": _UNIT,
     "kCustomModelData": lambda r: ([r.f32() for _ in range(r.varint())], [r.bool() for _ in range(r.varint())],
                                    [r.str() for _ in range(r.varint())], [r.i32() for _ in range(r.varint())]),
+    # ItemAttributeModifiers: attribute, id, amount, operation, EquipmentSlotGroup, Display (2: a text behind it)
+    "kAttributeModifiers": lambda r: [(r.varint(), r.str(), r.f64(), r.varint(), r.varint(), r.nbt() if r.varint() == 2 else None)
+                                      for _ in range(r.varint())],
     "kTrim": lambda r: (_holder_reference(r), _holder_reference(r)), "kProvidesTrimMaterial": _holder_reference,
     "kProvidesBannerPatterns": _holder_set,
     "kLodestoneTracker": lambda r: ((r.str(), r.i64()) if r.bool() else None, r.bool()),

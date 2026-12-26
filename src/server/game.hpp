@@ -227,6 +227,7 @@ class Game {
     struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
     struct Borders;     // /worldborder (server/world_border.hpp)
     struct Assorted;    // /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
+    struct Tables;      // loot tables, conditions and modifiers that are read while the server runs (server/items/loot_level.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -1420,7 +1421,8 @@ class Game {
     void hook_hits_entity(u32 slot, u32 target);
     void hook_hits_block(u32 slot, const world::ClipHit& hit);
     i32 draw_in_hook(u32 pi, u32 slot, const ItemStack& rod);  // how much the rod wears by it
-    void roll_fishing(const ItemStack& rod, const double at[3], bool open_water, float luck, std::vector<ItemStack>& out);
+    void roll_fishing(u32 hook_row, const ItemStack& rod, const double (&at)[3], bool open_water, float luck,
+                      std::vector<ItemStack>& out);
     // ---- lightning (server/lightning.cpp). strike_lightning: a bolt that comes down there - of whom it is, for what it kills
     // and for channeling (LightningBolt.setCause), kNone: nobody's; `visual`: it hurts and lights nothing (setVisualOnly). Its
     // row, kNone where there is no room. struck_by_lightning: Entity.thunderHit, by class - of the entity in `row`, by the bolt
@@ -3576,6 +3578,7 @@ class Game {
     void create_wither_rose(u32 row, u32 killer);  // (server/mobs/mob_wither.cpp)
     void drop_death_loot(u32 row, const DamageSource& source);
     u32 drop_from_loot_table(u32 row, const DamageSource& source, bool player_killed, u32 table);
+    u32 drop_from_table_of(u32 row, const DamageSource& source, bool player_killed, const LootTable& table, i64 seed = 0);
     bool killed_entity(u32 row, const DamageSource& source);  // Entity.killedEntity; false: it is something else now
     void player_dies(u32 pi, const DamageSource& source);
     void tell_owner_died(u32 pi);  // ...the other games, for the pearls it has there
@@ -4064,6 +4067,15 @@ class Game {
     using LocatedFor = void (*)(Game& g, entity::Handle who, const worldgen::Search& search);
     bool queue_search_for(entity::Handle who, worldgen::Search&& search, LocatedFor found);
     LocatingList locating_;
+    // What waits for the places that the maps lead to which a table makes that is read while the server runs: lines of commands,
+    // containers (Tables::wait_for_maps, wait_for_chest).
+    struct TableWaits {
+        TableWaits();
+        ~TableWaits();
+        struct State;
+        std::unique_ptr<State> state;  // (null while nothing ever waited)
+    };
+    TableWaits table_waits_;
     text::Text entity_name(u32 row) const;   // Entity.getName: what it is called, and by nobody's team
     text::Text display_name(u32 row) const;  // Entity.getDisplayName: ...as its team shows it, with what a click on it does
     bool has_custom_name(u32 row) const {    // Entity.hasCustomName
@@ -4248,12 +4260,14 @@ class Game {
     bool remove_block(proto::BlockPos pos);
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit, u32 by = kNone);
     // ---- what a block drops (server/items/loot.cpp)
-    // `radius`: that of an explosion whose drops decay (LootContextParams.EXPLOSION_RADIUS); null: none.
+    // `radius`: that of an explosion whose drops decay (LootContextParams.EXPLOSION_RADIUS); null: none. `breaker`: the row of
+    // who breaks it - or, of a table that is named, of who has to do with it -, which only a data pack's table can ask about.
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
-                     std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr);
+                     std::vector<ItemStack>& out, u32 interact = 0, const float* radius = nullptr, u32 breaker = kNone);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
     void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
-    void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
+    void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false,
+                        u32 breaker = kNone);
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
@@ -5771,6 +5785,7 @@ class Game {
     // filling - once, before whatever looks into it or spills it - and what a spectator is told
     // instead of being shown it.
     bool has_loot_table(u32 chest) const;
+    void forget_loot_table(Chest& c, const nbt::Doc& doc);
     // False: its table makes a map, and where the map leads is still being found - the chest is
     // filled when that is known (`spilling`: and what it holds then falls out where it stood).
     // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
@@ -5797,6 +5812,9 @@ class Game {
     void begin_merchant_map(entity::Handle merchant, proto::BlockPos at, u32 row);  // ...the one map of an offer (merchants.cpp)
     void end_merchant_map(entity::Handle merchant);
     ItemStack found_map(const ItemStack& stack, u32 row, const i32 at[3], std::span<const u8> watery);
+    ItemStack found_map(const ItemStack& stack, u32 decoration, i32 zoom, const i32 at[3], std::span<const u8> watery);
+    void claim_starts(const worldgen::Search& search);  // StructureManager.addReference: what a map leads to is found once
+    void known_starts(worldgen::Search& search);        // ...and those that were, for a search that passes them over
     static bool same_loot(const MapWork& work, std::string_view table, i64 seed);
     static bool map_work_done(const MapWork& work);
     static void spill_map_work(MapWork& work);
@@ -6084,6 +6102,10 @@ class Game {
     Shared& shared_;
     // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
+    // Which of the jar's loot tables are others by what those packs have (server/items/jar_loot.hpp: tables_changed_by) - empty:
+    // none is -, and for which version of them that was asked (Tables::any_changed).
+    std::vector<bool> tables_changed_;
+    u32 tables_version_ = ~0u;
     // Which dimension this game is: its row of the table, and its index there.
     const DimensionRow& dim_;
     u32 dimension_;
