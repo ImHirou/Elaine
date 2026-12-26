@@ -647,6 +647,11 @@ void Game::apply_hung_tag(u32 slot, EntityTag& t) {
     if (entity::is_frame(ents_.type[row])) {
         ents_.set_framed(row, t.item.empty() ? ItemStack() : t.item.with_count(1));
         t.item = {};
+        // "setItem(itemStack, false)": "if (!itemStack.isEmpty()) playSound(getAddItemSound(), 1.0f, 1.0f)" - whether or not it
+        // is another. (Of one that is only just made nobody hears it: hang. Whether it is silent this tag says.)
+        if (UNLIKELY(t.live) && !ents_.item[row].empty() && !(t.cold.bits & entity::cold::kSilent))
+            play_sound(frame_sounds(ents_.type[row]).add, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row],
+                       1.0f, 1.0f);
         ents_.set_framed_turn(row, t.hung.turn);
         h.drop_chance = t.hung.drop_chance, h.fixed = t.hung.fixed;
         ents_.set_shared_flag(row, entity::shared_flag::kInvisible, t.invisible);

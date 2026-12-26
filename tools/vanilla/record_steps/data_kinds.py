@@ -165,6 +165,50 @@ def record(p) -> dict:
             out[part].append((f"{kind}: there", asked(target, ("Pos[0]", "Rotation"))))
         p.console("kill @e[type=!player]")
         p.run(22)
+        untold(part)
+
+    def untold(part: str) -> None:
+        """What a load leaves as it was: who is seen of an effect that a tag has no more, whom a cloud has reached; and what is let go of, and
+        what of a mob is another once it is grown."""
+        x, y, z = p.at(6, 0, 3)
+        target = "entity @e[tag=it,limit=1]"
+
+        def flags() -> int:
+            pigs = [e for e in b.entities.values() if e.type == mc.ENTITY_TYPE["kPig"]]
+            return pigs[0].data.get(mc.DATA["kSharedFlags"], (0, 0))[1] if pigs else -1
+
+        p.console(f'summon pig {x + 0.5} {y} {z + 0.5} {{NoAI:1b,Tags:[it],active_effects:[{{id:"minecraft:invisibility",duration:10000}}]}}')
+        p.run(3)
+        seen = [flags()]
+        for line in (f"remove {target} active_effects", f'merge {target} {{active_effects:[{{id:"minecraft:glowing",duration:10000}}]}}', f"remove {target} active_effects",
+                     f"merge {target} {{Glowing:1b}}", f"merge {target} {{Glowing:0b}}"):
+            p.said(a, "data " + line)
+            p.run(2)
+            seen.append(flags())
+        out[part].append(("effects that a tag takes away", {"flags": seen}))
+        p.console("kill @e[type=!player]")
+        p.run(22)
+        p.console(f"summon cow {x + 0.5} {y} {z + 0.5} {{NoAI:1b,Tags:[it]}}")
+        p.console(f'summon area_effect_cloud {x + 0.5} {y} {z + 0.5} {{Tags:[cloud],Radius:3f,WaitTime:0,Duration:10000,ReapplicationDelay:200,potion_contents:{{potion:"minecraft:harming"}}}}')
+        p.run(7)
+        health = [asked(target, ("Health",))]
+        for n in range(6):
+            p.said(a, f"data merge entity @e[tag=cloud,limit=1] {{Radius:{4 + n % 2}f}}")
+            p.run(5)
+            health.append(asked(target, ("Health",)))
+        out[part].append(("a cloud that is changed with every hit", {"health": health}))
+        p.console("kill @e[type=!player]")
+        p.run(22)
+        wall = p.w(8, 0, 3)
+        p.console(f"fill {p.w(8, 0, 1)} {p.w(8, 3, 5)} stone")
+        for kind, young, grown in (("cow", "Age:-5000", "{Age:0}"), ("zombie", "IsBaby:1b", "{IsBaby:0b}"), ("zoglin", "IsBaby:1b", "{IsBaby:0b}")):
+            p.console(f"summon {kind} {int(wall.split()[0]) - 0.25} {y} {z + 0.5} {{NoAI:1b,{young},Tags:[it]}}")
+            p.run(3)
+            p.said(a, f"data merge {target} {grown}")
+            out[part].append((f"{kind} that is made grown beside a wall", asked(target, ("Pos",))))
+            p.console("kill @e[type=!player]")
+            p.run(22)
+        p.console(f"fill {p.w(8, 0, 1)} {p.w(8, 3, 5)} air")
 
     for part, play in (("data_blocks", blocks), ("data_entities", entities)):
         if wants(part):

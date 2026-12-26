@@ -649,6 +649,15 @@ void Game::give_gravity(u32 slot) {
     if (movers_[slot].kind == gp::kMoverArmorStand) movers_[slot].body.no_physics = false;
 }
 
+// Of a zombie villager that is what it was made as nobody is told, and that it was saved and is loaded over changes nothing: the
+// data that is set is the data it has.
+void Game::keep_untold_trade(u32 row, EntityTag& read) const {
+    const entity::Cold* const had = ents_.cold(row);
+    if (had && !had->villager_level && read.cold.villager_level == 1 && read.cold.villager_type == had->villager_type &&
+        read.cold.villager_profession == had->villager_profession)
+        read.cold.villager_level = 0;
+}
+
 // What a tag is the whole of is replaced as one is loaded (apply_entity_tag); what is no tag's - what sticks in it, what its
 // goals and its class show of it, how far it is with what it does - is as it `had` it.
 void Game::keep_untold(const entity::Cold& had, u32 type, EntityTag& t) {
@@ -680,8 +689,10 @@ void Game::keep_untold(const entity::Cold& had, u32 type, EntityTag& t) {
 // finalizeSpawn has drawn over and dressed (load_over). What the tag's keys are the whole of is replaced: its Cold, its
 // effects, its own state behind its mind; and what is put over what is there, as vanilla puts it, stays under that: its
 // attributes.
+// (Of one that is in the world some of it takes another out of it, or puts one there - a knot nobody is tied to any more, what a
+// turtle drops that is grown -, and rows move: it is asked for again behind each of those.)
 void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
-    const u32 row = ents_.by_slot(slot);
+    u32 row = ents_.by_slot(slot);
     if (t.has_motion) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
         if (LIKELY(!t.live)) tracker_.created_with_velocity(row);
@@ -714,6 +725,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         ents_.leads.make(slot) = *t.lead;
     else if (LIKELY(!t.live) || !let_go(slot, false))
         ents_.leads.drop(slot);
+    row = ents_.by_slot(slot);
     if (UNLIKELY(t.home.has_value()))
         set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
     else
@@ -754,7 +766,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     nbt::Doc own_doc;
     const bool has_own = !own_keys.empty() && own_doc.parse(own_keys, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone;
     const nbt::Tag own_tag = has_own ? own_doc.root() : nbt::Tag{};
-    if (const auto fn = hooks_of(ents_.type[row]).loading; UNLIKELY(fn != nullptr)) fn(*this, row, own_tag);
+    if (const auto fn = hooks_of(ents_.type[row]).loading; UNLIKELY(fn != nullptr)) {
+        fn(*this, row, own_tag);
+        row = ents_.by_slot(slot);
+    }
     if (entity_type::kInfo[ents_.type[row]].living) {
         take_kept_attributes(slot, t.kept_attributes);
         if (!t.attributes.empty()) {
@@ -854,30 +869,35 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (UNLIKELY(t.live)) keep_untold(*had, ents_.type[row], t);
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
-    entity::Cold& c = ents_.make_cold(row);
-    t.cold.shown = std::move(c.shown);  // (no tag of its own has these: they are its classes' - ClassHooks::loading, loaded)
-    c = std::move(t.cold);
+    {
+        entity::Cold& c = ents_.make_cold(row);
+        t.cold.shown = std::move(c.shown);  // (no tag of its own has these: they are its classes' - ClassHooks::loading, loaded)
+        t.cold.grows_entered = c.grows_entered;  // (set_age)
+        c = std::move(t.cold);
+        if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    }
     // (It counts down from its next tick on: handle_portals - of one whose tick comes to that.)
-    if (c.portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);
-    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    if (ents_.cold(row)->portal_cooldown > 0 && entity_type::kInfo[ents_.type[row]].handles_portal) watch_portal(row);
     // LivingEntity.readAdditionalSaveData, of one that sleeps: "setSleepingPos(pos); entityData.set(DATA_POSE, Pose.SLEEPING)" -
     // and of one that had ticks before it is put to its bed, or gets up, at once, and not in its first (tick_lying: beds.cpp).
-    if (UNLIKELY(c.bits & cold::kSleeping)) {
+    if (UNLIKELY(ents_.cold(row)->bits & cold::kSleeping)) {
         ents_.set_pose(row, proto::gen::pose::kSleeping);
         ents_.dirty[row] |= 1u << proto::gen::entity_data::living_entity::kSleepingPos;
     }
     // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
     // down, and one that crosses nought by it has reached a boundary (ageBoundaryReached: a hoglin hits as hard as it is
     // old) - and what a farm animal is one of, to whoever sees it already.
-    if (const i32 age = c.age; age != 0 || age_before != 0) {
-        c.age = age_before;
-        set_age(row, age, true);
+    if (const i32 age = ents_.cold(row)->age; age != 0 || age_before != 0) {
+        ents_.make_cold(row).age = age_before;
+        set_age(row, age, !had_ticks(slot));
+        row = ents_.by_slot(slot);
     }
-    if (const entity::Cold& now = *ents_.cold(row); now.variant | now.sound | now.wool) {
+    const entity::Cold& c = *ents_.cold(row);
+    if (c.variant | c.sound | c.wool) {
         const entity::Variants v = entity::variants_of(ents_.type[row]);
-        if (now.variant && v.data != entity::kNoData) ents_.dirty[row] |= 1u << v.data;
-        if (now.sound && v.sound_data != entity::kNoData) ents_.dirty[row] |= 1u << v.sound_data;
-        if (now.wool) ents_.dirty[row] |= 1u << proto::gen::entity_data::sheep::kWool;
+        if (c.variant && v.data != entity::kNoData) ents_.dirty[row] |= 1u << v.data;
+        if (c.sound && v.sound_data != entity::kNoData) ents_.dirty[row] |= 1u << v.sound_data;
+        if (c.wool) ents_.dirty[row] |= 1u << proto::gen::entity_data::sheep::kWool;
     }
     if (ents_.type[row] == entity_type::kSnowGolem && (c.monster & cold::kSheared))
         ents_.dirty[row] |= 1u << proto::gen::entity_data::snow_golem::kPumpkin;
@@ -931,6 +951,9 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     const u32 row = ents_.by_slot(slot);
     Shot& s = shots_[slot];
     if (UNLIKELY(s.kind == kShotHook)) return;  // (FishingHook.readAdditionalSaveData is empty: a tag's is nobody's)
+    // "setOwner(EntityReference.read(input, "Owner"))": who it was known to be of (shot_owner) is asked for no more, if that is
+    // another.
+    if (s.has_owner && !(t.shot_has_owner && t.shot_owner == s.owner_uuid)) ents_.set_shot_owner(row, 0);
     s.has_owner = t.shot_has_owner, s.owner_uuid = t.shot_owner;
     s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
     shot_owner(slot);  // (found now, if it is here: who comes to see the projectile is told whose it is)
@@ -1182,12 +1205,7 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
     }
     EntityTag read;
     if (!read_entity_tag(type, tag, read, why)) return false;
-    // (Of a zombie villager that is what it was made as nobody is told, and that it was saved and loaded in between changes
-    // nothing: the data that is set is the data it has.)
-    if (const entity::Cold* had = ents_.cold(row); had && !had->villager_level && read.cold.villager_level == 1 &&
-                                                   read.cold.villager_type == had->villager_type &&
-                                                   read.cold.villager_profession == had->villager_profession)
-        read.cold.villager_level = 0;
+    keep_untold_trade(row, read);
     double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     if (!place_in_tag(tag, at)) {
         why = "Entities that are nowhere";
@@ -1202,7 +1220,7 @@ bool Game::load_over(u32 slot, nbt::Tag over, std::string& why) {
             snap_mob(row, at[0], at[1], at[2]);
     }
     apply_entity_tag(slot, std::move(read));
-    tracker_.created_as_it_is(row);
+    tracker_.created_as_it_is(ents_.by_slot(slot));
     return true;
 }
 

@@ -442,3 +442,150 @@ def data_shows_in_a_text(srv: Server):
     for wrong in ("{selector:'@x'}", "{nbt:'a..b',storage:'a:b'}", "{nbt:'a',storage:'a:b',plain:1b,interpret:1b}"):
         said = run_command(a, "tellraw @s " + wrong)["said"]
         assert said[0]["color"] == "red" and said[0]["extra"][0]["translate"] == "argument.component.invalid", (wrong, said)
+
+
+@test()
+def data_unties_a_mob_and_touches_nobody_else(srv: Server):
+    """A lead that a tag takes away takes the knot with it, and rows move: the mob that was the last row is written where it is by then, and
+    the player in the first seat keeps what it has."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    fence = (int(x) + 3, int(y), int(z) + 2)
+    run_command(a, "tag Alice add mine")
+    run_command(a, f"setblock {fence[0]} {fence[1]} {fence[2]} oak_fence")
+    run_command(a, f'summon item {x + 1} {y} {z + 1} {{Item:{{id:"stone"}},PickupDelay:32767}}')
+    run_command(a, f'summon cow {x + 3} {y} {z} {{{NO_SPEED},Tags:[it],CustomName:"Tied",Health:7f,leash:[I;{fence[0]},{fence[1]},{fence[2]}]}}')
+    step_game(a, 2)
+    (cow,) = of_type(a, "kCow").values()
+    assert len(of_type(a, "kLeashKnot")) == 1, a.entities
+    run_command(a, "kill @e[type=item]")                                 # (the knot is in its row now, and the cow is the last)
+    step_game(a, 1)
+    it = "entity @e[tag=it,limit=1]"
+    _data_changed(a, f"remove {it} leash")
+    settle(a)
+    assert not of_type(a, "kLeashKnot"), of_type(a, "kLeashKnot")
+    assert _data_shows(a, "entity Alice", "Tags") == '["mine"]' and _data_shows(a, "entity Alice", "Health") == "20.0f"
+    assert _data(a, "get entity Alice CustomName") == failure(tr("arguments.nbtpath.nothing_found", "CustomName"))
+    assert (_data_shows(a, it, "Tags"), _data_shows(a, it, "CustomName"), _data_shows(a, it, "Health")) == ('["it"]', '"Tied"', "7.0f")
+    step_game(a, 2)
+    assert cow.id in a.entities and cow.data[mc.DATA["kHealth"]][1] == 7.0, cow.data
+
+
+@test()
+def data_makes_grown_and_moves_out_of_the_wall(srv: Server):
+    """Entity.refreshDimensions of one that has had ticks: fudgePositionAfterSizeChange - who is made grown beside a wall stands beside it."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    wall = int(x) + 5
+    run_command(a, f"fill {wall} {int(y)} {int(z) - 6} {wall} {int(y) + 3} {int(z) + 6} stone")
+    for kind, young, grown, width in (("cow", "Age:-5000", "{Age:0}", 0.9), ("zombie", "IsBaby:1b", "{IsBaby:0b}", 0.6),
+                                      ("zoglin", "IsBaby:1b", "{IsBaby:0b}", 1.3964844), ("piglin", "IsBaby:1b,IsImmuneToZombification:1b", "{IsBaby:0b}", 0.6)):
+        run_command(a, f"summon {kind} {wall - width / 2 + 0.1} {y} {z} {{NoAI:1b,{young},Tags:[it]}}")
+        step_game(a, 2)
+        it = "entity @e[tag=it,limit=1]"
+        _data_changed(a, f"merge {it} {grown}")
+        at = float(_data_shows(a, it, "Pos[0]").rstrip("d"))
+        assert wall - 2 < at and at + width / 2 <= wall + 1e-6, (kind, at)
+        run_command(a, "kill @e[tag=it]")
+        step_game(a, 25)
+        run_command(a, "kill @e[type=item]")
+
+
+@test()
+def data_leaves_what_no_tag_says(srv: Server):
+    """What a load does not touch: whom a cloud has reached, and who is seen of an effect that is gone (LivingEntity.effectsDirty is set by
+    the effects a tag has, not by those it has not). An arrow is of whom its tag says from then on; a frame's stack is heard."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    it = "entity @e[tag=it,limit=1]"
+    run_command(a, f'summon pig {x + 2} {y} {z} {{NoAI:1b,Tags:[it],active_effects:[{{id:"minecraft:invisibility",duration:10000}}]}}')
+    step_game(a, 2)
+    (pig,) = of_type(a, "kPig").values()
+    flags = lambda: pig.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 0x60                                                      # noqa: E731
+    assert flags() == 0x20, pig.data
+    _data_changed(a, f"remove {it} active_effects")
+    step_game(a, 2)
+    assert flags() == 0x20, pig.data
+    _data_changed(a, f'merge {it} {{active_effects:[{{id:"minecraft:glowing",duration:10000}}]}}')
+    step_game(a, 2)
+    assert flags() == 0x40, pig.data
+    run_command(a, "kill @e[tag=it]")
+    step_game(a, 25)
+
+    # A cloud reaches whoever is in it once in two hundred ticks, whatever a command makes of it meanwhile.
+    run_command(a, f"summon cow {x + 2} {y} {z} {{NoAI:1b,Tags:[it]}}")
+    run_command(a, f'summon area_effect_cloud {x + 2} {y} {z} {{Tags:[cloud],Radius:3f,WaitTime:0,Duration:10000,ReapplicationDelay:200,potion_contents:{{potion:"minecraft:harming"}}}}')
+    step_game(a, 6)
+    hurt = _data_shows(a, it, "Health")
+    assert hurt != "10.0f", hurt
+    for n in range(8):
+        _data_changed(a, f"merge entity @e[tag=cloud,limit=1] {{Radius:{3 + (n + 1) % 2 / 2}f}}")
+        step_game(a, 4)
+    assert _data_shows(a, it, "Health") == hurt
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 25)
+
+    # Whose an arrow is: known of one, and said to be another's.
+    run_command(a, f"summon cow {x + 2} {y} {z} {{NoAI:1b,Tags:[it]}}")
+    run_command(a, f"summon pig {x + 5} {y} {z} {{NoAI:1b,UUID:[I;1,2,3,4]}}")
+    run_command(a, f"summon pig {x + 5} {y} {z + 2} {{NoAI:1b,UUID:[I;5,6,7,8]}}")
+    run_command(a, f"summon arrow {x + 2} {y + 4} {z} {{NoGravity:1b,Owner:[I;1,2,3,4],Motion:[0d,-0.6d,0d]}}")
+    step_game(a, 1)
+    _data_changed(a, "modify entity @e[type=arrow,limit=1] Owner set value [I;5,6,7,8]")
+    step_game(a, 8)
+    assert _data_shows(a, it, "last_hurt_by_mob") == "[I; 5, 6, 7, 8]"
+
+    run_command(a, f"fill {int(x) + 1} {int(y)} {int(z) + 4} {int(x) + 4} {int(y) + 3} {int(z) + 4} stone")
+    run_command(a, f'summon item_frame {int(x) + 2} {int(y) + 1} {int(z) + 3} {{Facing:2b,Item:{{id:"stone"}},Tags:[frame]}}')
+    step_game(a, 1)
+    since = len(a.sounds)
+    _data_changed(a, 'merge entity @e[tag=frame,limit=1] {Item:{id:"dirt"}}')
+    settle(a)
+    assert [s[0] for s in a.sounds[since:]] == [mc.SOUND["kEntityItemFrameAddItem"]], a.sounds[since:]
+
+
+@test()
+def data_counts_what_is_too_large_to_show(srv: Server):
+    """`/data get` of a list that no message shows has succeeded, and says so in words of ours; a text that asks for more than one text may
+    cost shows nothing from there on - and the server goes on."""
+    a = wet_start(srv)
+    _data_changed(a, "merge storage a:b {n:5,l:[{s:1}],few:[1,2]}")
+    for _ in range(15):
+        _data_changed(a, "modify storage a:b l append from storage a:b l[]")
+    said = _data(a, "get storage a:b l")
+    assert said["translate"] == "commands.data.storage.query" and shown(said["with"][1]) == "(more than one message shows)", said
+    assert _data(a, "get storage a:b l[-1].s 2")["with"][-1] == 2
+    # The whole list is looked through for what is not in it, again and again.
+    looks = "{nbt:'l[{s:9}]',storage:'a:b'}"
+    want = "{nbt:'n',storage:'a:b'}"
+    for times, last in ((2, "5"), (60, "")):
+        (told,) = run_command(a, "tellraw @s [''," + ",".join([looks] * times + [want]) + "]")["said"]
+        assert shown(told) == last, (times, told)
+    assert shown(run_command(a, f"tellraw @s ['',{want}]")["said"][0]) == "5"      # (the next text has its own)
+
+
+@test()
+def data_changes_who_rides_and_who_thinks(srv: Server):
+    """One that is ridden, the one that rides, and a villager at its day: a load leaves who sits on whom, puts the rider where its vehicle is
+    with the next tick, and a mind goes on from what the tag says."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    run_command(a, f"summon pig {x + 2} {y} {z} {{{NO_SPEED},Tags:[it],Passengers:[{{id:chicken,NoAI:1b,Tags:[up]}}]}}")
+    step_game(a, 2)
+    it, up = "entity @e[tag=it,limit=1]", "entity @e[tag=up,limit=1]"
+    _data_changed(a, f"merge {it} {{CustomName:'Below'}}")
+    _data_changed(a, f"merge {up} {{CustomName:'Above',Health:2f}}")
+    _data_changed(a, f"merge {it} {{Pos:[{x + 5}d,{y}d,{z}d]}}")
+    step_game(a, 2)
+    assert _data_shows(a, it, "Passengers[0].CustomName") == '"Above"' and _data_shows(a, up, "Health") == "2.0f"
+    assert _data_shows(a, up, "Pos[0]") == f"{x + 5}d", _data_shows(a, up, "Pos[0]")
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 25)
+    run_command(a, f'summon villager {x + 2} {y} {z} {{Tags:[it],VillagerData:{{type:"minecraft:plains",profession:"minecraft:farmer",level:2}}}}')
+    step_game(a, 30)
+    for n in range(4):
+        _data_changed(a, f"merge {it} {{CustomName:'Farmer {n}'}}")
+        step_game(a, 10)
+    (villager,) = of_type(a, "kVillager").values()
+    assert villager.data[mc.DATA["kCustomName"]][1] == "Farmer 3", villager.data
+    assert _data_shows(a, it, "VillagerData.level") == "2" and _data_shows(a, it, "VillagerData.profession") == '"minecraft:farmer"'

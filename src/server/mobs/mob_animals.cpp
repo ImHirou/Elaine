@@ -432,7 +432,10 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     if (UNLIKELY(c.jockey)) return;
     // (The least int, which a tag may say, is the largest once one is taken off it: that is no egg, but one in 2^31 ticks.)
     const u64 left = ticks == INT32_MIN ? u64{1} << 31 : static_cast<u64>(std::max(ticks, 1));
-    c.egg_at = c.entered = next_pass() + left - 1;
+    c.egg_at = next_pass() + left - 1;
+    // (One that is looked at by then is entered anew when it is: as who grows up, set_age.)
+    if (c.entered > entity_tick_ && c.entered <= c.egg_at) return;
+    c.entered = c.egg_at;
     laying_.push_back({c.egg_at, ents_.handle(row)});
     std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
 }
