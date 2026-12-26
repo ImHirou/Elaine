@@ -337,6 +337,7 @@ void Game::run() {
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
         awards_ = 0;
+        gone_names_.clear();  // (of what other games had done here since the last loop)
         ents_.clock_ms = static_cast<u32>(tick_ms_);
         watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
@@ -460,7 +461,8 @@ void Game::run() {
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
         listen();
-        run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
+        run_held();  // (the lines that waited for Mojang: server/commands/errands.cpp)
+        say_owed();
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
         if (UNLIKELY(!copies_.empty())) tend_copies();
@@ -597,9 +599,6 @@ void Game::read_mail() {
                           break;
                       case MailKind::kCrossed:
                           if (parcel) take_crossers(std::unique_ptr<Crossers>(static_cast<Crossers*>(parcel.release())));
-                          break;
-                      case MailKind::kErrand:
-                          if (parcel) errands_in_.emplace_back(static_cast<Errand*>(parcel.release()));
                           break;
                       case MailKind::kNote: notes_in_.emplace_back(bytes.begin(), bytes.end()); break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
@@ -1609,6 +1608,7 @@ void Game::remove_player(u32 pi) {
     Player& p = players_[pi];
     const Uuid uuid = p.uuid;
     slot_to_player_[p.reactor][p.slot] = kNone;
+    remember_name(pi);  // (`/kick @s` names who it was behind that)
     // removePlayerFromWorld: "Steve left the game" first.
     broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
     // PlayerList.remove: the player is saved, then taken out of the level - and Player.remove

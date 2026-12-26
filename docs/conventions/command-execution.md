@@ -69,23 +69,35 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
 
 `/tick freeze` and the hub know nothing of it. Stopping: a game that leaves its loop says it is gone before it does anything else.
 
-### A line, with the floor
+### A line, with the floor (built: `server/commands/errands.cpp`; what is asked: `server/commands/errand.hpp`)
 
-What an `Errand` does today - whom a selector names there (`kFind`), run the handler on those that are there (`kAct`), run the line whole there
-(`kRun`), say something to a source that is there (`kSay`) - is **asked and answered on the spot**: a call. So `run_command` returns what the command
-came to; a command block counts it. What stays held is a line that waits for Mojang (`access.md`, "Lines that wait"): that is seconds, and nobody may
-stand still for it.
+`Game::carry_out` is one command with one source. What it has another game do is **asked and answered on the spot**, a call: whom the line's selectors
+name there (`NamesThere`), its part of the command (`DeedThere`: the handler on those that are there, or on the level), what the line takes from
+there for everybody it is given to (`StacksThere`), what a player who is there is told (`Said`), what somebody who is there is called. So
+`run_command` returns what the command came to; a command block counts it. What stays held is a line that waits for Mojang (`access.md`, "Lines
+that wait"): that is seconds, and nobody may stand still for it.
 
-A command that is about targets in several dimensions is still run by each game on its own ones; the game that has the run adds up, and says
-the one sentence (`Commands::feedback`), in the order of the dimensions.
+- **Where the handler runs**: in every game that has somebody the command is about, in the order of the dimensions; where its level is, if that is
+  nobody; and if it is about its source's own entity (`Commands::self`), where that is. A line of the eight about who may come in is about what the
+  server has one of: the game that has the run does it, whatever its level.
+- A command that is about targets in several dimensions is run by each game on its own ones; the game that has the run adds up, and says
+  the one sentence (`Commands::feedback`, `cmd::Part`, `Game::say_parts`), in the order of the dimensions. What the line came to is the sum of
+  what their handlers returned, and a success if any was one.
+- **A handler waits for nobody.** What it says to who is elsewhere is put on a list (`Game::tell_elsewhere`) and said behind it.
+- Every game reads the line by itself (a value may hold a stack, whose components are a thread's: `item::Patches`), and keeps the last few it
+  read for others: the same line comes twice, for whom it names and for what it does to them.
+- What a worker's answer has to say to somebody elsewhere (a `/locate` that was asked for from another dimension) is said where the loop comes
+  to where commands are run (`Game::say_owed`): no command runs then, and the thread may be standing for another game.
 
 ### A run
 
 `ExecutionContext`, method by method (`server/commands/run.*`): the queue, the frames, the two limits, the callbacks. A run belongs to one game, the one it began in; a
 source in it may be anywhere:
 
-- **A source** has who is told (`CommandSource`) apart from who it is (`getEntity`): `execute as` changes the second alone. It has its level, its place,
-  its turn, its anchor, its permission level, whether it is silent, its callbacks. Its entity is named by its UUID and the game that has it.
+- **A source** (built: `cmd::Source`) has who is told (`CommandSource`: `told`, `ear`) apart from who it is (`getEntity`: `entity`, a handle, which names
+  its dimension): `execute as` changes the second alone. It has its level, its place, its turn, its anchor, its permission level, whether it is silent,
+  its callbacks. It holds nothing that is dear to copy: what its entity is called is asked where that is, when somebody is to read it
+  (`Game::shown_name`) - of one that this command took away, from a list that lasts as long as the run (`gone_names_`).
 - **A stage is carried out where what it asks about is**: a condition on blocks in the game of the source's level, one on an entity's data in the game that
   has the entity, a selector in every game that may have somebody. The rest - `align`, `anchored`, `positioned <pos>`, scores, storages, boss bars - needs nobody.
 - **The command itself** runs in the game of its source's level. A function's lines are the run's own to queue: only what they do goes anywhere.
@@ -120,6 +132,10 @@ silent source, a forked error); a queue keeps its memory. Vanilla on this machin
 ## Where this differs from vanilla
 
 - A line that waits for Mojang is held, and what stands behind it in a function goes on (`access.md`).
-- A game that stands is left out of a run.
+- A game that hangs is left out of a run.
 - Between two runs of two games there is an order, but nobody can say which: each takes the floor when it needs it, and a run that needs no floor waits for
-  nobody. What both write that is the server's one - scores, storages - each write whole.
+  nobody. What both write that is the server's one - scores, storages - each write whole. A run that waits for the floor in its middle may have the
+  other's done in its own dimension between two of its commands: two that want each other could not both be first.
+- What the server has one of and every game a copy (a game rule, a clock) is another in the other dimensions a loop after a run set it, also for the rest
+  of that run (`dimensions.md`, 4). Somebody a command sent to another dimension is in neither until then (1).
+- Who runs a line and is gone (`kill @s`, then more of the same function) is nobody to a selector; vanilla has the entity in its hand still.

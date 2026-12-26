@@ -393,15 +393,18 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
     const bool others = sign.editor != 0 && sign.editor != ents_.handle(pi);  // otherPlayerIsEditingSign
 
     // executeClickCommandsIfPresent: what the lines of that side do when clicked - if the sign
-    // may (allow_op_features), else a line over the hotbar saying that it may not.
+    // may (allow_op_features), else a line over the hotbar saying that it may not. (A command may take the sign away, and players
+    // out: of neither is anything read behind the first of them that was not looked up again - `who`.)
+    const entity::Handle who = ents_.handle(pi);
     const auto click_commands = [&] {
         const Side text = read_side(sign.text[side]);
+        const bool may = sign.allow_op;
         bool any = false, asked = false, heard = false;
         std::string command;
         for (const std::vector<u8>& line : text.line) {
             if (!click_action(line, command)) continue;
             any = true;
-            if (!sign.allow_op || command.empty()) continue;
+            if (!may || command.empty() || ents_.resolve(who) != pi) continue;
             // (What it does is not counted, as with one that is typed; that a client clicks is, and one that clicks more than
             // anybody can has no answer. Vanilla counts typed lines only.)
             if (!asked) asked = true, heard = may_be_loud(kLoudClick);
@@ -411,10 +414,10 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
             source.level = cmd::kGamemasters;
             source.x = pos.x + 0.5, source.y = pos.y + 0.5, source.z = pos.z + 0.5;
             source.yaw = source.pitch = 0;
-            source.silent = true;
+            source.told = cmd::Source::kNobody;  // CommandSource.NULL
             run_command(source, command.starts_with('/') ? std::string_view(command).substr(1) : std::string_view(command));
         }
-        if (any && !sign.allow_op)
+        if (any && !may)
             system_message(pi, text::Text::translatable("sign.click_actions_disabled").color(text::Color::kRed), true);
         return any;
     };
@@ -470,6 +473,7 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         if (applied) {
             sign_changed(data);
             click_commands();
+            if (UNLIKELY(ents_.resolve(who) != pi)) return Used::kSuccessServer;  // (who clicked is out, or has another row)
             award_stat(pi, stat::used(held.item()));
             game_event(events::kBlockChange, pos, pi, world_.block(pos.x, pos.y, pos.z));
             consume(pi, hand);  // itemStack.consume
@@ -478,8 +482,8 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
     }
     // ---- TRY_WITH_EMPTY_HAND: useWithoutItem, which is the main hand's
     if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
-    const bool ran = click_commands();
-    if (sign.waxed) {
+    const bool waxed = sign.waxed, ran = click_commands();
+    if (waxed) {
         play_sound(gen::sound::kBlockSignWaxedInteractFail, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
                    1.0f);
         return Used::kSuccessServer;

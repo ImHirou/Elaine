@@ -133,6 +133,14 @@ bool FloorEnd::carry_out(u32 answers_from, bool* answered) {
     return any;
 }
 
+bool FloorEnd::finish(u64 until_ns) {
+    if (!meanwhile_ || aside_) return false;
+    aside_ = true;
+    const bool any = meanwhile_(here_, until_ns);
+    aside_ = false;
+    return any;
+}
+
 void FloorEnd::doze(u32 seen) {
     base::Bell& bell = mail_.bell(owner_);
     if (floor_.spins()) {
@@ -157,14 +165,14 @@ void FloorEnd::listen() {
         const bool stays = floor_.state(owner_) == Floor::kListens;
         if (carry_out(0, nullptr)) continue;
         if (!stays) return;
-        if (meanwhile_ && meanwhile_(here_, 0)) continue;
+        if (finish(0)) continue;
         doze(seen);
     }
 }
 
 void FloorEnd::wait(u32 seen, u64 until_ns, bool meanwhile) {
     if (asked()) return listen();
-    if (meanwhile && meanwhile_ && meanwhile_(here_, until_ns)) return;
+    if (meanwhile && finish(until_ns)) return;
     mail_.bell(owner_).sleep_until(seen, until_ns);
 }
 
@@ -179,12 +187,14 @@ void FloorEnd::take() {
     has_ = true;
 }
 
+bool FloorEnd::is_there(u32 game) const {
+    if (floor_.state(game) == Floor::kGone) return false;
+    return LIKELY(gave_up_[game] == 0) || gave_up_[game] != u64{mail_.box(owner_).loops_of(game)} + 1;  // (it has moved since)
+}
+
 bool FloorEnd::reach(u32 game, u64 patience_ns) {
     if (game == owner_) return true;
-    if (game == 0 || game >= mail_.owners() || floor_.state(game) == Floor::kGone) return false;
-    Mail::Box& box = mail_.box(owner_);
-    const auto loops = [&] { return u64{box.loops_of(game)} + 1; };
-    if (UNLIKELY(gave_up_[game] != 0) && gave_up_[game] == loops()) return false;  // (it has not moved since)
+    if (game == 0 || game >= mail_.owners() || aside_ || !is_there(game)) return false;
     if (!has_ && listens_ == 0) take();
     // (Of one that listens: the game whose run this is waits for its answer, and carries out what it is asked.)
     if (floor_.holder() == game || floor_.state(game) == Floor::kListens) return true;
@@ -196,11 +206,11 @@ bool FloorEnd::reach(u32 game, u64 patience_ns) {
         const Floor::State state = floor_.state(game);
         if (state == Floor::kListens) break;
         if (state == Floor::kGone) return false;
-        if (meanwhile_ && meanwhile_(here_, 0)) continue;
+        if (finish(0)) continue;
         const u64 now = base::now_ns();
         if (now - began >= patience_ns) {
             if (!floor_.take_back(owner_, game)) continue;  // (it has come just now)
-            gave_up_[game] = loops();
+            gave_up_[game] = u64{mail_.box(owner_).loops_of(game)} + 1;
             return false;
         }
         bell.sleep(seen, std::min(kLookNs, patience_ns - (now - began)));
@@ -220,7 +230,7 @@ void FloorEnd::call(u32 game, Work work, void* what) {
         const u32 seen = bell.seen();
         const bool any = carry_out(game, &answered);
         if (answered) return;
-        if (any || (meanwhile_ && meanwhile_(here_, 0))) continue;
+        if (any || finish(0)) continue;
         doze(seen);
     }
 }

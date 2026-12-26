@@ -310,8 +310,11 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         };
         item_took_ = u.hand != 0 || only_takes_items(block.kind);  // (the off hand is asked useItemOn alone)
         put_out_of_hand_.reset();
+        const entity::Handle who = ents_.handle(pi);
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
         using_ = nullptr;
+        // (A sign's command may have taken players out, this one or one whose row it has now: the click is over.)
+        if (UNLIKELY(ents_.resolve(who) != pi)) return;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
         // (Whoever is none is told of: with the stack as it was before, "usedItemStack = itemStack.copy()".)

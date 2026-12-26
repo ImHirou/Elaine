@@ -214,9 +214,6 @@ struct Selector {
     // scores={foo=10,bar=1..5}: of each objective a score, and within that - asked of the scoreboard once for all whom the rest
     // of the selector names (Game::with_scores).
     std::vector<std::pair<std::string, Range>> scores;
-    // Whoever has those, sorted, where that was asked before: a line that waits for other dimensions is about who had them when
-    // it was typed (Game::run_line). Null: it is asked of the scoreboard as it is.
-    std::shared_ptr<const std::vector<std::string>> scored = nullptr;
 };
 
 // BlockStateParser's result: a block and the properties that were spelled out - or, for a
@@ -284,36 +281,45 @@ struct Error {
     enum Kind : u8 { kOther, kNoSelectorType } kind = kOther;
 };
 
-// Who runs a command: CommandSourceStack.
+// Who runs a command, and who is told what comes of it: CommandSourceStack, which keeps the two apart. (`execute as` makes
+// another the one that runs it, and tells who typed it as before.) A handler asks neither here: who it is, are Game::entity_of
+// and player_of, or Commands::self where it has to be somebody; what it has to say it says by Invocation.
 struct Source {
-    u32 player = kNone;  // index of the player; kNone: the console
-    u64 entity = 0;      // entity::Handle of that player, or of the cart (below); 0 for the console
-    u8 level = kAll;     // its permission level
-    // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
-    // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
-    u8 dimension = 0;
-    double x = 0, y = 0, z = 0;  // where "~" is
-    float yaw = 0, pitch = 0;    // where "^" points
-    std::string name;            // getTextName(): the player's name, "Server"
-    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments
-    // say is said by the player (player_chat) and not for it (disguised_chat).
-    bool signs = false;
-    // CommandSource.NULL: nobody hears what the command answers (a sign's click command).
-    bool silent = false;
-    // A command block that runs the line (BaseCommandBlock.createCommandSourceStack): its Gadget, where it stands -
-    // what it is told goes into its LastOutput (CloseableCommandBlockSource). kNone: no command block.
+    // ---- who is told: its CommandSource. It is of the dimension the line began in, whichever the command is run in.
+    enum Ear : u8 {
+        kNobody,   // CommandSource.NULL: a sign's, a lectern's, that of a command block that keeps no output
+        kConsole,  // MinecraftServer
+        kPlayer,   // ServerPlayer.commandSource: of `ear`
+        kBlock,    // BaseCommandBlock.CloseableCommandBlockSource: of the block below, into whose LastOutput it goes
+        kCart,     // ...of the cart with a command block `ear`
+    };
+    Ear told = kConsole;
+    bool silent = false;  // CommandSourceStack.silent (withSuppressedOutput): nothing is said, not even to who runs it
+    u64 ear = 0;          // an entity::Handle, which names its dimension (entity::handle_dimension)
+    Uuid ear_uuid{};      // of the player that is told, who typed it
+    // The command block that runs it, whether or not it keeps what it is told: its Gadget, and where that is.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
-    // ...or a cart with a command block (MinecartCommandBlock): `block` is its slot, `entity` who runs the line.
-    bool cart = false;
-    // The game its player, its block, the console is of - the one that carries out what it is answered
-    // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
-    // travels with its line (server/commands/errand.hpp) names it, and then says who it is without being looked up:
-    // its player's UUID, or its cart's, and its name as it is shown (CommandSourceStack.getDisplayName).
-    static constexpr u8 kHere = 0xFF;
-    u8 home = kHere;
+    u8 block_dimension = 0;
+
+    // ---- who it is: getEntity
+    u64 entity = 0;  // an entity::Handle; 0: nobody
     Uuid uuid{};
-    std::vector<u8> shown;
+    bool is_player = false;
+    // What it is called (its NamesProvider), where that is not what its entity is called: "Server", a command block's name,
+    // "Sign".
+    std::string name;
+
+    // ---- where it is, how it is turned, and what it may
+    u8 level = kAll;  // its permission level
+    // CommandSourceStack.getLevel, by the dimension's index. Where "here" is, while its entity may be somewhere else.
+    u8 dimension = 0;
+    bool from_eyes = false;      // getAnchor: where "^" and what turns to face something begin - its feet, or its eyes
+    double x = 0, y = 0, z = 0;  // where "~" is
+    float yaw = 0, pitch = 0;    // where "^" points
+    // CommandSigningContext: the line came as chat_command_signed, so what its message arguments say is said by the player who
+    // typed it (player_chat) and not for it (disguised_chat).
+    bool signs = false;
 };
 
 // One entity a selector named, as the game it is in knows it at that moment (server/commands/errand.hpp). What a
@@ -340,8 +346,26 @@ struct NamedList {
 };
 
 struct Invocation;
-// > 0: success, and how much of it; 0: nothing was done - say why with Invocation::fail.
+// What the command came to: the int that the lambda behind vanilla's `.executes` returns. One that has nothing to return because
+// it could not be done says so: Invocation::fail.
 using Handler = i32 (*)(Invocation& in);
+
+// What one of several games did of one line, for the one that has the run: it adds them up and says the one sentence there is
+// about all of it (Game::say_parts), in the order of the dimensions.
+struct Part {
+    // Commands::feedback: how many it did it to, a number summed beside that, and what is said - of one by its name, of more by
+    // their number (written as text::Text::kHole and kSumHole until all are known).
+    bool counted = false;
+    u32 count = 0;
+    i32 amount = 0;
+    text::Text single, multiple;
+    bool has_failed = false, has_none = false;  // what is said where nobody was counted, and where that sum is nought as well
+    text::Text failed, none;
+    // Invocation::success and fail, by the handler itself. What is wrong with the line is so in every game, and said once.
+    std::vector<std::pair<text::Text, bool>> said;  // (`broadcast`)
+    bool has_fault = false;
+    text::Text fault;
+};
 
 // One line being run: the arguments it gave, by the names of the registration.
 struct Invocation {
@@ -394,25 +418,19 @@ struct Invocation {
     bool failed = false;
 
     // ---- a line that is run for more than this game (server/commands/errand.hpp). `lists`: whom each of its selectors
-    // names, everywhere - set, a selector is not asked of this game's entities again. kWhole: this run says what
-    // it did. kVoice: it says it when `counts` other games have told how many they did it to. kQuiet: another game
-    // says it, and is told this one's count.
-    enum Share : u8 { kWhole, kVoice, kQuiet };
+    // names, everywhere - set, a selector is not asked of this game's entities again.
     std::vector<std::pair<const Selector*, const NamedList*>> lists;
     const NamedList* named_for(const Selector& sel) const {
         for (const auto& [which, list] : lists)
             if (which == &sel) return list;
         return nullptr;
     }
-    u8 share = kWhole;
-    u8 voice = 0, counts = 0;  // (the dimension of the voice)
-    u8 errand_from = 0;
-    u32 errand_id = 0;
-    bool reported = false;  // what was counted has been said, or is kept until it can be
-    // The stacks the line brings, where it is run by a game that cannot look for them itself (Errand::stacks).
+    // Several games do their part of the line, and this is where this one's is put. Null: the command is all this game's.
+    Part* part = nullptr;
+    // The stacks the line brings, found once for everybody (StacksThere).
     const std::vector<u8>* stacks = nullptr;
-    // The entity the command is about is its source's, which is in another dimension: nothing was done here,
-    // and the line goes there (Game::run_line).
+    // The entity the command is about is its source's, which is in another dimension: nothing was done here, and the command is
+    // run there (Game::carry_out).
     bool away = false;
 
   private:
@@ -536,6 +554,9 @@ text::Text error_context(std::string_view line, i32 cursor);
 // value outside a command. Each reads from line[cursor], moves the cursor, and returns false
 // with `err` set as vanilla's parser throws.
 bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinates& out, Error& err);
+// LocalCoordinates.apply: where "^1 ^2 ^3" is of who stands at `from` and looks along these angles - to the left, up, ahead -, in
+// floats and off vanilla's table of sines.
+void local_position(const double (&from)[3], float yaw, float pitch, const Coordinates& c, double out[3]);
 bool parse_selector(std::string_view line, u32& cursor, Type type, bool allow_selectors, Selector& out, Error& err);
 bool parse_block(std::string_view line, u32& cursor, bool predicate, BlockArg& out, Error& err);
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err);

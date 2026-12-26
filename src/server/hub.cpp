@@ -10,7 +10,6 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "proto/packets.hpp"
-#include "server/commands/errand.hpp"
 #include "server/note.hpp"
 #include "server/save/player_data.hpp"
 #include "text/text.hpp"
@@ -231,17 +230,6 @@ void Hub::read_mail(u32 game) {
                     break;
                 }
                 box_.send(to, MailKind::kCrossed, {}, std::move(parcel));
-                break;
-            }
-            // A command line between two games, or an answer to one: handed to the game it names.
-            case MailKind::kErrand: {
-                if (!parcel) break;
-                const u32 to = owner_of_dimension(static_cast<const Errand&>(*parcel).to);
-                if (to == kHub || to > games() || to == game) {
-                    LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
-                    break;
-                }
-                box_.send(to, MailKind::kErrand, {}, std::move(parcel));
                 break;
             }
             // A word of one game for another: to the one it names, to all the others, or to wherever the player

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "base/clock.hpp"
+#include "server/commands/command.hpp"
 #include "server/mail.hpp"
 
 using namespace server;
@@ -252,4 +253,30 @@ TEST(Floor, ARestLastsUntilItsMoment) {
     EXPECT_EQ(early, 0u);
     EXPECT_GT(woken, 50u);
     EXPECT_GE(base::now_ns() - began, 50'000'000u);
+}
+
+// ---------------------------------------------------------------------------- where a source is
+
+// LocalCoordinates.apply, to the bit: worked out over Mth's table of sines by a few lines of Python from the method in the jar.
+TEST(LocalCoordinates, GoAlongWhereOneLooksByVanillasSines) {
+    struct Case {
+        double from[3];
+        float yaw, pitch;
+        double left, up, ahead;
+        double at[3];
+    };
+    static constexpr Case kCases[] = {
+        {{8.5, 70.0, 8.5}, 0, 0, 0, 0, 5, {8.5, 70.0, 13.5}},
+        {{8.5, 70.0, 8.5}, 37.5f, -12.25f, 1, 2, 3, {0x1.f118dae360e89p+2, 0x1.225d2b10cf7eap+6, 0x1.6322ff5626394p+3}},
+        {{0, 0, 0}, -123.456f, 89.9f, -4.5, 0.25, 100, {0x1.6aa67b62634ecp+1, -0x1.8fff632719bb6p+6, 0x1.c2baa722a3056p+1}},
+        {{-1000.25, 64, 3e6}, 180, 45, 0, 0, 1, {-1000.25, 0x1.fa57d86800000p+5, 0x1.6e35fa57fbf00p+21}},
+    };
+    for (const Case& c : kCases) {
+        cmd::Coordinates coords;
+        coords.local = true;
+        coords.c[0].value = c.left, coords.c[1].value = c.up, coords.c[2].value = c.ahead;
+        double at[3];
+        cmd::local_position(c.from, c.yaw, c.pitch, coords, at);
+        for (u32 a = 0; a < 3; ++a) EXPECT_EQ(at[a], c.at[a]) << "yaw " << c.yaw << ", axis " << a;
+    }
 }

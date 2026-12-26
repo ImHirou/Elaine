@@ -92,9 +92,6 @@ enum class MailKind : u16 {
     // was between two games, and heard in neither - the game that has it says it to it alone. From a game, the
     // same record back, as a kick comes back: its player is not here.
     kFor,
-    // An Errand (server/commands/errand.hpp): a command line on its way between two games, or what one of them answers. A
-    // game to the hub, and the hub to the game the errand names.
-    kErrand,
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more

@@ -769,7 +769,7 @@ void Game::jump_to_entity(u32 pi, Uuid uuid) {
     // (server/commands/errands.cpp) - run for it with nobody told (TeleportCommand.performTeleport and this packet's
     // teleportTo differ in nothing a spectator would see: it flies, and the command takes a fall out of who does not).
     cmd::Source source = source_of(pi);
-    source.silent = true;
+    source.told = cmd::Source::kNobody;
     source.level = cmd::kGamemasters;  // (the packet asks no permission but being a spectator)
     run_command(source, "teleport " + text::uuid_string(uuid));
 }

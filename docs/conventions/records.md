@@ -289,17 +289,10 @@ once for each pair (`operation`), who wants all the scores of an objective stops
 overworld's state alone, and **what a loop walks is taken before the loop**: `for (x : Scoreboard::Held(b).tracked())` holds the mutex to the
 loop's end, since C++23. What is left are tens of milliseconds where a hundred thousand names have a score: a newcomer, `players set *`, the file.
 
-**The order of lines.** With somebody in another dimension a line may wait for that game's answer (`dimensions.md`, "Commands"), and one behind
-it may not. A line about the scores of players waits for nobody, if its selector asks only what the list of who is online says (`roster_says`:
-name, game mode, type, `scores`): it is done in its turn. One that waits, and is about something else - `/give @a[scores={coins=10..}]` - is
-about who had them when it was typed (`Selector::scored`): the line behind it that takes the coins has been done by the time it is. One about
-scores that has to wait - `@e`, a tag, a level - asks for them again as it is run, behind the lines that wait ahead of it. That is what
-`dimensions.md`'s difference 5 leaves: such a line writes later than one that was typed behind it.
-
-**Who dies while a line that names it is on its way** (`Game::named_for_another`, `named_is_gone`, `strike_named`): the line would write a score,
-or a team, by the UUID of nobody, for ever. So a game remembers whom it has named for such a line, for as long as that may wait, and strikes off
-again whoever went meanwhile. Whatever takes an entity out of the world for good says `named_is_gone`, first of all - before it asks
-`knows_uuids()`, which the line has yet to make true.
+**The order of lines.** A line is done when it is answered, whichever dimensions it is about (`command-execution.md`): one about the scores of
+somebody who is elsewhere, and the one behind it, are done in the order they were typed, and nobody that is named dies between the
+naming and the writing. One about the scores of players needs nobody to stand still for it, if its selector asks only what the list of who is
+online says (`roster_says`: name, game mode, type, `scores`).
 
 **Several changes of one score** are one packet to who has heard none of them: a `set_score` behind which another of the same score is
 written is marked dead, and passed over. Vanilla sends each. A client that shows a score shows the last either way; who counts packets sees

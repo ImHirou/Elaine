@@ -131,8 +131,11 @@ class FloorEnd {
     // ---- a run that needs another game
     // That game stands and does what it is told, now and until the run is over. False: it has left, or hangs, and nothing is done
     // there. May take the floor first, and while another game has it this one listens: whatever its caller has found out about
-    // its own world may be otherwise behind it.
+    // its own world may be otherwise behind it. (Nor is anybody reached out of `meanwhile`: this thread may stand for another
+    // game then, which waits for it.)
     bool reach(u32 game, u64 patience_ns = kPatienceNs);
+    // It has not left, nor been given up and stood still since.
+    bool is_there(u32 game) const;
     // `work`, there, on what was reached: it is done when this returns.
     void call(u32 game, Work work, void* what);
     // The run is over: every game that stood for it goes on, and the floor is the next one's.
@@ -146,6 +149,7 @@ class FloorEnd {
   private:
     void take();
     void doze(u32 seen);
+    bool finish(u64 until_ns);
     bool carry_out(u32 answers_from, bool* answered);
 
     Mail& mail_;
@@ -155,6 +159,7 @@ class FloorEnd {
     const Meanwhile meanwhile_;
     bool has_ = false;
     u32 listens_ = 0;
+    bool aside_ = false;        // it takes what its workers have finished
     std::vector<u64> gave_up_;  // by owner: its count of loops when it was given up, and one; 0: it was not
 };
 

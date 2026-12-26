@@ -20,11 +20,12 @@ Text reason_message(const Ban& ban) {
     return ban.has_reason ? Text::literal(kept_text(ban.reason)) : tr("multiplayer.disconnect.banned.reason.default");
 }
 
-Ban new_ban(const Invocation& in, const Uuid& key, std::string_view who, const std::string* reason) {
+// `by`: who bans, as a text has it (CommandSourceStack.getTextName).
+Ban new_ban(std::string_view by, const Uuid& key, std::string_view who, const std::string* reason) {
     Ban ban;
     ban.key = key;
     ban.who = who;
-    ban.source = kept_text(in.source.name);  // getTextName
+    ban.source = kept_text(by);
     if (reason) ban.has_reason = true, ban.reason = kept_text(*reason);
     ban.created_ms = wall_ms();
     return ban;
@@ -91,22 +92,25 @@ std::string_view Game::Gate::stranger(Game& g, const cmd::Parsed& parsed, usize 
 }
 
 bool Game::Gate::too_many(const Game& g, const Uuid& who) {
-    const auto n = std::count_if(g.held_.begin(), g.held_.end(), [&](const Held& h) { return h.in_turn && h.who == who; });
+    const auto n = std::count_if(g.held_.begin(), g.held_.end(), [&](const Held& h) { return h.who == who; });
     return static_cast<usize>(n) >= (who == Uuid{} ? kMostOfConsole : kMostWaiting);
 }
 
-// In vanilla nothing comes between a line and its running: the server waits for Mojang. Here its player may be banned meanwhile,
-// or no operator any more. One that has only gone is as good as one that is here: in vanilla the line was done before it could
-// go. (The console stays what it is, and so does a command block, whose level is a setting's.)
+// In vanilla nothing comes between a line and its running: the server waits for Mojang. Here its player - who typed it, whoever
+// `execute as` has run it - may be banned meanwhile, or no operator any more. One that has only gone is as good as one that is
+// here: in vanilla the line was done before it could go. (The console stays what it is, and so does a command block, whose level
+// is a setting's.)
 bool Game::Gate::still_may(Game& g, Held& held) {
     cmd::Source& source = held.source;
-    if (source.player == cmd::kNone) return true;
+    if (source.told != cmd::Source::kPlayer) return true;
+    const Roster::Row* row = g.others_.who(held.who);
+    const u32 pi = g.ents_.find(held.who);
+    const bool here = pi < g.players_.size(), online = row || here;
+    const std::string name = here ? g.players_[pi].name : row ? row->name : held.name;
     const auto dropped = [&](const char* why) {
-        LOG_WARN("not done, for %s %s: /%s", source.name.c_str(), why, held.line.c_str());
+        LOG_WARN("not done, for %s %s: /%s", name.c_str(), why, held.line.c_str());
         return false;
     };
-    const Roster::Row* row = g.others_.who(held.who);
-    const bool online = row || g.ents_.find(held.who) < g.players_.size();
     const i64 now = wall_ms();
     if (g.access_.banned(held.who, now) || g.access_.banned_address(held.address, now))
         return dropped("has been banned meanwhile");
@@ -115,18 +119,16 @@ bool Game::Gate::still_may(Game& g, Held& held) {
     if (level == 0 && !online) return dropped("has left, and is no operator any more");
     if (level < source.level) {
         // (With none left it is no command to its player, who is told so - as of one that is typed behind the `/deop`.)
-        LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", source.name.c_str(),
-                 held.line.c_str());
+        LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", name.c_str(), held.line.c_str());
         source.level = level;
     }
     // Nobody is where it was typed to be told what comes of it: that goes where the console's goes - to the log, and to the
     // operators, under the name of who typed it.
-    if (g.remote(source) ? !row || row->dimension != source.home : g.player_of(source) == kNone) {
-        LOG_INFO("%s typed this and has %s since: /%s", source.name.c_str(), online ? "gone to another dimension" : "left",
+    if (g.ents_.resolve(source.ear) == kNone) {
+        LOG_INFO("%s typed this and has %s since: /%s", name.c_str(), online ? "gone to another dimension" : "left",
                  held.line.c_str());
-        source.player = cmd::kNone;
-        source.entity = 0;
-        source.home = cmd::Source::kHere;
+        source.told = cmd::Source::kConsole;
+        if (source.entity == source.ear) source.entity = 0, source.is_player = false, source.name = name;
     }
     return true;
 }
@@ -216,7 +218,7 @@ i32 Game::Gate::ban(Invocation& in, const std::string* reason) {
     i32 count = 0;
     for (const Profile& player : players) {
         if (g.access_.banned(player.uuid, wall_ms())) continue;
-        Ban ban = new_ban(in, player.uuid, player.name, reason);
+        Ban ban = new_ban(g.text_name(in.source), player.uuid, player.name, reason);
         const Text why = reason_message(ban);
         put(g, Setting::kBanned, std::move(ban));
         ++count;
@@ -244,7 +246,7 @@ i32 Game::Gate::ban_ip(Invocation& in, const std::string* reason) {
     std::vector<const Online*> players;  // getPlayersWithAddress
     for (const Online& p : all)
         if (p.address == address) players.push_back(&p);
-    Ban ban = new_ban(in, address, ip, reason);
+    Ban ban = new_ban(g.text_name(in.source), address, ip, reason);
     const Text why = reason_message(ban);
     put(g, Setting::kBannedIp, std::move(ban));
     in.success(tr("commands.banip.success").arg(ip).arg(why));

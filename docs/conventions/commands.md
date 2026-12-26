@@ -3,21 +3,33 @@
 One `Registry::add` line per way of writing the command, in the words and the order of
 vanilla's class in `net.minecraft.server.commands` (the client reads the tree too); the handler is a
 static function of `Game::Commands` (`server/commands/commands.cpp`) and answers only through `Invocation::success`
-/ `fail` with `Text::translatable(<vanilla's key>)`. An argument type vanilla has and this server lacks is
+/ `fail` with `Text::translatable(<vanilla's key>)`. **What it returns is what the lambda behind `.executes` returns**: a command
+block, `execute store`, `return run` go by it. An argument type vanilla has and this server lacks is
 a parser in `command_args.cpp` written from its class, error keys and cursors included. What a command
-cannot do yet is refused in words of our own, never half done. **A handler is run by one dimension's game on
-what is there - and a line may be run by several** (`dimensions.md`, "Commands"; `server/commands/errands.cpp`): whom a
+cannot do yet is refused in words of our own, never half done.
+
+**A handler is run by one dimension's game on what is there - and a line may be run by several**, one after the other, while all of
+them stand still (`command-execution.md`; `server/commands/errands.cpp`): whom a
 selector names may be in any dimension, so a handler takes its targets only from `Commands::entities`, `players`,
 `entity`, `one_player` (those of them that are here, as slots) and `self`; reads somebody it is not about - a
 destination, what somebody is turned to face - with `Commands::entity_read` (a `cmd::Named`: where it stands, how it
 is turned, what it is called, wherever it is), and an argument that is only read is entered by its name in
 `Game::selectors_of`; says "did it to N" through `Commands::feedback(in, count, single, multiple(n), failed)` and in
 no other way (one sentence for all the games that ran the line: a sentence built by hand counts one dimension);
-asks the size of a selector's whole list, not of its own slots, where that decides what is said; and reads the
-command's level from `in.source.dimension`, never from the game it happens to run in. Its source may be of another
-game (`Game::remote`): it is answered through `Invocation` / `command_success` alone, and named by
-`Source::shown`. A handler never looks a player up by walking `players_` to speak of the server: who is online is
-`players_` and `others_` (`/list`, `/op`).
+asks the size of a selector's whole list, not of its own slots, where that decides what is said (`Commands::given`); and reads the
+command's level from `in.source.dimension`, never from the game it happens to run in. A handler never looks a player up by walking
+`players_` to speak of the server: who is online is `players_` and `others_` (`/list`, `/op`).
+A handler that is about what two dimensions have at once (blocks copied from one into the other) has the other game do its half:
+`Game::have(dimension, work, what)` - a function of its own and a struct of plain things, done when it returns; what it had found of its
+own world is looked up again behind that.
+
+**Who runs a line, and who is told, are two** (`cmd::Source`, `CommandSourceStack`): `execute as` changes the first alone. A handler asks
+`Game::entity_of(in.source)` / `player_of` for who it is (a row; none: nobody, or somewhere else), `Commands::self` where it is about
+them (`getEntityOrException`, `getPlayerOrException`, with their errors), `text_name` and `shown_name` for what it is called (`getTextName`,
+`getDisplayName`: also of one that is elsewhere, or that this very command has taken away), and says what it has to say by `Invocation` - or by
+`command_message` and `command_chat` where vanilla says `sendSystemMessage`, `sendChatMessage`: those go to the player who *runs* it, and only
+where that is none to who is told. It never reads who is told out of the source. Where "^" begins and what `facing` turns from is the
+source's anchor (`from_eyes`): `Commands::position` and `Game::look_at` ask it.
 `/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
 So is `/scoreboard` about scores and `/team` about teams: whose, an argument of the type `score_holder(s)` says, and `score_holders()`
@@ -25,7 +37,7 @@ So is `/scoreboard` about scores and `/team` about teams: whose, an argument of 
 by its tag (`records.md`, "A score in a text").
 `/item ... from` reads more of whom it names than a `cmd::Named` says, and gives it to others: what lies in their slots comes with the
 answer (`Named::stacks`), the game that has the line puts it together - a block's too, and through the modifier - and sends it with the
-line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
+line (`StacksThere`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
 once. Where "nobody was counted" is two failures (nobody has the slot, nobody took it), the second sum of `feedback` tells them apart
 (`amount`, `none`).
 Where the order of the players shows - `/list`, a selector that is not bound to one
@@ -55,23 +67,20 @@ as `SharedSuggestionProvider.suggest` does. **A command that names somebody who 
 <dimension>` at `execute` (`cmd::Chain` says which). What such a node does to the source is done in
 `Game::read_line`, before the command behind it runs and in the order of the line - a handler is given the nodes
 behind the last of them, and a `cmd::Source` whose `dimension` may be another than its game's: then the line is
-sent to that dimension's game and run there (`Errand::kRun`) - but for the handlers `Game::reaches_across` lists,
-which do something of their own with a level that is not theirs (`/teleport` sends its targets there). The rest of
-`/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
+run there. The rest of `/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
 
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
 `commands.cpp` - `tools/ci/checks.sh` fails on a list that is stale. (`/execute` is there in part - `r.redirect` -
 and the list, which knows done and not done, does not have it.)
 
-Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` / `command_failure`, which follow
+What a source is told is `Game::command_success` / `command_failure`, which follow
 `CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
 `command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
-(`/version`). A source that is a command block (`Source::block` and where it stands)
-has what it is told written into the block's `LastOutput` (server/blocks/command_blocks.cpp); a `silent` source is told
-nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
-`Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
-or sent on for another dimension has not succeeded yet when it returns, and is counted as none. **A game rule** is a row of
+(`/version`). A command block that is told (`Source::kBlock`, `kCart`)
+has it written into its `LastOutput` (server/blocks/command_blocks.cpp); of a sign, and of a command block that keeps no output,
+nobody is (`CommandSource.NULL`: `Source::kNobody`). `Game::run_command` returns what the line came to (`Outcome`): a handler that called
+`Invocation::fail` did not succeed (vanilla's CommandSyntaxException) - a command block counts that. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
 `Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all.
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with

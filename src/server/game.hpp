@@ -792,7 +792,7 @@ class Game {
     Arrival exact_arrival(u32 pi, double x, double y, double z, u32 relatives, float yaw, float pitch) const;
     void take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival);
     void drop_camera(u32 pi);
-    // What another game says that is no command's (server/note.hpp): this loop's, run behind the errands.
+    // What another game says that is no command's (server/note.hpp): this loop's, run behind the console's lines.
     void send_note(const Note& note, std::span<const u8> tail);
     void run_notes(bool stopping = false);
     void on_pull(Note note);
@@ -875,7 +875,10 @@ class Game {
     // makes and changes that has a size is this player's to pay for when it is copied to those who look (entity/purses.hpp).
     void set_acting(u32 pi) {
         acting_ = pi;
-        const entity::Handle who = pi == kNone ? 0 : ents_.handle(pi);
+        set_payer(pi == kNone ? 0 : ents_.handle(pi));
+    }
+    void set_payer(entity::Handle who) {
+        pays_ = who;
         tracker_.set_acting(who);
         world_.set_acting(who);
     }
@@ -894,6 +897,7 @@ class Game {
     bool may_be_loud(u32 weight = 1) { return LIKELY(acting_ >= players_.size()) || count_loud(players_[acting_], weight); }
     bool count_loud(Player& p, u32 weight);
     u32 acting_ = kNone;  // the player whose packet is being handled, and no command of its
+    entity::Handle pays_ = 0;
     void keep_for_arrival(u32 pi, const u8* body, u32 n);
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
@@ -3877,10 +3881,58 @@ class Game {
     // ---- commands (server/commands/commands.cpp)
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
-    bool run_command(const cmd::Source& source, std::string_view line);
+    Outcome run_command(const cmd::Source& source, std::string_view line);
     void run_console();
 
-    // ---- a line that reaches into another dimension (server/commands/errands.cpp; server/commands/errand.hpp says how)
+    // ---- what is done in several dimensions as one (server/floor.hpp)
+    // The other games that this one needs stand still for as long as one of these is there: a command line is one, and so is
+    // whatever else has more than one thing done elsewhere that nothing may come between. The last of them lets the floor go.
+    struct InOneGo {
+        explicit InOneGo(Game& g) : g_(g) { ++g_.in_one_go_; }
+        ~InOneGo() {
+            if (--g_.in_one_go_ != 0 || g_.floor_.listens()) return;  // (it is a part of another game's)
+            g_.floor_.let_go();
+            g_.gone_names_.clear();
+        }
+        InOneGo(const InOneGo&) = delete;
+        InOneGo& operator=(const InOneGo&) = delete;
+
+      private:
+        Game& g_;
+    };
+    u32 in_one_go_ = 0;
+    // `work(that game, what)`, over there and now: what it was to do is done when this returns. False, and nothing was done: that
+    // dimension does not tick. `what` is the caller's: plain things and bytes, of which nothing is a row, a handle to be looked
+    // up there, a stack or a pool's buffer (FloorEnd::Work). No mutex is held by who calls this, and what it had found out about
+    // its own world is looked up again behind it: another game's command may have been done here while this one waited for the
+    // floor.
+    template <class T>
+    bool have(u32 dimension, void (*work)(Game& there, T& what), T& what) {
+        if (dimension == dimension_) return work(*this, what), true;
+        struct Asked {
+            void (*work)(Game&, T&);
+            T* what;
+        } asked{work, &what};
+        return call_there(
+            dimension,
+            [](void* there, void* at) {
+                const Asked& a = *static_cast<const Asked*>(at);
+                const ForAnother doing(*static_cast<Game*>(there));
+                a.work(*static_cast<Game*>(there), *a.what);
+            },
+            &asked);
+    }
+    bool call_there(u32 dimension, FloorEnd::Work work, void* what);
+    // What this game does for another is nobody's here: not the player's whose packet it may stand in the middle of.
+    struct ForAnother {
+        explicit ForAnother(Game& g);
+        ~ForAnother();
+        Game& g_;
+        const u32 acting_;
+        const entity::Handle pays_;
+    };
+
+    // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
     // One selector of a line, as its place in the line has it.
     struct LineSelector {
         cmd::Selector* sel = nullptr;
@@ -3894,107 +3946,106 @@ class Game {
         // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
         const SlotSource* from = nullptr;
     };
-    // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
-    struct Share {
-        const std::vector<cmd::NamedList>* named = nullptr;
-        u8 share = cmd::Invocation::kWhole;
-        u8 voice = 0, counts = 0;
-        u8 from = 0;
-        u32 id = 0;
-        const std::vector<u8>* stacks = nullptr;  // Errand::stacks
-    };
-    // A line whose selectors are asked of other games, until every one has answered (kFound).
+    // A line about who may come in (Gate::in_turn) that waits for Mojang to say whose a name is, or behind one that does: they
+    // are run in the order they were typed, whoever typed them.
     struct Held {
-        u32 id = 0;
         cmd::Source source;
         std::string line;
-        u32 waits = 0;  // a bit for each dimension that has not answered
-        u64 since_ms = 0;
-        std::vector<cmd::NamedList> found[kDimensionCount];
-        std::vector<std::shared_ptr<const std::vector<std::string>>> scored;  // Errand::scored
-        bool sent = false;  // the other games have been asked: what is left is run_found
-        // A line about who may come in (Gate::in_turn): those are run in the order they were typed, whoever typed them. The
-        // first of them waits for what it asks itself, the rest behind it.
-        bool in_turn = false;
-        // It names somebody whom only Mojang knows: what it was asked (Names::ask), and of whom. Run when that is answered.
-        u64 question = 0;
+        u64 question = 0;  // what was asked (Names::ask), and of whom; 0: nothing, it stands behind another
         std::string asked;
         // Who typed it, wherever that player is by now; nobody: the console, a command block.
         Uuid who{};
         Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
+        std::string name;
     };
-    // What the voice's handler counted, until the other games' counts are in (kActed).
-    struct Report {
-        u8 from = 0;
-        u32 id = 0;
-        cmd::Source source;
-        u32 count = 0, own = 0, waits = 0;  // of all so far; of this game; the games that have not said
-        u32 amount = 0;                     // what is summed beside the count, of all so far (text::Text::kSumHole)
-        u64 since_ms = 0;
-        text::Text single, multiple;  // (multiple: with text::Text::kHole where the count goes)
-        std::vector<u8> one;          // what another game would say of the one it counted
-        bool has_failed = false, has_none = false;
-        text::Text failed;  // what is said when nobody was counted, if that is a failure
-        text::Text none;    // ...and where what is summed is nought too, if that is another
-    };
-    bool remote(const cmd::Source& source) const { return source.home != cmd::Source::kHere && source.home != dimension_; }
     bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
                    bool say);
     void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
     // `asked`: whom it names has been asked for (Held::question), and is not again.
-    bool run_line(const cmd::Source& source, std::string_view line, const Share* share, bool asked = false);
-    bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
-                    const std::vector<LineSelector>& selectors, const Share* share);
+    Outcome run_line(const cmd::Source& source, std::string_view line, bool asked = false);
+    bool waits_its_turn(const cmd::Source& source, std::string_view line, const cmd::Parsed& parsed, usize first);
+    Outcome carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alone);
+    void act(cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, DeedThere& deed);
+    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
+    void name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
+                         std::vector<cmd::NamedList>& named);
     bool brings_stacks(const cmd::Parsed& parsed, usize first) const;
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
-    cmd::Invocation invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
-                               const std::vector<LineSelector>& selectors, const Share* share);
+    cmd::Invocation invocation(const cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, const DeedThere& deed);
     void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
-    void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
-    void run_errands();
-    void on_errand(Errand& e);
-    // Whom of this game, that are no players, another game's line may give a score or a team yet, by their UUIDs. Whatever
-    // strikes off somebody who is gone for good says so (named_is_gone), and strike_named does it once more behind that line.
-    struct NamedAway {
-        u64 until_ms = 0;
-        bool gone = false;
+    // ...and what another game has this one do of it.
+    static void find_there(Game& g, NamesThere& ask);
+    static void stacks_there(Game& g, StacksThere& ask);
+    static void do_there(Game& g, DeedThere& deed);
+    static void say_there(Game& g, Said& said);
+    // The lines that others had read here: one comes twice as a rule, for whom it names and for what it does to them.
+    struct ReadLine {
+        std::string line;
+        u8 level = 0;
+        u32 version = 0;  // Registry::version
+        u32 uses = 0;     // somebody goes by it now
+        cmd::Parsed parsed;
     };
-    std::unordered_map<Uuid, NamedAway, UuidHash> named_away_;
-    u64 strikes_at_ms_ = 0;
-    void named_for_another(const cmd::NamedList& list);
-    void named_is_gone(const Uuid& who);
-    void strike_named();
-    void run_found(Held& held);
-    void carry_on(Held held);
+    struct LineRead;
+    std::vector<std::unique_ptr<ReadLine>> lines_read_;
+    // What a source is told that is in another dimension. While a command runs it is put here, and said behind the command: a
+    // handler waits for nobody. Null: no command runs, and it is owed (say_owed) until the loop comes to where commands are run.
+    std::vector<Said>* saying_ = nullptr;
+    std::vector<Said> owed_words_;
+    struct Saying;
+    void tell_elsewhere(Said&& said);
+    void say_all(std::vector<Said>& said);
+    void say_owed();
+    // The lines that wait for Mojang.
+    std::vector<Held> held_;
+    void run_held();
     // The server stops: the lines about who may come in that wait are done as far as they can be without anybody else's answer,
     // and the log has the rest.
     void run_last_lines();
     void not_done(const cmd::Source& source, std::string_view line);
-    void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
-    void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount,
-                 const text::Text* none = nullptr);
-    void relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
-                    const text::Text* target);
-    void say_report(Report& report);
-    std::vector<std::unique_ptr<Errand>> errands_in_;  // this loop's mail, until the console's lines are run
-    std::vector<Held> held_;
-    std::vector<Report> reports_;
-    u32 errand_ids_ = 0;
+    // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
+    // CommandSourceStack.getEntity and getPlayer, as rows; kNone: it is nobody (or, of the second, no player) - or it is
+    // `elsewhere`, or has gone since.
+    u32 entity_of(const cmd::Source& source) const;
     u32 player_of(const cmd::Source& source) const;
-    u32 entity_of(const cmd::Source& source) const;  // ...or the cart whose command block runs it
+    bool elsewhere(const cmd::Source& source) const;
+    u32 told_in(const cmd::Source& source) const;
+    // getTextName, getDisplayName, and Entity.getEyeHeight of its entity - wherever that is, or was when the command took it
+    // away.
+    std::string text_name(const cmd::Source& source);
+    text::Text shown_name(const cmd::Source& source);
+    float eyes_of(const cmd::Source& source);
+    struct Called {
+        std::string plain;
+        text::Text shown;
+        float eyes = 0;
+    };
+    struct CalledThere {
+        const cmd::Source* source = nullptr;
+        Called called;
+    };
+    Called called(const cmd::Source& source);
+    static void called_there(Game& g, CalledThere& ask);
+    static void block_called_there(Game& g, CalledThere& ask);
+    entity::Handle running_as_ = 0;  // the entity a command is being run by; 0: none, or by nobody
+    std::vector<std::pair<entity::Handle, Called>> gone_names_;
+    void remember_name(u32 row);
     void send_commands(u32 pi);
     void send_permission_level(u32 pi);
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
     void command_message(const cmd::Source& source, const text::Text& message);
+    void command_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
+                      const text::Text* target);
+    void to_its_ear(const cmd::Source& source, const text::Text& message);
     // ---- /locate (server/commands/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {
@@ -4043,8 +4094,7 @@ class Game {
     Seat carried(u32 row, u32 vehicle) const;
     bool perform_teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
-    static bool reaches_across(cmd::Handler run);
-    void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
+    void look_at(u32 row, double x, double y, double z, bool from_eyes, u32 at_slot = kNone, bool at_eyes = false);
     void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/save/entity_tags.cpp)
@@ -5343,9 +5393,9 @@ class Game {
     void command_block_record(u32 gadget, base::ByteBuf& out) const;
     void load_command_block(proto::BlockPos pos, nbt::Tag tag, bool in_world);
     void command_block_from_stack(proto::BlockPos pos, const ItemStack& stack);
-    // The BaseCommandBlock a source is of: a block's, a cart's (cmd::Source::cart) - null once that is gone.
+    // The BaseCommandBlock that is told what its command says: a block's, a cart's - null once that is gone.
     CommandBlockState* command_block_of(const cmd::Source& source);
-    text::Text command_block_name(const cmd::Source& source) const;
+    text::Text command_block_name(const cmd::Source& source);
     void command_block_said(const cmd::Source& source, const text::Text& message);
     void command_block_schedule(proto::BlockPos pos);
     void command_block_set_automatic(proto::BlockPos pos, bool automatic, bool in_world);
