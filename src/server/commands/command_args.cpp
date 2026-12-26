@@ -1341,9 +1341,10 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
 
 namespace {
 
-// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is
-// then that name and nothing else, and what is behind it is found when the line runs -, or one written out as its codec reads it,
-// which says what is wrong in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
+// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is then
+// that name and nothing else, and what is behind it is found when the line runs -, or one written out as its DIRECT_CODEC reads
+// it: which has no name in quotes, but for a modifier and a slot source (each a list of one, then). What is wrong is said in words
+// of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
 template <class T, class Read>
 bool resource_or_id(Reader& r, const packs::Library* packs, LootRegistry registry, Read&& read, std::shared_ptr<const T>& out,
                     Error& err) {
@@ -1374,6 +1375,8 @@ bool resource_or_id(Reader& r, const packs::Library* packs, LootRegistry registr
     LootReading reading{there, why};
     if (doc.parse(tag, nbt::Form::kNameless, kNested) != nbt::Error::kNone)
         why = "It is nested deeper than this server reads";
+    else if (doc.root().type == nbt::kString && !std::is_same_v<T, ItemModifier> && !std::is_same_v<T, SlotSource>)
+        why = "A name is written without quotes";
     else if (read(reading, doc.root(), *made))
         return out = std::move(made), true;
     err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));

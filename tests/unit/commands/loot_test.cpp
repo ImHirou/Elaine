@@ -167,6 +167,12 @@ TEST(LootReading, SaysWhatIsWrong) {
     EXPECT_EQ(no("{pools:[{rolls:1,entries:[{type:loot_table,value:'a:b'}]}]}", cmd::Type::kLootTable).substr(0, begins.size()),
               begins);
     EXPECT_EQ(no("{", cmd::Type::kLootTable).find(begins), std::string::npos);  // SNBT's own complaint
+    // DIRECT_CODEC, by which a line's value is read, has no names: they are written without quotes. (In what is written out they
+    // have them; and of a modifier a name in quotes is a list of one.)
+    EXPECT_EQ(no("\"minecraft:blocks/dirt\"", cmd::Type::kLootTable).substr(0, begins.size()), begins);
+    EXPECT_EQ(no("\"minecraft:tool/can_shear\"", cmd::Type::kLootPredicate).substr(0, begins.size()), begins);
+    EXPECT_EQ(no("\"minecraft:brewing/uses_default\"", cmd::Type::kIntProvider).substr(0, begins.size()), begins);
+    EXPECT_TRUE(read("{type:inverted,term:\"minecraft:tool/can_shear\"}", cmd::Type::kLootPredicate, v, why)) << why;
     ASSERT_TRUE(read("blocks/stone", cmd::Type::kLootTable, v, why));
     EXPECT_EQ(v.text, "minecraft:blocks/stone");
     ASSERT_TRUE(read("{}", cmd::Type::kLootTable, v, why));
@@ -305,6 +311,7 @@ TEST(LootNumbers, OfFloats) {
     EXPECT_EQ(c.part("{type:truncate,input:-2.7}"), -2.0f);
     EXPECT_EQ(c.part("{type:floor,input:-2.2}"), -3.0f);
     EXPECT_EQ(c.part("{type:ceil,input:2.2}"), 3.0f);
+    EXPECT_EQ(c.part("{type:ceil,input:3000000000.0f}"), 2147483648.0f);  // "(int) Math.ceil((double) v)": the most an int is
     EXPECT_EQ(c.part("{type:from_int,input:{type:add,inputs:[1,2]}}"), 3.0f);
     EXPECT_EQ(c.part("{type:cos,input:0}"), 1.0f);
     EXPECT_TRUE(std::isinf(c.part("{type:div,left:1,right:0}")));
@@ -363,6 +370,19 @@ TEST(LootConditions, OfABlockAndATool) {
     EXPECT_TRUE(c.holds("{type:match_block,blocks:'#logs',state:{axis:y}}"));
     EXPECT_FALSE(c.holds("{type:match_block,blocks:'#logs',state:{axis:x}}"));
     EXPECT_FALSE(c.holds("{type:match_block,nbt:{a:1}}"));
+    // A range goes by compareTo, and a Direction's is its ordinal: down, up, north, south, west, east.
+    const u32 barrel = world::block_of(proto::gen::block::kBarrel);
+    std::string between;
+    for (u32 i = 0; i < world::block_info(barrel).state_count; ++i) {
+        c.ctx.state = static_cast<world::BlockState>(world::block_info(barrel).first_state + i);
+        const world::BlockProperty facing = world::block_property(barrel, 0);
+        ASSERT_EQ(facing.name, "facing");
+        const std::string is(facing.values[i / facing.stride % facing.values.size()]);
+        if (c.holds("{type:match_block,state:{facing:{min:north,max:west}}}") && between.find(is) == std::string::npos)
+            between += is + " ";
+    }
+    EXPECT_EQ(between, "north south west ");
+    c.ctx.state = proto::gen::block::kOakLog;
     c.level.block_nbt = "{a:1,b:2}", c.ctx.has_entity = true;
     EXPECT_TRUE(c.holds("{type:match_block,nbt:{a:1}}"));
     EXPECT_FALSE(c.holds("{type:match_tool}"));

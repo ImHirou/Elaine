@@ -715,9 +715,16 @@ bool read_state(LootReading& r, nbt::Tag in, StateFilter& out) {
 }
 
 // Property.getValue, and what compareTo makes of two of its values: their places in this order. Less than nought: it has none
-// of that name. (`value`: of a number, anything Integer.parseInt reads as it.)
+// of that name. (`value`: of a number, anything Integer.parseInt reads as it.) That is the order they are written down in, but of
+// a Direction's: BlockStateProperties.FACING has them as north, east, south, west, up, down, and an enum compares its ordinals.
 template <class Values>
 i32 place_of(const Values& values, std::string_view value) {
+    static constexpr std::string_view kDirections[] = {"down", "up", "north", "south", "west", "east"};
+    const auto direction = [](std::string_view s) { return std::find(std::begin(kDirections), std::end(kDirections), s); };
+    if (std::all_of(values.begin(), values.end(), [&](std::string_view v) { return direction(v) != std::end(kDirections); }))
+        return std::find(values.begin(), values.end(), value) == values.end()
+                   ? -1
+                   : static_cast<i32>(direction(value) - std::begin(kDirections));
     const auto number = [](std::string_view s, i32& n) {
         if (s.starts_with('+')) s.remove_prefix(1);
         const auto end = std::from_chars(s.data(), s.data() + s.size(), n);

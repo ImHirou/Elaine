@@ -335,10 +335,8 @@ i32 java_round(float v) {
 i32 java_int(float v) {
     return v != v ? 0 : v >= 2147483648.0f ? INT32_MAX : v <= -2147483648.0f ? INT32_MIN : static_cast<i32>(v);
 }
-i32 ceil_of(float v) {  // Mth.ceil(float)
-    const i32 i = java_int(v);
-    return v > static_cast<float>(i) ? java_add(i, 1) : i;
-}
+// "(int) Math.ceil((double) v)": Mth.ceil(float)
+i32 ceil_of(float v) { return java_int(std::ceil(v)); }
 float java_max(float a, float b) {
     if (a != a || b != b) return NAN;
     return a == 0.0f && b == 0.0f ? (std::signbit(a) ? b : a) : a > b ? a : b;
