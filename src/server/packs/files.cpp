@@ -18,6 +18,10 @@ constexpr u32 kLocalSign = 0x04034b50, kCentralSign = 0x02014b50, kEndSign = 0x0
 constexpr usize kLocal = 30, kCentral = 46, kEnd = 22, kEnd64 = 56, kLocator64 = 20;
 constexpr usize kMostComment = 0xffff;
 
+// In steps of an Allowance, as they were measured: an entry of an archive's list read, sorted and looked at; one of a folder; a
+// file opened, asked for its length and closed.
+constexpr u64 kEntrySteps = 150, kWalkSteps = 500, kOpenSteps = 1000;
+
 u16 le16(const u8* p) { return static_cast<u16>(p[0] | p[1] << 8); }
 u32 le32(const u8* p) { return static_cast<u32>(le16(p)) | static_cast<u32>(le16(p + 2)) << 16; }
 u64 le64(const u8* p) { return static_cast<u64>(le32(p)) | static_cast<u64>(le32(p + 4)) << 32; }
@@ -47,7 +51,7 @@ PackFiles::~PackFiles() {
 void PackFiles::open_folder(std::string root) { root_ = std::move(root); }
 
 // ZipFile.Source.initCEN: the archive's end says where the list of its files is; the list is read whole, and kept.
-bool PackFiles::open_archive(const std::string& path, std::string& why) {
+bool PackFiles::open_archive(const std::string& path, Allowance& may, std::string& why) {
     archive_ = base::open_file(path.c_str(), base::kOpenRead);
     if (archive_ < 0) {
         why = base::file_error();
@@ -98,6 +102,10 @@ bool PackFiles::open_archive(const std::string& path, std::string& why) {
         why = "it has more files than are read of one pack: " + std::to_string(count);
         return false;
     }
+    if (!may.step(kOpenSteps) || !may.read(list_size)) {
+        why = may.why();
+        return false;
+    }
     std::vector<u8> list(static_cast<usize>(list_size));
     if (!list.empty() && !base::pread_all(archive_, list.data(), list.size(), begins_ + list_at)) {
         why = base::file_error();
@@ -125,6 +133,10 @@ bool PackFiles::open_archive(const std::string& path, std::string& why) {
             why = "invalid CEN header (bad compression method: " + std::to_string(method) + ")";
             return false;
         }
+        if (!may.step(kEntrySteps) || !may.keep(sizeof(PackFile) + name)) {
+            why = may.why();
+            return false;
+        }
         PackFile f;
         f.path.assign(reinterpret_cast<const char*>(p) + kCentral, name);
         f.deflated = method == 8;
@@ -147,6 +159,7 @@ bool PackFiles::open_archive(const std::string& path, std::string& why) {
         at += kCentral + name + extra + comment;
         // (A folder has an entry of its own, whose name ends with a '/'.)
         if (f.path.ends_with('/') || !stays_within(f.path)) continue;
+        // (How many there are is what is counted here: an archive of more than 65535 says any number at its end.)
         if (files_.size() == kMostFiles) {
             why = "it has more files than are read of one pack: " + std::to_string(kMostFiles);
             return false;
@@ -166,7 +179,7 @@ bool PackFiles::open_archive(const std::string& path, std::string& why) {
 }
 
 // Files.find(targetPath, MAX, isRegularFile) without FOLLOW_LINKS: a link is no regular file, and no folder that is gone into.
-bool PackFiles::walk(const std::string& under, u32 deep, std::vector<PackFile>& out, std::string& why) const {
+bool PackFiles::walk(const std::string& under, u32 deep, Allowance& may, std::vector<PackFile>& out, std::string& why) const {
     std::error_code ec;
     const fs::path folder = root_ + "/" + under;
     fs::directory_iterator it(folder, ec);
@@ -177,6 +190,10 @@ bool PackFiles::walk(const std::string& under, u32 deep, std::vector<PackFile>& 
     for (const fs::directory_iterator end; it != end; it.increment(ec)) {
         if (ec) break;
         const std::string path = under + it->path().filename().string();
+        if (!may.step(kWalkSteps) || !may.keep(sizeof(PackFile) + path.size())) {
+            why = may.why();
+            return false;
+        }
         std::error_code of_it;
         const fs::file_status what = it->symlink_status(of_it);
         if (of_it) continue;
@@ -188,26 +205,35 @@ bool PackFiles::walk(const std::string& under, u32 deep, std::vector<PackFile>& 
             }
             out.push_back({path});
         } else if (fs::is_directory(what) && deep < kDeepest) {
-            if (!walk(path + "/", deep + 1, out, why)) return false;
+            if (!walk(path + "/", deep + 1, may, out, why)) return false;
         }
     }
     return true;
 }
 
-void PackFiles::list(std::string_view under, std::vector<PackFile>& out, std::string& why) const {
+void PackFiles::list(std::string_view under, Allowance& may, std::vector<PackFile>& out, std::string& why) const {
     if (archive_ < 0) {
-        std::error_code ec;
-        if (!fs::is_directory(
-                fs::symlink_status(root_ + "/" + std::string(under.substr(0, under.size() - under.ends_with('/'))), ec)))
-            return;
+        // Each folder on the way there is one, and no link to one: what lies behind a link is not the pack's.
+        for (usize end = under.find('/'); end != std::string_view::npos; end = under.find('/', end + 1)) {
+            std::error_code ec;
+            if (!may.step(kWalkSteps) ||
+                !fs::is_directory(fs::symlink_status(root_ + "/" + std::string(under.substr(0, end)), ec)))
+                return;
+        }
         const usize from = out.size();
-        walk(std::string(under), 0, out, why);
+        walk(std::string(under), 0, may, out, why);
         std::sort(out.begin() + static_cast<std::ptrdiff_t>(from), out.end(), by_path);
         return;
     }
     auto at = std::lower_bound(files_.begin(), files_.end(), under,
                                [](const PackFile& f, std::string_view path) { return f.path < path; });
-    for (; at != files_.end() && at->path.starts_with(under); ++at) out.push_back(*at);
+    for (; at != files_.end() && at->path.starts_with(under); ++at) {
+        if (!may.step(kEntrySteps)) {
+            why = may.why();
+            return;
+        }
+        out.push_back(*at);
+    }
 }
 
 bool PackFiles::find(std::string_view path, PackFile& out) const {
@@ -224,18 +250,18 @@ bool PackFiles::find(std::string_view path, PackFile& out) const {
     return true;
 }
 
-bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std::string& why) const {
+bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std::string& why, u64 most) const {
     const auto no = [&](std::string what) {
         why = std::move(what);
         return false;
     };
     const auto takes = [&](u64 size) {
-        if (size > kMostFile) return no("a file of " + std::to_string(size) + " bytes is not read");
-        if (size > may.left) return no("the packs hold more than is read of them");
-        may.left -= size;
+        if (size > most) return no("a file of " + std::to_string(size) + " bytes is not read");
+        if (!may.read(size)) return no(may.why());
         out.resize(static_cast<usize>(size));
         return true;
     };
+    if (!may.step(kOpenSteps)) return no(may.why());
     if (archive_ < 0) {
         const base::File f = base::open_file((root_ + "/" + file.path).c_str(), base::kOpenRead);
         if (f < 0) return no(base::file_error());
@@ -254,7 +280,7 @@ bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std
     const u64 at = file.at + kLocal + le16(local + 26) + le16(local + 28);
     if (at > whole || file.packed > whole - at) return no("it ends behind the archive's end");
     if (!file.deflated && file.packed != file.size) return no("it is stored, and of another length than it says");
-    if (file.packed > kMostFile) return no("a file of " + std::to_string(file.packed) + " bytes is not read");
+    if (file.packed > most) return no("a file of " + std::to_string(file.packed) + " bytes is not read");
     if (!takes(file.size)) return false;
     if (file.size == 0) return true;
     if (!file.deflated) {
@@ -262,6 +288,7 @@ bool PackFiles::read(const PackFile& file, Allowance& may, std::string& out, std
             return no("it could not be read");
         return true;
     }
+    if (!may.read(file.packed)) return no(may.why());  // (any number of files may say that they are one and the same)
     std::vector<u8> packed(static_cast<usize>(file.packed));
     if (packed.empty() || !base::pread_all(archive_, packed.data(), packed.size(), begins_ + at) ||
         !world::inflate_bytes(packed, reinterpret_cast<u8*>(out.data()), out.size()))

@@ -29,8 +29,10 @@ class Json {
 
     // StrictJsonParser.parse, of a file's bytes: JSON and nothing else - no comments, one value, and nothing behind it. `first`:
     // whatever stands behind the first value is not looked at (GsonHelper.parse, which reads pack.mcmeta). What is no UTF-8 is
-    // U+FFFD, and a byte order mark is skipped, as Gson does.
-    bool parse(std::string_view bytes, std::string& why, bool first = false);
+    // U+FFFD, and a byte order mark is skipped, as Gson does. One of more than `most` bytes is not read: what is made of it
+    // meanwhile - its values, its tag - is some twenty times as much.
+    static constexpr usize kMostOfAPack = 8u << 20;
+    bool parse(std::string_view bytes, std::string& why, bool first = false, usize most = kMostOfAPack);
     yyjson_val* root() const;
 
   private:

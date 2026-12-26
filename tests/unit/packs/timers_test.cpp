@@ -68,3 +68,26 @@ TEST(TimerQueue, ItIsKeptAndComesBackInItsOrder) {
     EXPECT_TRUE(again.due(7));  // what was due while nobody ran it is due now
     EXPECT_EQ(taken(again, 10), (Names{"a@5", "b@10", "#x:tag@10"}));
 }
+
+// As many as are kept, each found by its name and its time and not by a walk past all of them; one more is refused.
+TEST(TimerQueue, ThereIsAnEndToHowManyThereAre) {
+    std::vector<ScheduledFunction> kept;
+    for (usize i = 0; i < TimerQueue::kMost + 1; ++i)
+        kept.push_back({static_cast<i64>(i / 4), "x:f" + std::to_string(i % 4), "x:f", false});
+    TimerQueue q;
+    q.load(kept, 0);
+    EXPECT_EQ(q.all().size(), TimerQueue::kMost);
+    EXPECT_FALSE(q.schedule(one("more", 5), false));
+    EXPECT_TRUE(q.schedule(one("x:f1", 5), false));  // (there already)
+    EXPECT_EQ(q.names().size(), 4u);
+    EXPECT_EQ(q.remove("x:f1"), TimerQueue::kMost / 4);
+    EXPECT_TRUE(q.schedule(one("more", 5), false));
+    // ...and to how much their names are.
+    TimerQueue wide;
+    const std::string long_name(1 << 20, 'x');
+    u32 count = 0;
+    while (count < 1000 && wide.schedule({count, long_name, long_name, false}, false)) ++count;
+    EXPECT_LE(count, TimerQueue::kMostBytes >> 21);
+    EXPECT_TRUE(wide.schedule({5000, long_name, long_name, false}, true));  // (in the place of all of them)
+    EXPECT_EQ(wide.all().size(), 1u);
+}

@@ -69,6 +69,7 @@ Bytes archive(const std::vector<Entry>& entries, std::string_view comment = {}) 
 struct PackFilesTest : testing::Test {
     TempDir dir;
     std::string why;
+    Allowance may;
 
     std::string put(const Bytes& bytes) {
         const std::string path = dir.path + "/pack.zip";
@@ -76,10 +77,10 @@ struct PackFilesTest : testing::Test {
             .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         return path;
     }
-    std::string text(const PackFiles& files, const char* path, u64 may = 1 << 20) {
+    std::string text(const PackFiles& files, const char* path, u64 most = 1 << 20) {
         PackFile f;
         std::string out;
-        Allowance left{may};
+        Allowance left(nullptr, {most, most, Allowance::kMost[Allowance::kSteps]});
         why.clear();
         if (!files.find(path, f)) return "(none)";
         return files.read(f, left, out, why) ? out : "(unread)";
@@ -94,24 +95,25 @@ TEST_F(PackFilesTest, AnArchiveIsReadStoredAndDeflated) {
                                           {"data/a/function/x.mcfunction", kSaidDeflated, 32, 8},
                                           {"data/a/function/empty.mcfunction", {}, 0}}));
     PackFiles files;
-    ASSERT_TRUE(files.open_archive(path, why)) << why;
+    ASSERT_TRUE(files.open_archive(path, may, why)) << why;
     EXPECT_EQ(text(files, "pack.mcmeta"), "{}");
     EXPECT_EQ(text(files, "data/a/function/x.mcfunction"), kSaid);
     EXPECT_EQ(text(files, "data/a/function/empty.mcfunction"), "");
     EXPECT_EQ(text(files, "data/"), "(none)");  // a folder is no file
     std::vector<PackFile> listed;
-    files.list("data/", listed, why);
+    files.list("data/", may, listed, why);
     ASSERT_EQ(listed.size(), 2u);
     EXPECT_EQ(listed[0].path, "data/a/function/empty.mcfunction");
     EXPECT_EQ(listed[1].path, "data/a/function/x.mcfunction");
     listed.clear();
-    files.list("other/", listed, why);
+    files.list("other/", may, listed, why);
     EXPECT_TRUE(listed.empty());
 }
 
 TEST_F(PackFilesTest, OfTwoOfOneNameTheLastIsFound) {
     PackFiles files;
-    ASSERT_TRUE(files.open_archive(put(archive({{"a", raw("one"), 3}, {"b", raw("b"), 1}, {"a", raw("two"), 3}})), why)) << why;
+    ASSERT_TRUE(files.open_archive(put(archive({{"a", raw("one"), 3}, {"b", raw("b"), 1}, {"a", raw("two"), 3}})), may, why))
+        << why;
     EXPECT_EQ(text(files, "a"), "two");
 }
 
@@ -119,7 +121,7 @@ TEST_F(PackFilesTest, TheEndIsFoundBehindACommentAndAheadOfNothing) {
     // A comment that has the sign of an end in it, and something else ahead of the archive.
     const std::string comment = "a comment with PK\x05\x06 in it, and more than twenty-two bytes behind that";
     PackFiles files;
-    ASSERT_TRUE(files.open_archive(put(raw("#!/bin/sh\nexit\n") + archive({{"a", raw("one"), 3}}, comment)), why)) << why;
+    ASSERT_TRUE(files.open_archive(put(raw("#!/bin/sh\nexit\n") + archive({{"a", raw("one"), 3}}, comment)), may, why)) << why;
     EXPECT_EQ(text(files, "a"), "one");
 }
 
@@ -134,7 +136,8 @@ TEST_F(PackFilesTest, NumbersThatHaveNoRoomStandInAnEndOfTheirOwn) {
                         le64(list.size()) + le64(local.size());
     const Bytes locator = le32(0x07064b50) + le32(0) + le64(local.size() + list.size()) + le32(1);
     PackFiles files;
-    ASSERT_TRUE(files.open_archive(put(local + list + end64 + locator + end_of(0xffff, 0xffffffff, 0xffffffff)), why)) << why;
+    ASSERT_TRUE(files.open_archive(put(local + list + end64 + locator + end_of(0xffff, 0xffffffff, 0xffffffff)), may, why))
+        << why;
     EXPECT_EQ(text(files, "a"), "one");
 }
 
@@ -143,7 +146,7 @@ TEST_F(PackFilesTest, WhatIsNoArchiveIsRefused) {
     const auto refused = [&](const Bytes& bytes) {
         PackFiles files;
         why.clear();
-        return !files.open_archive(put(bytes), why) && !why.empty();
+        return !files.open_archive(put(bytes), may, why) && !why.empty();
     };
     EXPECT_FALSE(refused(good));
     EXPECT_TRUE(refused({}));
@@ -171,7 +174,7 @@ TEST_F(PackFilesTest, AFileThatIsNotWhatTheListSaysIsNotRead) {
     outside.size = 0xffffff;
     PackFiles files;
     ASSERT_TRUE(
-        files.open_archive(put(archive({lies_of_size, bomb, stored, far, outside, garbage, {"good", raw("one"), 3}})), why))
+        files.open_archive(put(archive({lies_of_size, bomb, stored, far, outside, garbage, {"good", raw("one"), 3}})), may, why))
         << why;
     for (const char* name : {"size", "bomb", "stored", "far", "outside", "garbage"}) {
         EXPECT_EQ(text(files, name), "(unread)") << name;
@@ -191,10 +194,10 @@ TEST_F(PackFilesTest, ANameThatLeavesThePackIsNotThere) {
                                                 {"data//a", raw("one"), 3},
                                                 {"data/./a", raw("one"), 3},
                                                 {"data/..a", raw("one"), 3}})),
-                                   why))
+                                   may, why))
         << why;
     std::vector<PackFile> listed;
-    files.list("", listed, why);
+    files.list("", may, listed, why);
     ASSERT_EQ(listed.size(), 1u);
     EXPECT_EQ(listed[0].path, "data/..a");
 }
@@ -212,7 +215,7 @@ TEST_F(PackFilesTest, AFolderIsWalkedAndNoLinkFollowed) {
     PackFiles files;
     files.open_folder(dir.path + "/pack");
     std::vector<PackFile> listed;
-    files.list("data/", listed, why);
+    files.list("data/", may, listed, why);
     EXPECT_EQ(why, "");
     ASSERT_EQ(listed.size(), 2u);
     EXPECT_EQ(listed[0].path, "data/a/function/deep/y.mcfunction");
@@ -221,4 +224,67 @@ TEST_F(PackFilesTest, AFolderIsWalkedAndNoLinkFollowed) {
     EXPECT_EQ(text(files, "pack.mcmeta"), "{}");
     EXPECT_EQ(text(files, "data/a/function/linked.mcfunction"), "(none)");
     EXPECT_EQ(text(files, "other"), "(none)");
+}
+
+// ---- what a pack may cost (Allowance)
+
+// Any number of entries may say that they are one and the same run of bytes, each a byte long: what is read of each counts, and
+// is asked for before it is read.
+TEST_F(PackFilesTest, WhatLiesInTheArchiveCountsForEachThatNamesIt) {
+    constexpr u32 kPacked = 1 << 20;
+    Bytes bytes = local_of({"a", Bytes(kPacked), 1, 8}), list;
+    const u32 at = static_cast<u32>(bytes.size());
+    for (u32 i = 0; i < 40; ++i) {
+        Entry e{"data/" + std::to_string(i), {}, 1, 8};
+        e.packed_said = kPacked, e.at_said = 0;
+        list = list + central_of(e, 0);
+    }
+    bytes = bytes + list + end_of(40, static_cast<u32>(list.size()), at);
+    PackFiles files;
+    ASSERT_TRUE(files.open_archive(put(bytes), may, why)) << why;
+    std::vector<PackFile> all;
+    files.list("data/", may, all, why);
+    ASSERT_EQ(all.size(), 40u);
+    Allowance ten(nullptr, {10 * (kPacked + 1), 1 << 20, 1'000'000});
+    u32 read = 0;
+    for (const PackFile& f : all) {
+        std::string out;
+        EXPECT_FALSE(files.read(f, ten, out, why));  // (it is no such thing)
+        read += !ten.over();
+    }
+    EXPECT_EQ(read, 10u);
+    EXPECT_LE(ten.taken(Allowance::kRead), 10u * (kPacked + 1));
+    EXPECT_NE(why.find("MiB that are read of data packs"), std::string::npos) << why;
+}
+
+TEST_F(PackFilesTest, WhoeverGivesUpReadsNoFurther) {
+    std::vector<Entry> entries;
+    for (u32 i = 0; i < 100; ++i) entries.push_back({"data/" + std::to_string(i), raw("one"), 3});
+    std::atomic<bool> give_up{false};
+    Allowance until(&give_up);
+    PackFiles files;
+    ASSERT_TRUE(files.open_archive(put(archive(entries)), until, why)) << why;
+    give_up = true;
+    std::vector<PackFile> listed;
+    files.list("data/", until, listed, why);
+    EXPECT_TRUE(listed.empty());
+    EXPECT_EQ(why, "the server stops");
+    PackFiles again;
+    EXPECT_FALSE(again.open_archive(dir.path + "/pack.zip", until, why));
+}
+
+// A folder of a pack that is a link leads out of it, wherever on the way it is.
+TEST_F(PackFilesTest, NoFolderOnTheWayIsALink) {
+    namespace fs = std::filesystem;
+    fs::create_directories(dir.path + "/elsewhere/data/x/function");
+    std::ofstream(dir.path + "/elsewhere/data/x/function/f.mcfunction") << kSaid;
+    fs::create_directories(dir.path + "/pack");
+    std::error_code ec;
+    fs::create_directory_symlink(dir.path + "/elsewhere", dir.path + "/pack/over", ec);
+    if (ec) GTEST_SKIP() << ec.message();
+    PackFiles files;
+    files.open_folder(dir.path + "/pack");
+    std::vector<PackFile> listed;
+    files.list("over/data/", may, listed, why);
+    EXPECT_TRUE(listed.empty());
 }

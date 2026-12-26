@@ -121,16 +121,16 @@ def places(p) -> list:
 
 
 def reload(p) -> list:
-    """What the clients are told of a reload, by the names of the packets in their order."""
+    """What a reload says, and what is there behind one that failed. (What the clients are told of it is another here than there, and is not recorded:
+    data-packs.md, "What a client is told". That a command tree is not sent anew is.)"""
     out = p.steps("packs_reload")
     for client in (p.a, p.b):
         client.order = []
     out.append(("reload", {"said": told(p, "reload")}))
     told(p, "datapack list available")
     p.run(2)
-    names = ("update_tags", "update_recipes", "recipe_book_settings", "recipe_book_add", "update_advancements", "commands")
     for label, client in (("the operator", p.a), ("the other", p.b)):
-        out.append((f"what {label} is told", {"packets": [n for n in client.order if n in names]}))
+        out.append((f"what {label} is told of the commands", {"packets": [n for n in client.order if n == "commands"]}))
         client.order = None
     out.append(("one who is no operator", {"said": told(p, "reload", client=p.b)}))
     # A predicate that is none: the packs stay what they were.
@@ -142,7 +142,7 @@ def reload(p) -> list:
     out.append(("...what is new", {"said": told(p, "schedule function x:new 1000")}))
     (packs_folder() / "wrong" / "data" / "x" / "predicate" / "p.json").unlink()
     # An item modifier is one function; a list of them is what somebody types.
-    one = {"function": "minecraft:set_count", "count": 1}
+    one = {"type": "minecraft:set_count", "count": 1}
     for name, what in (("an item modifier that is a list", [one]), ("...that is one", one)):
         write("wrong", {"data/x/item_modifier/m.json": what})
         out.append((name, {"said": told(p, "reload", 1 if what is one else 2)}))

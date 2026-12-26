@@ -22,6 +22,9 @@ namespace {
 using Resource = Resources::Resource;
 using Stack = std::span<const Resource>;
 
+// What a file of JSON costs, in steps of an Allowance: read, made a tag, read again as what it is. And what may be kept of it.
+constexpr u64 kJsonByteSteps = 8, kJsonByteKept = 16, kEntryKept = 256;
+
 // ---------------------------------------------------------------------------- registries
 
 void by_id(auto& entries) {
@@ -36,12 +39,16 @@ void read_registry(const Resources& all, std::string_view registry, bool (*read)
     all.each(registry, ".json", [&](std::string id, Stack stack) {
         const Resource& top = stack.back();
         if (!all.over_own(top) && jar_has(registry, id)) return;
+        Allowance& may = all.may();
         auto made = std::make_shared<T>();
         std::string bytes, why;
         Json json;
         base::ByteBuf tag;
         nbt::Doc doc;
-        const bool ok = all.read(top, bytes, why) && json.parse(bytes, why) && to_tag(json.root(), tag, why) &&
+        const bool ok = all.read(top, bytes, why) &&
+                        ((may.step(kJsonByteSteps * bytes.size()) && may.keep(kEntryKept + kJsonByteKept * bytes.size())) ||
+                         (why = may.why(), false)) &&
+                        json.parse(bytes, why) && to_tag(json.root(), tag, why) &&
                         (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone ||
                          (why = "it is too deep", false)) &&
                         read(doc.root(), *made, why);
@@ -49,6 +56,7 @@ void read_registry(const Resources& all, std::string_view registry, bool (*read)
             out.push_back({std::move(id), std::move(made)});
             return;
         }
+        if (may.over()) return;  // (that is said once, of the pack)
         ++broken;
         LOG_ERROR("Registry loading errors: in registry minecraft:%.*s, element %s (%s of %s): %s",
                   static_cast<int>(registry.size()), registry.data(), id.c_str(), top.file.path.c_str(),
@@ -110,10 +118,11 @@ void read_functions(const Resources& all, const Compilation& lines, Library& out
         }
         Function function;
         std::string bytes, why;
-        if (all.read(stack.back(), bytes, why) && read_function(bytes, check, function, why)) {
+        if (all.read(stack.back(), bytes, why) && read_function(bytes, check, all.may(), function, why) &&
+            all.may().keep(2 * sizeof(Function) + id.size())) {
             function.id = std::move(id);
             out.functions.push_back(std::move(function));
-        } else {
+        } else if (!all.may().over()) {
             LOG_ERROR("Failed to load function %s: %s", id.c_str(), why.c_str());
         }
     });
@@ -123,28 +132,34 @@ void read_functions(const Resources& all, const Compilation& lines, Library& out
 // TagLoader.load, then build
 void read_function_tags(const Resources& all, Library& out) {
     TagFiles tags;
+    Allowance& may = all.may();
+    std::vector<std::string> packs;
+    for (const Pack& p : all.packs()) packs.push_back(p.id);
     all.each("tags/function", ".json", [&](const std::string& id, Stack stack) {
         for (const Resource& of : stack) {
             std::string bytes, why;
             std::vector<TagEntry> entries;
             bool replaces = false, began = false;
-            const std::string& pack = all.pack_of(of).id;
-            const bool ok = all.read(of, bytes, why) && read_tag(bytes, replaces, entries, began, why);
+            const bool ok = all.read(of, bytes, why) && may.step(kJsonByteSteps * bytes.size() / 4) &&
+                            read_tag(bytes, may, replaces, entries, began, why);
+            if (may.over()) return;
             if (!ok)
-                LOG_ERROR("Couldn't read tag list %s from %s in data pack %s: %s", id.c_str(), of.file.path.c_str(), pack.c_str(),
-                          why.c_str());
+                LOG_ERROR("Couldn't read tag list %s from %s in data pack %s: %s", id.c_str(), of.file.path.c_str(),
+                          packs[of.pack].c_str(), why.c_str());
             if (!ok && !began) continue;
             std::vector<TagEntry>& all_of_it = tags[id];
             if (!ok) continue;
             if (replaces) all_of_it.clear();
-            for (TagEntry& e : entries) {
-                e.pack = pack;
-                all_of_it.push_back(std::move(e));
-            }
+            for (TagEntry& e : entries) e.pack = of.pack;
+            if (all_of_it.empty())
+                all_of_it = std::move(entries);
+            else
+                all_of_it.insert(all_of_it.end(), std::make_move_iterator(entries.begin()),
+                                 std::make_move_iterator(entries.end()));
         }
     });
     std::vector<std::string> log;
-    build_tags(tags, out, out.function_tags, log);
+    if (!may.over()) build_tags(tags, out, packs, may, out.function_tags, log);
     for (const std::string& line : log) LOG_ERROR("%s", line.c_str());
 }
 
@@ -152,7 +167,8 @@ void read_function_tags(const Resources& all, Library& out) {
 
 // ReloadableServerResources.loadResources: the registries first - a line of a function may name what stands in one -, then the
 // functions.
-std::shared_ptr<const Library> read_library(const Resources& all, const Compilation& lines, u32 version, u32& broken) {
+std::shared_ptr<const Library> read_library(const Resources& all, const Compilation& lines, u32 version, u32& broken,
+                                            const Library* last) {
     const u64 began = base::now_ns();
     broken = 0;
     auto out = std::make_shared<Library>();
@@ -165,6 +181,8 @@ std::shared_ptr<const Library> read_library(const Resources& all, const Compilat
     read_what_is_gone(all, *out);
     read_functions(all, lines, *out);
     read_function_tags(all, *out);
+    if (all.may().over()) return nullptr;
+    if (last) out->parts = parts_of(*last, *out);
     if (!out->functions.empty() || !out->function_tags.empty() || !out->predicates.empty() || !out->modifiers.empty() ||
         !out->loot_tables.empty())
         LOG_INFO(

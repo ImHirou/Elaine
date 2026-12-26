@@ -566,6 +566,7 @@ class Game {
         i64 shouldered_at = 0;
         // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
         Records records;
+        packs::Parts packs_told;  // what its client was last told of the packs (Packs::tell_some)
         // ...and what it is in the middle of, of which a trigger asks how far it went (Game::Tracks: server/records/tracks.hpp).
         Deeds deeds;
         // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
@@ -580,6 +581,11 @@ class Game {
     // What of it no file holds, on its way to the game it goes to: the Player as it was - moved, without a
     // stack (item::Patches is a thread's: its inventory is in the file, and comes out of it there) - and what
     // the tables beside it held.
+    struct WaitingLine {
+        std::string line;
+        bool signs = false;
+        u64 until_ms = 0;  // Packs::Line's
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, the chat count its client keeps along, what of the chat it
@@ -618,7 +624,8 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
-        Player::Use used;  // (Departure::used)
+        Player::Use used;                  // (Departure::used)
+        std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;

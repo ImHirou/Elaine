@@ -17,16 +17,18 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "server/packs/allowance.hpp"
 
 namespace server::packs {
 
 class Pattern {
   public:
     // False, with what is wrong with it: PatternSyntaxException.
-    static bool compile(std::string_view source, Pattern& out, std::string& why);
+    static bool compile(std::string_view source, Allowance& may, Pattern& out, std::string& why);
 
-    bool find(std::string_view text) const;     // Matcher.find: somewhere in the text (Pattern.asPredicate)
-    bool matches(std::string_view text) const;  // Matcher.matches: the whole of it
+    // What it takes is taken of `may`: a text may cost two million tries, and where that has run out nothing is found any more.
+    bool find(std::string_view text, Allowance& may) const;     // Matcher.find: somewhere in the text (Pattern.asPredicate)
+    bool matches(std::string_view text, Allowance& may) const;  // Matcher.matches: the whole of it
 
   private:
     struct Compiler;

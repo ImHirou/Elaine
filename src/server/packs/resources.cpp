@@ -10,11 +10,15 @@
 
 namespace server::packs {
 
-Resources::Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up)
-    : packs_(std::move(packs)), give_up_(give_up), open_(packs_.size()) {
+namespace {
+constexpr u64 kLaySteps = 100, kLaid = 320;  // a file: some microsecond, and what a map has beside its name
+}  // namespace
+
+Resources::Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up, std::array<u64, 3> most)
+    : packs_(std::move(packs)), open_(packs_.size()), may_(give_up, most) {
     const auto own = std::find_if(packs_.begin(), packs_.end(), [](const Pack& p) { return p.id == kVanilla; });
     if (own != packs_.end()) own_ = static_cast<i32>(own - packs_.begin());
-    for (u32 p = 0; p < packs_.size() && !given_up(); ++p)
+    for (u32 p = 0; p < packs_.size() && !may_.over(); ++p)
         if (!packs_[p].path.empty()) push(p);
 }
 
@@ -24,10 +28,11 @@ Resources::~Resources() = default;
 void Resources::push(u32 number) {
     const Pack& pack = packs_[number];
     std::string why;
+    may_.of(number);
     auto files = std::make_unique<PackFiles>();
     if (!pack.archive) {
         files->open_folder(pack.path);
-    } else if (!files->open_archive(pack.path, why)) {
+    } else if (!files->open_archive(pack.path, may_, why)) {
         LOG_ERROR("Failed to open pack %s: %s", pack.path.c_str(), why.c_str());
         return;
     }
@@ -36,24 +41,28 @@ void Resources::push(u32 number) {
     PackFile meta;
     std::string bytes;
     if (Filter filter; files->find("pack.mcmeta", meta)) {
-        if (!files->read(meta, may_, bytes, why) || !read_filter(bytes, filter, why)) {
+        if (!files->read(meta, may_, bytes, why, PackFiles::kMostMeta) || !read_filter(bytes, may_, filter, why)) {
             LOG_ERROR("Failed to get filter section from pack %s: %s", pack.id.c_str(), why.c_str());
         } else if (!filter.blocks.empty()) {
-            std::erase_if(files_, [&](const auto& one) { return filter.blocks_file(one.first.space, one.first.path); });
-            if (static_cast<i32>(number) > own_) over_own_.push_back(std::move(filter));
+            std::erase_if(files_, [&](const auto& one) { return filter.blocks_file(one.first.space, one.first.path, may_); });
+            if (static_cast<i32>(number) > own_) over_own_.push_back({number, std::move(filter)});
         }
         why.clear();
     }
 
     // Its overlays' files ahead of its own, the last overlay's ahead of all (OverlayedPackResources: "putIfAbsent").
     std::map<std::string, PackFile> mine;  // by "<namespace>/<path>"
-    for (usize i = pack.overlays.size() + 1; i-- > 0;) {
+    for (usize i = pack.overlays.size() + 1; i-- > 0 && !may_.over();) {
         const std::string under = i == 0 ? "data/" : pack.overlays[i - 1] + "/data/";
         std::vector<PackFile> listed;
-        files->list(under, listed, why);
+        files->list(under, may_, listed, why);
         if (!why.empty()) LOG_ERROR("%s: %s", pack.id.c_str(), why.c_str());
         why.clear();
-        for (PackFile& f : listed) mine.try_emplace(f.path.substr(under.size()), std::move(f));
+        for (PackFile& f : listed) {
+            // (What a file is in the end: its name twice more, a node of two maps, a stack of one.)
+            if (!may_.step(kLaySteps) || !may_.keep(kLaid + 2 * f.path.size())) break;
+            mine.try_emplace(f.path.substr(under.size()), std::move(f));
+        }
     }
     std::set<std::string, std::less<>> bad;
     for (auto& [name, file] : mine) {
@@ -85,7 +94,10 @@ std::span<const Resources::Resource> Resources::stack(std::string_view space, st
 }
 
 bool Resources::own_is_blocked(std::string_view space, std::string_view path) const {
-    return std::any_of(over_own_.begin(), over_own_.end(), [&](const Filter& f) { return f.blocks_file(space, path); });
+    return std::any_of(over_own_.begin(), over_own_.end(), [&](const OverOwn& f) {
+        may_.of(f.pack);
+        return f.filter.blocks_file(space, path, may_);
+    });
 }
 
 }  // namespace server::packs

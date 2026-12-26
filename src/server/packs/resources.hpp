@@ -15,6 +15,7 @@
 // tick's.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -30,9 +31,6 @@
 
 namespace server::packs {
 
-// Of all packs of one reading, unpacked.
-inline constexpr u64 kMostRead = 512u << 20;
-
 class Resources {
   public:
     struct Resource {
@@ -40,16 +38,22 @@ class Resources {
         PackFile file;
     };
 
-    // The packs, the lowest first. `give_up`: whoever reads may be told to stop - given_up() -; null: nobody does. What is wrong
-    // with a pack is said in the log, and the rest of it is there.
-    explicit Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up = nullptr);
+    // The packs, the lowest first. `give_up`: Allowance's. What is wrong with a pack is said in the log, and the rest of it is
+    // there - but where the packs are more than is read of any (may().over()): then this is not all of them.
+    explicit Resources(std::vector<Pack> packs, const std::atomic<bool>* give_up = nullptr,
+                       std::array<u64, 3> most = Allowance::kMost);
     ~Resources();
     Resources(const Resources&) = delete;
     Resources& operator=(const Resources&) = delete;
 
     const std::vector<Pack>& packs() const { return packs_; }
     const Pack& pack_of(const Resource& r) const { return packs_[r.pack]; }
-    bool given_up() const { return give_up_ && give_up_->load(std::memory_order_relaxed); }
+    // What this reading may still cost: whoever makes something of what is here says so to it. Where it is over() nothing more is
+    // read, and what was made is not all there is.
+    Allowance& may() const { return may_; }
+
+    // Where that is over, and not because the server stops: whose it is, the pack that is refused (may().why() says what for).
+    const Pack& refused() const { return packs_[may_.whose()]; }
 
     // FileToIdConverter(folder, ending).listMatchingResourceStacks: fn(id, stack) of every identifier that has a file there, at
     // any depth - "x:foo/bar" of data/x/<folder>/foo/bar<ending> -, in the order of Identifier.compareTo (the path, then the
@@ -59,7 +63,7 @@ class Resources {
     template <class F>
     void each(std::string_view folder, std::string_view ending, F&& fn) const {
         const std::string under = std::string(folder) + "/";
-        for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && !given_up(); ++at) {
+        for (auto at = files_.lower_bound(Key{under, {}}); at != files_.end() && !may_.over(); ++at) {
             const std::string_view path = at->first.path;
             if (!path.starts_with(under)) break;
             if (!path.ends_with(ending) || path.size() < under.size() + ending.size()) continue;
@@ -77,8 +81,9 @@ class Resources {
     // ResourceManager.getResourceStack of one file. Empty: there is none.
     std::span<const Resource> stack(std::string_view space, std::string_view path) const;
 
-    // The bytes of one. False, with `why`: they could not be had - or all the readings together have had kMostRead.
+    // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's.)
     bool read(const Resource& r, std::string& bytes, std::string& why) const {
+        may_.of(r.pack);
         return open_[r.pack]->read(r.file, may_, bytes, why);
     }
 
@@ -98,12 +103,15 @@ class Resources {
     void push(u32 number);
 
     std::vector<Pack> packs_;
-    const std::atomic<bool>* give_up_;
     i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them, and all lie over it
     std::vector<std::unique_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
     std::map<Key, std::vector<Resource>> files_;
-    std::vector<Filter> over_own_;  // of the packs over `vanilla`
-    mutable Allowance may_{kMostRead};
+    struct OverOwn {
+        u32 pack;
+        Filter filter;
+    };
+    std::vector<OverOwn> over_own_;  // of the packs over `vanilla`
+    mutable Allowance may_;
 };
 
 }  // namespace server::packs

@@ -499,6 +499,7 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
 // reads, and mails to the overworld's game (read_mail) - and what came by RCON (DedicatedServer.runCommand).
 void Game::run_console() {
     if (UNLIKELY(!packs_->lines.empty())) Packs::run_lines(*this);
+    if (UNLIKELY(packs_->telling)) Packs::tell_some(*this);
     if (LIKELY(console_lines_.empty())) return;
     // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
     std::vector<cmd::ConsoleLine> lines;

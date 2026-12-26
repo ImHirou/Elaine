@@ -33,8 +33,11 @@ struct Compilation {
 
 // What is wrong with a function or a tag is said in the log, and that is not there. A loot table, a predicate or an item modifier
 // that is wrong is a registry that is, to vanilla: `broken` counts them, and whoever asked for a reload keeps what there was.
-// `version`: this library's (Library::version). On a thread that has a store for stacks (item::ThreadPatches).
-std::shared_ptr<const Library> read_library(const Resources& all, const Compilation& lines, u32 version, u32& broken);
+// `version`: this library's (Library::version). `last`: the one it comes after, for what a client is told of the two
+// (Library::parts); null: it is the first. On a thread that has a store for stacks (item::ThreadPatches). Null: all.may() is over
+// - one of the packs is more than is read of any, or the server stops.
+std::shared_ptr<const Library> read_library(const Resources& all, const Compilation& lines, u32 version, u32& broken,
+                                            const Library* last = nullptr);
 
 }  // namespace packs
 }  // namespace server

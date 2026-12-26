@@ -1094,6 +1094,7 @@ void Hub::watch_loops(u64 now) {
 void Hub::begin_stop() {
     if (stopping_) return;
     stopping_ = true;
+    packs_.stop();
     for (usize i = 0; i < joining_.size();) {
         Joining& j = joining_[i];
         if (j.state == Joining::kRouting) {

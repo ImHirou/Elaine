@@ -49,15 +49,21 @@ def _packs_list(which: str, *links) -> dict:
     return tr(f"{key}.success", len(links), said)
 
 
-def _packs_ask(c: Client, *lines: str, answers: int = 1, ticks: int = 1500) -> list:
+def _packs_until(done, what: str, *clients: Client) -> None:
+    """Until done(): what a client was told, or the log says. (A worker reads when the machine lets it, whatever the ticks are meanwhile; two minutes
+    are a server that hangs.)"""
+    ends = time.monotonic() + 120
+    while not done():
+        assert time.monotonic() < ends, f"it never came to that {what}"
+        settle(*clients, ticks=1)
+
+
+def _packs_ask(c: Client, *lines: str, answers: int = 1) -> list:
     """These lines, typed one behind the other in one tick, and their answers - which wait for what a worker reads."""
     mark = len(c.chat)
     for line in lines:
         c.send("chat_command", mc.mc_str(line))
-    for _ in range(ticks):
-        settle(c, ticks=1)
-        if len(c.said(mark)) >= answers:
-            break
+    _packs_until(lambda: len(c.said(mark)) >= answers, f"{lines} were answered", c)
     settle(c, ticks=2)
     said = c.said(mark)
     c.mark_chat_read()
@@ -84,6 +90,17 @@ def _packs_op(srv: Server, name: str = "Alice") -> Client:
     settle(c)
     make_op(srv, c, name)
     return c
+
+
+def _packs_long(srv: Server, name: str, lines: int, **more) -> None:
+    """A pack that takes its time: a function with a mistake, which the log names as soon as the reading is under way, and behind it functions
+    of so many lines."""
+    files = {f"zz/function/long{i}.mcfunction": "say a\n" * 50_000 for i in range(lines // 50_000)}
+    _packs_write(srv.world, name, {"aa/function/begun.mcfunction": ["nothing of this"], **files, **more})
+
+
+def _packs_begun(srv: Server, since: int):
+    return lambda: "Failed to load function aa:begun" in srv.read_log()[since:]
 
 
 class _PacksWorld:
@@ -172,9 +189,9 @@ def packs_reload_reads_them_anew_and_a_line_behind_it_knows_them(srv: Server):
 
 
 @test()
-def packs_reload_tells_every_client_anew(srv: Server):
-    """PlayerList.reloadResources: the tags, then of each player what its screens ask about recipes and its recipe book; its
-    advancements, whole, with its next tick."""
+def packs_reload_tells_nobody_what_he_has(srv: Server):
+    """Vanilla tells every client all its tags, recipes and advancements with every reload. None of that comes from a pack here yet, so it is what each
+    has: nothing of it is sent - and a client has all of it still."""
     a = _packs_op(srv)
     b = srv.client()
     join(b, "Bob")
@@ -182,15 +199,145 @@ def packs_reload_tells_every_client_anew(srv: Server):
     settle(a, b)
     run_command(a, "give @a stone")
     settle(a, b, ticks=6)
-    tags, sets, book, trees = b.tags, dict(b.recipe_sets), b.book, b.advancements
-    assert tags and sets and trees
+    assert b.tags and b.recipe_sets and b.advancements
     b.order, packets = [], len(b.advancement_packets)
+    _packs_write(srv.world, "p", {"a/function/f.mcfunction": ["say one"]})
     _packs_ask(a, "reload", "datapack list available", answers=2)
-    settle(a, b)
+    assert said_one(a, "schedule function a:f 1000s")["translate"] == "commands.schedule.created.function"
+    settle(a, b, ticks=4)
     told = [name for name in b.order if name in ("update_tags", "update_recipes", "recipe_book_settings", "recipe_book_add", "update_advancements")]
-    assert told == ["update_tags", "update_recipes", "recipe_book_settings", "recipe_book_add", "update_advancements"], told
-    assert b.tags == tags and b.recipe_sets == sets and b.book.keys() == book.keys(), "another than it was told as it joined"
-    assert [p["reset"] for p in b.advancement_packets[packets:]] == [True] and b.advancements.keys() == trees.keys()
+    assert not told and len(b.advancement_packets) == packets, told
+
+
+@test()
+def packs_a_stop_waits_for_no_reading():
+    """A server that is to stop while a worker reads a pack that takes long does so at once: the reading is given up, and what the games have to
+    write is written - it does not wait behind that."""
+    with _PacksWorld() as w:
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "setblock 3 -58 3 gold_block")
+        since = len(srv.read_log())
+        _packs_long(srv, "long", 4_000_000)
+        a.send("chat_command", mc.mc_str("reload"))
+        _packs_until(_packs_begun(srv, since), "the pack was being read", a)
+        log = w.stop()   # (thirty seconds, then it is killed: the code is not 0)
+        assert "The data packs are read no further: the server stops" in log[since:] and "functions, " not in log[since:], log[since:]
+        shutil.rmtree(os.path.join(w.path, "datapacks", "long"))
+        a = _packs_op(w.start())
+        assert said_one(a, "setblock 3 -58 3 gold_block") == failure(tr("commands.setblock.failed")), "what was built was not written"
+
+
+@test()
+def packs_two_dimensions_ask_at_once(srv: Server):
+    """What two games ask for in one tick is done one after the other, and each is told of its own; both have the same packs then."""
+    a = _packs_op(srv)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    a.expect("player_info_update")
+    settle(a, b)
+    make_op(srv, b, "Bob")
+    settle(a, b)
+    cross_over(b, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    settle(a, b)
+    for name in ("one", "two"):
+        _packs_write(srv.world, name, {f"x/function/{name}.mcfunction": ["say one"]}, says=name)
+    marks = {c: len(c.chat) for c in (a, b)}
+    links = [_packs_link("file/one", True, "one"), _packs_link("file/two", True, "two")]
+    a.send("chat_command", mc.mc_str("reload"))
+    b.send("chat_command", mc.mc_str("reload"))
+    for c in (a, b):
+        c.send("chat_command", mc.mc_str("datapack list enabled"))
+        c.send("chat_command", mc.mc_str("schedule function x:two 1000s append"))
+    own = {c: lambda c=c: [m for m in c.said(marks[c]) if isinstance(m, dict) and m.get("translate") != "chat.type.admin"] for c in (a, b)}
+    _packs_until(lambda: all(len(own[c]()) >= 3 for c in (a, b)), "both were answered", a, b)
+    for c in (a, b):
+        said = own[c]()
+        assert said[:2] == [tr("commands.reload.success"), _packs_list("enabled", PACKS_VANILLA, *links)], said
+        assert said[2]["translate"] == "commands.schedule.created.function", said
+
+
+@test()
+def packs_a_line_goes_along_through_a_portal(srv: Server):
+    """Who typed a line behind his `/reload` and is sent to another dimension before the packs are read has it done there; who leaves has not, and the
+    log says so. And a line that has nothing to do with packs is done while they are still being read."""
+    a = _packs_op(srv)
+    b, d = srv.client(), srv.client()
+    for c, name in ((b, "Bob"), (d, "Dora")):
+        join(c, name)
+        c.send("player_loaded")
+        settle(a, b)
+        make_op(srv, c, name)
+    settle(a, b, d)
+    since, mark = len(srv.read_log()), len(a.chat)
+    _packs_long(srv, "long", 1_500_000, **{"zz/function/zzz.mcfunction": ["say one"]})
+    a.send("chat_command", mc.mc_str("reload"))
+    a.send("chat_command", mc.mc_str("schedule function zz:zzz 1000s"))
+    d.send("chat_command", mc.mc_str("schedule function zz:zzz 999s"))
+    _packs_until(_packs_begun(srv, since), "the pack was being read", a, b, d)
+    a.order = []
+    b.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Alice 8.5 70 8.5"))
+    crossed(a, said=False)
+    d.close()
+    srv.wait_log("Dora left", since=since, clients=(b,))
+    _packs_until(lambda: any(isinstance(m, dict) and m.get("translate") == "commands.schedule.created.function" for m in a.said(mark)), "Alice was answered", a, b)
+    srv.wait_log("Dora has left, and this is not done: /schedule function zz:zzz 999s", since=since)
+    done = srv.read_log()[since:]
+    assert "Loaded 31 functions" in done, done
+
+    # ---- the same pack again: what is said on the console behind it does not wait for its end
+    since = len(srv.read_log())
+    srv.console("reload")
+    srv.console("schedule function zz:zzz 998s")
+    srv.console("say meanwhile")
+    srv.wait_log("Scheduled function", since=since, timeout=120, clients=(a, b))
+    log = srv.read_log()[since:]
+    took = int(re.search(r"item modifiers of data packs in (\d+) ms", log)[1])
+    assert took < 3000 or log.index("[Server] meanwhile") < log.index("Scheduled function"), (took, log)
+
+
+@test()
+def packs_a_command_block_and_a_function_ask(srv: Server):
+    """A command block that lists the packs reads the answer when somebody has looked, and counts as many as there were known; what a function
+    asks nobody is shown, and no worker looks for it."""
+    a = _packs_op(srv)
+    _packs_write(srv.world, "p", {"x/function/f.mcfunction": ["datapack list"], "minecraft/tags/function/tick.json": ["x:f"]})
+    _packs_ask(a, "reload", "datapack list available", answers=2)
+    pos = (4, -58, 4)
+    run_command(a, 'setblock %d %d %d command_block{Command:"datapack list enabled"}' % pos)
+    run_command(a, "setblock 4 -57 4 redstone_block")
+    _packs_until(lambda: "commands.datapack.list.enabled.success" in block_data(srv, pos, "LastOutput"), "the command block was answered", a)
+    assert block_data(srv, pos, "SuccessCount") == "1"
+
+
+@test()
+def packs_a_world_that_cannot_be_read_is_not_opened():
+    """Which packs are off is in the world's file. One that is there and broken is not taken for none: no pack that somebody has switched off is
+    switched on by it."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {})
+        a = _packs_op(w.start())
+        _packs_ask(a, 'datapack disable "file/p"', "datapack list available", answers=2)
+        w.stop()
+        path = os.path.join(w.path, "world.json")
+        with open(path) as f:
+            kept = f.read()
+        whole = json.loads(kept)
+        for broken, says in ((kept[:-20], "world.json cannot be read"), (json.dumps({**whole, "data_packs": {"enabled": "vanilla"}}), "what it says of the data packs")):
+            with open(path, "w") as f:
+                f.write(broken)
+            try:
+                w.start()
+                raise AssertionError("it was opened")
+            except RuntimeError as e:
+                assert says in str(e), e
+            with open(path) as f:
+                assert f.read() == broken, "it was written over"
+        with open(path, "w") as f:
+            f.write(kept)
+        a = _packs_op(w.start())
+        assert _packs_ask(a, "datapack list available") == [_packs_list("available", _packs_link("file/p", False))]
 
 
 @test()

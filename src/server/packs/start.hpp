@@ -35,7 +35,9 @@ namespace packs {
 // Which packs there are and which of them are on, by what the world was kept with - its world.json, or the level.dat of one that
 // is to be imported -, or, where there is no world yet, by `initial-enabled-packs` and `initial-disabled-packs`; and all that
 // those hold. Written into `world.packs` and `world.kept.packs`. Nothing else of the world is read, and it is not locked yet.
-void find_packs(const Settings& s, WorldInfo& world);
+// False, with `err`: one of those files is there and cannot be read. The server does not start: without what it says every pack
+// that was switched off would be on again.
+bool find_packs(const Settings& s, WorldInfo& world, std::string& err);
 
 // What is read once. **Here a reader for one of those kinds is called** (server/packs/kinds.hpp: When::kOnce), with
 // `world.packs.resources` in its hand and the world not opened; what it makes is WorldInfo's to keep. There is none yet: what the
@@ -44,7 +46,8 @@ void find_packs(const Settings& s, WorldInfo& world);
 bool read_once(WorldInfo& world, std::string& err);
 
 // What a `/reload` reads, for the first time: `world.packs.library`. A loot table, a predicate or a modifier that is wrong is
-// left out, and the log says so (vanilla does not start with one). `commands`: Game::fill_commands.
+// left out, and so is a pack that is more than is read of any; the log says so (vanilla does not start with the one, and may not
+// come to an end with the other). `commands`: Game::fill_commands.
 void read_first(WorldInfo& world, void (*commands)(cmd::Registry&));
 
 }  // namespace packs

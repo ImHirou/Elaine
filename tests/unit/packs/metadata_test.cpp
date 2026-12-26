@@ -163,25 +163,61 @@ TEST(PackMetadata, TheOverlaysOfThisVersion) {
             << folder;
 }
 
-TEST(PackMetadata, AFilterAsksForSpaceAndPathApart) {
+// An overlay that is named again and again is laid once, where it is named last.
+TEST(PackMetadata, AnOverlayIsLaidOnce) {
+    std::string entries;
+    for (const char* folder : {"a", "b", "a", "c", "b", "b", "a"})
+        entries +=
+            std::string(entries.empty() ? "" : ",") + "{\"directory\":\"" + folder + "\",\"min_format\":121,\"max_format\":130}";
+    const Read r = read("{\"pack\":{\"description\":\"d\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":[" +
+                        entries + "]}}");
+    ASSERT_TRUE(r.is_one);
+    EXPECT_EQ(r.said.overlays, (std::vector<std::string>{"c", "b", "a"}));
+}
+
+// Six hundred bytes that would hold a server up for minutes: what the filter of a pack may cost is what all of a reading may.
+TEST(PackMetadata, AFilterThatNeverEndsHasAnEnd) {
+    std::string blocks;
+    for (u32 i = 0; i < 20; ++i) blocks += std::string(i ? "," : "") + "{\"path\":\"(.*)*(.*)*(.*)*x\"}";
     Filter f;
     std::string why;
-    ASSERT_TRUE(read_filter("{\"pack\":{}}", f, why));
+    Allowance may(nullptr, {0, 1 << 20, 100'000'000});
+    ASSERT_TRUE(read_filter("{\"filter\":{\"block\":[" + blocks + "]}}", may, f, why)) << why;
+    u32 names = 0;
+    for (; names < 1400 && !may.over(); ++names)
+        EXPECT_FALSE(f.blocks_file("minecraft", "loot_table/blocks/cobbled_deepslate_stairs.json", may));
+    EXPECT_TRUE(may.over());
+    EXPECT_LE(names, 4u);
+    // ...and one that any person would write costs next to nothing.
+    Allowance plain;
+    ASSERT_TRUE(
+        read_filter("{\"filter\":{\"block\":[{\"namespace\":\"^minecraft$\",\"path\":\"^loot_table/blocks/.*_ore\\\\.json$\"}]}}",
+                    plain, f, why))
+        << why;
+    for (u32 i = 0; i < 1400; ++i) f.blocks_file("minecraft", "loot_table/blocks/cobbled_deepslate_stairs.json", plain);
+    EXPECT_LT(plain.taken(Allowance::kSteps), 1'000'000u);
+}
+
+TEST(PackMetadata, AFilterAsksForSpaceAndPathApart) {
+    Filter f;
+    Allowance may;
+    std::string why;
+    ASSERT_TRUE(read_filter("{\"pack\":{}}", may, f, why));
     EXPECT_TRUE(f.blocks.empty());
-    EXPECT_FALSE(f.blocks_file("minecraft", "function/a.mcfunction"));
+    EXPECT_FALSE(f.blocks_file("minecraft", "function/a.mcfunction", may));
     ASSERT_TRUE(
         read_filter("{\"filter\":{\"block\":[{\"namespace\":\"^minecraft$\",\"path\":\"^loot_table/"
                     "\"},{\"namespace\":\"foo\",\"path\":\"^function/x\"}]}}",
-                    f, why))
+                    may, f, why))
         << why;
-    EXPECT_TRUE(f.blocks_file("minecraft", "loot_table/a.json"));
-    EXPECT_FALSE(f.blocks_file("minecraft2", "loot_table/a.json"));
-    EXPECT_TRUE(f.blocks_file("minecraft", "function/x.mcfunction"));  // the one's namespace, the other's path
-    EXPECT_FALSE(f.blocks_file("minecraft", "function/y.mcfunction"));
-    ASSERT_TRUE(read_filter("{\"filter\":{\"block\":[{}]}}", f, why));
-    EXPECT_TRUE(f.blocks_file("any", "thing"));
-    EXPECT_FALSE(read_filter("{\"filter\":{\"block\":[{\"path\":\"(\"}]}}", f, why));
-    EXPECT_FALSE(read_filter("{\"filter\":{}}", f, why));
+    EXPECT_TRUE(f.blocks_file("minecraft", "loot_table/a.json", may));
+    EXPECT_FALSE(f.blocks_file("minecraft2", "loot_table/a.json", may));
+    EXPECT_TRUE(f.blocks_file("minecraft", "function/x.mcfunction", may));  // the one's namespace, the other's path
+    EXPECT_FALSE(f.blocks_file("minecraft", "function/y.mcfunction", may));
+    ASSERT_TRUE(read_filter("{\"filter\":{\"block\":[{}]}}", may, f, why));
+    EXPECT_TRUE(f.blocks_file("any", "thing", may));
+    EXPECT_FALSE(read_filter("{\"filter\":{\"block\":[{\"path\":\"(\"}]}}", may, f, why));
+    EXPECT_FALSE(read_filter("{\"filter\":{}}", may, f, why));
 }
 
 TEST(PackMetadata, ANewPacksFile) {

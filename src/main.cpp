@@ -92,8 +92,7 @@ int main(int argc, char** argv) {
     // WorldLoader.load, and its two moments (server/packs/start.hpp): which data packs are on is the world's to say, and what a
     // world is made of may be a pack's - so both come ahead of the world; what a `/reload` reads again comes behind it.
     server::WorldInfo world;
-    server::packs::find_packs(s, world);
-    if (!server::packs::read_once(world, err)) {
+    if (!server::packs::find_packs(s, world, err) || !server::packs::read_once(world, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }

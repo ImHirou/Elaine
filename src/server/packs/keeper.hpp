@@ -16,6 +16,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "base/workers.hpp"
@@ -34,6 +35,7 @@ struct PackRequest final : Parcel {
         kDisable,  // `/datapack disable`: `name`
         kLook,     // `/datapack list`: what there is looked at again (PackRepository.reload)
         kCreate,   // `/datapack create`: a new one called `name`, that says `description` of itself
+        kWait,     // nothing: it is answered when all that was asked before it is done
     } what = kReload;
     enum Where : u8 { kTop, kAfter, kBefore, kLast, kFirst } where = kTop;
     u32 id = 0;          // the game's count of what it has asked: 1 and more
@@ -69,8 +71,10 @@ class Keeper {
     // (an owner) that is there and ticks - of one that stands, or has stopped, nothing is waited for; `there`: ...that is there
     // at all.
     void tend(u32 loops, u32 there);
-    // The server stops: a worker that still reads gives up, and is waited for.
-    void finish();
+    // The server stops: whoever reads gives up, nothing more is begun and nothing handed out. As soon as that is known: what the
+    // games still have to write goes to the same workers.
+    void stop();
+    void finish();  // ...and is waited for
 
     const Config& config() const { return config_; }  // what world.json keeps
 
@@ -79,6 +83,7 @@ class Keeper {
     static void work(base::Task& t);
     static void done(base::Task& t);
     void begin();
+    bool is_back();
     void hand_out(u32 there);
     void say(u32 game, bool library, u32 there);
 
@@ -97,12 +102,12 @@ class Keeper {
     };
     std::deque<Asked> asked_;
     std::unique_ptr<Job> job_;
+    std::thread thread_;  // of a server that has one worker for what is long: the job's own (begin)
     // What came of the job was handed to every game - of a library, to every one but the game that runs functions -, and who has
     // not said yet that it has it.
     bool handed_ = false;
     u32 waits_ = 0;
-    std::atomic<bool> give_up_{false};
-    bool finished_ = false;
+    std::atomic<bool> give_up_{false};  // (written here alone, read by whoever reads the packs)
 };
 
 }  // namespace packs

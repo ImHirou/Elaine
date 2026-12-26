@@ -14,6 +14,7 @@ namespace server::packs {
 namespace {
 
 constexpr std::string_view kJson = ".json";
+constexpr u64 kLookSteps = 50;  // of an Allowance: a file's folder looked up and counted
 constexpr Kind kKinds[] = {
     // ReloadableServerResources, ReloadableServerRegistries
     {"function", ".mcfunction", When::kReload, true},
@@ -116,6 +117,7 @@ void warn_of_unread(const Resources& all, When when) {
         std::string folder;
         When moment{};
         bool read = false;
+        if (!all.may().step(kLookSteps * stack.size())) return;
         if (!kind_of(path, &folder, &moment, &read) || read || moment != when) return;
         for (const Resources::Resource& r : stack) ++unread[r.pack][folder];
     });

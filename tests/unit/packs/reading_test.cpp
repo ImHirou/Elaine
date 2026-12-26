@@ -3,8 +3,10 @@
 // (keeper.hpp). The packs are written into a directory of the test's own.
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "../temp_dir.hpp"
 #include "server/commands/command.hpp"
@@ -298,7 +300,7 @@ TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
 
 // A file of a registry that is no object: a predicate may be a list, an item modifier not (LootItemFunctions.TYPED_CODEC).
 TEST_F(Packs, AListIsNoItemModifier) {
-    const std::string one = "{\"function\":\"minecraft:set_count\",\"count\":1}";
+    const std::string one = "{\"type\":\"minecraft:set_count\",\"count\":1}";
     put("a/pack.mcmeta", kMeta);
     put("a/data/x/item_modifier/m.json", one);
     put("a/data/x/predicate/p.json", "[]");
@@ -361,7 +363,7 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
     std::string err;
     {
         WorldInfo world;
-        find_packs(s, world);
+        ASSERT_TRUE(find_packs(s, world, err)) << err;
         EXPECT_EQ(world.kept.packs, (Config{{"file/b", "vanilla"},
                                             {"file/a", "minecart_improvements", "redstone_experiments", "trade_rebalance"}}));
         ASSERT_TRUE(world.packs.resources);
@@ -387,16 +389,103 @@ TEST_F(Packs, WhichAreOnIsKnownAheadOfTheWorld) {
         return out;
     }();
     WorldInfo of_vanilla;
-    find_packs(s, of_vanilla);
+    ASSERT_TRUE(find_packs(s, of_vanilla, err)) << err;
     EXPECT_EQ(of_vanilla.kept.packs.enabled, (Strings{"vanilla", "file/a"}));
     std::ofstream(dir.path + "/world.json") << "{\"data_packs\":{\"enabled\":[\"file/a\",\"vanilla\"],\"disabled\":[]}}";
     WorldInfo of_ours;
-    find_packs(s, of_ours);
+    ASSERT_TRUE(find_packs(s, of_ours, err)) << err;
     EXPECT_EQ(of_ours.kept.packs.enabled, (Strings{"file/a", "vanilla", "file/b"}));  // (b is in neither list: it is new)
     s.safe_mode = true;
     WorldInfo safe;
-    find_packs(s, safe);
+    ASSERT_TRUE(find_packs(s, safe, err)) << err;
     EXPECT_EQ(safe.kept.packs, Config{});
+}
+
+// A file that says which packs are off, and cannot be read, is no world without one: the server does not start - or every pack
+// would be on again, and would be written so.
+TEST_F(Packs, AWorldWhoseFileIsBrokenIsNotOpened) {
+    put("off/pack.mcmeta", kMeta);
+    Settings s;
+    s.level_name = dir.path;
+    const auto refused = [&](const std::string& name, const std::string& text) {
+        std::ofstream(dir.path + "/" + name, std::ios::binary) << text;
+        WorldInfo world;
+        std::string err;
+        const bool found = find_packs(s, world, err);
+        fs::remove_all(dir.path + "/" + name);
+        return found ? std::string() : err;
+    };
+    for (const char* text : {"", "{", "{\"data_packs\":null}", "{\"data_packs\":{}}", "{\"data_packs\":{\"enabled\":[]}}",
+                             "{\"data_packs\":{\"enabled\":[],\"disabled\":[1]}}"})
+        EXPECT_NE(refused("world.json", text).find("world.json"), std::string::npos) << text;
+    EXPECT_EQ(refused("world.json", "{\"seed\":1}"), "");  // (from before there were any)
+    EXPECT_NE(refused("level.dat", "no gzip").find("level.dat"), std::string::npos);
+    // ...nor one that is there and is no file, or cannot be opened.
+    fs::create_directories(dir.path + "/world.json");
+    WorldInfo world;
+    std::string err;
+    EXPECT_FALSE(find_packs(s, world, err));
+    EXPECT_NE(err.find("world.json"), std::string::npos) << err;
+    // (A link is followed: the world is where somebody has put it.)
+    fs::remove_all(dir.path + "/world.json");
+    std::ofstream(dir.path + "/kept.json") << "{\"data_packs\":{\"enabled\":[\"vanilla\"],\"disabled\":[\"file/off\"]}}";
+    std::error_code ec;
+    fs::create_symlink(dir.path + "/kept.json", dir.path + "/world.json", ec);
+    if (ec) return;
+    WorldInfo linked;
+    ASSERT_TRUE(find_packs(s, linked, err)) << err;
+    EXPECT_FALSE(linked.packs.repository->on("file/off"));
+}
+
+// A pack that asks for more than is done for any is left out, and what the others hold is there.
+TEST_F(Packs, APackThatIsTooMuchIsRefusedAndTheOthersAreRead) {
+    const std::string never = "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[" +
+                              [] {
+                                  std::string blocks;
+                                  for (u32 i = 0; i < 20; ++i)
+                                      blocks += std::string(i ? "," : "") + "{\"path\":\"(.*)*(.*)*(.*)*x\"}";
+                                  return blocks;
+                              }() +
+                              "]}}";
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/f.mcfunction", "say a");
+    put("z/pack.mcmeta", never);
+    put("z/data/x/function/g.mcfunction", "say z");
+    // (A thousandth of what there is for a reading: the test is not to last as long as a server lets one.)
+    std::vector<Pack> packs = look().those({"vanilla", "file/a", "file/z"});
+    constexpr std::array<u64, 3> kLittle = {1 << 20, 1 << 20, 20'000'000};
+    const Resources all(packs, nullptr, kLittle);
+    u32 broken = 0;
+    EXPECT_EQ(read_library(all, {}, 1, broken), nullptr);
+    EXPECT_TRUE(all.may().over());
+    EXPECT_EQ(all.refused().id, "file/z");
+    EXPECT_LE(all.may().taken(Allowance::kSteps), kLittle[Allowance::kSteps]);
+    packs.pop_back();
+    const Resources rest(packs, nullptr, kLittle);
+    const std::shared_ptr<const Library> l = read_library(rest, {}, 1, broken);
+    ASSERT_NE(l, nullptr);
+    EXPECT_EQ(lines(l, "x:f"), (Strings{"say a"}));
+}
+
+// A pack of a person's size is a small part of what there is: five thousand functions of twenty lines, tags of thousands.
+TEST_F(Packs, APackOfAPersonsSizeIsFarBelowTheLimits) {
+    put("a/pack.mcmeta", kMeta);
+    std::string text, tag;
+    for (u32 i = 0; i < 20; ++i) text += "scoreboard players add #n n " + std::to_string(i) + "\n";
+    for (u32 i = 0; i < 1000; ++i) {
+        const std::string name = "f" + std::to_string(i);
+        put("a/data/x/function/" + name + ".mcfunction", text);
+        tag += std::string(i ? "," : "") + "\"x:" + name + "\"";
+    }
+    for (const char* name : {"one", "two", "three"})
+        put(std::string("a/data/x/tags/function/") + name + ".json", "{\"values\":[" + tag + "]}");
+    const Resources all(look().those({"file/a"}));
+    u32 broken = 0;
+    const std::shared_ptr<const Library> l = read_library(all, {}, 1, broken);
+    ASSERT_NE(l, nullptr);
+    EXPECT_EQ(l->functions.size(), 1000u);
+    for (const Allowance::Of what : {Allowance::kRead, Allowance::kKept, Allowance::kSteps})
+        EXPECT_LT(all.may().taken(what), Allowance::kMost[what] / 50) << what;
 }
 
 // ---------------------------------------------------------------------------- the keeper
@@ -406,11 +495,11 @@ namespace {
 // The hub's end and three games' of the mail.
 struct Desk {
     Mail mail{kOwners};
-    base::Workers io{0};
+    base::Workers io;
     std::unique_ptr<Keeper> keeper;
     static constexpr u32 kAll = ((1u << kOwners) - 1) & ~1u;
 
-    explicit Desk(const Opened& opened, const Config& kept = {}) {
+    explicit Desk(const Opened& opened, const Config& kept = {}, u32 threads = 0) : io(threads) {
         keeper = std::make_unique<Keeper>(opened, kept, io, mail.box(kHub));
     }
     void ask(u32 game, PackRequest::What what, u32 id, const std::string& name = {}) {
@@ -566,4 +655,68 @@ TEST_F(Packs, LookingAndMakingOne) {
     EXPECT_FALSE(got[1]->repository->on("file/mine"));
     EXPECT_EQ(got[1]->answers, 0u);
     EXPECT_EQ(desk.read(3)[0]->answers, 1u);
+}
+
+// Whoever asks for nothing is told when what was asked before is done: a player's lines that wait have come with it from the game
+// that asked.
+TEST_F(Packs, WhoeverWaitsIsToldBehindWhatWasAskedBefore) {
+    put("a/pack.mcmeta", kMeta);
+    auto all = std::make_shared<Repository>(look());
+    configure(*all, {}, false);
+    Desk desk({all, nullptr, read({"file/a"}), place, 2, nullptr}, all->config());
+    desk.ask(2, PackRequest::kReload, 1);
+    desk.ask(3, PackRequest::kWait, 1);
+    desk.ask(3, PackRequest::kLook, 2);
+    desk.pass();
+    ASSERT_EQ(desk.read(3).size(), 1u);  // the library, and no answer yet: not every game has it
+    desk.keeper->taken(2, 2);
+    desk.keeper->taken(3, 2);
+    desk.pass();
+    const auto got = desk.read(3);
+    ASSERT_GE(got.size(), 1u);
+    EXPECT_EQ(got[0]->answers, 1u);
+    EXPECT_EQ(got[0]->library, nullptr);
+    desk.pass();
+    desk.ask(2, PackRequest::kWait, 9);  // ...at once, where there is nothing before it
+    desk.pass();
+    bool answered = false;
+    for (const auto& word : desk.read(2)) answered |= word->answers == 9;
+    EXPECT_TRUE(answered);
+}
+
+// With one worker for what is long a reading has a thread of its own, and with several it is one of theirs; either way whoever
+// stops the server does not wait for its end, and nothing of it is handed out any more.
+TEST_F(Packs, AStopWaitsForNoReading) {
+    put("a/pack.mcmeta", kMeta);
+    std::string text;
+    for (u32 i = 0; i < 200'000; ++i) text += "say a\n";
+    for (u32 i = 0; i < 20; ++i) put("a/data/x/function/f" + std::to_string(i) + ".mcfunction", text);
+    for (const u32 threads : {2u, 4u}) {
+        static std::atomic<u32> lines_read;
+        lines_read = 0;
+        auto all = std::make_shared<Repository>(look());
+        configure(*all, {}, false);
+        Desk desk({all, nullptr, std::make_shared<const Library>(), place, 2,
+                   [](cmd::Registry& r) {
+                       r.add("say <message:message>", cmd::kGamemasters, [](cmd::Invocation&) { return 1; });
+                       lines_read = 1;
+                   }},
+                  all->config(), threads);
+        desk.ask(2, PackRequest::kReload, 1);
+        desk.keeper->tend(Desk::kAll, Desk::kAll);
+        desk.io.kick();
+        while (lines_read == 0) std::this_thread::yield();  // it is at the first of four million lines
+        // (What a game has to write meanwhile is not behind it.)
+        std::atomic<bool> written{false};
+        desk.io.submit_long(
+            {[](base::Task& t) { *static_cast<std::atomic<bool>*>(t.data) = true; }, nullptr, nullptr, &written, 0, 0, 0, 0}, 2);
+        desk.io.kick();
+        while (!written) std::this_thread::yield();
+        desk.keeper->stop();
+        desk.keeper->finish();
+        desk.pass();
+        EXPECT_TRUE(desk.read(2).empty());
+        EXPECT_EQ(desk.keeper->config().enabled, all->config().enabled);
+        desk.io.drain();
+    }
 }

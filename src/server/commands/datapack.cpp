@@ -79,6 +79,7 @@ void Game::Packs::ask(Invocation& in, std::unique_ptr<PackRequest> request, Aske
     request->id = asked.id = ++p.ids;
     asked.what = request->what;
     asked.source = in.source;
+    asked.since_ms = g.tick_ms_;
     p.asked.push_back(std::move(asked));
     g.box_.send(kHub, MailKind::kPacks, {}, std::move(request));
 }
@@ -126,10 +127,12 @@ void Game::Packs::show_list(Game& g, const cmd::Source& source, u8 which) {
 }
 
 i32 Game::Packs::list(Invocation& in) {
-    if (busy(in)) return 0;
     Asked asked;
     asked.shown = in.has("available") ? kAvailable : in.has("enabled") ? kEnabled : kEnabled | kAvailable;
     const i32 result = count_of(*in.game.packs_->repository, asked.shown);
+    // (Nobody is shown anything of it: a function that asks with every tick has no worker open every pack for that.)
+    if (in.source.silent) return result;
+    if (busy(in)) return 0;
     auto look = std::make_unique<PackRequest>();
     look->what = PackRequest::kLook;
     ask(in, std::move(look), std::move(asked));

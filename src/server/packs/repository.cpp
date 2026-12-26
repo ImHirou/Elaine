@@ -41,29 +41,32 @@ void built_in(std::vector<Pack>& out) {
 }
 
 // DirectoryValidator.validateKnownDirectory: every link in it, at any depth, that is not allowed - "from->to", with commas
-// between.
-void forbidden_links(const fs::path& folder, const AllowedLinks& links, u32 deep, u32& seen, std::string& out) {
+// between. False: there is more in it than is looked at, and nobody knows what.
+bool forbidden_links(const fs::path& folder, const AllowedLinks& links, Allowance& may, u32 deep, u32& seen, std::string& out) {
     std::error_code ec;
+    if (deep == PackFiles::kDeepest) return false;
     fs::directory_iterator it(folder, ec);
-    for (const fs::directory_iterator end; !ec && it != end && deep < PackFiles::kDeepest && ++seen < PackFiles::kMostFiles;
-         it.increment(ec)) {
+    for (const fs::directory_iterator end; !ec && it != end; it.increment(ec)) {
+        if (++seen > PackFiles::kMostFiles || !may.step(500)) return false;
         std::error_code of_it;
         const fs::file_status what = it->symlink_status(of_it);
         if (of_it) continue;
         if (fs::is_symlink(what)) {
             const std::string target = fs::read_symlink(it->path(), of_it).string();
-            if (links.allows(target)) continue;
+            if (links.allows(target, may)) continue;
+            if (out.size() > 4096) continue;  // (a line of the log is no longer: that there is one is enough)
             if (!out.empty()) out += ", ";
             out += it->path().string() + "->" + target;
         } else if (fs::is_directory(what)) {
-            forbidden_links(it->path(), links, deep + 1, seen, out);
+            if (!forbidden_links(it->path(), links, may, deep + 1, seen, out)) return false;
         }
     }
+    return true;
 }
 
 // PackDetector.detectPackResources of one entry of the folder: a folder with a pack.mcmeta, or a .zip - behind a link, too, where
 // that is allowed. False: it is neither, or may not be; the log says which.
-bool detect(const fs::path& entry, const AllowedLinks& links, Pack& out) {
+bool detect(const fs::path& entry, const AllowedLinks& links, Allowance& may, Pack& out) {
     std::error_code ec;
     fs::path target = entry;
     fs::file_status what = fs::symlink_status(entry, ec);
@@ -80,7 +83,7 @@ bool detect(const fs::path& entry, const AllowedLinks& links, Pack& out) {
     if (fs::is_symlink(what)) {
         const fs::path to = fs::read_symlink(entry, ec);
         if (ec) return unread();
-        if (!links.allows(to.string())) return forbidden(entry.string() + "->" + to.string());
+        if (!links.allows(to.string(), may)) return forbidden(entry.string() + "->" + to.string());
         // (Vanilla looks for one that is not absolute from where the server was started.)
         target = to.is_absolute() ? to : entry.parent_path() / to;
         what = fs::symlink_status(target, ec);
@@ -89,7 +92,11 @@ bool detect(const fs::path& entry, const AllowedLinks& links, Pack& out) {
     if (fs::is_directory(what)) {
         std::string which;
         u32 seen = 0;
-        forbidden_links(target, links, 0, seen, which);
+        if (!forbidden_links(target, links, may, 0, seen, which)) {
+            LOG_WARN("Ignoring potential pack entry: '%s' has more in it than is looked at (%zu files, folders %u deep)",
+                     entry.string().c_str(), PackFiles::kMostFiles, PackFiles::kDeepest);
+            return false;
+        }
         if (!which.empty()) return forbidden(which);
         if (fs::is_regular_file(target / "pack.mcmeta", ec)) {
             out.path = target.string();
@@ -105,12 +112,12 @@ bool detect(const fs::path& entry, const AllowedLinks& links, Pack& out) {
 }
 
 // Pack.readMetaAndCreate
-bool read_meta(Pack& pack) {
+bool read_meta(Pack& pack, Allowance& may) {
     PackFiles files;
     std::string why;
     if (!pack.archive) {
         files.open_folder(pack.path);
-    } else if (!files.open_archive(pack.path, why)) {
+    } else if (!files.open_archive(pack.path, may, why)) {
         LOG_ERROR("Failed to open pack %s: %s", pack.path.c_str(), why.c_str());
         LOG_WARN("Missing metadata in pack %s", pack.id.c_str());
         return false;
@@ -121,10 +128,10 @@ bool read_meta(Pack& pack) {
         return false;
     }
     std::string bytes;
-    Allowance may{1u << 20};
     Metadata said;
     std::vector<std::string> log;
-    const bool is_one = files.read(meta, may, bytes, why) ? read_metadata(bytes, said, log) : (log.push_back(why), false);
+    const bool is_one =
+        files.read(meta, may, bytes, why, PackFiles::kMostMeta) ? read_metadata(bytes, said, log) : (log.push_back(why), false);
     for (const std::string& line : log) LOG_WARN("%s: %s", pack.id.c_str(), line.c_str());
     if (!is_one) {
         LOG_WARN(log.empty() ? "Missing metadata in pack %s" : "Failed to read pack %s metadata", pack.id.c_str());
@@ -143,8 +150,9 @@ AllowedLinks allowed_links(const std::string& path) {
     PackFiles folder;
     folder.open_folder(fs::path(path).parent_path().empty() ? std::string(".") : fs::path(path).parent_path().string());
     std::string text, why;
-    Allowance may{1u << 20};
-    if (!folder.read({fs::path(path).filename().string()}, may, text, why) || !AllowedLinks::parse(text, links, why)) {
+    Allowance may;
+    if (!folder.read({fs::path(path).filename().string()}, may, text, why, PackFiles::kMostMeta) ||
+        !AllowedLinks::parse(text, links, why)) {
         LOG_ERROR("Failed to parse allowed_symlinks.txt, disallowing all symbolic links: %s", why.c_str());
         links = {};
     }
@@ -210,7 +218,7 @@ Config Repository::config() const {
 
 // ---------------------------------------------------------------------------- all of them
 
-std::vector<Pack> discover(const Place& place) {
+std::vector<Pack> discover(const Place& place, const std::atomic<bool>* give_up) {
     std::vector<Pack> out;
     built_in(out);
     if (!place.folder.empty()) {
@@ -227,15 +235,17 @@ std::vector<Pack> discover(const Place& place) {
                 LOG_WARN("Ignoring a pack whose name is not UTF-8: %s", it->path().string().c_str());
                 continue;
             }
-            if (detect(it->path(), links, pack) && read_meta(pack)) out.push_back(std::move(pack));
+            Allowance may(give_up);
+            if (may.over()) break;
+            if (detect(it->path(), links, may, pack) && read_meta(pack, may)) out.push_back(std::move(pack));
         }
     }
     std::sort(out.begin(), out.end(), [](const Pack& a, const Pack& b) { return a.id < b.id; });
     return out;
 }
 
-void reload(Repository& all, const Place& place) {
-    all.available = discover(place);
+void reload(Repository& all, const Place& place, const std::atomic<bool>* give_up) {
+    all.available = discover(place, give_up);
     std::erase_if(all.selected, [&](const std::string& id) { return !all.pack(id); });
 }
 
@@ -349,6 +359,7 @@ bool of_glob(std::string_view glob, std::string& out, std::string& why) {
 
 bool AllowedLinks::parse(std::string_view text, AllowedLinks& out, std::string& why) {
     out = {};
+    Allowance may;
     while (!text.empty()) {
         const usize end = text.find('\n');
         std::string_view line = text.substr(0, end);
@@ -369,13 +380,11 @@ bool AllowedLinks::parse(std::string_view text, AllowedLinks& out, std::string& 
             out.prefixes_.emplace_back(what);
         } else if (type == "glob" || type == "regex") {
             std::string pattern;
-            Pattern ignored;
             if (type == "regex")
                 pattern = what;
             else if (!of_glob(what, pattern, why))
                 return false;
-            if (!Pattern::compile(pattern, ignored, why)) return false;
-            out.patterns_.push_back(std::move(pattern));
+            if (!Pattern::compile(pattern, may, out.patterns_.emplace_back(), why)) return false;
         } else {
             why = "Unsupported definition type in line '" + std::string(line) + "'";
             return false;
@@ -384,13 +393,9 @@ bool AllowedLinks::parse(std::string_view text, AllowedLinks& out, std::string& 
     return true;
 }
 
-bool AllowedLinks::allows(std::string_view target) const {
+bool AllowedLinks::allows(std::string_view target, Allowance& may) const {
     if (std::any_of(prefixes_.begin(), prefixes_.end(), [&](const std::string& p) { return target.starts_with(p); })) return true;
-    return std::any_of(patterns_.begin(), patterns_.end(), [&](const std::string& p) {
-        Pattern pattern;
-        std::string why;
-        return Pattern::compile(p, pattern, why) && pattern.matches(target);
-    });
+    return std::any_of(patterns_.begin(), patterns_.end(), [&](const Pattern& p) { return p.matches(target, may); });
 }
 
 }  // namespace server::packs

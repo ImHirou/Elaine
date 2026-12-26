@@ -15,6 +15,7 @@ their tags, predicates, item modifiers, loot tables**. The others are a wave of 
 | `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
 | `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
 | `src/server/packs/own.*` | Which loot tables, predicates and number providers the jar's own pack has, by name |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
@@ -90,8 +91,8 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 
 1. `/reload` (or `enable`, `disable`) answers in vanilla's words and asks the hub (`PackRequest`). A line returns what vanilla's returns.
 2. The hub has a worker do it: look at the folder again (`/reload` alone), work out which are on, lay them over one another, read what a reload reads. One request at a time.
-3. It failed: the game that asked says so. Else the new library goes to **every game but the overworld's**; each takes it over at the top of its next loop, tells its
-   players what `PlayerList.reloadResources` tells them (their advancements anew, the tags, the recipes' properties, their recipe book), and says that it has it.
+3. It failed: the game that asked says so. Else the new library goes to **every game but the overworld's**; each takes it over at the top of its next loop and
+   says that it has it. (What its players are told of it: "What a client is told".)
 4. When the last has said so, **the overworld's game takes it over**: it is the one that runs functions, so what they do in another dimension finds the same packs there. (A
    game that stands is not waited for.)
 5. Its next tick of a game that runs begins with `#minecraft:load`, then `#minecraft:tick` (`ServerFunctionManager.tick`, the first thing of `tickChildren`), at
@@ -99,28 +100,61 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 
 **Lines that wait.** Vanilla stands still while it reads; here everything goes on. So that a line that is typed behind a `/reload` finds what the packs hold then, the
 lines of whoever asked, and every line about packs by whomever (`reload`, `datapack`, `function`, `schedule`), wait in that game until the answer is there, and are run in their order, each as if typed then
-(`Packs::waits`). `/stop` waits for nothing. A player has 32 waiting at the most, the console a thousand. What still waits when the server stops is named in the log.
+(`Packs::waits`). `/stop` waits for nothing, and **a line that is not about packs for two seconds at the most**: a `/ban` does not hang on what somebody has put into a pack. A player has 32 waiting at the most, the
+console a thousand. Who goes to another dimension has its lines with it (`send_along`): they are done there when the hub says that all that was asked before is (`PackRequest::kWait`). Those of a player who has left
+are not done, and the log says so; what still waits when the server stops is done or named as every last line is (`Game::run_last_lines`).
 **Whoever has another way in for typed lines asks `Packs::waits` first.** (What comes by RCON is the console's, and is answered when its line is done: its listener waits with it.)
 
-`/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run.
+`/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run. Where nobody is shown the answer (a function that
+runs by itself) `list` returns that and asks nobody.
+
+**Whose thread it is.** A reading is seconds: to the workers it is worth more than all they have to do (`kNobodyBehind`), so nothing goes behind it while there is another for what is long. A server with one such worker
+(a machine of two processors) has a thread made for each reading, which gives way to every other. **A stop waits for none**: `Keeper::stop`, called as the hub hears of it, sets the flag that every `Allowance` looks
+at, and the reading ends within a line or a file.
+
+## What a client is told
+
+Vanilla tells every client everything with every reload (`PlayerList.reloadResources`): its advancements anew, all tags, what its screens ask about recipes, its recipe book. **Here a client is told what is another than it
+has**: `Library::parts` has of the tags, the recipes and the advancements the version of the library that last changed them, a player what it was last told (`Player::packs_told`, which goes along to another
+dimension), and `Packs::tell_some` tells two players a loop until all have it. Today none of the three comes from a pack, so nothing is told. Whoever reads one of them out of packs sets its version in
+`parts_of` (`library.cpp`) where what is *sent* of it differs, and has `tell` send the library's.
+
+What it costs then (500 players, measured with nothing else running): the tags are 16 KB a player and one frame for all, the recipes 2 KB; the book and the advancements are each player's own, 15 to 35 KB, put together
+and deflated for it alone - 1.4 ms of the tick for one with 300 criteria met, 3.4 ms for one with 1000. All in one tick that is 0.7 to 1.7 s, which is why it is two a loop: 3 to 7 ms, and twelve seconds for all.
 
 ## What it costs
 
 - No pack: a listing of an empty folder at the start; one test of a flag in the overworld's tick (`functions_tick_`), a store and a comparison of a number (`TimerQueue::due`).
-- A reload costs no tick anything but the taking over: a pointer, and for each player what it is told, as in vanilla.
+- A reload costs no tick anything but the taking over, a pointer; what clients are told of it is above.
+- `load` and `tick` are places in the library: no name is looked up for them. (Until `engine` has them parsed each line is read anew, 5.5 us.)
 
 ## Limits
 
-What stands in a pack is somebody else's number, so each has an end: a file 64 MiB unpacked and all of a reading 512 MiB, 250 000 files a pack, a name 1024 bytes, folders 64 deep, JSON as deep as a
-tag (512), a line 2 000 000 characters (vanilla's), a regular expression 20 000 steps and two million tries, what is put off a million, what one
-game has asked of the hub and has no answer to 32. A name in an archive that would leave the pack (`..`, an absolute one) is
-none. No link is followed, and a pack that has one is none, unless `allowed_symlinks.txt` beside the world's folder allows its target (`DirectoryValidator`; prefixes,
-`[glob]`, `[regex]`): then a link *to* a pack is one, and links within a pack are passed over.
+What stands in a pack is somebody else's number, so each has an end. **All packs of one reading together** (`Allowance`, `allowance.hpp`): 512 MiB read, as it lies there and as it is unpacked; 256 MiB of memory kept of
+them; 2000 million steps of work, which are some twenty seconds of one processor. Five thousand functions of twenty lines with tags of thousands of entries are a fortieth of the steps, a fifteenth of the memory and next to nothing of the bytes.
+Whoever writes a reader says to it what each thing costs *before* doing it, in every loop that a pack decides the length of, and stops where it is refused.
+
+**A pack that goes over one is refused**: the one that took the most of what ran out, and the log says what that was. A reload fails then, and all stays as it was; at the start the packs are read again without it - with
+a third that is refused none is read but the program's own.
+
+One by one: a file 16 MiB, JSON 8 MiB and as deep as a tag (512), a `pack.mcmeta` 1 MiB, an archive's list 32 MiB, 250 000 files a pack, a name 1024 bytes, folders 64 deep (a folder with more in it than that is no
+pack), a line 2 000 000 characters (vanilla's), a regular expression 20 000 steps and two million tries a name, what is put off 100 000 and 64 MiB of names, what one game has asked of the hub and has no answer to 32.
+
+**Memory at its worst: 800 MiB** beside what the server has: 256 of the packs that are read, 256 of those they take the place of, and up to 250 while one file is unpacked, made JSON and a tag.
+
+A name in an archive that would leave the pack (`..`, an absolute one) is none. No link is followed, and a pack that has one is none, unless `allowed_symlinks.txt` beside the world's folder allows its target
+(`DirectoryValidator`; prefixes, `[glob]`, `[regex]`): then a link *to* a pack is one, and links within a pack are passed over.
+
+**A file of the world's that is there and cannot be read stops the start** (`world.json`, of an import `level.dat`): it says which packs are off, and without it every one would be on again, and be written so.
 
 ## Where this differs from vanilla
 
 - Between a reload and its end the game goes on. A line of the *same function* or command block tick behind a `/reload` still finds what was there before; in vanilla it finds the new.
 - The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
+- A reload tells a client only what is another than it has, today nothing ("What a client is told"). What a player could see of vanilla's: an advancements screen that is open is emptied and filled again, and loses
+  the tab that was chosen; here it stays as it is.
+- A line that is typed behind a `/reload` and has nothing to do with packs is done after two seconds at the most, whether they are read or not.
+- A pack that takes more than there is for a reading is refused ("Limits"); vanilla reads it for as long as that lasts, or dies. No more than 100 000 functions can be put off at a time.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting.
 - An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).

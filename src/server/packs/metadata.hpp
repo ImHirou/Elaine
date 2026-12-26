@@ -39,7 +39,7 @@ struct Filter {
     };
     std::vector<Block> blocks;
     // `path`: from the namespace's folder on, "function/foo.mcfunction".
-    bool blocks_file(std::string_view space, std::string_view path) const;
+    bool blocks_file(std::string_view space, std::string_view path, Allowance& may) const;
 };
 
 struct Metadata {
@@ -61,7 +61,7 @@ std::string missing_features(const std::vector<std::string>& asked);
 // one that is a pack as well; nothing of one that is none: it does not say that it is ("Missing metadata in pack").
 bool read_metadata(std::string_view bytes, Metadata& out, std::vector<std::string>& log);
 // Its `filter`, which is read only as the pack is opened. False: it has one that is wrong ("Failed to get filter section").
-bool read_filter(std::string_view bytes, Filter& out, std::string& why);
+bool read_filter(std::string_view bytes, Allowance& may, Filter& out, std::string& why);
 
 // DataPackCommand.createPack: what is written of a pack that is new, `description` as a component's tag.
 std::string new_metadata(const std::vector<u8>& description);

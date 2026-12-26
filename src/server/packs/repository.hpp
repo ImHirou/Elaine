@@ -10,12 +10,15 @@
 // and every game have the same one (server/packs/keeper.hpp).
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/types.hpp"
+#include "server/packs/allowance.hpp"
+#include "server/packs/pattern.hpp"
 #include "text/text.hpp"
 
 namespace server {
@@ -80,11 +83,12 @@ struct Opened {
     void (*commands)(cmd::Registry&) = nullptr;  // Game::fill_commands
 };
 
-// PackRepository.discoverAvailable. What is no pack is named in the log. Reads the disk.
-std::vector<Pack> discover(const Place& place);
+// PackRepository.discoverAvailable. What is no pack is named in the log. Reads the disk. `give_up`: Allowance's - which each pack
+// has one of for being looked at -; where that is set these are not all there are.
+std::vector<Pack> discover(const Place& place, const std::atomic<bool>* give_up = nullptr);
 
 // PackRepository.reload: what there is is looked at again, and of what was on that which is still there stays.
-void reload(Repository& all, const Place& place);
+void reload(Repository& all, const Place& place, const std::atomic<bool>* give_up = nullptr);
 
 // configurePackRepository: which are on as a world is opened, of what it was kept with. One it has not seen is switched on, above
 // the others. `safe`: vanilla's alone (`--safeMode`).
@@ -101,11 +105,11 @@ std::string as_typed(std::string_view name);
 class AllowedLinks {
   public:
     static bool parse(std::string_view text, AllowedLinks& out, std::string& why);
-    bool allows(std::string_view target) const;
+    bool allows(std::string_view target, Allowance& may) const;
 
   private:
     std::vector<std::string> prefixes_;
-    std::vector<std::string> patterns_;  // as regular expressions
+    std::vector<Pattern> patterns_;
 };
 
 }  // namespace packs

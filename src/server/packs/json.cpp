@@ -225,8 +225,13 @@ void write_indented(yyjson_val* v, u32 deep, std::string& out) {
 
 Json::~Json() { yyjson_doc_free(doc_); }
 
-bool Json::parse(std::string_view bytes, std::string& why, bool first) {
+bool Json::parse(std::string_view bytes, std::string& why, bool first, usize most) {
     yyjson_doc_free(doc_);
+    doc_ = nullptr;
+    if (bytes.size() > most) {
+        why = "JSON of " + std::to_string(bytes.size()) + " bytes is not read";
+        return false;
+    }
     text_ = file_text(bytes);
     yyjson_read_err err{};
     doc_ = yyjson_read_opts(text_.data(), text_.size(), first ? YYJSON_READ_STOP_WHEN_DONE : YYJSON_READ_NOFLAG, nullptr, &err);

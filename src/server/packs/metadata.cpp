@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <unordered_set>
 
 #include "nbt/nbt.hpp"
 #include "proto/gen/current.hpp"
@@ -247,6 +248,13 @@ bool read_overlays(yyjson_val* section, std::vector<std::string>& out, std::vect
             return false;
         if (formats.has(current_format())) out.push_back(e.folder);
     }
+    // (One that is named twice lies where it is named last: what is in it has been found by then. Nobody goes through it again.)
+    std::unordered_set<std::string_view> seen;
+    std::vector<std::string> each;
+    for (usize k = out.size(); k-- > 0;)
+        if (seen.insert(out[k]).second) each.push_back(out[k]);
+    std::reverse(each.begin(), each.end());
+    out = std::move(each);
     return true;
 }
 
@@ -298,9 +306,10 @@ std::string missing_features(const std::vector<std::string>& asked) {
     return out;
 }
 
-bool Filter::blocks_file(std::string_view space, std::string_view path) const {
+bool Filter::blocks_file(std::string_view space, std::string_view path, Allowance& may) const {
     const auto named = [&](std::string_view what, std::optional<Pattern> Block::* which) {
-        return std::any_of(blocks.begin(), blocks.end(), [&](const Block& b) { return !(b.*which) || (b.*which)->find(what); });
+        return std::any_of(blocks.begin(), blocks.end(),
+                           [&](const Block& b) { return !(b.*which) || (b.*which)->find(what, may); });
     };
     return named(space, &Block::space) && named(path, &Block::path);
 }
@@ -339,7 +348,7 @@ bool read_metadata(std::string_view bytes, Metadata& out, std::vector<std::strin
     return true;
 }
 
-bool read_filter(std::string_view bytes, Filter& out, std::string& why) {
+bool read_filter(std::string_view bytes, Allowance& may, Filter& out, std::string& why) {
     out = {};
     Json json;
     if (!json.parse(bytes, why, true)) return false;
@@ -357,11 +366,15 @@ bool read_filter(std::string_view bytes, Filter& out, std::string& why) {
             why = "what is blocked is an object";
             return false;
         }
+        if (!may.keep(sizeof(Filter::Block))) {
+            why = may.why();
+            return false;
+        }
         Filter::Block& b = out.blocks.emplace_back();
         for (const auto& [name, to] : {std::pair{"namespace", &b.space}, std::pair{"path", &b.path}}) {
             yyjson_val* const pattern = member(one, name);
             if (!pattern) continue;
-            if (!yyjson_is_str(pattern) || !Pattern::compile(text_of(pattern), to->emplace(), why)) {
+            if (!yyjson_is_str(pattern) || !Pattern::compile(text_of(pattern), may, to->emplace(), why)) {
                 why = "Invalid regex pattern '" + std::string(text_of(pattern)) + "': " + why;
                 return false;
             }

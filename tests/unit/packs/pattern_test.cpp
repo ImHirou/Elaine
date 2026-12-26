@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+using server::packs::Allowance;
 using server::packs::Pattern;
 
 namespace {
@@ -11,21 +12,24 @@ namespace {
 bool compiles(std::string_view source, std::string* why = nullptr) {
     Pattern p;
     std::string said;
-    const bool ok = Pattern::compile(source, p, said);
+    Allowance may;
+    const bool ok = Pattern::compile(source, may, p, said);
     if (why) *why = said;
     return ok;
 }
 bool finds(std::string_view source, std::string_view text) {
     Pattern p;
     std::string why;
-    EXPECT_TRUE(Pattern::compile(source, p, why)) << source << ": " << why;
-    return p.find(text);
+    Allowance may;
+    EXPECT_TRUE(Pattern::compile(source, may, p, why)) << source << ": " << why;
+    return p.find(text, may);
 }
 bool matches(std::string_view source, std::string_view text) {
     Pattern p;
     std::string why;
-    EXPECT_TRUE(Pattern::compile(source, p, why)) << source << ": " << why;
-    return p.matches(text);
+    Allowance may;
+    EXPECT_TRUE(Pattern::compile(source, may, p, why)) << source << ": " << why;
+    return p.matches(text, may);
 }
 
 }  // namespace
@@ -101,4 +105,32 @@ TEST(PackPattern, WhatIsNoneIsRefused) {
 TEST(PackPattern, OneThatNeverEndsFindsNothing) {
     EXPECT_FALSE(finds("(a|a)*(a|a)*(a|a)*b", std::string(200, 'a')));
     EXPECT_FALSE(finds("(x+x+)+y", std::string(300, 'x')));
+}
+
+// What is nothing is nothing a million times; and what is repeated is a step each time, as is what is copied for it.
+TEST(PackPattern, WhatACountedRepetitionCosts) {
+    Pattern p;
+    std::string why, flags;
+    for (u32 i = 0; i < 20; ++i) flags += "(?i){1000000}";
+    Allowance may;
+    EXPECT_TRUE(Pattern::compile(flags + "a", may, p, why)) << why;
+    EXPECT_LT(may.taken(Allowance::kSteps), 200u);
+    EXPECT_TRUE(p.find("xA", may));
+    Allowance little(nullptr, {0, 1 << 20, 5000});
+    EXPECT_FALSE(Pattern::compile("a{9000}", little, p, why));
+    EXPECT_TRUE(little.over());
+}
+
+// Two million tries are what one name may cost; how many names there are, the allowance says.
+TEST(PackPattern, ManyNamesTogetherHaveAnEnd) {
+    Pattern p;
+    std::string why;
+    Allowance may(nullptr, {0, 1 << 20, 10'000'000});
+    ASSERT_TRUE(Pattern::compile("(.*)*(.*)*(.*)*x", may, p, why)) << why;
+    u32 names = 0;
+    for (; names < 1000 && !may.over(); ++names) EXPECT_FALSE(p.find("loot_table/blocks/cobbled_deepslate_stairs.json", may));
+    EXPECT_TRUE(may.over());
+    EXPECT_LE(names, 7u);
+    EXPECT_FALSE(p.find("x", may));  // ...and nothing is found from there on
+    EXPECT_NE(may.why(), "");
 }

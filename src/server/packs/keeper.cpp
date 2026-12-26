@@ -57,7 +57,7 @@ struct Keeper::Job {
     const std::atomic<bool>* give_up = nullptr;
     // What came of it.
     bool looked = false;  // `all` is another than it was
-    bool back = false;
+    std::atomic<bool> back{false};
     std::shared_ptr<const Library> library;
     PackWord::Outcome outcome = PackWord::kDone;
 };
@@ -75,7 +75,7 @@ Keeper::Keeper(const Opened& opened, const Config& kept, base::Workers& io, Mail
 Keeper::~Keeper() { finish(); }
 
 void Keeper::ask(u32 game, std::unique_ptr<PackRequest> request) {
-    if (!finished_) asked_.push_back({game, std::move(request)});
+    if (!give_up_.load(std::memory_order_relaxed)) asked_.push_back({game, std::move(request)});
 }
 
 void Keeper::taken(u32 game, u32 version) {
@@ -84,7 +84,19 @@ void Keeper::taken(u32 game, u32 version) {
     if (game == kRunner) previous_.reset();  // (the last to take it over)
 }
 
+// What a reading is worth to the workers' scale, where to read a chunk is 2 and to make an area of them 160 (world::GenPipeline):
+// seconds. Nobody goes behind it while there is another worker.
+constexpr u32 kNobodyBehind = 1u << 20;
+
 void Keeper::begin() {
+    // (Whoever asked for nothing is through when all before it are.)
+    while (!asked_.empty() && asked_.front().request->what == PackRequest::kWait) {
+        auto word = std::make_unique<PackWord>();
+        word->answers = asked_.front().request->id;
+        box_.send(asked_.front().game, MailKind::kPacks, {}, std::move(word));
+        asked_.pop_front();
+    }
+    if (asked_.empty()) return;
     job_ = std::make_unique<Job>();
     Job& job = *job_;
     job.game = asked_.front().game;
@@ -95,7 +107,26 @@ void Keeper::begin() {
     job.opened = opened_;
     job.version = version_ + 1;
     job.give_up = &give_up_;
-    io_.submit_long({&work, &done, this, &job, 0, 0, 0, 0}, 8);
+    base::Task task{&work, &done, this, &job, 0, 0, 0, 0};
+    if (io_.long_threads() != 1) {  // (none: at once, a test's)
+        io_.submit_long(task, kNobodyBehind);
+        return;
+    }
+    // One worker makes the chunks of every dimension and writes them: it is not kept for seconds.
+    thread_ = std::thread([task, &job, &bell = box_.bell()]() mutable {
+        base::set_thread_name("packs");
+        base::set_thread_background();
+        work(task);
+        job.back.store(true, std::memory_order_release);
+        bell.ring();
+    });
+}
+
+// What was begun is over, and whoever did it has let go of it.
+bool Keeper::is_back() {
+    if (!job_->back.load(std::memory_order_acquire)) return false;
+    if (thread_.joinable()) thread_.join();
+    return true;
 }
 
 void Keeper::work(base::Task& t) {
@@ -110,11 +141,11 @@ void Keeper::work(base::Task& t) {
     switch (ask.what) {
         case PackRequest::kCreate: job.outcome = create(job.opened.place, ask); return;
         case PackRequest::kLook:
-            reload(job.all, job.opened.place);
+            reload(job.all, job.opened.place, job.give_up);
             job.looked = true;
             return;
         case PackRequest::kReload:
-            reload(job.all, job.opened.place);
+            reload(job.all, job.opened.place, job.give_up);
             job.looked = true;
             on = with_new(job.all, job.kept);
             break;
@@ -131,12 +162,23 @@ void Keeper::work(base::Task& t) {
             on.insert(at, ask.name);
             break;
         }
+        case PackRequest::kWait: return;  // (nobody's work)
     }
     // MinecraftServer.reloadResources: the packs that are to be on laid over one another anew, and out of that everything that a
     // reload reads. (What was read once, before the world was opened, is not looked at: server/packs/start.hpp.)
     u32 broken = 0;
     const Resources resources(job.all.those(on), job.give_up);
-    std::shared_ptr<const Library> made = read_library(resources, {job.opened.level, job.opened.commands}, job.version, broken);
+    std::shared_ptr<const Library> made =
+        read_library(resources, {job.opened.level, job.opened.commands}, job.version, broken, job.opened.library.get());
+    if (!made) {
+        if (resources.may().given_up())
+            LOG_INFO("The data packs are read no further: the server stops");
+        else
+            LOG_ERROR("Failed to execute reload: the data pack %s is not read, for %s. What there was is kept",
+                      resources.refused().id.c_str(), resources.may().why().c_str());
+        job.outcome = PackWord::kFailed;
+        return;
+    }
     if (broken) {  // "Failed to load registries due to errors"
         LOG_WARN("Failed to execute reload: %u of what the data packs hold cannot be read (above). What there was is kept",
                  broken);
@@ -148,7 +190,7 @@ void Keeper::work(base::Task& t) {
     job.looked = true;
 }
 
-void Keeper::done(base::Task& t) { static_cast<Job*>(t.data)->back = true; }
+void Keeper::done(base::Task& t) { static_cast<Job*>(t.data)->back.store(true, std::memory_order_release); }
 
 // `library`: with the one that is new.
 void Keeper::say(u32 game, bool library, u32 there) {
@@ -178,9 +220,9 @@ void Keeper::hand_out(u32 there) {
 }
 
 void Keeper::tend(u32 loops, u32 there) {
-    if (LIKELY(!job_ && asked_.empty()) || finished_) return;
+    if (LIKELY(!job_ && asked_.empty()) || UNLIKELY(give_up_.load(std::memory_order_relaxed))) return;
     if (!job_) begin();
-    if (!job_->back) return;
+    if (!job_ || !is_back()) return;
     if (!std::exchange(handed_, true)) hand_out(there);
     if (job_->library) {
         if ((waits_ & loops) != 0) return;
@@ -189,14 +231,22 @@ void Keeper::tend(u32 loops, u32 there) {
     }
     handed_ = false;
     job_.reset();
-    if (!asked_.empty()) begin();
+    begin();
+}
+
+void Keeper::stop() {
+    give_up_.store(true, std::memory_order_relaxed);
+    asked_.clear();
 }
 
 void Keeper::finish() {
-    if (std::exchange(finished_, true)) return;
-    give_up_.store(true, std::memory_order_relaxed);
-    asked_.clear();
-    while (job_ && !job_->back) io_.drain();
+    stop();
+    while (job_ && !is_back()) {
+        if (thread_.joinable())
+            thread_.join();
+        else
+            io_.drain();
+    }
     job_.reset();
 }
 

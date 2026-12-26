@@ -22,6 +22,7 @@ bool word_byte(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 
 struct Pattern::Compiler {
     std::string_view s;
+    Allowance& may;
     Pattern& out;
     std::string& why;
     usize at = 0;
@@ -62,6 +63,7 @@ struct Pattern::Compiler {
 
     bool emit(Step step) {
         if (steps().size() >= kMostSteps) return no("Too large a pattern");
+        if (!may.step()) return no(may.why());
         steps().push_back(step);
         return true;
     }
@@ -365,6 +367,8 @@ struct Pattern::Compiler {
         const bool lazy = eat("?"), possessive = !lazy && eat("+");
         const std::vector<Step> body(steps().begin() + static_cast<std::ptrdiff_t>(first), steps().end());
         const i32 n = static_cast<i32>(body.size());
+        if (n == 0) return true;  // (a flag, \Q\E: as often as one likes it is nothing)
+        if (!may.step(body.size())) return no(may.why());
         steps().resize(first);
         const usize head = steps().size();
         if (possessive && !emit({Step::kAtomic})) return false;
@@ -419,12 +423,14 @@ struct Pattern::Compiler {
     }
 };
 
-bool Pattern::compile(std::string_view source, Pattern& out, std::string& why) {
+bool Pattern::compile(std::string_view source, Allowance& may, Pattern& out, std::string& why) {
     out = {};
-    Compiler c{source, out, why};
+    Compiler c{source, may, out, why};
     if (!c.alternatives()) return false;
     if (c.more()) return c.no("Unmatched closing ')'");
-    return c.emit({Step::kDone});
+    if (!c.emit({Step::kDone})) return false;
+    out.steps_.shrink_to_fit(), out.sets_.shrink_to_fit();
+    return may.keep(out.steps_.size() * sizeof(Step) + out.sets_.size() * sizeof(Set)) || c.no(may.why());
 }
 
 // ---------------------------------------------------------------------------- carrying one out
@@ -514,20 +520,22 @@ struct Pattern::Run {
     static constexpr usize kAnywhere = ~usize{0};
 };
 
-bool Pattern::find(std::string_view text) const {
-    if (steps_.empty()) return false;
+bool Pattern::find(std::string_view text, Allowance& may) const {
+    if (steps_.empty() || !may.step(1 + marks_)) return false;
     Run run{*this, text, std::vector<usize>(marks_, ~usize{0})};
     usize end = 0;
-    for (usize from = 0; from <= text.size() && run.tries < kMostTries; ++from)
-        if (run.go(0, from, end, Run::kAnywhere, 0)) return true;
-    return false;
+    bool found = false;
+    for (usize from = 0; !found && from <= text.size() && run.tries < kMostTries; ++from)
+        found = run.go(0, from, end, Run::kAnywhere, 0);
+    return may.step(run.tries) && found;
 }
 
-bool Pattern::matches(std::string_view text) const {
-    if (steps_.empty()) return false;
+bool Pattern::matches(std::string_view text, Allowance& may) const {
+    if (steps_.empty() || !may.step(1 + marks_)) return false;
     Run run{*this, text, std::vector<usize>(marks_, ~usize{0})};
     usize end = 0;
-    return run.go(0, 0, end, text.size(), 0);
+    const bool whole = run.go(0, 0, end, text.size(), 0);
+    return may.step(run.tries) && whole;
 }
 
 }  // namespace server::packs

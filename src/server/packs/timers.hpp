@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -45,30 +46,37 @@ class TimerQueue {
     // ---- anybody
     i64 now() const { return now_.load(std::memory_order_relaxed); }  // the overworld's game time, as its last tick had it
     // TimerQueue.schedule: nothing, where one of that name is due at that very time already. `replace`: any other of that name
-    // goes.
-    void schedule(ScheduledFunction what, bool replace);
+    // goes. False: there are as many as are kept, and this one is not.
+    bool schedule(ScheduledFunction what, bool replace);
     u32 remove(std::string_view name);           // how many there were
     std::vector<std::string> names() const;      // each once
     std::vector<ScheduledFunction> all() const;  // in the order they are run in
     // As world.json had it.
     void load(const std::vector<ScheduledFunction>& kept, i64 now);
 
-    // How many there may be: a function that puts itself off ten times a tick doubles them for ever (vanilla's go on until the
-    // memory is full).
-    static constexpr usize kMost = 1'000'000;
+    // How many there may be, and how long world.json may get by them: a function that puts itself off ten times a tick doubles
+    // them for ever (vanilla's go on until the memory is full).
+    static constexpr usize kMost = 100'000;
+    static constexpr usize kMostBytes = 64u << 20;
 
   private:
-    struct Event {
+    struct At {
         i64 due;
         u64 order;  // sequentialId: of two that are due at one time the one that was put off first
-        ScheduledFunction what;
+        auto operator<=>(const At&) const = default;
     };
-    static bool later(const Event& a, const Event& b) { return a.due != b.due ? a.due > b.due : a.order > b.order; }
-    void changed() { next_.store(events_.empty() ? kNever : events_.front().due, std::memory_order_relaxed); }
+    // What one is in the file, more or less.
+    static usize bytes_of(const ScheduledFunction& f) { return 160 + f.name.size() + f.function.size(); }
+    void changed() { next_.store(events_.empty() ? kNever : events_.begin()->first.due, std::memory_order_relaxed); }
+    void take_out(std::map<At, ScheduledFunction>::iterator event);
     u32 take_out(std::string_view name);
 
+    // "PriorityQueue<Event>" and "HashBasedTable<String, Long, Event>": all in the order they are run in, and of each name when
+    // they are due.
     mutable std::mutex mutex_;
-    std::vector<Event> events_;  // a heap: the first is the next
+    std::map<At, ScheduledFunction> events_;
+    std::map<std::string, std::map<i64, u64>, std::less<>> named_;  // ...and the order of each
+    usize bytes_ = 0;
     u64 order_ = 0;
     std::atomic<i64> next_{kNever};
     std::atomic<i64> now_{0};
