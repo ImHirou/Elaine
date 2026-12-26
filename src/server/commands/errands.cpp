@@ -58,9 +58,10 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
             case cmd::Type::kPlayers: {
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  ((root == "item" || root == "data") && name == "source") || root == "spreadplayers" ||
-                                  lists_tags || (root == "loot" && name == "target") || root == "compute" || root == "particle";
+                                  name == "vehicle" || name == "computeTarget" || (root == "spectate" && name == "target") ||
+                                  root == "bossbar" || ((root == "item" || root == "data") && name == "source") ||
+                                  root == "spreadplayers" || lists_tags || (root == "loot" && name == "target") ||
+                                  root == "particle";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
@@ -219,8 +220,11 @@ bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
     const std::string_view root = commands_.node_name(parsed.steps[first].node);
     if (root == "loot") return true;  // (what the table gives: drawn once)
     if (root != "item" && root != "data") return false;
-    for (usize i = first; i < parsed.steps.size(); ++i)
-        if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
+    for (usize i = first; i < parsed.steps.size(); ++i) {
+        const std::string_view name = commands_.node_name(parsed.steps[i].node);
+        // (What is computed is computed once, and where the line is run: of its level, by who runs it.)
+        if (parsed.steps[i].has_value && (name == "source" || name == "provider")) return true;
+    }
     return false;
 }
 

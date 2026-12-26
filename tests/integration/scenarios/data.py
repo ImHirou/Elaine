@@ -589,3 +589,54 @@ def data_changes_who_rides_and_who_thinks(srv: Server):
     (villager,) = of_type(a, "kVillager").values()
     assert villager.data[mc.DATA["kCustomName"]][1] == "Farmer 3", villager.data
     assert _data_shows(a, it, "VillagerData.level") == "2" and _data_shows(a, it, "VillagerData.profession") == '"minecraft:farmer"'
+
+
+@test()
+def data_computes_what_it_puts(srv: Server):
+    """`modify ... compute`: what /compute works out, as an int or a float - nought where that says there is no such number -, of nothing, a
+    block, somebody; put in each of the five ways; and worked out where the line is typed for one that is in another dimension."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    it = "storage a:b"
+
+    def computed(of: str, how: str = "set", path: str = "n") -> str:
+        _data_changed(a, f"modify {it} {path} {how} compute {of}")
+        return _data_shows(a, it, path)
+
+    assert computed("default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "15"
+    assert computed("default float 2.5") == "2.5f"
+    # getInt, getFloat: "catch (ArithmeticException) { return 0; }", and what is not finite is nought, too.
+    assert computed("default integer {type:div,left:1,right:0}") == "0"
+    assert computed("default float {type:div,left:1,right:0}") == "0.0f"
+    _data_refused(a, f"modify {it} n set compute default float 0", UNCHANGED)
+    # Each way of putting it.
+    assert computed("default integer 1", "append", "l") == "[1]"
+    assert computed("default integer 3", "append", "l") == "[1, 3]"
+    assert computed("default integer 0", "prepend", "l") == "[0, 1, 3]"
+    assert computed("default integer 2", "insert 2", "l") == "[0, 1, 2, 3]"
+    _data_refused(a, f"modify {it} l merge compute default integer 7", "commands.data.modify.expected_object", "7")
+    # Of a block - whatever kind of target the line has -, of somebody, by a name.
+    run_command(a, f"setblock {x + 2} {y} {z} oak_log")
+    log = "{type:conditional,condition:{type:match_block,blocks:'#logs'},on_true:1,on_false:2}"
+    assert computed(f"block {x + 2} {y} {z} integer {log}") == "1"
+    assert computed(f"block {x + 3} {y} {z} integer {log}") == "2"
+    _data_refused(a, f"modify {it} n set compute block 1000000 64 0 integer 1", "argument.pos.unloaded")
+    run_command(a, "scoreboard objectives add coins dummy")
+    run_command(a, "scoreboard players set @s coins 12")
+    run_command(a, f"summon cow {x + 4} {y} {z} {{NoAI:1b,Tags:[c]}}")
+    run_command(a, "scoreboard players set @e[tag=c] coins 5")
+    assert computed("default integer {type:score,target:this,score:coins}") == "12"
+    assert computed("entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}") == "5"
+    _data_changed(a, "modify entity @e[tag=c,limit=1] data.coins set compute default integer {type:score,target:this,score:coins}")
+    assert _data_shows(a, "entity @e[tag=c,limit=1]", "data") == "{coins: 12}"
+    _data_refused(a, f"modify {it} n set compute entity @e[tag=nobody,limit=1] integer 1", "argument.entity.notfound.entity")
+    said = run_command(a, "compute default integer brewing/uses_default")["said"][0]
+    assert computed("default integer brewing/uses_default") == str(said["with"][1]), said
+    # Another dimension's: the number is of here.
+    reaches(a, "execute in minecraft:the_nether run summon pig 8.5 70 9.5 {NoAI:1b,NoGravity:1b,Tags:[there]}")
+    a.mark_chat_read()
+    (said,) = reaches(a, "data modify entity @e[tag=there,limit=1] data.coins set compute entity @e[tag=c,limit=1] integer {type:score,target:target_entity,score:coins}")
+    assert said["translate"] == "commands.data.entity.modified", said
+    a.mark_chat_read()
+    (said,) = reaches(a, "data get entity @e[tag=there,limit=1] data.coins")
+    assert shown(said["with"][-1]) == "5", said

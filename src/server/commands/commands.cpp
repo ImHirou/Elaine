@@ -3572,13 +3572,14 @@ void Game::init_commands() {
     r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
     // ComputeCommand (LootContextSources.addContextSources)
-    for (const std::string_view of : {"default", "block <computePos:block_pos>", "entity <computeTarget:entity>"}) {
+    const std::string_view kComputed[] = {"default", "block <computePos:block_pos>", "entity <computeTarget:entity>"};
+    for (const std::string_view of : kComputed) {
         const std::string compute = "compute " + std::string(of) + " ";
         r.add(compute + "float <provider:float_provider> [<scale:float>]", cmd::kGamemasters, &C::compute);
         r.add(compute + "integer <provider:int_provider>", cmd::kGamemasters, &C::compute);
     }
     {  // DataCommands: its three kinds in the order of ALL_PROVIDERS under each of its four words, and under `modify` what is
-       // done (lambda$register$8) with what it is done with (decorateModification: `compute` waits for `/compute`'s providers).
+       // done (lambda$register$8) with what it is done with (decorateModification).
         const auto data = [&](const std::string& line) { r.add("data " + line, cmd::kGamemasters, &C::data); };
         const std::string_view kTargets[] = {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"};
         const std::string_view kSources[] = {"entity <source:entity>", "block <source:block_pos>", "storage <source:storage>"};
@@ -3592,6 +3593,10 @@ void Game::init_commands() {
                 for (const std::string_view source : kSources) {
                     data(does + " from " + std::string(source) + " [<sourcePath:nbt_path>]");
                     data(does + " string " + std::string(source) + " [<sourcePath:nbt_path> [<start:int> [<end:int>]]]");
+                }
+                for (const std::string_view of : kComputed) {
+                    data(does + " compute " + std::string(of) + " float <provider:float_provider>");
+                    data(does + " compute " + std::string(of) + " integer <provider:int_provider>");
                 }
                 data(does + " value <value:nbt_tag>");
             }

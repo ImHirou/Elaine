@@ -2,13 +2,11 @@
 // /data (net.minecraft.server.commands.data.DataCommands, 26.3): merge, get, modify and remove, of an entity, a block entity and
 // a storage. What each of the three is, read and written, is server/commands/data_access.cpp; what is done to a tag along a path
 // nbt/edit.hpp. docs/conventions/commands.md, "/data".
-//
-// `modify ... compute` is not here: its number is a loot table's (ContextIntProvider, ContextFloatProvider), and what reads those
-// is `/compute`'s.
 #include <algorithm>
 
 #include "nbt/snbt.hpp"
 #include "server/commands/data_access.hpp"
+#include "server/items/loot_level.hpp"
 
 namespace server {
 
@@ -68,10 +66,17 @@ struct Game::DataAccess::Sources {
     }
 };
 
-// decorateModification: getSingletonSource, resolveSourcePath, stringifyTagList, NbtTagArgument.getNbtTag.
+// decorateModification: getSingletonSource, resolveSourcePath, stringifyTagList, a number that is computed,
+// NbtTagArgument.getNbtTag.
 bool Game::DataAccess::sources(cmd::Invocation& in, At at, Sources& out) {
     // (The game that read the line has found them for this one.)
     if (in.stacks) return out.take_list(*in.stacks) || in.fail(Text::literal("What was brought could not be read"));
+    if (in.value("provider")) {
+        if (!Tables::computed(in, out.made)) return false;
+        if (out.doc.parse({out.made.data, out.made.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+        out.tags.assign(1, out.doc.root());
+        return true;
+    }
     if (in.value("source") == nullptr) {
         const std::vector<u8>& value = in.value("value")->tag;
         if (out.doc.parse(value, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
