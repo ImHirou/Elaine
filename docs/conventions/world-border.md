@@ -59,12 +59,13 @@ outside of it, stops what is outside from working and being touched - and moves,
   appears there (`PrepareSpawnTask` reads the level's data). Only the game the spawn is in has the border and the ground to
   say it by: it tells the others.
 
+  How far about that place somebody appears is held to the border too (`SpawnSearch::begin`): no further than the wall is, and by one
+  block where it is less than two away, whatever `respawn_radius` says.
+
 ## What differs from vanilla
 
 - A spawn that a border has left out is elsewhere for the other dimensions' games a loop later than for its own (the fourth
   of the list in `dimensions.md`: a setting that changed).
-- `respawn_radius` is no rule here, so its last word is not either: a place less than two blocks from the border is spread by
-  one about it in vanilla.
 - A client that walks through the wall is not put back: here nothing is that goes through a wall (`docs/status.md`, "Movement
   checks").
 

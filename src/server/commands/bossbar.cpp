@@ -18,6 +18,7 @@
 
 #include "base/log.hpp"
 #include "crypto/auth.hpp"
+#include "server/commands/lists.hpp"
 #include "server/custom_bars.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
@@ -43,17 +44,6 @@ Text bar_display_name(const CustomBar& bar) {
         .color(kFormatting[bar.color])
         .hover_text(Text::literal(bar.id))
         .insertion(bar.id);
-}
-
-// ComponentUtils.formatList: the one, or all of them with grey commas between.
-Text format_list(std::vector<Text> each) {
-    if (each.size() == 1) return std::move(each[0]);
-    Text all;
-    for (usize i = 0; i < each.size(); ++i) {
-        if (i) all.append(Text::literal(", ").color(Color::kGray));
-        all.append(std::move(each[i]));
-    }
-    return all;
 }
 
 }  // namespace

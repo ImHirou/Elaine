@@ -708,7 +708,7 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
     if (cell.made != near_made_ || cell.cx != cx || cell.cz != cz) {
         cell.cx = cx, cell.cz = cz, cell.made = near_made_;
         cell.first = static_cast<u32>(near_players_.size());
-        cell.within8 = false;
+        cell.within8 = cell.awake = false;
         const u32 np = static_cast<u32>(players_.size());
         for (u32 pi = 0; pi < np; ++pi) {
             // The chunk its view is around is the one it stands in: whatever moves a player says so (apply_view) - but for the
@@ -721,17 +721,18 @@ Game::Near Game::players_near(i32 cx, i32 cz) {
             const i32 dx = std::abs(px - cx), dz = std::abs(pz - cz);
             const i32 far = std::max(dx, dz);
             if (far <= 8) cell.within8 = true;
+            if (far <= awake_chunks_) cell.awake = true;
             if (far <= 2) near_players_.push_back(pi);
         }
         cell.count = static_cast<u16>(near_players_.size() - cell.first);
     }
-    return {{near_players_.data() + cell.first, cell.count}, cell.within8};
+    return {{near_players_.data() + cell.first, cell.count}, cell.within8, cell.awake};
 }
 
 // Mob.checkDespawn. False: it is gone. A mob nobody has been near for a while stops strolling (noActionTime),
 // and one that is not to stay goes: at once beyond its category's despawn distance, and by one draw in 800 a
 // tick after 600 ticks beyond the distance it is safe within.
-bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
+bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m, u32 ticks) {
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     const ClassHooks& own_code = hooks_of(m.type);
     if (UNLIKELY(own_code.despawn != nullptr)) return own_code.despawn(*this, slot, row, m);
@@ -771,7 +772,7 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     }
     // (PatrollingMonster.removeWhenFarAway: "!patrolling || distSqr > 16384.0" - which is further than what goes at once. One
     // that is of a raid never goes, and is persistent.)
-    if (UNLIKELY(m.no_action_time > 600) && !persistent() && random_int(800) == 0 && nearest > safe && !stays &&
+    if (UNLIKELY(m.no_action_time > 600) && !persistent() && random_int(800) < ticks && nearest > safe && !stays &&
         !(UNLIKELY(type.classes & mobs::kClassRaider) && own<RaiderOwn>(m, mobs::kClassRaider).patrolling &&
           nearest <= 16384.0)) {
         remove_entity(slot);
@@ -779,6 +780,98 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m) {
     }
     if (nearest < safe) m.no_action_time = 0;
     return true;
+}
+
+// ---------------------------------------------------------------------------- who dozes
+//
+// Ours, not vanilla's (the options mobs.awake_within and mobs.think; docs/conventions/mob-ai.md, "Who dozes").
+
+// Whether a mob that rests and thinks may leave that off: nothing has touched it for a while, nobody is near, and nothing keeps
+// it awake.
+bool Game::may_doze(u32 slot, u32 row, const ai::Mind& m) {
+    if (static_cast<i32>(static_cast<u32>(entity_tick_) - movers_[slot].awake_until) < 0) return false;
+    return !players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake && !keeps_awake(row, m);
+}
+
+// Who goes on thinking however far everybody is: who is after somebody; what is tame and free to follow whose it is, who is here
+// (FollowOwnerGoal: from any distance it is put beside them); a raider, for as long as it is of a raid - which asks after it, and
+// whose it is keeps it from being gone; and of whom something has to come to its end.
+bool Game::keeps_awake(u32 row, const ai::Mind& m) {
+    if ((UNLIKELY(m.bits & ai::kHasBrain) ? brain_target(m) : m.target) != 0) return true;
+    if (UNLIKELY(is_a(m, mobs::kClassTamableAnimal)) && is_tame(row) && owner_of(row) != kNone && !kept_from_owner(row))
+        return true;
+    if (UNLIKELY(is_a(m, mobs::kClassRaider)) && raid_id(row) != 0) return true;
+    return under_way(row, m);
+}
+
+// What is counted in a mob's own tick and has to come to its end whoever is about: a creeper's fuse once it is lit, an
+// endermite's two minutes, a trap, a trader's llama - and what a class with hooks says of itself. And one tick of it, of a mob
+// that is not asked what it wants (the option mobs.think); `t.row` is kNone behind it if that was its end.
+bool Game::under_way(u32 row, const ai::Mind& m) const {
+    if (const auto fn = hooks_of(m.type).under_way; UNLIKELY(fn != nullptr)) return fn(*this, row, m);
+    if (is_a(m, mobs::kClassCreeper)) return ents_.monster(row, entity::cold::kIgnited);
+    if (is_a(m, mobs::kClassEndermite)) {
+        const entity::Cold* c = ents_.cold(row);
+        return !(c && (c->bits & entity::cold::kPersistent));
+    }
+    return is_a(m, mobs::kClassAbstractHorse) && horse_under_way(row, m);
+}
+void Game::go_on(MobTick& t) {
+    if (const auto fn = hooks_of(t.mind.type).goes_on; fn != nullptr)
+        fn(t);
+    else if (is_a(t.mind, mobs::kClassCreeper))
+        creeper_tick(t.slot, t.row, t.mind);
+    else if (is_a(t.mind, mobs::kClassEndermite))
+        endermite_ages(t.slot, t.row, t.mind);
+    else if (ents_.type[t.row] == entity_type::kTraderLlama)
+        trader_llama_step(t.row, t.mind);
+    else if (ents_.type[t.row] == entity_type::kSkeletonHorse)
+        skeleton_trap_waits(t.row, t.mind);
+    t.row = ents_.by_slot(t.slot);
+}
+
+void Game::doze(u32 slot) {
+    Mover& mv = movers_[slot];
+    DCHECK(mv.asleep && mv.dozes == kNone);
+    tick_order_[mv.order] = slot | kAsleep;
+    mv.dozes = static_cast<u32>(dozing_.size());
+    dozing_.push_back({slot, passes_begun()});
+}
+
+// (rouse's: its entry of the list that ticks is that one's to write. Its mind may have ended by now: stop_ticking.)
+void Game::doze_over(u32 slot) {
+    u32& at = movers_[slot].dozes;
+    if (ai::Mind* m = mind_of(slot)) idle_for(ents_.by_slot(slot), *m, passes_begun() - dozing_[at].looked);
+    dozing_[at] = dozing_.back();
+    movers_[dozing_[at].slot].dozes = at;
+    dozing_.pop_back();
+    at = kNone;
+}
+
+// Mob.serverAiStep: "++noActionTime", of so many ticks in which nobody asked it. (Of one whose tag says NoAI vanilla does not
+// count: isEffectiveAi.)
+void Game::idle_for(u32 row, ai::Mind& m, u32 ticks) {
+    if (LIKELY(!no_ai(row))) m.no_action_time = java_add(m.no_action_time, static_cast<i32>(ticks));
+}
+
+// Those that doze, by turns, each once in kDozeTurns ticks at the least: is somebody near it by now, or is it needed? If not,
+// what of its ticks the world would miss is done for all that have passed since it was looked at last: it is idle for so much
+// longer, and has had as many draws to be gone for it (Mob.checkDespawn) - or else the caps would be full of those nobody sees,
+// and none would come where somebody is.
+void Game::tend_dozing() {
+    const u32 now = passes_begun();
+    for (usize left = (dozing_.size() + kDozeTurns - 1) / kDozeTurns; left > 0 && !dozing_.empty(); --left) {
+        if (doze_turn_ >= dozing_.size()) doze_turn_ = 0;
+        const u32 slot = dozing_[doze_turn_].slot, row = ents_.by_slot(slot);
+        ai::Mind& m = *mind_of_slot_[slot];
+        if (has_.think && (players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake || keeps_awake(row, m))) {
+            wake(slot);  // (the last of the list has its place in it now, and the next turn)
+            continue;
+        }
+        const u32 passed = now - std::exchange(dozing_[doze_turn_].looked, now);
+        idle_for(row, m, passed);
+        if (despawn_check(slot, row, m, passed)) ++doze_turn_;
+    }
 }
 
 // ---------------------------------------------------------------------------- whom it may take, what a place is worth
@@ -1191,6 +1284,7 @@ void Game::set_target(u32 row, ai::Mind& m, u32 target) {
     m.target = 0;
     if (target != kNone && can_attack(row, target) && !(target < players_.size() && players_[target].instabuild()))
         m.target = ents_.handle(target);
+    if (m.target != 0) stir(m.slot);  // (whom another calls to it)
     // Enderman.setTarget, behind Mob's: by whether it was given one - not by whether that one is one it may be after.
     if (UNLIKELY(is_a(m, mobs::kClassEnderman))) enderman_set_target(row, m, target != kNone);
 }

@@ -89,11 +89,13 @@ struct Game::LineRead {
 // The selectors of a line in the order they stand in it, a message's own among them - the same count in every
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
 // name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
-// players of a bar are, whose stacks `/item` takes a copy of.
+// players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
+// sends them there itself).
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
     const std::string_view root = commands_.node_name(parsed.steps[first].node);
+    const bool lists_tags = root == "tag" && commands_.node_name(parsed.steps.back().node) == "list";
     for (usize i = first; i < parsed.steps.size(); ++i) {
         cmd::Parsed::Step& s = parsed.steps[i];
         if (!s.has_value) continue;
@@ -105,10 +107,11 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source");
+                                  (root == "item" && name == "source") || root == "spreadplayers" || lists_tags;
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
+                out.back().tags = lists_tags;
                 if (root == "item" && name == "source")  // (its slots stand behind it)
                     for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
                         if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
@@ -222,6 +225,9 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
+    if (UNLIKELY(s.tags))
+        for (cmd::Named& n : out.all)
+            if (const entity::Cold* c = ents_.cold(ents_.by_slot(n.slot))) n.tags = c->tags;
     if (!s.from) return;
     usize left = Slots::kMostPacked;
     for (cmd::Named& n : out.all) {
@@ -499,7 +505,7 @@ Outcome Game::carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alon
 
 // What a handler is given: the nodes of the line, whom its selectors name, and what the line brings.
 cmd::Invocation Game::invocation(const cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, const DeedThere& deed) {
-    cmd::Invocation in{*this, *deed.at.source, parsed.user, deed.at.line, {}, false, {}};
+    cmd::Invocation in{*this, *deed.at.source, parsed.user, deed.at.line, {}, false, false, {}};
     in.steps.reserve(parsed.steps.size() - deed.at.first);
     for (usize i = deed.at.first; i < parsed.steps.size(); ++i) {
         const cmd::Parsed::Step& s = parsed.steps[i];

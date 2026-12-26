@@ -120,7 +120,7 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_num(v, s.entity_broadcast_range, 0, 1 << 20);
         s.entity_broadcast_range = std::clamp<u32>(s.entity_broadcast_range, 10, 1000);  // as DedicatedServerProperties does
     } else if (k == "net-threads")
-        ok = parse_num(v, s.net_threads, 1, 64);
+        ok = parse_num(v, s.net_threads, 0, kMostNetThreads);
     else if (k == "login-timeout")
         ok = parse_num(v, s.login_timeout, 1, 3600);
     else if (k == "session-server")
@@ -186,6 +186,8 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.water_source_conversion);
     else if (k == "lava-source-conversion")
         ok = parse_bool(v, s.lava_source_conversion);
+    else if (k == "respawn-radius")
+        ok = parse_num(v, s.respawn_radius, 0, INT32_MAX);
     else if (k == "tick-rate")
         ok = parse_float(v, s.tick_rate, 1.0f, 10000.0f);  // (TickCommand: floatArg(1, 10000))
     else if (k == "gamemode") {
@@ -232,6 +234,11 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
 }
 
 }  // namespace
+
+u32 net_threads_for(const Settings& s, u32 processors) {
+    if (!s.online_mode) return 1;
+    return std::clamp<u32>(std::min((s.seats() + 249) / 250, processors / 4), 1, kMostNetThreads);
+}
 
 bool load_properties(const std::string& path, Settings& s, std::string& err) {
     std::FILE* f = std::fopen(path.c_str(), "r");

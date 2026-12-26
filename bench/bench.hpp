@@ -54,6 +54,7 @@ inline void report(const char* name, double value, const char* unit) {
     if (selected(name)) std::printf("%-44s %12.2f %s\n", name, value, unit);
 }
 
+void net_benchmarks();      // bench/net_bench.cpp
 void world_benchmarks();    // bench/world_bench.cpp
 void entity_benchmarks();   // bench/entity_bench.cpp
 void item_benchmarks();     // bench/item_bench.cpp

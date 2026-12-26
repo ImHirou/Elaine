@@ -27,10 +27,33 @@ struct Options {
     struct {
         bool nether = true, end = true;
     } dimensions;
-    // What is kept of what a player did (docs/conventions/records.md).
     struct {
+        // What is kept of what a player did (docs/conventions/records.md).
         bool statistics = true, advancements = true, recipe_book = true;
+        bool hunger = true;         // whether anybody gets hungry (docs/conventions/hunger.md)
+        bool join_messages = true;  // "Steve joined the game", "Steve left the game"
     } players;
+    struct {
+        bool think = true;     // whether mobs are asked what they want (docs/conventions/mob-ai.md, "Who dozes")
+        i32 awake_within = 0;  // ...of how many blocks from a player; 0: everywhere
+        i32 spawn_every = 1;   // ticks from one round of natural spawning to the next (docs/conventions/spawning.md)
+        // MobCategory.getMaxInstancesPerChunk: how many of a category there are to 289 chunks, and to a player.
+        struct {
+            i32 monster = 70, creature = 10, ambient = 15, axolotls = 5, underground_water_creature = 5, water_creature = 5,
+                water_ambient = 20;
+        } caps;
+    } mobs;
+    struct {
+        i32 item_seconds = 300, arrow_seconds = 60, orb_seconds = 300;  // how long what lies about lies there
+        bool push = true;                                               // whether what lives pushes what lives
+    } entities;
+    struct {
+        bool fluids = true;      // whether water and lava flow (docs/conventions/fluids.md)
+        bool vibrations = true;  // whether anybody hears a game event (docs/conventions/game-events.md)
+    } world;
+    struct {
+        i32 compression_level = 4;  // libdeflate's, of whatever goes out deflated (proto/frame.hpp)
+    } network;
     // Who stands in front of this server and says for whom it speaks (docs/conventions/proxies.md): read by open_proxy
     // (server/login/forwarding.hpp), which makes a server::Proxy of it.
     struct {
