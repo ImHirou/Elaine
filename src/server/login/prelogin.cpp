@@ -28,7 +28,7 @@ bool valid_name(std::string_view name) {
 }  // namespace
 
 struct Prelogin::Pre {
-    enum class Stage { Hello, Forward, Key, Auth, Ack, KnownPacks, Finish } stage = Stage::Hello;
+    enum class Stage { Hello, Forward, Key, Auth, Wait, Ack, KnownPacks, Finish } stage = Stage::Hello;
     bool asked = false;   // it has asked for the server's status
     bool unsaid = false;  // its PROXY header does not say from where it comes: Conn::remote is whoever sent the header
     u64 request = 0;      // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
@@ -82,8 +82,8 @@ bool decode_join(const u8* data, usize n, JoinInfo& out) {
     return r.ok;
 }
 
-Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door)
-    : s_(s), online_(online), door_(door), session_id_(crypto::random_uuid()) {
+Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys)
+    : s_(s), online_(online), door_(door), keys_(keys), session_id_(crypto::random_uuid()) {
     if (s_.online_mode) {
         key_ = std::make_unique<crypto::ServerKey>();
         auth_ = std::make_unique<SessionAuth>(s_.session_server);
@@ -248,7 +248,8 @@ void Prelogin::status(Reactor& r, Conn& c, u32 id, Reader& rd) {
         json += ",\"online\":" + std::to_string(online_.load(std::memory_order_relaxed));
         json += "},\"description\":{\"text\":\"";
         json_escape(json, s_.motd);
-        json += "\"},\"enforcesSecureChat\":false}";
+        // (ServerStatus.enforcesSecureChat: "this.enforceSecureProfile()". Before Mojang's keys are here it is not.)
+        json += enforces_secure_profile(s_, keys_) ? "\"},\"enforcesSecureChat\":true}" : "\"},\"enforcesSecureChat\":false}";
         r.send(c, cb::StatusResponse{json});
     } else if (id == ids::status::sb::kPingRequest) {
         const u64 t = rd.be64();
@@ -381,6 +382,20 @@ bool Prelogin::may_come_in(Reactor& r, Conn& c, const Uuid& who, const std::stri
 
 void Prelogin::finish_login(Reactor& r, Conn& c) {
     Pre& pre = *static_cast<Pre*>(c.pre);
+    // Whether chat is enforced is said to a client once, in `login`, and what it shows of its key is looked at once, by Mojang's:
+    // whoever comes in as the server has only just started waits for the first word about those, whoever has said who it is.
+    if (UNLIKELY(!keys_.answered())) {
+        pre.stage = Pre::Stage::Wait;
+        r.is_ours(c, true);
+        return keys_.when_answered([this, rp = &r, slot = c.slot, gen = c.gen] {
+            rp->run_on_loop([this, rp, slot, gen] {
+                Conn* conn = rp->lookup(slot, gen);
+                if (!conn || !conn->pre || static_cast<Pre*>(conn->pre)->stage != Pre::Stage::Wait) return;
+                rp->is_ours(*conn, false);
+                finish_login(*rp, *conn);
+            });
+        });
+    }
     if (!may_come_in(r, c, pre.uuid, pre.name)) return;
     if (s_.compression_threshold >= 0) {
         r.send(c, cb::LoginCompression{s_.compression_threshold});  // itself still uncompressed

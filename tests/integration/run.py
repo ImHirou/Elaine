@@ -114,7 +114,8 @@ class Server:
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
-                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
+                "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
@@ -2395,8 +2396,8 @@ def creative_inventory(srv: Server):
     boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
-    # ...and so is a text with a part it does not read (a selector), or lore longer than a stack carries here.
-    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})}))
+    # ...and so is a text with a part it does not read (a sprite), or lore longer than a stack carries here.
+    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"sprite": "x"})}))
     c.send("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kStone"], 1, {
         "kLore": varint(20) + b"".join(mc.nbt(chr(97 + i) * 60000) for i in range(20))}))     # 1.2 MiB
     settle(c)
@@ -10913,7 +10914,7 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
-    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
+    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
     # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
     assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
     assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]
@@ -11193,7 +11194,7 @@ def command_data_and_tellraw(srv: Server):
     a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(0, 0))
     settle(a)
 
-    # A storage: nothing writes one here, and one nobody wrote to is empty.
+    # A storage that nobody wrote to is empty. (What writes one: scenarios/data.py.)
     assert data("data get storage some:where") == ("commands.data.storage.query", ["some:where"], "{}")
     assert run_command(a, "data get storage some:where a.b")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "a"))]
 
@@ -12382,7 +12383,9 @@ def chat(srv: Server):
     # ---- what a client says about what it has seen: nothing, as nothing it is sent is signed.
     # The checksum of nothing is 1, and 0 is "not checked"; a chat_ack of 0 moves nothing.
     b.send("chat_ack", varint(0))
-    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + bytes(294) + varint(512) + bytes(512))
+    # A session is no use to a server that has nothing to check its key by: what Bob says stays as it is. (Mojang's keys, and what is
+    # said where they are there: scenarios/chat.py.)
+    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + mc.RsaKey.of("Bob").spki + varint(512) + bytes(512))
     fine = by_player("Bob", "fine")
     assert say(b, "fine", seen=last_seen(0, 0, 1)) == [[fine], [fine], [], [fine]]
     # Anything else is out of step with a server that keeps no window - and is put out.
@@ -12510,7 +12513,7 @@ def chat_commands(srv: Server):
 
     # ---- a client with a key signs its message arguments and names them: those and no others.
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE}) == [[by_player("Alice", "signed", "say_command")]] * 3
-    bad = {"text": "", "extra": [tr("chat.disabled.invalid_command_signature")], "color": "red"}
+    bad = {**tr("chat.disabled.invalid_command_signature"), "color": "red"}
     assert typed(a, "say signed", signatures={"reason": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE, "other": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "list", signatures={"message": A_SIGNATURE}) == [[bad], [], []]
@@ -13573,7 +13576,7 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+PLAYER_VERSION = 21    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
 
 
 def player_file(name: str) -> str:
@@ -20783,7 +20786,7 @@ def entity_tags():
         before = len(a.entities)
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
-        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
+        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{sprite:"x"}}')
         assert got["said"] == [failure("Names with parts of a text this server does not read are not supported by this server yet")], got
         settle(a)
         assert len(a.entities) == before

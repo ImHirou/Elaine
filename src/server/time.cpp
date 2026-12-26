@@ -17,6 +17,7 @@
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/land.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 
@@ -115,9 +116,14 @@ void Game::save_time() {
     for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
     state->border = world_.border().settings();
+    state->forced = forced_.all();
     state->trader = custom_spawners_.trader.visits;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
+    files_.retry();
+    // (The maps are the server's - ServerLevel.getMapData: "this.getServer().getDataStorage()" -, which are written whatever a
+    // level's noSave is; world.json is level.dat's.)
     save_maps();
+    if (!writes_level()) return;  // ServerLevel.save: "if (noSave) return": what a level keeps beside its chunks
     save_poi();
     save_raids();
     save_portals();  // (with what the world knows of them: their count, where they led)
@@ -335,6 +341,14 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         }
         return;
     }
+    if (asked.type == cmd::Type::kStorage) {  // StorageDataAccessor.SUGGEST_STORAGE: suggestResource(getGlobalTags(c).keys(), p)
+        for (std::string& id : static_cast<const AskContext*>(ctx)->game->shared_.storages().keys())
+            if (cmd::suggests_resource(asked.typed, id)) out.push_back(std::move(id));
+        return;
+    }
+    if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||
+        asked.type == cmd::Type::kTemplate)
+        return Land::suggest(asked, out);
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;

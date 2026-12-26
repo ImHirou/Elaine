@@ -145,7 +145,6 @@ class Hub {
         u32 index_for[kOwners] = {};
         std::vector<u8> bytes;
     };
-    static constexpr u32 kSaidKept = 1024;  // (what a traveller can have missed is a loop's worth: as Game::kSaidKept)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
@@ -197,6 +196,10 @@ class Hub {
     void on_world(const WorldState& state);
     void write_world();
     void write_scoreboard();
+    void write_storages();
+
+    void on_save(u32 from, MailKind kind, std::span<const u8> bytes);
+    void tend_savings();
 
     // ---- who may come in (server/access.hpp)
     void on_access(const SetHeader& h, std::span<const u8> value);
@@ -234,8 +237,8 @@ class Hub {
 
     std::vector<Online> roster_;  // by seat
     Counts counts_[kOwners];
-    std::vector<Said> said_;  // the last kSaidKept, a ring
-    u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
+    SaidLog<Said> said_;  // the last of them
+    u32 said_count_ = 0;  // how many there ever were
     u32 online_count_ = 0;
     bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;
@@ -269,6 +272,17 @@ class Hub {
     std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
+
+    // `/save-all`, as it was asked for (server/commands/saving.cpp), and which games are not done with it: a bit an owner.
+    struct Saving {
+        SaveWord word;
+        u32 waits_for;
+        u32 failures;  // how many of the hub's own writes had gone wrong before it
+        bool handed;   // every game has: what is left is in `files_`
+        u64 files;     // ...up to that write
+    };
+    u32 playing() const;  // the games that are there and read their mail, a bit each
+    std::vector<Saving> savings_;
 
     bool started_ = false;    // every game has been told to begin its first loop
     bool stopping_ = false;   // the server stops: nobody joins any more

@@ -134,6 +134,13 @@ class Attributes {
     u64 touched(u32 slot) const { return slot < head_.size() ? head_[slot].touched : 0; }
     u64 to_sync(u32 slot) const { return slot < head_.size() ? head_[slot].to_sync : 0; }
     void synced(u32 slot) { head_[slot].to_sync = 0; }
+    // Of the two that say who is on whose locator bar (1 waypoint_transmit_range, 2 waypoint_receive_range), which are dirty
+    // since that was asked last: no client is told of them, and to write what one is already is news of it (Game::Locator).
+    u8 take_ranges(u32 slot) {
+        const u8 which = static_cast<u8>(head_[slot].ranges);
+        head_[slot].ranges = 0;
+        return which;
+    }
     bool implicit_bonus(u32 slot) const { return slot < head_.size() && head_[slot].implicit_bonus; }
     // The modifiers of an instance in the order vanilla lists them: all of them (getModifiers:
     // the wire), or the permanent ones (pack: what is saved). f(id, amount, operation).
@@ -185,7 +192,8 @@ class Attributes {
         u64 to_sync : 40;  // the instances clients have not been told of (attributesToSync)
         u64 supplier : 8;  // a row of attr::kBase; kNoSupplier: not alive
         u64 implicit_bonus : 1;
-        u64 spare : 15;
+        u64 ranges : 2;  // take_ranges
+        u64 spare : 13;
     };
     static_assert(sizeof(Head) == 16);
     struct Own {

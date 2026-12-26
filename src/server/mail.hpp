@@ -65,6 +65,11 @@ enum class MailKind : u16 {
     kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
     kWorld,      // a WorldState (server/save/world_info.hpp): what this game keeps in world.json, as it is now
     kStopAsked,  // `/stop` was typed here: the server is to stop
+    // SaveWord: `/save-all` was typed here (server/commands/saving.cpp); from the hub, to every game: all that is its own is to
+    // go
+    // to the disk. kSavedAll: it has; from the hub, to the game that asked: everybody has, the hub too.
+    kSaveAll,
+    kSavedAll,
     // This game has left its loop for good: it sends nobody on any more. (What it sent on is in the ring before this.)
     kQuiet,
     kStopped,  // this game has put its players out and saved its world: it mails nothing more
@@ -77,7 +82,7 @@ enum class MailKind : u16 {
     // ---- a game to the hub, and the hub to every other game in the order it heard them: what
     // everyone hears (server/everyone.hpp)
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
-    kChat,       // a player_chat without its first field (PlayerChatTail): each game counts for its own players
+    kChat,       // a player's chat message in its parts (chat::Relay::record): each game counts for its own players
     kRoster,     // RosterWord (+ a name and a profile): a game's report of a player of its; the hub's word of a row
     kBar,        // SetHeader + what follows it, of one of the settings that are a bar's (server/custom_bars.hpp): to every game
     kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it
@@ -301,6 +306,16 @@ struct Left {
 // MailKind::kSave, with a Bytes.
 struct Save {
     u64 uuid_hi, uuid_lo;
+};
+
+// MailKind::kSaveAll, kSavedAll: which of the lines of the game that asked it is, what is to be answered - and whether all went
+// well.
+struct SaveWord {
+    u32 id;
+    u8 from;   // the owner whose game asked
+    u8 flush;  // it is done when it is on the disk, and not when it is on its way there
+    u8 ok;
+    u8 pad = 0;
 };
 
 // MailKind::kKick, followed by the reason as text.

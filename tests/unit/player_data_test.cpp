@@ -116,15 +116,16 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
-// ...and of the version that says at its end its post effects, behind - since version 19 - its tags, behind - since version 18
+// ...and of the version that says at its end what it is on a locator bar, behind - since version 20 - its post effects, behind -
+// since version 19 - its tags, behind - since version 18
 // - what it did - its statistics, its advancements, the recipes it knows - and which places it keeps for a trigger (where it
 // left for the nether, where a blast threw it, from where its fall counts), since version 17 where its bad omen became a raid
 // omen, who sits on its shoulders and for how long it has not slept, and since version 16 what it rode - behind how often a
 // warden's coming was told it, which stands there since version 15, who hurt it, since version 14, and whether it has seen the
 // credits and how long no portal takes it, since version 13.
-Bytes head20(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+Bytes head21(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
-    head[0] = 20;
+    head[0] = 21;
     return head;
 }
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
@@ -191,7 +192,7 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     PlayerData d;
     d.glides = true;
     Bytes file = written(d);
-    ASSERT_EQ(file[0], 20);
+    ASSERT_EQ(file[0], 21);
     EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
     PlayerData back;
     ASSERT_TRUE(read_player(file, back));
@@ -204,9 +205,9 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, what
     // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, how long it has
     // been awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more, of
-    // no tag, another, and no post effects, the last.
+    // no tag, another, no post effects, one more, and no icon of its own, the last.
     ASSERT_EQ(file.back(), 0);
-    file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2 + 1 + 1));
+    file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2 + 1 + 1 + 1));
     ASSERT_EQ(file.back(), 0);
     file.pop_back();
     file[0] = 13;
@@ -292,6 +293,7 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     const Bytes shaders = {2,   16,  'm', 'i', 'n', 'e', 'c', 'r', 'a', 'f', 't', ':',
                            'i', 'n', 'v', 'e', 'r', 't', 5,   'a', ':', 'b', '/', 'c'};
     d.tags = {"red", "king_of.hill"};
+    d.icon.style = "minecraft:bowtie", d.icon.has_color = true, d.icon.color = -32768;  // a bow tie on a locator bar, in orange
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -304,13 +306,14 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                        Bytes{0xC8, 0x01} + Bytes(200, 0xA5) + Bytes{1} + be32(0xFFFFFFF9u) + be32(71) + be32(300) + Bytes{0} +
                        vi(static_cast<u32>(parrot.size())) + parrot + be32(72001) + Bytes{3, 1, 2, 3} + Bytes{0} +
                        Bytes{0x82, 0x01} + Bytes(130, 0x5A) + Bytes{1 | 4} + f64(-100.5) + f64(65.0) + f64(2402.25) + f64(1.5) +
-                       f64(70.25) + f64(-3.0) + Bytes{37} + vi(2) + str("red") + str("king_of.hill") + shaders;
+                       f64(70.25) + f64(-3.0) + Bytes{37} + vi(2) + str("red") + str("king_of.hill") + shaders + Bytes{1 | 2} +
+                       vi(16) + chars("minecraft:bowtie") + be32(0xFFFF8000u);
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head20(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head21(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -390,27 +393,36 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.impulse_grace, 37);
     EXPECT_EQ(back.post_effects, d.post_effects);
     EXPECT_EQ(back.tags, d.tags);
+    EXPECT_EQ(back.icon.style, "minecraft:bowtie");
+    EXPECT_TRUE(back.icon.has_color && back.icon.color == -32768);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 19 says nothing of post effects, one of version 18 nothing of its tags, one of version 17 nothing of what
-    // it did nor of the places it keeps, one of version 16 nothing of a raid omen's place, of who sits on it and of how long it
-    // has been awake, one of version 15 nothing of what it rode, one of the version before that nothing of a warden, one of
-    // before that that nobody hurt it, and one before that neither whether it has seen the credits nor of a portal: it has not,
-    // and any portal takes it. (The first six are how far from the end each begins.)
+    // A file of version 20 says nothing of what it is on a locator bar, one of version 19 nothing of post effects, one of version
+    // 18 nothing of its tags, one of version 17 nothing of what it did nor of the places it keeps, one of version 16 nothing of a
+    // raid omen's place, of who sits on it and of how long it has been awake, one of version 15 nothing of what it rode, one of
+    // the version before that nothing of a warden, one of before that that nobody hurt it, and one before that neither whether it
+    // has seen the credits nor of a portal: it has not, and any portal takes it. (The first seven are how far from the end each
+    // begins.)
     constexpr usize kAwake = 4, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
-    constexpr usize kPlaces = 1 + 6 * 8 + 1, kTags = 1 + 4 + 13;
-    const usize kDid = shaders.size() + kTags + 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(),
+    constexpr usize kPlaces = 1 + 6 * 8 + 1, kTags = 1 + 4 + 13, kIcon = 1 + 1 + 16 + 4;
+    const usize kDid = kIcon + shaders.size() + kTags + 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(),
                 kOmen = kSat + 1 + 3 * 4, kRode = kOmen + 2 + 200;
     Bytes before = expected;
-    before[0] = 19;
-    before.resize(before.size() - shaders.size());
+    before[0] = 20;
+    before.resize(before.size() - kIcon);
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
+    EXPECT_FALSE(back.icon.has_data());
+    EXPECT_EQ(back.post_effects, d.post_effects);
+    before = expected;
+    before[0] = 19;
+    before.resize(before.size() - kIcon - shaders.size());
+    ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.post_effects.empty());
     EXPECT_EQ(back.tags, d.tags);
     EXPECT_EQ(back.impulse_grace, 37);
     before = expected;
     before[0] = 18;
-    before.resize(before.size() - shaders.size() - kTags);
+    before.resize(before.size() - kIcon - shaders.size() - kTags);
     ASSERT_TRUE(read_player(before, back));
     EXPECT_TRUE(back.tags.empty() && back.post_effects.empty());
     EXPECT_EQ(back.impulse_grace, 37);
@@ -476,18 +488,22 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_TRUE(refused(kDid + kAwake + parrot.size() + 1, static_cast<u8>(parrot.size() - 1))) << "fewer than it is long";
     EXPECT_TRUE(refused(kDid + kAwake, 0x80)) << "awake for less than no time";
     EXPECT_FALSE(refused(kDid + kAwake, 0x7F)) << "...and for as long as an int counts";
-    EXPECT_TRUE(refused(shaders.size(), 3)) << "more post effects than there are";
-    EXPECT_TRUE(refused(shaders.size(), 1)) << "fewer";
-    EXPECT_TRUE(refused(5, 'A')) << "no identifier";
-    EXPECT_FALSE(refused(5, 'z')) << "...and another one";
+    EXPECT_TRUE(refused(kIcon, 4 | 3)) << "something of it that nobody knows";
+    EXPECT_TRUE(refused(4 + 16, 'M')) << "a style is an identifier";
+    EXPECT_TRUE(refused(4 + 16 + 1, 17)) << "a byte of its colour is none of its style";
+    EXPECT_TRUE(refused(kIcon + shaders.size(), 3)) << "more post effects than there are";
+    EXPECT_TRUE(refused(kIcon + shaders.size(), 1)) << "fewer";
+    EXPECT_TRUE(refused(kIcon + 5, 'A')) << "no identifier";
+    EXPECT_FALSE(refused(kIcon + 5, 'z')) << "...and another one";
     Bytes wrong = expected;
     wrong.pop_back();
     EXPECT_FALSE(read_player(wrong, back)) << "cut short";
     wrong = expected;
-    wrong.resize(wrong.size() - shaders.size() - kTags);
-    EXPECT_FALSE(read_player(wrong + vi(1025) + shaders, back)) << "more tags than anybody may have";
-    EXPECT_FALSE(read_player(wrong + vi(1) + vi(32768) + Bytes(32768, 'a') + shaders, back)) << "one longer than a file holds";
-    EXPECT_TRUE(read_player(wrong + vi(1) + vi(32767) + Bytes(32767, 'a') + shaders, back));
+    wrong.resize(wrong.size() - kIcon - shaders.size() - kTags);
+    EXPECT_FALSE(read_player(wrong + vi(1025) + shaders + Bytes{0}, back)) << "more tags than anybody may have";
+    EXPECT_FALSE(read_player(wrong + vi(1) + vi(32768) + Bytes(32768, 'a') + shaders + Bytes{0}, back))
+        << "one longer than a file holds";
+    EXPECT_TRUE(read_player(wrong + vi(1) + vi(32767) + Bytes(32767, 'a') + shaders + Bytes{0}, back));
     // Whatever a player has come to have, what is written of it can be read: what is more than a file takes is left out.
     PlayerData odd = d;
     odd.tags = {std::string(32768, 'b'), std::string(32767, 'c'), "d"};
@@ -956,4 +972,55 @@ TEST(Files, AWriteThatCannotBeDoneIsForgotten) {
     files.finish();
     EXPECT_EQ(a.calls, 1u);
     EXPECT_FALSE(a.found);
+}
+
+// ...by whoever is told of it. Until then what the file was to hold is what it holds for who asks, and it is tried again when
+// somebody says so (`/save-all`): once wrong, once said.
+TEST(Files, AWriteThatWentWrongIsTriedAgain) {
+    TempDir dir;
+    base::Workers workers(1);
+    Files files(workers, false);
+    const std::string path = dir.path + "/a.bin", other = dir.path + "/b.bin";
+    std::filesystem::create_directory(temporary_name(path));  // (what it is written into: a directory has the name)
+    files.write(path, Bytes{1, 2, 3});
+    files.write(other, Bytes{4});
+    const u64 mark = files.written();
+    EXPECT_FALSE(files.settled(mark));
+    files.finish();
+    EXPECT_TRUE(files.settled(mark));
+    EXPECT_EQ(files.failures(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(path));
+    Answer a;
+    files.read(path, &a, 1, &Answer::take);
+    EXPECT_EQ(a.calls, 1u);
+    EXPECT_TRUE(a.found);
+    EXPECT_EQ(a.bytes, (Bytes{1, 2, 3}));
+    std::filesystem::remove(temporary_name(path));
+    files.retry();
+    EXPECT_FALSE(files.settled(files.written()));
+    files.finish();
+    EXPECT_EQ(std::filesystem::file_size(path), 3u);
+    EXPECT_EQ(files.failures(), 1u);
+    files.retry();  // (nothing is left of it)
+    EXPECT_EQ(files.busy(), 0u);
+}
+
+// Who waits for what was written up to now waits for no more: not for what is written behind it, and not for less - what a later
+// write took the place of before it went out is waited for with that.
+TEST(Files, WhatWasWrittenByThenIsWaitedFor) {
+    TempDir dir;
+    base::Workers workers(1);  // (nothing comes back but by finish)
+    Files files(workers, false);
+    const std::string path = dir.path + "/a.bin", other = dir.path + "/b.bin";
+    files.write(path, Bytes{1});
+    files.write(path, Bytes{2});
+    const u64 mark = files.written();
+    files.write(path, Bytes{3});
+    files.finish();
+    EXPECT_TRUE(files.settled(mark));
+    files.write(other, Bytes{4});
+    EXPECT_TRUE(files.settled(mark));
+    EXPECT_FALSE(files.settled(files.written()));
+    files.finish();
+    EXPECT_TRUE(files.settled(files.written()));
 }

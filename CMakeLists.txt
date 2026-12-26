@@ -236,6 +236,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/ice.cpp
   src/server/blocks/water_plants.cpp
   src/server/blocks/trees.cpp
+  src/server/structures.cpp
   src/server/blocks/bone_meal.cpp
   src/server/blocks/pots.cpp
   src/server/blocks/golems.cpp
@@ -245,6 +246,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/block_updates.cpp
   src/server/boss_bars.cpp
   src/server/chat.cpp
+  src/server/chat_session.cpp
   src/server/chunks.cpp
   src/server/commands/commands.cpp
   src/server/commands/bossbar.cpp
@@ -349,6 +351,7 @@ set(MC_GAME_SOURCES
   src/server/time.cpp
   src/server/weather.cpp
   src/server/world_border.cpp
+  src/server/locator.cpp
   src/server/commands/locate.cpp
   src/server/items/maps.cpp
   src/server/items/map_frames.cpp
@@ -376,17 +379,22 @@ add_library(core STATIC
   src/nbt/nbt.cpp
   src/nbt/snbt.cpp
   src/nbt/ops.cpp
+  src/nbt/edit.cpp
+  src/nbt/tree.cpp
   src/text/component.cpp
   src/text/text.cpp
   src/text/nbt_text.cpp
   src/crypto/cfb8.cpp
   src/crypto/auth.cpp
+  src/crypto/rsa.cpp
   src/net/rcon.cpp
   src/crypto/hmac.cpp
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/options.cpp
+  src/server/waypoints.cpp
   src/server/login/session_auth.cpp
+  src/server/login/services_keys.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
@@ -426,6 +434,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/place.cpp
   src/worldgen/mobs.cpp
   src/worldgen/spawn_boxes.cpp
   src/worldgen/mineshaft.cpp
@@ -738,7 +747,7 @@ mc_lto_cache(structure_dump)
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/net_bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp
-    bench/gen_bench.cpp)
+    bench/gen_bench.cpp bench/chat_bench.cpp bench/waypoints_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

@@ -122,6 +122,16 @@ class Tracker {
     // then - where it stands, how it is turned, how it moves. (Its section is looked at by tick(), as of whatever moved.)
     void created_as_it_is(u32 e);
 
+    // The synchronized data of an entity as it is, value by value, and which of them are others by now (a bit each, by accessor):
+    // SynchedEntityData.set tells of what is set to something else, and nothing of what is set to what it is. For whoever has
+    // set all of it at once - an entity that is loaded over by a tag (Game::DataAccess).
+    struct Values {
+        std::vector<u8> bytes;
+        u32 ends[33] = {};
+    };
+    void values(u32 e, Values& out);
+    u32 changed_since(u32 e, const Values& before);
+
     // ChunkMap.getPlayerViewDistance: a player is shown nothing further than its view distance.
     void set_view_distance(u32 player, u32 chunks);
 

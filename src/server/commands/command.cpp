@@ -247,6 +247,14 @@ constexpr TypeName kTypes[] = {
     {"dialog", Type::kDialog},
     {"post_effect", Type::kPostEffect},
     {"vec3_exact", Type::kVec3Exact},
+    {"column_pos", Type::kColumnPos},
+    {"biome", Type::kBiome},
+    {"feature", Type::kFeature},
+    {"structure_key", Type::kStructureKey},
+    {"template_pool", Type::kTemplatePool},
+    {"template", Type::kTemplate},
+    {"template_rotation", Type::kTemplateRotation},
+    {"template_mirror", Type::kTemplateMirror},
     {"int_range", Type::kIntRange},
     {"uuid", Type::kUuid},
     {"enchantment", Type::kEnchantment},
@@ -256,6 +264,7 @@ constexpr TypeName kTypes[] = {
     {"int_provider", Type::kIntProvider},
     {"float_provider", Type::kFloatProvider},
     {"slot", Type::kSlot},
+    {"hex_color", Type::kHexColor},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -266,6 +275,29 @@ i32 java_round(float v) {
     if (v != v) return 0;
     const double r = std::floor(static_cast<double>(v) + 0.5);
     return r <= -2147483648.0 ? INT32_MIN : r >= 2147483647.0 ? INT32_MAX : static_cast<i32>(r);
+}
+
+// Integer.parseInt(s, begin, end, 16), of a word that has no other characters than an unquoted string may have - so a sign is one
+// of a number's here too: "-1+1F0" is three of them. False, with what the exception says: what stands there is none.
+bool parse_hex(std::string_view s, i32& out, std::string& why) {
+    usize at = 0;
+    const bool negative = s[0] == '-';
+    if (negative || s[0] == '+') ++at;
+    out = 0;
+    for (bool first = true; first || at < s.size(); ++at, first = false) {
+        const char c = at < s.size() ? s[at] : ' ';
+        const i32 digit = c >= '0' && c <= '9'   ? c - '0'
+                          : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                          : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                 : -1;
+        if (digit < 0) {  // NumberFormatException.forCharSequence
+            why = "Error at index " + std::to_string(at) + " in: \"" + std::string(s) + "\"";
+            return false;
+        }
+        out = out * 16 + digit;
+    }
+    if (negative) out = -out;
+    return true;
 }
 
 // TimeArgument.UNITS: how many ticks a unit is; 0 for what is none.
@@ -694,8 +726,46 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(types);
             break;
         }
-        case Type::kStructure:
-        case Type::kBiomeOrTag: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
+        case Type::kBiomeOrTag: {  // ResourceOrTagArgument.parse over minecraft:worldgen/biome (the cursor: as above)
+            out.flag = r.can_read() && r.peek() == '#';
+            if (out.flag) ++r.at;
+            if (!read_identifier(r, out.text, err)) return false;
+            if (std::vector<u16> members; out.flag ? !tag_members("minecraft:worldgen/biome", out.text, members)
+                                                   : world::find_biome(out.text) == world::kNoId) {
+                err = error_at(r, Text::translatable(out.flag ? "argument.resource_tag.not_found" : "argument.resource.not_found")
+                                      .arg(out.text)
+                                      .arg("minecraft:worldgen/biome"));
+                return false;
+            }
+            break;
+        }
+        case Type::kBiome: {  // ResourceArgument.parse over minecraft:worldgen/biome
+            if (!read_identifier(r, out.text, err)) return false;
+            const u32 id = world::find_biome(out.text);
+            if (id == world::kNoId) {
+                err =
+                    error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:worldgen/biome"));
+                return false;
+            }
+            out.integer = static_cast<i32>(id);
+            break;
+        }
+        case Type::kFeature: ok = parse_feature(line, r.at, out.text, out.integer, err); break;
+        case Type::kTemplateRotation:
+        case Type::kTemplateMirror: {  // StringRepresentableArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const std::span<const std::string_view> names = n.type == Type::kTemplateRotation
+                                                                ? std::span<const std::string_view>(kTemplateRotations)
+                                                                : std::span<const std::string_view>(kTemplateMirrors);
+            const usize at = static_cast<usize>(std::find(names.begin(), names.end(), out.text) - names.begin());
+            if (at == names.size()) {
+                err = error_at(r, Text::translatable("argument.enum.invalid").arg(out.text));
+                return false;
+            }
+            out.integer = static_cast<i32>(at);
+            break;
+        }
+        case Type::kStructure: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
             out.flag = r.can_read() && r.peek() == '#';
@@ -722,22 +792,26 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
                 return false;
             }
             out.tag.assign(encoded.data, encoded.data + encoded.len);
-            // Whose scores are in it: of each that is written as a selector, whom it names is asked as of a message's.
-            // (ScoreContents: "Codec.either(EntitySelector.COMPILABLE_CODEC, Codec.STRING)" - one that has nothing behind it, and
-            // any other string is a name.)
-            if (UNLIKELY(text::holds_score(out.tag))) {
+            // Whom it speaks of: of each selector in it - of a score's holder, of whom it names, of whose data it shows - whom
+            // that names is asked as of a message's. (ScoreContents: "Codec.either(EntitySelector.COMPILABLE_CODEC,
+            // Codec.STRING)" - one that has nothing behind it, and any other string is a name.)
+            if (UNLIKELY(text::needs_resolving(out.tag))) {
                 base::ByteBuf ignored;
-                text::resolve_scores(
+                text::resolve(
                     doc.root(),
-                    [&](const std::string& of, const std::string&, base::ByteBuf& instead) {
+                    [&](const text::Hole& hole, base::ByteBuf& instead) {
                         static constexpr u8 kNothing[] = {nbt::kString, 0, 0};
                         instead.append(kNothing, sizeof kNothing);
+                        const bool data = hole.kind == text::Hole::kData;
+                        if (data && hole.source != text::Hole::kEntity) return;
+                        const std::string& of = data ? hole.where : hole.of;
+                        if (hole.kind == text::Hole::kScore && !of.starts_with('@')) return;
                         MessagePart part;
                         Error none;
                         u32 at = 0;
-                        if (of.starts_with('@') && parse_selector(of, at, Type::kEntities, true, part.selector, none) &&
-                            at == of.size()) {
+                        if (parse_selector(of, at, Type::kEntities, true, part.selector, none) && at == of.size()) {
                             part.text = of;
+                            part.tag = data;
                             out.parts.push_back(std::move(part));
                         }
                     },
@@ -858,6 +932,9 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kAttributeModifier:
         case Type::kStopwatch:
         case Type::kBossBar:
+        case Type::kStructureKey:
+        case Type::kTemplatePool:
+        case Type::kTemplate:
         case Type::kRecipe:  // ResourceKeyArgument.parse: "Identifier.read(reader)"
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
         case Type::kAttribute: {  // ResourceArgument.parse over minecraft:attribute
@@ -926,6 +1003,28 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kHexColor: {  // HexColorArgument.parse: the error behind the word
+            out.text = read_unquoted(r);
+            const usize digits = out.text.size() / 3;
+            if (out.text.size() != 3 && out.text.size() != 6) {
+                err = error_at(r, Text::translatable("argument.hexcolor.invalid").arg(out.text));
+                return false;
+            }
+            // "ARGB.color(Integer.parseInt(colorString, 0, 2, 16), ...)", or of three digits "duplicateDigit(...)", each * 17. A
+            // NumberFormatException is caught by nobody but ArgumentCommandNode's caller: "Could not parse command".
+            u32 color = 0xFF;
+            for (usize at = 0; at < out.text.size(); at += digits) {
+                i32 channel;
+                std::string why;
+                if (!parse_hex(std::string_view(out.text).substr(at, digits), channel, why)) {
+                    err = error_at(r, Text::translatable("command.exception").arg(why));
+                    return false;
+                }
+                color = color << 8 | (static_cast<u32>(digits == 1 ? channel * 17 : channel) & 0xFF);
+            }
+            out.integer = static_cast<i32>(color);
+            break;
+        }
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
             const std::string_view name = read_unquoted(r);
             namespace sa = proto::gen::swing_animation;
@@ -958,6 +1057,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kVec3:
         case Type::kVec3Exact:
         case Type::kVec2:
+        case Type::kColumnPos:
         case Type::kRotation: ok = parse_coordinates(line, r.at, n.type, out.coords, err); break;
         case Type::kEntity:
         case Type::kEntities:
@@ -1140,20 +1240,21 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         u8 flags = static_cast<u8>(n.kind);  // TYPE_ROOT, TYPE_LITERAL, TYPE_ARGUMENT
         if (n.run) flags |= 4;               // FLAG_EXECUTABLE
         if (n.redirect != kNone) flags |= 8;
-        const std::string_view suggestions =
-            n.kind != Node::kArgument     ? std::string_view()
-            : !n.offers.empty()           ? "minecraft:ask_server"
-            : n.type == Type::kStopwatch  ? "minecraft:ask_server"
-            : n.type == Type::kSound      ? "minecraft:available_sounds"
-            : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-            : n.type == Type::kPostEffect ? "minecraft:post_effects"
-            // (A structure, a recipe and an advancement are asked for without the tree
-            // saying so: the argument's own suggestions are a registry's the client lacks.)
-            : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
-                    n.type == Type::kAttributeModifier || n.type == Type::kBossBar || n.type == Type::kCriterion ||
-                    n.type == Type::kTriggerObjective || n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
-                ? "minecraft:ask_server"  // (Registry::suggest answers)
-                : std::string_view();
+        const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
+                                             : !n.offers.empty()           ? "minecraft:ask_server"
+                                             : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+                                             : n.type == Type::kSound      ? "minecraft:available_sounds"
+                                             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
+                                             : n.type == Type::kPostEffect ? "minecraft:post_effects"
+                                             // (A structure, a recipe and an advancement are asked for without the tree
+                                             // saying so: the argument's own suggestions are a registry's the client lacks.)
+                                             : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
+                                                     n.type == Type::kStorage || n.type == Type::kAttributeModifier ||
+                                                     n.type == Type::kBossBar || n.type == Type::kCriterion ||
+                                                     n.type == Type::kTemplate || n.type == Type::kTriggerObjective ||
+                                                     n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
+                                                 ? "minecraft:ask_server"  // (Registry::suggest answers)
+                                                 : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
         if (n.level > kAll) flags |= 32;        // FLAG_RESTRICTED: not for a source without permissions
         u32 children = 0;
@@ -1227,6 +1328,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
                 case Type::kTeam: p = put_varint(p, argument::kTeam); break;
                 case Type::kTeamColor: p = put_varint(p, argument::kTeamColor); break;
+                case Type::kHexColor: p = put_varint(p, argument::kHexColor); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));
@@ -1266,6 +1368,18 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kDialog: p = put_varint(p, argument::kDialog); break;
                 case Type::kPostEffect: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kVec3Exact: p = put_varint(p, argument::kVec3); break;
+                case Type::kColumnPos: p = put_varint(p, argument::kColumnPos); break;
+                case Type::kBiome: p = put_str(put_varint(p, argument::kResource), "minecraft:worldgen/biome"); break;
+                case Type::kFeature: p = put_varint(p, argument::kFeature); break;
+                case Type::kStructureKey:
+                    p = put_str(put_varint(p, argument::kResourceKey), "minecraft:worldgen/structure");
+                    break;
+                case Type::kTemplatePool:
+                    p = put_str(put_varint(p, argument::kResourceKey), "minecraft:worldgen/template_pool");
+                    break;
+                case Type::kTemplate: p = put_varint(p, argument::kResourceLocation); break;
+                case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
+                case Type::kTemplateMirror: p = put_varint(p, argument::kTemplateMirror); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1355,7 +1469,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement || n.type == Type::kStopwatch ||
+                   n.type == Type::kAdvancement || n.type == Type::kStorage || n.type == Type::kStopwatch ||
+                   n.type == Type::kFeature || n.type == Type::kStructureKey || n.type == Type::kTemplatePool ||
+                   n.type == Type::kTemplate ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1397,9 +1513,25 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& name : asked)
                 if (matches_sub_str(typed, lower(name))) offer(start, name);
+        } else if (n.type == Type::kBiome || n.type == Type::kBiomeOrTag) {  // (a client knows them by itself, and does not ask)
+            const bool tags = n.type == Type::kBiomeOrTag && (typed.empty() || typed.starts_with('#'));
+            if (tags)
+                each_tag("minecraft:worldgen/biome", [&](std::string_view tag) {
+                    if (suggests_resource(typed.substr(typed.empty() ? 0 : 1), tag)) offer(start, "#" + std::string(tag));
+                });
+            for (u32 biome = 0; biome < world::biome_count(); ++biome)
+                if (suggests_resource(typed, world::biome_name(biome))) offer(start, world::biome_name(biome));
+        } else if (n.type == Type::kTemplateRotation || n.type == Type::kTemplateMirror) {
+            for (const std::string_view name : n.type == Type::kTemplateRotation
+                                                   ? std::span<const std::string_view>(kTemplateRotations)
+                                                   : std::span<const std::string_view>(kTemplateMirrors))
+                if (matches_sub_str(typed, name)) offer(start, name);
         } else if (n.type == Type::kTeamColor) {  // TeamColorArgument.listSuggestions
             for (const std::string_view name : kTeamColors)
                 if (matches_sub_str(typed, name)) offer(start, name);
+        } else if (n.type == Type::kHexColor) {  // HexColorArgument.listSuggestions: its EXAMPLES
+            for (const std::string_view example : {"F00", "FF0000"})
+                if (matches_sub_str(typed, lower(example))) offer(start, example);
         } else if (n.type == Type::kScoreHolder || n.type == Type::kScoreHolders) {  // SUGGEST_SCORE_HOLDERS
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

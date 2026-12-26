@@ -167,6 +167,9 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         if (tag.monster & cold::kBabyZombie) {
             ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: its damage goes with it)
             set_baby_zoglin(row, true);
+        } else if (tag.was_baby) {
+            ents_.make_cold(row).monster |= cold::kBabyZombie;
+            set_baby_zoglin(row, false);
         }
     } else if (is_a(*m, mobs::kClassEndermite)) {
         own<EndermiteOwn>(*m, mobs::kClassEndermite).life = tag.lifetime;
@@ -322,14 +325,18 @@ void Game::burn_undead(u32 row) {
 
 // Zombie.setBaby: the synchronized flag - a smaller body, to the server too (onSyncedDataUpdated:
 // refreshDimensions) - and half as fast again ("speed.removeModifier(SPEED_MODIFIER_BABY_ID); if (baby)
-// speed.addTransientModifier(SPEED_MODIFIER_BABY)": 0.5, of its base).
+// speed.addTransientModifier(SPEED_MODIFIER_BABY)": 0.5, of its base). One that is made grown in the world is moved to where that
+// fits (Entity.refreshDimensions).
 void Game::set_baby_zombie(u32 row, bool baby) {
+    // (Whether this has been here: its flag may be a tag's, which is on it by now.)
+    const bool was = ents_.attrs.has_modifier(ents_.slot[row], attr::kMovementSpeed, kBabySpeed);
     ents_.set_monster(row, cold::kBabyZombie, baby, ed::zombie::kBaby);
     change_attribute(row, attr::kMovementSpeed, [&](entity::Attributes& at, u32 s) {
         at.remove_modifier(s, attr::kMovementSpeed, kBabySpeed);
         if (baby)
             at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kBabySpeed, 0.5, attr::kAddMultipliedBase), false);
     });
+    if (was && !baby && had_ticks(ents_.slot[row])) grown(row, young_size(ents_.type[row]));
     wake(ents_.slot[row]);
 }
 

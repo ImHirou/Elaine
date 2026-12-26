@@ -30,6 +30,7 @@
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
+#include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/jockeys.hpp"
 
@@ -87,8 +88,11 @@ phys::AttributeValues Game::physics_values(u32 slot) const {
 void Game::attribute_changed(u32 row, u32 a) {
     const u32 slot = ents_.slot[row];
     if (ents_.attrs.to_sync(slot)) ents_.flags[row] |= entity::flag::kAttrSync;
+    const bool range = a == attr::kWaypointTransmitRange || a == attr::kWaypointReceiveRange;
+    if (UNLIKELY(range)) Locator::range_written(*this, row, a);
     const u8 update = a == attr::kMaxHealth       ? Mover::kMostHealth
                       : a == attr::kMaxAbsorption ? Mover::kMostAbsorption
+                      : range                     ? Mover::kRanges
                                                   : Mover::kOther;
     if (row < players_.size()) {
         // What ServerPlayer.updatePlayerAttributes keeps - every tick, in vanilla - is looked at
@@ -101,7 +105,8 @@ void Game::attribute_changed(u32 row, u32 a) {
     }
     const bool physics = (kPhysics >> a) & 1;
     // (FOLLOW_RANGE and TEMPT_RANGE: Mob.onAttributeUpdated - what its navigation may look at: mind_attributes.)
-    if (!physics && a != attr::kMaxHealth && a != attr::kMaxAbsorption && a != attr::kFollowRange && a != attr::kTemptRange)
+    if (!physics && !range && a != attr::kMaxHealth && a != attr::kMaxAbsorption && a != attr::kFollowRange &&
+        a != attr::kTemptRange)
         return;
     if (slot < movers_.size() && (movers_[slot].kind == gp::kMoverLiving || movers_[slot].kind == gp::kMoverArmorStand ||
                                   movers_[slot].kind == gp::kMoverDragon)) {
@@ -135,7 +140,7 @@ void Game::set_health(u32 row, float health) {
 // does about each attribute that changed: of MAX_HEALTH "if (getHealth() > getMaxHealth()) setHealth(max)".
 // (A health that is less stays what it is: raising the most a mob may have heals nothing.) Of MAX_ABSORPTION the same,
 // and only of that: what a tag gives of it (AbsorptionAmount) over the most, which is nought without the effect, stays until
-// the first blow is taken off it (set_absorption).
+// the first blow is taken off it (set_absorption). Of the ranges of a waypoint: whether it is on anybody's locator bar.
 void Game::refresh_attributes(u32 row) {
     const u32 slot = ents_.slot[row];
     const u8 changed = slot < movers_.size() ? std::exchange(movers_[slot].attr_update, u8{0}) : u8{0};
@@ -145,6 +150,7 @@ void Game::refresh_attributes(u32 row) {
     if (changed & Mover::kMostAbsorption)
         if (const float most = static_cast<float>(ents_.attrs.value(slot, attr::kMaxAbsorption)); ents_.absorption(row) > most)
             ents_.set_absorption(row, most);
+    if (UNLIKELY(changed & Mover::kRanges)) Locator::changed(*this, row);
 }
 
 // What lives and has no tick here: its first tick's look at its speed, and the refresh above,

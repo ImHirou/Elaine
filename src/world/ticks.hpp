@@ -91,6 +91,7 @@ class LevelTicks {
     struct Due {
         i32 x, y, z;
         u32 type;
+        u64 order = 0;  // ScheduledTick::order: for who copies it before it has run (area)
     };
     static constexpr u32 kMaxPerTick = 65536;
 
@@ -126,6 +127,22 @@ class LevelTicks {
         index_built_ = false;
     }
 
+    // LevelTicks.copyAreaFrom, in two halves - for the ticks may go into another dimension's list. area: those of the box, both
+    // ends in it, that wait - in the chunks `chunks` names, one call each - and those that run in this tick, whether they have by
+    // now or not (alreadyRunThisTick, toRunThisTick), as so many ticks from `now`. add_copied: one of them, `dx, dy, dz` from
+    // where it was: "((subTickOrder - minSubTick) + maxSubTick) + 1" - so they come in the order they had, all behind the last of
+    // them, and ahead of what has been scheduled since. `least`, `most`: of the `sub` of all that were copied.
+    struct Copied {
+        i32 x, y, z;
+        u32 type;
+        i64 delay;
+        i32 priority;
+        i64 sub;
+    };
+    void running_in(const i32 lo[3], const i32 hi[3], std::vector<Copied>& out) const;
+    void waiting_in(const Chunk& c, const i32 lo[3], const i32 hi[3], i64 now, std::vector<Copied>& out) const;
+    void add_copied(Chunk& c, i32 x, i32 y, i32 z, const Copied& tick, i64 now, i64 least, i64 most);
+
     // LevelChunk.unpackTicks: the ticks a chunk was loaded with become due `delay` game ticks from
     // `now`, in the order they were saved in - before everything scheduled since the server started.
     void unpack(Chunk& c, i64 now);
@@ -150,6 +167,8 @@ class LevelTicks {
     static u64 order_of(i32 priority, i64 sub_tick) {
         return static_cast<u64>(priority - kTickPriorityMin) << 61 | (static_cast<u64>(sub_tick) + kSubTickBias);
     }
+    static i32 priority_of(u64 order) { return static_cast<i32>(order >> 61) + kTickPriorityMin; }
+    static i64 sub_tick_of(u64 order) { return static_cast<i64>((order & ((1ull << 61) - 1)) - kSubTickBias); }
     ChunkTicks& container(Chunk& c);
     void push(Chunk& c, ChunkTicks& t, const ScheduledTick& tick);
     ScheduledTick pop(Chunk& c, ChunkTicks& t);
@@ -157,7 +176,7 @@ class LevelTicks {
     void unlist(ChunkTicks& t);
     Due due_of(const Chunk& c, const ScheduledTick& tick) const {
         return {c.x * 16 + static_cast<i32>(tick.what & 15), min_y_ + static_cast<i32>((tick.what >> 8) & 511),
-                c.z * 16 + static_cast<i32>((tick.what >> 4) & 15), tick.what >> 17};
+                c.z * 16 + static_cast<i32>((tick.what >> 4) & 15), tick.what >> 17, tick.order};
     }
 
     u32 types_;

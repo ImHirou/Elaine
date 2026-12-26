@@ -1488,7 +1488,7 @@ TEST(Persistence, WhatIsInAHurryDoesNotWaitForItsRegion) {
     store.save(3, 5, bytes);
     run(25, 30);
     EXPECT_FALSE(store.written(3, 5));
-    EXPECT_FALSE(store.failed());
+    EXPECT_EQ(store.failures(), 0u);
     run(30, 160);
     EXPECT_TRUE(store.written(3, 5));
     EXPECT_TRUE(store.written(40, 5));
@@ -1498,7 +1498,66 @@ TEST(Persistence, WhatIsInAHurryDoesNotWaitForItsRegion) {
     store.hurry(-3, 5);
     run(160, 165);
     EXPECT_TRUE(store.written(-3, 5));
-    EXPECT_TRUE(store.failed());
+    EXPECT_GT(store.failures(), 0u);
+}
+
+// ChunkStore::flush: what was saved up to it - and not what comes behind it, which waits as ever - is written at once, the chunk
+// that was saved anew before it was written among it; and with what could not be written it is said that it could not, once a
+// try.
+TEST(Persistence, AFlushKnowsWhatItWaitsFor) {
+    TempDir dir;
+    Hills gen;
+    for (const bool sync : {false, true}) {
+        base::Workers workers(1);
+        const std::string at = dir.path + (sync ? "/synced" : "/unsynced");
+        ChunkStore store(workers, kOverworld, gen, at, sync);
+        u64 now = 0;
+        const auto run = [&](u64 ticks) {
+            for (const u64 end = now + ticks; now < end;) {
+                store.tick(++now);
+                workers.drain();
+            }
+        };
+        const std::vector<u8> bytes(300, 7), newer(300, 8);
+        const u64 nothing = store.flush();
+        run(3);
+        EXPECT_TRUE(store.flushed(nothing));
+        store.save(3, 5, bytes);
+        store.save(40, 5, bytes);
+        run(10);
+        EXPECT_FALSE(store.written(3, 5));
+        const u64 first = store.flush();
+        store.save(3, 5, newer);   // (in the place of what the flush waits for: it is waited for)
+        store.save(70, 5, bytes);  // (behind it, in a region of its own)
+        EXPECT_FALSE(store.flushed(first));
+        run(6);
+        EXPECT_TRUE(store.flushed(first));
+        EXPECT_TRUE(store.written(3, 5));
+        EXPECT_TRUE(store.written(40, 5));
+        EXPECT_FALSE(store.written(70, 5));
+        const u64 second = store.flush();
+        EXPECT_FALSE(store.flushed(second));
+        run(6);
+        EXPECT_TRUE(store.flushed(second));
+        EXPECT_EQ(store.failures(), 0u);
+
+        // A file that cannot be made: a directory has its name. It is tried again by itself after ten seconds - or with the next
+        // flush.
+        std::filesystem::create_directory(at + "/r.3.0.rgn");
+        store.save(100, 5, bytes);
+        const u64 third = store.flush();
+        run(20);
+        EXPECT_FALSE(store.flushed(third));
+        EXPECT_EQ(store.failures(), 1u);
+        std::filesystem::remove(at + "/r.3.0.rgn");
+        run(20);
+        EXPECT_FALSE(store.flushed(third));
+        store.flush();
+        run(6);
+        EXPECT_TRUE(store.flushed(third));
+        EXPECT_TRUE(store.written(100, 5));
+        EXPECT_EQ(store.failures(), 1u);
+    }
 }
 
 TEST(Persistence, WithoutADirectoryNothingIsKept) {

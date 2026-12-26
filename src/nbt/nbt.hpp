@@ -78,6 +78,16 @@ class Doc;
 struct Entries;
 struct Elements;
 
+// A number by its type and its payload as it lies in a tag; what Tag's methods of these names say (below).
+namespace number {
+i64 as_long(Type type, const u8* payload);
+i32 as_int(Type type, const u8* payload);
+float as_float(Type type, const u8* payload);
+double as_double(Type type, const u8* payload);
+i64 long_value(Type type, const u8* payload);
+i32 int_value(Type type, const u8* payload);
+}  // namespace number
+
 struct Node {
     u32 pos;       // where the payload starts
     u32 end;       // ...and where it ends
@@ -108,17 +118,17 @@ struct Tag {
     // A number as a codec reads it: a java.lang.Number (NbtOps.getNumberValue: NumericTag.box), of which Codec.INT takes
     // intValue() and Codec.LONG longValue() - integers truncate, a fraction goes toward zero, what is beyond them
     // saturates, NaN is 0. (Codec.BYTE and Codec.SHORT: the low bits of that int.)
-    i64 as_long() const;
-    i32 as_int() const;
-    float as_float() const;
-    double as_double() const;
+    i64 as_long() const { return number::as_long(type, payload()); }
+    i32 as_int() const { return number::as_int(type, payload()); }
+    float as_float() const { return number::as_float(type, payload()); }
+    double as_double() const { return number::as_double(type, payload()); }
     // Codec.BOOL (NbtOps.getBooleanValue): "value.doubleValue() != 0.0" - so of a half, of 256 and of NaN.
     bool as_bool() const { return as_double() != 0.0; }
     // ...and as a tag hands it out itself, which is what a getter reads (getLongOr, getIntOr, getShortOr, getByteOr - and
     // getBooleanOr, "byteValue() != 0"): NumericTag.longValue() and so on, of which a fraction is Mth.floor's, the whole
     // number below it. -0.5 is -1, and true, to a getter; to Codec.INT it is 0. (A float's long alone is "(long) value".)
-    i64 long_value() const;
-    i32 int_value() const;
+    i64 long_value() const { return number::long_value(type, payload()); }
+    i32 int_value() const { return number::int_value(type, payload()); }
     i16 short_value() const { return static_cast<i16>(int_value()); }  // "Mth.floor(value) & 65535"
     i8 byte_value() const { return static_cast<i8>(int_value()); }     // "Mth.floor(value) & 255"
 

@@ -11,6 +11,7 @@
 #include "nbt/ops.hpp"
 #include "nbt/snbt.hpp"
 #include "proto/identifier.hpp"
+#include "text/text.hpp"
 #include "world/block.hpp"
 
 namespace text {
@@ -36,6 +37,13 @@ enum Key : u32 {
     kScore,
     kSelector,
     kNbt,
+    kInterpret,
+    kPlainKey,
+    kSeparator,
+    kSource,
+    kEntity,
+    kBlock,
+    kStorage,
     kObject,
     kAtlas,
     kSprite,
@@ -56,9 +64,10 @@ enum Key : u32 {
     kKeyCount,
 };
 constexpr std::string_view kKeyName[kKeyCount] = {
-    "type",   "text",       "translate",     "fallback",   "with",        "keybind",     "score",     "selector",     "nbt",
-    "object", "atlas",      "sprite",        "player",     "hat",         "extra",       "color",     "shadow_color", "bold",
-    "italic", "underlined", "strikethrough", "obfuscated", "click_event", "hover_event", "insertion", "font",
+    "type",          "text",       "translate",   "fallback",    "with",      "keybind",      "score",   "selector", "nbt",
+    "interpret",     "plain",      "separator",   "source",      "entity",    "block",        "storage", "object",   "atlas",
+    "sprite",        "player",     "hat",         "extra",       "color",     "shadow_color", "bold",    "italic",   "underlined",
+    "strikethrough", "obfuscated", "click_event", "hover_event", "insertion", "font",
 };
 
 // TextColor.NAMED_COLORS.
@@ -73,7 +82,22 @@ constexpr NamedColor kColors[] = {
     {"red", 0xFF5555},       {"light_purple", 0xFF55FF}, {"yellow", 0xFFFF55},     {"white", 0xFFFFFF},
 };
 
-enum Contents : u8 { kPlain, kTranslatable, kKeybindContents, kScoreContents, kSpriteContents, kPlayerContents };
+}  // namespace
+
+u32 rgb_of(Color c) { return kColors[static_cast<u32>(c)].rgb; }
+
+namespace {
+
+enum Contents : u8 {
+    kPlain,
+    kTranslatable,
+    kKeybindContents,
+    kScoreContents,
+    kSelectorContents,
+    kNbtContents,
+    kSpriteContents,
+    kPlayerContents,
+};
 constexpr std::string_view kDefaultAtlas = "minecraft:blocks";  // AtlasSprite.DEFAULT_ATLAS
 enum Click : u8 { kOpenUrl, kRunCommand, kSuggestCommand, kChangePage, kCopyToClipboard, kShowDialog, kCustom };
 enum Hover : u8 { kShowText, kShowEntity, kShowItem };
@@ -103,8 +127,11 @@ struct Style {
 };
 struct Comp {
     Contents contents = kPlain;
-    Tag text;      // the text, the translation key or the key binding; a score: its holder; a sprite: which
-    Tag fallback;  // translatable; a score: its objective; a sprite: its atlas
+    Tag text;       // the text, the translation key or the key binding; a score: its holder; a selector; a path; a sprite: which
+    Tag fallback;   // translatable; a score: its objective; of a path: whose data, by `source`; a sprite: its atlas
+    u8 source = 0;  // ...kEntity, kBlock or kStorage
+    bool interpret = false, plain = false;  // ...
+    u32 separator = kNone;                  // a selector's, a path's
     // ObjectContents: a player's head - its profile, a compound's payload in side_, and whether it has its hat - and what is
     // shown in the place of either by who cannot show it, a component.
     u32 player = 0, player_len = 0;
@@ -212,13 +239,14 @@ bool plain_url(std::string_view s) {
 
 ItemComponents item_components = nullptr;
 Dialogs dialogs = nullptr;
+Compilers compilers;
 
 class Transcoder {
   public:
-    // `scores`: what stands for a score is put in its place (resolve_scores); null: it stays what it is.
-    Result run(Tag in, base::ByteBuf& out, const ScoreText* scores = nullptr) {
+    // `fill`: what stands for what is the server's to say is put in its place (text::resolve); null: it stays what it is.
+    Result run(Tag in, base::ByteBuf& out, const Fill* fill = nullptr) {
         clear();
-        scores_ = scores;
+        fill_ = fill;
         u32 root;
         const Result r = resolve(in, 0, root);
         if (r == Result::kOk) {
@@ -226,7 +254,7 @@ class Transcoder {
             w.root(shape(root));
             emit(root, w);
         }
-        scores_ = nullptr;
+        fill_ = nullptr;
         shown_.clear();
         return r;
     }
@@ -366,8 +394,9 @@ class Transcoder {
             if (t == "translatable") return translatable(f, depth, index);
             if (t == "keybind") return keybind() ? Result::kOk : Result::kInvalid;
             if (t == "score") return score(f, depth, index);
+            if (t == "selector") return selector(f, depth, index);
+            if (t == "nbt") return data(f, depth, index);
             if (t == "object") return object(f, depth, index);
-            if (t == "selector" || t == "nbt") return Result::kUnsupported;
             return Result::kInvalid;
         }
         // FuzzyCodec: the first type that can be read from these fields, in the order the types
@@ -376,9 +405,8 @@ class Transcoder {
         if (const Result r = translatable(f, depth, index); r != Result::kInvalid) return r;
         if (keybind()) return Result::kOk;
         if (const Result r = score(f, depth, index); r != Result::kInvalid) return r;
-        // Whether one of the next two would take it is not this server's to say; without the
-        // field each of them requires, none does.
-        if (f[kSelector] || f[kNbt]) return Result::kUnsupported;
+        if (const Result r = selector(f, depth, index); r != Result::kInvalid) return r;
+        if (const Result r = data(f, depth, index); r != Result::kInvalid) return r;
         return object(f, depth, index);
     }
 
@@ -479,27 +507,117 @@ class Transcoder {
         if (it.type != nbt::kCompound) return Result::kInvalid;
         const Tag name = it.get("name"), objective = it.get("objective");
         if (name.type != nbt::kString || objective.type != nbt::kString) return Result::kInvalid;
-        if (!scores_) {
+        if (!fill_) {
             Comp& c = comps_[index];
             c.contents = kScoreContents;
             c.text = name, c.fallback = objective;
             return Result::kOk;
         }
-        // ScoreContents.resolve: another component - its contents, its children and its style, over which this one's are laid.
-        // What is in that one stays as it is: a format may hold a score itself, and that one nobody resolves.
+        Hole hole;
+        hole.kind = Hole::kScore;
+        hole.of = nbt::to_utf8(name.str()), hole.objective = nbt::to_utf8(objective.str());
+        return filled(hole, depth, index);
+    }
+
+    // ComponentContents.resolve, of what the server says: another component - its contents, its children and its style, over
+    // which this one's are laid. What is in that one stays as it is: a format may hold a score itself, and that one nobody
+    // resolves; and what data says is a text has been resolved by whoever reads it.
+    Result filled(const Hole& hole, u32 depth, u32 index) {
         Shown& shown = shown_.emplace_back();
-        (*scores_)(nbt::to_utf8(name.str()), nbt::to_utf8(objective.str()), shown.bytes);
+        (*fill_)(hole, shown.bytes);
         if (shown.doc.parse({shown.bytes.data, shown.bytes.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
             !shown.doc.plain_strings())
             return Result::kUnsupported;
-        const ScoreText* const scores = std::exchange(scores_, nullptr);
+        const Fill* const fill = std::exchange(fill_, nullptr);
         u32 c;
         const Result r = resolve(shown.doc.root(), depth + 1, c);
-        scores_ = scores;
+        fill_ = fill;
         if (r != Result::kOk) return r;
         const Comp it_is = comps_[c];
         comps_[index] = it_is;
         comps_[index].next = kNone;
+        return Result::kOk;
+    }
+
+    // A separator as it is written: a component of its own, resolved where the rest is. `out`: its tag, for whoever fills in.
+    Result separator(Tag tag, u32 depth, u32& at, std::vector<u8>& out) {
+        if (const Result r = resolve(tag, depth + 1, at); r != Result::kOk) return r;
+        if (!fill_) return Result::kOk;
+        base::ByteBuf its;
+        nbt::Writer w(its);
+        w.root(shape(at));
+        emit(at, w);
+        out.assign(its.data, its.data + its.len);
+        return Result::kOk;
+    }
+
+    // SelectorContents.MAP_CODEC: "selector" (EntitySelector.COMPILABLE_CODEC: a string that is read as one, whole), an optional
+    // "separator" - wrong, an error.
+    Result selector(const Tag* f, u32 depth, u32 index) {
+        if (f[kSelector].type != nbt::kString) return Result::kInvalid;
+        if (!compilers.selector) return Result::kUnsupported;
+        Hole hole;
+        hole.kind = Hole::kSelector;
+        hole.of = nbt::to_utf8(f[kSelector].str());
+        if (!compilers.selector(hole.of)) return Result::kInvalid;
+        u32 between = kNone;
+        const usize comps = comps_.size();
+        if (f[kSeparator])
+            if (const Result r = separator(f[kSeparator], depth, between, hole.separator); r != Result::kOk) {
+                comps_.resize(comps);
+                return r;
+            }
+        if (fill_) return filled(hole, depth, index);
+        Comp& c = comps_[index];
+        c.contents = kSelectorContents;
+        c.text = f[kSelector], c.separator = between;
+        return Result::kOk;
+    }
+
+    // NbtContents.MAP_CODEC: "nbt", a path; "interpret" and "plain", each lenient, and not both; a lenient "separator"; and whose
+    // data (DataSources.CODEC, as the types of a component are told apart: by "source", or by the first that can be read).
+    Result data(const Tag* f, u32 depth, u32 index) {
+        if (f[kNbt].type != nbt::kString) return Result::kInvalid;
+        if (!compilers.path || !compilers.selector || !compilers.position) return Result::kUnsupported;
+        Hole hole;
+        hole.kind = Hole::kData;
+        hole.of = nbt::to_utf8(f[kNbt].str());
+        if (!compilers.path(hole.of)) return Result::kInvalid;
+        hole.interpret = f[kInterpret].numeric() && f[kInterpret].as_bool();
+        hole.plain = f[kPlainKey].numeric() && f[kPlainKey].as_bool();
+        if (hole.interpret && hole.plain) return Result::kInvalid;
+        const auto is_one = [&](u32 key) {
+            if (f[key].type != nbt::kString) return false;
+            hole.where = nbt::to_utf8(f[key].str());
+            proto::Identifier id;
+            return key == kEntity  ? compilers.selector(hole.where)
+                   : key == kBlock ? compilers.position(hole.where)
+                                   : proto::parse_identifier(hole.where, id);
+        };
+        u32 source = kNone;
+        if (const Tag named = f[kSource]) {
+            if (named.type != nbt::kString) return Result::kInvalid;
+            for (const u32 key : {kEntity, kBlock, kStorage})
+                if (named.str() == kKeyName[key] && is_one(key)) source = key;
+        } else {
+            for (const u32 key : {kEntity, kBlock, kStorage})
+                if (source == kNone && is_one(key)) source = key;
+        }
+        if (source == kNone) return Result::kInvalid;
+        hole.source = source == kEntity ? Hole::kEntity : source == kBlock ? Hole::kBlock : Hole::kStorage;
+        u32 between = kNone;
+        const usize comps = comps_.size();
+        if (f[kSeparator])
+            if (const Result r = separator(f[kSeparator], depth, between, hole.separator); r != Result::kOk) {
+                comps_.resize(comps), between = kNone;
+                if (r != Result::kInvalid) return r;
+                hole.separator.clear();
+            }
+        if (fill_) return filled(hole, depth, index);
+        Comp& c = comps_[index];
+        c.contents = kNbtContents;
+        c.text = f[kNbt], c.fallback = f[source], c.source = static_cast<u8>(source), c.separator = between;
+        c.interpret = hole.interpret, c.plain = hole.plain;
         return Result::kOk;
     }
 
@@ -715,9 +833,9 @@ class Transcoder {
             }
             const Tag name = t.get("name");
             // (ComponentUtils.resolveStyle: "hoverEvent instanceof HoverEvent.ShowText" - no score in any other is resolved)
-            const ScoreText* const scores = std::exchange(scores_, nullptr);
+            const Fill* const fill = std::exchange(fill_, nullptr);
             const Result r = name ? resolve(name, depth + 1, s.hover) : Result::kOk;
-            scores_ = scores;
+            fill_ = fill;
             return r;
         }
         if (a == "show_item") {  // ItemStackTemplate.MAP_CODEC: id, count (1..99, 1 if absent), components
@@ -766,6 +884,15 @@ class Transcoder {
             field(kTranslate);
             if (c.fallback) field(kFallback);
             if (c.first_arg != kNone) field(kWith);
+        } else if (c.contents == kSelectorContents) {
+            field(kSelector);
+            if (c.separator != kNone) field(kSeparator);
+        } else if (c.contents == kNbtContents) {
+            field(kNbt);
+            if (c.interpret) field(kInterpret);
+            if (c.plain) field(kPlainKey);
+            if (c.separator != kNone) field(kSeparator);
+            field(c.source);
         } else if (c.contents == kSpriteContents) {
             if (c.fallback && !default_atlas(c.fallback)) field(kAtlas);
             field(kSprite);
@@ -795,7 +922,18 @@ class Transcoder {
         switch (key) {
             case kText:
             case kTranslate:
-            case kKeybind: w.put_string_raw(name, c.text.str()); break;
+            case kKeybind:
+            case kSelector:
+            case kNbt: w.put_string_raw(name, c.text.str()); break;
+            case kInterpret:
+            case kPlainKey: w.put_byte(name, 1); break;
+            case kSeparator:
+                w.entry(shape(c.separator), name);
+                emit(c.separator, w);
+                break;
+            case kEntity:
+            case kBlock: w.put_string_raw(name, c.fallback.str()); break;
+            case kStorage: put_identifier(name, c.fallback, w); break;
             case kFallback:
                 if (c.instead == kNone) {
                     w.put_string_raw(name, c.fallback.str());
@@ -971,12 +1109,12 @@ class Transcoder {
     std::vector<Comp> comps_;
     std::vector<Arg> args_;
     base::ByteBuf side_;  // what the item layer wrote for the stacks and the dialogs that are shown; what a click hands over
-    // resolve_scores: what is put in a score's place, for as long as the tags of it are read.
+    // text::resolve: what is put in the place of what is not said, for as long as the tags of it are read.
     struct Shown {
         base::ByteBuf bytes;
         nbt::Doc doc;
     };
-    const ScoreText* scores_ = nullptr;
+    const Fill* fill_ = nullptr;
     std::deque<Shown> shown_;
 };
 
@@ -991,9 +1129,10 @@ static_assert(bucket16("name") < bucket16("objective"));
 static_assert(bucket16("name") < bucket16("action") && bucket16("action") < bucket16("id") && bucket16("id") < bucket16("uuid") &&
               bucket16("count") < bucket16("action") && bucket16("components") < bucket16("count"));
 
-// One a level: the components of an item that a hover event shows, and a dialog that a click opens, hold text
-// components of their own, read while the one around them is.
-constexpr u32 kMaxLevels = 8;
+// One a level: the components of an item that a hover event shows, and a dialog that a click opens, hold text components of
+// their own, read while the one around them is - and what data says is a text is resolved while the one that shows it is, and may
+// show data itself. (Vanilla goes on for a hundred components in one another.)
+constexpr u32 kMaxLevels = 12;
 thread_local Transcoder transcoders[kMaxLevels];
 thread_local u32 level = 0;
 
@@ -1001,6 +1140,7 @@ thread_local u32 level = 0;
 
 void set_item_components(ItemComponents codec) { item_components = codec; }
 void set_dialogs(Dialogs codec) { dialogs = codec; }
+void set_compilers(const Compilers& all) { compilers = all; }
 
 namespace {
 
@@ -1027,12 +1167,14 @@ Result transcode_click(nbt::Tag tag, std::string_view action, base::ByteBuf& out
     return at_level(tag, [&](Transcoder& t) { return t.run_click(tag, action, out); });
 }
 
-bool holds_score(std::span<const u8> component) {
-    static constexpr std::string_view kWord = "score";
-    return std::search(component.begin(), component.end(), kWord.begin(), kWord.end()) != component.end();
+bool needs_resolving(std::span<const u8> component) {
+    // (By the names of the three contents, wherever they stand in it: a text that says "score" is looked at as well.)
+    for (const std::string_view word : {std::string_view("score"), std::string_view("selector"), std::string_view("nbt")})
+        if (std::search(component.begin(), component.end(), word.begin(), word.end()) != component.end()) return true;
+    return false;
 }
-Result resolve_scores(nbt::Tag tag, const ScoreText& scores, base::ByteBuf& out) {
-    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out, &scores); });
+Result resolve(nbt::Tag tag, const Fill& fill, base::ByteBuf& out) {
+    return at_level(tag, [&](Transcoder& t) { return t.run(tag, out, &fill); });
 }
 
 }  // namespace text

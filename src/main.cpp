@@ -95,12 +95,14 @@ int main(int argc, char** argv) {
     }
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard(), world.writes);
+    server::load_storages(world.dir, shared.storages(), world.writes);
     shared.names().open(server::AccessFiles(s).names, s.authenticates(), s.profile_server);
     shared.profiles().open(s.session_server, s.profile_server);
+    if (s.authenticates()) shared.services_keys().open(s.services_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
-    server::Prelogin prelogin(s, online, shared.door());
+    server::Prelogin prelogin(s, online, shared.door(), shared.services_keys());
     prelogin.stands_behind(proxy);
 
     if (s.net_threads == 0) {
@@ -189,6 +191,7 @@ int main(int argc, char** argv) {
     }
     for (auto& r : reactors) r->stop();
     for (auto& t : threads) t.join();
-    prelogin.stop();  // (before the reactors go: a profile that is still being checked answers to one)
+    shared.services_keys().stop();  // (somebody may wait in its login for the first answer: that goes to a reactor, too)
+    prelogin.stop();                // (before the reactors go: a profile that is still being checked answers to one)
     return 0;
 }

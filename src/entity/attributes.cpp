@@ -306,7 +306,12 @@ u32 Attributes::weight(u32 slot) const {
 
 // AttributeInstance.setDirty -> AttributeMap.onAttributeModified.
 bool Attributes::dirty(u32 slot, u32 a) {
-    if ((attr::kSyncable >> a) & 1) head_[slot].to_sync |= 1ull << a;
+    static_assert(attr::kWaypointReceiveRange == attr::kWaypointTransmitRange + 1 &&
+                  ((attr::kSyncable >> attr::kWaypointTransmitRange) & 3) == 0);
+    if ((attr::kSyncable >> a) & 1)
+        head_[slot].to_sync |= 1ull << a;
+    else if (a - attr::kWaypointTransmitRange < 2)
+        head_[slot].ranges |= 1u << (a - attr::kWaypointTransmitRange);
     return true;
 }
 
