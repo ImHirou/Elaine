@@ -26,6 +26,7 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
+#include "server/commands/stopwatches.hpp"
 #include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
 #include "server/game_rules.hpp"
@@ -57,6 +58,12 @@ struct RandomSequence {
     std::string name;
     u64 lo = 0, hi = 0;
 };
+// What a sequence that nobody drew from yet begins from beside its name (RandomSequences.setSeedDefaults: `/random reset *`).
+struct SequenceSeeds {
+    i32 salt = 0;
+    bool world_seed = true, sequence_id = true;  // includeWorldSeed, includeSequenceId
+    bool operator==(const SequenceSeeds&) const = default;
+};
 // A structure a map was made to (StructureStart.references, which is one at most): by its name and
 // the chunk it starts in. The next map of the kind leads elsewhere.
 struct MapStart {
@@ -73,6 +80,8 @@ struct WorldKept {
     // (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and it begins at the overworld's.
     i64 other_time[kDimensionCount] = {-1, -1, -1};
     std::vector<RandomSequence> sequences;
+    SequenceSeeds sequence_seeds;
+    std::vector<KeptStopwatch> stopwatches;  // Stopwatches: those of /stopwatch
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
     CustomBars bars;                                 // CustomBossEvents: the bars of /bossbar

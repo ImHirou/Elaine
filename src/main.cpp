@@ -90,6 +90,7 @@ int main(int argc, char** argv) {
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard());
     shared.names().open(server::AccessFiles(s).names, s.authenticates(), s.profile_server);
+    shared.profiles().open(s.session_server, s.profile_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};

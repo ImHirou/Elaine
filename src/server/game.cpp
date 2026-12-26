@@ -12,6 +12,7 @@
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
+#include "server/commands/assorted.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -465,6 +466,7 @@ void Game::run() {
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
         run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
+        if (UNLIKELY(assorted_ != nullptr)) Assorted::tend(*this);
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
         if (UNLIKELY(!copies_.empty())) tend_copies();
@@ -701,6 +703,7 @@ void Game::stop_with_the_hub() {
     }
     mail_crossers();  // (what left in a loop that did not end)
     stop_telling_places();
+    Assorted::stop(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
@@ -1098,6 +1101,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     if (!joining) p.menu.looked_at_all();  // (the same InventoryMenu: what it had was found where it left, Game::take_out)
     for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
     p.menu.inv.selected = saved.selected;
+    if (UNLIKELY(!saved.tags.empty())) ents_.make_cold(pi).tags = std::move(saved.tags);  // Entity.load: Tags
     // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
     // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
     // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
@@ -1794,6 +1798,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     keep(d.advancements, p.records.advancements, has_.advancements, &Records::Kept::advancements);
     keep(d.recipes, p.records.recipes, has_.recipe_book, &Records::Kept::recipes);
     d.portal_cooldown = portal_cooldown(pi);
+    if (const entity::Cold* c = ents_.cold(pi)) d.tags = c->tags;
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)
         const entity::Vitals& v = vitals_of(pi);

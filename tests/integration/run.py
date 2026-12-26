@@ -111,7 +111,8 @@ class Server:
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false",
-                "white-list": "false", "profile-server": "http://127.0.0.1:9"}  # (nobody of Mojang's is asked who has a name)
+                "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
+                "session-server": "http://127.0.0.1:9"}                         # nor what a skin is)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
@@ -10854,7 +10855,7 @@ def command_tree_and_operators(srv: Server):
     settle(a, b)
 
     # Nobody is an operator: level 0, and a tree of the commands anyone may use.
-    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"], \
+    assert a.permission_level == 0 and sorted(a.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"], \
         a.commands["children"].keys()
     lst = a.commands["children"]["list"]
     assert lst["executable"] and not lst["restricted"] and list(lst["children"]) == ["uuids"] and lst["children"]["uuids"]["executable"]
@@ -10866,16 +10867,16 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "list")["said"] == [tr("commands.list.players", 2, 500, {"text": "", "extra": [
         player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})]
     assert run_command(a, "help")["said"] == ["/me <action>", "/help [<command>]", "/list [uuids]", "/msg <targets> <message>",
-                                              "/tell -> msg", "/w -> msg", "/teammsg <message>", "/tm -> teammsg",
+                                              "/tell -> msg", "/w -> msg", "/random (value|roll)", "/teammsg <message>", "/tm -> teammsg",
                                               "/trigger <objective> [add|set]"]
 
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["advancement", "attribute", "ban", "ban-ip", "banlist", "bossbar", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "enchant", "execute", "experience", "fetchprofile", "fill", "gamemode", "gamerule",
                             "give", "help", "item", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "pardon", "pardon-ip", "playsound", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
-                            "stopsound", "summon", "swing", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
+                            "op", "pardon", "pardon-ip", "playsound", "random", "recipe", "ride", "rotate", "say", "scoreboard", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "spreadplayers", "stop",
+                            "stopsound", "stopwatch", "summon", "swing", "tag", "team", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "trigger", "version", "w",
                             "weather", "whitelist", "worldborder", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
@@ -10964,7 +10965,7 @@ def command_tree_and_operators(srv: Server):
     dashed = mc.offline_uuid("Alice")
     dashed = "-".join((dashed[:8], dashed[8:12], dashed[12:16], dashed[16:20], dashed[20:]))
     assert ops == [{"uuid": dashed, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}], ops
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"]
 
     # Alice ops Bob: both read it - Alice as the answer, Bob as what an operator did.
     got = run_command(a, "op Bob")
@@ -10984,7 +10985,7 @@ def command_tree_and_operators(srv: Server):
     # /deop: back to level 0 and the small tree; a third time there is nobody to deop.
     assert run_command(a, "deop Bob")["said"] == [tr("commands.deop.success", "Bob")]
     settle(b)
-    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "teammsg", "tell", "tm", "trigger", "w"]
+    assert b.permission_level == 0 and sorted(b.commands["children"]) == ["help", "list", "me", "msg", "random", "teammsg", "tell", "tm", "trigger", "w"]
     assert run_command(a, "deop Bob")["said"] == [failure(tr("commands.deop.failed"))]
     list_says(srv.ops_file, lambda ops: [o["name"] for o in ops] == ["Alice"])
     # A name nobody has: in offline mode it is a profile all the same (and can be opped ahead of joining).

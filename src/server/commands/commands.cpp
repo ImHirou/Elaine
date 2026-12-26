@@ -13,7 +13,7 @@
 //   ListPlayersCommand, KickCommand, HelpCommand, ClearInventoryCommands,
 //   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
 //   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand; VersionCommand, SwingCommand, RotateCommand,
-//   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand.
+//   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand. (Others are in files of their own beside this one.)
 // What each says, and to whom, was compared with a vanilla 26.3 server
 // (tools/vanilla/command_probe.py).
 //
@@ -37,6 +37,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/assorted.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/mobs/class_hooks.hpp"
@@ -3436,6 +3437,34 @@ struct Game::Commands {
         return self(in, slot, true) ? Scores::trigger(in, in.game.ents_.by_slot(slot)) : 0;
     }
 
+    // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
+    static i32 tallied(Invocation& in, Assorted::Tally& t) {
+        const auto multiple = [&](u32 n) {
+            Text all = t.multiple;
+            all.fill(static_cast<i32>(n));
+            return all;
+        };
+        return feedback(in, t.count, std::move(t.single), multiple, &t.failed);
+    }
+    static i32 tag(Invocation& in) {
+        std::vector<u32> slots;
+        Assorted::Tally t;
+        if (!entities(in, "targets", slots)) return 0;
+        return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
+    }
+    static i32 enchant(Invocation& in) {
+        std::vector<u32> slots;
+        Assorted::Tally t;
+        if (!entities(in, "targets", slots)) return 0;
+        return Assorted::enchant(in, slots, given(in, "targets", slots, nullptr), t) ? tallied(in, t) : 0;
+    }
+    static i32 random(Invocation& in) { return Assorted::random(in, source_name(in)); }
+    static i32 fetchprofile(Invocation& in) {
+        cmd::Named who;
+        if (!in.has("entity")) return Assorted::fetch_profile(in);
+        return entity_read(in, "entity", who) ? Assorted::fetch_profile_of(in, who) : 0;
+    }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3529,6 +3558,7 @@ void Game::init_commands() {
     r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
     r.add("me <action:message>", cmd::kAll, &C::me);
+    r.add("enchant <targets:entities> <enchantment:enchantment> [<level:int(0)>]", cmd::kGamemasters, &C::enchant);
     r.add("experience add <target:players> <amount:int> [(points|levels)]", cmd::kGamemasters, &C::experience_add);
     r.add("experience set <target:players> <amount:int(0)> [(points|levels)]", cmd::kGamemasters, &C::experience_set);
     r.add("experience query <target:player> (points|levels)", cmd::kGamemasters, &C::experience_query);
@@ -3584,9 +3614,19 @@ void Game::init_commands() {
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    r.add("random value <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
+    r.add("random roll <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
+    {
+        const std::string seeds = " [<seed:int> [<includeWorldSeed:bool> [<includeSequenceId:bool>]]]";
+        r.add("random @2reset *" + seeds, cmd::kAll, &C::random);
+        r.add("random reset <sequence:identifier=@random_sequences>" + seeds, cmd::kAll, &C::random);
+    }
     for (const std::string_view how : {"give", "take"})
         for (const std::string_view what : {"<recipe:recipe>", "*"})
             r.add("recipe " + std::string(how) + " <targets:players> " + std::string(what), cmd::kGamemasters, &C::recipe);
+    r.add("fetchprofile name <name:greedy>", cmd::kGamemasters, &C::fetchprofile);
+    r.add("fetchprofile id <id:uuid>", cmd::kGamemasters, &C::fetchprofile);
+    r.add("fetchprofile entity <entity:entity>", cmd::kGamemasters, &C::fetchprofile);
     r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
     r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
@@ -3626,10 +3666,22 @@ void Game::init_commands() {
     r.add("spawnpoint [<targets:players> [<pos:block_pos> [<rotation:rotation>]]]", cmd::kGamemasters, &C::spawnpoint);
     r.add("setworldspawn [<pos:block_pos> [<rotation:rotation>]]", cmd::kGamemasters, &C::setworldspawn);
     r.add("spectate [<target:entity> [<player:player>]]", cmd::kGamemasters, &C::spectate);
+    {
+        const std::string spread = "spreadplayers <center:vec2> <spreadDistance:float(0)> <maxRange:float(1)> ";
+        r.add(spread + "<respectTeams:bool> <targets:entities>", cmd::kGamemasters, &Assorted::spread);
+        r.add(spread + "under <maxHeight:int> <respectTeams:bool> <targets:entities>", cmd::kGamemasters, &Assorted::spread);
+    }
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
+    r.add("stopwatch create <id:identifier>", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch query <id:stopwatch> [<scale:double>]", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch restart <id:stopwatch>", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch remove <id:stopwatch>", cmd::kGamemasters, &Assorted::stopwatch);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);
     // TeamCommand (each of its subcommands under the name of `team`, in that class's order)
+    r.add("tag <targets:entities> add <name:word>", cmd::kGamemasters, &C::tag);
+    r.add("tag <targets:entities> remove <name:word=@tags>", cmd::kGamemasters, &C::tag);
+    r.add("tag <targets:entities> list", cmd::kGamemasters, &Assorted::list_tags);
     for (const std::string_view what :
          {"list [<team:team>]", "add <team:word> [<displayName:component>]", "remove <team:team>", "empty <team:team>",
           "join <team:team> [<members:score_holders>]", "leave <members:score_holders>",

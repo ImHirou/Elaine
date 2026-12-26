@@ -16,6 +16,7 @@
 // clocks of a client that fell behind catch up by.
 #include "base/java_number.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/assorted.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 
@@ -281,6 +282,10 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    if (asked.type == cmd::Type::kStopwatch || !asked.list.empty()) {
+        const AskContext& who = *static_cast<const AskContext*>(ctx);
+        if (Assorted::suggest(*who.game, who.player, asked, out)) return;
+    }
     if (!asked.list.empty()) return Gate::suggest(*static_cast<const AskContext*>(ctx)->game, asked.list, out);
     if (asked.type == cmd::Type::kStructure) {
         // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
