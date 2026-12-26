@@ -34,6 +34,7 @@ class Tree {
     Tree(Tag tag, usize& weighs);
     static Tree empty(Type type);                      // {} or []
     static Tree number(Type type, const u8* payload);  // of any type that is one
+    static Tree string(std::string_view mutf8);        // of kMaxStringBytes at the most
     static Tree array(Type type, u32 count);           // of noughts
     Tree(Tree&& o) noexcept {
         std::memcpy(b_, o.b_, sizeof b_);

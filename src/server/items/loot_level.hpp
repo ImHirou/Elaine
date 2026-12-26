@@ -28,15 +28,19 @@ struct Game::Tables {
     struct Level;  // LootLevel (loot_level.cpp)
 
     // A context in this game, with its level and its source. It stays where it is made.
+    // Who pays for what is asked in it (LootWork): the line that is run, together with all else it asks - or, where none is run,
+    // a line's worth -; or the game, which draws by itself: a block that breaks, a mob that dies, a chest that is opened, each by
+    // itself.
+    enum Payer : u8 { kTheLine, kTheGame };
     class Asked {
       public:
-        explicit Asked(Game& game);
+        Asked(Game& game, Payer payer);
         ~Asked();
         Asked(const Asked&) = delete;
         Asked& operator=(const Asked&) = delete;
 
         // LootContext.Builder.create: by a seed that is not nought, else by the table's random sequence, if it has one - the
-        // server's, held until this is gone (server/shared.hpp) -, else the level's own source, which is what it draws from
+        // server's, taken out until this is gone (server/shared.hpp) -, else the level's own source, which is what it draws from
         // until this is said.
         void draws_of(const LootTable& table, i64 seed = 0);
 
@@ -51,16 +55,42 @@ struct Game::Tables {
         void drops_of_block();
         // A map to a structure was asked for whose place nobody has looked for yet (LootLevel::make_map): the stack is as it was.
         bool wants_maps() const;
+        // What LootParams.Builder was given.
+        void given(const loot::Params& all);
+        // The block at `pos` is gone, and what stands there is what is left of it: `left`.
+        void gone(proto::BlockPos pos, world::BlockState left);
 
       private:
         friend struct Tables;
         struct Source;
         std::unique_ptr<Level> level_;
         std::unique_ptr<Source> source_;
+        LootWork* outer_;
+        bool put_off_ = false;  // it waits for the places its maps lead to: nothing it has drawn was drawn
 
       public:
         LootContext ctx;
     };
+
+    // One line of a command as it runs: whatever it asks of conditions, numbers, modifiers and tables, of however many entities
+    // and by however many names, is paid from this one (kWorkOfALine). Where that comes to its end, and no handler has said so,
+    // it is said to the source as the line is done. Without a source: what is no line's - the text of a book, a sign - and is
+    // paid from the line, or the draw, that asks for it, if one does; else it has as much as a draw of the game's own.
+    class Line {
+      public:
+        Line(Game& g, const cmd::Source* source);
+        ~Line();
+        Line(const Line&) = delete;
+        Line& operator=(const Line&) = delete;
+
+      private:
+        Game& g_;
+        const cmd::Source* source_;
+        LootWork* outer_;
+        LootWork work_{kWorkOfALine};
+    };
+    // The line of `in` has: said in red, by who speaks for it. Nought.
+    static i32 too_much(cmd::Invocation& in);
 
     // ---- what a line asks
     // ExecuteCommand.checkCustomPredicate: `execute if predicate`. In the game of the source's level.
@@ -71,39 +101,39 @@ struct Game::Tables {
 
     // ---- where the game draws
     // Is any of the jar's tables another with the packs this game has?
-    static bool any_changed(Game& g) {
-        return UNLIKELY(g.tables_version_ != g.library_->version || !g.tables_changed_.empty()) && look_again(g);
-    }
+    static bool any_changed(Game& g) { return UNLIKELY(!g.library_->tables_changed.empty()); }
     // The table to run in the place of a row of gen::loot::kTables, or of one by its place among the jar's; null: the row is
     // right.
     static const LootTable* in_place_of(Game& g, u32 jar_table);
     static const LootTable* in_place_of_row(Game& g, u32 row);
+    static u32 jar_table_of_row(u32 row);  // by its place among the jar's tables; kNoTable: it is of none that has a name
     // Whatever is called that: a pack's, or one of the jar's that the rows have no name for (`rows`: they have one). Null: the
     // rows are to be asked, or there is none.
     static const LootTable* named(Game& g, std::string_view id, bool rows);
 
-    // Block.getDrops, and Block.dropFromBlockInteractLootTable (`interact`: `breaker` is INTERACTING_ENTITY).
+    // Block.getDrops, and Block.dropFromBlockInteractLootTable (`interact`: `breaker` is INTERACTING_ENTITY). `gone`: as
+    // Game::block_drops.
     static void block(Game& g, const LootTable& table, world::BlockState state, proto::BlockPos pos, const ItemStack& tool,
-                      u32 breaker, bool interact, const float* radius, std::vector<ItemStack>& out);
+                      u32 breaker, bool interact, const float* radius, bool gone, std::vector<ItemStack>& out);
     static void death(Game& g, const LootTable& table, u32 row, const DamageSource& source, u32 player, i64 seed,
                       std::vector<ItemStack>& out);
-    static void of_mob(Game& g, const LootTable& table, u32 row, const ItemStack* tool, std::vector<ItemStack>& out);
-    static void fishing(Game& g, const LootTable& table, u32 hook, const double (&at)[3], const ItemStack& rod, float luck,
-                        std::vector<ItemStack>& out);
-    // Game::roll_table and Game::fill_loot, of a table that is no row. fill: `opener` - unpackLootTable(player), whose luck it is
-    // and who is THIS_ENTITY. False: it makes a map whose place is looked for (`may_wait`), and nothing was filled.
-    static void roll(Game& g, const LootTable& table, LootDraws by, const proto::BlockPos* at, i64 seed,
-                     std::vector<ItemStack>& out);
-    static bool fill(Game& g, const LootTable& table, i64 seed, proto::BlockPos pos, ItemStack* slots, u32 n, bool one,
-                     u32 opener = kNone, bool may_wait = false);
-    // ...as what loot.hpp hands out: no more than there is room for.
-    static u32 as_drops(const std::vector<ItemStack>& stacks, loot::Drop* out);
+    // Game::roll_table, mob_loot, roll_fishing: LootTable.getRandomItems, by what is `given`. Without those that are nothing - or
+    // with them (`empties`), for whoever looks at which is the first.
+    static void roll(Game& g, const LootTable& table, LootDraws by, const loot::Params& given, i64 seed,
+                     std::vector<ItemStack>& out, bool empties = false);
+    // Game::fill_loot. `waits`: the container there may wait for the places its maps lead to (`by`: whose the maps are,
+    // MapThrottle) - false: it does, and nothing was filled.
+    static bool fill(Game& g, const LootTable& table, i64 seed, const loot::Params& given, ItemStack* slots, u32 n,
+                     const proto::BlockPos* waits = nullptr, u32 by = kNone);
 
     // ---- maps to structures (ExplorationMapFunction). Where one leads is a search, and a search is a worker's
     // (server/items/maps.cpp): a line that makes one is carried out when the places are known, a loop or some later, and so is a
     // container's filling. What is drawn meanwhile is not drawn: the table's sequence stands where it stood. Wherever else a
-    // table asks for one - a block's, a mob's - its stack stays as it is.
+    // table asks for one - a block's, a mob's - its stack is as where there is no such place.
     static constexpr usize kMostMaps = 16, kMostWaits = 64;  // of one line or container; of the lines and containers that wait
+    // ExplorationMapFunction with `skip_existing_chunks` - "createReference" - makes what it finds a map's own: the next that
+    // asks for the same finds another. So the places one run asks for are looked for one after the other, and are given out in
+    // that order when it is run again.
     struct MapPlace {
         LootLevel::MapWanted wanted;
         proto::BlockPos from{};
@@ -115,8 +145,10 @@ struct Game::Tables {
     // no map is wanted, they are too many, or this world has no structures -, and it is to be carried out as it is.
     static bool wait_for_maps(cmd::Invocation& in, Asked& asked);
     // ...the same of the container at `pos`: Game::unpack_loot is asked again.
-    static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked);
+    static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked, u32 by);
     static bool chest_waits(Game& g, proto::BlockPos pos);
+    // Who has clicked it, and how: it opens for them when it is filled (Game::wait_for_loot).
+    static void opens_for(Game& g, proto::BlockPos pos, u32 pi, u32 hand, u32 face);
     static bool again(const Game& g);  // what is carried out now has waited: the places are known
     // The lines whose places are known by now, where a game's lines are run (Game::run); and when the server stops: they are not
     // done.
@@ -160,8 +192,8 @@ struct Game::Tables {
 
     friend struct TableWaits;
     struct Waiting;
-    static bool look_again(Game& g);
     static bool wait(Game& g, std::unique_ptr<Waiting> what, Asked& asked);
+    static void look_for_next(Game& g, Waiting& what);
     static void found(Game& g, entity::Handle which, const worldgen::Search& search);
 };
 

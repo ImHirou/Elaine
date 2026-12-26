@@ -24,6 +24,7 @@
 #include <bit>
 #include <utility>
 
+#include "base/log.hpp"
 #include "entity/variants.hpp"
 #include "item/combat.hpp"
 #include "item/tool.hpp"
@@ -272,38 +273,73 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
     // it holds now; one that runs is stopped.
     if (set && row >= players_.size()) reassess_weapon(row);
     if (const auto fn = hooks_of(ents_.type[row]).equipped; UNLIKELY(fn != nullptr)) fn(*this, row, before, now);
-    std::vector<item::Given> given;
     // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
+    std::vector<item::Given> gone, come;
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
         const ItemStack& was = before ? before[slot] : kNothing;
         if (was.empty() || item::matches(was, now[slot])) continue;
-        given.clear();
-        item::item_modifiers(was, slot, given);
-        item::enchantment_modifiers(was, slot, given);
-        for (const item::Given& g : given)
-            change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {
-                if (!at.has(s, g.attribute)) return;  // getInstance: none of an attribute it has not
-                at.touch(s, g.attribute);
-                at.remove_modifier(s, g.attribute, g.id);
-            });
+        item::item_modifiers(was, slot, gone);
+        item::enchantment_modifiers(was, slot, gone);
     }
     // ...then the new stacks': "instance.removeModifier(modifier.id()); instance.addTransientModifier(modifier)".
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
         const ItemStack& is = now[slot];
         if (is.empty() || item::matches(before ? before[slot] : kNothing, is) || item::broken(is)) continue;
-        given.clear();
-        item::item_modifiers(is, slot, given);
-        item::enchantment_modifiers(is, slot, given);
-        for (const item::Given& g : given)
-            change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {
-                if (!at.has(s, g.attribute)) return;
-                at.remove_modifier(s, g.attribute, g.id);
-                at.add_modifier(s, g.attribute, entity::make_modifier(g.id, g.amount, g.operation), false);
-            });
+        item::item_modifiers(is, slot, come);
+        item::enchantment_modifiers(is, slot, come);
     }
+    if (!gone.empty() || !come.empty()) change_worn_modifiers(row, gone, come);
     // ...and of either what its boots do where it goes: EnchantmentHelper.stopLocationBasedEffects, runLocationChangedEffects.
     const ItemStack& boots = now[item::equip::kFeet];
     boots_changed(row, boots, !item::matches(before ? before[item::equip::kFeet] : kNothing, boots));
+}
+
+// What the stacks that were worn gave goes, and what those give that are worn now comes: an attribute at a time (each is a map of
+// its own), in the order they were told. How many modifiers a stack has its maker says, and that may be anybody in creative mode:
+// one entity has no more of them than kMaxModifierBytes, as by a command, and what goes over that gives nothing.
+void Game::change_worn_modifiers(u32 row, const std::vector<item::Given>& gone, const std::vector<item::Given>& come) {
+    const u32 slot = ents_.slot[row];
+    entity::Attributes& at = ents_.attrs;
+    const auto asked = [&](const std::vector<item::Given>& all) {
+        u64 which = 0;
+        for (const item::Given& g : all)
+            if (at.has(slot, g.attribute)) which |= 1ull << g.attribute;  // (getInstance: none of an attribute it has not)
+        return which;
+    };
+    std::vector<std::string_view> ids;
+    for (u64 left = asked(gone); left; left &= left - 1) {
+        const u32 a = static_cast<u32>(std::countr_zero(left));
+        ids.clear();
+        for (const item::Given& g : gone)
+            if (g.attribute == a) ids.push_back(g.id);
+        at.change_modifiers(slot, a, ids, {});
+        attribute_changed(row, a);
+    }
+    // (Weighed when all that goes is gone, whatever attribute it was of.)
+    std::vector<entity::Modifier> now;
+    u32 weight = come.empty() ? 0 : at.weight(slot);
+    bool over = false;
+    for (u64 left = asked(come); left; left &= left - 1) {
+        const u32 a = static_cast<u32>(std::countr_zero(left));
+        now.clear();
+        for (const item::Given& g : come) {
+            if (g.attribute != a) continue;
+            const u32 one = static_cast<u32>(g.id.size()) + 24;
+            if (weight + one > kMaxModifierBytes) {
+                over = true;
+                break;
+            }
+            weight += one;
+            now.push_back(entity::make_modifier(g.id, g.amount, g.operation));
+        }
+        if (!now.empty()) at.change_modifiers(slot, a, {}, now);
+        attribute_changed(row, a);
+    }
+    if (UNLIKELY(over) && row < players_.size() && !players_[row].heavy_modifiers) {  // (said once)
+        players_[row].heavy_modifiers = true;
+        LOG_WARN("%s holds or wears a stack with more attribute modifiers than this server gives anybody: not all of them count",
+                 players_[row].name.c_str());
+    }
 }
 
 // ServerPlayer.updatePlayerAttributes: a creative player reaches further, a crouching one is

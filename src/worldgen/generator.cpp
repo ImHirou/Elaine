@@ -290,7 +290,8 @@ void NoiseGenerator::locate(Search& search) {
             if (nearest.any) take_if_nearer(nearest);
         }
         search.radius = 0;
-        if (search.spread.empty()) finish();
+        if (search.spread.empty() || search.max_radius < 0)
+            finish();  // "for (int radius = 0; radius <= maxSearchRadius; radius++)"
         return;
     }
 

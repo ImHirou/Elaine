@@ -157,14 +157,17 @@ i32 enchantment_level_of(LootLevel& level, u32 who, u32 enchantment) {
     return static_cast<i32>(most);
 }
 
+// (One that there is nothing left for does not hold, and what asked for it comes to nothing: LootWork.)
 bool holds(const LootCondition& c, LootContext& ctx) {
     using C = LootCondition;
+    if (!ctx.pay()) return false;
     const auto term = [&](const LootCondition& t) { return holds(t, ctx); };
     switch (c.kind) {
         case C::kAlways: return true;
         case C::kNamed: {
-            const LootCondition* const of =
-                ctx.names < LootContext::kMostNames ? named_condition(ctx.level.packs(), c.name) : nullptr;
+            const LootCondition* const of = ctx.names < LootContext::kMostNames && ctx.pay(cost::kName)
+                                                ? named_condition(ctx.level.packs(), c.name)
+                                                : nullptr;
             if (!of) return false;
             ++ctx.names;
             const bool is = holds(*of, ctx);
@@ -179,6 +182,7 @@ bool holds(const LootCondition& c, LootContext& ctx) {
             return ctx.next_float() < chance;
         }
         case C::kRandomChanceWithEnchantedBonus: {
+            if (!ctx.pay(8 + c.enchanted.nodes)) return false;
             const i32 level = enchantment_level_of(ctx.level, ctx.of(LootTarget::kAttacker), c.id);
             const float chance = level > 0 ? c.enchanted.at(level) : c.chance;
             return ctx.next_float() < chance;
@@ -192,13 +196,13 @@ bool holds(const LootCondition& c, LootContext& ctx) {
             const std::string holder = ctx.level.score_name(who);
             return std::all_of(c.scores.begin(), c.scores.end(), [&](const auto& s) {
                 i32 value;
-                return ctx.level.score(holder, s.first, value) && s.second.test(ctx, value);
+                return ctx.pay(2) && ctx.level.score(holder, s.first, value) && s.second.test(ctx, value);
             });
         }
         case C::kMatchBlock:
             return ctx.has_state && c.block[0].matches_state(ctx.state) &&
                    c.block[0].matches_entity(ctx.level, ctx.block, ctx.has_entity);
-        case C::kMatchTool: return ctx.tool && (c.any || c.item[0].test(*ctx.tool));
+        case C::kMatchTool: return ctx.tool && (c.any || c.item[0].test(*ctx.tool, ctx.level.work));
         case C::kTableBonus: {
             const u32 level = ctx.tool ? ctx.tool->enchantment_level(c.id) : 0;
             return ctx.next_float() < c.chances[std::min<usize>(level, c.chances.size() - 1)];
@@ -209,6 +213,7 @@ bool holds(const LootCondition& c, LootContext& ctx) {
             if (c.any) return true;
             const DamageFilter& f = c.damage[0];
             const entity::DamageSource& source = *ctx.damage;
+            if (!ctx.pay(static_cast<i64>(f.tags.size()))) return false;
             for (const DamageFilter::Tagged& t : f.tags)
                 if ((std::find(t.types.begin(), t.types.end(), source.type) != t.types.end()) != t.expected) return false;
             if (!f.direct.empty() && !f.direct[0].matches(ctx.level, ctx.origin, ctx.level.of_damage(source.direct)))
@@ -225,7 +230,7 @@ bool holds(const LootCondition& c, LootContext& ctx) {
         case C::kTimeCheck: {
             i64 time = ctx.level.clock(c.id);
             if (c.has_period) {
-                if (c.period == 0) return ctx.spent = true, false;  // ("time % 0": an exception, and an error of the command)
+                if (c.period == 0) return ctx.stop(), false;  // ("time % 0": an exception, and an error of the command)
                 time = c.period == -1 ? 0 : time % c.period;
             }
             return c.range.test(ctx, static_cast<i32>(time));

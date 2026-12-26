@@ -3,6 +3,7 @@
 // once (server/shared.hpp), and a game's copy of the roster (server/everyone.hpp).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <thread>
 
 #include "server/dimensions.hpp"
@@ -102,6 +103,44 @@ TEST(Shared, SequencesAndMapsAreKeptWhereTheyWereLeft) {
     EXPECT_EQ(out.last_map, 5);
     ASSERT_EQ(out.map_starts.size(), 2u);
     EXPECT_EQ(out.map_starts[1].structure, "minecraft:mansion");
+}
+
+// A table that is run as it is written holds nothing while it runs: it takes its sequence out. Whoever wants the same one
+// meanwhile draws from another, and no two of them from one; with one at a time it is the one sequence vanilla has.
+TEST(Shared, ASequenceThatIsOutIsNobodyElses) {
+    Shared shared(1234, WorldKept{});
+    const char* const name = "minecraft:chests/new";
+    const worldgen::Seed128 fresh = worldgen::sequence_seed(1234, name);
+    const auto take = [&] { return Shared::Held(shared).take_out(name); };
+    const auto put = [&](const Shared::Taken& t) { Shared::Held(shared).put_back(t); };
+    const auto now = [&] { return Shared::Held(shared).peek_sequence(name); };
+    Shared::Taken a = take();
+    EXPECT_EQ(a.its.name, name);
+    EXPECT_EQ(a.its.lo, fresh.lo);
+    EXPECT_EQ(a.its.hi, fresh.hi);
+    std::vector<u64> all{a.its.lo};
+    std::vector<Shared::Taken> others;
+    for (int i = 0; i < 5; ++i) {  // (five more, as if there were as many dimensions)
+        others.push_back(take());
+        EXPECT_EQ(std::count(all.begin(), all.end(), others.back().its.lo), 0);
+        all.push_back(others.back().its.lo);
+    }
+    for (const Shared::Taken& other : others) put(other);
+    a.its.lo = 7, a.its.hi = 8;
+    put(a);
+    EXPECT_EQ(now().lo, 7u);
+    EXPECT_EQ(now().hi, 8u);
+    EXPECT_EQ(take().its.lo, 7u);
+    // One that was begun anew while it was out stays as it was begun.
+    put(a);
+    const Shared::Taken out = take();
+    Shared::Held(shared).reset_sequence(name);
+    put(out);
+    EXPECT_EQ(now().lo, fresh.lo);
+    const Shared::Taken gone = take();
+    EXPECT_EQ(Shared::Held(shared).clear_sequences(), 1u);
+    put(gone);
+    EXPECT_TRUE(Shared::Held(shared).sequences().empty());
 }
 
 // The last number is asked for by whoever wants to know whether one was ever given out: without holding what is shared.

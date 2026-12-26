@@ -43,7 +43,8 @@ struct Jar {
 enum Kind : u32 { kTables, kPredicates, kInts, kFloats, kKinds };  // (gen_loot_data.REGISTRIES)
 
 const Jar& jar(Kind kind) {
-    static const std::vector<Jar> jars = [] {
+    // (Never taken down: what has been read of it - read_once - stays for good, and hangs in it.)
+    static const std::vector<Jar>& jars = *new const std::vector<Jar>([] {
         std::vector<Jar> made(kKinds);
         proto::Reader in(data::kBlob, sizeof data::kBlob);
         for (Jar& j : made) {
@@ -58,7 +59,7 @@ const Jar& jar(Kind kind) {
         if (!in.ok || in.remaining() != 0 || made[kTables].all.size() != data::kTables)
             std::abort();  // generated data is corrupt
         return made;
-    }();
+    }());
     return jars[kind];
 }
 
@@ -258,8 +259,10 @@ using LootName = std::pair<LootRegistry, std::string>;
 
 struct NamesIn {
     std::vector<LootName>& out;
+    i64 work = 0;  // what all of it comes to, each done once, at the least: as LootWork counts
 
     void operator()(const LootNumber& n) {
+        work += n.kind != LootNumber::kConstant;
         if (n.kind == LootNumber::kNamed) out.emplace_back(n.whole ? LootRegistry::kInt : LootRegistry::kFloat, n.name);
         for (const LootNumber& t : n.terms) (*this)(t);
         for (const LootCondition& c : n.conditions) (*this)(c);
@@ -268,16 +271,19 @@ struct NamesIn {
         for (const LootNumber& n : r.ends) (*this)(n);
     }
     void operator()(const LootCondition& c) {
+        ++work;
         if (c.kind == LootCondition::kNamed) out.emplace_back(LootRegistry::kPredicate, c.name);
         for (const LootCondition& t : c.terms) (*this)(t);
         (*this)(c.number), (*this)(c.range);
         for (const auto& [objective, range] : c.scores) (*this)(range);
     }
     void operator()(const SlotSource& s) {
+        ++work;
         if (s.kind == SlotSource::kNamed) out.emplace_back(LootRegistry::kSlotSource, s.name);
         for (const SlotSource& t : s.terms) (*this)(t);
     }
     void operator()(const ItemModifier& f) {
+        work += 1 + f.weight;
         if (f.kind == ItemModifier::kNamed) out.emplace_back(LootRegistry::kModifier, f.name);
         for (const LootCondition& c : f.condition) (*this)(c);
         for (const ItemModifier& t : f.terms) (*this)(t);
@@ -290,6 +296,7 @@ struct NamesIn {
         for (const LootEntry& e : f.entries) (*this)(e);
     }
     void operator()(const LootEntry& e) {
+        ++work;
         for (const LootCondition& c : e.condition) (*this)(c);
         for (const ItemModifier& f : e.modifier) (*this)(f);
         for (const LootTable& t : e.tables) (*this)(t);
@@ -297,6 +304,7 @@ struct NamesIn {
         for (const LootEntry& c : e.children) (*this)(c);
     }
     void operator()(const LootTable& t) {
+        ++work;
         if (!t.name.empty()) out.emplace_back(LootRegistry::kTable, t.name);
         for (const LootPool& p : t.pools) {
             for (const LootEntry& e : p.entries) (*this)(e);
@@ -311,50 +319,87 @@ struct NamesIn {
 }  // namespace
 
 bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
-    enum Colour : u8 { kNew, kOpen, kDone };
-    struct Walk {
-        const packs::Library& packs;
-        std::vector<std::string>& out;
-        std::map<LootName, Colour> seen;
-        bool fatal = false;
-
-        // What the one of that name names; false: there is none.
-        bool of(const LootName& n, std::vector<LootName>& names) {
-            if (UNLIKELY(gone(&packs, n.first, n.second))) return false;
-            NamesIn add{names};
-            const auto all = [&](const auto* what) {
-                if (what) add(*what);
-                return what != nullptr;
-            };
-            switch (n.first) {
-                case LootRegistry::kTable: return all(named_loot_table(&packs, n.second));
-                case LootRegistry::kPredicate: return all(named_condition(&packs, n.second));
-                case LootRegistry::kModifier: return all(named_modifier(&packs, n.second));
-                case LootRegistry::kSlotSource: return all(named_slot_source(&packs, n.second));
-                case LootRegistry::kInt: return all(named_number(&packs, n.second, true));
-                default: return all(named_number(&packs, n.second, false));
+    // Each name once, those it names before it - on a stack of its own: a pack may have a quarter of a million files, each of
+    // which names the next. What one costs is what it does and what all it names cost, as often as it names them: it is that
+    // which a few small files make as large as they like.
+    struct One {
+        enum : u8 { kNew, kOpen, kDone } state = kNew;
+        i64 cost = 0;
+    };
+    struct Step {
+        const LootName* name;
+        One* one;
+        std::vector<LootName> names;
+        usize next = 0;
+    };
+    constexpr i64 kTooMuch = i64{1} << 40;  // (as good as any more: a sum of two stays a number)
+    std::map<LootName, One> seen;
+    std::vector<Step> stack;
+    bool fatal = false;
+    const auto say = [&](const LootName& of, const std::string& what) {
+        fatal = true;
+        out.push_back(of.second + " (" + std::string(loot_registry_name(of.first)) + "): " + what);
+    };
+    // What the one of that name names; false: there is none.
+    const auto of = [&](const LootName& n, NamesIn& add) {
+        if (UNLIKELY(gone(&packs, n.first, n.second))) return false;
+        const auto all = [&](const auto* what) {
+            if (what) add(*what);
+            return what != nullptr;
+        };
+        switch (n.first) {
+            case LootRegistry::kTable: return all(named_loot_table(&packs, n.second));
+            case LootRegistry::kPredicate: return all(named_condition(&packs, n.second));
+            case LootRegistry::kModifier: return all(named_modifier(&packs, n.second));
+            case LootRegistry::kSlotSource: return all(named_slot_source(&packs, n.second));
+            case LootRegistry::kInt: return all(named_number(&packs, n.second, true));
+            default: return all(named_number(&packs, n.second, false));
+        }
+    };
+    const auto open = [&](const LootName& asked) {
+        const auto [at, fresh] = seen.try_emplace(asked);
+        One& one = at->second;
+        const LootName* const from = stack.empty() ? nullptr : stack.back().name;
+        if (one.state == One::kOpen) return say(*from, "it comes back to itself by " + asked.second);
+        if (one.state == One::kDone) return;
+        Step step{&at->first, &one, {}, 0};
+        NamesIn add{step.names};
+        if (!of(asked, add)) {
+            one.state = One::kDone;
+            if (from) say(*from, "there is no " + asked.second + " in " + std::string(loot_registry_name(asked.first)));
+            return;
+        }
+        one.state = One::kOpen, one.cost = add.work;
+        stack.push_back(std::move(step));
+    };
+    const auto walk = [&](const LootName& from) {
+        open(from);
+        while (!stack.empty()) {
+            if (stack.back().next < stack.back().names.size()) {
+                const LootName name = stack.back().names[stack.back().next];
+                const auto at = seen.find(name);
+                if (at == seen.end() || at->second.state != One::kDone) {  // (else come back to when it is known what it costs)
+                    const usize deep = stack.size();
+                    open(name);
+                    if (stack.size() > deep) continue;
+                }
+                Step& top = stack.back();
+                top.one->cost = std::min(top.one->cost + seen[name].cost, kTooMuch);
+                ++top.next;
+                continue;
+            }
+            const Step done = std::move(stack.back());
+            stack.pop_back();
+            done.one->state = One::kDone;
+            if (done.one->cost > kWorkOfALine) {
+                say(*done.name, "it names so much, each of which names more, that no line could come to its end (" +
+                                    std::to_string(done.one->cost) + " of " + std::to_string(kWorkOfALine) + " at the most)");
+                done.one->cost = 0;  // (said once: of what names this one it is not said again)
             }
         }
-        void visit(const LootName& n, const LootName* from) {
-            const auto say = [&](const LootName& of, std::string what) {
-                fatal = true;
-                out.push_back(of.second + " (" + std::string(loot_registry_name(of.first)) + "): " + what);
-            };
-            Colour& colour = seen[n];
-            if (colour == kDone) return;
-            if (colour == kOpen) return say(*from, "it comes back to itself by " + n.second);
-            colour = kOpen;
-            std::vector<LootName> names;
-            if (!of(n, names)) {
-                if (from) say(*from, "there is no " + n.second + " in " + std::string(loot_registry_name(n.first)));
-            } else {
-                for (const LootName& next : names) visit(next, &n);
-            }
-            seen[n] = kDone;
-        }
-    } walk{packs, out, {}, false};
+    };
     const auto each = [&](const auto& all, LootRegistry which) {
-        for (const auto& e : all) walk.visit({which, e.id}, nullptr);
+        for (const auto& e : all) walk({which, e.id});
     };
     each(packs.loot_tables, LootRegistry::kTable), each(packs.predicates, LootRegistry::kPredicate);
     each(packs.modifiers, LootRegistry::kModifier), each(packs.slot_sources, LootRegistry::kSlotSource);
@@ -374,12 +419,12 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
                                          ? packs.predicate(o.name) != nullptr
                                          : packs.number(o.name, which == LootRegistry::kInt) != nullptr;
                 if (another) continue;
-                walk.fatal = true;
+                fatal = true;
                 out.push_back(std::string(o.name) + " (" + std::string(loot_registry_name(which)) + "): there is no " +
                               std::string(name) + " any more, which a pack's filter takes away");
             }
     }
-    return !walk.fatal;
+    return !fatal;
 }
 
 }  // namespace server

@@ -403,6 +403,17 @@ add_library(core STATIC
   src/nbt/ops.cpp
   src/nbt/edit.cpp
   src/nbt/tree.cpp
+  src/nbt/upgrade/upgrade.cpp
+  src/nbt/upgrade/tags.cpp
+  src/nbt/upgrade/json.cpp
+  src/nbt/upgrade/schema.cpp
+  src/nbt/upgrade/steps.cpp
+  src/nbt/upgrade/steps_names.cpp
+  src/nbt/upgrade/steps_entities.cpp
+  src/nbt/upgrade/steps_block_entities.cpp
+  src/nbt/upgrade/steps_items.cpp
+  src/nbt/upgrade/steps_components.cpp
+  src/nbt/upgrade/steps_texts.cpp
   src/text/component.cpp
   src/text/text.cpp
   src/text/nbt_text.cpp

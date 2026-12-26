@@ -33,6 +33,7 @@ namespace packs {
 struct Library;
 }
 struct LootLevel;
+struct LootWork;
 
 // What reads one of these, or anything else of a loot table (loot_context.hpp has the rest of the readers). False from any of
 // them: `why` says what is wrong, in words of our own (vanilla's are DataFixerUpper's).
@@ -122,7 +123,8 @@ struct ComponentsFilter {
     std::vector<ComponentTest> partial;
 
     bool empty() const { return exact.empty() && partial.empty(); }
-    bool test(const Components& of) const;
+    // `work`: what it is paid from (LootWork), as all of these below; null: whoever asks counts the cost another way.
+    bool test(const Components& of, LootWork* work = nullptr) const;
 };
 bool read_components_filter(LootReading& r, nbt::Tag in, ComponentsFilter& out);
 bool read_exact_components(LootReading& r, nbt::Tag map, ComponentsFilter& out);
@@ -136,8 +138,10 @@ struct ItemFilter {
     ComponentsFilter components;
 
     // `n`: how many there are of it - more, as a modifier works, than a stack of ours can say.
-    bool test(const item::ItemStack& stack, i32 n) const;
-    bool test(const item::ItemStack& stack) const { return test(stack, static_cast<i32>(stack.count())); }
+    bool test(const item::ItemStack& stack, i32 n, LootWork* work = nullptr) const;
+    bool test(const item::ItemStack& stack, LootWork* work = nullptr) const {
+        return test(stack, static_cast<i32>(stack.count()), work);
+    }
 };
 bool read_item_filter(LootReading& r, nbt::Tag tag, ItemFilter& out);
 
@@ -220,7 +224,7 @@ struct ComponentTest {
     std::string author, title;
     i8 resolved = -1;
 
-    bool matches(const Components& of) const;
+    bool matches(const Components& of, LootWork* work = nullptr) const;
 };
 // DataComponentPredicate.Type.CODEC: one of those by its name, or a component by its own. False: there is neither.
 bool component_test_named(std::string_view name, ComponentTest& out);

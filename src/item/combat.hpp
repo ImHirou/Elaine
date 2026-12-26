@@ -25,6 +25,9 @@ namespace combat = proto::gen::combat;
 // LevelBasedValue.calculate
 float level_value(const combat::Level& v, i32 level);
 
+// Of the ATTRIBUTE_MODIFIERS a patch says so many bytes are read, and what stands behind them gives nothing: whoever is in
+// creative mode decides how many there are, and they are gone through whenever a hand holds another stack.
+inline constexpr u32 kMostModifierBytes = 8192;
 // ItemAttributeModifiers.forEach(slot, consumer): the modifiers the stack's ATTRIBUTE_MODIFIERS
 // give whoever has it in EquipmentSlot `slot` - the first half of ItemStack.forEachModifier, whose
 // second is the enchantments' (enchantment_modifiers).

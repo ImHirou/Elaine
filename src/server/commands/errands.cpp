@@ -171,7 +171,7 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
-        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr}).copies(stacks);
+        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr, loot_work_}).copies(stacks);
         if (!Slots::pack(stacks, n.stacks, left)) break;
         left -= n.stacks.size();
     }

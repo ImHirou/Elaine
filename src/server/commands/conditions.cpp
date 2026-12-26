@@ -218,7 +218,7 @@ Game::Run::Answer Game::Run::regions(Game& g, BlockPos start, BlockPos end, Bloc
 bool Game::Run::count_slots(Game& g, const KeptLine::Part& part, SlotHolder& of, const cmd::Source& s, Text* why, i32& count) {
     const SlotSource& slots = *part.v[1]->slots;
     u32 self = kNone;
-    if (slots.asks_who_runs_it() && s.entity != 0) {
+    if (slots.asks_who_runs_it(g.library_.get()) && s.entity != 0) {
         if (g.elsewhere(s)) {
             if (why) *why = Text::literal("The slots of who runs this are not reached from another dimension");
             return false;
@@ -227,7 +227,8 @@ bool Game::Run::count_slots(Game& g, const KeptLine::Part& part, SlotHolder& of,
     }
     Slots::OfEntity runs(g, self);
     std::vector<ItemStack> copies;
-    SlotCollection(slots, SlotOwners{g.library_.get(), &of, self != kNone ? &runs : nullptr, {}, nullptr}).copies(copies);
+    SlotCollection(slots, SlotOwners{g.library_.get(), &of, self != kNone ? &runs : nullptr, {}, nullptr, g.loot_work_})
+        .copies(copies);
     if (part.stage == Stage::kIfSlots) {
         count = java_add(count, static_cast<i32>(copies.size()));
         return true;

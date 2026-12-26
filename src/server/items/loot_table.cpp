@@ -162,17 +162,18 @@ struct Run {
     void accept(LootStack w, const Sink* sink) {
         for (; sink; sink = sink->next)
             if (sink->how) apply_modifier(*sink->how, w, ctx);
+        if (ctx.spent()) return;  // (what it has not gone through all of is none)
         // createStackSplitter: "if (result.getCount() < result.getMaxStackSize()) output.accept(result)", else as many stacks as
         // it takes.
         if (!ctx.pay()) return;
         if (w.empty()) return put({});
         const i32 most = static_cast<i32>(w.one.max_stack());
-        for (i32 left = w.count; left > 0 && !ctx.spent; left -= most)
+        for (i32 left = w.count; left > 0 && ctx.pay(); left -= most)
             put(w.one.with_count(static_cast<u32>(std::min(left, most))));
     }
     void put(ItemStack s) {
         if (out.size() >= kMostStacks) {
-            ctx.spent = true;
+            ctx.stop();
             return;
         }
         out.push_back(std::move(s));
@@ -192,7 +193,9 @@ struct Run {
         if (!ctx.pay() || (!e.condition.empty() && !holds(e.condition[0], ctx))) return false;
         const usize depth = around.size();
         if (!e.modifier.empty()) around.push_back(&e.modifier[0]);
-        const auto hand = [&](usize which) { each(Expanded{&e, which, {around.rbegin(), around.rend()}}); };
+        const auto hand = [&](usize which) {
+            if (ctx.pay(1 + static_cast<i64>(around.size()))) each(Expanded{&e, which, {around.rbegin(), around.rend()}});
+        };
         bool any = true;
         switch (e.kind) {
             case Entry::kAlternatives:
@@ -208,7 +211,8 @@ struct Run {
                 if (!e.expand) {
                     hand(kAll);
                 } else {
-                    for (usize i = 0, n = e.kind == Entry::kTag ? e.items.size() : e.tables.size(); i < n; ++i) hand(i);
+                    for (usize i = 0, n = e.kind == Entry::kTag ? e.items.size() : e.tables.size(); i < n && !ctx.spent(); ++i)
+                        hand(i);
                 }
                 break;
         }
@@ -223,7 +227,8 @@ struct Run {
         if (!chain.empty()) sink = chain.data();
         const Entry& e = *x.of;
         const auto each = [&](const auto& all, auto&& make) {
-            for (usize i = x.which == kAll ? 0 : x.which, n = x.which == kAll ? all.size() : x.which + 1; i < n; ++i)
+            for (usize i = x.which == kAll ? 0 : x.which, n = x.which == kAll ? all.size() : x.which + 1; i < n && !ctx.spent();
+                 ++i)
                 make(all[i]);
         };
         switch (e.kind) {
@@ -250,7 +255,8 @@ struct Run {
     void copies(const SlotSource& source, std::vector<ItemStack>& lie) {
         std::unique_ptr<SlotHolder> held[kLootTargets + 1];
         SlotOwners owners;
-        owners.packs = ctx.level.packs();
+        owners.packs = ctx.level.packs(), owners.work = ctx.level.work;
+        if (!ctx.pay(8)) return;  // (those who have slots, each made to be asked)
         owners.container = ctx.container;
         for (u32 t = 0; t < kLootTargets; ++t)
             if (ctx.who[t] != LootLevel::kNobody) owners.target[t] = (held[t] = ctx.level.slots(ctx.who[t])).get();
@@ -278,7 +284,7 @@ struct Run {
         if (total == 0 || valid.empty()) return;
         if (valid.size() == 1) return create(valid[0], sink);
         if (total > INT32_MAX) {  // ("random.nextInt(totalWeight)" of what is no int more: an exception)
-            ctx.spent = true;
+            ctx.stop();
             return;
         }
         i32 index = ctx.next_int(static_cast<i32>(total));
@@ -289,19 +295,21 @@ struct Run {
     // LootTable.getRandomItemsRaw(context, output)
     void table(const LootTable& asked, const Sink* sink) {
         const LootTable* t = &asked;
-        if (!t->name.empty()) t = ctx.names < LootContext::kMostNames ? named_loot_table(ctx.level.packs(), t->name) : nullptr;
+        if (!t->name.empty())
+            t = ctx.names < LootContext::kMostNames && ctx.pay(cost::kName) ? named_loot_table(ctx.level.packs(), t->name)
+                                                                            : nullptr;
         // ("Detected infinite loop in loot tables")
         if (!t || std::find(ctx.visited.begin(), ctx.visited.end(), t) != ctx.visited.end()) return;
         ctx.visited.push_back(t);
         ++ctx.names;
         const Sink of_table{t->modifier.empty() ? nullptr : &t->modifier[0], sink};
         for (const LootPool& pool : t->pools) {
-            if (ctx.spent) break;
+            if (!ctx.pay()) break;
             if (!pool.condition.empty() && !holds(pool.condition[0], ctx)) continue;  // LootPool.addRandomItems
             const Sink of_pool{pool.modifier.empty() ? nullptr : &pool.modifier[0], &of_table};
             const i32 rolls = int_of(pool.rolls, ctx);
             const i32 count = java_add(rolls, proto::floor_int(static_cast<double>(float_of(pool.bonus_rolls, ctx) * ctx.luck)));
-            for (i32 i = 0; i < count && ctx.pay(); ++i) roll(pool, &of_pool);
+            for (i32 i = 0; i < count && ctx.pay(3); ++i) roll(pool, &of_pool);
         }
         --ctx.names;
         ctx.visited.pop_back();

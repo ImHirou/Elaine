@@ -14,6 +14,7 @@
 #include "server/commands/land.hpp"
 #include "server/commands/run.hpp"
 #include "server/dimensions.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/records/scores.hpp"
 
@@ -384,6 +385,7 @@ bool Game::Run::modify(const KeptLines::Line& line, u32 stage, std::vector<Runne
                        usize most) {
     const KeptLine::Part& part = line->parts[stage];
     if (who.empty()) return true;
+    const Tables::Line pays(g, &original.source);
     // "forkedMode ? Collections.emptyList() : throw": of one that is wrong nothing is left - or of the line, where it is alone.
     bool over = false;
     const auto no = [&](const cmd::Source& s, const Text& why) {

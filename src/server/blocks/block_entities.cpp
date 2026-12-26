@@ -242,8 +242,16 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
     if (UNLIKELY(other != nullptr)) {
         if (Tables::chest_waits(*this, pos) && !spilling) return false;  // (where its maps lead is looked for)
         if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
-        if (finder != kNone) Criteria::player_generates_container_loot(*this, finder, name);
-        if (!Tables::fill(*this, *other, seed, pos, c.items, slots, false, finder, !spilling)) return false;
+        // (Of one that has waited for its maps that has been said: Tables::found.)
+        if (finder != kNone && !Tables::again(*this)) Criteria::player_generates_container_loot(*this, finder, name);
+        loot::Params given;
+        given.middle_of(pos);
+        if (finder != kNone) given.self = finder, given.luck = luck_of(finder);
+        if (!Tables::fill(*this, *other, seed, given, c.items, slots, spilling ? nullptr : &pos, by)) {
+            // (Too many maps were made of late: whoever reads it by itself is told when there is room - below.)
+            if (by == kNone && !c.waits && !Tables::chest_waits(*this, pos)) c.waits = true, loot_waits_.push_back(chest);
+            return false;
+        }
         forget_loot_table(c, doc);
         if (!spilling) container_changed(pos);
         return true;
@@ -258,7 +266,7 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
         if (!made.spent(tick_)) {
             std::vector<u32> rows;
             ItemStack scratch[Chest::kSlots];
-            fill_loot(name, seed, pos, scratch, nullptr, &rows);
+            fill_loot(name, seed, loot::Params().middle_of(pos), scratch, nullptr, &rows);
             if (!rows.empty()) {
                 made.take(tick_, static_cast<u32>(rows.size()) * (by != kNone ? MapThrottle::kPlayer : MapThrottle::kWorld));
                 work = begin_map_work(pos, name, seed, std::move(rows));
@@ -277,7 +285,7 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots, u32 by, u32 finder) 
     forget_loot_table(c, doc);
     // (LootTable.fill takes the container's own slots: a decorated pot has one, a dispenser nine.)
     if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
-    fill_loot(name, seed, pos, c.items, work, nullptr, slots);
+    fill_loot(name, seed, loot::Params().middle_of(pos), c.items, work, nullptr, slots);
     if (work) erase_map_work(work);
     // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
     if (!spilling) container_changed(pos);
@@ -321,12 +329,18 @@ void Game::loot_will_spill(u32 pi, BlockPos pos) {
     if (ref && !(ref->data & kOpaqueBlockEntity) && has_loot_table(ref->data)) unpack_loot(ref->data, true, 0, pi);
 }
 
-// LootTable.fill, with ORIGIN the middle of the block.
-void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
-                     u32 size, bool one) {
+// LootTable.fill, by what `given` says of who opens it and where it is.
+void Game::fill_loot(std::string_view name, i64 seed, const loot::Params& given, ItemStack* slots, MapWork* work,
+                     std::vector<u32>* dry, u32 size, bool one) {
     const i32 table = loot::chest_table(name);
     if (const LootTable* const other = Tables::named(*this, name, table >= 0); UNLIKELY(other != nullptr)) {
-        Tables::fill(*this, *other, seed, pos, slots, size, one);
+        if (!one) {
+            Tables::fill(*this, *other, seed, given, slots, size);
+            return;
+        }
+        std::vector<ItemStack> made;  // "switch (loot.size()) { case 0: ItemStack.EMPTY; default: loot.getFirst() }"
+        Tables::roll(*this, *other, LootDraws::kSeed, given, seed, made, true);
+        if (!made.empty()) slots[0] = made.front();
         return;
     }
     if (table < 0) return;
@@ -374,7 +388,7 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
         Run& r = *static_cast<Run*>(user);
         return r.by_sequence ? r.sequence.next_boolean() : r.legacy.next_boolean();
     };
-    ctx.biome = biome_at(pos.x, pos.y, pos.z);
+    ctx.biome = biome_at(floor_int(given.origin[0]), floor_int(given.origin[1]), floor_int(given.origin[2]));
     // ExplorationMapFunction: the place its map leads to was found before the table is run (and a dry
     // run only says that it will be asked for).
     ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {

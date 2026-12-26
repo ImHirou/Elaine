@@ -34,7 +34,7 @@ Text block_name(world::BlockState state) {  // Block.getName
 
 bool Game::Tables::drops(Invocation& in, std::vector<ItemStack>& out, std::string& table_id) {
     Game& g = in.game;
-    Asked asked(g);
+    Asked asked(g, kTheLine);
     const LootTable* table = nullptr;
     static const ItemStack kNoTool;
     ItemStack tool;
@@ -105,7 +105,7 @@ bool Game::Tables::drops(Invocation& in, std::vector<ItemStack>& out, std::strin
     if (table) {  // (none of that name any more: LootTable.EMPTY)
         asked.draws_of(*table);
         random_items(*table, asked.ctx, out);
-        if (asked.ctx.spent) return in.fail(Text::literal(kTooMuch)) != 0;
+        if (asked.ctx.spent()) return too_much(in) != 0;
         if (wait_for_maps(in, asked)) return false;  // (it is carried out when they are known)
     }
     return true;
@@ -146,9 +146,21 @@ i32 Game::Tables::loot(Invocation& in) {
     };
     const auto nth = [&](usize i) -> const ItemStack& { return i < stacks.size() ? stacks[i] : kNothing; };
     const i32 count = in.integer("count", static_cast<i32>(stacks.size()));
+    // Putting them somewhere is work too: `n` times each of them - all of it is paid before the first is put.
+    const auto afford = [&](usize n, i64 each) {
+        return !g.loot_work_ || g.loot_work_->pay(static_cast<i64>(n * stacks.size()) * each) || too_much(in) != 0;
+    };
     if (in.has("give")) {
         std::vector<u32> slots;
-        if (!Arguments::players(in, "players", slots)) return 0;
+        if (!Arguments::players(in, "players", slots) || !afford(slots.size(), 4)) return 0;
+        u64 heavy = 0;
+        for (const ItemStack& drop : stacks) heavy += item::heavy_bytes(drop);
+        if (UNLIKELY(heavy != 0))
+            for (const u32 slot : slots) {  // (as `/give`: Game::may_carry, before anybody is given anything)
+                const Player& p = g.players_[g.ents_.by_slot(slot)];
+                if (carried_heavy(p) + heavy > kHeavyCarried)
+                    return in.fail(Text::literal(p.name + " cannot carry that much data in items on this server"));
+            }
         for (const ItemStack& drop : stacks)
             for (const u32 slot : slots) {
                 const u32 pi = g.ents_.by_slot(slot);
@@ -172,6 +184,7 @@ i32 Game::Tables::loot(Invocation& in) {
     } else if (in.has("spawn")) {
         double at[3];
         Arguments::position(in, "targetPos", at);
+        if (!afford(1, 16)) return 0;
         for (const ItemStack& drop : stacks) {
             // (An item that is nothing is gone with its first tick.)
             if (!drop.empty()) g.spawn_item(drop, at[0], at[1], at[2], 10);
@@ -182,6 +195,7 @@ i32 Game::Tables::loot(Invocation& in) {
         if (!Arguments::loaded_pos(in, "targetPos", pos) || !Arguments::container(in, pos)) return 0;
         Slots::OfBlock its(g, pos);
         if (in.has("insert")) {
+            if (!afford(1, 16)) return 0;
             for (const ItemStack& drop : stacks) {  // distributeToContainer
                 ItemStack left = drop;
                 bool changed = false;
@@ -249,7 +263,7 @@ bool Game::Tables::compute_from(Invocation& in, Asked& asked) {
 // DataCommands.decorateModification, "compute": "IntTag.valueOf(provider.value().getInt(lootContext))", or a FloatTag of getFloat
 // - which are nought where /compute says that there is no such number.
 bool Game::Tables::computed(Invocation& in, base::ByteBuf& out) {
-    Asked asked(in.game);
+    Asked asked(in.game, kTheLine);
     if (!compute_from(in, asked)) return false;
     const cmd::Value& written = *in.value("provider");
     nbt::Writer w(out);
@@ -257,11 +271,11 @@ bool Game::Tables::computed(Invocation& in, base::ByteBuf& out) {
         w.root(nbt::kInt), w.put_int(int_of(*written.provider, asked.ctx));
     else
         w.root(nbt::kFloat), w.put_float(float_of(*written.provider, asked.ctx));
-    return !asked.ctx.spent || in.fail(Text::literal(kTooMuch)) != 0;
+    return !asked.ctx.spent() || too_much(in) != 0;
 }
 
 i32 Game::Tables::compute(Invocation& in) {
-    Asked asked(in.game);
+    Asked asked(in.game, kTheLine);
     if (!compute_from(in, asked)) return 0;
     const cmd::Value& written = *in.value("provider");
     const std::string& id = written.text;
@@ -276,14 +290,14 @@ i32 Game::Tables::compute(Invocation& in) {
     i32 result = 0;
     if (in.has("integer")) {
         const bool is = int_unsafe(number, asked.ctx, result, &why);
-        if (asked.ctx.spent) return in.fail(Text::literal(kTooMuch));
+        if (asked.ctx.spent()) return too_much(in);
         if (!is) return in.fail(say("invalid").arg(why));  // an ArithmeticException
         in.success(say("exact").arg(result), false);
         return result;
     }
     float original = 0.0f;
     const bool is = float_unsafe(number, asked.ctx, original, &why);
-    if (asked.ctx.spent) return in.fail(Text::literal(kTooMuch));
+    if (asked.ctx.spent()) return too_much(in);
     if (is && !std::isfinite(original)) why = std::isnan(original) ? "NaN" : original < 0 ? "-Infinity" : "Infinity";
     if (!why.empty()) return in.fail(say("invalid").arg(why));
     const float scale = in.value("scale") ? static_cast<float>(in.number("scale")) : 1.0f;
