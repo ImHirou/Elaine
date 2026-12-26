@@ -1162,7 +1162,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
     if (saved && LIKELY(has_.hunger)) p.food = saved->food;  // FoodData.readAdditionalSaveData
-    if (saved) {                      // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, XpSeed, Score
+    if (saved) {  // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, XpSeed, Score
         p.xp.level = saved->xp_level, p.xp.progress = saved->xp_progress, p.xp.total = saved->xp_total;
         // "if (enchantmentSeed == 0) enchantmentSeed = random.nextInt()" - of a file; a player that is new has 0
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));

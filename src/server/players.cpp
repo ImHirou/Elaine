@@ -378,7 +378,7 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
 // (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
 // (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
-    if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
+    if (dx == 0 && dy == 0 && dz == 0) return;               // didNotMove
     if (UNLIKELY(!has_.statistics && !has_.hunger)) return;  // (it counts nothing, and costs nothing)
     const Player& p = players_[pi];
     const phys::Body& body = movers_[ents_.slot[pi]].body;
