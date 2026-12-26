@@ -93,6 +93,8 @@ struct ClassCode<struct ZombieVillager> {
 
     // ---- its hooks
     static bool before(Game& g, u32 slot, u32& row, ai::Mind& m);
+    static bool under_way(const Game&, u32, const ai::Mind& m) { return own_of(m).converting; }
+    static void goes_on(Game::MobTick& t) { before(t.g, t.slot, t.row, t.mind); }
     static bool stays(const Game&, u32, const ai::Mind& m) { return own_of(m).converting || own_of(m).xp != 0; }
     static bool interact(Game& g, u32 pi, u32 row, u32 hand, Game::Used& used);
     static void loaded(Game& g, u32 row, ai::Mind& m, const nbt::Tag& tag);
@@ -102,6 +104,8 @@ using ZombieVillagers = ClassCode<struct ZombieVillager>;
 
 constinit const ClassHooks kHooksZombieVillager = {
     .before = ZombieVillagers::before,
+    .under_way = ZombieVillagers::under_way,
+    .goes_on = ZombieVillagers::goes_on,
     .stays = ZombieVillagers::stays,
     .loaded = ZombieVillagers::loaded,
     .write = ZombieVillagers::write,

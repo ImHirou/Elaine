@@ -13,7 +13,7 @@
 //   ListPlayersCommand, KickCommand, HelpCommand, ClearInventoryCommands,
 //   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
 //   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand; VersionCommand, SwingCommand, RotateCommand,
-//   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand.
+//   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand. (Others are in files of their own beside this one.)
 // What each says, and to whom, was compared with a vanilla 26.3 server
 // (tools/vanilla/command_probe.py).
 //
@@ -37,6 +37,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/assorted.hpp"
 #include "server/commands/shown.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
@@ -60,9 +61,8 @@ using world::BlockState;
 
 namespace {
 
-constexpr u8 kEventPermissionLevel = 24;       // EntityEvent.PERMISSION_LEVEL_ALL; + the level
-constexpr i32 kMaxBlockModifications = 32768;  // GameRules.MAX_BLOCK_MODIFICATIONS
-constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMSTACKS
+constexpr u8 kEventPermissionLevel = 24;  // EntityEvent.PERMISSION_LEVEL_ALL; + the level
+constexpr i32 kGiveMaxStacks = 100;       // GiveCommand.MAX_ALLOWED_ITEMSTACKS
 // net.minecraft.world.entity.Relative, as the bits of player_position.
 // SoundSource, by ordinal.
 constexpr std::string_view kSoundSources = "master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui";
@@ -127,6 +127,17 @@ cmd::Source Game::console_source() const {
     return s;
 }
 
+// Who a line of the console is run by: the server's own, or RconConsoleSource.createCommandSourceStack - at the same place, with
+// the same permissions, and called otherwise.
+cmd::Source Game::console_source(const cmd::ConsoleLine& line) const {
+    cmd::Source s = console_source();
+    if (line.listener) {
+        s.name = "Rcon";
+        s.listener = line.listener;
+    }
+    return s;
+}
+
 // The player a source is, by its handle: a command may have removed players since it began.
 u32 Game::player_of(const cmd::Source& source) const {
     if (source.player == cmd::kNone || remote(source)) return kNone;  // (a handle is its own game's)
@@ -159,9 +170,10 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 }
 
 // CommandSourceStack.sendSuccess: the source is told - a player and a command block while the game rule
-// send_command_feedback holds (acceptsSuccess), the console always; with `broadcast`, so are the other operators -
-// while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
-// 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds (shouldInformAdmins).
+// send_command_feedback holds (acceptsSuccess), the console and the remote one always; with `broadcast`, so are the other
+// operators - while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
+// 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds, the console while
+// broadcast-console-to-ops says so, the remote one by broadcast-rcon-to-ops (shouldInformAdmins).
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     if (source.silent) return;
     if (remote(source)) return relay(source, Errand::kSuccess, message, broadcast);
@@ -169,12 +181,20 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     const u32 pi = player_of(source);
     if (block) {
         if (send_command_feedback_) command_block_said(source, message);
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (pi != kNone && send_command_feedback_) {
         system_message(pi, message);
     }
-    if (!broadcast || (block && !command_block_output_)) return;
+    // CommandSource.shouldInformAdmins: a command block, the remote console, the console - and a player always does.
+    const bool console = source.player == cmd::kNone && !source.was_player;
+    const bool informs = block             ? command_block_output_
+                         : source.listener ? s_.broadcast_rcon_to_ops
+                         : console         ? s_.broadcast_console_to_ops
+                                           : true;
+    if (!broadcast || !informs) return;
     Text admin = tr("chat.type.admin");
     admin.arg(pi != kNone ? display_name(pi)
               : block     ? command_block_name(source)
@@ -198,7 +218,8 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
         }
         tell_everyone(Tell::kOperators);  // (broadcastToAdmins: the operators of every level)
     }
-    if ((source.player != cmd::kNone || block) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
+    // ("if (this.source != this.server ...": the console has it already.)
+    if ((source.player != cmd::kNone || block || source.listener) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
 }
 
 // CommandSourceStack.sendFailure: the message in red - to a command block too (acceptsFailure), whatever the rules.
@@ -207,6 +228,8 @@ void Game::command_failure(const cmd::Source& source, const Text& message) {
     if (remote(source)) return relay(source, Errand::kFailure, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, Text().append(message).color(Color::kRed));
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
@@ -221,6 +244,8 @@ void Game::command_message(const cmd::Source& source, const Text& message) {
     if (remote(source)) return relay(source, Errand::kMessage, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, message);
+    } else if (source.listener) {
+        source.listener->hear(message);
     } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
@@ -354,7 +379,6 @@ void Game::kick(u32 pi, const Text& reason) {
     reason.encode(text_scratch_);
     send(pi, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
     base::ByteBuf* b = out_[pi];
-    if (p.encrypted) p.enc.encrypt(b->data, b->len);
     b->tag = net::buf_tag(owner_);
     post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, 0, b});
     out_[pi] = pool_.get(kOutInitial);
@@ -472,16 +496,17 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
 }
 
 // DedicatedServer.handleConsoleInputs: what was typed on stdin since the last tick - which the hub
-// reads, and mails to the overworld's game (read_mail).
+// reads, and mails to the overworld's game (read_mail) - and what came by RCON (DedicatedServer.runCommand).
 void Game::run_console() {
     if (LIKELY(console_lines_.empty())) return;
     // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
-    std::vector<std::string> lines;
+    std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
-    for (const std::string& line : lines) {
-        std::string_view command = line;
+    for (cmd::ConsoleLine& line : lines) {
+        std::string_view command = line.line;
         if (command.starts_with('/')) command.remove_prefix(1);  // Commands.trimOptionalPrefix
-        run_command(console_source(), command);
+        run_command(console_source(line), command);
+        line.listener.reset();  // (it is not told later than its line is done, for the lines behind it)
     }
 }
 
@@ -629,7 +654,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                 // "if (!(e instanceof ServerPlayer player)) return false", then every one that is named has to be as it is asked
                 // for: of one that there is not, "return false".
                 case cmd::Selector::Test::kAdvancements: {
-                    if (!is_player) return false;
+                    if (!is_player || !has_.advancements) return false;  // (where there are none, nobody is as far as asked)
                     const Advancements& has = players_[row].records.advancements;
                     is = std::all_of(t.progress.begin(), t.progress.end(), [&](const cmd::Selector::Test::Progress& p) {
                         return p.number != advancement::kNone &&
@@ -1678,7 +1703,9 @@ struct Game::Commands {
         const BlockPos lo{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)};
         const BlockPos hi{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)};
         const i64 area = static_cast<i64>(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1);
-        if (area > kMaxBlockModifications) return in.fail(tr("commands.fill.toobig").arg(kMaxBlockModifications).arg_long(area));
+        // (As many as somebody has said: whoever sets the rule to two thousand million may have that many laid in one tick.)
+        if (const i32 most = g.max_block_modifications_; area > most)
+            return in.fail(tr("commands.fill.toobig").arg(most).arg_long(area));
         const cmd::Value* filter = in.value("filter");
         const bool keep = in.has("keep"), strict = in.has("strict"), destroy = in.has("destroy");
         const bool outline = in.has("outline"), hollow = in.has("hollow");
@@ -1981,6 +2008,7 @@ struct Game::Commands {
         const u64 seed = g.random();
         u32 heard = 0;
         Text first;
+        if (in.source.dimension != g.dimension_) slots.clear();  // "if (player.level() == level)": the source's
         for (const u32 slot : slots) {
             const u32 pi = g.ents_.by_slot(slot);
             const double dx = at[0] - g.ents_.x[pi], dy = at[1] - g.ents_.y[pi], dz = at[2] - g.ents_.z[pi];
@@ -3130,6 +3158,7 @@ struct Game::Commands {
     // was or says how many (ANY).
     static i32 advancements(Invocation& in) {
         Game& g = in.game;
+        if (UNLIKELY(!g.has_.advancements)) return in.fail(Text::literal(advancement::kSwitchedOff));
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
         const bool grant = in.has("grant");
@@ -3249,7 +3278,7 @@ struct Game::Commands {
             in.success(tr("commands.difficulty.success").arg(difficulty_name(d)));
             return 0;
         }
-        in.success(tr("commands.difficulty.query").arg(difficulty_name(g.difficulty_)));
+        in.success(tr("commands.difficulty.query").arg(difficulty_name(g.difficulty_)), false);
         return static_cast<i32>(g.difficulty_);
     }
 
@@ -3262,7 +3291,7 @@ struct Game::Commands {
         const cmd::Value* value = in.value("value");
         if (!value) {
             const i32 now = g.game_rule(rule);
-            in.success(tr("commands.gamerule.query").arg(Text::literal(row.name)).arg(said(now)));
+            in.success(tr("commands.gamerule.query").arg(Text::literal(row.name)).arg(said(now)), false);
             return now;
         }
         const i32 now = row.flag ? value->flag : in.integer("value");
@@ -3279,6 +3308,7 @@ struct Game::Commands {
     // (CommandResponseTracker: NON_ZERO); nothing for anybody is the command's failure.
     static i32 recipe(Invocation& in) {
         Game& g = in.game;
+        if (UNLIKELY(!g.has_.recipe_book)) return in.fail(Text::literal(kNoRecipeBook));
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
         RecipeNumber one = kNoRecipe;
@@ -3459,6 +3489,34 @@ struct Game::Commands {
         return Shown::particle(in, at, delta, rows);
     }
 
+    // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
+    static i32 tallied(Invocation& in, Assorted::Tally& t) {
+        const auto multiple = [&](u32 n) {
+            Text all = t.multiple;
+            all.fill(static_cast<i32>(n));
+            return all;
+        };
+        return feedback(in, t.count, std::move(t.single), multiple, &t.failed);
+    }
+    static i32 tag(Invocation& in) {
+        std::vector<u32> slots;
+        Assorted::Tally t;
+        if (!entities(in, "targets", slots)) return 0;
+        return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
+    }
+    static i32 enchant(Invocation& in) {
+        std::vector<u32> slots;
+        Assorted::Tally t;
+        if (!entities(in, "targets", slots)) return 0;
+        return Assorted::enchant(in, slots, given(in, "targets", slots, nullptr), t) ? tallied(in, t) : 0;
+    }
+    static i32 random(Invocation& in) { return Assorted::random(in, source_name(in)); }
+    static i32 fetchprofile(Invocation& in) {
+        cmd::Named who;
+        if (!in.has("entity")) return Assorted::fetch_profile(in);
+        return entity_read(in, "entity", who) ? Assorted::fetch_profile_of(in, who) : 0;
+    }
+
     // ---- /help [<command>]
     static i32 help(Invocation& in) {
         const std::string_view about = in.string("command");
@@ -3554,6 +3612,7 @@ void Game::init_commands() {
     r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
     r.add("me <action:message>", cmd::kAll, &C::me);
+    r.add("enchant <targets:entities> <enchantment:enchantment> [<level:int(0)>]", cmd::kGamemasters, &C::enchant);
     r.add("experience add <target:players> <amount:int> [(points|levels)]", cmd::kGamemasters, &C::experience_add);
     r.add("experience set <target:players> <amount:int(0)> [(points|levels)]", cmd::kGamemasters, &C::experience_set);
     r.add("experience query <target:player> (points|levels)", cmd::kGamemasters, &C::experience_query);
@@ -3618,9 +3677,19 @@ void Game::init_commands() {
     r.add("posteffect clear <targets:players>", cmd::kGamemasters, &C::show);
     r.add("posteffect list <target:player>", cmd::kGamemasters, &C::posteffect_list);
     r.add("posteffect remove <targets:players> <posteffect:post_effect>", cmd::kGamemasters, &C::show);
+    r.add("random value <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
+    r.add("random roll <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
+    {
+        const std::string seeds = " [<seed:int> [<includeWorldSeed:bool> [<includeSequenceId:bool>]]]";
+        r.add("random @2reset *" + seeds, cmd::kAll, &C::random);
+        r.add("random reset <sequence:identifier=@random_sequences>" + seeds, cmd::kAll, &C::random);
+    }
     for (const std::string_view how : {"give", "take"})
         for (const std::string_view what : {"<recipe:recipe>", "*"})
             r.add("recipe " + std::string(how) + " <targets:players> " + std::string(what), cmd::kGamemasters, &C::recipe);
+    r.add("fetchprofile name <name:greedy>", cmd::kGamemasters, &C::fetchprofile);
+    r.add("fetchprofile id <id:uuid>", cmd::kGamemasters, &C::fetchprofile);
+    r.add("fetchprofile entity <entity:entity>", cmd::kGamemasters, &C::fetchprofile);
     r.add("ride <target:entity> mount <vehicle:entity>", cmd::kGamemasters, &C::ride_mount);
     r.add("ride <target:entity> dismount", cmd::kGamemasters, &C::ride_dismount);
     r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
@@ -3660,10 +3729,22 @@ void Game::init_commands() {
     r.add("spawnpoint [<targets:players> [<pos:block_pos> [<rotation:rotation>]]]", cmd::kGamemasters, &C::spawnpoint);
     r.add("setworldspawn [<pos:block_pos> [<rotation:rotation>]]", cmd::kGamemasters, &C::setworldspawn);
     r.add("spectate [<target:entity> [<player:player>]]", cmd::kGamemasters, &C::spectate);
+    {
+        const std::string spread = "spreadplayers <center:vec2> <spreadDistance:float(0)> <maxRange:float(1)> ";
+        r.add(spread + "<respectTeams:bool> <targets:entities>", cmd::kGamemasters, &Assorted::spread);
+        r.add(spread + "under <maxHeight:int> <respectTeams:bool> <targets:entities>", cmd::kGamemasters, &Assorted::spread);
+    }
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
+    r.add("stopwatch create <id:identifier>", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch query <id:stopwatch> [<scale:double>]", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch restart <id:stopwatch>", cmd::kGamemasters, &Assorted::stopwatch);
+    r.add("stopwatch remove <id:stopwatch>", cmd::kGamemasters, &Assorted::stopwatch);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);
     // TeamCommand (each of its subcommands under the name of `team`, in that class's order)
+    r.add("tag <targets:entities> add <name:word>", cmd::kGamemasters, &C::tag);
+    r.add("tag <targets:entities> remove <name:word=@tags>", cmd::kGamemasters, &C::tag);
+    r.add("tag <targets:entities> list", cmd::kGamemasters, &Assorted::list_tags);
     for (const std::string_view what :
          {"list [<team:team>]", "add <team:word> [<displayName:component>]", "remove <team:team>", "empty <team:team>",
           "join <team:team> [<members:score_holders>]", "leave <members:score_holders>",

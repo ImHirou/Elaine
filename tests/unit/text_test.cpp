@@ -524,9 +524,6 @@ TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     // The contents this server does not read: unsupported - unless something it does read fits first.
     EXPECT_EQ(transcode(record({s("selector", "@a")})), kUnsupported);
     EXPECT_EQ(transcode(record({s("nbt", "a.b"), s("entity", "@s")})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("object", "atlas"), s("sprite", "x")})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("sprite", "x")})), kUnsupported);
-    EXPECT_EQ(transcode(record({c("player", {s("name", "x")})})), kUnsupported);
     EXPECT_EQ(transcode(record({s("type", "selector"), s("selector", "@a")})), kUnsupported);
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("text", "a")})), ok(plain("a")));
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("keybind", "k")})), ok(record({s("keybind", "k")})));

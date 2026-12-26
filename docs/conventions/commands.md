@@ -50,6 +50,11 @@ the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::
 as `SharedSuggestionProvider.suggest` does. **A command that names somebody who may not be here** takes a `profile` and asks
 `Game::Gate::profiles`, never the roster (`access.md`, "Names").
 
+**A node that asks for more than its command does** (`ArgumentBuilder.requires` further along a line) is written with the level in front:
+`random value <range:int_range> [@2<sequence:identifier=@random_sequences>]`. Whoever has less has no such node: it is not read, not
+suggested, not in the tree they are sent. Two lines that share the node say the same level, or one of them none behind the other; else it is an
+error at the start.
+
 **A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
 (`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
 <dimension>` at `execute` (`cmd::Chain` says which). What such a node does to the source is done in
@@ -95,11 +100,55 @@ Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` /
 `command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
 (`/version`). A source that is a command block (`Source::block` and where it stands)
 has what it is told written into the block's `LastOutput` (server/blocks/command_blocks.cpp); a `silent` source is told
-nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
+nothing (`CommandSource.NULL`); one with a `listener` is the remote console, which is told all of it in one piece when the last copy of its
+source has gone (`remote-console.md`): **a `cmd::Source` is kept for as long as it may still be told something, and no longer.** One without a player is the console's, or - `was_player` - of somebody
+who has left since: that is told where the console is, and the operators read of it as of any player's. `Game::run_command` returns whether the line succeeded: a handler that called
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
 or sent on for another dimension has not succeeded yet when it returns, and is counted as none. **A game rule** is a row of
 `kGameRules` (`server/game_rules.hpp`: its name, its `Setting`, what it may be and is made as), a field of `Game` in the same place of
-`Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all.
+`Game::kRuleFields`, and - where a change of it does something at once - a line of `Game::put_game_rule`; there is one handler for all -
+and the screen of an operator's client, which asks for all of them and sets some, goes by the same rows (`send_game_rules`, `on_set_game_rules`).
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
-and stands over `server.properties`, which says what a rule is until then.
+and stands over `server.properties`, which says what a rule is until then (a key of ours for those the tests want otherwise:
+`respawn-radius`, `advance-time`...). What a client is told of a rule as it changes and no level tells it is a case of `Game::tell_game_rule`, which
+whoever was between two games then hears as well (`say_to`). Who reads a rule in vanilla is not to be guessed: every class of the jar whose constant pool
+names the field `GameRules.X` is - and a method that asks for it may have callers of its own (`Player.getBaseExperienceReward`: the
+death, and the catalyst that hears of it).
+
+**What a handler returns** is what `.executes` returns in vanilla - `execute store result` writes it, `return run` hands
+it on -, not "how many", though that is most of it. Held to the jar for every command that is here (2026-12-26).
+`CommandResponseTracker.sendFeedback` returns the sum of what was tracked and not how many were: the items `/clear` took,
+the advancements that changed, the recipes, a score that was set times those it was set for. A switch, a name, a colour of
+a team, a bar or an objective returns nought and has succeeded. Of a line that is run by several games the result is the
+sum of what each returns: there is no command with targets in several dimensions of which it is anything else. A handler
+that answers later than it runs (`/locate structure`, whose search is a worker's) has no result to return: where one is
+asked for (`Invocation::wanted`, set by who runs the line) it does its work at once.
+
+## /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch
+
+A file each in `server/commands/`, over one header, `assorted.hpp` (`Game::Assorted`), which also has what waits of them.
+
+- **Tags** are `entity::Cold::tags`, written by `Assorted::add_tag` / `remove_tag` alone (1024 at the most, as vanilla; 256 KiB together, which
+  is this server's); a player's are in its file and cross with it. `tag ... list` reads whom it names, so they come with the answer of the
+  other games (`Named::tags`) and one game says it all. Vanilla's `list` counts who has any: of nobody it says "the 0 entities", never a name.
+- **`/enchant`** changes the stack where it lies (`Slots::OfEntity::changed_within`): nothing is heard, whoever sees it is told with the next tick.
+- **Sequences** are `Shared::Held::sequence`, begun by `Shared::begun` from the world's defaults (`SequenceSeeds`: what `random reset * <seed>` sets),
+  both in `world.json`. No reference to one is kept over anything that may run a command.
+- **`/spreadplayers`**: the arithmetic is `spread.hpp`'s, which knows no world and can stop anywhere; whoever changes it runs `SmallSpread.*`. The
+  line is run by the game of its level, reads its targets, puts there who is here, and sends the others by a line of its own (`tp <uuid> ...`). Done
+  at once if every chunk it asks about is in the world and it is not too much for a tick; else it waits (`Assorted::Waits`, tended where the
+  console's lines are run) for a minute at the most. All of these lines together have two milliseconds of a tick, by the clock
+  (`kNsATick`), those that are begun among them; sixteen wait in a dimension, and the next is refused before it costs anything. One that has
+  waited looks at its ground once more before anybody is sent.
+- **`/fetchprofile`** asks `Shared::profiles()` (`server/profiles.hpp`: a thread each for the session and the profile server, made with the first
+  question, ten minutes and 256 answers kept, one question for whoever is asked for however many want to know) and returns 1, as vanilla; the answer is looked for once a loop while one is waited for.
+- **Stopwatches** (`stopwatches.hpp`) go by the clock, behind a mutex of their own; how long each has run is in `world.json`.
+
+What comes later than its line is told through `Assorted::answer`, which finds a player who has gone to another dimension meanwhile; what still
+waits when the server stops is said to be not done (`Assorted::stop`). Where they
+differ from vanilla: a spread over chunks that are not there, or of very many, is answered later and counts as no success for a command block or a
+`store`, and is given up as too crowded after a minute, or after 1024 chunks and eight for each place (vanilla stands still, for as long as it takes);
+suggestions of tags are those of this dimension; what Mojang could not be asked is asked again after five seconds (vanilla remembers "nobody" for ten minutes).
+
+Compared by `compare.py records_probe -k small`; scenarios `small_*`; units `Small*`.

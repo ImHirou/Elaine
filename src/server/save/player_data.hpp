@@ -64,7 +64,7 @@
 //             blast threw it (last_explosion_impact_pos), 4 from where its fall counts (LivingEntity's
 //             current_explosion_impact_pos); then f64 x3 of each of them, in that order
 //     u8      for how many ticks that last one is not to be forgotten (current_impulse_context_reset_grace_time)
-//     (Here stands what version 19 brings: its tags.)
+//     VarInt n, at most 1024, then n x (VarInt length + bytes)   its tags (Entity.tags: `/tag`)       - not before version 19
 //     VarInt e, then e x (VarInt n + n bytes)   its post effects (post_effects), an identifier each   - not before version 20
 //   (No server was released that wrote version 18 without those places: such a file is refused, as any that ends too soon.)
 //
@@ -164,6 +164,8 @@ struct PlayerData {
     // version before 18).
     Deeds::Place left_for_nether, thrown_at, impulse;
     u8 impulse_grace = 0;
+    // Entity.tags: each once. None where the file says nothing of them (of a version before 19).
+    std::vector<std::string> tags;
     // ServerPlayer.postEffects: none where the file says nothing of them (of a version before 20).
     std::vector<std::string> post_effects;
 };
@@ -175,6 +177,8 @@ inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity 
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
+inline constexpr u32 kPlayerTags = 1024;             // MAX_ENTITY_TAG_COUNT
+inline constexpr u32 kPlayerTagBytes = 32767;        // the longest one a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2, kPlayerGlides = 4;
 inline constexpr u8 kPlayerHurtByPlayer = 1, kPlayerHurtByMob = 2;
 inline constexpr u8 kPlayerLeftForNether = 1, kPlayerThrown = 2, kPlayerImpulse = 4;

@@ -116,11 +116,12 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
-// ...and of the version that says at its end what it did - its statistics, its advancements, the recipes it knows - and which
-// places it keeps for a trigger (where it left for the nether, where a blast threw it, from where its fall counts), since
-// version 17 where its bad omen became a raid omen, who sits on its shoulders and for how long it has not slept, and since
-// version 16 what it rode - behind how often a warden's coming was told it, which stands there since version 15, who hurt it,
-// since version 14, and whether it has seen the credits and how long no portal takes it, since version 13.
+// ...and of the version that says at its end its post effects, behind - since version 19 - its tags, behind - since version 18
+// - what it did - its statistics, its advancements, the recipes it knows - and which places it keeps for a trigger (where it
+// left for the nether, where a blast threw it, from where its fall counts), since version 17 where its bad omen became a raid
+// omen, who sits on its shoulders and for how long it has not slept, and since version 16 what it rode - behind how often a
+// warden's coming was told it, which stands there since version 15, who hurt it, since version 14, and whether it has seen the
+// credits and how long no portal takes it, since version 13.
 Bytes head20(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
     head[0] = 20;
@@ -202,10 +203,10 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     EXPECT_TRUE(!back.glides && back.on_ground && back.flying);
     // Version 13 ends where this one says who hurt it: nobody, a byte - and the three numbers of its warnings behind that, what
     // it rode, nothing, another byte, no place of a raid omen, one more, nobody on either shoulder, two more, how long it has
-    // been awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more, and
-    // no post effects, a last one.
+    // been awake, a number, what it did, three times nothing, and that it keeps no place, with no ticks of grace, two more, of
+    // no tag, another, and no post effects, the last.
     ASSERT_EQ(file.back(), 0);
-    file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2 + 1));
+    file.resize(file.size() - (3 * 4 + 1 + 1 + 2 + 4 + 3 + 2 + 1 + 1));
     ASSERT_EQ(file.back(), 0);
     file.pop_back();
     file[0] = 13;
@@ -290,6 +291,7 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.post_effects = {"minecraft:invert", "a:b/c"};
     const Bytes shaders = {2,   16,  'm', 'i', 'n', 'e', 'c', 'r', 'a', 'f', 't', ':',
                            'i', 'n', 'v', 'e', 'r', 't', 5,   'a', ':', 'b', '/', 'c'};
+    d.tags = {"red", "king_of.hill"};
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
@@ -302,7 +304,7 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                        Bytes{0xC8, 0x01} + Bytes(200, 0xA5) + Bytes{1} + be32(0xFFFFFFF9u) + be32(71) + be32(300) + Bytes{0} +
                        vi(static_cast<u32>(parrot.size())) + parrot + be32(72001) + Bytes{3, 1, 2, 3} + Bytes{0} +
                        Bytes{0x82, 0x01} + Bytes(130, 0x5A) + Bytes{1 | 4} + f64(-100.5) + f64(65.0) + f64(2402.25) + f64(1.5) +
-                       f64(70.25) + f64(-3.0) + Bytes{37} + shaders;
+                       f64(70.25) + f64(-3.0) + Bytes{37} + vi(2) + str("red") + str("king_of.hill") + shaders;
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
@@ -387,22 +389,30 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_FALSE(back.thrown_at.set);
     EXPECT_EQ(back.impulse_grace, 37);
     EXPECT_EQ(back.post_effects, d.post_effects);
+    EXPECT_EQ(back.tags, d.tags);
     EXPECT_EQ(written(back), expected);
 
-    // A file of version 18 says nothing of post effects, one of version 17 nothing of what it did nor of the places it keeps, one
-    // of version 16 nothing of a raid omen's place, of who sits on it and of how long it has been awake, one of version 15
-    // nothing of what it rode, one of the version before that nothing of a warden, one of before that that nobody hurt it, and
-    // one before that neither whether it has seen the credits nor of a portal: it has not, and any portal takes it. (The first
-    // five are how far from the end each begins.)
+    // A file of version 19 says nothing of post effects, one of version 18 nothing of its tags, one of version 17 nothing of what
+    // it did nor of the places it keeps, one of version 16 nothing of a raid omen's place, of who sits on it and of how long it
+    // has been awake, one of version 15 nothing of what it rode, one of the version before that nothing of a warden, one of
+    // before that that nobody hurt it, and one before that neither whether it has seen the credits nor of a portal: it has not,
+    // and any portal takes it. (The first six are how far from the end each begins.)
     constexpr usize kAwake = 4, kWarned = 3 * 4, kHurt = 1 + 2 * (16 + 4), kPortal = 1 + 4;
-    constexpr usize kPlaces = 1 + 6 * 8 + 1;
-    const usize kDid = 4 + 1 + 2 + 130 + kPlaces + shaders.size(), kSat = kDid + kAwake + 1 + 1 + parrot.size(),
+    constexpr usize kPlaces = 1 + 6 * 8 + 1, kTags = 1 + 4 + 13;
+    const usize kDid = shaders.size() + kTags + 4 + 1 + 2 + 130 + kPlaces, kSat = kDid + kAwake + 1 + 1 + parrot.size(),
                 kOmen = kSat + 1 + 3 * 4, kRode = kOmen + 2 + 200;
     Bytes before = expected;
-    before[0] = 18;
+    before[0] = 19;
     before.resize(before.size() - shaders.size());
     ASSERT_TRUE(read_player(before, back));  // (into what was read last: none of that survives)
     EXPECT_TRUE(back.post_effects.empty());
+    EXPECT_EQ(back.tags, d.tags);
+    EXPECT_EQ(back.impulse_grace, 37);
+    before = expected;
+    before[0] = 18;
+    before.resize(before.size() - shaders.size() - kTags);
+    ASSERT_TRUE(read_player(before, back));
+    EXPECT_TRUE(back.tags.empty() && back.post_effects.empty());
     EXPECT_EQ(back.impulse_grace, 37);
     before = expected;
     before[0] = 17;
@@ -473,6 +483,23 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     Bytes wrong = expected;
     wrong.pop_back();
     EXPECT_FALSE(read_player(wrong, back)) << "cut short";
+    wrong = expected;
+    wrong.resize(wrong.size() - shaders.size() - kTags);
+    EXPECT_FALSE(read_player(wrong + vi(1025) + shaders, back)) << "more tags than anybody may have";
+    EXPECT_FALSE(read_player(wrong + vi(1) + vi(32768) + Bytes(32768, 'a') + shaders, back)) << "one longer than a file holds";
+    EXPECT_TRUE(read_player(wrong + vi(1) + vi(32767) + Bytes(32767, 'a') + shaders, back));
+    // Whatever a player has come to have, what is written of it can be read: what is more than a file takes is left out.
+    PlayerData odd = d;
+    odd.tags = {std::string(32768, 'b'), std::string(32767, 'c'), "d"};
+    odd.pearls.push_back(pearl);
+    odd.pearls[0].velocity[1] = 10.5;
+    ASSERT_TRUE(read_player(written(odd), back));
+    EXPECT_EQ(back.tags, (std::vector<std::string>{std::string(32767, 'c'), "d"}));
+    ASSERT_EQ(back.pearls.size(), 1u);
+    EXPECT_EQ(back.pearls[0].velocity[1], -1.25);
+    odd.tags.assign(1025, "e");
+    ASSERT_TRUE(read_player(written(odd), back));
+    EXPECT_EQ(back.tags.size(), 1024u);
     // One that nobody hurt says so in a byte - and one that one of the two did, whose hit it was.
     d.hurt_by_player.some = false;
     EXPECT_EQ(written(d).size(), expected.size() - 20);

@@ -56,22 +56,22 @@ std::vector<u8> written(const PlayerData& d) {
 }  // namespace
 
 // Near the end of a player's file: a byte of which places there are, each as three doubles, and the ticks of grace. (Behind
-// that a byte: no post effects.)
+// that two bytes: no tag and no post effect.)
 TEST(Deeds, ItsFileKeepsThreePlaces) {
     PlayerData d, back;
     const std::vector<u8> none = written(d);
-    ASSERT_GE(none.size(), 3u);
+    ASSERT_GE(none.size(), 4u);
+    EXPECT_EQ(none[none.size() - 4], 0);
     EXPECT_EQ(none[none.size() - 3], 0);
-    EXPECT_EQ(none[none.size() - 2], 0);
 
     d.thrown_at.put(1.0, 64.0, -2.0), d.impulse_grace = 40;
     std::vector<u8> file = written(d);
     ASSERT_EQ(file.size(), none.size() + 24);
-    const usize bits = file.size() - 27;
+    const usize bits = file.size() - 28;
     EXPECT_EQ(file[bits], 2);
     const u8 one[8] = {0x3F, 0xF0, 0, 0, 0, 0, 0, 0};
     for (usize i = 0; i < 8; ++i) EXPECT_EQ(file[bits + 1 + i], one[i]) << i;
-    EXPECT_EQ(file[file.size() - 2], 40);
+    EXPECT_EQ(file[file.size() - 3], 40);
     ASSERT_TRUE(read_player(file, back));
     EXPECT_TRUE(back.thrown_at.set && !back.left_for_nether.set && !back.impulse.set);
     EXPECT_EQ(back.thrown_at.at[2], -2.0);

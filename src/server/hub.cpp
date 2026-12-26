@@ -39,12 +39,13 @@ constexpr std::string_view kNotListed = "multiplayer.disconnect.not_whitelisted"
 // ---------------------------------------------------------------------------- the hub
 
 Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
-         Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops)
+         Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops, RemoteConsole* remote)
     : s_(s),
       reactors_(reactors),
       box_(mail.box(kHub)),
       online_(online),
       console_(console),
+      remote_(remote),
       info_(world),
       io_(io),
       shared_(shared),
@@ -130,6 +131,7 @@ void Hub::pass(u64 now) {
         }
     }
     if (!stop_sent_) read_console();
+    if (UNLIKELY(names_changed_)) tell_names();
     if (UNLIKELY(!started_)) start_games();
     watch_loops(now);
     conduct(now);
@@ -236,7 +238,20 @@ void Hub::read_mail(u32 game) {
             // A command line between two games, or an answer to one: handed to the game it names.
             case MailKind::kErrand: {
                 if (!parcel) break;
-                const u32 to = owner_of_dimension(static_cast<const Errand&>(*parcel).to);
+                Errand& e = static_cast<Errand&>(*parcel);
+                // The games have been told to leave their loops: a line for another one is not done, and whoever waits for its
+                // answer - whose game has not said its last word, or it would have sent none - is told so.
+                if (UNLIKELY(stop_sent_) && e.source.home < games() &&
+                    (e.kind == Errand::kRun || (e.kind == Errand::kAct && e.voice == e.to && e.counts == 0))) {
+                    LOG_WARN("the server stops, and this is not done: /%s", e.line.c_str());
+                    base::ByteBuf text;
+                    text::Text::literal("The server stops, and this is not done: /" + e.line).encode(text);
+                    e.text.assign(text.data, text.data + text.len);
+                    e.kind = Errand::kSay, e.how = Errand::kFailure, e.to = e.source.home;
+                    box_.send(owner_of_dimension(e.to), MailKind::kErrand, {}, std::move(parcel));
+                    break;
+                }
+                const u32 to = owner_of_dimension(e.to);
                 if (to == kHub || to > games() || to == game) {
                     LOG_ERROR("an errand from %u for %u, which is no game of its: dropped", game, to);
                     break;
@@ -293,10 +308,6 @@ void Hub::refuse(ConnId conn, const net::JoinTransport& t, const text::Text& why
     why.encode(reason);
     base::ByteBuf* b = pool_.get(256);
     proto::write_packet(*b, t.threshold, proto::cb::DisconnectComponent{{reason.data, reason.len}});
-    if (t.encrypted) {
-        crypto::Cfb8 enc = t.enc;
-        enc.encrypt(b->data, b->len);
-    }
     b->tag = net::buf_tag(kHub);
     post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, b});
 }
@@ -488,6 +499,7 @@ void Hub::on_left(const Left& left, std::unique_ptr<Parcel>& bytes) {
         gone.uuid_hi = uuid.hi, gone.uuid_lo = uuid.lo;
         pass_on(o.game, MailKind::kRoster, {reinterpret_cast<const u8*>(&gone), sizeof gone});
     }
+    names_changed_ |= o.arrived;
     o = {};
     seats_.give(left.seat);
     online_.store(--online_count_, std::memory_order_relaxed);
@@ -624,11 +636,16 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
             o.arrived = true;
             o.mode = w.mode;
             o.latency_ms = w.latency_ms;
+            o.listed_ns = w.listed_ns;
+            names_changed_ = true;
             break;
         case RosterWord::kMode: o.mode = w.mode; break;
         case RosterWord::kLatency: o.latency_ms = w.latency_ms; break;
-        case RosterWord::kListed: break;  // (the games' to know: the hub lists nobody)
-        default: return;                  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
+        case RosterWord::kListed:
+            o.listed_ns = w.listed_ns;
+            names_changed_ = true;
+            break;
+        default: return;  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
     }
     if (!o.arrived) return;
     w.dimension = static_cast<u8>(dimension_of(from));
@@ -926,10 +943,29 @@ void Hub::conduct(u64 now) {
 // lines the console's thread handed over together are mailed together: one loop of the game
 // reads them all, never the first by one loop and the second by the next.
 void Hub::read_console() {
-    if (!console_) return;
     std::string line;
-    while (console_->next(line))
+    while (console_ && console_->next(line))
         box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(line.data()), line.size()});
+    // DedicatedServer.runCommand: "this.executeBlocking(...)", on the thread that has the overworld.
+    cmd::ConsoleLine remote;
+    while (remote_ && remote_->next(remote))
+        box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(remote.line.data()), remote.line.size()},
+                  std::make_unique<cmd::Listening>(std::move(remote.listener)));
+}
+
+// Who is online, for whoever asks by the query (MinecraftServer.getPlayerNames: PlayerList.players, in its order). Once a pass at
+// the most, and only while somebody could ask.
+void Hub::tell_names() {
+    names_changed_ = false;
+    if (!remote_ || !remote_->tells_names()) return;
+    std::vector<const Online*> online;
+    for (const Online& o : roster_)
+        if (o.here && o.arrived) online.push_back(&o);
+    std::stable_sort(online.begin(), online.end(), [](const Online* a, const Online* b) { return a->listed_ns < b->listed_ns; });
+    std::vector<std::string> names;
+    names.reserve(online.size());
+    for (const Online* o : online) names.push_back(o->name);
+    remote_->set_names(std::move(names));
 }
 
 // Every game begins its first loop when all have opened their worlds: they count their ticks, and

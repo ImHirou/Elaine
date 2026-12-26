@@ -33,7 +33,6 @@
 //   * an orb that follows a player who has gone (vanilla's keeps flying to where that one was:
 //     a reference to an entity that is no more) looks for another;
 //   * vanilla's own sequence of draws (the game's source for everything);
-//   * the rule keep_inventory (as it is made).
 #include <algorithm>
 #include <cmath>
 
@@ -57,7 +56,6 @@ namespace gx = proto::gen::experience;
 
 namespace {
 
-constexpr i32 kLifetime = 6000;          // ExperienceOrb.LIFETIME: the age at which it is discarded
 constexpr i32 kOrbHealth = 5;            // DEFAULT_HEALTH
 constexpr double kFollowDistance = 8.0;  // MAX_FOLLOW_DIST
 constexpr i32 kOrbGroups = 40;           // ORB_GROUPS_PER_AREA: orbs merge with those whose id is theirs modulo this
@@ -379,8 +377,8 @@ void Game::tick_orb(u32 slot, u32 row) {
         if (hurt) ents_.flags[row] |= entity::flag::kSyncVelocity;  // markHurt
         if (health <= 0) return remove_orb(slot);
     }
-    // "age++; if (age >= 6000) discard()"
-    if (UNLIKELY(++o.age >= kLifetime)) remove_orb(slot);
+    // "age++; if (age >= 6000) discard()" (orb_life_: the option entities.orb_seconds)
+    if (UNLIKELY(++o.age >= orb_life_)) remove_orb(slot);
 }
 
 // ExperienceOrb.hurtServer: what hurts it - an explosion, a command - takes of its five points.
