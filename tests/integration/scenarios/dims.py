@@ -258,6 +258,8 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
 
     _dims_typed(srv, "setblock 8 -60 4 gold_block", "Changed the block at 8, -60, 4")
     _dims_typed(srv, f"execute in {DIMS_NETHER} run setblock 8 70 8 gold_block", "Changed the block at 8, 70, 8")
+    # ...and one that waits for somebody else's answer - the profile server's, who refuses here - has it, and nobody has to come for that.
+    _dims_typed(srv, "fetchprofile name Nobody", "profile for name Nobody")
     assert _dims_stands(srv) == at, "a line of the console is no tick"
     if _dims_threads(srv) is not None:
         def woken() -> list:

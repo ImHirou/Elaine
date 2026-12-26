@@ -89,6 +89,10 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
                                 holds there (spawns_at): a structure's own, or the biome's
 ```
 
+**The options** (`docs/config.md`): `mobs.caps` are `max` above, a category each; their defaults are the jar's, which a unit test holds them to
+(`Features.TheCapsAreTheJars...`). `mobs.spawn_every`: only every so manieth tick has a round, and of the rounds of four hundred ticks the first is that
+of the animals - as often as in vanilla, whatever the number. The time a chunk has been lived in is counted with every tick all the same.
+
 **Whether monsters come is not asked in the tick**: `Game::spawn_enemies_` is `spawn_mobs && spawn_monsters` as they were when that was
 settled last (`MinecraftServer.updateMobSpawningFlags`: as the server starts, by a new difficulty, by the rule `spawn_monsters`) - and not by
 `spawn_mobs`. A world whose difficulty is set while `spawn_mobs` is off, and which has it turned on again, gets its animals and no monster
@@ -300,7 +304,6 @@ what a client is not told.
   category overlap, the first in the registry's order answers; vanilla's order is where the JVM put them, another each time it runs.
 - **Of a trial spawner**: a loot table it names that is no container's gives nothing (`loot::named_table`: every one the jar's configs
   name is).
-- **The game rule `spectators_generate_chunks`** (every player counts for the area).
 - **A reinforcement in a chunk that does not tick.** Vanilla asks a chunk that is loaded and does not tick as it is, and
   loads one that is not there, there and then (`Level.getBlockState`); here such a place is none, and the next is drawn.
 

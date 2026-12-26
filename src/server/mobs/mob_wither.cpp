@@ -208,21 +208,25 @@ struct ClassCode<Wither> {
         if (!g.silent(t.row)) g.global_level_event(kLevelEventWitherSpawns, block_of_it(t), 0);
     }
 
+    // While getInvulnerableTicks is over nought its customServerAiStep is this and no more.
+    static bool under_way(const Game& g, u32 row, const ai::Mind&) { return gathers(g, row) > 0; }
+    static void gather(T& t) {
+        Game& g = t.g;
+        const i32 left = gathers(g, t.row) - 1;
+        g.bar_progress(*own_of(t.mind).bar, 1.0f - static_cast<float>(left) / static_cast<float>(kGathersFor));
+        if (left <= 0) {
+            burst(t);
+            if (t.row == kNone) return;
+        }
+        set_gathers(g, t.row, left);
+        if (static_cast<i32>(g.tick_count_in_turn(t.slot)) % 10 == 0) g.heal(t.row, 10.0f);
+    }
+
     static void step(T& t) {
         Game& g = t.g;
+        if (under_way(g, t.row, t.mind)) return gather(t);
         WitherOwn& o = own_of(t.mind);
         const i32 ticks = static_cast<i32>(g.tick_count_in_turn(t.slot));
-        if (const i32 gathering = gathers(g, t.row); gathering > 0) {
-            const i32 left = gathering - 1;
-            g.bar_progress(*o.bar, 1.0f - static_cast<float>(left) / static_cast<float>(kGathersFor));
-            if (left <= 0) {
-                burst(t);
-                if (t.row == kNone) return;
-            }
-            set_gathers(g, t.row, left);
-            if (ticks % 10 == 0) g.heal(t.row, 10.0f);
-            return;
-        }
         for (u32 head = 1; head < 3; ++head) {
             if (ticks < o.next_head_update[head - 1]) continue;
             o.next_head_update[head - 1] = java_add(ticks, 10 + static_cast<i32>(t.next_int(10)));
@@ -324,6 +328,8 @@ struct ClassCode<Wither> {
 constinit const ClassHooks kHooksWitherBoss = {
     .step = ClassCode<Wither>::step,
     .after = ClassCode<Wither>::after,
+    .under_way = ClassCode<Wither>::under_way,
+    .goes_on = ClassCode<Wither>::gather,
     .ranged = ClassCode<Wither>::ranged,
     .hurt = ClassCode<Wither>::hurt,
     .drops = ClassCode<Wither>::drops,

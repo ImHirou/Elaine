@@ -68,7 +68,8 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | What | Whose | The others |
 |---|---|---|
 | Chunks, light, scheduled and random ticks, entities, block entities, the tracker, the spawning caps, who sleeps (`sleep::Status` is a level's in vanilla too) | its game | never see it |
-| A player: its body, its inventory, its connection's output, its cipher | the game it is in | know it by the roster |
+| A player: its body, its inventory, what is written to its connection | the game it is in | know it by the roster |
+| A connection: its socket, both directions of its cipher, what waits to be sent (`net::Conn`) | the reactor it came to, for good | post it plain bytes, whichever of them has the player |
 | The roster - who is online, each one's seat, name, profile, game mode, latency, permission level, dimension | the hub | a copy each of the rows of who is elsewhere (built: `server::Roster` in `everyone.hpp`, `Game::others_` - the name, the profile as the tab list sends it, the mode, the latency, the dimension; the permission level is `ops_`, a setting) |
 | Players' files, `world.json`, `ops.json` | the hub (`server::Files` is its) | hand it bytes |
 | The whitelist, the bans, whether the whitelist is asked (`access.md`) | the hub, which writes the files and puts out who is elsewhere | a copy each (`Game::access_`); the reactors read the `Door`, the lists whole as the hub had them last |
@@ -78,7 +79,8 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
-| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The random sequences and what a new one begins from, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind its mutex ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
+| The stopwatches (`server/commands/stopwatches.hpp`), what Mojang said of somebody's profile (`server/profiles.hpp`) | `server::Shared`'s, each behind a mutex of its own, which only a command takes; the hub copies the stopwatches out for `world.json` | ask it there |
 | The world border (`world_.border()`: a level's own in vanilla too), kept in `WorldKept::borders` | its game | never see it; where a world's spawn is that it leaves out, the game that spawn is in tells them (`Setting::kSpawnMoved`, `Game::spawn_moved_`: `world-border.md`) |
 | The scoreboard: objectives, scores, teams (`server/records/scoreboard.hpp`) | `server::Shared`'s, behind a mutex of its own (`records.md`, "The scoreboard: one for the server") | read and write it there; how far its players were told, and what its loop has counted and not written yet, is each game's own |
 | The bars of `/bossbar` (`CustomBossEvents`: `server/custom_bars.hpp`) | the hub, in `WorldKept::bars` | a copy each (`Game::custom_bars_`), and of each bar a `BossBar` that its own players are shown |
@@ -175,7 +177,7 @@ the reactors' records     first what the last loop's end read ahead (the carry),
 admit                     where admit_joining() is: who arrived becomes a player or an entity of this world
  ... the tick ...
 leave                     what was marked to travel is taken out of the world; a player's bytes of this loop are
-                          encrypted by themselves and posted, then its Route (kick() is the precedent)
+                          posted by themselves, then its Route (kick() is the precedent)
 flush
 leave, the rest           read the reactors on - into the carry - until each Routed has come; mail the travellers
 ```
@@ -183,12 +185,15 @@ leave, the rest           read the reactors on - into the carry - until each Rou
 - A departure is **decided where it happens and carried out at one place**, as a join is admitted at one place:
   a portal's tick, a command, a respawn mark the player or the entity (`leaving`), and the loop's `leave` takes
   it out as it then is. One that died meanwhile does not go.
-- Reading on at the end of the loop: the reactor is woken with the `Route` and answers it in microseconds, while
-  the flush encrypts, so the wait is as a rule none. The records that are read on the way and are other players'
-  are copied into the carry and handled by the next loop's drain, before the ring: nothing is acted on out of its
-  place in the loop.
-  A game that paces itself gives the wait a bound (a quarter of a millisecond, to be measured) and takes a
-  `Routed` that came later in the next loop; a conducted game waits until it has come, so that a probe's
+- Reading on at the end of the loop: the reactor is woken with the `Route` and answers it in microseconds, where it has
+  nothing else to do. Where it is at what another game has just told a crowd it takes longer: while it enciphers it looks every
+  fifty microseconds whether an owner has rung (`Reactor::encipher`) and answers there and then, but while the system carries out
+  the sends of a pass - `kCipherSends` at the most, or all of a tick's where nothing is enciphered - it hears nobody. The records
+  that are read on the way and are other players' are copied into the carry and handled by the next loop's drain, before the
+  ring: nothing is acted on out of its place in the loop.
+  A game that paces itself gives the wait a bound (a quarter of a millisecond) and takes a
+  `Routed` that came later in the next loop: that player arrives a loop later still. How many it was is in the game's account
+  of its ticks (`--debug`: "players sent on, ... a loop late"), and `crowd_500_online` prints it. A conducted game waits until it has come, so that a probe's
   recording does not depend on a reactor's hurry.
 - The game that is arrived in may read `Routed` and the packets behind it before the traveller's mail, or after:
   the records of a connection it was routed and does not hold yet are kept (`Strays::kMaxBytes`; the reactor hands on
@@ -219,7 +224,7 @@ strays, to be read where the player arrives - two lines `execute in ... run tp` 
 loop apart. (That may be a saved hotbar of the heaviest stacks: `Strays::kMaxCrossing`. Those who wait for a portal's far
 side have 64 MiB for what they brought, together: `bound_strays`.) (But a keep-alive and a ping, which are the
 connection's: a vanilla server answers those from its network's thread, and here whoever reads them does.) `leave_marked` before the loop's `send_chunks` - the player is written as a file is
-(`pack_traveller`), its bytes of this loop are encrypted by themselves and posted, then its `Route`; a departure
+(`pack_traveller`), its bytes of this loop are posted by themselves, then its `Route`; a departure
 that cannot go after all (the other game stopped looping meanwhile) puts the player back into the level and gives
 it both lists of bytes - and `finish_departures` behind the flush: the reactors' ports are read on (`read_ahead`; what is another
 connection's goes into `carry_`, a list of records for each reactor that the next loop's `drain` runs before the
@@ -265,8 +270,9 @@ of an `EntityTag`): what it says is how long ago, or how long yet. A key of a ta
   leave and at an autosave: a player in transit, on disk and on its way in are one form.
 - Its session is the cold `Player` as it is, moved, and the few columns that are its connection's (the view it
   asked for, the chat count and visibility, the chunk sender's pace, skin parts, main hand). What the client
-  knows is the client's across the change: the cipher, the keep-alive that is out, the teleport id, the chat
-  index, the batches it has not acknowledged. Losing one of them is a disconnect some seconds later.
+  knows is the client's across the change: the keep-alive that is out, the teleport id, the chat
+  index, the batches it has not acknowledged. Losing one of them is a disconnect some seconds later. (The cipher
+  crosses nowhere: it is the connection's, and that stays with its reactor.)
 - What is on its cursor and in its crafting grid is not in the file - and does not cross beside it, as was first
   written here: vanilla puts it back into the inventory as the player leaves the level (`Player.remove` with
   `CHANGED_DIMENSION`: `inventoryMenu.removed`, then `doCloseContainer` - `dropOrPlaceInInventory` places it,
@@ -314,7 +320,7 @@ is put.
 |---|---|---|
 | exact | a place and a facing (`/execute in ... run tp`, a pearl that landed, a spectator's target) | puts it there |
 | saved | nothing (a join: the file says where) | puts it where its file says |
-| spawn | nothing (a new player; a respawn without a bed) | `place_spawn` |
+| spawn | nothing (a new player; a respawn without a bed) | `find_spawn_place`: a column about the world's spawn, whose chunk it may have to wait for |
 | respawn | its `respawn` (a bed, an anchor, a forced place - with the dimension it is in) | `find_respawn_place`; none: on to the game of the world's spawn, as *spawn*, with "your bed was missing" |
 | nether portal | where it stood, scaled; the entry block's axis; where in the frame it was (`getRelativePortalPosition`) | finds the nearest portal or builds one (`PortalForcer`), then `createDimensionTransition` |
 | end portal | nothing (into the end; out of it a player goes as *respawn* and anything else as *spawn*, to the dimension either names: `EndPortalBlock.getPortalDestination`) | builds the platform under `END_SPAWN_POINT` and puts it there |
@@ -327,7 +333,9 @@ is put.
   (vanilla: "Unable to create a portal", and the entity never left). An arrival may be sent on (*respawn*).
 - What the place needs of the world - chunks for a portal's search, the blocks about a bed - is waited for as
   `respawn_waiting` waits today: the chunks are asked for (vanilla's `PORTAL` ticket, which also keeps the place
-  loaded behind the arrival), and the admit of a later loop asks again. A portal's search must not need 17 x 17
+  loaded behind the arrival), and the admit of a later loop asks again. (So does somebody who joins and was never here - or whose file is no
+  good -, while the chunks about the world's spawn are looked at: `Game::newcomer_waits`. It is nobody's player until then: a second login of its
+  profile, a ban, a closed connection or a stop lets it go at once, with its seat, and nobody hears of it and no file is written.) A portal's search must not need 17 x 17
   chunks in the world: the places of portals are kept per region, as vanilla keeps them as points of interest (to
   be designed with the portal).
 - **A player that arrives is a player at once and has no body yet** - `flag::kGone`, as one that died and waits
@@ -370,7 +378,7 @@ is put.
   where it stood, which was drawn where the pearl landed), or - if it has gone on - hands the note back to the
   hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
   is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
-  (the game rule `ender_pearls_vanish_on_death`, which is as it is made), and whom it led is let go of - as where it sees
+  (while the game rule `ender_pearls_vanish_on_death` holds; as it is said to again, of whoever lies dead then), and whom it led is let go of - as where it sees
   the credits (`Note::kSeesCredits`), and is another player when it is back. A villager's bed and workplace may be in another
   dimension than where it dies: they are given back by a note to that one (`Note::kPlaceFree`: `Game::release_place`).
 - **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
@@ -400,9 +408,12 @@ is put.
   a portal takes in the middle of its tick (`by_portal`: ahead of what it hit, ahead of its landing), and for what never
   comes to `handlePortal` (`handles_portal`: a marker, a display, a picture) and so is not in the list. (A falling block
   that goes into the end or out of it in the tick it lands in is a block on this side all the same, and falls on the other
-  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) The three game rules a portal
-  asks are constants (a survival player is let be for 80 ticks in the nether's, a creative one for none, everything may
-  enter). It is the count as it was that is held against them ("portalTime++ >= ..."): of
+  too: `forceTickAfterTeleportToDuplicate`, `tick_falling`.) Three game rules are
+  asked by a portal: how long it lets a survival player be in the nether's (80 ticks as they are made), and a creative one (none);
+  and `allow_entering_nether_using_portals` - which comes behind the search for the other side, so that without it nobody goes
+  and the portal over there is made all the same (`Game::open_other_side`: an arrival of nobody). Of a player's way home out of the
+  end it is asked where the place turns out to be (`find_place`: its own in the nether may be none any more, and then it is the
+  world's spawn that counts), and who may not go there is a *bounce*: back in the end, where vanilla never let it leave. It is the count as it was that is held against them ("portalTime++ >= ..."): of
   80 the eighty-first tick in the portal takes a player, of none the first.
 - **Who may go** is asked twice: `can_use_portal` before anything counts (it lives, does not sleep, and rides nothing: who does
   goes where that goes; the types that answer for themselves and have no tick here yet are named at `gen.CAN_USE_PORTAL`), and
@@ -880,9 +891,8 @@ their order; every id a client is told.
   three dimensions and the machine has the cores and the memory bandwidth; a server with everybody in the
   overworld gains nothing but what the hub took off its tick. When it is built: the same crowd in one dimension
   and spread over three, a tick's time in each (the crowds of `run.py --slow`); the cost of a loop's empty mail;
-  the inventory benchmarks before and after the patch store is a thread's (they must not move). One thing is
-  expected and to be shown: in online mode each game encrypts its own players' output, so the AES of a flush is
-  spread over the three.
+  the inventory benchmarks before and after the patch store is a thread's (they must not move). (What is
+  enciphered is no game's work: the reactors do it, however the players are spread - `net-threads`.)
 - **A conducted loop costs a round trip to the hub** - the game ends its loop, mails, and sleeps on its bell; the
   hub wakes and begins it. Measured with one game: `tick sprint 20000` in an empty world takes 9-13 us a tick on
   the clock beside the ticks' own time, 15 us from a frozen game; 4-6 and 8-9 before there was a hub (release, a

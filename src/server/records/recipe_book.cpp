@@ -211,7 +211,8 @@ void BookFrames::write(base::ByteBuf& out, i32 threshold, What what, const Recip
 // CriteriaTriggers.RECIPE_UNLOCKED, which may award, and so come here again - is done before its client is told of any. How many
 // displays came into its book (not: how many recipes).
 i32 Game::award_recipes(u32 pi, std::span<const RecipeNumber> recipes) {
-    std::vector<RecipeNumber> added;  // (none for whoever knows them: whatever is crafted asks)
+    if (UNLIKELY(!has_.recipe_book)) return 0;  // (nobody learns any, so nobody knows one: reset_recipes, on_place_recipe)
+    std::vector<RecipeNumber> added;            // (none for whoever knows them: whatever is crafted asks)
     for (const RecipeNumber recipe : recipes) {
         if (recipe >= rb::kCount || players_[pi].records.recipes.knows(recipe) || recipe_special(recipe)) continue;
         players_[pi].records.recipes.add(recipe);
@@ -275,8 +276,11 @@ void Game::send_recipe_book(u32 pi) {
 // ---------------------------------------------------------------------------- what is made by a recipe
 
 // RecipeCraftingHolder.setRecipeUsed(player, recipe): "recipe.isSpecial() || !gameRules.get(LIMITED_CRAFTING) || contains(id)"
+// - and of a server without recipe books everybody may make everything, or nobody could make anything (the log says so:
+// put_game_rule).
 bool Game::may_make(u32 pi, RecipeNumber recipe) const {
-    return LIKELY(!limited_crafting_) || recipe_special(recipe) || players_[pi].records.recipes.knows(recipe);
+    return LIKELY(!limited_crafting_) || !has_.recipe_book || recipe_special(recipe) ||
+           players_[pi].records.recipes.knows(recipe);
 }
 bool Game::menu_may_make(void* game, u32 pi, RecipeNumber recipe) { return static_cast<const Game*>(game)->may_make(pi, recipe); }
 
@@ -336,6 +340,11 @@ void Game::on_recipe_book_settings(u32 pi, const sb::RecipeBookChangeSettings& c
 // KnowledgeBookItem.use: it is used up first, whatever it says ("itemStack.consume(1, player)"), and then its recipes are learnt
 // - all of them, or none where one of them is none.
 Game::Used Game::use_knowledge_book(u32 pi, const ItemStack& held, u32 hand) {
+    if (UNLIKELY(!has_.recipe_book)) {  // it would teach nothing: it stays - its client has used it up, and is shown that
+        send(pi, cb::SystemChat{kNoRecipeBook, true});
+        owe_menu(pi);
+        return Used::kFail;
+    }
     std::vector<RecipeNumber> recipes;
     bool known = true;
     if (const item::Patches::Found named = item::effective(held, item::component::kRecipes);

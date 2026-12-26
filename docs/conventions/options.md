@@ -21,6 +21,11 @@ none. The type of the field says what it may be: a flag, a number with its ends,
 - What a client would be told is said once, in the form that leaves it with nothing (an empty screen, not a broken one). Every packet that
   asks for it is still read, and answered as an unmodified client needs it answered.
 
+Where a mechanic is in many places, look for the one all of them come through, and put the test there: `award_stat`, `Listeners::any`, `run_fluid_ticks`,
+`push_entities`. Where there is none, an option would leave the thing half done, and there is none of it: **redstone has no switch.** A signal is
+asked for by every block that minds one, each in hooks of its own, and what "no signal" does is no rest but another state: lamps go out and pistons draw in as
+soon as something beside them changes, hoppers that a signal holds shut run empty, and nothing of that comes back when it is on again.
+
 **Off loses nothing.** What was kept of it - a dimension's chunks, a player's statistics - stays on the disk as it was, through any number of
 saves, and is there when it is switched on again. A player's file is written with the bytes it was read with.
 

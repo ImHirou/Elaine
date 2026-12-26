@@ -39,6 +39,9 @@ class SessionAuth {
     // address this one was made with then. It is told the name and nothing else. `ok` false: nobody - or, `unavailable`, no
     // answer.
     u64 find_profile(std::string username, std::function<void(AuthResult&&)> done);
+    // MinecraftServices' SessionService.fetchProfile(id, requireSecure = true): the profile of that UUID, its properties signed -
+    // of the session server. `ok` false as of find_profile. (server/profiles.hpp)
+    u64 fetch_profile(const Uuid& id, std::function<void(AuthResult&&)> done);
     // Whoever it was for is gone: a request that waits is not made, and `done` is not called. (One that is under way ends as
     // it would.) So no more wait than there are connections that do.
     void cancel(u64 request);
