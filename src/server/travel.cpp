@@ -795,7 +795,8 @@ void Game::arrive(Traveller& t) {
         // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".
         p.menu.send_all(out(pi), p.threshold);
         send(pi, cb::SetHeldSlot{p.menu.inv.selected});
-        send_active_effects(pi);      // PlayerList.sendActivePlayerEffects (sendPostEffects: there are none here)
+        send_active_effects(pi);      // PlayerList.sendActivePlayerEffects
+        send_post_effects(pi);        // "this.sendPostEffects()"
         after_arrival(pi, t.placed);  // "transition.postTeleportTransition().onTransition(this)"
         // "lastSentExp = -1; lastSentHealth = -1.0F; lastSentFood = -1": its next tick tells it all three.
         p.sent_xp = Player::kXpUnsent;

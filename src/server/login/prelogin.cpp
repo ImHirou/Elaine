@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/login/prelogin.hpp"
+#include "server/custom_click.hpp"
 
 #include "base/log.hpp"
 #include "proto/body_limits.hpp"
@@ -459,11 +460,15 @@ void Prelogin::config(Reactor& r, Conn& c, u32 id, Reader& rd) {
         refuse(r, c, "disconnect.timeout");
     } else if (id == sbid::kCookieResponse) {
         refuse(r, c, kUnexpectedQuery);
-    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack && id != sbid::kCustomClickAction) {
+    } else if (id == sbid::kCustomClickAction) {
+        const auto click = sb::CustomClickAction::decode(rd);
+        if (!rd.done() || !readable(click)) return malformed();
+    } else if (id != sbid::kCustomPayload && id != sbid::kPong && id != sbid::kResourcePack) {
         // An id there is not - or accept_code_of_conduct, at which finishCurrentTask throws where nobody was asked to accept one.
         malformed();
     }
-    // (custom_payload - the client's brand -, pong, resource_pack, custom_click_action: nobody reads them.)
+    // (custom_payload - the client's brand -, pong, resource_pack: nobody reads them; nor does custom_click_action come to
+    // anything, as in play.)
 }
 
 }  // namespace server

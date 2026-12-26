@@ -42,7 +42,7 @@ constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
 // name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
 // players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
-// sends them there itself).
+// sends them there itself), whom a `/particle` is shown to that is near enough.
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
@@ -60,7 +60,7 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
                                   (root == "item" && name == "source") || root == "spreadplayers" || lists_tags ||
-                                  (root == "loot" && name == "target") || root == "compute";
+                                  (root == "loot" && name == "target") || root == "compute" || root == "particle";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});

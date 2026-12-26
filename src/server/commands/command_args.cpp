@@ -10,6 +10,7 @@
 #include <map>
 
 #include "item/codec.hpp"
+#include "item/dialog.hpp"
 #include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
@@ -20,6 +21,7 @@
 #include "server/items/loot_table.hpp"
 #include "server/packs/library.hpp"
 #include "server/records/advancements.hpp"
+#include "server/save/particle_tags.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 
@@ -246,9 +248,9 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
         }
         const bool ok = out.local                 ? local_double(r, start, out.c[i], err)
                         : type == Type::kBlockPos ? world_int(r, out.c[i], err)
-                        : type == Type::kRotation
-                            ? world_double(r, false, out.c[i], err)
-                            : world_double(r, i != 1 || two, out.c[i], err);  // x and z are centred, y is not
+                        : type == Type::kRotation ? world_double(r, false, out.c[i], err)
+                                                  // x and z are centred, y is not - and of a vec3(false) none is
+                                                  : world_double(r, type != Type::kVec3Exact && (i != 1 || two), out.c[i], err);
         if (!ok) return false;
     }
     if (type == Type::kVec2) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
@@ -1448,6 +1450,66 @@ bool parse_slot(std::string_view line, u32& cursor, i32& slot, Error& err) {
         return false;
     }
     slot = range->slots[0];
+    cursor = r.at;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- what a command shows
+
+bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err) {
+    Reader r{line, cursor};
+    std::string id;  // readParticleType
+    if (!read_identifier(r, id, err)) return false;
+    const u32 found = find_particle(id);
+    if (found == kNoParticle) {
+        err = here(r, tr("particle.notFound").arg(id));
+        return false;
+    }
+    std::vector<u8> tag;  // "reader.canRead() && reader.peek() == '{'": its options, or none
+    if (r.can_read() && r.peek() == '{' && !parse_nbt(line, r.at, false, tag, err)) return false;
+    nbt::Doc doc;
+    if (!tag.empty()) doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted);
+    Particle made;
+    std::string why;
+    if (read_particle_options(found, doc.root(), made, why) != item::Verdict::kOk) {
+        err = {tr("particle.invalidOptions").arg(why), -1};  // (create: no place. Vanilla's words for why are DataFixerUpper's.)
+        return false;
+    }
+    type = static_cast<i32>(found);
+    wire = std::move(made.wire);
+    cursor = r.at;
+    return true;
+}
+
+bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err) {
+    // (ResourceOrIdArgument.createGrammar, as resource_or_id has it - of a registry that is not empty.)
+    Reader name{line, cursor};
+    name.skip_whitespace();
+    const u32 from = name.at;
+    std::string text;
+    if (Error none; read_identifier(name, text, none) && name.at != from) {
+        id = item::find_dialog(text);
+        if (id < 0) {
+            err = here(name, tr("argument.resource_or_id.no_such_element").arg(text).arg("minecraft:dialog"));
+            return false;
+        }
+        written.clear();
+        cursor = name.at;
+        return true;
+    }
+    Reader r{line, cursor};
+    std::vector<u8> tag;
+    if (!parse_nbt(line, r.at, false, tag, err)) return false;
+    nbt::Doc doc;
+    base::ByteBuf out;
+    std::string why = "It is nested deeper than this server reads";
+    if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+        item::inline_dialog_from_nbt(doc.root(), out, &why) != text::Result::kOk) {
+        err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));
+        return false;
+    }
+    id = -1;
+    written.assign(out.data, out.data + out.len);
     cursor = r.at;
     return true;
 }

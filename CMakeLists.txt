@@ -454,6 +454,7 @@ add_library(core STATIC
   src/item/components.cpp
   src/item/bundle.cpp
   src/item/codec.cpp
+  src/item/dialog.cpp
   src/item/stack.cpp
   src/item/recipes.cpp
   src/item/tool.cpp

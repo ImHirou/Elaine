@@ -14,6 +14,7 @@
 
 #include "base/log.hpp"
 #include "entity/attributes.hpp"
+#include "item/dialog.hpp"
 #include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
@@ -22,6 +23,7 @@
 #include "server/game_mode.hpp"
 #include "server/items/jar_loot.hpp"
 #include "server/records/scoreboard.hpp"
+#include "server/save/particle_tags.hpp"
 #include "text/component.hpp"
 #include "world/poi.hpp"
 
@@ -241,6 +243,10 @@ constexpr TypeName kTypes[] = {
     {"recipe", Type::kRecipe},
     {"advancement", Type::kAdvancement},
     {"criterion", Type::kCriterion},
+    {"particle", Type::kParticle},
+    {"dialog", Type::kDialog},
+    {"post_effect", Type::kPostEffect},
+    {"vec3_exact", Type::kVec3Exact},
     {"int_range", Type::kIntRange},
     {"uuid", Type::kUuid},
     {"enchantment", Type::kEnchantment},
@@ -660,6 +666,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kIdentifier:
         case Type::kAdvancement:  // ResourceKeyArgument.parse: "ResourceKey.create(registryKey, Identifier.read(reader))"
         case Type::kDimension:    // DimensionArgument.parse: "Identifier.read(reader)"
+        case Type::kPostEffect:   // IdentifierArgument.parse
         case Type::kSound: ok = read_identifier(r, out.text, err); break;
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
@@ -949,6 +956,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         }
         case Type::kBlockPos:
         case Type::kVec3:
+        case Type::kVec3Exact:
         case Type::kVec2:
         case Type::kRotation: ok = parse_coordinates(line, r.at, n.type, out.coords, err); break;
         case Type::kEntity:
@@ -963,6 +971,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kBlockPredicate: ok = parse_block(line, r.at, n.type == Type::kBlockPredicate, out.block, err); break;
         case Type::kItem:
         case Type::kItemPredicate: ok = parse_item(line, r.at, n.type == Type::kItemPredicate, out.item, err); break;
+        case Type::kParticle: ok = parse_particle(line, r.at, out.integer, out.tag, err); break;
+        case Type::kDialog: ok = parse_dialog(line, r.at, out.integer, out.tag, err); break;
     }
     if (!ok) return false;
     cursor = r.at;
@@ -1136,6 +1146,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
             : n.type == Type::kStopwatch  ? "minecraft:ask_server"
             : n.type == Type::kSound      ? "minecraft:available_sounds"
             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
+            : n.type == Type::kPostEffect ? "minecraft:post_effects"
             // (A structure, a recipe and an advancement are asked for without the tree
             // saying so: the argument's own suggestions are a registry's the client lacks.)
             : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
@@ -1251,6 +1262,10 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kScoreHolder: p = put_u8(put_varint(p, argument::kScoreHolder), 0); break;
                 case Type::kScoreHolders: p = put_u8(put_varint(p, argument::kScoreHolder), 1); break;
                 case Type::kRecipe: p = put_str(put_varint(p, argument::kResourceKey), "minecraft:recipe"); break;
+                case Type::kParticle: p = put_varint(p, argument::kParticle); break;
+                case Type::kDialog: p = put_varint(p, argument::kDialog); break;
+                case Type::kPostEffect: p = put_varint(p, argument::kResourceLocation); break;
+                case Type::kVec3Exact: p = put_varint(p, argument::kVec3); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1406,6 +1421,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kDisplaySlot) {
             for (const std::string_view slot : display_slot::kNames)
                 if (matches_sub_str(typed, slot)) offer(start, slot);
+        } else if (n.type == Type::kParticle || n.type == Type::kDialog) {  // suggestResource: the registry's elements
+            for (const std::string_view name : n.type == Type::kParticle ? particle_names() : item::dialog_names())
+                if (suggests_resource(typed, name)) offer(start, name);
         }
     }
     out = {};

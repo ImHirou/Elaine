@@ -27,6 +27,7 @@
 #include "base/log.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/shown.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 #include "text/component.hpp"
@@ -401,7 +402,12 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         for (const std::vector<u8>& line : text.line) {
             if (!click_action(line, command)) continue;
             any = true;
-            if (!sign.allow_op || command.empty()) continue;
+            if (!sign.allow_op) continue;
+            if (command.empty()) {  // ("player.openDialog(dialog.dialog())"; of a custom one the server's log would say so)
+                nbt::Doc doc;
+                Shown::open_dialog(*this, pi, root_of(line, doc).get("click_event").get("dialog"));
+                continue;
+            }
             // (What it does is not counted, as with one that is typed; that a client clicks is, and one that clicks more than
             // anybody can has no answer. Vanilla counts typed lines only.)
             if (!asked) asked = true, heard = may_be_loud(kLoudClick);

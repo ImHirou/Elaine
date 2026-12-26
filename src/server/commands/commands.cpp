@@ -38,6 +38,7 @@
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/shown.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
 #include "server/items/slots.hpp"
@@ -3446,6 +3447,56 @@ struct Game::Commands {
         return self(in, slot, true) ? Scores::trigger(in, in.game.ents_.by_slot(slot)) : 0;
     }
 
+    // ---- /title, /posteffect, /dialog, /particle (server/commands/shown.hpp)
+    // CommandResponseTracker.sendFeedback, of what a line does to each of its targets.
+    static i32 show(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "targets", slots)) return 0;
+        const std::string_view command = in.steps[0].name;
+        const Shown::Deed deed = command == "title"        ? Shown::title(in)
+                                 : command == "posteffect" ? Shown::post_effect(in)
+                                                           : Shown::dialog(in);
+        u32 count = 0;
+        Text first;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            const Shown::Did did = deed.each(pi);
+            if (did == Shown::Did::kFailed) return 0;
+            if (did == Shown::Did::kIt && count++ == 0) first = g.display_name(pi);
+        }
+        const Text failed = tr(deed.failed);
+        return feedback(in, count, deed.single(std::move(first)), deed.multiple, deed.failed.empty() ? nullptr : &failed);
+    }
+    static i32 posteffect_list(Invocation& in) {
+        u32 slot;
+        return one_player(in, "target", slot) ? Shown::post_effects(in, in.game.ents_.by_slot(slot)) : 0;
+    }
+    static i32 particle(Invocation& in) {
+        Game& g = in.game;
+        double at[3] = {in.source.x, in.source.y, in.source.z},
+               delta[3] = {0.0, 0.0, 0.0};  // "source.getPosition()", "Vec3.ZERO"
+        if (const cmd::Value* pos = in.value("pos")) position(in, pos->coords, at);
+        if (const cmd::Value* far = in.value("delta")) position(in, far->coords, delta);
+        std::vector<u32> rows;
+        if (const cmd::Value* viewers = in.value("viewers")) {
+            // EntityArgument.getPlayers: some there are, in whichever level - and it is this one's whom anything is shown to.
+            // (They are read, and the line is run once: Game::selectors_of.)
+            std::vector<u32> slots;
+            if (const cmd::NamedList* list = in.named_for(viewers->selector)) {
+                if (list->all.empty()) return in.fail(tr("argument.entity.notfound.player"));
+                here(in, *list, slots);
+            } else if (!players(in, "viewers", slots)) {
+                return 0;
+            }
+            for (const u32 slot : slots) rows.push_back(g.ents_.by_slot(slot));
+        } else {  // "source.getServer().getPlayerList().getPlayers()"
+            rows.resize(g.players_.size());
+            for (u32 pi = 0; pi < rows.size(); ++pi) rows[pi] = pi;
+        }
+        return Shown::particle(in, at, delta, rows);
+    }
+
     // ---- /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     static i32 tallied(Invocation& in, Assorted::Tally& t) {
         const auto multiple = [&](u32 n) {
@@ -3605,6 +3656,8 @@ void Game::init_commands() {
     r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> by <entity:entity> [from <cause:entity>]",
           cmd::kGamemasters, &C::damage);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
+    r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
+    r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);
     r.add("difficulty", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty peaceful", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty easy", cmd::kGamemasters, &C::difficulty);
@@ -3683,10 +3736,19 @@ void Game::init_commands() {
     r.alias("w", "msg", cmd::kAll);
     r.add("swing [<targets:entities> [(mainhand|offhand) [<animation:swing_animation> [<duration:time(1)>]]]]", cmd::kGamemasters,
           &C::swing);
+    r.add("particle <name:particle> [<pos:vec3>]", cmd::kGamemasters, &C::particle);
+    r.add(
+        "particle <name:particle> <pos:vec3> <delta:vec3_exact> <speed:float(0)> <count:int(0)> "
+        "[(force|normal) [<viewers:players>]]",
+        cmd::kGamemasters, &C::particle);
     r.add("playsound <sound:sound> [" + sources +
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    r.add("posteffect add <targets:players> <posteffect:post_effect>", cmd::kGamemasters, &C::show);
+    r.add("posteffect clear <targets:players>", cmd::kGamemasters, &C::show);
+    r.add("posteffect list <target:player>", cmd::kGamemasters, &C::posteffect_list);
+    r.add("posteffect remove <targets:players> <posteffect:post_effect>", cmd::kGamemasters, &C::show);
     r.add("random value <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
     r.add("random roll <range:int_range> [@2<sequence:identifier=@random_sequences>]", cmd::kAll, &C::random);
     {
@@ -3800,6 +3862,11 @@ void Game::init_commands() {
         r.add(at + " query <timeline:timeline> [repetition]", cmd::kGamemasters, &C::time_query_timeline);
         if (at == "time") r.add("time query gametime", cmd::kGamemasters, &C::time_query_gametime);
     }
+    r.add("title <targets:players> clear", cmd::kGamemasters, &C::show);
+    r.add("title <targets:players> reset", cmd::kGamemasters, &C::show);
+    for (const char* line : {"title", "subtitle", "actionbar"})
+        r.add("title <targets:players> " + std::string(line) + " <title:component>", cmd::kGamemasters, &C::show);
+    r.add("title <targets:players> times <fadeIn:time(0)> <stay:time(0)> <fadeOut:time(0)>", cmd::kGamemasters, &C::show);
     r.add("trigger <objective:trigger_objective>", cmd::kAll, &C::trigger);
     r.add("trigger <objective:trigger_objective> (add|set) <value:int>", cmd::kAll, &C::trigger);
     r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
