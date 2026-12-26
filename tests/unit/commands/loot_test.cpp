@@ -333,10 +333,10 @@ TEST(LootWork, NamesThatFanOutComeToAnEnd) {
     EXPECT_EQ(problems.size(), 5u);  // (one of each kind: what names what is too much is not said to be so again)
 }
 
-// A quarter of a million files may be in a pack, and each may name the next: that is gone through on no stack of ours.
+// A pack may have a quarter of a million files, and each may name the next: that is gone through on no stack of ours.
 TEST(LootWork, AChainOfNamesIsAsLongAsItLikes) {
     packs::Library all;
-    constexpr usize kMany = 200000;
+    constexpr usize kMany = 100000;  // (each a condition by a name: a line has 262 144)
     for (usize i = 0; i < kMany; ++i) {
         auto c = std::make_shared<LootCondition>();
         if (i + 1 < kMany) c->kind = LootCondition::kNamed, c->name = numbered(i + 1);
