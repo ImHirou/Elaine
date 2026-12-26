@@ -6,7 +6,8 @@
 // reader finds is one write or another, never part of one. One write of a file is out at a time;
 // what is written while it is out waits, and only the latest of it. Until its last write has come
 // back a file is answered from memory - a player who leaves and is back the next tick, or who logs
-// in from another place, gets what it had, not what the disk still says.
+// in from another place, gets what it had, not what the disk still says. So is one that could not be
+// written: what it was to hold is kept, for whoever tries again (retry).
 //
 // The owner is one thread - the hub, for the players' files and world.json (server/hub.hpp); a game,
 // for its maps: it calls everything here, and `done` runs on it - from Workers::poll(), or from
@@ -16,7 +17,6 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "base/types.hpp"
@@ -46,8 +46,26 @@ class Files {
     // Wait until everything written is where it belongs, and every read has been answered.
     void finish();
     u32 busy() const { return jobs_; }
+
+    // ---- for `/save-all flush`, which waits for no more than what was written when it was asked for
+    // How many times write() has been called...
+    u64 written() const { return asked_; }
+    // ...and is all of what was written by then where it belongs? (Or was it tried, and went wrong: `failures` is another.)
+    bool settled(u64 mark) const {
+        for (const auto& [path, e] : writing_)
+            if (e.out <= mark) return false;
+        return true;
+    }
+    // How many writes went wrong since the server started: which, and why, is in the log.
+    u32 failures() const { return failures_; }
+    // What could not be written and was not written anew since is written again.
+    void retry();
+    // While it holds every write is synced, `sync` or not.
+    void sync_all(bool on) { sync_all_ = on; }
+
     // Whether the last write of it that came back did not reach the disk: said once. (For whoever writes a file only where
     // something changed: what is written at every autosave is tried again by itself.)
+    // What it was to hold is given up with that.
     bool failed(const std::string& path) { return !failed_.empty() && failed_.erase(path) != 0; }
 
     // A file larger than this is not one of ours: a player's holds 46 stacks, each of at most
@@ -58,6 +76,8 @@ class Files {
     struct Entry {
         std::vector<u8> latest;  // what the file holds once its writes are through
         bool stale = false;      // `latest` is newer than the write that is out
+        u64 out = 0;             // the how-manieth write() is out - of several that became one, the first
+        u64 next = 0;            // ...and of `latest`, while that is newer
     };
     struct ReadJob;
     struct WriteJob;
@@ -68,11 +88,12 @@ class Files {
     static void write_done(base::Task& t);
 
     base::Workers& workers_;
-    bool sync_, writes_;
-    u32 jobs_ = 0;
+    bool sync_, writes_, sync_all_ = false;
+    u32 jobs_ = 0, failures_ = 0;
+    u64 asked_ = 0;
     // Files with a write out. Cold: a join, a leave, an autosave.
     std::unordered_map<std::string, Entry> writing_;
-    std::unordered_set<std::string> failed_;
+    std::unordered_map<std::string, std::vector<u8>> failed_;  // ...that could not be written: what they were to hold
 };
 
 // ---- a file of the server's own that is read as the world opens, by the thread that opens it, before there is a game

@@ -31,6 +31,7 @@
 #include "server/commands/stopwatches.hpp"
 #include "server/custom_bars.hpp"
 #include "server/dimensions.hpp"
+#include "server/forced_chunks.hpp"
 #include "server/game_rules.hpp"
 #include "server/mail.hpp"
 #include "server/mobs/custom_spawners.hpp"
@@ -97,6 +98,7 @@ struct WorldKept {
     world::BorderSettings borders[kDimensionCount];  // WorldBorder: a dimension's own
     packs::Config packs;                             // DataPackConfig: which data packs are on
     std::vector<ScheduledFunction> scheduled;        // TimerQueue: what `/schedule` has put off
+    std::vector<i64> forced[kDimensionCount];        // TicketStorage, of TicketType.FORCED: ForcedChunks::all, a dimension's own
 
     i64 game_time(u32 dimension) const {
         return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
@@ -104,9 +106,15 @@ struct WorldKept {
     void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : other_time[dimension]) = t; }
 };
 static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
+// One more forced chunk, as a file names it: nothing, where no block of it may be (ForceLoadCommand: "< -30000000, >= 30000000").
+inline void keep_forced(std::vector<i64>& to, i64 x, i64 z) {
+    constexpr i64 kFarthest = 30'000'000 / 16;
+    if (x < -kFarthest || x >= kFarthest || z < -kFarthest || z >= kFarthest) return;
+    to.push_back(ForcedChunks::pack(static_cast<i32>(x), static_cast<i32>(z)));
+}
 // What one game keeps there, as it hands it to the hub, which writes the file (MailKind::kWorld):
-// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) -, its world border and,
-// of the game that has any, the weather; and the overworld's, when a trader comes.
+// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) -, its world border, its forced
+// chunks and, of the game that has any, the weather; and the overworld's, when a trader comes.
 struct WorldState final : Parcel {
     u32 dimension = 0;
     i64 game_time = 0;
@@ -114,6 +122,7 @@ struct WorldState final : Parcel {
     Weather weather;
     TraderVisits trader;
     world::BorderSettings border;
+    std::vector<i64> forced;
 };
 
 // What the server was started with. Nothing here changes once the threads run: what does change of a

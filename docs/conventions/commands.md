@@ -207,3 +207,33 @@ book of ten thousand such pages. A text of a command shows entities of every dim
 
 `tools/vanilla/record_steps/data.py` (the forms, the errors, the paths, the texts) and `data_kinds.py` (what there is of each kind, behind a merge) have the
 steps against vanilla (`compare.py records_probe -k data`), `component_probe.py` what a component with one of them is read as.
+
+**The commands of the land** (`Game::Land`: `server/commands/land.hpp` says which file has which class of vanilla's). What they share is
+there, and a new command that names a place asks it there:
+- *Is the place there?* `Land::loaded_block` is `getLoadedBlockPos` (an argument), `placed_at` that or where the source is, `chunks_there`
+  `hasChunksAt` over a box. In vanilla a chunk that is loaded ticks or can; here one that is on its way out does not: `open_chunks`
+  (`Dimension::ticking`) before the first block of it is set. How many blocks one line may change is `max_block_modifications_`, for all of them.
+- *Two dimensions* (`/clone from .. to ..`): each step is a function that works on one game, run by `Land::in_game` - here, or by the other
+  dimension's game while this one waits. What goes over is states, tags and ticks: never a stack, never a row of somebody's world. Its answer
+  is asked at every step - the other game may stop or stand between two -, and nothing is taken away before what it becomes is there.
+- `/clone` keeps vanilla's order, which shows: whole blocks, then those with a block entity, then the rest; a barrier everywhere first, from the
+  last to the first; block entities filled when all blocks stand; then the neighbours; the scheduled ticks last (`Dimension::copy_ticks`, `paste_ticks`).
+- `/fillbiome` changes a chunk through `Dimension::refill_biomes` and nothing else does: whatever is known of a chunk by its biomes (is it cold
+  somewhere, what may spawn) is asked again behind it, and `Game::resend_biomes` tells who has the chunk.
+- `/forceload`: `Game::force_chunk` is the one way a chunk is forced or is not (`ForcedChunks`: for every chunk in reach of a forced one, how many hold
+  it and for what - asked by `ticketed`, `simulate_adopted`; empty, it costs a test). A chunk that is forced is there when the line is over.
+  Beside it blocks tick and no entity does: who asks whether an entity ticks where it is asks `Chunk::entity_ticking`, never `ticking` alone
+  (`Chunk::still`, kept by `note_still`; the same holds of what is only there because saving is off).
+- `/place`: what world generation places goes through `Game::live_run_whole` (`world-generation.md`, "In a world that is there"), a template
+  through `Game::Structures::place` (`server/structures.hpp`), block by block as `StructureTemplate.placeInWorld` does - for whatever else has
+  a template to place in a world somebody lives in.
+- `/place` may be told any place (`execute positioned`): `Land::placed_at` refuses what is beyond the world, `near_world` holds the height for whoever looks for ground from there.
+- `/save-all` is a word that goes round: the game it is typed in, the hub, every game (`begin_saves`, `tend_saves`), the hub, and back. No game waits for a disk; "Saved the
+  game" is said when the last is done, some loops after "Saving the game (this may take a moment!)". With `flush` that is when all that was handed over by then is synced: the
+  chunks that are loaded, those that have left and waited for others of their region (`ChunkStore::flush` / `flushed`), a level's own files, the hub's (`Files::written` / `settled`) -
+  each asked by a number it was given, so that what is written behind it holds nobody up. Each save is a thing of its own (`Saves::One`, `Hub::Saving`): two at once are answered
+  each. What cannot be written is said at once, for that save alone (`failures` grew), and kept to be tried again: by itself, or with the next (`Files::retry`). A server that is
+  paused loops for it (`Game::unsettled` asks `saving()`); one that only reads its world refuses it.
+- `/save-off` is `Game::autosave_`: whatever writes a level's own files on a schedule asks `writes_level()` (`save_time`, `tend_chunks`, `save_fight`), and a new such file must too. The maps are the
+  server's and are written as ever, and so are players: no file of theirs waits for a chunk then (`vehicle_let_go`).
+Held to vanilla by `records_probe.py -k land` (`record_steps/land.py`); what a line does to who looks on, over a restart, in two dimensions: `tests/integration/scenarios/land.py`.

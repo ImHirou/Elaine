@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -22,6 +23,7 @@
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
 #include "server/note.hpp"
+#include "server/save/files.hpp"
 #include "server/save/world_info.hpp"
 #include "server/setting.hpp"
 #include "server/shared.hpp"
@@ -309,6 +311,107 @@ TEST(Hub, AWorldThatCannotBeWrittenLeavesTheFileThatIsThere) {
     const std::atomic<bool> stop{false};
     rig.hub->run(stop);
     EXPECT_EQ(slurp(path), "what it was");
+}
+
+// `/save-all flush`: the word goes from the game it was typed in to every game, and who asked hears that it is done when each has
+// said so and what they handed over is on the disk - each line by itself. What cannot be written is said at once, for that save
+// and for no later one; a game that stands is not waited for, and what is its own was not saved.
+TEST(Hub, ASaveIsDoneWhenEveryGameHasHandedOverAndTheDiskHasIt) {
+    constexpr u64 kSecond = 1'000'000'000ull;
+    Rig rig(true);
+    const std::string file = rig.tmp.path + "/world.json";
+    u64 now = kSecond;
+    // The words of that kind in a game's mail.
+    const auto words_of = [](Mail::Box& game, MailKind kind) {
+        std::vector<SaveWord> out;
+        for (const Got& g : read_mail(game))
+            if (g.kind == kind && g.bytes.size() == sizeof(SaveWord))
+                std::memcpy(static_cast<void*>(&out.emplace_back()), g.bytes.data(), sizeof(SaveWord));
+        return out;
+    };
+    const auto answer = [&] {  // ...of who asked: the disk is another thread's
+        std::vector<SaveWord> got;
+        for (u32 i = 0; i < 1'000'000 && got.empty(); ++i) {
+            rig.pass(now);
+            got = words_of(rig.one, MailKind::kSavedAll);
+            if (got.empty()) std::this_thread::yield();
+        }
+        return got;
+    };
+    const auto done = [](Mail::Box& game, SaveWord word) {
+        game.send(kHub, MailKind::kWorld, {}, std::make_unique<WorldState>());
+        word.ok = 1;
+        game.send_as(kHub, MailKind::kSavedAll, word);
+    };
+    rig.one.looped(), rig.two.looped();
+    // Two lines, one behind the other.
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{7, 0, 1, 1});
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{8, 0, 1, 1});
+    rig.pass(now);
+    for (Mail::Box* game : {&rig.one, &rig.two}) {
+        const std::vector<SaveWord> asked = words_of(*game, MailKind::kSaveAll);
+        ASSERT_EQ(asked.size(), 2u);
+        EXPECT_EQ(asked[0].id, 7u);
+        EXPECT_EQ(asked[1].id, 8u);
+        EXPECT_EQ(asked[0].from, 1u);
+        EXPECT_EQ(asked[0].flush, 1u);
+    }
+    done(rig.one, {7, 1, 1, 1});
+    for (u32 i = 0; i < 50; ++i) rig.pass(now);
+    EXPECT_TRUE(words_of(rig.one, MailKind::kSavedAll).empty());  // (the other game has not)
+    done(rig.two, {7, 1, 1, 1});
+    std::vector<SaveWord> got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 7u);
+    EXPECT_EQ(got[0].ok, 1u);
+    EXPECT_FALSE(slurp(file).empty());
+    done(rig.one, {8, 1, 1, 1});
+    done(rig.two, {8, 1, 1, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 8u);
+    EXPECT_EQ(got[0].ok, 1u);
+
+    // A disk that takes nothing: what the file is written into is a directory.
+    std::filesystem::create_directory(temporary_name(file));
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{9, 0, 1, 1});
+    rig.pass(now);
+    done(rig.one, {9, 1, 1, 1});  // (the other says nothing yet: it is said all the same)
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 9u);
+    EXPECT_EQ(got[0].ok, 0u);
+    std::filesystem::remove(temporary_name(file));
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{10, 0, 1, 1});
+    rig.pass(now);
+    done(rig.one, {10, 1, 1, 1});
+    done(rig.two, {10, 1, 1, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 10u);
+    EXPECT_EQ(got[0].ok, 1u);
+
+    // One that has not looped for more than ten seconds.
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{11, 0, 0, 1});
+    rig.pass(now);
+    done(rig.one, {11, 1, 0, 1});
+    now += 11 * kSecond;
+    rig.one.looped();
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 11u);
+    EXPECT_EQ(got[0].ok, 0u);
+    // ...and one that has left its loop is not asked at all.
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.pass(now);
+    rig.one.send_as(kHub, MailKind::kSaveAll, SaveWord{12, 0, 0, 1});
+    rig.pass(now);
+    EXPECT_TRUE(words_of(rig.two, MailKind::kSaveAll).empty());
+    done(rig.one, {12, 1, 0, 1});
+    got = answer();
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].id, 12u);
+    EXPECT_EQ(got[0].ok, 1u);
 }
 
 // ---------------------------------------------------------------------------- what everyone hears

@@ -34,7 +34,8 @@ Region::Region(RegionWork& work, const NoiseWorld& world, world::GenChunk* const
       depth_(depth),
       min_y_(world.level_min_y()),
       height_(static_cast<u32>(world.level_height())),
-      sections_(world.level_sections()) {
+      sections_(world.level_sections()),
+      sea_(world.sea_level()) {
     DCHECK(width * depth <= RegionWork::kChunks);
     for (u32 slot = 0; slot < width * depth; ++slot) {
         world::GenChunk* c = chunks[slot];
@@ -178,7 +179,7 @@ bool Region::put_raw(i32 x, i32 y, i32 z, u16 state) {
     dirty_[slot] |= 1u << (up >> 4);
     non_air_[section] = static_cast<u16>(non_air_[section] + !world::is_air(state) - !world::is_air(old));
     if (UNLIKELY(log_ != nullptr)) {
-        writing_ = 2;  // (a section's own block: nobody is told but who watches)
+        writing_ = kBare;
         log_write(x, y, z, state);
     }
     return true;

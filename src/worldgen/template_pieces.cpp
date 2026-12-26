@@ -243,7 +243,7 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
             // (A peaceful world makes no drowned, and draws nothing for one: here the chunk is the same, and the
             // drowned is not made when it first ticks.)
             add_mob(region, et::kDrowned, marker);
-            region.set_block(marker.x, marker.y, marker.z, marker.y > region.world().sea_level() ? ps::kAir : ps::kWater, 2);
+            region.set_block(marker.x, marker.y, marker.z, marker.y > region.sea_level() ? ps::kAir : ps::kWater, 2);
         }
     });
 }
@@ -551,13 +551,13 @@ bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) 
     const settings::Preset& preset = ctx.world.preset();
     const i32 x = ctx.cx * 16 + random.next_int(16);
     const i32 z = ctx.cz * 16 + random.next_int(16);
-    const i32 sea = ctx.world.sea_level();
+    const i32 sea = sea_level(ctx);
     // UniformHeight.sample (Mth.randomBetweenInclusive; an empty range gives its lower end).
     const i32 low = resolve(static_cast<ft::Anchor>(height.min_anchor), height.min, preset);
     const i32 high = resolve(static_cast<ft::Anchor>(height.max_anchor), height.max, preset);
     i32 y = low <= high ? low + random.next_int(high - low + 1) : low;
     u16 column[Terrain::kMaxSections * 16];
-    base_column(ctx.world, ctx.column, x, z, column);
+    base_column(ctx, x, z, column);
     // NoiseColumn.getBlock: air outside of it.
     const auto at = [&](i32 block_y) -> u16 {
         const i32 i = block_y - ctx.world.min_y();
@@ -736,7 +736,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     const i32 mid_x = box.x0 + (box.x1 - box.x0 + 1) / 2, mid_z = box.z0 + (box.z1 - box.z0 + 1) / 2;
     const bool ocean = setup.placement == Placement::kOnOceanFloor;
     const u8 heightmap = ocean ? wg::kOceanFloorWg : wg::kWorldSurfaceWg;
-    const i32 surface = base_height(ctx.world, ctx.column, mid_x, mid_z, heightmap) - 1;
+    const i32 surface = base_height(ctx, mid_x, mid_z, heightmap) - 1;
     // findSuitableY
     const i32 span = box.y1 - box.y0 + 1, lowest = ctx.world.level_min_y() + 15;
     const auto between = [&](i32 low, i32 high) { return random.next_int(high - low + 1) + low; };  // Mth.randomBetweenInclusive
@@ -761,10 +761,10 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         default: break;
     }
     static thread_local u16 columns[4][settings::kMaxLevelHeight];  // (a NoiseColumn: the generator's own height)
-    base_column(ctx.world, ctx.column, box.x0, box.z0, columns[0]);
-    base_column(ctx.world, ctx.column, box.x1, box.z0, columns[1]);
-    base_column(ctx.world, ctx.column, box.x0, box.z1, columns[2]);
-    base_column(ctx.world, ctx.column, box.x1, box.z1, columns[3]);
+    base_column(ctx, box.x0, box.z0, columns[0]);
+    base_column(ctx, box.x1, box.z0, columns[1]);
+    base_column(ctx, box.x0, box.z1, columns[2]);
+    base_column(ctx, box.x1, box.z1, columns[3]);
     for (; y > lowest; --y) {
         i32 on_ground = 0;
         for (const auto& column : columns) {
@@ -780,7 +780,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     // (The pieces: is it cold there - Biome.coldEnoughToSnow of the biome the place is in?)
     const bool cold = setup.can_be_cold &&
                       !warm_enough_to_rain(static_cast<u16>(ctx.climate.biome(origin.x >> 2, origin.y >> 2, origin.z >> 2)),
-                                           origin.x, origin.y, origin.z);
+                                           origin.x, origin.y, origin.z, sea_level(ctx));
     Piece piece{};
     piece.own[kTemplate] = static_cast<i32>(tmpl);
     piece.own[kRotation] = static_cast<i32>(rotation);
@@ -803,8 +803,8 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
 bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
     const u64* biomes = ctx.placements.biomes(structure);
-    if (!ctx.climate.could_exist_in_column(biomes, x, z, ctx.world.level_min_y() - 1,
-                                           ctx.world.level_min_y() + ctx.world.level_height() - 1))
+    if (!could_exist_in_column(ctx, biomes, x, z, ctx.world.level_min_y() - 1,
+                               ctx.world.level_min_y() + ctx.world.level_height() - 1))
         return false;
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     // Structure.getLowestYIn5by5Box
@@ -855,8 +855,8 @@ void after_mansion(Region& region, const References::Of& of) {
 // (There is no isValidBiome of the place it found: the stub is made without one.)
 bool start_end_city(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
-    if (!ctx.climate.could_exist_in_column(ctx.placements.biomes(structure), x, z, ctx.world.level_min_y() - 1,
-                                           ctx.world.level_min_y() + ctx.world.level_height() - 1))
+    if (!could_exist_in_column(ctx, ctx.placements.biomes(structure), x, z, ctx.world.level_min_y() - 1,
+                               ctx.world.level_min_y() + ctx.world.level_height() - 1))
         return false;
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     const i32 dx = rotation == kClockwise90 || rotation == kClockwise180 ? -5 : 5;

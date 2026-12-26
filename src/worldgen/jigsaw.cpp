@@ -18,6 +18,7 @@
 #include <string>
 
 #include "worldgen/beard.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/placing.hpp"
 #include "worldgen/template.hpp"
 
@@ -276,8 +277,7 @@ struct Placer {
                             target_box_y = source_box.y0 + delta_y;
                         } else {
                             if (base_height_here == kUnset)
-                                base_height_here =
-                                    base_height(ctx.world, ctx.column, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                                base_height_here = base_height(ctx, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
                             target_box_y = base_height_here - target_local_y;
                         }
                         const i32 y_offset = target_box_y - raw_box.y0;
@@ -299,8 +299,7 @@ struct Placer {
                             junction_y = target_box_y + target_local_y;
                         } else {
                             if (base_height_here == kUnset)
-                                base_height_here =
-                                    base_height(ctx.world, ctx.column, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                                base_height_here = base_height(ctx, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
                             junction_y = base_height_here + delta_y / 2;
                         }
                         pieces[source_index].junctions.push_back({target_jigsaw_at.x,
@@ -321,23 +320,15 @@ struct Placer {
     }
 };
 
-}  // namespace
-
-// JigsawStructure.findGenerationPoint and JigsawPlacement.addPieces.
-bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
-    const st::Structure& s = st::kStructures[structure];
-    const jg::Structure& j = jg::kStructures[s.param];
-    const u64* biomes = ctx.placements.biomes(structure);
-    // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
-    const i32 height = j.start_low == j.start_high ? j.start_low : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
-    const Pos start{ctx.cx * 16, height, ctx.cz * 16};
+// JigsawPlacement.addPieces, from the place `start` on: the pieces, into `placer`. False: the structure has no place there - and
+// where ctx asks for no more than that (point_only), that is all that is found out.
+bool add_pieces(StartContext& ctx, StartRandom& random, const jg::Structure& j, const u64* biomes, Pos start, Placer& placer) {
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     const jg::Pool& pool = jg::kPools[j.start_pool];
     if (pool.count == 0) return false;
     const u32 element =
         jg::kPoolElements[pool.first + static_cast<u32>(random.next_int(static_cast<i32>(pool.count)))];  // getRandomTemplate
     if (jg::kElements[element].type == ElementType::kEmpty) return false;
-    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
     placer.resolve_aliases(start);
     // (getRandomNamedJigsaw: the start is set so that its jigsaw of that name comes to lie at the place asked for.)
     Pos anchored = start;
@@ -358,10 +349,10 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 center_x = (center.box.x1 + center.box.x0) / 2, center_z = (center.box.z1 + center.box.z0) / 2;
     i32 bottom_y = adjusted.y;
     if (j.heightmap != 0) {
-        if (!ctx.climate.could_exist_in_column(biomes, center_x, center_z, ctx.world.level_min_y(),
-                                               ctx.world.level_min_y() + ctx.world.level_height() - 1))
+        if (!could_exist_in_column(ctx, biomes, center_x, center_z, ctx.world.level_min_y(),
+                                   ctx.world.level_min_y() + ctx.world.level_height() - 1))
             return false;
-        bottom_y = start.y + base_height(ctx.world, ctx.column, center_x, center_z, j.heightmap);
+        bottom_y = start.y + base_height(ctx, center_x, center_z, j.heightmap);
     }
     const i32 up = bottom_y - (center.box.y0 + center.ground_delta);
     center.box.y0 += up, center.box.y1 += up;
@@ -393,6 +384,20 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
             placer.try_placing_children(state.piece, state.room, state.depth);
         }
     }
+    return true;
+}
+
+}  // namespace
+
+// JigsawStructure.findGenerationPoint.
+bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
+    const st::Structure& s = st::kStructures[structure];
+    const jg::Structure& j = jg::kStructures[s.param];
+    // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
+    const i32 height = j.start_low == j.start_high ? j.start_low : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
+    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
+    if (!add_pieces(ctx, random, j, ctx.placements.biomes(structure), {ctx.cx * 16, height, ctx.cz * 16}, placer)) return false;
+    if (ctx.point_only) return true;
 
     std::vector<Piece> pieces(placer.pieces.size());
     std::vector<Junction> junctions;
@@ -433,6 +438,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog,
         case ElementType::kEmpty: return true;
         case ElementType::kFeature: {
             // FeaturePoolElement: the placed feature, at the element's place.
+            if (p.once && (at.x >> 4 != p.region.center_x() || at.z >> 4 != p.region.center_z())) return true;
             Decorator decorator(p.region, p.work);
             return decorator.place(e.a, p.random, at, nullptr);
         }
@@ -473,6 +479,49 @@ void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of) {
     const Pos reference{first.x0 + (first.x1 - first.x0 + 1) / 2, first.y0, first.z0 + (first.z1 - first.z0 + 1) / 2};
     place_element(p, static_cast<u32>(piece.own[kElement]), {piece.own[kPosX], piece.own[kPosY], piece.own[kPosZ]},
                   static_cast<u32>(piece.own[kTurned]), j.waterlog, reference);
+}
+
+// ---------------------------------------------------------------------------- `/place jigsaw` (worldgen/place.hpp)
+
+u32 pool_count() { return jg::kPoolCount; }
+std::string_view pool_name(u32 pool) { return jg::kPools[pool].name; }
+
+// JigsawPlacement.generateJigsaw, up to its pieces.
+bool jigsaw_parts(const PlaceWorld& in, u32 pool, std::string_view target, i32 max_depth, Pos at, std::vector<JigsawPart>& out) {
+    out.clear();
+    Sampler climate_sampler(in.world.noises()), column(in.world.noises());
+    StartClimate climate{climate_sampler, in.world.preset()};
+    if (in.ground) climate.only = in.biome;
+    const StructurePlacements none(in.world, 0);
+    StartsBuilder unused;
+    StartContext ctx{in.world, none, climate, column, at.x >> 4, at.z >> 4, unused, false, true, in.ground};
+    // "Optional.of(target)": the jigsaw the start is set by. (A name no jigsaw of any template has is found at none.)
+    u16 name = template_word(target);
+    if (name == 0xFFFF) name = 0xFFFE;
+    // "maxDepth, position, false, Optional.empty(), new MaxDistance(128), PoolAliasLookup.EMPTY, DEFAULT_DIMENSION_PADDING,
+    // DEFAULT_LIQUID_SETTINGS": no expansion, no heightmap, no padding, and water stays in what is put into it.
+    jg::Structure ask{};
+    ask.start_pool = static_cast<u16>(pool);
+    ask.start_jigsaw = name;
+    ask.max_depth = max_depth;
+    ask.max_horizontal = ask.max_vertical = 128;
+    ask.waterlog = true;
+    StartRandom random{LegacyRandom(0)};
+    random.set_large_feature_seed(in.world.seed(), ctx.cx, ctx.cz);  // Structure.GenerationContext.makeRandom
+    constexpr u64 kAny[2] = {~u64{0}, ~u64{0}};
+    Placer placer{ctx, random, ask, {}, {}, {}, {}, {}, {}, {}};
+    if (!add_pieces(ctx, random, ask, kAny, at, placer)) return false;
+    for (const Made& made : placer.pieces) out.push_back({made.element, made.at, made.rotation, made.box});
+    return true;
+}
+
+void place_jigsaw_part(Region& region, FeatureWork& work, FeatureRandom& random, const JigsawPart& part, Pos reference) {
+    Piece piece{};
+    piece.box = part.box;
+    piece.orientation = kNoDirection;
+    Placing p(region, work, random, piece);
+    p.once = true;
+    place_element(p, part.element, part.at, part.rotation, true, reference);
 }
 
 void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base) {

@@ -42,6 +42,8 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:context_float_provider", "minecraft:item_slot",
                   # (what a command shows: /particle, /dialog)
                   "minecraft:particle", "minecraft:dialog",
+                  # (those of the land: server/commands/forceload.cpp, place.cpp)
+                  "minecraft:column_pos", "minecraft:template_mirror", "minecraft:template_rotation", "minecraft:feature",
                   # (/schedule, /function)
                   "minecraft:function"]
 
