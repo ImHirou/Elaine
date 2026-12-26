@@ -116,6 +116,14 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (place->set)
             for (const double v : place->at) p = proto::put_f64(p, v);
     out.commit(proto::put_u8(p, d.impulse_grace));
+    const u32 tags = std::min(static_cast<u32>(d.tags.size()), record::kPlayerTags);
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), tags));
+    for (u32 i = 0; i < tags; ++i) {
+        const std::string& tag = d.tags[i];
+        p = proto::put_varint(out.reserve(proto::kVarIntMaxBytes + tag.size()), static_cast<u32>(tag.size()));
+        if (!tag.empty()) p = proto::put_bytes(p, reinterpret_cast<const u8*>(tag.data()), tag.size());
+        out.commit(p);
+    }
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -372,6 +380,16 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             place->put(x, y, z);
         }
         out.impulse_grace = r.u8v();
+    }
+    out.tags.clear();
+    if (version >= 19) {
+        const u32 tags = r.varint();
+        if (!r.ok || tags > record::kPlayerTags) return false;
+        for (u32 i = 0; i < tags; ++i) {
+            const std::span<const u8> tag = r.byte_array(record::kPlayerTagBytes);
+            if (!r.ok) return false;
+            out.tags.emplace_back(reinterpret_cast<const char*>(tag.data()), tag.size());
+        }
     }
     return r.done();
 }

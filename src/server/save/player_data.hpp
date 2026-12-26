@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (18)
+//     u8      version (19)
 //     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -64,6 +64,7 @@
 //             blast threw it (last_explosion_impact_pos), 4 from where its fall counts (LivingEntity's
 //             current_explosion_impact_pos); then f64 x3 of each of them, in that order
 //     u8      for how many ticks that last one is not to be forgotten (current_impulse_context_reset_grace_time)
+//     VarInt n, at most 1024, then n x (VarInt length + bytes)   its tags (Entity.tags: `/tag`)       - not before version 19
 //   (No server was released that wrote version 18 without these last ones: such a file is refused, as any that ends too soon.)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
@@ -160,15 +161,19 @@ struct PlayerData {
     // version before 18).
     Deeds::Place left_for_nether, thrown_at, impulse;
     u8 impulse_grace = 0;
+    // Entity.tags: each once. None where the file says nothing of them (of a version before 19).
+    std::vector<std::string> tags;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 18;
+inline constexpr u8 kPlayerVersion = 19;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
+inline constexpr u32 kPlayerTags = 1024;             // MAX_ENTITY_TAG_COUNT
+inline constexpr u32 kPlayerTagBytes = 32767;        // the longest one a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2, kPlayerGlides = 4;
 inline constexpr u8 kPlayerHurtByPlayer = 1, kPlayerHurtByMob = 2;
 inline constexpr u8 kPlayerLeftForNether = 1, kPlayerThrown = 2, kPlayerImpulse = 4;

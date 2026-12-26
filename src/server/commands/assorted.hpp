@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Six commands that share nothing but their size: `/tag`, `/enchant`, `/random`, `/spreadplayers`, `/fetchprofile`,
+// `/stopwatch` - a file each beside this one, called by the lines of the same names in Game::Commands. And what the last two
+// kinds of line wait for that do not end where they are run: a spread for its chunks, a profile for Mojang.
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "server/commands/command.hpp"
+#include "server/game.hpp"
+
+namespace server {
+
+struct Game::Assorted {
+    // What was done to how many, for Commands::feedback: of one by its name, of more by their number (Text::kHole).
+    struct Tally {
+        u32 count = 0;
+        text::Text single, multiple, failed;
+    };
+
+    // Whom a selector names, everywhere, where the line only reads them (Game::selectors_of): nobody is a failure.
+    static bool whom(cmd::Invocation& in, std::string_view argument, std::vector<cmd::Named>& out);
+
+    // ---- tag.cpp. Entity.addTag, removeTag: false, it has as many as it may, has it already - or has it not.
+    static bool add_tag(Game& g, u32 row, const std::string& tag);
+    static bool remove_tag(Game& g, u32 row, std::string_view tag);
+    static void change_tags(cmd::Invocation& in, const std::vector<u32>& slots, Tally& out);
+    static i32 list_tags(cmd::Invocation& in);
+
+    // ---- enchant.cpp. `given`: how many the line named, in every dimension. False: the source has been told why not.
+    static bool enchant(cmd::Invocation& in, const std::vector<u32>& slots, u32 given, Tally& out);
+
+    // ---- random.cpp. `by`: the source's display name.
+    static i32 random(cmd::Invocation& in, const text::Text& by);
+
+    // ---- spreadplayers.cpp
+    static i32 spread(cmd::Invocation& in);
+
+    // ---- fetchprofile.cpp. `who`: whom `entity` names.
+    static i32 fetch_profile(cmd::Invocation& in);
+    static i32 fetch_profile_of(cmd::Invocation& in, const cmd::Named& who);
+
+    // ---- stopwatch.cpp
+    static i32 stopwatch(cmd::Invocation& in);
+
+    // ---- assorted.cpp
+    // What the lists of these lines offer: `=@random_sequences`, `=@tags`, and a stopwatch.
+    static bool suggest(Game& g, u32 player, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
+
+    // What waits, of this game's; made when something does, gone when nothing does (Game::assorted_).
+    struct Scatter;
+    struct Question {
+        u64 number = 0;  // Profiles::ask
+        cmd::Source source;
+        Uuid who{};            // answer()
+        std::string_view key;  // "commands.fetchprofile.name", ".id": what is said of it
+        std::string argument;
+    };
+    struct Waits {
+        std::vector<Question> questions;
+        std::vector<std::unique_ptr<Scatter>> spreads;
+        Waits();
+        ~Waits();  // (spreadplayers.cpp, which knows what a Scatter is)
+    };
+    static Waits& waits(Game& g);
+    // Once a loop while there is any, where the console's lines are run.
+    static void tend(Game& g);
+    static void tend_spreads(Game& g, Waits& w);
+
+    // What Mojang said (null: there is nobody), told to who asked.
+    static void answer_question(Game& g, const Question& q, const FullProfile* found);
+
+    // Who is told what comes later: the player that the source is now, if it is one - wherever that is by then.
+    static Uuid told(const Game& g, const cmd::Source& source);
+    static void answer(Game& g, const cmd::Source& source, const Uuid& who, const text::Text& text, bool success, bool broadcast);
+};
+
+}  // namespace server

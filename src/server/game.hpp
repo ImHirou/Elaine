@@ -224,8 +224,9 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
+    struct Assorted;    // /tag, /enchant, /random, /spreadplayers, /fetchprofile, /stopwatch (server/commands/assorted.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -3885,6 +3886,7 @@ class Game {
         bool listed = false;
         // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
         const SlotSource* from = nullptr;
+        bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
     };
     // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
     struct Share {
@@ -3976,6 +3978,7 @@ class Game {
     std::vector<std::unique_ptr<Errand>> errands_in_;  // this loop's mail, until the console's lines are run
     std::vector<Held> held_;
     std::vector<Report> reports_;
+    std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
     u32 errand_ids_ = 0;
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;

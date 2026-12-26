@@ -507,6 +507,7 @@ add_library(core STATIC
   src/server/console.cpp
   src/server/access.cpp
   src/server/names.cpp
+  src/server/profiles.cpp
   src/server/commands/access.cpp
   src/server/hub.cpp
   src/server/custom_bars.cpp

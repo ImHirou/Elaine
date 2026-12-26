@@ -28,6 +28,7 @@
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server::cmd {
 
@@ -239,6 +240,10 @@ constexpr TypeName kTypes[] = {
     {"recipe", Type::kRecipe},
     {"advancement", Type::kAdvancement},
     {"criterion", Type::kCriterion},
+    {"int_range", Type::kIntRange},
+    {"uuid", Type::kUuid},
+    {"enchantment", Type::kEnchantment},
+    {"stopwatch", Type::kStopwatch},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -336,6 +341,11 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             token.remove_prefix(1);
         }
         while (token.ends_with(']')) token.remove_suffix(1);
+        u8 asks = kAll;  // "@2...": a requirement of the node's own (ArgumentBuilder.requires)
+        if (token.size() > 2 && token[0] == '@' && token[1] >= '0' && token[1] <= '4') {
+            asks = static_cast<u8>(token[1] - '0');
+            token.remove_prefix(2);
+        }
         if (token.empty()) continue;
 
         std::vector<Node> wanted;
@@ -405,7 +415,7 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
             for (Node& n : wanted) {
                 const bool is_new = first && std::none_of(nodes_[0].children.begin(), nodes_[0].children.end(),
                                                           [&](u32 c) { return nodes_[c].name == n.name; });
-                if (first) n.level = level;
+                n.level = first ? static_cast<u8>(level) : asks;
                 const u32 c = child(parent, n, err);
                 if (c == kNone) return false;
                 if (first && !is_new && nodes_[c].level != level) {
@@ -818,6 +828,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kAttributeModifier:
+        case Type::kStopwatch:
         case Type::kBossBar:
         case Type::kRecipe:  // ResourceKeyArgument.parse: "Identifier.read(reader)"
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
@@ -853,6 +864,19 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kEnchantment: {  // ResourceArgument.parse over minecraft:enchantment
+            namespace enchantment = proto::reg::enchantment;
+            if (!read_identifier(r, out.text, err)) return false;
+            const auto at = std::find(std::begin(enchantment::kNames), std::end(enchantment::kNames), out.text);
+            if (at == std::end(enchantment::kNames)) {
+                err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:enchantment"));
+                return false;
+            }
+            out.integer = static_cast<i32>(at - std::begin(enchantment::kNames));
+            break;
+        }
+        case Type::kIntRange: ok = parse_int_range(line, r.at, out.range, err); break;
+        case Type::kUuid: ok = parse_uuid_argument(line, r.at, out.uuid, err); break;
         case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
             GameType mode;
@@ -1088,6 +1112,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         const std::string_view suggestions =
             n.kind != Node::kArgument     ? std::string_view()
             : !n.offers.empty()           ? "minecraft:ask_server"
+            : n.type == Type::kStopwatch  ? "minecraft:ask_server"
             : n.type == Type::kSound      ? "minecraft:available_sounds"
             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
             // (A structure, a recipe and an advancement are asked for without the tree
@@ -1149,6 +1174,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kItemPredicate: p = put_varint(p, argument::kItemPredicate); break;
                 case Type::kIdentifier:
                 case Type::kStorage:
+                case Type::kStopwatch:
                 case Type::kSound: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kNbtCompound: p = put_varint(p, argument::kNbtCompoundTag); break;
                 case Type::kNbtTag: p = put_varint(p, argument::kNbtTag); break;
@@ -1175,6 +1201,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTimeMarker: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kAttribute: p = put_str(put_varint(p, argument::kResource), "minecraft:attribute"); break;
                 case Type::kDamageType: p = put_str(put_varint(p, argument::kResource), "minecraft:damage_type"); break;
+                case Type::kEnchantment: p = put_str(put_varint(p, argument::kResource), "minecraft:enchantment"); break;
+                case Type::kIntRange: p = put_varint(p, argument::kIntRange); break;
+                case Type::kUuid: p = put_varint(p, argument::kUuid); break;
                 case Type::kMobEffect: p = put_str(put_varint(p, argument::kResource), "minecraft:mob_effect"); break;
                 case Type::kStructure:
                     p = put_str(put_varint(p, argument::kResourceOrTagKey), "minecraft:worldgen/structure");
@@ -1280,7 +1309,7 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement ||
+                   n.type == Type::kAdvancement || n.type == Type::kStopwatch ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
@@ -1300,6 +1329,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kMobEffect) {
             for (const proto::gen::effect::Info& info : proto::gen::effect::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
+        } else if (n.type == Type::kEnchantment) {
+            for (const std::string_view name : proto::reg::enchantment::kNames)
+                if (suggests_resource(typed, name)) offer(start, name);
         } else if (n.type == Type::kObjective || n.type == Type::kTriggerObjective || n.type == Type::kTeam) {
             // ...suggest(Collection<String>): getObjectiveNames, getAllTeams (of the teams a client knows by itself, and does not
             // ask)
