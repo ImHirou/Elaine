@@ -344,11 +344,12 @@ bool Game::perform_command(State&& state, From&& source_of) {
         // performPrefixedCommand: a slash in front is no part of the command.
         std::string line = c->command;
         if (!line.empty() && line[0] == '/') line.erase(0, 1);
-        const bool succeeded = run_command(source, line).success;
+        const i32 succeeded = run_command(source, line, true).count;
         c = state();  // (what the command did may have moved the entries - or taken it away)
         if (!c) return true;
-        // (its callback: "if (success) successCount++" - of what the command itself may have set: a /setblock of its own block)
-        if (succeeded) c->success = java_add(c->success, 1);
+        // (its callback: "if (success) successCount++", once for each source of a line that has forked - of what the command
+        // itself may have set: a /setblock of its own block)
+        c->success = java_add(c->success, succeeded);
     }
     c->last_execution = c->update_last_execution ? now : -1;
     return true;

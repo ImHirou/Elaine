@@ -145,7 +145,7 @@ struct Game::Assorted::Scatter {
             // (Every number with its point: a whole one means the middle of its block. Without a turn it keeps the one it has.)
             char where[512];
             std::snprintf(where, sizeof where, " %.1f %.1f %.1f", x_, y, z_);
-            g.run_command(server, "tp " + text::uuid_string(t.uuid) + where);
+            g.do_command(server, "tp " + text::uuid_string(t.uuid) + where, server.level);
         }
         const double distance = targets.size() < 2 ? 0.0 : all / static_cast<double>(targets.size());
         return tr(teams ? "commands.spreadplayers.success.teams" : "commands.spreadplayers.success.entities")

@@ -189,11 +189,11 @@ TEST(CommandParse, WhatASourceMayNotUseIsNotThere) {
 
 // A line that goes on elsewhere (Brigadier's CommandNode.redirect): `execute run` at the root, `execute in
 // <dimension>` at `execute` again. What stands before the command that runs is in the steps, each node
-// saying what it does to the rest of the line (cmd::Chain) - the game's to act on.
+// saying what it does to the rest of the line (cmd::Onward) - the run's to act on.
 TEST(CommandParse, ALineGoesOnWhereItsNodeRedirects) {
     Registry r = vanilla_like();
-    r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
-    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
+    r.redirect("execute run", cmd::kGamemasters, "");
+    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", {cmd::Stage::kIn});
     EXPECT_EQ(read(r, "execute run list"), "ok");
     EXPECT_EQ(read(r, "execute in minecraft:the_nether run list uuids"), "ok");
     EXPECT_EQ(read(r, "execute in the_nether in minecraft:the_end run execute run tp @s 1 2 3"), "ok");
@@ -213,32 +213,28 @@ TEST(CommandParse, ALineGoesOnWhereItsNodeRedirects) {
     ASSERT_TRUE(p.run);
     ASSERT_EQ(p.steps.size(), 6u);
     const char* const names[] = {"execute", "in", "dimension", "run", "list", "uuids"};
-    const cmd::Chain chains[] = {cmd::kChainNone, cmd::kChainNone, cmd::kChainIn,
-                                 cmd::kChainRun,  cmd::kChainNone, cmd::kChainNone};
     for (usize i = 0; i < 6; ++i) {
         EXPECT_EQ(r.node_name(p.steps[i].node), names[i]) << i;
-        EXPECT_EQ(r.chain(p.steps[i].node), chains[i]) << i;
+        EXPECT_EQ(r.goes_on(p.steps[i].node), i == 2 || i == 3) << i;
+        EXPECT_EQ(r.onward(p.steps[i].node).stage, i == 2 ? cmd::Stage::kIn : cmd::Stage::kNothing) << i;
     }
     EXPECT_EQ(p.steps[2].value.text, "minecraft:the_nether");
-    EXPECT_EQ(r.continues_at(p.steps[2].node), r.find("execute"));
-    EXPECT_EQ(r.continues_at(p.steps[3].node), 0u);
-    EXPECT_EQ(r.continues_at(p.steps[4].node), p.steps[4].node);
     EXPECT_EQ(r.find("execute in <dimension:dimension>"), p.steps[2].node);
     EXPECT_EQ(r.find("execute at"), cmd::kNone);
 
     // A line that redirects is one path to a node with nothing behind it, and goes on at a node there is.
     std::string err;
-    EXPECT_FALSE(r.redirect("execute elsewhere", cmd::kGamemasters, "nowhere", cmd::kChainRun, err));
-    EXPECT_FALSE(r.redirect("execute (a|b)", cmd::kGamemasters, "execute", cmd::kChainRun, err));
-    EXPECT_FALSE(r.redirect("teleport", cmd::kGamemasters, "list", cmd::kChainRun, err));
+    EXPECT_FALSE(r.redirect("execute elsewhere", cmd::kGamemasters, "nowhere", {}, nullptr, err));
+    EXPECT_FALSE(r.redirect("execute (a|b)", cmd::kGamemasters, "execute", {}, nullptr, err));
+    EXPECT_FALSE(r.redirect("teleport", cmd::kGamemasters, "list", {}, nullptr, err));
     EXPECT_EQ(read(r, "execute elsewhere list"), "Incorrect argument for command @8");
 
     // The tree a client is sent: `run` goes on at the root, the dimension at `execute`; neither runs.
     base::ByteBuf out;
     Registry few;
     few.add("list", cmd::kAll, &nothing);
-    few.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
-    few.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
+    few.redirect("execute run", cmd::kGamemasters, "");
+    few.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", {cmd::Stage::kIn});
     few.encode_tree(cmd::kOwners, out);
     proto::Reader rd(out.data, out.len);
     rd.varint();

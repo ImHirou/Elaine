@@ -98,12 +98,13 @@ void cmd::Invocation::success(const text::Text& message, bool broadcast) {
     if (UNLIKELY(part != nullptr)) return part->said.emplace_back(message, broadcast), void();
     game.command_success(source, message, broadcast);
 }
-i32 cmd::Invocation::fail(const text::Text& message) {
+i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.handleError
     failed = true;
-    if (LIKELY(!part))
+    if (UNLIKELY(part != nullptr)) {
+        if (!part->has_fault) part->has_fault = true, part->fault = message;
+    } else if (!forked) {
         game.command_failure(source, message);
-    else if (!part->has_fault)
-        part->has_fault = true, part->fault = message;
+    }
     return 0;
 }
 
@@ -470,76 +471,6 @@ void Game::kick(u32 pi, const Text& reason) {
 }
 
 // ---------------------------------------------------------------------------- running a line
-
-// Commands.performCommand: read the line as this source may, then carry it out - or say what is wrong with it, and where. What it
-// came to is what its callback is told: a command block counts it. Where it goes on in another dimension that one stands still
-// for it, and all of it is done when this returns (server/commands/errands.cpp).
-Outcome Game::run_command(const cmd::Source& source, std::string_view line) {
-    // What a command has others hear and see is not counted against the player whose packet it came with (may_be_loud), be it
-    // typed or on a sign. What is counted is how often one is run: a line by detect_spam, a click by use_sign.
-    const u32 acting = std::exchange(acting_, kNone);
-    const entity::Handle who = acting < players_.size() ? ents_.handle(acting) : 0;
-    Outcome came;
-    {
-        const InOneGo run(*this);
-        came = run_line(source, line);
-    }
-    acting_ = ents_.resolve(who);  // (another row perhaps, or none: a command may take players out)
-    return came;
-}
-
-// The line read, and its source as the parts of /execute in front of the command leave it (`now`); `first`: the
-// first node of that command. False: it is no command - said to the source, `say`, as vanilla says it.
-bool Game::read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
-                     bool say) {
-    commands_.parse(line, source.level, parsed);
-    if (!parsed.run) {
-        if (!say) return false;
-        // Of /execute this server has `in` and `run`. A line that wants another part of it is told so in
-        // words of our own: to a client's eye it is no command at all (the tree it was sent has no such node).
-        if (parsed.any && parsed.error.cursor >= 0 &&
-            commands_.continues_at(parsed.steps.back().node) == commands_.find("execute")) {
-            const usize at = static_cast<usize>(parsed.error.cursor);
-            const std::string_view rest = at <= line.size() ? line.substr(at) : std::string_view();
-            const std::string_view word = rest.substr(0, rest.find(' '));
-            for (const std::string_view part :
-                 {"align", "anchored", "as", "at", "facing", "if", "on", "positioned", "rotated", "store", "summon", "unless"}) {
-                if (word != part) continue;
-                command_failure(source, Text::literal("/execute " + std::string(part) +
-                                                      " is not here yet: of /execute this server has 'in' and 'run'"));
-                return false;
-            }
-        }
-        command_failure(source, parsed.error.message);
-        if (parsed.error.cursor >= 0) command_failure(source, cmd::error_context(line, parsed.error.cursor));
-        return false;
-    }
-    // What stands before the command that runs: the redirects of /execute and what each does to the source
-    // (a ContextChain's modifiers, in their order). The command is given the nodes behind the last of them.
-    now = source;
-    first = 0;
-    for (usize i = 0; i < parsed.steps.size(); ++i) {
-        const cmd::Chain chain = commands_.chain(parsed.steps[i].node);
-        if (chain == cmd::kChainNone) continue;
-        first = i + 1;
-        if (chain != cmd::kChainIn) continue;
-        // DimensionArgument.getDimension: "Unknown dimension '%s'", when the line runs.
-        const std::string& name = parsed.steps[i].value.text;
-        const u32 to = there_.named(name);
-        if (to == kDimensionCount) {
-            if (say) command_failure(source, tr("argument.dimension.invalid").arg(name));
-            return false;
-        }
-        // CommandSourceStack.withLevel: the same level is no change; another moves where "~" is by what a
-        // block of the one is across in the other (DimensionType.getTeleportationScale), and not its height.
-        if (to == now.dimension) continue;
-        const double scale = type_of(kDimensions[now.dimension]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
-        now.x *= scale;
-        now.z *= scale;
-        now.dimension = static_cast<u8>(to);
-    }
-    return true;
-}
 
 // handleChatCommand / handleSignedChatCommand -> tryHandleChat, performUnsignedChatCommand /
 // performSignedChatCommand, detectCommandRateSpam.
@@ -3614,11 +3545,9 @@ void Game::init_commands() {
                                         "max <max:int(1)>", "visible <visible:bool>", "players [<targets:players>]"})
         r.add("bossbar set <id:boss_bar> " + std::string(what), cmd::kGamemasters, &C::bossbar);
     r.add("bossbar get <id:boss_bar> (value|max|visible|players)", cmd::kGamemasters, &C::bossbar);
-    // ExecuteCommand: of its parts, the two that say where the command behind them runs. `run` goes on at the
-    // root, `in <dimension>` at `execute` again - with the source's level changed (Game::run_command). The others
-    // (as, at, if, store, ...) are refused in words of our own, there.
-    r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
-    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
+    // ExecuteCommand: its stages are the run's (server/commands/execute.cpp)
+    r.redirect("execute run", cmd::kGamemasters, "");
+    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", {cmd::Stage::kIn});
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.

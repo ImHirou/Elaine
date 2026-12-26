@@ -42,6 +42,9 @@ struct Entry {
 
 struct Library {
     u32 version = 0;  // another for each that is made: whoever keeps something worked out of one compares it
+    // function-permission-level: what the lines of its functions may do. They were read with it, a macro's line is read with it
+    // when the function is called - and nobody asks again when a line runs, nor what whoever runs the function may do.
+    u8 level = 2;
     // Each sorted by its id.
     std::vector<Function> functions;
     std::vector<FunctionTag> function_tags;

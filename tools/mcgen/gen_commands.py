@@ -36,7 +36,9 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
                   "minecraft:scoreboard_slot", "minecraft:style",
                   # (/random's range, /fetchprofile's id)
-                  "minecraft:int_range", "minecraft:uuid"]
+                  "minecraft:int_range", "minecraft:uuid",
+                  # (/execute, /function)
+                  "minecraft:function", "minecraft:float_range", "minecraft:swizzle", "minecraft:heightmap", "minecraft:loot_predicate"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
@@ -84,7 +86,7 @@ def emit_command_data(header: str, d: Path, static_regs: dict, blocks_report: di
 
     args = static_regs["minecraft:command_argument_type"]["entries"]
     o.append("\nnamespace argument {  // minecraft:command_argument_type\n")
-    for name in ARGUMENT_TYPES:
+    for name in dict.fromkeys(ARGUMENT_TYPES):      # (each once, whoever has entered it twice)
         if name not in args:
             die(f"minecraft:command_argument_type has no {name}: read what the command tree should name instead")
         o.append(f"inline constexpr unsigned {_ident(name)} = {args[name]['protocol_id']};\n")

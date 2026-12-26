@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "base/log.hpp"
+#include "server/commands/kept_lines.hpp"
 
 namespace server {
 
@@ -72,19 +73,10 @@ bool Game::Gate::known(Game& g, std::string_view name, Profile& out) {
     return false;
 }
 
-bool Game::Gate::in_turn(const Game& g, const cmd::Parsed& parsed, usize first) {
-    if (first >= parsed.steps.size()) return false;
-    const std::string_view root = g.commands_.node_name(parsed.steps[first].node);
-    for (const std::string_view one : {"ban", "ban-ip", "banlist", "pardon", "pardon-ip", "whitelist", "op", "deop"})
-        if (root == one) return true;
-    return false;
-}
-
-std::string_view Game::Gate::stranger(Game& g, const cmd::Parsed& parsed, usize first) {
-    for (usize i = first; i < parsed.steps.size(); ++i) {
-        const cmd::Parsed::Step& s = parsed.steps[i];
-        if (!s.has_value || s.value.type != cmd::Type::kProfile || s.value.selector.uses_selector) continue;
-        const std::string_view name = s.value.selector.name;
+std::string_view Game::Gate::stranger(Game& g, const KeptLine& line) {
+    for (const cmd::Invocation::Step& s : line.steps) {
+        if (!s.value || s.value->type != cmd::Type::kProfile || s.value->selector.uses_selector) continue;
+        const std::string_view name = s.value->selector.name;
         Profile who;
         if (g.shared_.names().worth_asking(name) && !known(g, name, who)) return name;
     }
@@ -121,6 +113,7 @@ bool Game::Gate::still_may(Game& g, Held& held) {
         // (With none left it is no command to its player, who is told so - as of one that is typed behind the `/deop`.)
         LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", name.c_str(), held.line.c_str());
         source.level = level;
+        held.level = std::min(held.level, level);
     }
     // Nobody is there to be told what comes of it: that goes where the console's goes - to the log, and to the operators, under
     // the name of who typed it. (One that is in another dimension by now is told there: Game::told_in.)

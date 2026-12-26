@@ -13,6 +13,7 @@
 #include "proto/body_limits.hpp"
 #include "proto/packets.hpp"
 #include "server/commands/assorted.hpp"
+#include "server/commands/run.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
@@ -342,6 +343,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
+    run_ = std::make_unique<Run>(*this);
     // DedicatedServer.enforceSecureProfile is true only for a server that can check the keys
     // players sign their chat with. This one cannot yet, and says so rather than pretend.
     if (s.online_mode && s.enforce_secure_profile && dimension == kOverworldDimension)

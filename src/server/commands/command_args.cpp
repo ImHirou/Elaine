@@ -1464,6 +1464,13 @@ bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err)
     cursor = r.at;
     return true;
 }
+bool parse_float_range(std::string_view line, u32& cursor, Range& out, Error& err) {
+    Reader r{line, cursor};
+    out = {};
+    if (!read_range(r, false, false, out, err)) return false;
+    cursor = r.at;
+    return true;
+}
 
 // "Pattern.compile("^([-A-Fa-f0-9]+)")", then UUID.fromString of that.
 bool parse_uuid_argument(std::string_view line, u32& cursor, Uuid& out, Error& err) {

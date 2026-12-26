@@ -16,6 +16,7 @@
 #include "base/log.hpp"
 #include "server/commands/access.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/run.hpp"
 #include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
@@ -54,91 +55,6 @@ Game::ForAnother::~ForAnother() {
     const u32 row = pays_ ? g_.ents_.resolve(pays_) : kNone;
     g_.acting_ = acting_ == kNone ? kNone : row;  // (another row perhaps, or none)
     g_.set_payer(row == kNone ? 0 : pays_);
-}
-
-// A line that was read for another game, for as long as this lasts.
-struct Game::LineRead {
-    LineRead(Game& g, const LineThere& at) {
-        constexpr usize kKept = 4;
-        for (const std::unique_ptr<ReadLine>& r : g.lines_read_) {
-            if (r->uses != 0) continue;
-            if (r->level == at.level && r->version == g.commands_.version() && r->line == at.line) {
-                line = r.get();
-                line->uses = 1, line->last = ++g.line_reads_;
-                return;
-            }
-            if (!line || r->last < line->last) line = r.get();  // (the one that was used longest ago makes room)
-        }
-        if (!line || g.lines_read_.size() < kKept) line = g.lines_read_.emplace_back(std::make_unique<ReadLine>()).get();
-        line->last = ++g.line_reads_;
-        line->line = at.line;
-        line->level = at.level;
-        line->version = g.commands_.version();
-        line->uses = 1;
-        line->parsed = {};
-        g.commands_.parse(line->line, at.level, line->parsed);
-    }
-    ~LineRead() { --line->uses; }
-    LineRead(const LineRead&) = delete;
-    LineRead& operator=(const LineRead&) = delete;
-
-    ReadLine* line = nullptr;
-};
-
-// ---------------------------------------------------------------------------- the line's selectors
-
-// The selectors of a line in the order they stand in it, a message's own among them - the same count in every
-// game, which is what the lists go by that are handed from one to another. Whom a command is about and whom it only reads is its
-// argument's name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
-// players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
-// sends them there itself).
-void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
-    out.clear();
-    if (first >= parsed.steps.size()) return;
-    const std::string_view root = commands_.node_name(parsed.steps[first].node);
-    const bool lists_tags = root == "tag" && commands_.node_name(parsed.steps.back().node) == "list";
-    for (usize i = first; i < parsed.steps.size(); ++i) {
-        cmd::Parsed::Step& s = parsed.steps[i];
-        if (!s.has_value) continue;
-        switch (s.value.type) {
-            case cmd::Type::kEntity:
-            case cmd::Type::kEntities:
-            case cmd::Type::kPlayer:
-            case cmd::Type::kPlayers: {
-                const std::string_view name = commands_.node_name(s.node);
-                const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source") || root == "spreadplayers" || lists_tags;
-                out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
-                               s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
-                               root == "bossbar"});
-                out.back().tags = lists_tags;
-                if (root == "item" && name == "source")  // (its slots stand behind it)
-                    for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
-                        if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
-                break;
-            }
-            // GameProfileArgument.SelectorResult: who they are is all that is read of them, wherever each is. (One that is a name
-            // is no selector: whose it is, Game::Gate says.)
-            case cmd::Type::kProfile:
-                if (s.value.selector.uses_selector) out.push_back({&s.value.selector, true, false, false, true});
-                break;
-            case cmd::Type::kMessage:
-                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, false});
-                break;
-            // Whose scores: read, as a bar's players are. (A name is looked up where the line is run: Game::Scores::holders.)
-            case cmd::Type::kScoreHolder:
-            case cmd::Type::kScoreHolders:
-                if (s.value.selector.uses_selector || s.value.selector.by_uuid)
-                    out.push_back({&s.value.selector, false, false, false, true});
-                break;
-            // ...and those a text shows (Game::Scores::resolve).
-            case cmd::Type::kComponent:
-                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, true});
-                break;
-            default: break;
-        }
-    }
 }
 
 // Whether all the selector asks of a player is what the list of who is online says of one: then this game knows by itself whom
@@ -238,14 +154,6 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
         if (!Slots::pack(stacks, n.stacks, left)) break;
         left -= n.stacks.size();
     }
-}
-
-// The line is one that brings stacks from somewhere (`/item ... from`): what a game that has no part in that is told.
-bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
-    if (first >= parsed.steps.size() || commands_.node_name(parsed.steps[first].node) != "item") return false;
-    for (usize i = first; i < parsed.steps.size(); ++i)
-        if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
-    return false;
 }
 
 // Who is online and in no game just now - it waits for a portal's other side, or its traveller is in the mail - is in
@@ -374,30 +282,19 @@ void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
     }
 }
 void Game::find_there(Game& g, NamesThere& ask) {
-    const LineRead read(g, ask.at);
-    std::vector<LineSelector> selectors;
-    g.selectors_of(read.line->parsed, ask.at.first, selectors);
-    ask.named.resize(selectors.size());
-    for (usize i = 0; i < selectors.size(); ++i) g.name_here(selectors[i], *ask.at.source, ask.named[i]);
+    const KeptLines::Line line = g.run_->lines.find(ask.at.name);
+    if (!line) return;
+    ask.named.resize(line->selectors.size());
+    for (usize i = 0; i < line->selectors.size(); ++i) g.name_here(line->selectors[i], *ask.at.source, ask.named[i]);
 }
 
 // ---------------------------------------------------------------------------- running a line
 
-// Commands.performCommand: read and carried out, here and now - but for one about who may come in that names somebody only Mojang
-// knows, and any of those behind it: that is held (docs/conventions/access.md, "Lines that wait").
-Outcome Game::run_line(const cmd::Source& source, std::string_view line, bool asked) {
-    cmd::Parsed parsed;
-    cmd::Source now;
-    usize first = 0;
-    if (!read_line(source, line, parsed, now, first, true)) return {};
-    const bool in_turn = Gate::in_turn(*this, parsed, first);
-    if (UNLIKELY(in_turn) && !asked && waits_its_turn(source, line, parsed, first)) return {};
-    return carry_out({line, source.level, first, &now}, parsed, in_turn);
-}
-
-// True: the line waits, or its source was told that it cannot.
-bool Game::waits_its_turn(const cmd::Source& source, std::string_view line, const cmd::Parsed& parsed, usize first) {
-    const std::string_view stranger = Gate::stranger(*this, parsed, first);
+// A line about who may come in that names somebody only Mojang knows, and any of those behind it, is held (docs/conventions/
+// access.md, "Lines that wait"). True: it waits, or its source was told that it cannot. What waits is the command and who runs it
+// by then - what stands in front of it in its line, or in its function, is done.
+bool Game::waits_its_turn(const KeptLine& line, const cmd::Source& source) {
+    const std::string_view stranger = Gate::stranger(*this, line);
     if (held_.empty() && stranger.empty()) return false;
     Held held;
     if (source.told == cmd::Source::kPlayer)
@@ -408,7 +305,8 @@ bool Game::waits_its_turn(const cmd::Source& source, std::string_view line, cons
         return true;
     }
     held.source = source;
-    held.line = line;
+    held.line = line.name.words.substr(line.begins);
+    held.level = line.name.level;
     if (!stranger.empty()) {
         held.asked = stranger;
         // (One question for one name, however many lines wait for it.)
@@ -430,26 +328,27 @@ struct Game::Saying {
     std::vector<Said>* const before_;
 };
 
-// The command of a line whose source is known: where whom it is about are, each game on its own - in the order of the dimensions,
-// MinecraftServer.getAllLevels - or, if it is about nobody by name, where its level is. What it is about may also be who runs it
-// (Commands::self), and only the handler knows that: one that finds its source's entity elsewhere has done nothing yet, and is
-// run there.
-// `here_alone`: it is about what the server has one of, whatever its level, and this game does it.
-Outcome Game::carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alone) {
-    const cmd::Source& source = *at.source;
-    std::vector<LineSelector> selectors;
-    selectors_of(parsed, at.first, selectors);
-    const u32 level = here_alone ? dimension_ : source.dimension;
+// The command at the end of a line, for one source: where whom it is about are, each game on its own - in the order of the
+// dimensions, MinecraftServer.getAllLevels - or, if it is about nobody by name, where its level is. What it is about may also be
+// who runs it (Commands::self), and only the handler knows that: one that finds its source's entity elsewhere has done nothing
+// yet, and is run there. A line about who may come in is about what the server has one of, whatever its level, and this game does
+// it.
+Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted) {
+    const u32 level = line.in_turn ? dimension_ : source.dimension;
     // Who may do no more than anybody has no dimension stand still for it, or everybody could (dimensions.md: "a dimension that
     // falls behind falls behind alone"): whom a name means is what the list of who is online says, and who is elsewhere is told
     // by mail (Commands::msg).
     const bool waits = source.level >= cmd::kGamemasters;
+    std::vector<LineSelector> as_listed;
+    if (UNLIKELY(!waits)) {
+        as_listed = line.selectors;
+        for (LineSelector& s : as_listed) s.listed = true, s.about = false;
+    }
+    const std::vector<LineSelector>& selectors = waits ? line.selectors : as_listed;
     u32 ask = 0;
-    for (LineSelector& s : selectors)
-        if (LIKELY(waits))
-            ask |= asks(*s.sel, source, s.players_only, s.listed);
-        else
-            s.listed = true, s.about = false;
+    if (LIKELY(waits))
+        for (const LineSelector& s : selectors) ask |= asks(*s.sel, source, s.players_only, s.listed);
+    const LineThere at{line.name, &source, forked, wanted};
     DeedThere deed;
     deed.at = at;
     std::vector<cmd::NamedList> named;
@@ -470,24 +369,27 @@ Outcome Game::carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alon
         if (about != 0) acting = about;
     }
     const auto not_there = [&] {
-        command_failure(source, Text::literal("That dimension does not tick: no command is run there"));
+        if (!forked) command_failure(source, Text::literal("That dimension does not tick: no command is run there"));
         return Outcome{};
     };
     const auto done_in = [&](u32 d) {
         bool there = true;
         if (LIKELY(d == dimension_)) {
             const Saying list(*this, deed.said);
-            act(parsed, selectors, deed);
+            act(line, selectors, deed);
         } else {
             there = have(d, &do_there, deed);
         }
         if (UNLIKELY(!deed.said.empty())) say_all(deed.said);
+        // (What it has begun comes behind it: in this game's run - or, where this one acts for another itself, in that one's.)
+        for (Begun& b : deed.begun) run_->begin(std::move(b));
+        deed.begun.clear();
         return there;
     };
     // What the line takes from somewhere for everybody it is given to is found once, where its level is: what is wrong with it is
     // said once, and what a modifier draws is drawn once.
     StacksThere stacks;
-    if (UNLIKELY(acting != bit(level)) && brings_stacks(parsed, at.first)) {
+    if (UNLIKELY(acting != bit(level)) && line.brings_stacks) {
         stacks.at = at;
         stacks.named = &named;
         if (!have(level, &stacks_there, stacks)) return not_there();
@@ -515,17 +417,12 @@ Outcome Game::carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alon
         done_in(d);  // (it was there a moment ago, to say whom the line names)
         if (deed.came.success) all.success = true, all.result = java_add(all.result, deed.came.result);
     }
-    return say_parts(source, parts, all);
+    return say_parts(source, parts, all, forked);
 }
 
 // What a handler is given: the nodes of the line, whom its selectors name, and what the line brings.
-cmd::Invocation Game::invocation(const cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, const DeedThere& deed) {
-    cmd::Invocation in{*this, *deed.at.source, parsed.user, deed.at.line, {}, false, false, {}};
-    in.steps.reserve(parsed.steps.size() - deed.at.first);
-    for (usize i = deed.at.first; i < parsed.steps.size(); ++i) {
-        const cmd::Parsed::Step& s = parsed.steps[i];
-        in.steps.push_back({std::string(commands_.node_name(s.node)), s.has_value ? &s.value : nullptr});
-    }
+cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSelector>& selectors, const DeedThere& deed) {
+    cmd::Invocation in{*this, *deed.at.source, line.user, line.name.words, line.steps, false, deed.at.forked, deed.at.wanted, {}};
     if (deed.named && deed.named->size() == selectors.size())
         for (usize i = 0; i < selectors.size(); ++i) in.lists.push_back({selectors[i].sel, &(*deed.named)[i]});
     in.part = deed.part;
@@ -534,37 +431,36 @@ cmd::Invocation Game::invocation(const cmd::Parsed& parsed, const std::vector<Li
 }
 
 // The handler, here: on those of whom the command is about that are.
-void Game::act(cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, DeedThere& deed) {
-    cmd::Invocation in = invocation(parsed, selectors, deed);
+void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed) {
+    cmd::Invocation in = invocation(line, selectors, deed);
     const entity::Handle was = std::exchange(running_as_, deed.at.source->entity);
-    const i32 result = parsed.run(in);
+    const i32 result = line.run(in);
     running_as_ = was;
     deed.away = in.away && !in.failed;
     if (!in.failed && !in.away) deed.came = {true, result};
 }
 void Game::do_there(Game& g, DeedThere& deed) {
-    const LineRead read(g, deed.at);
-    std::vector<LineSelector> selectors;
-    g.selectors_of(read.line->parsed, deed.at.first, selectors);
+    const KeptLines::Line line = g.run_->lines.find(deed.at.name);
+    if (!line) return;
     const Saying list(g, deed.said);
-    g.act(read.line->parsed, selectors, deed);
+    const Run::ForAnother run(*g.run_, deed.begun);
+    g.act(*line, line->selectors, deed);
 }
 void Game::stacks_there(Game& g, StacksThere& ask) {
-    const LineRead read(g, ask.at);
-    std::vector<LineSelector> selectors;
-    g.selectors_of(read.line->parsed, ask.at.first, selectors);
+    const KeptLines::Line line = g.run_->lines.find(ask.at.name);
+    if (!line) return;
     const Saying list(g, ask.said);
     DeedThere deed;
     deed.at = ask.at;
     deed.named = ask.named;
-    cmd::Invocation in = g.invocation(read.line->parsed, selectors, deed);
+    cmd::Invocation in = g.invocation(*line, line->selectors, deed);
     ask.found = g.line_stacks(in, ask.stacks);
 }
 
 // What several games did of one line, said as one: of one by its name - as the game that has it wrote it -, of more by their
 // number; of none, the command's failure where it has one. What is wrong with the line itself is said once, and so is what each
-// of them says in the same words.
-Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came) {
+// of them says in the same words. (`forked`: what is wrong is said to nobody.)
+Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked) {
     std::vector<std::vector<u8>> words;
     base::ByteBuf buf;
     for (const cmd::Part& p : parts) {
@@ -591,12 +487,12 @@ Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts
         amount = java_add(amount, p.amount);
     }
     if (first && count == 0 && !fault && (first->has_failed || (amount == 0 && first->has_none))) {
-        command_failure(source, amount == 0 && first->has_none ? first->none : first->failed);
+        if (!forked) command_failure(source, amount == 0 && first->has_none ? first->none : first->failed);
         return {};
     }
     if (first && (count != 0 || !fault))
         command_success(source, count == 1 ? one->single : first->multiple.fill(static_cast<i32>(count), amount), true);
-    if (fault) command_failure(source, fault->fault);
+    if (fault && !forked) command_failure(source, fault->fault);
     return fault && first && count == 0 ? Outcome{} : came;
 }
 
@@ -645,7 +541,7 @@ void Game::run_held() {
         if (held_.front().question != 0 && !shared_.names().answered(held_.front().question)) return;
         Held held = std::move(held_.front());
         held_.erase(held_.begin());
-        if (Gate::still_may(*this, held)) run_line(held.source, held.line, true);
+        if (Gate::still_may(*this, held)) do_command(held.source, held.line, held.level);
     }
 }
 
@@ -662,13 +558,11 @@ void Game::run_last_lines() {
     const InOneGo whole(*this);
     const auto last = [&](const cmd::Source& source, std::string_view line) {
         if (line.starts_with('/')) line.remove_prefix(1);
-        cmd::Parsed parsed;
-        cmd::Source now;
-        usize first = 0;
-        if (!read_line(source, line, parsed, now, first, false)) return not_done(source, line);
-        if (first < parsed.steps.size() && commands_.node_name(parsed.steps[first].node) == "stop") return;
-        if (Gate::in_turn(*this, parsed, first))
-            run_line(source, line);
+        cmd::Error why;
+        const KeptLines::Line read = run_->lines.read(line, source.level, why);
+        if (read && read->steps[0].name == "stop") return;
+        if (read && read->in_turn)
+            run_command(source, line);
         else
             not_done(source, line);
     };
@@ -680,13 +574,12 @@ void Game::run_last_lines() {
     held.swap(held_);
     for (Held& h : held) {
         if (!Gate::still_may(*this, h)) continue;
-        cmd::Parsed parsed;
-        cmd::Source now;
-        usize first = 0;
-        if (read_line(h.source, h.line, parsed, now, first, false) && !Gate::stranger(*this, parsed, first).empty())
+        cmd::Error why;
+        const KeptLines::Line read = run_->lines.read(h.line, h.level, why);
+        if (read && !Gate::stranger(*this, *read).empty())
             not_done(h.source, h.line);
         else
-            run_line(h.source, h.line, true);
+            do_command(h.source, h.line, h.level);
     }
     say_too_late();
 }

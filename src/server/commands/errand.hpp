@@ -3,9 +3,9 @@
 //
 // A line is carried out by the game it began in, and vanilla does it for the whole server: its level may be another dimension
 // (`execute in`), and whom its selectors name may be anywhere (EntitySelector.findEntities walks every level). No game reads
-// another's entities. So the others stand still for as long as the line takes (server/floor.hpp), and the game that has it asks
-// them, one after the other and each at once - every game has the same commands, reads the same line and comes to the same
-// handler:
+// another's entities. So the others stand still for as long as the run takes (server/floor.hpp), and the game that has it asks
+// them, one after the other and each at once - every game has the same commands, has read the same line (KeptLines) and comes to
+// the same handler:
 //
 //   NamesThere   whom do the line's selectors name there?
 //   StacksThere  what does the line take from there, for everybody it is given to (`/item ... from`)?
@@ -26,6 +26,10 @@
 
 namespace server {
 
+namespace packs {
+struct Library;
+}
+
 using cmd::Named;
 using cmd::NamedList;
 
@@ -33,6 +37,8 @@ using cmd::NamedList;
 struct Outcome {
     bool success = false;
     i32 result = 0;
+    // Of a line that forks its callback is told once for each source: how often it was a success (BaseCommandBlock.successCount).
+    i32 count = 0;
 };
 
 // What somebody is told who is not here: which of CommandSourceStack's sends it was, of which source.
@@ -54,13 +60,29 @@ struct Said {
     text::Text target = {};
 };
 
-// The line as every game reads it by itself, and the source the command in it is run by: what the parts of `/execute` in front of
-// that made of who began it.
+// Which line it is: what one game calls it by to another, which has read it as well, or does now (KeptLines::find). Good while
+// the one that says it stands and waits.
+struct LineName {
+    std::string_view words;  // without the slash
+    u8 level = 0;            // the permission it is read with
+    // Of a function: the packs' version it is of, and its place there. Null: of none, or filled in - then its words are its name.
+    const packs::Library* library = nullptr;
+    u32 function = 0, number = 0;
+};
+// The line as every game has it, and the source the command at its end is run by: what the stages in front of that made of who
+// began it.
 struct LineThere {
-    std::string_view line;  // without the slash
-    u8 level = 0;           // the permission it is read with
-    usize first = 0;        // the first node of the command (Parsed::steps)
+    LineName name;
     const cmd::Source* source = nullptr;
+    bool forked = false, wanted = false;  // (Invocation's)
+};
+
+// A line or a function that something begins while a command runs: it comes behind that command and in front of what waits
+// (Commands.executeCommandInContext, where a context is there already) - in the queue of the game that has the run.
+struct Begun {
+    cmd::Source source;
+    std::string what;  // the line without its slash, or the function's identifier
+    bool function = false;
 };
 
 struct NamesThere {
@@ -86,6 +108,7 @@ struct DeedThere {
     Outcome came;
     bool away = false;  // it is about who runs it, who is in another dimension than its level: nothing was done
     std::vector<Said> said;
+    std::vector<Begun> begun;
 };
 
 }  // namespace server

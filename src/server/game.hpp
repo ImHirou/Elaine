@@ -106,6 +106,8 @@ struct Drop;
 namespace pickup {
 struct Bases;
 }  // namespace pickup
+struct KeptLine;  // (server/commands/kept_lines.hpp)
+struct LineSelector;
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -3937,8 +3939,14 @@ class Game {
     // ---- commands (server/commands/commands.cpp)
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
-    Outcome run_command(const cmd::Source& source, std::string_view line);
+    // `wanted`: somebody asks what it comes to, which is what this returns then - unless another command runs this one: it comes
+    // behind that, and nothing is known of it yet (server/commands/run.cpp).
+    Outcome run_command(const cmd::Source& source, std::string_view line, bool wanted = false);
+    Outcome do_command(const cmd::Source& source, std::string_view words, u8 level);
+    void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
     void run_console();
+    struct Run;  // ...the lines it has read, and the run that is under way (server/commands/run.hpp)
+    std::unique_ptr<Run> run_;
 
     // ---- what is done in several dimensions as one (server/floor.hpp)
     // The other games that this one needs stand still for as long as one of these is there: a command line is one, and so is
@@ -3989,25 +3997,12 @@ class Game {
     };
 
     // ---- a line, and what of it is another dimension's (server/commands/errands.cpp; server/commands/errand.hpp says how)
-    // One selector of a line, as its place in the line has it.
-    struct LineSelector {
-        cmd::Selector* sel = nullptr;
-        bool players_only = false;  // EntityArgument.getPlayer, getPlayers
-        bool single = false;        // ...getEntity, getPlayer: more than one is an error
-        // The command is about whom it names: it is run where they are. Else it reads them - where a destination
-        // stands, the names in a message - and whoever runs it is handed that (cmd::Named).
-        bool about = false;
-        // It reads no more of them than who they are, and what the roster knows of who is between two games does (name_listed).
-        bool listed = false;
-        // The line takes stacks from whom it names (`/item ... from entity`): out of which of their slots.
-        const SlotSource* from = nullptr;
-        bool tags = false;  // ...or reads the tags of whom it names (`/tag ... list`)
-    };
-    // A line about who may come in (Gate::in_turn) that waits for Mojang to say whose a name is, or behind one that does: they
-    // are run in the order they were typed, whoever typed them.
+    // A line about who may come in (KeptLine::in_turn) that waits for Mojang to say whose a name is, or behind one that does:
+    // they are run in the order they were typed, whoever typed them.
     struct Held {
         cmd::Source source;
         std::string line;
+        u8 level = 0;      // what it is read with
         u64 question = 0;  // what was asked (Names::ask), and of whom; 0: nothing, it stands behind another
         std::string asked;
         // Who typed it, wherever that player is by now; nobody: the console, a command block.
@@ -4015,24 +4010,18 @@ class Game {
         Uuid address{};  // ...and from where it played: that may be banned by the time it has gone
         std::string name;
     };
-    bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
-                   bool say);
-    void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
-    // `asked`: whom it names has been asked for (Held::question), and is not again.
-    Outcome run_line(const cmd::Source& source, std::string_view line, bool asked = false);
-    bool waits_its_turn(const cmd::Source& source, std::string_view line, const cmd::Parsed& parsed, usize first);
-    Outcome carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alone);
-    void act(cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, DeedThere& deed);
-    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came);
+    bool waits_its_turn(const KeptLine& line, const cmd::Source& source);
+    Outcome carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted);
+    void act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed);
+    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
     cmd::Named named(u32 row) const;
     void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
     void name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
                          std::vector<cmd::NamedList>& named);
-    bool brings_stacks(const cmd::Parsed& parsed, usize first) const;
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
-    cmd::Invocation invocation(const cmd::Parsed& parsed, const std::vector<LineSelector>& selectors, const DeedThere& deed);
+    cmd::Invocation invocation(const KeptLine& line, const std::vector<LineSelector>& selectors, const DeedThere& deed);
     void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     // ...and what another game has this one do of it.
@@ -4040,18 +4029,6 @@ class Game {
     static void stacks_there(Game& g, StacksThere& ask);
     static void do_there(Game& g, DeedThere& deed);
     static void say_there(Game& g, Said& said);
-    // The lines that others had read here: one comes twice as a rule, for whom it names and for what it does to them.
-    struct ReadLine {
-        std::string line;
-        u8 level = 0;
-        u32 version = 0;  // Registry::version
-        u32 uses = 0;     // somebody goes by it now
-        u64 last = 0;     // ...and when anybody did last (line_reads_)
-        cmd::Parsed parsed;
-    };
-    u64 line_reads_ = 0;
-    struct LineRead;
-    std::vector<std::unique_ptr<ReadLine>> lines_read_;
     // What a source is told that is in another dimension. While a command runs it is put here, and said behind the command: a
     // handler waits for nobody. Null: no command runs, and it is owed (say_owed) until the loop comes to where commands are run.
     std::vector<Said>* saying_ = nullptr;
