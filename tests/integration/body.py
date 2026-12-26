@@ -61,18 +61,30 @@ class _Tables:
             self.shapes.append((ys if full else [], [(xs[x], ys[y], zs[z], xs[x + 1], ys[y + 1], zs[z + 1]) for x, y, z in full]))
         self.materials = [(float(a), float(b), float(c), float(d), int(flags, 16), inside) for a, b, c, d, flags, inside in
                           re.findall(r"\{([\d.]+)f, ([\d.]+)f, ([\d.]+)f, ([\d.]+)f, 0x([0-9A-Fa-f]+), (kInside\w+),", numbers("kMaterials"))]
+        boxes = [tuple(float(v) for v in row.split(",")) for row in
+                 re.findall(r"\{([^{}]+)\}", re.search(r"kMovedBoxes\[\d+\]\[6\] = \{(.*?)\};", text).group(1))]
+        states, of = ([int(v) for v in re.search(name + r"\[\d+\] = \{(.*?)\};", text).group(1).split(",")] for name in ("kMovedStates", "kMovedBoxOf"))
+        self.moved = {state: boxes[box] for state, box in zip(states, of)}      # x0 x1 y0 y1 z0 z1
         self.cube = next(i for i, (_, boxes) in enumerate(self.shapes) if boxes == [(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)])
 
     def material(self, state: int) -> tuple:
         """friction, speed factor, jump factor, bounce, flags, kInside*"""
         return self.materials[self.state[state] >> 3]
 
-    def shape(self, state: int) -> tuple | None:
-        """Its y coordinates and its boxes; None: nothing stands there. (A bamboo stem and a speleothem, whose place in their cell
-        hangs on where that is, are in nobody's fixture.)"""
+    def is_cube(self, state: int) -> bool:
+        return int.from_bytes(self.collision[2 * state:2 * state + 2], "little") == self.cube
+
+    def shape(self, state: int, x: int, z: int) -> tuple | None:
+        """Its y coordinates and its boxes; None: nothing stands there."""
         number = int.from_bytes(self.collision[2 * state:2 * state + 2], "little")
-        if number == 0xFFFF:
-            raise ValueError(f"the shape of state {state} hangs on where it stands")
+        if number == 0xFFFF:        # bamboo, a speleothem: BlockState.getOffset, by where it stands (Mth.getSeed(x, 0, z))
+            b = self.moved[state]
+            wraps = lambda v, bits: (v + (1 << bits - 1)) % (1 << bits) - (1 << bits - 1)       # noqa: E731
+            seed = wraps(x * 3129871, 32) ^ wraps(z * 116129781, 64)
+            seed = wraps(seed * seed * 42317861 + seed * 11, 64) >> 16
+            most = 0.25 if b[1] - b[0] < 0.2 else 0.125
+            dx, dz = (max(-most, min((f32((seed >> at & 15) / 15.0) - 0.5) * 0.5, most)) for at in (0, 8))
+            return [b[2], b[3]], [(b[0] + dx, b[2], b[4] + dz, b[1] + dx, b[3], b[5] + dz)]
         return self.shapes[number] if self.shapes[number][1] else None
 
 
@@ -100,6 +112,7 @@ class Blocks:
     def __init__(self, block):
         self.block = block
         self.walls: list[tuple] = []        # the boxes of who is a wall himself: a boat, a shulker
+        self.water: tuple = ()              # the states that are a source of water (all the water that a body knows)
 
     def shapes(self, box: tuple, who: "Body | None" = None) -> list:
         """BlockCollisions: (its y coordinates, its boxes) of every shape that `box` meets, where they stand."""
@@ -110,7 +123,7 @@ class Blocks:
                     state = self.block((x, y, z))
                     if not state:
                         continue
-                    shape = self.shape_of(state, y, who)
+                    shape = self.shape_of(state, (x, y, z), who)
                     if shape is None:
                         continue
                     boxes = [moved(b, x, y, z) for b in shape[1]]
@@ -118,7 +131,8 @@ class Blocks:
                         out.append(([v + y for v in shape[0]], boxes))
         return out
 
-    def shape_of(self, state: int, y: int, who: "Body | None") -> tuple | None:
+    def shape_of(self, state: int, at: tuple, who: "Body | None") -> tuple | None:
+        x, y, z = at
         _, _, _, _, flags, inside = TABLES.material(state)
         if inside == "kInsidePowderSnow":   # PowderSnowBlock.getCollisionShape
             if who is None:
@@ -130,7 +144,7 @@ class Blocks:
         if flags & ASKED_SHAPE and who is not None:     # ScaffoldingBlock's
             if who.sneaks or not who.pos[1] > y + 1.0 - 9.999999747378752e-06:
                 return None                 # (but for the floor of a piece that hangs, which nobody here stands on)
-        return TABLES.shape(state)
+        return TABLES.shape(state, x, z)
 
 
 def slide(shapes: list, box: tuple, axis: int, d: float) -> float:
@@ -162,20 +176,27 @@ def stopped(shapes: list, box: tuple, way: tuple) -> tuple:
 
 # ----------------------------------------------------------------------------- the client's body
 
-class Body:
-    """`wide`, `tall`, `step`: a player's (EntityTypes.PLAYER, the attribute step_height) - or those of what it steers, which goes by the
-    same rules."""
+# Avatar.POSES, of who is on foot: how high it is, and where its eyes are.
+STANDS, CROUCHES, LIES = ((f32(tall), f32(eyes)) for tall, eyes in ((1.8, 1.62), (1.5, 1.27), (0.6, 0.4)))
 
-    def __init__(self, blocks: Blocks, pos: tuple, wide: float = 0.6, tall: float = 1.8, step: float = 0.6):
+
+class Body:
+    """`wide`, `step`: a player's (EntityTypes.PLAYER, the attribute step_height) - or those of what it steers, which goes by the
+    same rules, and is as `tall` as it is: a player is by its pose."""
+
+    def __init__(self, blocks: Blocks, pos: tuple, wide: float = 0.6, tall: float | None = None, step: float = 0.6):
         self.blocks = blocks
-        self.half, self.tall, self.step = f32(f32(wide) / 2.0), f32(tall), f32(step)
+        self.half, self.step = f32(f32(wide) / 2.0), f32(step)
+        self.poses = tall is None
+        self.pose = STANDS if tall is None else (f32(tall), f32(f32(tall) * f32(0.85)))
+        self.swims = self.eyes_in_water = False         # Entity.isSwimming, isEyeInFluid
         self.pos = [float(v) for v in pos]
         self.vel = [0.0, 0.0, 0.0]
         self.yaw = 0.0
         self.on_ground = False
         self.fell = 0.0                 # Entity.fallDistance, as far as powder snow asks
         self.stuck = None               # stuckSpeedMultiplier
-        self.beside = False             # horizontalCollision
+        self.beside = self.said_beside = False      # horizontalCollision, and as it was last said
         self.under = None               # mainSupportingBlockPos
         self.delay = 0                  # noJumpDelay
         self.in_snow = self.was_in_snow = False
@@ -191,7 +212,41 @@ class Body:
 
     @property
     def height(self) -> float:
-        return 1.5 if self.sneaks else self.tall        # (Avatar.POSES: who sneaks crouches)
+        return self.pose[0]
+
+    def _has_room(self, pose: tuple) -> bool:
+        """Player.canPlayerFitWithinBlocksAndEntitiesWhen"""
+        x, y, z = self.pos
+        w = self.half
+        return not self.blocks.shapes((x - w + EPS, y + EPS, z - w + EPS, x + w - EPS, y + pose[0] - EPS, z + w - EPS), self)
+
+    def take_pose(self) -> None:
+        """Player.updatePlayerPose, the last thing of its tick: what it would be in, or crouching if that has no room, or lying."""
+        if not self.poses or not self._has_room(LIES):
+            return
+        wants = LIES if self.swims else CROUCHES if self.sneaks else STANDS
+        self.pose = wants if self._has_room(wants) else CROUCHES if self._has_room(CROUCHES) else LIES
+
+    def water(self) -> tuple[float, bool]:
+        """EntityFluidInteraction.update: how deep it is in water that stands, and whether its eyes are."""
+        x, y, z = self.pos
+        w = self.half - 0.001
+        deep, eyes = 0.0, y + self.pose[1]
+        for by in range(math.floor(y + 0.001), math.ceil(y + self.height - 0.001)):
+            for bx in range(math.floor(x - w), math.ceil(x + w)):
+                for bz in range(math.floor(z - w), math.ceil(z + w)):
+                    if not self._is_water(bx, by, bz):
+                        continue
+                    top = by + (1.0 if self._is_water(bx, by + 1, bz) else f32(8.0 / 9.0))
+                    if top >= y + 0.001:
+                        deep = max(deep, top - y)
+        x, by, z = math.floor(x), math.floor(eyes), math.floor(z)
+        above = self.blocks.block((x, by + 1, z)) or 0      # (getHeightForCamera: under a sturdy face water is as high as its block)
+        whole = above in self.blocks.water or above and TABLES.is_cube(above)
+        return deep, self._is_water(x, by, z) and bool(whole or eyes <= by + f32(8.0 / 9.0))
+
+    def _is_water(self, x: int, y: int, z: int) -> bool:
+        return self.blocks.block((x, y, z)) in self.blocks.water
 
     def box(self, pos=None) -> tuple:
         x, y, z = pos or self.pos
@@ -223,7 +278,7 @@ class Body:
                 for y in range(math.floor(area[1]) - 1, math.floor(area[4]) + 2):
                     for x in range(math.floor(area[0]) - 1, math.floor(area[3]) + 2):
                         state = self.blocks.block((x, y, z))
-                        shape = self.blocks.shape_of(state, y, self) if state else None
+                        shape = self.blocks.shape_of(state, (x, y, z), self) if state else None
                         if shape and any(meet(moved(b, x, y, z), area) for b in shape[1]):
                             far = (x + 0.5 - self.pos[0]) ** 2 + (y + 0.5 - self.pos[1]) ** 2 + (z + 0.5 - self.pos[2]) ** 2
                             if best is None or (far, -y, -z, -x) < best[0]:
@@ -306,7 +361,20 @@ class Body:
         return f32(inside[1]) if inside[1] != 1.0 else f32(TABLES.material(self.on_pos(0.500001))[1])
 
     def tick(self) -> None:
-        """LivingEntity.aiStep, with LocalPlayer.applyInput in it."""
+        """A tick of LocalPlayer's: baseTick (updateFluidInteraction, updateSwimming), aiStep with applyInput in it, updatePlayerPose. (Who
+        sprints goes on: what stops a sprint is no matter of where one goes.)"""
+        under = self.eyes_in_water      # (isUnderWater goes by what the tick before found: wasEyeInWater)
+        deep, self.eyes_in_water = self.water() if self.blocks.water else (0.0, False)
+        wet = deep > 0
+        if wet:
+            self.fell = 0.0
+        self.swims = self.poses and self.sprints and wet and (self.swims or under and self._is_water(*(math.floor(v) for v in self.pos)))
+        # "crouching = !flying && !isSwimming() && !isPassenger() && canPlayerFit...(CROUCHING) && (isShiftKeyDown() || ...!canPlayerFit...(STANDING))"
+        slowly = self.sneaks
+        if self.poses and not self.swims:
+            slowly = (self._has_room(CROUCHES) and (self.sneaks or not self._has_room(STANDS))) or self.pose is LIES and not wet
+        if wet and self.sneaks:         # goDownInWater
+            self.vel[1] -= 0.03999999910593033
         self.delay = max(self.delay - 1, 0)
         if self.vel[0] ** 2 + self.vel[2] ** 2 < 9.0e-6:
             self.vel[0] = self.vel[2] = 0.0
@@ -316,14 +384,16 @@ class Body:
         length = math.hypot(self.left, self.forward)
         xxa = zza = 0.0
         if length:
-            each = f32(0.98) * (f32(0.3) if self.sneaks else 1.0)
+            each = f32(0.98) * (f32(0.3) if slowly else 1.0)
             x, z = self.left / length, self.forward / length
             reach = math.sqrt(1.0 + (min(abs(x), abs(z)) / max(abs(x), abs(z))) ** 2)
             most = min(f32(length * each * reach), 1.0)
             xxa, zza = f32(x * most), f32(z * most)
         if not self.jumps:
             self.delay = 0
-        elif self.on_ground and self.delay == 0:
+        elif wet and (not self.on_ground or deep > 0.4):        # jumpInLiquid
+            self.vel[1] += 0.03999999910593033
+        elif (self.on_ground or wet) and self.delay == 0:
             inside, below = TABLES.material(self.state(*self.pos))[2], TABLES.material(self.on_pos(0.500001))[2]
             power = f32(f32(0.42) * f32(inside if inside != 1.0 else below))
             self.vel[1] = max(power, self.vel[1])
@@ -332,13 +402,15 @@ class Body:
                 self.vel[0] += -sin(angle) * 0.2
                 self.vel[2] += cos(angle) * 0.2
             self.delay = 10
-        # travelInAir
-        friction = f32(TABLES.material(self.on_pos(0.500001))[0]) if self.on_ground else 1.0
-        speed = f32(self.speed * 1.2999999523162842) if self.sprints else f32(self.speed)
-        if not self.on_ground:
-            speed = f32(0.025999999) if self.sprints else f32(0.02)
-        elif friction > 0.6000000238418579:
-            speed = f32(speed * f32(f32(0.21600002) / f32(f32(friction * friction) * friction)))
+        if wet:
+            self._travels_in_water(xxa, zza)
+        else:
+            self._travels_in_air(xxa, zza)
+        self._blocks_act()
+        self.take_pose()
+
+    def _pushes(self, xxa: float, zza: float, speed: float) -> None:
+        """Entity.moveRelative"""
         if xxa or zza:
             size = xxa * xxa + zza * zza
             if size > 1:
@@ -347,6 +419,34 @@ class Body:
             s, c = sin(angle), cos(angle)
             self.vel[0] += xxa * speed * c - zza * speed * s
             self.vel[2] += zza * speed * c + xxa * speed * s
+
+    def _travels_in_water(self, xxa: float, zza: float) -> None:
+        """Player.travel (who swims goes where it looks: level), LivingEntity.travelInWater, jumpOutOfFluid"""
+        if self.swims:
+            self.vel[1] += (0.0 - self.vel[1]) * 0.06
+        was = self.pos[1]
+        self._pushes(xxa, zza, f32(0.02))
+        self.move()
+        if self.beside and self.climbs():
+            self.vel[1] = 0.2
+        slowed = f32(0.9) if self.sprints else f32(0.8)
+        self.vel = [self.vel[0] * slowed, self.vel[1] * 0.800000011920929, self.vel[2] * slowed]
+        if not self.sprints:            # getFluidFallingAdjustedMovement
+            self.vel[1] -= 0.08 / 16.0
+        if self.beside:                 # isFree: no block there and nothing wet
+            box = moved(self.box(), self.vel[0], self.vel[1] + 0.6000000238418579 - self.pos[1] + was, self.vel[2])
+            cells = [range(math.floor(box[a]), math.ceil(box[a + 3])) for a in range(3)]
+            if not self.blocks.shapes(box, self) and not any(self._is_water(x, y, z) for x in cells[0] for y in cells[1] for z in cells[2]):
+                self.vel[1] = 0.30000001192092896
+
+    def _travels_in_air(self, xxa: float, zza: float) -> None:
+        friction = f32(TABLES.material(self.on_pos(0.500001))[0]) if self.on_ground else 1.0
+        speed = f32(self.speed * 1.2999999523162842) if self.sprints else f32(self.speed)
+        if not self.on_ground:
+            speed = f32(0.025999999) if self.sprints else f32(0.02)
+        elif friction > 0.6000000238418579:
+            speed = f32(speed * f32(f32(0.21600002) / f32(f32(friction * friction) * friction)))
+        self._pushes(xxa, zza, speed)
         if self.climbs():               # handleOnClimbable
             self.fell = 0.0
             self.vel[0] = max(min(self.vel[0], 0.15000000596046448), -0.15000000596046448)
@@ -357,7 +457,6 @@ class Body:
             self.vel[1] = 0.2
         drag = f32(friction * f32(0.91))
         self.vel = [self.vel[0] * drag, (self.vel[1] - 0.08) * 0.9800000190734863, self.vel[2] * drag]
-        self._blocks_act()
 
     def _blocks_act(self) -> None:
         """applyEffectsFromBlocks, as far as it is a matter of where it goes."""
@@ -398,9 +497,9 @@ class Body:
         self.reminder += 1
         flags = (1 if self.on_ground else 0) | (2 if self.beside else 0)
         move = sum((a - b) ** 2 for a, b in zip(self.pos, self.said)) > 2.0e-4 ** 2 or self.reminder >= 20
-        if not move and self.on_ground == self.said_ground:
+        if not move and self.on_ground == self.said_ground and self.beside == self.said_beside:
             return None
-        self.said_ground = self.on_ground
+        self.said_ground, self.said_beside = self.on_ground, self.beside
         if not move:
             return "move_player_status_only", bytes([flags])
         self.said, self.reminder = tuple(self.pos), 0
@@ -478,6 +577,37 @@ def track(block: str) -> list[tuple]:
     return out
 
 
+# What hangs in a passage that is one block wide, over who has to stoop there anyway.
+LOW_OVER = ("pointed_dripstone[vertical_direction=down,thickness=tip]", "pointed_dripstone[vertical_direction=down,thickness=frustum]", "oak_slab[type=top]",
+            "oak_trapdoor[half=top]", "oak_stairs[facing=south,half=top]", "oak_stairs[facing=west,half=top]", "lantern[hanging=true]", "bell[attachment=ceiling]",
+            "grindstone[face=ceiling]", "amethyst_cluster[facing=down]", "end_rod[facing=down]", "cobweb", "iron_bars", "powder_snow")
+
+
+def passage(block: str) -> list[tuple]:
+    """((x, y, z), the block) of a passage from its (1, 0, 0) towards the south, three blocks wide with its walls and twelve long: open; the
+    block over the way, twice; a tunnel one block high, the block in its roof; open; under slabs; open to the end."""
+    out = [((x, y, z), "stone") for x in (0, 2) for y in (0, 1) for z in range(12)] + [((1, 2, z), "stone") for z in range(12)]
+    out += [((1, 0, 12), "stone"), ((1, 1, 12), "stone"), ((1, 0, -1), "stone"), ((1, 1, -1), "stone")]
+    out += [((1, 1, z), block) for z in (1, 2, 5, 7)] + [((1, 1, z), "stone") for z in (4, 6)] + [((1, 1, 9), "oak_slab[type=top]")]
+    return out
+
+
+# WAYS, of a passage: from its open end and out of its tunnel.
+STOOPS = (("sneaks", (1.5, 0.0, 0.4), 2.0, "S"), ("crawls", (1.45, 0.0, 4.5), -3.0, "W"), ("walks", (1.4, 0.0, 0.4), 3.0, "W"),
+          ("crawls, sneaking", (1.55, 0.0, 4.6), 2.0, "S"), ("crawls and jumps", (1.5, 0.0, 6.4), 1.0, "J"), ("crawls back", (1.5, 0.0, 6.5), 178.0, "W"))
+
+
+def basin(roof: str) -> list[tuple]:
+    """...of a passage under water: two blocks deep, and one where `roof` closes it."""
+    out = [((x, y, z), "stone") for x in (0, 2) for y in (0, 1) for z in range(-1, 12)]
+    out += [((1, y, z), "stone") for y in (0, 1) for z in (-1, 11)] + [((1, 1, z), roof) for z in (4, 5, 6)]
+    return out + [((1, y, z), "water") for y in (0, 1) for z in range(11) if y == 0 or z not in (4, 5, 6)]
+
+
+SWIMS = (("swims", (1.5, 0.2, 0.6), 1.0, "R"), ("swims, askew", (1.4, 0.1, 0.5), -8.0, "R"), ("swims up", (1.5, 0.2, 7.5), 0.0, "RJ"), ("sinks", (1.5, 0.9, 1.5), 0.0, "S"),
+         ("wades", (1.5, 0.0, 0.5), 3.0, "W"), ("treads water", (1.5, 0.3, 1.0), 0.0, "J"))
+
+
 # How: its name, where it begins (from the corner of the track), how it is turned, and its keys - Walks, Runs, Sneaks, Jumps.
 WAYS = (("walks", (1.4, 0.0, 0.5), -6.0, "W"), ("runs and jumps", (1.7, 0.0, 0.4), 4.0, "RJ"), ("sneaks", (1.62, 0.0, 1.9), -14.0, "S"),
         ("falls on it, running", (1.5, 4.2, 1.2), -3.0, "R"))
@@ -486,3 +616,4 @@ WAYS = (("walks", (1.4, 0.0, 0.5), -6.0, "W"), ("runs and jumps", (1.7, 0.0, 0.4
 def keys(body: Body, turned: float, held: str) -> None:
     body.yaw, body.forward = turned, 1
     body.sprints, body.sneaks, body.jumps = "R" in held, "S" in held, "J" in held
+    body.take_pose()            # (it has been there for some ticks, and still: what it would be in by now)

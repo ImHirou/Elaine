@@ -17284,7 +17284,7 @@ def said_one(c: Client, line: str, ticks: int = 3) -> dict:
     return got[0]
 
 
-def come_back(c: Client) -> dict:
+def come_back(c: Client, view: int = 2) -> dict:
     """The death screen's button (client_command: PERFORM_RESPAWN) and what answers it, up to the
     chunks of the new level: the packets that are not the model's, in order, and the teleport."""
     before = len(c.respawns)
@@ -17309,7 +17309,7 @@ def come_back(c: Client) -> dict:
         else:
             assert name == "set_default_spawn_position", f"unexpected {name} as a player comes back"
     assert len(c.respawns) == before + 1
-    c.sync_chunks(2)
+    c.sync_chunks(view)
     c.send("move_player_status_only", b"\x00")
     return {"order": order, "teleport": tp}
 
