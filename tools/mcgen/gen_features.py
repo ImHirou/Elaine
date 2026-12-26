@@ -59,6 +59,8 @@ PORTED_FEATURES = {
     # The end's (src/worldgen/end_feature.cpp).
     "end_island": "kEndIsland", "end_gateway": "kEndGateway", "end_spike": "kEndSpike", "chorus_plant": "kChorusPlant",
     "end_platform": "kEndPlatform",
+    # What no biome places, but the game itself - and `/place feature`.
+    "end_podium": "kEndPodium", "bonus_chest": "kBonusChest", "void_start_platform": "kVoidStartPlatform",
 }
 # ...and the types that wait for theirs: none now, of any dimension. A type in neither list stops the run.
 UNPORTED_FEATURES: set[str] = set()
@@ -1179,6 +1181,12 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         elif kind == "monster_room":
             self.need(kind, value, set())
             row = ("kMonsterRoom", 0, 0, 0)
+        elif kind in ("bonus_chest", "void_start_platform"):
+            self.need(kind, value, set())
+            row = (PORTED_FEATURES[kind], 0, 0, 0)
+        elif kind == "end_podium":
+            self.need(kind, value, set(), {"active"})
+            row = ("kEndPodium", int(bool(value.get("active", False))), 0, 0)
         elif kind == "huge_fungus":
             # HugeFungusFeature: the nether's, and what bone meal makes of a fungus on its nylium (server/blocks/trees.cpp).
             self.need(kind, value, {"valid_base_block", "stem_state", "hat_state", "decor_state", "replaceable_blocks"}, {"planted"})
@@ -1397,6 +1405,13 @@ def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -
     # (After everything the golden records were made of: what bone meal adds - the nether's plants, with rules of
     # their own to stay by - comes last in every table, and no row that a record names moves.)
     meal = meal_features(t, version, vanilla)
+    # (And behind that what only `/place` asks for: every feature, pool and template the jar has a file of, by its name.)
+    folder = "data/minecraft/worldgen/feature/"
+    named = {path[len(folder):-len(".json")]: t.feature_ref("minecraft:" + path[len(folder):-len(".json")])
+             for path in sorted(vanilla.names) if path.startswith(folder) and path.endswith(".json")}
+    jigsaw.rest()
+    for name in sorted(t.blob.all):
+        t.template(name)
     order = t.order
     for preset, steps in t.preset_steps.items():
         if len(steps) != len(STEPS):
@@ -1496,7 +1511,7 @@ struct Modifier {
 // kMushrooms[a]. kTree: kTrees[a]. kFallenTree: kFallenTrees[a]. kTemplate: kTemplateFeatures[a]. kFossil:
 // kFossils[a]. kBlockPile: of what the provider a gives. kUnported: a type that waits for its code.
 // The end's: kChorusPlant: on state set a, ending in the flower b. kEndGateway: a bit 1: it has an exit,
-// kFixedPositions[b]; bit 2: exact. kEndSpike: a: the crystals are invulnerable.
+// kFixedPositions[b]; bit 2: exact. kEndSpike: a: the crystals are invulnerable. kEndPodium: a: it is active.
 enum class FeatureType : u8 {
     kUnported, kNoOp, kRandomSelector, kSimpleRandomSelector, kWeightedRandomSelector, kRandomBooleanSelector, kSequence, kOverlay,
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
@@ -1505,6 +1520,7 @@ enum class FeatureType : u8 {
     kMonsterRoom, kTemplate, kFossil, kBlockPile, kHugeFungus,
     kDelta, kReplaceBlobs, kScatteredOre, kNeighborSpread, kPillar, kPatchySquare, kColumnCluster,  // the nether's: nether_feature.cpp
     kEndIsland, kEndGateway, kEndSpike, kChorusPlant, kEndPlatform,
+    kEndPodium, kBonusChest, kVoidStartPlatform,  // the game's own, and `/place feature`'s: no biome has them
 };
 struct Feature {
     FeatureType type;
@@ -1928,6 +1944,11 @@ struct MealList {
                + ", ".join(f"{{{a}, {b}}}" for a, b in meal["biomes"]) + "};\n")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
     out += [f'    "{strip(name)}",\n' for name in t.placed_names]
+    out.append("};\n")
+    out.append("// The features by their names (the registry minecraft:worldgen/feature), in the order of the alphabet.\n"
+               "struct NamedFeature {\n    std::string_view name;\n    u16 feature;  // kFeatures\n};\n"
+               f"inline constexpr NamedFeature kNamedFeatures[{len(named)}] = {{\n")
+    out += [f'    {{"{name}", {row}}},\n' for name, row in sorted(named.items())]
     out.append("};\n")
 
     # The order: per step the placed features by index; per biome and step the indices it has.

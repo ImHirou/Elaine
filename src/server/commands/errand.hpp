@@ -49,7 +49,7 @@ struct Errand final : Parcel {
     u8 voice = 0;
     u8 counts = 0;
     // ...and what the line brings along (`/item ... from`): stacks that the coordinator found and changed, once for all that are
-    // given them (Game::Slots::pack).
+    // given them (Game::Slots::pack) - or tags (`/data modify ... from`: Game::DataAccess::sources).
     std::vector<u8> stacks;
     // kActed
     u32 count = 0;
@@ -63,6 +63,7 @@ struct Errand final : Parcel {
     // whisper to"), counted as that player's client counts what it is sent. `line` is its content, `text` what is
     // shown of it where `decorated` (MessageArgument: its selectors replaced by names).
     Uuid sender{};  // all zero: nobody's (Game::ChatMessage)
+    std::shared_ptr<const chat::Signed> proof;
     bool decorated = false;
     u32 chat_type = 0;
     std::vector<u8> name, target;  // the chat type's sender and target, as they are sent

@@ -20,6 +20,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/save/tag_values.hpp"
 #include "worldgen/random.hpp"
 
@@ -220,6 +221,8 @@ void Game::show_vault(BlockPos pos) {
 void Game::roll_table(std::string_view name, LootDraws by, const BlockPos* at, std::vector<ItemStack>& out, i64 seed) {
     out.clear();
     const u32 table = loot::named_table(name);
+    if (const LootTable* const other = Tables::named(*this, name, table != 0); UNLIKELY(other != nullptr))
+        return Tables::roll(*this, *other, by, at, seed, out);
     if (!table) return;
     static const ItemStack kNoTool;
     const bool seeded = by == LootDraws::kSeed && seed != 0, sequence = !seeded && by != LootDraws::kLevel;

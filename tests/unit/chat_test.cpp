@@ -57,7 +57,7 @@ TEST(ChatPackets, WhatAPlayerTyped) {
     EXPECT_EQ(c.message, "hello");
     EXPECT_EQ(c.timestamp, 1700000000123ll);
     EXPECT_EQ(c.salt, 0x1122334455667788ll);
-    EXPECT_FALSE(c.has_signature);
+    EXPECT_EQ(c.signature, nullptr);
     EXPECT_EQ(c.last_seen.offset, 0u);
     EXPECT_EQ(c.last_seen.acknowledged, 0u);
     EXPECT_EQ(c.last_seen.checksum, 1);
@@ -70,7 +70,10 @@ TEST(ChatPackets, WhatAPlayerTyped) {
     c = sb::Chat::decode(s);
     EXPECT_TRUE(s.done());
     EXPECT_EQ(c.message, "hi");
-    EXPECT_TRUE(c.has_signature);
+    ASSERT_NE(c.signature, nullptr);
+    EXPECT_EQ(Bytes(c.signature, c.signature + 256), Bytes(256, 0xAB));
+    EXPECT_EQ(c.timestamp, 5);
+    EXPECT_EQ(c.salt, 6);
     EXPECT_EQ(c.last_seen.offset, 300u);
     EXPECT_EQ(c.last_seen.acknowledged, 1u | 1u << 15 | 1u << 19);
     EXPECT_EQ(c.last_seen.checksum, 0x7F);
@@ -118,6 +121,15 @@ TEST(ChatPackets, AckAndSession) {
     EXPECT_EQ(u.session.hi, 0x0102030405060708ull);
     EXPECT_EQ(u.session.lo, 0x1112131415161718ull);
     EXPECT_EQ(u.expires_at, 1800000000000ll);
+    EXPECT_EQ(Bytes(u.key.begin(), u.key.end()), Bytes(294, 7));
+    EXPECT_EQ(Bytes(u.signature.begin(), u.signature.end()), Bytes(512, 9));
+    // ...and it goes to everybody in the same bytes: INITIALIZE_CHAT (action 1, bit 1), two entries, of whom one has none.
+    Bytes told(u.encoded_bound());
+    told.resize(static_cast<usize>(u.encoded(told.data()) - told.data()));
+    EXPECT_EQ(told, session);
+    const cb::PlayerChatSession entries[] = {{{1, 2}, told}, {{3, 4}, {}}};
+    EXPECT_EQ(encoded(cb::PlayerInfoChat{entries}),
+              Bytes{0x02} + vi(2) + be64(1) + be64(2) + Bytes{1} + session + be64(3) + be64(4) + Bytes{0});
     // A key longer than 512 bytes, a signature longer than 4096: not this packet.
     const Bytes long_key = Bytes(24, 0) + vi(513) + Bytes(513, 7) + vi(1) + Bytes{0};
     Reader k(long_key.data(), long_key.size());
@@ -155,6 +167,18 @@ TEST(ChatPackets, PlayerChat) {
     const cb::PlayerChatTail whisper{steve, "hi @p", 5, kShown, {3, kName, kAlex}};
     EXPECT_EQ(encoded(whisper), be64(steve.hi) + be64(steve.lo) + vi(0) + Bytes{0} + str("hi @p") + be64(5) + be64(0) + vi(0) +
                                     Bytes{1} + kShown + vi(0) + vi(4) + kName + Bytes{1} + kAlex);
+
+    // Signed: the third of its session, with its signature and no length in front of that, its sender's time and salt. What its
+    // sender had seen comes between the two parts, and is each reader's own.
+    const Bytes signature(256, 0xCD);
+    cb::PlayerChatTail proven{steve, "so", 77, {}, {0, kName}};
+    proven.index = 300, proven.signature = signature.data(), proven.salt = -2;
+    base::ByteBuf part;
+    const u8* end = proven.before(part.reserve(proven.before_bound()));
+    EXPECT_EQ(Bytes(part.data, part.data + (end - part.data)), be64(steve.hi) + be64(steve.lo) + vi(300) + Bytes{1} + signature +
+                                                                   str("so") + be64(77) + be64(static_cast<u64>(-2)));
+    end = proven.behind(part.reserve(proven.behind_bound()));
+    EXPECT_EQ(Bytes(part.data, part.data + (end - part.data)), Bytes{0} + vi(0) + vi(1) + kName + Bytes{0});
 
     // The frame: a length in three bytes, "not compressed", the packet's id, this recipient's
     // count, the tail - also where the tail is longer than the threshold.

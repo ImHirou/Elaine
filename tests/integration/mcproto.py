@@ -21,6 +21,7 @@ import re
 import socket
 import struct
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -507,6 +508,165 @@ def rsa_encrypt_pkcs1(spki: bytes, msg: bytes) -> bytes:
     return pow(int.from_bytes(em, "big"), e, n).to_bytes(k, "big")
 
 
+_crypto.EVP_PKEY_Q_keygen.restype = ctypes.c_void_p
+_crypto.i2d_PUBKEY.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+_crypto.EVP_MD_CTX_new.restype = ctypes.c_void_p
+_crypto.EVP_MD_CTX_free.argtypes = [ctypes.c_void_p]
+_crypto.EVP_get_digestbyname.restype = ctypes.c_void_p
+_crypto.EVP_DigestSignInit.argtypes = [ctypes.c_void_p] * 5
+_crypto.EVP_DigestSign.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_char_p, ctypes.c_size_t]
+
+
+class RsaKey:
+    """A key pair of libcrypto's. `of`: one a name, made once a process."""
+    _made: dict = {}
+    # The DigestInfo of PKCS#1 v1.5, in front of the hash (RFC 8017, 9.2).
+    INFO = {"sha1": bytes.fromhex("3021300906052b0e03021a05000414"), "sha256": bytes.fromhex("3031300d060960864801650304020105000420")}
+
+    def __init__(self, bits: int = 2048):
+        self.pkey = _crypto.EVP_PKEY_Q_keygen(None, None, ctypes.c_char_p(b"RSA"), ctypes.c_size_t(bits))
+        assert self.pkey, "libcrypto makes no key"
+        self.size = bits // 8
+        out = ctypes.create_string_buffer(_crypto.i2d_PUBKEY(self.pkey, None))
+        at = ctypes.c_void_p(ctypes.addressof(out))
+        _crypto.i2d_PUBKEY(self.pkey, ctypes.byref(at))
+        self.spki = out.raw
+
+    @classmethod
+    def of(cls, name: str) -> "RsaKey":
+        if name not in cls._made:
+            cls._made[name] = cls()
+        return cls._made[name]
+
+    def sign(self, data: bytes, digest: str) -> bytes:
+        ctx, out, n = _crypto.EVP_MD_CTX_new(), ctypes.create_string_buffer(self.size), ctypes.c_size_t(self.size)
+        assert _crypto.EVP_DigestSignInit(ctx, None, _crypto.EVP_get_digestbyname(digest.encode()), None, self.pkey) == 1
+        assert _crypto.EVP_DigestSign(ctx, out, ctypes.byref(n), data, len(data)) == 1 and n.value == self.size
+        _crypto.EVP_MD_CTX_free(ctx)
+        return out.raw
+
+
+def _pkcs1(data: bytes, digest: str, size: int) -> bytes:
+    info = RsaKey.INFO[digest] + hashlib.new(digest, data).digest()
+    return b"\x00\x01" + b"\xff" * (size - 3 - len(info)) + b"\x00" + info
+
+
+def rsa_verify(spki: bytes, data: bytes, signature: bytes, digest: str) -> bool:
+    n, e = rsa_public_from_der(spki)
+    size = (n.bit_length() + 7) // 8
+    return len(signature) == size and \
+        pow(int.from_bytes(signature, "big"), e, n).to_bytes(size, "big") == _pkcs1(data, digest, size)
+
+
+# ----------------------------------------------------------------------------- signed chat
+
+def chat_payload(sender: str, session: bytes, index: int, content: str, stamp: int, salt: int, seen: list) -> bytes:
+    """What a player signs of a message (PlayerChatMessage.updateSignature): 1, the link - sender, session, index -, the body - the
+    salt, the time in whole seconds, the text, the signatures its sender had seen."""
+    text = content.encode()
+    return struct.pack(">i", 1) + bytes.fromhex(sender) + session + struct.pack(">iqqi", index, salt, stamp // 1000, len(text)) + text + \
+        struct.pack(">i", len(seen)) + b"".join(seen)
+
+
+def chat_checksum(seen: list) -> int:
+    """LastSeenMessages.computeChecksum, over MessageSignature.checksum: Arrays.hashCode of signed bytes."""
+    total = 1
+    for signature in seen:
+        h = 1
+        for b in signature:
+            h = 31 * h + (b - 256 if b > 127 else b)
+        total = 31 * total + h
+    return total & 0xFF or 1
+
+
+class ChatModel:
+    """What a vanilla client keeps of signed chat (ClientPacketListener): who has which session (PlayerInfo), the last 128
+    signatures by number (MessageSignatureCache), the last twenty messages it was shown (LastSeenMessagesTracker); and what it
+    signs with itself (LocalChatSession, SignedMessageChain.Encoder)."""
+
+    def __init__(self):
+        self.sessions: dict = {}        # by player: {"id", "expires", "key"} as INITIALIZE_CHAT told it
+        self.checks: dict = {}          # ...and SignedMessageValidator.KeyBased's: [is the chain whole, the last (index, signature)]
+        self.mojang = None              # Mojang's key, as this client has it: a session it did not sign is none
+        self.numbers: list = [None] * 128
+        self.shown: list = [None] * 20  # trackedMessages, oldest first
+        self.offset = 0
+        self.last = None                # lastTrackedMessage
+        self.trust: list = []           # of each player_chat, in order: "secure", "not secure", or "error" - what is shown in its place
+        self.answers = True             # False: it says nothing of what it has seen, which no client does
+        self.enforced = False           # what `login` said (enforcesSecureChat): what it thinks of who has no session depends on it
+        # Its own, once it has begun one (Client.begin_chat_session).
+        self.key = self.session = self.uuid = None
+        self.index = 0
+
+    def told_sessions(self, r: "Reader") -> None:
+        """INITIALIZE_CHAT: initializeChatSession of each - a key that Mojang did not sign for that player is no session."""
+        for _ in range(r.varint()):
+            who = r.uuid()
+            self.sessions.pop(who, None)
+            self.checks[who] = [True, None]
+            if not r.bool():
+                continue
+            session = {"id": bytes.fromhex(r.uuid()), "expires": r.i64(), "key": r.take(r.varint())}
+            signature = r.take(r.varint())
+            assert len(session["key"]) <= 512 and len(signature) <= 4096
+            if self.mojang and rsa_verify(self.mojang.spki, bytes.fromhex(who) + struct.pack(">q", session["expires"]) + session["key"],
+                                          signature, "sha1"):
+                self.sessions[who] = session
+
+    def push(self, seen: list, signature: bytes | None) -> None:
+        """MessageSignatureCache.push"""
+        queue = seen + ([signature] if signature else [])
+        fresh, i = set(queue), 0
+        while queue and i < len(self.numbers):
+            entry, self.numbers[i] = self.numbers[i], queue.pop()
+            if entry is not None and entry not in fresh:
+                queue.insert(0, entry)
+            i += 1
+
+    def judge(self, m: dict, seen: list) -> tuple[str, bool | None]:
+        """SignedMessageValidator.updateAndValidate, ChatTrustLevel.evaluate; and whether its signature counts as seen: shown, not shown,
+        or - None - as none: of who has no session ACCEPT_UNSIGNED takes the signature off (removeSignature), and a server that has
+        sent one is out of step with this client from there on."""
+        session = self.sessions.get(m["sender"]) if self.answers else None
+        if session is None:
+            return ("error", False) if self.enforced else ("not secure", None)      # (REJECT_ALL)
+        check = self.checks[m["sender"]]
+        now = time.time() * 1000
+        whole = check[0] and now <= session["expires"] + 8 * 3600_000 and m["signature"] is not None and rsa_verify(
+            session["key"], chat_payload(m["sender"], session["id"], m["index"], m["content"], m["timestamp"], m["salt"], seen),
+            m["signature"], "sha256") and (check[1] is None or check[1] == (m["index"], m["signature"]) or m["index"] > check[1][0])
+        check[0] = whole
+        if not whole:
+            return "error", False
+        check[1] = (m["index"], m["signature"])
+        return "secure" if now <= m["timestamp"] + 7 * 60_000 else "not secure", True
+
+    def processed(self, signature: bytes, shown: bool) -> int:
+        """markMessageAsProcessed: LastSeenMessagesTracker.addPending. The offset that is to be said by itself, if any."""
+        if signature == self.last:
+            return 0
+        self.last = signature
+        self.shown = self.shown[1:] + [signature if shown else None]
+        self.offset += 1
+        return self.take_offset() if self.offset > 64 else 0
+
+    def take_offset(self) -> int:
+        offset, self.offset = self.offset, 0
+        return offset
+
+    def update(self) -> tuple[list, bytes]:
+        """generateAndApplyUpdate: the signatures it has seen, and how it says so (LastSeenMessages.Update)."""
+        seen = [s for s in self.shown if s is not None]
+        bits = sum(1 << i for i, s in enumerate(self.shown) if s is not None)
+        return seen, varint(self.take_offset()) + bits.to_bytes(3, "little") + bytes([chat_checksum(seen)])
+
+    def sign(self, content: str, stamp: int, salt: int, seen: list) -> bytes:
+        """SignedMessageChain.Encoder.pack"""
+        self.index += 1
+        return self.key.sign(chat_payload(self.uuid, self.session, self.index - 1, content, stamp, salt, seen), "sha256")
+
+
 def server_hash(server_id: str, secret: bytes, spki: bytes) -> str:
     digest = hashlib.sha1(server_id.encode() + secret + spki).digest()
     return format(int.from_bytes(digest, "big", signed=True), "x")
@@ -630,6 +790,8 @@ class Client:
         self.particle_spells: list[tuple] = []
         # Of each VIBRATION particle: (from where, the block it goes to - or ("entity", its id, how far over its feet) -, in how many ticks)
         self.vibrations: list[tuple] = []
+        # Of every particle: (its name, its options as PARTICLE_OPTIONS reads them, overrideLimiter, alwaysShow), beside `particles`.
+        self.particle_options: list[tuple] = []
         self.game_events: list[tuple] = []     # (event id, place) of each debug/event of game_events (read_debug_event)
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
@@ -690,6 +852,7 @@ class Client:
         self.maps: dict[int, dict] = {}        # by MapId: what map_item_data has said of each
         self.chat: list[tuple] = []
         self.chat_index = 0
+        self.signed = ChatModel()              # what it knows of who signs what they say, and signs itself
         # Its health as the server has said it (set_health), None until it has; the hits it was told
         # of (damage_event: the entity, the damage type's id, who caused it, what hit - ids, None for
         # nobody - and where it came from, or None); the tilt of its view from a blow
@@ -716,6 +879,19 @@ class Client:
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
         # Every move_vehicle: (x, y, z, yaw, pitch) - what it steers is there, and not where it said (handleMoveVehicle).
         self.vehicle_moves: list[tuple] = []
+        # What a command put on its screen (apply_shown_packet): the title and the line under it, as components, None for none; for how
+        # many ticks a title comes, stays and goes; the line over the hotbar that was said last - and each packet of those, as (its
+        # name, what it said), in the order they came.
+        self.title = self.subtitle = self.action_bar = None
+        self.title_times = (10, 70, 20)
+        self.title_log: list[tuple] = []
+        # The shaders its picture goes through (post_effects), None until it was told; and each time it was told.
+        self.post_effects: list[str] | None = None
+        self.post_effect_log: list[list[str]] = []
+        # The dialog that is open: the name of one of the registry, or one as it was written out; None for none. Each show_dialog, and
+        # None for each clear_dialog.
+        self.dialog = None
+        self.dialog_log: list = []
         self.damage_events: list[tuple] = []
         self.fights: list[int] = []            # player_combat_end: how many ticks each fight that is over was long
         self.hurt_from = None
@@ -911,6 +1087,10 @@ class Client:
             self.apply_time_packet(r)
         elif name == "game_event" and r.d[r.i] in WEATHER_EVENTS:
             self.apply_weather_packet(r)
+        elif name == "player_info_update" and r.d[r.i] == INITIALIZE_CHAT:
+            r.u8()
+            self.signed.told_sessions(r)
+            r.done()
         elif name == "player_info_update" and r.d[r.i] == UPDATE_LATENCY:
             r.u8()
             self.latency_log.append({r.uuid(): r.varint() for _ in range(r.varint())})
@@ -927,6 +1107,8 @@ class Client:
             self.apply_boss_packet(r)
         elif name in RECORD_PACKETS:
             self.apply_record_packet(name, r)
+        elif name in SHOWN_PACKETS:
+            self.apply_shown_packet(name, r)
         elif name == "move_vehicle":
             self.vehicle_moves.append((r.f64(), r.f64(), r.f64(), r.f32(), r.f32()))
             r.done()
@@ -938,6 +1120,10 @@ class Client:
         elif name in BLOCK_PACKETS and self._told_again(name, r):
             pass
         elif name not in self.ignore:
+            if name == "player_info_remove":        # (its session goes with it: who comes again has none yet)
+                gone = Reader(r.d[r.i:])
+                for _ in range(gone.varint()):
+                    self.signed.sessions.pop(gone.uuid(), None)
             if name == "pong_response":
                 self._pongs += 1
                 self._under = {pos: pings for pos, pings in self._under.items() if pings >= self._pongs}
@@ -1044,6 +1230,36 @@ class Client:
                 self.own_attributes = {}
             self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
+        r.done()
+
+    def apply_shown_packet(self, name: str, r: Reader) -> None:
+        """What a command puts on a client's screen, as ClientPacketListener and ClientCommonPacketListenerImpl take it: Hud.setTitle,
+        setSubtitle, setOverlayMessage; setTimes, of which a negative one is passed over; clearTitles, and resetTitleTimes (10, 70, 20);
+        LocalPlayer.setActivePostEffects; showDialog, clearDialog."""
+        if name == "post_effects":                      # a list of identifiers
+            assert self.entity_id is not None, "Cannot set player post effects before the player is created."
+            self.post_effects = [r.str() for _ in range(r.varint())]
+            self.post_effect_log.append(self.post_effects)
+        elif name == "show_dialog":                     # a holder: an id of minecraft:dialog + 1, or 0 and a tag
+            holder = r.varint()
+            self.dialog = DIALOG_NAMES[holder - 1] if holder else r.nbt()
+            assert holder or isinstance(self.dialog, dict), self.dialog
+            self.dialog_log.append(self.dialog)
+        elif name == "clear_dialog":
+            self.dialog = None
+            self.dialog_log.append(None)
+        else:
+            if name == "set_titles_animation":          # three ints
+                said = (r.i32(), r.i32(), r.i32())
+                self.title_times = tuple(new if new >= 0 else old for new, old in zip(said, self.title_times))
+            elif name == "clear_titles":                # whether the times are what they were at first
+                said = r.bool()
+                self.title = self.subtitle = None
+                self.title_times = (10, 70, 20) if said else self.title_times
+            else:                                       # a component
+                said = r.nbt()
+                setattr(self, {"set_title_text": "title", "set_subtitle_text": "subtitle", "set_action_bar_text": "action_bar"}[name], said)
+            self.title_log.append((name, said))
         r.done()
 
     def apply_boss_packet(self, r: Reader) -> None:
@@ -1158,6 +1374,17 @@ class Client:
             assert mask == 0, f"filter mask type {mask}"
             m.update(read_chat_type(r))
             self.chat.append(("player", m))
+            # handlePlayerChat: the numbers become signatures again ("referenced unrecognized signature id": it leaves), and are
+            # moved on; then the message is held against its sender's session, and what was signed is marked as seen.
+            own = self.signed
+            known = [s if isinstance(s, bytes) else own.numbers[s] for s in m["last_seen"]]
+            assert None not in known, f"a signature that this client has no number for: {m['last_seen']}"
+            assert all(isinstance(s, int) or s not in own.numbers for s in m["last_seen"]), "a signature in full that it has a number for"
+            own.push(list(known), m["signature"])
+            trust, counts = own.judge(m, known)
+            own.trust.append(trust)
+            if m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
+                self.send("chat_ack", varint(offset))
         r.done()
 
     def mark_chat_read(self) -> None:
@@ -1407,6 +1634,9 @@ class Client:
                     self.apply_chunk_packet(name, r)
                 elif name in CHAT_PACKETS:
                     self.apply_chat_packet(name, r)
+                elif name == "player_info_update" and r.d[r.i] == INITIALIZE_CHAT:
+                    r.u8()
+                    self.signed.told_sessions(r)
                 elif name == "set_time":
                     self.apply_time_packet(r)
                 elif name in TICK_PACKETS:
@@ -1465,7 +1695,9 @@ class Client:
                 # server never sends one that reaches the threshold, and neither does ours - but
                 # for player_chat, each recipient's own frame of one message, which it leaves as it is, and for a
                 # long recipe book that nobody else has been sent (BookFrames).
-                assert len(body) < self.threshold or (self.state == "play" and body[0] in (IDS["play"]["cb"]["player_chat"], IDS["play"]["cb"]["recipe_book_add"])), \
+                # (...and the chat sessions of everybody, keys and signatures, which do not deflate.)
+                assert len(body) < self.threshold or (self.state == "play" and body[0] in (IDS["play"]["cb"]["player_chat"], IDS["play"]["cb"]["recipe_book_add"])) or \
+                    body[:2] == bytes((IDS["play"]["cb"]["player_info_update"], INITIALIZE_CHAT)), \
                     f"stored body of {len(body)} bytes >= threshold {self.threshold}"
             else:
                 self.deflated += 1
@@ -1492,6 +1724,34 @@ class Client:
             got, r = self.recv()
         assert got == name, f"expected {self.state}/{name}, got {got}"
         return r
+
+    # -- signed chat
+    def begin_chat_session(self, uuid: str, mojang: RsaKey, key: RsaKey | None = None, expires: int | None = None, session: bytes | None = None,
+                           signature: bytes | None = None) -> None:
+        """chat_session_update, as a client sends it when it has its key: a session of its own, the key, until when it is good, and
+        Mojang's signature of that for this player. Whatever it says from here on is signed (say, command)."""
+        own = self.signed
+        own.uuid, own.key, own.session, own.index = uuid, key or RsaKey(), session or os.urandom(16), 0
+        expires = int(time.time() * 1000) + 48 * 3600_000 if expires is None else expires
+        if signature is None:
+            signature = mojang.sign(bytes.fromhex(uuid) + struct.pack(">q", expires) + own.key.spki, "sha1")
+        self.send("chat_session_update", own.session + struct.pack(">q", expires) + varint(len(own.key.spki)) + own.key.spki +
+                  varint(len(signature)) + signature)
+
+    def say(self, text: str, stamp: int | None = None, salt: int = 7) -> None:
+        """ClientPacketListener.sendChat"""
+        stamp = int(time.time() * 1000) if stamp is None else stamp
+        seen, update = self.signed.update()
+        signature = self.signed.sign(text, stamp, salt, seen) if self.signed.key else None
+        self.send("chat", mc_str(text) + struct.pack(">qq", stamp, salt) + (b"\x01" + signature if signature else b"\x00") + update)
+
+    def command(self, line: str, **arguments: str) -> None:
+        """ClientPacketListener.sendCommand, of a line whose message arguments are these: each is signed by its name."""
+        stamp, salt = int(time.time() * 1000), 9
+        seen, update = self.signed.update()
+        signatures = {k: self.signed.sign(v, stamp, salt, seen) for k, v in arguments.items()} if self.signed.key else {}
+        self.send("chat_command_signed", mc_str(line) + struct.pack(">qq", stamp, salt) + varint(len(signatures)) +
+                  b"".join(mc_str(k) + v for k, v in signatures.items()) + update)
 
     def expect_closed(self) -> None:
         """The server must close the connection; a read timeout is a failure, not a close."""
@@ -1621,6 +1881,10 @@ class Client:
 #
 # Each packet makes the model anew instead of changing it: `before = c.scores` stays what it was then, whatever comes after.
 
+# What a command shows (server/commands/shown.hpp), kept by apply_shown_packet().
+SHOWN_PACKETS = {"set_title_text", "set_subtitle_text", "set_action_bar_text", "set_titles_animation", "clear_titles", "post_effects",
+                 "show_dialog", "clear_dialog"}
+DIALOG_NAMES = load_registry("dialog")          # minecraft:dialog, by its ids
 RECORD_PACKETS = {"award_stats", "update_advancements", "select_advancements_tab", "recipe_book_add", "recipe_book_remove",
                   "recipe_book_settings", "place_ghost_recipe", "set_objective", "set_display_objective", "set_score",
                   "reset_score", "set_player_team"}
@@ -1964,6 +2228,7 @@ BAR_OVERLAYS = ("progress", "notched_6", "notched_10", "notched_12", "notched_20
 # ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
 START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
 UPDATE_LATENCY = 1 << 4     # ClientboundPlayerInfoUpdatePacket.Action's, alone
+INITIALIZE_CHAT = 1 << 1    # ...and this one
 WEATHER_EVENTS = (START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE)
 HEALTH_PACKETS = {"set_health", "set_experience", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
@@ -2181,6 +2446,9 @@ COMPONENT_READERS = {
     "kAdditionalTradeCost": Reader.svarint, "kCreativeSlotLock": _UNIT,
     "kCustomModelData": lambda r: ([r.f32() for _ in range(r.varint())], [r.bool() for _ in range(r.varint())],
                                    [r.str() for _ in range(r.varint())], [r.i32() for _ in range(r.varint())]),
+    # ItemAttributeModifiers: attribute, id, amount, operation, EquipmentSlotGroup, Display (2: a text behind it)
+    "kAttributeModifiers": lambda r: [(r.varint(), r.str(), r.f64(), r.varint(), r.varint(), r.nbt() if r.varint() == 2 else None)
+                                      for _ in range(r.varint())],
     "kTrim": lambda r: (_holder_reference(r), _holder_reference(r)), "kProvidesTrimMaterial": _holder_reference,
     "kProvidesBannerPatterns": _holder_set,
     "kLodestoneTracker": lambda r: ((r.str(), r.i64()) if r.bool() else None, r.bool()),
@@ -2399,22 +2667,22 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
         # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
         # speeds as floats, the count as a VarInt, the RandomizationType's id.
-        # (An ITEM's option: an ItemStackTemplate, behind its id - listed beside the particles, by itself; a BLOCK's: the id
-        # of the state; a BLOCK_CRUMBLE's: likewise; a TRAIL's: where it flies to, its colour, in how many ticks.)
+        # (Behind the id the options of its type, PARTICLE_OPTIONS; those of some are listed beside the particles, each by itself.)
         particle = r.varint()
-        trail = None
-        if particle == PARTICLE["kItem"]:
-            self.particle_items.append(_template(r))
-        if particle == PARTICLE["kBlock"]:
-            self.particle_blocks.append(r.varint())
-        if particle == PARTICLE["kBlockCrumble"]:
-            self.particle_crumbs.append(r.varint())
-        if particle == PARTICLE["kTrail"]:
-            trail = ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint())
-        way = read_vibration(r) if particle == PARTICLE["kVibration"] else None
-        if particle in (PARTICLE["kEffect"], PARTICLE["kInstantEffect"]):    # SpellParticleOption: a colour, a power
-            self.particle_spells.append((r.i32(), r.f32()))
+        kind = PARTICLE_NAMES[particle]
+        options = PARTICLE_OPTIONS[kind](r) if kind in PARTICLE_OPTIONS else ()
+        if kind == "minecraft:item":
+            self.particle_items.append(options)
+        if kind == "minecraft:block":
+            self.particle_blocks.append(options)
+        if kind == "minecraft:block_crumble":
+            self.particle_crumbs.append(options)
+        trail = options if kind == "minecraft:trail" else None
+        way = options if kind == "minecraft:vibration" else None
+        if kind in ("minecraft:effect", "minecraft:instant_effect"):
+            self.particle_spells.append(options)
         shown = (r.bool(), r.bool())
+        self.particle_options.append((kind, options, *shown))
         self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
                                (r.f32(), r.f32(), r.f32()), r.varint()))
         if trail:
@@ -2456,6 +2724,12 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
 
 
 Client.apply_menu_packet = _apply_menu_packet
+
+
+def custom_click(name: str, payload=None) -> bytes:
+    """ServerboundCustomClickActionPacket: an identifier, and within a length a tag, or the byte of none."""
+    tag = nbt(payload) if payload is not None else b"\x00"
+    return mc_str(name) + varint(len(tag)) + tag
 
 
 def java_round(v: float) -> int:
@@ -3063,6 +3337,25 @@ def read_vibration(r: Reader) -> tuple:
     kind = r.varint()
     assert kind in (0, 1), "a vibration on its way to neither a block nor an entity"
     return unpack_block_pos(r.u64()) if kind == 0 else ("entity", r.varint(), r.f32()), r.varint()
+
+
+# ParticleTypes.STREAM_CODEC, behind the type: what each type that has options writes of them (BlockParticleOption.streamCodec ...) - a
+# colour is an int, as is how much water a geyser has.
+PARTICLE_NAMES = load_names("items.hpp", "kParticleTypeNames")
+_colour = lambda r: (r.i32(),)                      # noqa: E731
+_spell = lambda r: (r.i32(), r.f32())               # noqa: E731
+PARTICLE_OPTIONS = {
+    **{f"minecraft:{name}": lambda r: r.varint() for name in ("block", "block_marker", "falling_dust", "dust_pillar", "block_crumble")},
+    **{f"minecraft:{name}": _colour for name in ("entity_effect", "tinted_leaves", "flash", "geyser", "geyser_plume")},
+    **{f"minecraft:{name}": _spell for name in ("dust", "effect", "instant_effect", "geyser_base", "geyser_poof")},
+    "minecraft:dust_color_transition": lambda r: (r.i32(), r.i32(), r.f32()),
+    "minecraft:dragon_breath": lambda r: (r.f32(),),
+    "minecraft:sculk_charge": lambda r: (r.f32(),),
+    "minecraft:shriek": lambda r: (r.varint(),),
+    "minecraft:item": lambda r: _template(r),
+    "minecraft:vibration": read_vibration,
+    "minecraft:trail": lambda r: ((r.f64(), r.f64(), r.f64()), r.i32(), r.varint()),
+}
 
 
 def _debug_node(r: Reader) -> dict:

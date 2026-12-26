@@ -88,6 +88,7 @@ class FlatGenerator final : public ChunkGenerator {
     void generate(Chunk& c, SectionAllocator& a) override;
     i32 sea_level() const override { return -63; }  // FlatLevelSource.getSeaLevel()
     i32 spawn_height() const override { return min_y_ + static_cast<i32>(std::min<usize>(column_.size(), sections_ * 16)); }
+    const std::vector<BlockState>& column() const { return column_; }
     bool is_flat() const override { return true; }
 
   private:

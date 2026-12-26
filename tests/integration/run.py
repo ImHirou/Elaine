@@ -115,7 +115,8 @@ class Server:
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "allow-flight": "true",     # (the test client has no weight: @test(allow_flight="false"), of who is to be put out for it)
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
-                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
+                "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
@@ -2396,8 +2397,8 @@ def creative_inventory(srv: Server):
     boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
-    # ...and so is a text with a part it does not read (a selector), or lore longer than a stack carries here.
-    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})}))
+    # ...and so is a text with a part it does not read (a sprite), or lore longer than a stack carries here.
+    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"sprite": "x"})}))
     c.send("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kStone"], 1, {
         "kLore": varint(20) + b"".join(mc.nbt(chr(97 + i) * 60000) for i in range(20))}))     # 1.2 MiB
     settle(c)
@@ -10914,7 +10915,7 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
-    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
+    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
     # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
     assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
     assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]
@@ -11194,7 +11195,7 @@ def command_data_and_tellraw(srv: Server):
     a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(0, 0))
     settle(a)
 
-    # A storage: nothing writes one here, and one nobody wrote to is empty.
+    # A storage that nobody wrote to is empty. (What writes one: scenarios/data.py.)
     assert data("data get storage some:where") == ("commands.data.storage.query", ["some:where"], "{}")
     assert run_command(a, "data get storage some:where a.b")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "a"))]
 
@@ -12383,7 +12384,9 @@ def chat(srv: Server):
     # ---- what a client says about what it has seen: nothing, as nothing it is sent is signed.
     # The checksum of nothing is 1, and 0 is "not checked"; a chat_ack of 0 moves nothing.
     b.send("chat_ack", varint(0))
-    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + bytes(294) + varint(512) + bytes(512))
+    # A session is no use to a server that has nothing to check its key by: what Bob says stays as it is. (Mojang's keys, and what is
+    # said where they are there: scenarios/chat.py.)
+    b.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + mc.RsaKey.of("Bob").spki + varint(512) + bytes(512))
     fine = by_player("Bob", "fine")
     assert say(b, "fine", seen=last_seen(0, 0, 1)) == [[fine], [fine], [], [fine]]
     # Anything else is out of step with a server that keeps no window - and is put out.
@@ -12511,7 +12514,7 @@ def chat_commands(srv: Server):
 
     # ---- a client with a key signs its message arguments and names them: those and no others.
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE}) == [[by_player("Alice", "signed", "say_command")]] * 3
-    bad = {"text": "", "extra": [tr("chat.disabled.invalid_command_signature")], "color": "red"}
+    bad = {**tr("chat.disabled.invalid_command_signature"), "color": "red"}
     assert typed(a, "say signed", signatures={"reason": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "say signed", signatures={"message": A_SIGNATURE, "other": A_SIGNATURE}) == [[bad], [], []]
     assert typed(a, "list", signatures={"message": A_SIGNATURE}) == [[bad], [], []]
@@ -13574,10 +13577,18 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
+PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+
+
 def player_file(name: str) -> str:
     """The file an offline player's state is kept in: its UUID, dashed."""
     h = mc.offline_uuid(name)
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}.bin"
+
+
+def players_kept(world: str) -> list[str]:
+    """The players' files of a world. (Beside them lies the lock of the server that writes them.)"""
+    return sorted(set(os.listdir(os.path.join(world, "playerstate"))) - {"session.lock"})
 
 
 def as_shown(degrees: float) -> float:
@@ -13716,7 +13727,7 @@ def a_player_comes_back(srv: Server):
     check_join(join(c, "Carol"), "Carol")
     assert c.slots == [None] * 46
     # Bob's file is there; Alice's and Carol's come when they leave, or with the next autosave.
-    assert os.listdir(os.path.join(srv.world, "playerstate")) == [player_file("Bob")]
+    assert players_kept(srv.world) == [player_file("Bob")]
 
 
 @test(gamemode="survival")
@@ -20776,7 +20787,7 @@ def entity_tags():
         before = len(a.entities)
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
-        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
+        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{sprite:"x"}}')
         assert got["said"] == [failure("Names with parts of a text this server does not read are not supported by this server yet")], got
         settle(a)
         assert len(a.entities) == before
@@ -22007,7 +22018,7 @@ def the_world_is_kept():
         assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END][1:] == (0.0, 1.0), (now, clocks)
         assert abs(clocks[THE_END][0] - (now + the_ends)) < ticks_before / 2, (now, the_ends, ticks_before, clocks)
         assert ticks_before <= now <= ticks_before + 400, (ticks_before, now)
-        assert sorted(os.listdir(os.path.join(world, "playerstate"))) == sorted(player_file(n) for n in ("Alice", "Bob"))
+        assert players_kept(world) == sorted(player_file(n) for n in ("Alice", "Bob"))
         # ...and a world is one server's: a second one on it does not start.
         try:
             Server(EXE, world=world)
@@ -22278,7 +22289,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([18, 1]), kept[:2]
+        assert kept[:2] == bytes([PLAYER_VERSION, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -22568,11 +22579,11 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
             out.setdefault("tab", []).append((name, r))
     order, c.order = c.order, None
-    # From the `respawn` to the menu - and the effects behind it - and to who typed, the answer. (An operator
+    # From the `respawn` to the menu - and the effects behind it, those of its picture too - and to who typed, the answer. (An operator
     # reads what the others did, too: such a line may stand before the `respawn`, and behind the answer.)
     first = order.index("respawn")
     last = order.index("set_held_slot", first)
-    while order[last + 1:last + 2] == ["update_mob_effect"]:
+    while order[last + 1:last + 2] in (["update_mob_effect"], ["post_effects"]):
         last += 1
     if said:
         last = order.index("system_chat", last)
@@ -22601,10 +22612,11 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = (), ride
 # is kept of the player (3: its data and its attributes), the difficulty and what it may do
 # (PlayerList.sendPlayerPermissionLevel: the event, the commands), where it stands and where its view is
 # (addDuringTeleport), its abilities, the level's border, clocks, spawn and weather (sendLevelInfo: none here - no
-# rain), the menu it holds (sendAllPlayerInfo), and then what the command said.
+# rain), the menu it holds (sendAllPlayerInfo), its effects - none -, those of its picture, which are told though there be none
+# (sendPostEffects), and then what the command said.
 CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_position", "set_chunk_cache_center",
             "player_abilities", "initialize_border", "set_time", "set_default_spawn_position", "game_event", "ticking_state", "ticking_step",
-            "container_set_content", "set_held_slot", "system_chat"]
+            "container_set_content", "set_held_slot", "post_effects", "system_chat"]
 
 
 def announcing(order: list) -> list:
@@ -24631,7 +24643,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     settle(a, b)
     assert a.cursor == plain("kDiamond", 2) and a.slots[1] == plain("kDiamond", 1) and a.slots[36] is None, (a.cursor, a.slots[1])
     got = cross_over(a, "execute in minecraft:the_nether run tp @s 0.5 80 0.5")
-    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-2] + ["update_mob_effect", "post_effects", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[1] is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[1], a.slots[36])
     assert a.held_slot == 2
     assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
@@ -24654,7 +24666,7 @@ def what_a_player_has_crosses_with_it(srv: Server):
     got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 80 0.5")
     # (The sound of the lid is told to it too, in the level it has arrived in by then: vanilla's player is out of
     # the old level's list and in the server's still when the chest is closed - PlayerList.broadcast finds it.)
-    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"]), got["order"]
+    assert got["order"] == announcing(CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-2] + ["update_mob_effect", "post_effects", "system_chat"]), got["order"]
     assert a.cursor is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[36])
     settle(a, b, ticks=4)
     assert [e[1:3] for e in b.block_events if e[0] == (8, -60, 10)][-1] == (1, 0), b.block_events
@@ -29363,7 +29375,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 18 and kept[1] == 0, kept[:2]
+        assert kept[0] == PLAYER_VERSION and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -29500,7 +29512,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([18, 1])
+            assert f.read(2) == bytes([PLAYER_VERSION, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)

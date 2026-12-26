@@ -13,6 +13,7 @@
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
+#include "server/commands/storages.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/import_structures.hpp"
 #include "server/save/persist.hpp"
@@ -842,6 +843,24 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
                 std::fabs(border.center_z) <= world::Border::kMaxCenter;
         if (whole) info.kept.borders[d] = border;
     }
+    // The chunks that are forced (TicketStorage's saved data, a dimension's own: "tickets", each a "chunk_pos" beside Ticket's
+    // fields). A portal's, which would be there for some seconds more, is not taken.
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        std::vector<u8> ticket_bytes;
+        nbt::Doc ticket_doc;
+        if (!read_nbt_gz(dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
+                         ticket_bytes, ticket_doc))
+            continue;
+        const nbt::Tag tickets = ticket_doc.root().get("data").get("tickets");
+        if (tickets.type != nbt::kList) continue;
+        for (const nbt::Tag ticket : tickets.elements()) {
+            if (ticket.type != nbt::kCompound) continue;
+            const nbt::Tag type = ticket.get("type");
+            i32 at[2];
+            if (type.type == nbt::kString && type.str() == "minecraft:forced" && ints_of(ticket.get("chunk_pos"), at))
+                keep_forced(info.kept.forced[d], at[0], at[1]);
+        }
+    }
     // The game rules (data/minecraft/game_rules.dat: GameRuleMap's saved data, a value by rule - vanilla writes them all). One
     // that is as it is made was set by nobody: server.properties may say another. (A data version's own names: the world is
     // of this one.)
@@ -1006,6 +1025,28 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         }
     } else if (std::filesystem::exists(dir + "/data/minecraft/scoreboard.dat", ec)) {
         LOG_WARN("%s/data/minecraft/scoreboard.dat cannot be read: the world begins with an empty scoreboard", dir.c_str());
+    }
+    // The command storages (data/<namespace>/command_storage.dat: CommandStorage's saved data, one a namespace), written as this
+    // server keeps them (server/commands/storages.cpp).
+    Storages storages;
+    for (std::filesystem::directory_iterator it(dir + "/data", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string file = it->path().string() + "/command_storage.dat", space = it->path().filename().string();
+        std::vector<u8> storage_bytes;
+        nbt::Doc storage_doc;
+        if (std::error_code none; !std::filesystem::exists(file, none)) continue;
+        if (!read_nbt_gz(file, storage_bytes, storage_doc)) {
+            LOG_WARN("%s cannot be read: the storages of %s are not brought", file.c_str(), space.c_str());
+        } else if (const u32 left = storages.import(space, storage_doc.root().get("data")); left != 0) {
+            LOG_WARN("%u storages of %s cannot be read, or are too large: they are left out", left, space.c_str());
+        }
+    }
+    if (base::ByteBuf out; storages.save(out)) {
+        std::FILE* f = std::fopen(storages_file(info.dir).c_str(), "wb");
+        const bool ok = f && std::fwrite(out.data, 1, out.len, f) == out.len;
+        if (!f || std::fclose(f) != 0 || !ok) {
+            err = "cannot write " + storages_file(info.dir);
+            return false;
+        }
     }
     const ImportStats& st = shared.stats;
     LOG_INFO(

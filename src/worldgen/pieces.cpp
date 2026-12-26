@@ -34,7 +34,7 @@ Piece scattered(PieceType type, i32 west, i32 north, i32 width, i32 height, i32 
 bool make_start(StartContext& ctx, u32 structure) {
     const st::Structure& s = st::kStructures[structure];
     const u64* biomes = ctx.placements.biomes(structure);
-    if (!s.ported || !(biomes[0] | biomes[1])) return false;
+    if (!s.ported || (!ctx.any_biome && !(biomes[0] | biomes[1]))) return false;
     // Structure.GenerationContext.makeRandom: a source of the structure's own, whatever was tried before it.
     StartRandom random{LegacyRandom(0)};
     random.set_large_feature_seed(ctx.world.seed(), ctx.cx, ctx.cz);
@@ -86,7 +86,7 @@ bool make_start(StartContext& ctx, u32 structure) {
             const i32 b = first_occupied(ctx, min_x, min_z + depth, wg::kWorldSurfaceWg);
             const i32 c = first_occupied(ctx, min_x + width, min_z, wg::kWorldSurfaceWg);
             const i32 d = first_occupied(ctx, min_x + width, min_z + depth, wg::kWorldSurfaceWg);
-            if (std::min(std::min(a, b), std::min(c, d)) < ctx.world.sea_level()) return false;
+            if (std::min(std::min(a, b), std::min(c, d)) < sea_level(ctx)) return false;
             const i32 y = first_occupied(ctx, mid_x, mid_z, wg::kWorldSurfaceWg);
             if (!valid_biome(ctx, biomes, mid_x, y, mid_z)) return false;
             const i32 direction = random_direction(random);
@@ -736,6 +736,8 @@ void place_desert_pyramid(Placing& p, const Piece& piece, const world::GenNote& 
     }
 }
 
+}  // namespace
+
 // StructureStart.placeInChunk: the pieces that reach into the chunk, in their order.
 void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const References::Of& of) {
     const Piece* pieces = pieces_of(*of.start, of.base);
@@ -795,8 +797,6 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
     // Structure.afterPlace
     if (st::kStructures[of.start->structure].type == st::Type::kWoodlandMansion) after_mansion(region, of);
 }
-
-}  // namespace
 
 void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, i64 decoration_seed, u32 step,
                       const References& starts) {

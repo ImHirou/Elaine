@@ -30,6 +30,10 @@ namespace world {
 // `biomes`: the section's 64 cells when they are not all `biome`.
 usize section_wire_size(const Section& s, u32 biome, const BiomeSection* biomes = nullptr);  // exactly what put_section writes
 u8* put_section(u8* p, const Section& s, u32 biome, const BiomeSection* biomes = nullptr);
+// ClientboundChunksBiomesPacket.ChunkBiomeData.extractChunkData: the biomes of every section, from the bottom up, and nothing
+// else.
+usize biomes_wire_size(const Chunk& c);  // exactly what put_chunk_biomes writes
+u8* put_chunk_biomes(u8* p, const Chunk& c);
 
 // level_chunk_with_light, the packet's id and what follows it, in `most` bytes at the most (kMaxFrame - 1 or more). The tags
 // of its block entities are the one part of a chunk that a player decides the size of, and that has no end: the lines of its

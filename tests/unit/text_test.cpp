@@ -356,8 +356,35 @@ TEST(TextComponent, ClickEvents) {
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://example.com/#a#b")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "ftp://example.com")}), kUnsupported);
     EXPECT_EQ(click({s("action", "open_url"), s("url", "https://")}), kUnsupported);
-    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "minecraft:x")}), kUnsupported);
-    EXPECT_EQ(click({s("action", "custom"), s("id", "a:b")}), kUnsupported);
+}
+
+// ClickEvent.ShowDialog: "dialog", a Holder<Dialog> - one of the registry by its name, or one written out (item/dialog.hpp).
+// ClickEvent.Custom: "id", an identifier, and "payload", any tag there is, which is passed on. In the order of a HashMap: a
+// dialog and a payload before the action, an id behind it.
+TEST(TextComponent, ClicksThatOpenADialogOrTellTheServer) {
+    const auto click = [](std::initializer_list<Bytes> event) {
+        return transcode(record({s("text", "t"), c("click_event", event)}));
+    };
+    const auto kept = [](std::initializer_list<Bytes> event) { return ok(record({c("click_event", event), s("text", "t")})); };
+    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "server_links")}),
+              kept({s("dialog", "minecraft:server_links"), s("action", "show_dialog")}));
+    EXPECT_EQ(click({s("action", "show_dialog"), c("dialog", {s("type", "notice"), s("title", "Hi"), b("pause", 1)})}),
+              kept({c("dialog", {s("title", "Hi"), s("type", "minecraft:notice")}), s("action", "show_dialog")}));
+    EXPECT_EQ(click({s("action", "show_dialog"), s("dialog", "minecraft:x")}), kInvalid);
+    EXPECT_EQ(click({s("action", "show_dialog"), c("dialog", {s("type", "notice")})}), kInvalid);
+    EXPECT_EQ(click({s("action", "show_dialog")}), kInvalid);
+    EXPECT_EQ(click({s("action", "custom"), s("id", "b")}), kept({s("action", "custom"), s("id", "minecraft:b")}));
+    EXPECT_EQ(click({s("action", "custom"), s("id", "a:b"), l("payload", 3, {be32(1), be32(2)})}),
+              kept({l("payload", 3, {be32(1), be32(2)}), s("action", "custom"), s("id", "a:b")}));
+    // Sixty-five thousand letters are a string, and with "minecraft:" before them they are none: it is written as nothing
+    // (NbtIo.StringFallbackDataOutput). A font is a name of the same kind.
+    const std::string most(65535 - 10, 'a'), more(65535 - 9, 'a');
+    EXPECT_EQ(click({s("action", "custom"), s("id", most)}), kept({s("action", "custom"), s("id", "minecraft:" + most)}));
+    EXPECT_EQ(click({s("action", "custom"), s("id", more)}), kept({s("action", "custom"), s("id", "")}));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", most)})), ok(record({s("text", "t"), s("font", "minecraft:" + most)})));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", more)})), ok(record({s("text", "t"), s("font", "")})));
+    EXPECT_EQ(click({s("action", "custom"), s("id", "A")}), kInvalid);
+    EXPECT_EQ(click({s("action", "custom"), i("payload", 1)}), kInvalid);
 }
 
 TEST(TextComponent, HoverEvents) {
@@ -442,10 +469,10 @@ TEST(TextComponent, AScoreIsKeptAndIsResolved) {
         nbt::Doc doc;
         EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless), nbt::Error::kNone);
         base::ByteBuf out;
-        const text::Result r = text::resolve_scores(
+        const text::Result r = text::resolve(
             doc.root(),
-            [&](const std::string& of, const std::string& objective, base::ByteBuf& to) {
-                asked.push_back(of + "/" + objective);
+            [&](const text::Hole& hole, base::ByteBuf& to) {
+                asked.push_back(hole.of + "/" + hole.objective);
                 to.append(is.data(), is.size());
             },
             out);
@@ -468,8 +495,91 @@ TEST(TextComponent, AScoreIsKeptAndIsResolved) {
                                 c("hover_event", {s("action", "show_text"), entry(10, "value", inner)})});
     EXPECT_EQ(ok(resolved(three, record({score}))), transcode(three));
     EXPECT_EQ(asked.size(), 3u);
-    EXPECT_TRUE(text::holds_score(record({score})));
-    EXPECT_FALSE(text::holds_score(record({s("text", "sco"), s("color", "red")})));
+    EXPECT_TRUE(text::needs_resolving(record({score})));
+    EXPECT_FALSE(text::needs_resolving(record({s("text", "sco"), s("color", "red")})));
+}
+
+// SelectorContents and NbtContents: kept as they are written - each field as its codec has it, in the order of the map -, and
+// none where the string is no selector, no path, no place, whole.
+TEST(TextComponent, WhomItNamesAndWhatTheyHaveIsKept) {
+    const auto same = [](const Bytes& tag) { EXPECT_EQ(transcode(tag), ok(tag)); };
+    same(record({s("selector", "@a[limit=2]")}));
+    same(record({s("selector", "Steve")}));
+    EXPECT_EQ(transcode(record({s("type", "selector"), s("selector", "@a")})), ok(record({s("selector", "@a")})));
+    EXPECT_EQ(transcode(record({s("separator", ";"), s("selector", "@a"), b("bold", 1)})),
+              ok(record({s("selector", "@a"), b("bold", 1), s("separator", ";")})));
+    for (const char* wrong : {"@x", "@a[", "@a b", "@a[foo=1]", ""})
+        EXPECT_EQ(transcode(record({s("selector", wrong)})), kInvalid) << wrong;
+    // optionalFieldOf: a separator that is no text is an error of the whole - but in "nbt", where it is lenient.
+    EXPECT_EQ(transcode(record({s("selector", "@a"), i("separator", 1)})), kInvalid);
+    same(record({s("nbt", "a.b[0]"), s("storage", "foo:bar")}));
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "bar")})),
+              ok(record({s("nbt", "a"), s("storage", "minecraft:bar")})));
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "a:b"), i("separator", 1), b("interpret", 0), b("plain", 0)})),
+              ok(record({s("nbt", "a"), s("storage", "a:b")})));
+    EXPECT_EQ(transcode(record({s("entity", "@s"), s("nbt", "a"), b("interpret", 1), s("separator", "x")})),
+              ok(record({s("nbt", "a"), b("interpret", 1), s("separator", "x"), s("entity", "@s")})));
+    EXPECT_EQ(transcode(record({s("block", "~ ~1 ~"), s("nbt", "a"), b("plain", 1)})),
+              ok(record({s("nbt", "a"), b("plain", 1), s("block", "~ ~1 ~")})));
+    // "'interpret' and 'plain' flags can't be both on"
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "a:b"), b("interpret", 1), b("plain", 1)})), kInvalid);
+    // Of whose data: the first that can be read - an entity, a block, a storage -, or the one that "source" names and no other.
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "a:b"), s("entity", "@s")})),
+              ok(record({s("nbt", "a"), s("entity", "@s")})));
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "a:b"), s("entity", "@x")})),
+              ok(record({s("nbt", "a"), s("storage", "a:b")})));
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("source", "storage"), s("storage", "a:b"), s("entity", "@s")})),
+              ok(record({s("nbt", "a"), s("storage", "a:b")})));
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("source", "block"), s("storage", "a:b")})), kInvalid);
+    EXPECT_EQ(transcode(record({s("nbt", "a")})), kInvalid);
+    EXPECT_EQ(transcode(record({s("nbt", "a..b"), s("storage", "a:b")})), kInvalid);
+    EXPECT_EQ(transcode(record({s("nbt", "a b"), s("storage", "a:b")})), kInvalid);
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("block", "1 2")})), kInvalid);
+    EXPECT_EQ(transcode(record({s("nbt", "a"), s("storage", "A:b")})), kInvalid);
+}
+
+// ...and where a text is resolved something else stands there: what is asked for is what the text says of it, a separator
+// resolved before it is handed over.
+TEST(TextComponent, WhomItNamesAndWhatTheyHaveIsFilledIn) {
+    std::vector<text::Hole> asked;
+    const auto resolved = [&](const Bytes& tag, const Bytes& is) {
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse(tag, nbt::Form::kNameless), nbt::Error::kNone);
+        base::ByteBuf out;
+        const text::Result r = text::resolve(
+            doc.root(),
+            [&](const text::Hole& hole, base::ByteBuf& to) {
+                asked.push_back(hole);
+                to.append(is.data(), is.size());
+            },
+            out);
+        EXPECT_EQ(r, text::Result::kOk);
+        return Bytes(out.data, out.data + out.len);
+    };
+    // A list is its first with the others behind it, and the style of what stood there is laid over the whole.
+    const Bytes two = root(9, list(8, {str("a"), str("b")}));
+    EXPECT_EQ(resolved(record({s("selector", "@a"), s("separator", "/"), s("color", "red")}), two),
+              record({s("color", "red"), l("extra", 8, {str("b")}), s("text", "a")}));
+    ASSERT_EQ(asked.size(), 1u);
+    EXPECT_EQ(asked[0].kind, text::Hole::kSelector);
+    EXPECT_EQ(asked[0].of, "@a");
+    EXPECT_EQ(asked[0].separator, plain("/"));
+    asked.clear();
+    EXPECT_EQ(resolved(record({s("nbt", "x[]"), s("block", "1 2 3"), b("interpret", 1),
+                               entry(10, "separator", compound({c("score", {s("name", "n"), s("objective", "o")})}))}),
+                       plain("s")),
+              plain("s"));
+    ASSERT_EQ(asked.size(), 2u);  // (the score in the separator, first)
+    EXPECT_EQ(asked[0].kind, text::Hole::kScore);
+    EXPECT_EQ(asked[1].kind, text::Hole::kData);
+    EXPECT_EQ(asked[1].source, text::Hole::kBlock);
+    EXPECT_EQ(asked[1].of, "x[]");
+    EXPECT_EQ(asked[1].where, "1 2 3");
+    EXPECT_TRUE(asked[1].interpret);
+    EXPECT_FALSE(asked[1].plain);
+    EXPECT_EQ(asked[1].separator, plain("s"));
+    EXPECT_TRUE(text::needs_resolving(record({s("selector", "@a")})));
+    EXPECT_TRUE(text::needs_resolving(record({s("nbt", "a"), s("storage", "a:b")})));
 }
 
 // Style.Serializer.CODEC, of a style by itself.
@@ -494,14 +604,13 @@ TEST(TextComponent, WhatIsNoComponentAndWhatIsNotRead) {
     EXPECT_EQ(transcode(root(7, be32(0))), kInvalid);             // an empty array: an empty list
     EXPECT_EQ(transcode(root(11, be32(1) + be32(5))), kInvalid);  // a list of a number
     EXPECT_EQ(transcode(record({s("text", "a"), l("extra", 3, {be32(1)})})), kInvalid);
-    // The contents this server does not read: unsupported - unless something it does read fits first.
-    EXPECT_EQ(transcode(record({s("selector", "@a")})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("nbt", "a.b"), s("entity", "@s")})), kUnsupported);
-    EXPECT_EQ(transcode(record({s("type", "selector"), s("selector", "@a")})), kUnsupported);
+    // What this server does not read: unsupported - and of contents that fit, the first are read.
+    const Bytes dialog = record({s("text", "a"), c("click_event", {s("action", "show_dialog"), s("dialog", "x")})});
+    EXPECT_EQ(transcode(dialog), kUnsupported);
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("text", "a")})), ok(plain("a")));
     EXPECT_EQ(transcode(record({s("selector", "@a"), s("keybind", "k")})), ok(record({s("keybind", "k")})));
     // One unsupported part spoils the whole.
-    EXPECT_EQ(transcode(root(9, list(10, {wrapped("a"), compound({s("selector", "@a")})}))), kUnsupported);
+    EXPECT_EQ(transcode(root(9, list(10, {wrapped("a"), Bytes(dialog.begin() + 1, dialog.end())}))), kUnsupported);
     // Deeper than anything real.
     Bytes deep = root(9, {});
     for (int n = 0; n < 40; ++n) deep = deep + Bytes{9} + be32(1);

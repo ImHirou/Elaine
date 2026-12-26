@@ -1101,6 +1101,34 @@ void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to, bool plain) {
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }
 
+void Tracker::values(u32 e, Values& out) {
+    out.bytes.clear();
+    base::ByteBuf one;
+    const u32 mask = non_default(e);
+    for (u32 bit = 0; bit < 32; ++bit) {
+        out.ends[bit] = static_cast<u32>(out.bytes.size());
+        if (!(mask >> bit & 1)) continue;  // (what its type is made with: as good as said)
+        one.clear();
+        write_data(e, 1u << bit, one);
+        out.bytes.insert(out.bytes.end(), one.data, one.data + one.len);
+    }
+    out.ends[32] = static_cast<u32>(out.bytes.size());
+}
+
+u32 Tracker::changed_since(u32 e, const Values& before) {
+    Values now;
+    values(e, now);
+    u32 changed = 0;
+    for (u32 bit = 0; bit < 32; ++bit) {
+        const auto of = [bit](const Values& v) {
+            return std::span<const u8>(v.bytes).subspan(v.ends[bit], v.ends[bit + 1] - v.ends[bit]);
+        };
+        const std::span<const u8> was = of(before), is = of(now);
+        if (!std::equal(was.begin(), was.end(), is.begin(), is.end())) changed |= 1u << bit;
+    }
+    return changed;
+}
+
 // ---------------------------------------------------------------------------- equipment
 
 void Tracker::write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to, u32 plain) {

@@ -278,12 +278,12 @@ bool start_mineshaft(StartContext& ctx, u32 structure, StartRandom& random) {
     if (mesa) {
         const i32 mid_x = around.x0 + (around.x1 - around.x0 + 1) / 2, mid_y = around.y0 + (around.y1 - around.y0 + 1) / 2,
                   mid_z = around.z0 + (around.z1 - around.z0 + 1) / 2;
-        const i32 surface = base_height(ctx.world, ctx.column, mid_x, mid_z, wg::kWorldSurfaceWg);
-        const i32 sea = ctx.world.sea_level();
+        const i32 surface = base_height(ctx, mid_x, mid_z, wg::kWorldSurfaceWg);
+        const i32 sea = sea_level(ctx);
         const i32 target = surface <= sea ? sea : random.next_int(surface - sea + 1) + sea;
         dy = target - mid_y;
     } else {
-        const i32 max_y = ctx.world.sea_level() - 10;
+        const i32 max_y = sea_level(ctx) - 10;
         i32 top = (around.y1 - around.y0 + 1) + ctx.world.min_y() + 1;
         if (top < max_y) top += random.next_int(max_y - top);
         dy = top - around.y1;

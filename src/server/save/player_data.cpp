@@ -7,6 +7,7 @@
 
 #include "entity/attributes.hpp"
 #include "nbt/nbt.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/dimensions.hpp"
 
@@ -139,6 +140,8 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         if (!tag.empty()) p = proto::put_bytes(p, reinterpret_cast<const u8*>(tag.data()), tag.size());
         out.commit(p);
     }
+    out.commit(proto::put_varint(out.reserve(proto::kVarIntMaxBytes), static_cast<u32>(d.post_effects.size())));
+    for (const std::string& e : d.post_effects) out.commit(proto::put_str(out.reserve(proto::str_bound(e)), e));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -400,6 +403,16 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             const std::span<const u8> tag = r.byte_array(record::kPlayerTagBytes);
             if (!r.ok) return false;
             out.tags.emplace_back(reinterpret_cast<const char*>(tag.data()), tag.size());
+        }
+    }
+    out.post_effects.clear();
+    if (version >= 20) {  // Codec.list(Identifier.CODEC)
+        const u32 shaders = r.varint();
+        if (!r.ok || shaders > r.remaining()) return false;  // (one is a byte at the least)
+        for (u32 i = 0; i < shaders; ++i) {
+            const std::string_view effect = r.str(~0u);
+            if (proto::Identifier id; !r.ok || !proto::parse_identifier(effect, id)) return false;
+            out.post_effects.emplace_back(effect);
         }
     }
     return r.done();

@@ -263,15 +263,34 @@ def cases() -> list[tuple[str, str, bytes]]:
     # ---- a score is kept as it is written: nobody resolves the name of a stack
     name("score", {"score": {"name": "x", "objective": "y"}})
 
-    # ---- contents this server does not read
+    # ---- so are whom a selector names, and what somebody's data shows
     name("selector", {"selector": "@a"})
-    name("nbt", {"nbt": "a.b", "entity": "@s"})
+    name("typed selector", {"type": "selector", "selector": "@a"})
+    name("selector: a name", {"selector": "Steve"})
+    name("selector: none", {"selector": "@x"})
+    name("selector: more behind it", {"selector": "@a b"})
+    name("selector with a separator", {"selector": "@a", "separator": {"text": ";", "color": "red"}})
+    name("selector with a separator that is none", {"selector": "@a", "separator": 5})
+    name("[a, {selector}]", ["a", {"selector": "@a"}])
+    name("nbt of an entity", {"nbt": "a.b", "entity": "@s"})
+    name("nbt of a block", {"nbt": "a.b", "block": "~ ~1 ~"})
+    name("nbt of a block: two numbers", {"nbt": "a.b", "block": "1 2"})
+    name("nbt of a storage", {"nbt": "a[{b:1}]", "storage": "foo", "interpret": Byte(1), "separator": ", "})
+    name("nbt, plain", {"nbt": "a", "storage": "foo:bar", "plain": Byte(1)})
+    name("nbt, plain and interpret", {"nbt": "a", "storage": "foo:bar", "plain": Byte(1), "interpret": Byte(1)})
+    name("nbt, neither", {"nbt": "a", "storage": "foo:bar", "plain": Byte(0), "interpret": Byte(0)})
+    name("nbt with a separator that is none", {"nbt": "a", "storage": "foo:bar", "separator": 5})
+    name("nbt of nobody", {"nbt": "a"})
+    name("nbt: no path", {"nbt": "a..b", "storage": "foo:bar"})
+    name("nbt of two", {"nbt": "a", "storage": "foo:bar", "entity": "@s"})
+    name("nbt of two, by its source", {"nbt": "a", "storage": "foo:bar", "entity": "@s", "source": "storage"})
+    name("nbt, of another source", {"nbt": "a", "storage": "foo:bar", "source": "block"})
+
+    # ---- contents this server does not read
     name("object: an atlas sprite", {"object": "atlas", "sprite": "minecraft:block/stone"})
     name("sprite alone", {"sprite": "minecraft:block/stone"})
-    name("typed selector", {"type": "selector", "selector": "@a"})
     name("selector + text", {"selector": "@a", "text": "a"})
     name("selector + keybind", {"selector": "@a", "keybind": "k"})
-    name("[a, {selector}]", ["a", {"selector": "@a"}])
 
     # ---- strings Java would write differently, tags that are none
     name("a raw NUL in a string", b"\x08" + raw_string(b"a\x00b"))

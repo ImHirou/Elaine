@@ -143,6 +143,7 @@ i32 Game::age_of(u32 row) const {
 // One that is a baby no more is as large as its kind is, where that fits (Entity.refreshDimensions).
 // `loaded`: by a tag, before it had its first tick ("if (... !firstTick ...) fudgePositionAfterSizeChange(oldDim)") - one that
 // was made a baby, and whose spawn egg says that it is grown, stands where it was made.
+// (What it turns on may drop something, and rows move: age_changed.)
 void Game::set_age(u32 row, i32 age, bool loaded) {
     const PoseSize before = size_of_ageable(row);
     entity::Cold& c = ents_.make_cold(row);
@@ -151,9 +152,16 @@ void Game::set_age(u32 row, i32 age, bool loaded) {
     c.grows_at = entity::kNotGrowing;
     const u64 first = next_pass();
     if (age < 0 && !(c.bits & entity::cold::kAgeLocked) && grows_up(ents_.type[row])) {
-        c.grows_at = c.grows_entered = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
-        growing_.push_back({c.grows_at, ents_.handle(row)});
-        std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
+        c.grows_at = first + static_cast<u64>(-static_cast<i64>(age)) - 1;
+        // (One that is among them already, and looked at no later than that, is entered anew when it is: whose age a command
+        // sets with every tick is there once.)
+        const bool entered =
+            c.grows_entered != entity::kNotGrowing && c.grows_entered > entity_tick_ && c.grows_entered <= c.grows_at;
+        if (!entered) {
+            c.grows_entered = c.grows_at;
+            growing_.push_back({c.grows_at, ents_.handle(row)});
+            std::push_heap(growing_.begin(), growing_.end(), [](const GrowingUp& a, const GrowingUp& b) { return a.at > b.at; });
+        }
     } else if (age > 0) {
         c.grows_at = first + static_cast<u64>(age);
     }

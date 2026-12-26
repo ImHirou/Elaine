@@ -27,11 +27,11 @@ def _features_tag(a: Client, who: str, path: str) -> str:
 
 def _features_records(path: str) -> list:
     """The three runs of bytes of a player's file that say what it did - its statistics, its advancements, its recipes -, and ahead of
-    them the number of ticks since it slept (server/save/player_data.hpp, version 18). Where they begin is where the three of them lie one
+    them the number of ticks since it slept (server/save/player_data.hpp). Where they begin is where the three of them lie one
     behind the other, with versions of their own in front, and the statistics add up."""
     with open(path, "rb") as f:
         kept = f.read()
-    assert kept[0] == 18, kept[0]
+    assert kept[0] == PLAYER_VERSION, kept[0]
     found = []
     for at in range(1, len(kept) - 6):
         r = mc.Reader(kept)
@@ -198,8 +198,7 @@ def features_what_was_kept_is_there_again():
                 give(a, slot, I["kOakPlanks"], 1)
             settle(a, ticks=20)
             if visit:                                           # ...and what is kept goes with her: to another dimension and back
-                run_command(a, "gamemode creative")
-                a.ignore |= SURVIVES
+                change_mode(a, "gamemode creative")
                 cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
                 cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
                 settle(a, ticks=10)
@@ -267,11 +266,9 @@ def features_nobody_gets_hungry(srv: Server):
     settle(a, ticks=50)
     assert server_menu(a)[36] == plain("kApple", 2)
     hold(a, 1), use(a, 2, 0.0, 0.0)
-    for _ in range(80):
-        if server_menu(a)[37] == plain("kGoldenApple", 1):
-            break
+    until(a, lambda _: a.slots[37] == plain("kGoldenApple", 1), ticks=300)
     settle(a)
-    assert a.slots[37] == plain("kGoldenApple", 1) and float(_features_tag(a, "@s", "AbsorptionAmount").rstrip("f")) == 4.0
+    assert float(_features_tag(a, "@s", "AbsorptionAmount").rstrip("f")) == 4.0
     assert [_features_tag(a, "@s", key) for key in keys] == ["20", "5.0f", "0.0f"]
 
 
@@ -299,26 +296,57 @@ def _features_heads(a: Client, mobs: list, mark: int) -> int:
     return sum(entry[0] == "rotate_head" and entry[1] in ids for entry in a.entity_log[mark:])
 
 
-def _features_cows(a: Client, x: float, tag: str, n: int = 6) -> list:
-    """Some that go nowhere - they look about them, each when a draw in fifty says so -, two blocks from each other."""
-    return [_mob(a, "kCow", f'summon cow {x} {SPAWN[1]} {SPAWN[2] - 6 + 2 * i} {{Tags:["{tag}"],OnGround:1b,{NO_SPEED}}}') for i in range(n)]
+def _features_stirs(a: Client, mobs: list, since: tuple) -> bool:
+    """Whether one of these has turned its head or gone anywhere since then (_features_now). (Where it is is told in 4096ths, and now and then
+    whole: that is no way.)"""
+    mark, were = since
+    return _features_heads(a, mobs, mark) > 0 or any(math.dist(e.pos, was) > 0.01 for e, was in zip(mobs, were))
+
+
+def _features_now(a: Client, mobs: list) -> tuple:
+    return len(a.entity_log), [e.pos for e in mobs]
+
+
+def _features_comes_to_rest(a: Client, mobs: list) -> None:
+    """The game goes on until none of these has stirred for two hundred ticks. (Of six that think one looks about it in nearly every fifty:
+    each time one of its looks comes to a draw in fifty.)"""
+    for _ in range(20):
+        since = _features_now(a, mobs)
+        step_game(a, 200)
+        if not _features_stirs(a, mobs, since):
+            return
+    raise AssertionError(f"they do not come to rest: {[e.pos for e in mobs]}")
+
+
+def _features_herds(a: Client, kind: str, n: int = 6) -> tuple:
+    """Some beside her and some eighty-eight blocks off, two blocks from each other."""
+    return tuple([_mob(a, "k" + kind.capitalize(), f"summon {kind} {SPAWN[0] + far} {SPAWN[1]} {SPAWN[2] - 6 + 2 * i} {{OnGround:1b}}")
+                  for i in range(n)] for far in (5, 88))
+
+
+def _features_only_the_near_stir(a: Client, near: list, far: list) -> None:
+    """For three hundred ticks, and until one of those beside her has."""
+    here, there = _features_now(a, near), _features_now(a, far)
+    for _ in range(20):
+        step_game(a, 300)
+        assert not _features_stirs(a, far, there), "those far off do not"
+        if _features_stirs(a, near, here):
+            return
+    raise AssertionError("those beside her go about, and look about them")
 
 
 @test(view_distance=10, options={"mobs.awake_within": "32"})
 def features_a_mob_far_from_everybody_dozes(srv: Server):
-    """mobs.awake_within: of two herds the one beside her looks about it, and the one eighty-eight blocks off does not, once it has stood
-    still for a hundred ticks. Its body is as ever: what is hit is hurt, and runs, for something has happened to it; what has the ground taken
+    """mobs.awake_within: of two herds the one beside her goes about and looks about it, and the one eighty-eight blocks off does neither, once
+    each of it has come to rest. Its body is as ever: what is hit is hurt, and runs, for something has happened to it; what has the ground taken
     from under it falls. Its time goes on: a calf is grown when it is time. Somebody comes near, and it looks about it again."""
     a = _features_start(srv, view=10)
     far_x = SPAWN[0] + 88
-    near, far = _features_cows(a, SPAWN[0] + 5, "near"), _features_cows(a, far_x, "far")
+    near, far = _features_herds(a, "cow")
     run_command(a, f'summon cow {far_x + 6} {SPAWN[1]} {SPAWN[2]} {{Tags:["runs"],OnGround:1b}}')
     run_command(a, f'summon cow {far_x + 9} {SPAWN[1]} {SPAWN[2]} {{Tags:["calf"],Age:-300,OnGround:1b,{NO_SPEED}}}')
-    step_game(a, 260)                                           # (one that strolls is through with it by then)
-    mark = len(a.entity_log)
-    step_game(a, 200)
-    assert _features_heads(a, near, mark) > 0, "those beside her think"
-    assert _features_heads(a, far, mark) == 0, "those far off do not"
+    _features_comes_to_rest(a, far)
+    _features_only_the_near_stir(a, near, far)
     assert int(_features_tag(a, "@e[tag=calf,limit=1]", "Age")) >= 0, "it has grown up meanwhile"
 
     # ---- one that is hit
@@ -334,17 +362,20 @@ def features_a_mob_far_from_everybody_dozes(srv: Server):
     # ---- one that stands on nothing
     x, y, z = where("calf")
     run_command(a, f"fill {math.floor(x) - 1} {SPAWN[1] - 1:.0f} {math.floor(z) - 1} {math.floor(x) + 1} {SPAWN[1] - 1:.0f} {math.floor(z) + 1} air")
-    step_game(a, 20)
+    for _ in range(20):                                         # (once it is down it may hop: one that was on its way somewhere is so still)
+        step_game(a, 1)
+        if where("calf")[1] == y - 1.0:
+            break
     assert where("calf")[1] == y - 1.0, where("calf")
 
     # ---- somebody comes
     run_command(a, f"tp @s {far_x - 20} {SPAWN[1]} {SPAWN[2]}", ticks=20)
-    mark = len(a.entity_log)
-    for _ in range(20):
+    since = _features_now(a, far)
+    for _ in range(40):
         step_game(a, 20)
-        if _features_heads(a, far, mark):
+        if _features_stirs(a, far, since):
             break
-    assert _features_heads(a, far, mark) > 0, "they look about them again"
+    assert _features_stirs(a, far, since), "they go about again"
 
 
 @test(view_distance=10, options={"mobs.awake_within": "32"})
@@ -376,7 +407,7 @@ def features_a_mob_without_a_mind_is_a_body(srv: Server):
     run_command(a, "time set 18000")
     x, y, z = SPAWN
     zombie = _mob(a, "kZombie", f"summon zombie {x + 2} {y} {z} {{OnGround:1b}}")
-    cow = _mob(a, "kCow", f'summon cow {x} {y + 4} {z + 5} {{Tags:["falls"]}}')
+    cow = _mob(a, "kCow", f'summon cow {x} {y + 3} {z + 5} {{Tags:["falls"]}}')         # (a fall of three blocks hurts nobody)
     pigs = [_mob(a, "kPig", f'summon pig {x - 5 + d} {y} {z} {{Tags:["pig"],OnGround:1b}}') for d in (0.0, 0.3)]
     mark = len(a.entity_log)
     step_game(a, 300)
@@ -410,12 +441,12 @@ def features_one_that_dozes_grows_idle_as_ever(srv: Server):
 @test(view_distance=10, options={"mobs.awake_within": "32"})
 def features_what_is_tame_comes_after_whose_it_is(srv: Server):
     """FollowOwnerGoal, of a wolf that has stood beside her for long: she is a hundred blocks off all at once, and it is with her - who is
-    tame and free to follow does not doze. One that was told to sit stays, and thinks no more."""
+    tame and free to follow does not doze. One that was told to sit stays where it sits."""
     a = _features_start(srv, view=10)
     x, y, z = SPAWN
     hers = _wolf_owner("Alice") + ",OnGround:1b"
     follows = _mob(a, "kWolf", f'summon wolf {x + 2} {y} {z + 1} {{{hers},Tags:["follows"]}}')
-    sits = _mob(a, "kWolf", f'summon wolf {x + 2} {y} {z - 1} {{{hers},Sitting:1b,Tags:["sits"]}}')
+    sits = _mob(a, "kWolf", f'summon wolf {x + 2} {y} {z - 8} {{{hers},Sitting:1b,Tags:["sits"]}}')
     step_game(a, 300)
     run_command(a, f"tp @s {x + 100} {y} {z}", ticks=20)
     for _ in range(12):
@@ -423,9 +454,11 @@ def features_what_is_tame_comes_after_whose_it_is(srv: Server):
         if math.dist(follows.pos, (x + 100, y, z)) < 12.0:
             break
     assert math.dist(follows.pos, (x + 100, y, z)) < 12.0, follows.pos
-    mark = len(a.entity_log)
-    step_game(a, 300)
-    assert math.dist(sits.pos, (x + 2, y, z - 1)) < 1.0 and not _features_heads(a, [sits], mark), sits.pos
+    # (Where it sits is where whoever ran into it has pushed it: nobody is there who would by now.)
+    _features_comes_to_rest(a, [sits])
+    since = _features_now(a, [sits])
+    step_game(a, 600)
+    assert not _features_stirs(a, [sits], since) and sits.pos[0] < x + 10, sits.pos
 
 
 @test(view_distance=10, options={"mobs.awake_within": "32"})
@@ -434,18 +467,20 @@ def features_a_mob_with_a_brain_dozes_and_fights_on(srv: Server):
     strolling. A piglin that has somebody before it whom it is after shoots on, however far everybody is."""
     a = _features_start(srv, view=10)
     x, y, z = SPAWN
-    goats = {far: [_mob(a, "kGoat", f"summon goat {x + far} {y} {z - 10 + 4 * i} {{OnGround:1b}}") for i in range(5)] for far in (6, 88)}
+    near, far = _features_herds(a, "goat")
     run_command(a, f"summon wither_skeleton {x + 88} {y} {z + 24} {{Tags:[\"prey\"],NoAI:1b,PersistenceRequired:1b,OnGround:1b,"
                    "attributes:[{id:\"minecraft:max_health\",base:1024d}],Health:1024f}")
     run_command(a, f'summon piglin {x + 81} {y} {z + 24} {{IsImmuneToZombification:1b,PersistenceRequired:1b,CannotHunt:1b,OnGround:1b,'
                    f'{NO_SPEED},equipment:{{mainhand:{{id:"minecraft:crossbow"}}}}}}')
     health = lambda: float(_features_tag(a, "@e[tag=prey,limit=1]", "Health").rstrip("f"))      # noqa: E731
-    step_game(a, 900)
-    were, had = {far: [g.pos for g in some] for far, some in goats.items()}, health()
-    step_game(a, 500)
-    assert [g.pos for g in goats[88]] == were[88], "those far off stand where they came to rest"
-    assert [g.pos for g in goats[6]] != were[6], "those beside her go about"
-    assert had < 1024.0 and health() < had, (had, health())
+    _features_comes_to_rest(a, far)
+    had = health()
+    _features_only_the_near_stir(a, near, far)
+    for _ in range(10):
+        if health() < had:
+            break
+        step_game(a, 100)
+    assert health() < had < 1024.0, (had, health())
 
 
 @test(options={"mobs.think": "false"})
@@ -638,10 +673,14 @@ def features_water_stays_where_it_is_put_until_it_may_flow():
     try:
         for visit, flows in enumerate((False, False, True)):
             srv = Server(EXE, world=world, options={} if flows else {"world.fluids": "false"})
+            srv.console("tick freeze")                          # (or what flows while she joins comes in the middle of that)
+            srv.wait_log("The game is frozen")
             a = srv.client()
             join(a, "Alice", view=3)
             a.send("player_loaded")
             settle(a)
+            srv.console("tick unfreeze")
+            srv.typed()
             if visit == 0:
                 make_op(srv, a, "Alice")
                 assert run_command(a, "setblock 8 -60 12 water")["blocks"] == {source: water}

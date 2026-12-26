@@ -38,14 +38,22 @@ class ByName {
     std::vector<u32> sorted_;  // the records of its entries, by name and, of one name, as they came; empty: it is walked
 };
 
+// Work that has an end: `left` tags may still be looked at, null for any number. True: there are no more.
+inline bool spent(u64* left, u64 n = 1) {
+    if (LIKELY(!left)) return false;
+    *left = *left > n ? *left - n : 0;
+    return *left == 0;
+}
+
 // Tag.equals: the same type and the same value - compounds as maps, floats as Float.equals
 // compares them (NaN is NaN, 0.0 is not -0.0).
 bool equal(Tag a, Tag b);
 
 // NbtUtils.compareNbt: does `actual` hold what `expected` asks for? A compound may hold more
 // than is asked; with `partial_lists` a list may too, in any order (and an empty list asks for
-// an empty one). No `expected` asks for nothing.
-bool matches(Tag expected, Tag actual, bool partial_lists);
+// an empty one). No `expected` asks for nothing. `left`: how many tags may still be looked at, for whoever has to come to an
+// end - a text that anybody may write is resolved -; nothing matches when there are none.
+bool matches(Tag expected, Tag actual, bool partial_lists, u64* left = nullptr);
 
 // CompoundTag.merge: `from` put over `into`, entry by entry - compounds that both have are
 // merged in turn, anything else is replaced. Appends the payload of the resulting compound.
@@ -88,7 +96,8 @@ struct Path {
 
 // NbtPath.get: the tags `path` names under `root`, in order. False if a node found nothing:
 // `missing` is then the beginning of the path up to and with that node - what
-// "arguments.nbtpath.nothing_found" names. The tags are views into root's Doc.
-bool find(const Path& path, Tag root, std::vector<Tag>& out, std::string_view& missing);
+// "arguments.nbtpath.nothing_found" names. The tags are views into root's Doc. `left`: as of matches; nothing is found when
+// there are none.
+bool find(const Path& path, Tag root, std::vector<Tag>& out, std::string_view& missing, u64* left = nullptr);
 
 }  // namespace nbt

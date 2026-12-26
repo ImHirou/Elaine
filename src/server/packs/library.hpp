@@ -18,6 +18,8 @@ namespace server {
 struct ItemModifier;   // server/items/item_modifier.hpp
 struct LootCondition;  // ...
 struct LootTable;      // server/items/loot_table.hpp
+struct LootNumber;     // server/items/loot_context.hpp
+struct SlotSource;     // server/items/slot_source.hpp
 
 namespace packs {
 
@@ -47,7 +49,10 @@ struct Library {
     std::vector<FunctionTag> function_tags;
     std::vector<Entry<LootCondition>> predicates;
     std::vector<Entry<ItemModifier>> modifiers;
-    std::vector<Entry<LootTable>> loot_tables;  // (the packs' own: the jar's are gen::loot's rows)
+    std::vector<Entry<LootTable>> loot_tables;       // (the packs' own: the jar's are gen::loot's rows)
+    std::vector<Entry<SlotSource>> slot_sources;     // slot_source/
+    std::vector<Entry<LootNumber>> int_providers;    // context_int_provider/
+    std::vector<Entry<LootNumber>> float_providers;  // context_float_provider/
 
     // By an id in full; null: there is none.
     const Function* function(std::string_view id) const;
@@ -55,6 +60,8 @@ struct Library {
     const LootCondition* predicate(std::string_view id) const;
     const ItemModifier* modifier(std::string_view id) const;
     const LootTable* loot_table(std::string_view id) const;
+    const SlotSource* slot_source(std::string_view id) const;
+    const LootNumber* number(std::string_view id, bool whole) const;  // of int_providers, or of float_providers
 };
 
 }  // namespace packs
