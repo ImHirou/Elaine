@@ -202,7 +202,7 @@ def modifiers(p) -> list:
             ("stone 5", "{type:set_lore,entity:this,mode:append,lore:[{score:{name:\"@s\",objective:coins}}]}"),
             ("player_head", "{type:fill_player_head,entity:this}"), ("stone", "{type:fill_player_head,entity:this}"),
             ("diamond_sword", "{type:set_attributes,modifiers:[{id:\"a:b\",attribute:attack_damage,amount:3,operation:add_value,slot:mainhand}]}"),
-            ("diamond_sword", "{type:set_attributes,replace:false,modifiers:[{id:\"a:b\",attribute:luck,amount:3,operation:add_value,slot:[head,feet]}]}"),
+            ("diamond_sword", "{type:set_attributes,replace:false,modifiers:[{id:\"a:b\",attribute:luck,amount:3,operation:add_value,slot:[head]}]}"),
             ("white_banner", "{type:set_banner_pattern,append:true,patterns:[{pattern:cross,color:red}]}"),
             ("firework_rocket", "{type:set_fireworks,flight_duration:3,explosions:{mode:append,values:[{shape:star,colors:[I;255],has_trail:true}]}}"),
             ("firework_star", "{type:set_firework_explosion,shape:burst,colors:[I;1,2],twinkle:true}"),
@@ -216,7 +216,7 @@ def modifiers(p) -> list:
             ("stone 5", "[{type:set_count,count:0},{type:set_name,name:x},{type:set_count,count:1}]"),
             ("stone[lore=[a]]", "[{type:set_count,count:0},{type:set_lore,mode:append,lore:[b]},{type:set_count,count:1}]"),
             ("diamond_sword[damage=3]", "[{type:set_count,count:0},{type:set_damage,damage:0.5},{type:set_components,components:{unbreakable:{}}},{type:set_count,count:1}]"),
-            ("stone 5", "{type:set_instrument,options:\"#minecraft:goat_horns\"}"), ("stone 5", "{type:set_stew_effect,effects:[]}"), ("stone 5", "[]"), ("stone 5", "\"my:pack\"")):
+            ("stone 5", "{type:set_instrument,options:\"minecraft:ponder_goat_horn\"}"), ("stone 5", "{type:set_stew_effect,effects:[]}"), ("stone 5", "[]"), ("stone 5", "\"my:pack\"")):
         name, _, n = held.partition(" ")
         p.said(p.a, f"item replace entity @s weapon with {name} {n or 1}")
         out.append((f"{held}: {text}", {"said": words(p.said(p.a, f"item modify entity @s weapon {text}")), "is": words(p.said(p.a, "data get entity @s SelectedItem"))}))

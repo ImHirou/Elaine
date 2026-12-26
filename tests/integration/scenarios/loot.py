@@ -36,26 +36,11 @@ def _loot_table(*items: str) -> str:
     return "{pools:[%s]}" % ",".join(pools)
 
 
-def _loot_pack(a: Client, srv: Server, files: dict, name: str = "loot") -> None:
-    """A data pack of these files (their paths under data/), taken in by /reload."""
-    root = os.path.join(srv.world, "datapacks", name)
-    os.makedirs(root, exist_ok=True)
-    with open(os.path.join(root, "pack.mcmeta"), "w") as f:
-        json.dump({"pack": {"description": name, "min_format": 121, "max_format": 121}}, f)
-    for path, what in files.items():
-        at = os.path.join(root, "data", path)
-        os.makedirs(os.path.dirname(at), exist_ok=True)
-        with open(at, "w") as f:
-            json.dump(what, f)
-    mark = len(a.chat)
-    a.send("chat_command", mc.mc_str("reload"))
-    for _ in range(1500):  # (a worker reads them)
-        settle(a, ticks=1)
-        if len(a.said(mark)) >= 1:
-            break
-    assert a.said(mark) == [tr("commands.reload.success")], a.said(mark)
-    settle(a, ticks=2)
-    a.mark_chat_read()
+def _loot_pack(a: Client, srv: Server, files: dict, taken: bool = True) -> None:
+    """A data pack of these files (their paths under data/), taken in by /reload - or refused, and what there was stays."""
+    _packs_write(srv.world, "loot", {path: json.dumps(what) for path, what in files.items()})
+    said = _packs_ask(a, "reload", "datapack list available", answers=2 if taken else 3)  # (the line behind it waits until they are read)
+    assert said[0] == tr("commands.reload.success") and (taken or said[1] == failure(tr("commands.reload.failure"))), said
 
 
 def _loot_one(item: str, **more) -> dict:
@@ -333,7 +318,7 @@ def loot_gives_a_map_when_its_place_is_found(srv: Server):
     """/loot of a table that makes maps: the line is answered when a worker has found where they lead. Each leads to a place of its
     own - where a map leads to is passed over from then on (skip_existing_chunks) -, two of one roll and the next one too."""
     a = srv.client()
-    join(a, "Alice")
+    stood = join(a, "Alice")["teleport"]["pos"]
     a.send("player_loaded")
     settle(a)
     make_op(srv, a, "Alice")
@@ -359,11 +344,25 @@ def loot_gives_a_map_when_its_place_is_found(srv: Server):
     settle(b)  # (it is read: a search takes longer than this answer, or it has his map)
     b.close()
     given(1)
+    # The packs are read anew while a line waits, and a chest that waits is gone when it is known where its map leads.
+    _packs_write(srv.world, "loot", {"my/loot_table/map.json": json.dumps({"pools": [{"rolls": 1, "entries": [{
+        "type": "minecraft:item", "name": "minecraft:map", "modifier": {"type": "minecraft:exploration_map", "destination": "#minecraft:on_treasure_maps"}}]}]})})
+    mark = len(a.chat)
+    for line in (f"loot give @s loot {{pools:[{{rolls:1,entries:[{one}]}}]}}", "reload"):
+        a.send("chat_command", mc.mc_str(line))
+    _packs_until(lambda: len(a.said(mark)) >= 2, "the map was given and the packs were read", a)
+    assert sorted(_loot_words(m).split()[0] for m in a.said(mark)) == ["commands.reload.success", "success.single"], a.said(mark)
+    x, y, z = (math.floor(v) for v in stood)
+    chest = (x, y + 3, z)
+    run_command(a, f"setblock {x} {y + 3} {z} chest{{LootTable:'my:map'}}")
+    click(a, chest, 1, seq=1)
+    settle(a)
+    run_command(a, f"setblock {x} {y + 3} {z} air")
+    given(1)
     maps = [s for s in a.slots[36:45] if s]
     places = [(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps]
-    assert len(places) == 3 and len(set(places)) == 3, maps
-    numbers = sorted(s[2]["kMapId"] for s in maps)
-    assert numbers in ([0, 1, 2], [0, 1, 3]), maps
+    assert len(places) == 5 and len(set(places)) == 5, maps
+    assert len({s[2]["kMapId"] for s in maps}) == 5, maps
 
 
 @test()
@@ -424,3 +423,59 @@ def loot_of_a_pack_takes_the_place_of_the_jars(srv: Server):
     assert run_command(a, "kill @e[predicate=my:cow]")["said"][0]["translate"] == "commands.kill.success.single"
     assert _loot(a, "kill @e[predicate=my:nonsense]") == "! argument.entity.notfound.entity"
     assert _loot(a, "kill @e[predicate=!my:nonsense]") == "! argument.entity.notfound.entity"
+
+
+@test()
+def loot_of_a_pack_is_drawn_wherever_the_game_draws(srv: Server):
+    """...and where it draws beside that: a sheep a dispenser shears, an egg, a barrel a hopper looks into, what is fished. A slot source
+    of a pack's that asks for who runs the line finds him by its name too. A pack whose files name one another so often that no line
+    could come to the end is refused, and what there was stays."""
+    a = wet_start(srv)
+    x, y, z = (int(v) for v in SPAWN)
+    _loot_pack(a, srv, {
+        "minecraft/loot_table/shearing/sheep.json": _loot_one("minecraft:emerald"),
+        "minecraft/loot_table/gameplay/chicken_lay.json": _loot_one("minecraft:gold_ingot"),
+        "minecraft/loot_table/gameplay/fishing/fish.json": _loot_one("minecraft:amethyst_shard"),
+        "minecraft/loot_table/gameplay/fishing/junk.json": _loot_one("minecraft:amethyst_shard"),
+        "minecraft/loot_table/gameplay/fishing/treasure.json": _loot_one("minecraft:amethyst_shard"),
+        "my/loot_table/chest.json": _loot_one("minecraft:diamond"),
+        "my/slot_source/mine.json": {"type": "minecraft:slot_range", "source": "this", "slots": "hotbar.0"},
+        "my/slot_source/again.json": {"type": "minecraft:group", "terms": ["my:mine"]},
+    })
+    run_command(a, f"setblock {x + 2} {y} {z} dispenser[facing=east]{{Items:[{{Slot:0b,id:\"minecraft:shears\",count:1}}]}}")
+    run_command(a, f"summon sheep {x + 3.5} {y} {z + 0.5} {{NoAI:1b}}")
+    run_command(a, f"summon chicken {x + 8.5} {y} {z + 0.5} {{{NO_SPEED},EggLayTime:5}}")
+    run_command(a, f"setblock {x + 2} {y + 1} {z} redstone_block")
+    run_command(a, f"setblock {x - 3} {y} {z} hopper")
+    run_command(a, f"setblock {x - 3} {y + 1} {z} barrel{{LootTable:'my:chest'}}")
+    run_command(a, "tick step 20", 24)
+    assert items_of(a, "kEmerald") and not items_of(a, "kWhiteWool"), a.entities
+    assert items_of(a, "kGoldIngot") and not items_of(a, "kEgg"), a.entities
+    assert "minecraft:diamond" in _entity_tag_of_block(a, f"{x - 3} {y} {z}", "Items[0].id")
+    assert _loot(a, f"loot give @s fish minecraft:gameplay/fishing {x} {y} {z}") == "success.single 1 amethyst_shard"
+    run_command(a, "clear @s")
+    run_command(a, "item replace entity @s hotbar.0 with stone 7")
+    for source, slot in (("my:mine", 3), ("my:again", 4)):
+        said = run_command(a, f"item replace entity @s hotbar.{slot} from entity @s {source}")["said"][0]
+        assert said["translate"].startswith("commands.item.entity.replace.success.single"), said
+        assert a.slots[36 + slot] == plain("kStone", 7), (source, a.slots[36:45])
+    since = len(srv.read_log())
+    names = {f"my/predicate/p{i}.json": {"type": "minecraft:all_of", "terms": [f"my:p{i + 1}"] * 1000} for i in range(3)}
+    _loot_pack(a, srv, {**names, "my/predicate/p3.json": {"type": "minecraft:random_chance", "chance": 2.0},
+                        "minecraft/loot_table/shearing/sheep.json": _loot_one("minecraft:apple")}, taken=False)
+    assert "my:p1 (minecraft:predicate): it names so much" in srv.read_log()[since:]
+    assert _loot(a, f"loot give @s loot minecraft:shearing/sheep") == "success.single 1 emerald"
+
+
+@test()
+def loot_of_a_sequence_goes_on_from_where_it_was(srv: Server):
+    """A table with a random sequence draws from the server's of that name: what comes after the first roll is not what the first gave,
+    and begun anew (/random reset) it gives the same again, one roll after the other."""
+    a = wet_start(srv)
+    draw = "{random_sequence:'my:seq',pools:[{rolls:1,entries:[{type:item,name:stone,modifier:{type:set_count,count:{type:uniform,min:1,max:64}}}]}]}"
+    run_command(a, "random reset my:seq")
+    first = [_loot(a, f"loot give @s loot {draw}") for _ in range(5)]
+    assert len(set(first)) > 1, first
+    run_command(a, "random reset my:seq")
+    assert [_loot(a, f"loot give @s loot {draw}") for _ in range(5)] == first
+    assert [_loot(a, f"loot give @s loot {draw}") for _ in range(5)] != first
