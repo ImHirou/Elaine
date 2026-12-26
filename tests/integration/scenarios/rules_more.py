@@ -67,7 +67,7 @@ def rules_more_are_as_vanilla_makes_them():
             assert said_one(a, f"gamerule {name} {value}") == failure(tr("commands.gamerule.not_set", name, value))
         for line in ("gamerule max_block_modifications 0", "gamerule respawn_radius -1", "gamerule max_command_forks -1",
                      "gamerule players_nether_portal_default_delay -1"):
-            assert types(a, line)[0]["translate"] != "commands.gamerule.set", line
+            assert types(a, line)[0].get("translate") != "commands.gamerule.set", line       # (it is red, and wrapped)
         _more_rule(a, "respawn_radius", 3)
         _more_rule(a, "keep_inventory", "true")
         _more_rule(a, "max_block_modifications", 1)
@@ -674,8 +674,10 @@ def _more_held_up(srv: Server) -> tuple:
     a = srv.client()
     home = join(a, "Alice")["teleport"]["pos"]
     a.send("player_loaded")
-    settle(a)
-    make_op(srv, a, "Alice")
+    hears(4, a)             # (whatever comes between: in a world that is new water begins to run, and so on)
+    srv.console("op Alice")
+    hears_until(lambda: a.permission_level == 4, a, what="an operator")
+    a.mark_chat_read()
 
     def looks_so_far(chunks: int) -> None:
         a.send("client_information", mc.mc_str("en_us") + struct.pack(">b", chunks) + varint(0) + b"\x01\x7f" + varint(1) + b"\x00\x01" + varint(0))
