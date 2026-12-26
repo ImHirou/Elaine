@@ -1256,7 +1256,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
-    login.online_mode = s_.online_mode;
+    login.online_mode = s_.authenticates();
     login.enforces_secure_chat = false;
     send(pi, login);
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});

@@ -37,6 +37,10 @@ struct Settings {
     // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
     i32 player_idle_timeout = 0;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
+    // Is who comes in who it says it is - because this server has asked Mojang, or the proxy in front of it has? Then a name is
+    // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list
+    // of players (PlayerTabOverlay) and sends no key for its chat (ClientPacketListener.handleLogin).
+    bool authenticates() const { return online_mode || (options.proxy.mode != 0 && options.proxy.online_mode); }
     // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
     // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
     // one cannot yet - the log says so at startup.

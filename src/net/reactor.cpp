@@ -277,6 +277,8 @@ void Reactor::adopt(base::Socket fd) {
     c.told_ns = now_ns_;
     c.deadline_ns = base::now_ns() + cfg_.prelogin_timeout_ns;
     set_phase(c, Phase::Handshake);
+    c.max_frame = cfg_.most_handshake;
+    c.header_due = cfg_.header_first;
 
     prepare_socket(fd, c.remote);
     sink_.on_open(*this, c);
@@ -383,7 +385,23 @@ void Reactor::pace(Conn& c) {
     }
 }
 
+// What comes in front of a connection's first frame, for as long as it does; what follows it in the same bytes is read as ever.
+void Reactor::read_header(Conn& c, const u8* data, u32 n) {
+    c.in.append(data, n);
+    const i32 length = sink_.on_header(*this, c, {c.in.data + c.in.rd, c.in.readable()});
+    if (length == 0) return;
+    if (length < 0) {
+        close(c);
+        return;
+    }
+    c.header_due = false;
+    c.in.rd += static_cast<u32>(length);
+    read_kept(c);
+    if (c.held) pace(c);
+}
+
 HOT void Reactor::process(Conn& c, u8* data, u32 n) {
+    if (UNLIKELY(c.header_due)) return read_header(c, data, n);
     if (c.encrypted) c.dec.decrypt(data, n);
 
     // Fast path: no partial frame pending -> parse straight out of the kernel-provided buffer.
