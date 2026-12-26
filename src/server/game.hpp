@@ -215,6 +215,8 @@ class Game {
     // The command tree: where a command is added (server/commands/command.hpp says how). Players are
     // sent the tree again at the end of the tick in which it changed.
     cmd::Registry& commands() { return commands_; }
+    // The server's own commands, into any registry: a function of a data pack is held against one before a game has it.
+    static void fill_commands(cmd::Registry& r);
 
     // One mob's tick, to its mind (server/mobs/goals.hpp): what a goal - the server's, later a plugin's - works on.
     struct MobTick;
@@ -239,6 +241,7 @@ class Game {
     struct Structures;  // a structure template in the live world (server/structures.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
+    struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -596,6 +599,7 @@ class Game {
         i64 shouldered_at = 0;
         // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
         Records records;
+        packs::Parts packs_told;  // what its client was last told of the packs (Packs::tell_some)
         // ...and what it is in the middle of, of which a trigger asks how far it went (Game::Tracks: server/records/tracks.hpp).
         Deeds deeds;
         // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
@@ -610,6 +614,11 @@ class Game {
     // What of it no file holds, on its way to the game it goes to: the Player as it was - moved, without a
     // stack (item::Patches is a thread's: its inventory is in the file, and comes out of it there) - and what
     // the tables beside it held.
+    struct WaitingLine {
+        std::string line;
+        std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
+        u64 until_ms = 0;                                      // Packs::Line's
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -648,7 +657,8 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
-        Player::Use used;  // (Departure::used)
+        Player::Use used;                  // (Departure::used)
+        std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -6251,6 +6261,8 @@ class Game {
     Shared& shared_;
     // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
+    std::unique_ptr<Packs> packs_;
+    bool functions_tick_ = false;  // there is something for Packs::tick to run in the next tick
     // Which of the jar's loot tables are others by what those packs have (server/items/jar_loot.hpp: tables_changed_by) - empty:
     // none is -, and for which version of them that was asked (Tables::any_changed).
     std::vector<bool> tables_changed_;

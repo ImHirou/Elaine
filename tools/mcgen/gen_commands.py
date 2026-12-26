@@ -45,7 +45,9 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   # (those of the land: server/commands/forceload.cpp, place.cpp)
                   "minecraft:column_pos", "minecraft:template_mirror", "minecraft:template_rotation", "minecraft:feature",
                   # (/waypoint)
-                  "minecraft:hex_color"]
+                  "minecraft:hex_color",
+                  # (/schedule, /function)
+                  "minecraft:function"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.

@@ -46,6 +46,7 @@
 #include "server/items/slots.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/class_hooks.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "server/world_border.hpp"
@@ -480,15 +481,16 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
     const std::string line(c.command);
     LOG_DEBUG("%s: /%s", players_[pi].name.c_str(), line.c_str());
     cmd::Source source = source_of(pi);
+    bool may = true;
     if (c.is_signed) {
-        if (sign_arguments(pi, c, line, seen, source)) run_command(source, line);
+        may = sign_arguments(pi, c, line, seen, source);
     } else if (enforces_secure_profile() && !signable(line, source.level).empty()) {
         LOG_WARN("Received unsigned command packet from %s, but the command requires signable arguments: %s",
                  players_[pi].name.c_str(), line.c_str());
         system_message(pi, tr("chat.disabled.invalid_command_signature").color(Color::kRed));
-    } else {
-        run_command(source, line);
+        may = false;
     }
+    if (may && !Packs::waits(*this, source, line)) run_command(source, line);
     // The command may have removed players - this one among them.
     pi = ents_.resolve(who);
     if (pi < players_.size()) detect_spam(pi, false);
@@ -497,6 +499,8 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
 // DedicatedServer.handleConsoleInputs: what was typed on stdin since the last tick - which the hub
 // reads, and mails to the overworld's game (read_mail) - and what came by RCON (DedicatedServer.runCommand).
 void Game::run_console() {
+    if (UNLIKELY(!packs_->lines.empty())) Packs::run_lines(*this);
+    if (UNLIKELY(packs_->telling)) Packs::tell_some(*this);
     if (LIKELY(console_lines_.empty())) return;
     // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
     std::vector<cmd::ConsoleLine> lines;
@@ -504,7 +508,8 @@ void Game::run_console() {
     for (cmd::ConsoleLine& line : lines) {
         std::string_view command = line.line;
         if (command.starts_with('/')) command.remove_prefix(1);  // Commands.trimOptionalPrefix
-        run_command(console_source(line), command);
+        const cmd::Source source = console_source(line);
+        if (!Packs::waits(*this, source, command)) run_command(source, command);
         line.listener.reset();  // (it is not told later than its line is done, for the lines behind it)
     }
 }
@@ -3562,9 +3567,13 @@ bool Game::line_stacks(cmd::Invocation& in, std::vector<u8>& out) {
 // the classes in net.minecraft.server.commands (tools/vanilla/command_probe.py compares the
 // tree with reports/commands.json).
 void Game::init_commands() {
+    fill_commands(commands_);
+    commands_.names_of(&library_);
+    commands_sent_ = commands_.version();
+}
+
+void Game::fill_commands(cmd::Registry& r) {
     using C = Commands;
-    cmd::Registry& r = commands_;
-    r.names_of(&library_);
     const std::string sources = "(" + std::string(kSoundSources) + ")";
 
     // AdvancementCommands
@@ -3646,6 +3655,13 @@ void Game::init_commands() {
     r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> at <location:vec3>", cmd::kGamemasters, &C::damage);
     r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> by <entity:entity> [from <cause:entity>]",
           cmd::kGamemasters, &C::damage);
+    // DataPackCommand
+    for (const std::string_view where :
+         {"", " after <existing:string=@packs_on>", " before <existing:string=@packs_on>", " last", " first"})
+        r.add("datapack enable <name:string=@packs_off>" + std::string(where), cmd::kGamemasters, &Packs::enable);
+    r.add("datapack disable <name:string=@packs_on>", cmd::kGamemasters, &Packs::disable);
+    r.add("datapack list [(available|enabled)]", cmd::kGamemasters, &Packs::list);
+    r.add("datapack @4create <id:string> <description:component>", cmd::kGamemasters, &Packs::create);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("dialog show <targets:players> <dialog:dialog>", cmd::kGamemasters, &C::show);
     r.add("dialog clear <targets:players>", cmd::kGamemasters, &C::show);
@@ -3761,6 +3777,7 @@ void Game::init_commands() {
         r.add("random @2reset *" + seeds, cmd::kAll, &C::random);
         r.add("random reset <sequence:identifier=@random_sequences>" + seeds, cmd::kAll, &C::random);
     }
+    r.add("reload", cmd::kGamemasters, &Packs::reload);
     for (const std::string_view how : {"give", "take"})
         for (const std::string_view what : {"<recipe:recipe>", "*"})
             r.add("recipe " + std::string(how) + " <targets:players> " + std::string(what), cmd::kGamemasters, &C::recipe);
@@ -3773,6 +3790,9 @@ void Game::init_commands() {
     r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
     r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
+    // ScheduleCommand
+    r.add("schedule function <function:function> <time:time> [(append|replace)]", cmd::kGamemasters, &Packs::schedule);
+    r.add("schedule clear <function:identifier=@scheduled>", cmd::kGamemasters, &Packs::schedule_clear);
     {  // ScoreboardCommand: addNumberFormats' three, and its own end, stand under two of them
         const auto board = [&](const std::string& line) { r.add("scoreboard " + line, cmd::kGamemasters, &C::scoreboard); };
         const auto formats = [&](const std::string& line) {
@@ -3911,7 +3931,6 @@ void Game::init_commands() {
     r.add("whitelist add <targets:profile=@not_whitelisted>", cmd::kAdmins, &Gate::whitelist_add);
     r.add("whitelist remove <targets:profile=@whitelisted>", cmd::kAdmins, &Gate::whitelist_remove);
     r.add("whitelist reload", cmd::kAdmins, &Gate::whitelist_reload);
-    commands_sent_ = commands_.version();
 }
 
 }  // namespace server

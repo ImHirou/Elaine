@@ -21,7 +21,9 @@ struct ItemModifier;
 struct LootTable;
 struct SlotSource;
 
-// By an identifier in full; null: neither the packs (null: there are none) nor the jar have one.
+// By an identifier in full; null: neither the packs (null: there are none) nor the jar have one - or a pack's filter has taken
+// the jar's away (Library::took_away). Of a table that is gone it is one that makes nothing, which is what the game draws from:
+// whether there is one of that name is loot_name_there's to say.
 const LootTable* named_loot_table(const packs::Library* packs, std::string_view id);
 const LootCondition* named_condition(const packs::Library* packs, std::string_view id);
 const ItemModifier* named_modifier(const packs::Library* packs, std::string_view id);
@@ -31,7 +33,8 @@ const LootNumber* named_number(const packs::Library* packs, std::string_view id,
 enum class LootRegistry : u8 { kTable, kPredicate, kModifier, kSlotSource, kInt, kFloat };
 std::string_view loot_registry_name(LootRegistry which);  // "minecraft:loot_table": as an error names it
 bool loot_name_there(const packs::Library* packs, LootRegistry which, std::string_view id);  // is there one of that name?
-// The names there are of one, the jar's and the packs' (what a client is offered).
+bool jar_has(LootRegistry which, std::string_view id);  // ...of the jar's, whatever packs there are
+// The names there are of one, the jar's and the packs', each once (what a client is offered).
 void each_loot_name(const packs::Library* packs, LootRegistry which, const std::function<void(std::string_view)>& fn);
 
 // ---- the jar's tables by their place among them, sorted by name

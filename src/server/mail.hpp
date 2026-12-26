@@ -106,6 +106,8 @@ enum class MailKind : u16 {
     kPause,
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
+    // The data packs (server/packs/keeper.hpp). A game to the hub: a PackRequest, or a PackTaken; the hub to a game: a PackWord.
+    kPacks,
 };
 
 class Mail {

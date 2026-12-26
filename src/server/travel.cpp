@@ -29,6 +29,7 @@
 #include "base/log.hpp"
 #include "server/game.hpp"
 #include "server/locator.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/tracks.hpp"
@@ -462,6 +463,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     if (const InPortal* st = in_portal(pi); st && st->process)
         c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
     c->used = d.used;
+    if (UNLIKELY(!packs_->lines.empty())) Packs::send_along(*this, pi, c->waiting);
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -753,6 +755,8 @@ void Game::arrive(Traveller& t) {
     const u32 pi = unpack_traveller(t, c, data);
     t.owed_until = static_cast<u32>(owed_.size());  // (what is said to everybody from here on is said to it)
     Player& p = players_[pi];
+    if (UNLIKELY(!c.waiting.empty())) Packs::arrive(*this, pi, std::move(c.waiting));
+    if (UNLIKELY(p.packs_told != library_->parts)) packs_->telling = true;
     LOG_DEBUG("%s arrives in %.*s", p.name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data());
     // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).

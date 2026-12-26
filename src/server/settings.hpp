@@ -144,6 +144,14 @@ struct Settings {
     // The server list's old question (UDP): enable-query, query.port.
     bool enable_query = false;
     i32 query_port = 25565;
+    // The data packs (docs/conventions/data-packs.md). function-permission-level: what the lines of a function may do, whoever
+    // runs it (packs::Library::level); what runs by itself - `load`, `tick`, what was put off - is a gamemaster's all the same.
+    // initial-enabled-packs, initial-disabled-packs: which are on and which are not in a world that is
+    // made new, by their ids and with commas between them; one that is in neither is switched on. `--safeMode`: none is but the
+    // program's own.
+    u32 function_permission_level = 2;
+    std::string initial_enabled_packs = "vanilla", initial_disabled_packs;
+    bool safe_mode = false;
 
     Options options;
 };

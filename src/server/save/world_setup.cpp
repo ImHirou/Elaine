@@ -261,6 +261,18 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                          name.data());
         }
     }
+    if (ok) {  // what `/schedule` has put off. (Which data packs are on was read before all this: server/packs/start.cpp.)
+        const auto text = [](yyjson_val* v) { return std::string(yyjson_get_str(v), yyjson_get_len(v)); };
+        usize at, count;
+        yyjson_val* one;
+        yyjson_arr_foreach(yyjson_obj_get(root, "scheduled_events"), at, count, one) {
+            yyjson_val *id = yyjson_obj_get(one, "id"), *due = yyjson_obj_get(one, "trigger_time"),
+                       *function = yyjson_obj_get(one, "function");
+            if (yyjson_is_str(id) && yyjson_is_int(due) && yyjson_is_str(function))
+                out.kept.scheduled.push_back(
+                    {yyjson_get_sint(due), text(id), text(function), yyjson_get_bool(yyjson_obj_get(one, "tag"))});
+        }
+    }
     if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
         yyjson_val* sequences = yyjson_obj_get(root, "random_sequences");
         usize at, count;
@@ -437,6 +449,22 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
             const std::string tag = CustomBars::to_text(*bar);
             yyjson_mut_obj_add(bars, yyjson_mut_strncpy(doc, bar->id.data(), bar->id.size()),
                                yyjson_mut_strncpy(doc, tag.data(), tag.size()));
+        }
+    }
+    const auto text_value = [&](const std::string& s) { return yyjson_mut_strncpy(doc, s.data(), s.size()); };
+    yyjson_mut_val* packs = yyjson_mut_obj_add_obj(doc, root, "data_packs");
+    for (const auto& [key, ids] : {std::pair{"enabled", &kept.packs.enabled}, std::pair{"disabled", &kept.packs.disabled}}) {
+        yyjson_mut_val* list = yyjson_mut_obj_add_arr(doc, packs, key);
+        for (const std::string& id : *ids) yyjson_mut_arr_append(list, text_value(id));
+    }
+    if (!kept.scheduled.empty()) {
+        yyjson_mut_val* events = yyjson_mut_obj_add_arr(doc, root, "scheduled_events");
+        for (const ScheduledFunction& s : kept.scheduled) {
+            yyjson_mut_val* event = yyjson_mut_arr_add_obj(doc, events);
+            yyjson_mut_obj_add_sint(doc, event, "trigger_time", s.due);
+            yyjson_mut_obj_add_val(doc, event, "id", text_value(s.name));
+            yyjson_mut_obj_add_val(doc, event, "function", text_value(s.function));
+            if (s.tag) yyjson_mut_obj_add_bool(doc, event, "tag", true);
         }
     }
     if (kept.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", kept.last_map);
