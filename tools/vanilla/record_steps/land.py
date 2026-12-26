@@ -251,6 +251,9 @@ def record(p) -> dict:
 
     if wants("land_template"):
         part = "land_template"
+        # (The soil a tree of land_place's stood on is dirt, until grass grows over it - which it does when chance has it, on the one
+        # server and not on the other.)
+        p.console(f"fill {p.w(-8, -1, -8)} {p.w(8, -1, 8)} grass_block")
 
         def template(line: str, lo: tuple, hi: tuple) -> None:
             step(part, line, lambda: {"there": row(lo, hi)}, 2)
