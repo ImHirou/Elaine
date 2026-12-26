@@ -136,6 +136,8 @@ struct Who {
     // ...and lava, which is nothing to anybody but a strider: a source of it with no lava over it is half a block to one whose
     // feet are above that (LiquidBlock.getCollisionShape; LivingEntity.canStandOnFluid, getLiquidCollisionShape).
     bool lava = false;
+    // CollisionContext.isPlacement, as withPosition makes one: powder snow and scaffolding are nothing to it, whoever asks.
+    bool placing = false;
     bool operator==(const Who&) const = default;
 };
 
@@ -166,8 +168,10 @@ bool border_meets(const Border& border, double x, double z, const Aabb& box);
 bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
 // ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew, of the blocks: does the shape of one overlap `box`, and `old`
-// nowhere?
-bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, Who who = {});
+// nowhere? (`who`: CollisionContext.withPosition(entity, where it was), so one that is `placing`.)
+bool collides_anew(const Dimension& w, const Aabb& box, const Aabb& old, u32 near = kAskSections, Who who = {});
+// ...and of one shape of a single cell - who is a wall himself: "Shapes.joinIsNotEmpty(shape, oldShape, BooleanOp.AND)".
+bool boxes_join(const Aabb& shape, const Aabb& box);
 
 // BlockState.getCollisionShape(level, pos) of the block that stands there, to nobody in particular, as VoxelShape.min and max of
 // Axis.Y have it: from the block's own floor. Of nothing: infinity and minus infinity (VoxelShape.isEmpty). A cold path's.

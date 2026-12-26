@@ -255,6 +255,7 @@ constexpr TypeName kTypes[] = {
     {"template", Type::kTemplate},
     {"template_rotation", Type::kTemplateRotation},
     {"template_mirror", Type::kTemplateMirror},
+    {"function", Type::kFunction},
     {"int_range", Type::kIntRange},
     {"uuid", Type::kUuid},
     {"enchantment", Type::kEnchantment},
@@ -765,6 +766,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(at);
             break;
         }
+        case Type::kFunction:     // FunctionArgument.parse, the same way
         case Type::kStructure: {  // ResourceOrTagKeyArgument.parse: "#" and a tag's name, or a name
             // (A tag's name that is no identifier: the error stands behind the '#', where Identifier.read
             // made it - the cursor vanilla then moves back is the reader's, not the error's.)
@@ -1243,6 +1245,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
                                              : !n.offers.empty()           ? "minecraft:ask_server"
                                              : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+                                             : n.type == Type::kFunction   ? "minecraft:ask_server"
                                              : n.type == Type::kSound      ? "minecraft:available_sounds"
                                              : n.type == Type::kSummonable ? "minecraft:summonable_entities"
                                              : n.type == Type::kPostEffect ? "minecraft:post_effects"
@@ -1380,6 +1383,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kTemplate: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kTemplateRotation: p = put_varint(p, argument::kTemplateRotation); break;
                 case Type::kTemplateMirror: p = put_varint(p, argument::kTemplateMirror); break;
+                case Type::kFunction: p = put_varint(p, argument::kFunction); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -1452,7 +1456,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed, std::string_view(n.offers[0]).substr(1)}, asked);
             for (const std::string& text : asked)
-                if (matches_sub_str(typed, lower(text))) offer(start, text);
+                // (An identifier is held against what is typed as one: suggestResource.)
+                if (n.type == Type::kIdentifier ? suggests_resource(typed, text) : matches_sub_str(typed, lower(text)))
+                    offer(start, text);
         } else if (!n.offers.empty()) {  // SharedSuggestionProvider.suggest(String[]), in place of the type's own
             for (const std::string& word : n.offers)
                 if (matches_sub_str(typed, lower(word))) offer(start, word);
@@ -1469,9 +1475,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
                 if (matches_sub_str(unit, u)) offer(r.at, u);
         } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kAttributeModifier ||
                    n.type == Type::kStructure || n.type == Type::kBossBar || n.type == Type::kRecipe ||
-                   n.type == Type::kAdvancement || n.type == Type::kStorage || n.type == Type::kStopwatch ||
-                   n.type == Type::kFeature || n.type == Type::kStructureKey || n.type == Type::kTemplatePool ||
-                   n.type == Type::kTemplate ||
+                   n.type == Type::kAdvancement || n.type == Type::kFunction || n.type == Type::kStorage ||
+                   n.type == Type::kStopwatch || n.type == Type::kFeature || n.type == Type::kStructureKey ||
+                   n.type == Type::kTemplatePool || n.type == Type::kTemplate ||
                    n.type == Type::kCriterion) {  // SharedSuggestionProvider.suggestResource (of a criterion suggest)
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);

@@ -22,6 +22,7 @@
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
 #include "server/names.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -58,9 +59,10 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
             case cmd::Type::kPlayers: {
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
-                                  name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  ((root == "item" || root == "data") && name == "source") || root == "spreadplayers" ||
-                                  lists_tags || (root == "loot" && name == "target") || root == "compute" || root == "particle";
+                                  name == "vehicle" || name == "computeTarget" || (root == "spectate" && name == "target") ||
+                                  root == "bossbar" || ((root == "item" || root == "data") && name == "source") ||
+                                  root == "spreadplayers" || lists_tags || (root == "loot" && name == "target") ||
+                                  root == "particle";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
@@ -219,8 +221,11 @@ bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
     const std::string_view root = commands_.node_name(parsed.steps[first].node);
     if (root == "loot") return true;  // (what the table gives: drawn once)
     if (root != "item" && root != "data") return false;
-    for (usize i = first; i < parsed.steps.size(); ++i)
-        if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
+    for (usize i = first; i < parsed.steps.size(); ++i) {
+        const std::string_view name = commands_.node_name(parsed.steps[i].node);
+        // (What is computed is computed once, and where the line is run: of its level, by who runs it.)
+        if (parsed.steps[i].has_value && (name == "source" || name == "provider")) return true;
+    }
     return false;
 }
 
@@ -601,6 +606,7 @@ void Game::run_last_lines() {
         else
             errands_in_.push_back(std::move(e));
     }
+    for (const auto& [source, line] : Packs::take_lines(*this)) last(source, line);  // (typed ahead of those of this loop)
     std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
     for (const cmd::ConsoleLine& line : lines) last(console_source(line), line.line);

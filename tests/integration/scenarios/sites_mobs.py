@@ -347,11 +347,13 @@ def sites_mobs_who_talks_and_who_trades(srv: Server):
     assert _trader_click(a, trader) and talked() == (3, 0), a.stats
 
 
-@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+@test(heavy=True, level_type="minecraft:normal", level_seed=13)
 def sites_mobs_who_waits_for_a_map_has_talked(srv: Server):
     """Villager.mobInteract counts who talks to one in the click itself. Where a cartographer's maps lead has to be looked for first, and its
     screen opens when that is known (docs/conventions/trading.md): it is counted by then, once, and so is a click after which the hand
-    is another, for which none opens."""
+    is another, for which none opens. (A cartographer of the plains draws two of three: a map to a village of the savanna, one to a village
+    of the taiga, and glass. A click stands for two hundred ticks - Merchant::kAsksFor -, two seconds, and a worker has its own time: this
+    is a world where both villages are found in a tenth of a second. In others it takes two, and nobody's click was left by then.)"""
     srv.console("tick freeze")
     a = srv.client()
     ja = join(a, "Alice")

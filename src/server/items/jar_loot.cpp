@@ -21,6 +21,8 @@ namespace data = proto::gen::loot_data;
 
 namespace {
 
+constexpr std::string_view kSpace = "minecraft:";
+
 // Those of one registry the jar has: where each lies, and what it was read as.
 struct Jar {
     struct One {
@@ -90,6 +92,23 @@ const LootTable* read_table(const Jar::One* one) {
     return read_once<LootTable>(one, [](nbt::Tag t, LootTable& out, std::string& why) { return read_loot_table(t, out, why); });
 }
 
+// The jar's of that registry; null: it has none of those.
+const Jar* jar_of(LootRegistry which) {
+    switch (which) {
+        case LootRegistry::kTable: return &jar(kTables);
+        case LootRegistry::kPredicate: return &jar(kPredicates);
+        case LootRegistry::kInt: return &jar(kInts);
+        case LootRegistry::kFloat: return &jar(kFloats);
+        default: return nullptr;
+    }
+}
+
+// A pack's filter lies over the jar's own pack, and has taken this one away (docs/conventions/data-packs.md, "What lies over
+// what").
+bool gone(const packs::Library* packs, LootRegistry which, std::string_view id) {
+    return packs && packs->took_away(loot_registry_name(which).substr(kSpace.size()), id);
+}
+
 }  // namespace
 
 const LootTable* named_loot_table(const packs::Library* packs, std::string_view id) {
@@ -98,6 +117,7 @@ const LootTable* named_loot_table(const packs::Library* packs, std::string_view 
 }
 const LootCondition* named_condition(const packs::Library* packs, std::string_view id) {
     if (const LootCondition* const its = packs ? packs->predicate(id) : nullptr) return its;
+    if (UNLIKELY(gone(packs, LootRegistry::kPredicate, id))) return nullptr;
     return read_once<LootCondition>(jar(kPredicates).named(id), [](nbt::Tag t, LootCondition& out, std::string& why) {
         return read_loot_condition(t, out, why);
     });
@@ -110,6 +130,7 @@ const SlotSource* named_slot_source(const packs::Library* packs, std::string_vie
 }
 const LootNumber* named_number(const packs::Library* packs, std::string_view id, bool whole) {
     if (const LootNumber* const its = packs ? packs->number(id, whole) : nullptr) return its;
+    if (UNLIKELY(gone(packs, whole ? LootRegistry::kInt : LootRegistry::kFloat, id))) return nullptr;
     return read_once<LootNumber>(jar(whole ? kInts : kFloats).named(id), [whole](nbt::Tag t, LootNumber& out, std::string& why) {
         return read_loot_number(t, whole, out, why);
     });
@@ -124,7 +145,7 @@ std::string_view loot_registry_name(LootRegistry which) {
 
 bool loot_name_there(const packs::Library* packs, LootRegistry which, std::string_view id) {
     switch (which) {
-        case LootRegistry::kTable: return named_loot_table(packs, id) != nullptr;
+        case LootRegistry::kTable: return !gone(packs, which, id) && named_loot_table(packs, id) != nullptr;
         case LootRegistry::kPredicate: return named_condition(packs, id) != nullptr;
         case LootRegistry::kModifier: return named_modifier(packs, id) != nullptr;
         case LootRegistry::kSlotSource: return named_slot_source(packs, id) != nullptr;
@@ -132,21 +153,21 @@ bool loot_name_there(const packs::Library* packs, LootRegistry which, std::strin
     }
 }
 
+bool jar_has(LootRegistry which, std::string_view id) {
+    const Jar* const of = jar_of(which);
+    return of && of->named(id);
+}
+
 void each_loot_name(const packs::Library* packs, LootRegistry which, const std::function<void(std::string_view)>& fn) {
-    const auto of_jar = [&](Kind kind) {
-        for (const Jar::One& o : jar(kind).all) fn(o.name);
-    };
-    const auto of_packs = [&](const auto& all) {
-        for (const auto& e : all) fn(e.id);
-    };
-    switch (which) {
-        case LootRegistry::kTable: of_jar(kTables); break;
-        case LootRegistry::kPredicate: of_jar(kPredicates); break;
-        case LootRegistry::kInt: of_jar(kInts); break;
-        case LootRegistry::kFloat: of_jar(kFloats); break;
-        default: break;
-    }
+    const Jar* const of = jar_of(which);
+    if (of)
+        for (const Jar::One& o : of->all)
+            if (LIKELY(!gone(packs, which, o.name))) fn(o.name);
     if (!packs) return;
+    const auto of_packs = [&](const auto& all) {  // (one that has the jar's name has been told of)
+        for (const auto& e : all)
+            if (!of || !of->named(e.id)) fn(e.id);
+    };
     switch (which) {
         case LootRegistry::kTable: of_packs(packs->loot_tables); break;
         case LootRegistry::kPredicate: of_packs(packs->predicates); break;
@@ -174,13 +195,19 @@ u32 jar_table_of_type(u32 type) {
 }
 
 namespace {
+// Whether a string of that tag is that name: the whole of it, with its length ahead of it - "minecraft:gameplay/fishing" is the
+// beginning of others.
 bool stands_in(std::span<const u8> tag, std::string_view name) {
-    return std::string_view(reinterpret_cast<const char*>(tag.data()), tag.size()).find(name) != std::string_view::npos;
+    const std::string_view all(reinterpret_cast<const char*>(tag.data()), tag.size());
+    for (usize at = all.find(name); at != std::string_view::npos; at = all.find(name, at + 1))
+        if (at >= 2 && static_cast<usize>(tag[at - 2] << 8 | tag[at - 1]) == name.size()) return true;
+    return false;
 }
 }  // namespace
 
 std::vector<bool> tables_changed_by(const packs::Library& packs) {
-    // The names a pack has another of; and then those of the tables that name one of these, and so on until there are no more.
+    // The names a pack has another of, or has taken away; and then those of the tables that name one of these, and so on until
+    // there are no more.
     std::vector<std::string_view> names;
     std::vector<bool> changed;
     const auto take = [&](const auto& all, Kind kind) {
@@ -188,6 +215,8 @@ std::vector<bool> tables_changed_by(const packs::Library& packs) {
             if (jar(kind).named(e.id)) names.push_back(e.id);
     };
     take(packs.predicates, kPredicates), take(packs.int_providers, kInts), take(packs.float_providers, kFloats);
+    for (const std::string_view one : packs.gone)  // (of a table that is gone there is one that makes nothing: below)
+        if (!one.starts_with("loot_table/")) names.push_back(one.substr(one.find('/') + 1));
     if (names.empty() && packs.loot_tables.empty()) return changed;
     const Jar& tables = jar(kTables);
     changed.resize(tables.all.size());
@@ -291,6 +320,7 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
 
         // What the one of that name names; false: there is none.
         bool of(const LootName& n, std::vector<LootName>& names) {
+            if (UNLIKELY(gone(&packs, n.first, n.second))) return false;
             NamesIn add{names};
             const auto all = [&](const auto* what) {
                 if (what) add(*what);
@@ -329,6 +359,26 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
     each(packs.loot_tables, LootRegistry::kTable), each(packs.predicates, LootRegistry::kPredicate);
     each(packs.modifiers, LootRegistry::kModifier), each(packs.slot_sources, LootRegistry::kSlotSource);
     each(packs.int_providers, LootRegistry::kInt), each(packs.float_providers, LootRegistry::kFloat);
+    // What a filter has taken away of the jar's is named by others of the jar's still: a name that nothing is bound to is no
+    // registry ("Unbound values in registry": MappedRegistry.freeze). Each that a pack has another of, or that is gone itself, is
+    // not asked.
+    for (const std::string_view one : packs.gone) {
+        const std::string_view name = one.substr(one.find('/') + 1);
+        for (const auto& [kind, which] :
+             {std::pair{kTables, LootRegistry::kTable}, std::pair{kPredicates, LootRegistry::kPredicate},
+              std::pair{kInts, LootRegistry::kInt}, std::pair{kFloats, LootRegistry::kFloat}})
+            for (const Jar::One& o : jar(kind).all) {
+                if (o.name == name || !stands_in(o.tag, name) || gone(&packs, which, o.name)) continue;
+                const bool another = which == LootRegistry::kTable ? packs.loot_table(o.name) != nullptr
+                                     : which == LootRegistry::kPredicate
+                                         ? packs.predicate(o.name) != nullptr
+                                         : packs.number(o.name, which == LootRegistry::kInt) != nullptr;
+                if (another) continue;
+                walk.fatal = true;
+                out.push_back(std::string(o.name) + " (" + std::string(loot_registry_name(which)) + "): there is no " +
+                              std::string(name) + " any more, which a pack's filter takes away");
+            }
+    }
     return !walk.fatal;
 }
 
