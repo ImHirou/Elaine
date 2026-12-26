@@ -407,7 +407,12 @@ void Game::run() {
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
         reading_ = true;
-        for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        {
+            // (Where a line of these needs another dimension, that one stands until the last of them is done: ten wait for it
+            // once.)
+            const InOneGo packets(*this);
+            for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+        }
         reading_ = false;
         if (UNLIKELY(jumps_wait_)) run_waiting_jumps();
         if (UNLIKELY(!strongholds_.waiting.empty()) && strongholds_known()) throw_waiting_eyes();
@@ -819,6 +824,7 @@ void Game::stop_with_the_hub() {
         read_mail();
         say_too_late();
         if (hub_last_) break;
+        if (take_finished(this, 0)) continue;
         bell.sleep(seen, box_.before_sleep(50 * base::kNsPerMs));
     }
     for (const auto& t : arrivals_) turn_away(*t, kServerStops);

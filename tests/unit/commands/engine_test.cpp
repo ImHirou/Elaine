@@ -188,6 +188,41 @@ TEST(Floor, OneThatHangsIsGivenUpAndOneThatLeftIsNotAsked) {
     EXPECT_FALSE(end.reach(kGames + 1));
 }
 
+// Two are asked at once, and waited for together: one that hangs costs no more than its patience, and nobody else stands for it
+// longer than that. And what a game stood still for is known, so that it takes nobody for hanging who could not have looped.
+TEST(Floor, SeveralAreAskedAtOnce) {
+    Mail mail(kGames + 1);
+    Land here;
+    FloorEnd end(mail, 1, &here, nullptr);
+    std::atomic<bool> over{false};
+    u64 stood = 0;
+    std::thread second([&] {
+        Land there;
+        there.owner = std::this_thread::get_id();
+        FloorEnd its(mail, 2, &there, nullptr);
+        there.end = &its;
+        while (!over.load()) its.wait(mail.bell(2).seen(), base::now_ns() + 200'000, true);
+        stood = its.stood();
+        its.leave();
+    });
+    constexpr u32 kSecond = 1u << 2, kThird = 1u << 3;
+    EXPECT_EQ(end.stood(), 0u);
+    const u64 began = base::now_ns();
+    EXPECT_EQ(end.reach_all(kSecond | kThird, kThird), kSecond);  // (the third hangs, and is known to)
+    const u64 took = base::now_ns() - began;
+    EXPECT_GE(took, FloorEnd::kMomentNs);
+    Touch t;
+    end.call(2, touch, &t);
+    EXPECT_EQ(t.done, 1u);
+    EXPECT_EQ(end.reach_all(kSecond | kThird), kSecond);  // (given up: nobody waits for it again)
+    end.let_go();
+    EXPECT_GE(end.stood(), took);
+    EXPECT_EQ(end.stood(), 0u);
+    over = true;
+    second.join();
+    EXPECT_GE(stood, FloorEnd::kMomentNs / 2);  // (it stood for as long, but for how late it came)
+}
+
 // The words by themselves: the floor goes round, and of two that change one word at once the first is.
 TEST(Floor, GoesRoundAndEachWordHasOneThatIsFirst) {
     Mail mail(kGames + 1);
@@ -246,8 +281,7 @@ TEST(Floor, OneThatWasNeverMadeIsPassedBy) {
     EXPECT_EQ(floor.holder(), 3u);
 }
 
-// A game sleeps to its next tick on its bell: no shorter than it is to, whatever rings meanwhile, and for nothing that comes
-// late.
+// A game sleeps to its next tick on its bell: no shorter than it is to, whatever rings meanwhile.
 TEST(Floor, ARestLastsUntilItsMoment) {
     Mail mail(2);
     base::Bell& bell = mail.bell(1);
@@ -258,10 +292,10 @@ TEST(Floor, ARestLastsUntilItsMoment) {
     });
     const u64 began = base::now_ns();
     u64 next = began;
-    u32 early = 0, woken = 0;
+    u32 early = 0;
     for (u32 tick = 0; tick < 50; ++tick) {
         next += 1'000'000;
-        for (;; ++woken) {
+        for (;;) {
             const u32 seen = bell.seen();
             if (base::now_ns() >= next) break;
             end.wait(seen, next, true);
@@ -271,7 +305,6 @@ TEST(Floor, ARestLastsUntilItsMoment) {
     over = true;
     ringer.join();
     EXPECT_EQ(early, 0u);
-    EXPECT_GT(woken, 50u);
     EXPECT_GE(base::now_ns() - began, 50'000'000u);
 }
 

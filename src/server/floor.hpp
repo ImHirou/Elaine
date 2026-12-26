@@ -138,6 +138,11 @@ class FloorEnd {
     // its own world may be otherwise behind it. (Nor is anybody reached out of `meanwhile`: this thread may stand for another
     // game then, which waits for it.)
     bool reach(u32 game, u64 patience_ns = kPatienceNs);
+    // ...each of these, a bit each: all of them are asked, and then waited for - as long as the slowest takes, and none of them
+    // stands while another is not asked yet. Which of them do stand. `hangs`: those that are known not to tick, which are asked
+    // for a moment alone (one may be asleep, and answers at once).
+    static constexpr u64 kMomentNs = 250'000'000ull;
+    u32 reach_all(u32 games, u32 hangs = 0);
     // It has not left, nor been given up and stood still since.
     bool is_there(u32 game) const;
     // `work`, there, on what was reached: it is done when this returns.
@@ -149,6 +154,8 @@ class FloorEnd {
     // and what comes of that - mail, chunks that are asked for, somebody who is to be told - is theirs to see to in a loop of
     // theirs, which a server that nobody is on does not begin by itself.
     bool had() { return std::exchange(had_, false); }
+    // ...and how long this game has stood still since then, for another one's run or its own: nobody it could have seen loop did.
+    u64 stood() { return std::exchange(stood_ns_, 0); }
 
     bool has() const { return has_; }              // this game's run has the floor
     bool listens() const { return listens_ > 0; }  // it does what another one tells it
@@ -156,6 +163,8 @@ class FloorEnd {
     void leave() { floor_.leave(owner_); }
 
   private:
+    static constexpr u32 bit(u32 game) { return 1u << game; }
+    u32 gather(u32 games, u32 hangs, u64 patience_ns);
     void take();
     void doze(u32 seen);
     bool finish(u64 until_ns);
@@ -169,6 +178,8 @@ class FloorEnd {
     bool has_ = false, had_ = false;
     u32 listens_ = 0;
     bool aside_ = false;        // it takes what its workers have finished
+    u64 since_ns_ = 0;          // when it began to want the floor that it has, or waits for; 0: neither
+    u64 stood_ns_ = 0;          // stood()
     std::vector<u64> gave_up_;  // by owner: its count of loops when it was given up, and one; 0: it was not
 };
 

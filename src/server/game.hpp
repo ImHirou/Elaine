@@ -1059,6 +1059,8 @@ class Game {
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
     void on_teleport_to_entity(u32 pi, Uuid uuid);
     void jump_to_entity(u32 pi, Uuid uuid);
+    void on_seeks(const Note& note, std::span<const u8> tail);
+    void on_seen(const Note& note, std::span<const u8> tail);
     void run_waiting_jumps();
     bool jumps_wait_ = false;  // somebody's does (Player::jump_waits)
     // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
@@ -3926,6 +3928,7 @@ class Game {
     void deliver_chat(u32 pi, bool system);
     void broadcast_chat(const ChatMessage& m, u32 chat_type, const text::Text& name);
     void send_chat(u32 pi, const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target);
+    void mail_chat(const cmd::Named& to, const ChatMessage& m, u32 chat_type, const text::Text& name);
     void broadcast_system(const text::Text& message, u32 except = kNone);
     static text::Text chat_content(const ChatMessage& m);
     static text::Text decorate_chat(u32 chat_type, const text::Text& name, const text::Text* target, const text::Text& content);
@@ -4043,8 +4046,10 @@ class Game {
         u8 level = 0;
         u32 version = 0;  // Registry::version
         u32 uses = 0;     // somebody goes by it now
+        u64 last = 0;     // ...and when anybody did last (line_reads_)
         cmd::Parsed parsed;
     };
+    u64 line_reads_ = 0;
     struct LineRead;
     std::vector<std::unique_ptr<ReadLine>> lines_read_;
     // What a source is told that is in another dimension. While a command runs it is put here, and said behind the command: a

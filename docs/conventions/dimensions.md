@@ -391,7 +391,8 @@ is put.
   vehicle goes as that one is (`Arrival::beside`, `riders_cross`). `/spectate` of what is in another
   dimension sends the spectator there (`ServerPlayer.setCamera`: `Arrival::camera`, a UUID looked for when it
   stands), and so does a spectator's `teleport_to_entity` for a UUID that is not here ("for (ServerLevel level :
-  server.getAllLevels())": `/teleport <uuid>` run for it, with nobody told).
+  server.getAllLevels())"): asked by mail (`Note::kSeeks`, `kSeen`), since any spectator may ask twice a tick and no dimension
+  stands still for that.
 - A game does not send a traveller to a game that stands: every game counts its loops in a number the others may
   read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
   is null does nothing in vanilla. (Built: `Game::watch_games`, `game_stands`; a command says so, one that died
@@ -589,8 +590,8 @@ back in the next; here it is always the next.
   mail for a player it has sent on gives it back to the hub - behind the traveller, if that is not mailed yet
   (`Game::Departed::held`) - and the hub says it again to the game its roster names by then (built for the two
   there are: the kick of a second login, `Hub::on_kick_returned`, and `kFor` below, `on_for_returned`. Not as
-  first written, where the game was to remember where each went: the roster knows). `/msg` to one who is
-  elsewhere comes with the commands that reach across, step 7, and is refused until then as every such command.
+  first written, where the game was to remember where each went: the roster knows). So does what somebody without rights whispers
+  to one who is elsewhere (`/msg`: `Game::mail_chat`, `Note::kSays`).
 - **Who is on its way hears everything once** (built with step 5). A player is in no game for a loop, and what
   the server is told in that loop would reach it from neither. It hears it from the game it left as long as it
   was there, from the game it arrives in from then on, and what lies between is said to it alone:
@@ -683,7 +684,7 @@ back in the next; here it is always the next.
 A command runs in the game of its source: a player's dimension, a command block's, and the overworld for the
 console (the hub reads the console and hands the line on). `cmd::Source` has the dimension of its level (built:
 `Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another; the
-console's is the one the world's spawn is in).
+console's is the one the world's spawn is in, that of the remote console always the overworld).
 
 **Built** (step 7, and again on 2026-12-26: `docs/conventions/command-execution.md`; `server/commands/errand.hpp` says what
 one game asks another, `server/commands/errands.cpp` is the game's side). A line is carried out by the game it began in, and
@@ -691,7 +692,8 @@ vanilla does it for the whole server. No game reads another's entities: the othe
 line takes** (the floor), and the one that has it asks them, one after the other - every game has the same commands,
 reads the same line and comes to the same handler. So a line is done everywhere when it is answered, as in vanilla: the
 one behind it finds what it did, `run_command` returns what it came to, and a command block counts it. (Until then a
-line that reached further was held, mailed, and answered a loop or two later.)
+line that reached further was held, mailed, and answered a loop or two later.) **That is for who may run commands**; what anybody
+may do goes by mail, as ever (`command-execution.md`, "Who may have a dimension stand still").
 
 - **The level of a command** is its source's (`cmd::Source::dimension`), which `execute in <dimension>` makes
   another (`CommandSourceStack.withLevel`).
@@ -859,8 +861,10 @@ The whole list. Each is the decision's price, not a gap to be closed later.
    it comes back a loop or two later.
 3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs
    at the pace of the dimension that owns it.
-4. What everyone is told and a setting that changed are there a loop later than where they were said or set. (What a command
-   does in another dimension is done when it is answered since 2026-12-26: the dimensions it reaches stand still for it.)
+4. What everyone is told and a setting that changed are there a loop later than where they were said or set, and so is what
+   somebody without rights whispers to a player in another dimension; a spectator that asks for an entity of another one is on
+   its way there a loop or two later. (What a command does in another dimension is done when it is answered since 2026-12-26: the
+   dimensions it reaches stand still for it.)
 5. Somebody that a command sends to another dimension is in neither until the loop after that (difference 1): a line behind it finds
    them in none. And a run that waits for the floor may have another game's done between two of its lines, in its own dimension
    (`command-execution.md`, "Where this differs from vanilla").

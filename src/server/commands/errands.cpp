@@ -37,10 +37,9 @@ constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 // (One that hangs has been waited for by the time watch_games says that it stands. It is asked all the same, for a moment: it
 // may be one that sleeps because nobody plays, and answers at once.)
 bool Game::call_there(u32 dimension, FloorEnd::Work work, void* what) {
-    constexpr u64 kMomentNs = 250'000'000;
     const InOneGo whole(*this);
     const u32 owner = owner_of_dimension(dimension);
-    if (!floor_.reach(owner, game_stands(dimension) ? kMomentNs : FloorEnd::kPatienceNs)) return false;
+    if (!floor_.reach(owner, game_stands(dimension) ? FloorEnd::kMomentNs : FloorEnd::kPatienceNs)) return false;
     floor_.call(owner, work, what);
     return true;
 }
@@ -63,13 +62,15 @@ struct Game::LineRead {
         constexpr usize kKept = 4;
         for (const std::unique_ptr<ReadLine>& r : g.lines_read_) {
             if (r->uses != 0) continue;
-            line = r.get();
             if (r->level == at.level && r->version == g.commands_.version() && r->line == at.line) {
-                ++line->uses;
+                line = r.get();
+                line->uses = 1, line->last = ++g.line_reads_;
                 return;
             }
+            if (!line || r->last < line->last) line = r.get();  // (the one that was used longest ago makes room)
         }
         if (!line || g.lines_read_.size() < kKept) line = g.lines_read_.emplace_back(std::make_unique<ReadLine>()).get();
+        line->last = ++g.line_reads_;
         line->line = at.line;
         line->level = at.level;
         line->version = g.commands_.version();
@@ -87,8 +88,8 @@ struct Game::LineRead {
 // ---------------------------------------------------------------------------- the line's selectors
 
 // The selectors of a line in the order they stand in it, a message's own among them - the same count in every
-// game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
-// name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
+// game, which is what the lists go by that are handed from one to another. Whom a command is about and whom it only reads is its
+// argument's name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
 // players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
 // sends them there itself).
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
@@ -221,7 +222,7 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
 }
 
 // ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
-// are, of those that are more than one errand brings. (Those of who runs the line - a source's `this` - are not asked for here:
+// are, of those that are more than a line may bring. (Those of who runs the line - a source's `this` - are not asked for here:
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
@@ -343,6 +344,12 @@ void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
     named.resize(selectors.size());
     // (The others first: this game may have waited for the floor when they have answered, and finds its own as they are then.)
     NamesThere theirs[kDimensionCount];
+    if (std::popcount(ask) > 1) {  // (all of them at once: this one waits for the slowest, and not for one after the other)
+        u32 hang = 0;
+        for (u32 d = 0; d < kDimensionCount; ++d)
+            if ((ask & bit(d)) && game_stands(d)) hang |= bit(owner_of_dimension(d));
+        floor_.reach_all(ask << owner_of_dimension(0), hang);
+    }
     for (u32 d = 0; d < kDimensionCount; ++d) {
         if (!(ask & bit(d))) continue;
         theirs[d].at = at;
@@ -433,13 +440,21 @@ Outcome Game::carry_out(const LineThere& at, cmd::Parsed& parsed, bool here_alon
     std::vector<LineSelector> selectors;
     selectors_of(parsed, at.first, selectors);
     const u32 level = here_alone ? dimension_ : source.dimension;
+    // Who may do no more than anybody has no dimension stand still for it, or everybody could (dimensions.md: "a dimension that
+    // falls behind falls behind alone"): whom a name means is what the list of who is online says, and who is elsewhere is told
+    // by mail (Commands::msg).
+    const bool waits = source.level >= cmd::kGamemasters;
     u32 ask = 0;
-    for (const LineSelector& s : selectors) ask |= asks(*s.sel, source, s.players_only, s.listed);
+    for (LineSelector& s : selectors)
+        if (LIKELY(waits))
+            ask |= asks(*s.sel, source, s.players_only, s.listed);
+        else
+            s.listed = true, s.about = false;
     DeedThere deed;
     deed.at = at;
     std::vector<cmd::NamedList> named;
     u32 acting = bit(level);
-    if (UNLIKELY(ask != 0 || (level != dimension_ && !selectors.empty()))) {
+    if (UNLIKELY(ask != 0 || ((level != dimension_ || !waits) && !selectors.empty()))) {
         name_everywhere(at, selectors, ask, named);
         deed.named = &named;
         u32 about = 0;
@@ -624,13 +639,13 @@ void Game::say_owed() {
 // In the order they were typed: the first of them waits for what it asks itself, and those behind it for that one. (Mojang's
 // answer has a time of its own, ten seconds from when it is asked - behind what others ask: Gate::too_many.)
 void Game::run_held() {
-    while (UNLIKELY(!held_.empty())) {
+    if (LIKELY(held_.empty())) return;
+    const InOneGo whole(*this);
+    while (!held_.empty()) {
         if (held_.front().question != 0 && !shared_.names().answered(held_.front().question)) return;
         Held held = std::move(held_.front());
         held_.erase(held_.begin());
-        if (!Gate::still_may(*this, held)) continue;
-        const InOneGo whole(*this);
-        run_line(held.source, held.line, true);
+        if (Gate::still_may(*this, held)) run_line(held.source, held.line, true);
     }
 }
 

@@ -46,8 +46,11 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
   A game that is *led* - frozen, stepping or sprinting - listens between two loops alone: what another game does there in loop *n* is then behind that
   loop, and goes out with *n + 1*, on every run (this file first had it at every safe place: a probe's recording would have hung on which of the two
   threads was faster).
-- **Only who is needed is asked**, at the line that needs it, and keeps listening until the run is over: a run asks each game once. A run that stays in
+- **Only who is needed is asked**, at the line that needs it, and keeps listening until the run is over: a run asks each game once - all it needs at
+  the same moment together (`FloorEnd::reach_all`), so that it waits for the slowest and not for one after the other. A run that stays in
   its own dimension - every line of a server with one dimension, nearly all of any other - asks for nothing and costs what it costs today.
+- **What belongs together waits once** (`Game::InOneGo`): the lines of a loop's packets, those of the console, a chain of command blocks. Whom the first of
+  them needed stands until the last is done.
 - **A call** is a function and what it is about - a struct on the caller's stack, plain things and bytes, which lies still while the caller waits
   (`FloorEnd::call`; `MailKind::kCall`, `kAnswered`: the only mail that goes from game to game directly). The one that is called may call back, or a
   third: calls lie on one another as those of one thread do, and whoever waits for an answer carries out what it is asked. It costs half a
@@ -69,6 +72,15 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
 - What it costs: the game that runs the line waits until the slowest of those it needs has come to a safe place - a part of a tick - and those stand for
   as long as the run takes. That is the price of a line that reaches further; vanilla pays it for every line. What does not reach further
   pays nothing.
+
+### Who may have a dimension stand still
+
+**Whoever may run commands** (`source.level`, a gamemaster's and more: an operator, the console, a command block, a sign, a function) - and nobody else.
+"A dimension that falls behind falls behind alone" is what was decided for the players (`dimensions.md`), and a line that takes the floor waits for a part
+of another one's tick: with that in everybody's hand a whisper would do. So what anybody may do that reaches further goes by mail and is there a loop later:
+`/msg` to a name (`Game::carry_out`: whom the name means is what the list of who is online says; `Commands::msg` and `mail_chat` do the rest), a spectator's
+`teleport_to_entity` (`Note::kSeeks`). **A new command of level 0 that names somebody is entered there**; a new packet that asks another dimension for something
+asks by a note.
 
 `/tick freeze` and the hub know nothing of it. Stopping: a game that leaves its loop says it is gone before it does anything else.
 

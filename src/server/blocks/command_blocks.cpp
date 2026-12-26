@@ -423,7 +423,8 @@ void Game::command_block_tick(BlockState state, BlockPos pos) {
     const bool command_set = !c->command.empty();
     const Mode mode = mode_of(state);
     const bool was_met = c->condition_met;
-    const auto execute = [&] {  // CommandBlock.execute
+    const auto execute = [&] {       // CommandBlock.execute
+        const InOneGo chain(*this);  // (what one of them needs of another dimension stands for the rest of the chain)
         if (command_set) {
             command_block_perform(pos);
         } else if (CommandBlockState* now = command_block_at(pos)) {

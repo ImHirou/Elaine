@@ -768,14 +768,40 @@ void Game::jump_to_entity(u32 pi, Uuid uuid) {
         teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);
         return;
     }
-    // "for (ServerLevel level : server.getAllLevels())": it may be in another dimension, where this game cannot
-    // look. `/teleport <destination>` asks the games that could have it and sends the spectator there
-    // (server/commands/errands.cpp) - run for it with nobody told (TeleportCommand.performTeleport and this packet's
-    // teleportTo differ in nothing a spectator would see: it flies, and the command takes a fall out of who does not).
-    cmd::Source source = source_of(pi);
-    source.told = cmd::Source::kNobody;
-    source.level = cmd::kGamemasters;  // (the packet asks no permission but being a spectator)
-    run_command(source, "teleport " + text::uuid_string(uuid));
+    // "for (ServerLevel level : server.getAllLevels())": it may be in another dimension, where this game cannot look. Nobody
+    // stands still for what any spectator may ask twice a tick: it is asked by mail, and sent there when there is an answer.
+    const Roster::Row* const player = others_.who(uuid);
+    const Uuid& who = players_[pi].uuid;
+    Note note;
+    note.kind = Note::kSeeks;
+    note.to = player ? player->dimension : static_cast<u8>(Note::kEveryOther);
+    note.who_hi = who.hi, note.who_lo = who.lo;
+    u8 of[sizeof uuid];
+    std::memcpy(of, &uuid, sizeof of);
+    send_note(note, of);
+}
+void Game::on_seeks(const Note& note, std::span<const u8> tail) {
+    Uuid uuid;
+    if (tail.size() != sizeof uuid) return;
+    std::memcpy(&uuid, tail.data(), sizeof uuid);
+    const u32 row = entity_with(uuid);
+    if (row == kNone) return;
+    Note seen = note;
+    seen.kind = Note::kSeen;
+    seen.to = note.from;
+    seen.x = ents_.x[row], seen.y = ents_.y[row], seen.z = ents_.z[row];
+    const float turn[2] = {ents_.yaw[row], ents_.pitch[row]};
+    u8 bytes[sizeof turn];
+    std::memcpy(bytes, turn, sizeof turn);
+    send_note(seen, bytes);
+}
+// (Of two dimensions that have one of that UUID the first to answer is it: vanilla's is the first of its levels.)
+void Game::on_seen(const Note& note, std::span<const u8> tail) {
+    float turn[2];
+    const u32 pi = ents_.find({note.who_hi, note.who_lo});
+    if (tail.size() != sizeof turn || pi >= players_.size() || !players_[pi].spectator()) return;
+    std::memcpy(turn, tail.data(), sizeof turn);
+    teleport_across(pi, note.from, note.x, note.y, note.z, 0, turn[0], turn[1]);
 }
 
 // Entity.baseTick, the part a player's swimming is made of: wasEyeInWater is what its last look

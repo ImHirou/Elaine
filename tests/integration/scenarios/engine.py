@@ -127,6 +127,61 @@ def engine_two_dimensions_that_want_each_other_go_on(srv: Server):
 
 
 @test()
+def engine_who_may_run_no_commands_holds_no_dimension_up(srv: Server):
+    """`/msg` is anybody's, and a spectator may ask for any entity there is: neither has another dimension stand still. The words are there a
+    loop later, the spectator goes there when it is known where that is, and who whispered is told so at once."""
+    a, b = _engine_start(srv)
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    settle(a, b, c)
+    mark, at = len(c.chat), len(b.chat)
+    for n in range(3):
+        c.send("chat_command", mc.mc_str(f"msg Bob hello {n}"))
+    c.send("chat_command", mc.mc_str("msg Nobody hello"))
+    pass_ticks((a, b, c), lambda _: len(b.chat) >= at + 3 and len(c.chat) >= mark + 4)
+    assert len(b.chat) == at + 3 and len(c.chat) == mark + 4, (b.chat[at:], c.chat[mark:])
+    assert [entry[0] for entry in c.chat[mark:]].count("system") == 1, c.chat[mark:]      # (No player was found)
+    for n in range(3):
+        assert f"hello {n}" in str(b.chat[at + n]) and f"hello {n}" in str(c.chat[mark + n]), (b.chat[at:], c.chat[mark:])
+    run_command(a, "gamemode spectator Carol")
+    c.order = []
+    c.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid("Bob")))
+    got = crossed(c, said=False)
+    assert got["teleport"]["pos"] == (8.5, 70.0, 8.5), got["teleport"]
+
+
+@test()
+def engine_somebody_goes_while_a_line_waits(srv: Server):
+    """A game that waits for the floor does what the one that has it tells it, in the middle of what its players sent: somebody may be put
+    out there and then, and whoever had the last row of the table has another. The line behind is run by who typed it, and nobody else."""
+    a, b = _engine_start(srv)
+    over = "execute in minecraft:overworld run "
+    for turn in range(6):
+        c = srv.client()
+        join(c, f"Guest{turn}")
+        c.send("player_loaded")
+        settle(a, b, c)
+        c.order = []
+        srv.console(ENGINE_THERE + f"tp Guest{turn} 4.5 70 4.5")
+        crossed(c, said=False)
+        mark, heard = len(b.chat), len(a.chat)
+        b.send_together(*(("chat_command", mc.mc_str(over + f"setblock {n} -58 {turn} stone")) for n in range(8)))
+        for n in range(8):
+            c.send("chat_command", mc.mc_str(f"me {n}"))
+        srv.console(f"kick Guest{turn} go")
+        b.send_together(*(("chat_command", mc.mc_str(over + f"setblock {n} -58 {turn} stone")) for n in range(8, 16)))
+        pass_ticks((a, b), lambda _: len([m for m in b.said(mark) if m.get("translate") == "commands.setblock.success"]) == 16)
+        _access_put_out(c)
+        # (Each of the sixteen is said to the other operator under the name of who typed it.)
+        pass_ticks((a, b), lambda _: len([m for m in a.said(heard) if m.get("translate") == "chat.type.admin"
+                                          and m["with"][1].get("translate") == "commands.setblock.success"]) == 16)
+        said = [m["with"][0] for m in a.said(heard) if m.get("translate") == "chat.type.admin"
+                and m["with"][1].get("translate") == "commands.setblock.success"]
+        assert said == [player_name("Bob")] * 16, said
+
+
+@test()
 def engine_a_server_that_stands_is_reached_as_well(srv: Server):
     """A game that is frozen is led loop by loop, and listens between two of them: what a line does over there is done when it is answered,
     and who is there sees it with the next loop."""

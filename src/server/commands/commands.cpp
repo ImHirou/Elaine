@@ -133,12 +133,13 @@ cmd::Source Game::console_source() const {
     return s;
 }
 
-// Who a line of the console is run by: the server's own, or RconConsoleSource.createCommandSourceStack - at the same place, with
-// the same permissions, and called otherwise.
+// Who a line of the console is run by: the server's own, or RconConsoleSource.createCommandSourceStack - at the same x, y and z,
+// but always in the overworld, with the same permissions, and called otherwise.
 cmd::Source Game::console_source(const cmd::ConsoleLine& line) const {
     cmd::Source s = console_source();
     if (line.listener) {
         s.told = cmd::Source::kRemote;
+        s.dimension = kOverworldDimension;  // "level = this.server.overworld()", wherever the spawn is
         s.name = "Rcon";
         s.listener = line.listener;
     }
@@ -548,9 +549,9 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
     }
-    acted(pi);                                       // tryHandleChat
-    if (UNLIKELY(jumps_wait_)) run_waiting_jumps();  // (teleport_to_entity: they were asked for before this)
+    acted(pi);  // tryHandleChat
     const entity::Handle who = ents_.handle(pi);
+    if (UNLIKELY(jumps_wait_)) run_waiting_jumps();  // (teleport_to_entity: they were asked for before this)
     // A copy: running it may send large packets, and the command is a view into the inflate buffer.
     const std::string line(c.command);
     LOG_DEBUG("%s: /%s", players_[pi].name.c_str(), line.c_str());
@@ -586,6 +587,7 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
 // reads, and mails to the overworld's game (read_mail) - and what came by RCON (DedicatedServer.runCommand).
 void Game::run_console() {
     if (LIKELY(console_lines_.empty())) return;
+    const InOneGo whole(*this);  // (another dimension that one of these needs stands until the last of them is done)
     // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
     std::vector<cmd::ConsoleLine> lines;
     lines.swap(console_lines_);
@@ -2455,9 +2457,22 @@ struct Game::Commands {
     static i32 msg(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
-        if (!players(in, "targets", slots)) return 0;
+        // (Of who may run no commands: whom the name means who is in another dimension is told by mail - Game::carry_out.)
+        std::vector<const cmd::Named*> away;
+        const cmd::NamedList* const list = in.part ? nullptr : in.named_for(in.value("targets")->selector);
+        for (usize i = 0; list && i < list->all.size(); ++i)
+            if (list->all[i].game != g.dimension_) away.push_back(&list->all[i]);
+        if (!away.empty())
+            here(in, *list, slots);
+        else if (!players(in, "targets", slots))
+            return 0;
         const ChatMessage m = chat_message(in, "message");
         const Text name = source_name(in);
+        for (const cmd::Named* const n : away) {
+            const Text target = Text::encoded(n->shown);
+            g.command_chat(in.source, m, reg::chat_type::kMsgCommandOutgoing, name, &target);
+            g.mail_chat(*n, m, reg::chat_type::kMsgCommandIncoming, name);
+        }
         for (const u32 slot : slots) {
             const u32 to = g.ents_.by_slot(slot);
             const Text target = g.display_name(to);
@@ -2466,7 +2481,7 @@ struct Game::Commands {
             g.command_chat(in.source, m, reg::chat_type::kMsgCommandOutgoing, name, &target);
             g.send_chat(to, m, reg::chat_type::kMsgCommandIncoming, name, nullptr);
         }
-        return static_cast<i32>(slots.size());
+        return static_cast<i32>(slots.size() + away.size());
     }
     // TeamMsgCommand: whoever runs it is an entity that is of a team (Teams::message says who reads it, and how).
     static i32 teammsg(Invocation& in) {

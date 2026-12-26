@@ -2,6 +2,8 @@
 #include "server/floor.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <utility>
 
 #include "base/clock.hpp"
 #include "base/platform.hpp"
@@ -162,16 +164,18 @@ void FloorEnd::doze(u32 seen) {
 void FloorEnd::listen() {
     DCHECK(!has_ && listens_ == 0);
     if (!floor_.answer(owner_)) return;
+    const u64 began = base::now_ns();
     base::Bell& bell = mail_.bell(owner_);
     for (;;) {
         const u32 seen = bell.seen();
         // (The word before the rings: whatever was called of this game was called before it was let go.)
         const bool stays = floor_.state(owner_) == Floor::kListens;
         if (carry_out(0, nullptr)) continue;
-        if (!stays) return;
+        if (!stays) break;
         if (finish(0)) continue;
         doze(seen);
     }
+    if (since_ns_ == 0) stood_ns_ += base::now_ns() - began;  // (else it is counted from there on: let_go)
 }
 
 void FloorEnd::wait(u32 seen, u64 until_ns, bool meanwhile) {
@@ -182,6 +186,7 @@ void FloorEnd::wait(u32 seen, u64 until_ns, bool meanwhile) {
 
 void FloorEnd::take() {
     base::Bell& bell = mail_.bell(owner_);
+    since_ns_ = base::now_ns();
     floor_.want(owner_);
     for (;;) {
         const u32 seen = bell.seen();
@@ -198,29 +203,61 @@ bool FloorEnd::is_there(u32 game) const {
 
 bool FloorEnd::reach(u32 game, u64 patience_ns) {
     if (game == owner_) return true;
-    if (!floor_.has(game) || aside_ || !is_there(game)) return false;
+    return floor_.has(game) && gather(bit(game), 0, patience_ns) != 0;
+}
+u32 FloorEnd::reach_all(u32 games, u32 hangs) { return gather(games, hangs, kPatienceNs); }
+
+u32 FloorEnd::gather(u32 games, u32 hangs, u64 patience_ns) {
+    const auto each = [&](u32 of, auto&& fn) {
+        for (; of != 0; of &= of - 1) fn(static_cast<u32>(std::countr_zero(of)));
+    };
+    u32 stand = 0, wanted = 0;
+    each(games, [&](u32 game) {
+        if (game == owner_)
+            stand |= bit(game);
+        else if (floor_.has(game) && !aside_ && is_there(game))
+            wanted |= bit(game);
+    });
+    if (wanted == 0) return stand;
     if (!has_ && listens_ == 0) take();
     // (Of one that listens: the game whose run this is waits for its answer, and carries out what it is asked.)
-    if (floor_.holder() == game || floor_.state(game) == Floor::kListens) return true;
-    if (!floor_.ask(owner_, game)) return false;
+    u32 asked = 0;
+    each(wanted, [&](u32 game) {
+        if (floor_.holder() == game || floor_.state(game) == Floor::kListens)
+            stand |= bit(game);
+        else if (floor_.ask(owner_, game))
+            asked |= bit(game);
+    });
     base::Bell& bell = mail_.bell(owner_);
     const u64 began = base::now_ns();
-    for (;;) {
+    while (asked != 0) {
         const u32 seen = bell.seen();
-        const Floor::State state = floor_.state(game);
-        if (state == Floor::kListens) break;
-        if (state == Floor::kGone) return false;
+        each(asked, [&](u32 game) {
+            const Floor::State state = floor_.state(game);
+            if (state == Floor::kAsked) return;
+            asked &= ~bit(game);
+            if (state != Floor::kListens) return;  // (it has left)
+            stand |= bit(game);
+            gave_up_[game] = 0;
+        });
+        if (asked == 0) break;
         if (finish(0)) continue;
-        const u64 now = base::now_ns();
-        if (now - began >= patience_ns) {
-            if (!floor_.take_back(owner_, game)) continue;  // (it has come just now)
-            gave_up_[game] = u64{mail_.box(owner_).loops_of(game)} + 1;
-            return false;
-        }
-        bell.sleep(seen, std::min(kLookNs, patience_ns - (now - began)));
+        const u64 waited = base::now_ns() - began;
+        u64 most = kLookNs;
+        each(asked, [&](u32 game) {
+            const u64 patience = hangs & bit(game) ? std::min(kMomentNs, patience_ns) : patience_ns;
+            if (waited < patience) {
+                most = std::min(most, patience - waited);
+            } else if (floor_.take_back(owner_, game)) {
+                gave_up_[game] = u64{mail_.box(owner_).loops_of(game)} + 1;
+                asked &= ~bit(game);
+            } else {
+                most = 0;  // (it has come just now)
+            }
+        });
+        if (asked != 0 && most != 0) bell.sleep(seen, most);
     }
-    gave_up_[game] = 0;
-    return true;
+    return stand;
 }
 
 void FloorEnd::call(u32 game, Work work, void* what) {
@@ -244,6 +281,7 @@ void FloorEnd::let_go() {
     for (u32 game = 1; game < floor_.owners(); ++game)
         if (game != owner_ && floor_.state(game) == Floor::kListens) floor_.release(game);
     has_ = false;
+    stood_ns_ += base::now_ns() - std::exchange(since_ns_, 0);
     floor_.pass_on(owner_);
 }
 

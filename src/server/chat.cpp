@@ -196,6 +196,18 @@ void Game::send_chat(u32 pi, const ChatMessage& m, u32 chat_type, const Text& na
     deliver_chat(pi, m.system());
 }
 
+// ...or to one who is in another dimension, by mail: it is there a loop later, and that dimension does not stand still for it.
+void Game::mail_chat(const cmd::Named& to, const ChatMessage& m, u32 chat_type, const Text& name) {
+    encode_chat(m, chat_type, name, nullptr);
+    const base::ByteBuf& bytes = m.system() ? scratch_ : chat_tail_;
+    Note note;
+    note.kind = Note::kSays;
+    note.to = Note::kWhoHas;
+    note.who_hi = to.uuid.hi, note.who_lo = to.uuid.lo;
+    note.whole = m.system() ? Note::kFrame : Note::kWords;
+    send_note(note, {bytes.data, bytes.len});
+}
+
 // PlayerList.broadcastSystemMessage: the console (MinecraftServer.sendSystemMessage), and every
 // player who takes system messages.
 void Game::broadcast_system(const Text& message, u32 except) {
