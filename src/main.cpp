@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -40,10 +41,14 @@ int main(int argc, char** argv) {
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
 
     // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
-    // game for each dimension, on a thread of its own. Everything there is one of for each owner is
-    // made by walking the table of dimensions (server/dimensions.hpp).
+    // game for each dimension that the options leave, on a thread of its own. Everything there is one of for each owner is
+    // made for those and no other (server/dimensions.hpp).
     using server::kOwners;
-    server::Mail mail(kOwners);
+    const server::DimensionSet there = server::dimensions_of(s.options);
+    // What goes round in a ring is what its players do, and in time it is written from end to end: a server for two dozen has
+    // less of it than one for hundreds. (Four kilobytes a player; what a loop sends beyond that waits - server/mail.hpp.)
+    const u32 mail_bytes = std::clamp(std::bit_ceil(s.max_players) * 4096u, 256u << 10, 1u << 20);
+    server::Mail mail(kOwners, mail_bytes, there.owners());
     // Whoever asks the server to stop wakes the hub, which does the stopping.
     base::on_stop_request(g_stop, [](void* bell) { static_cast<base::Bell*>(bell)->ring(); }, &mail.bell(server::kHub));
 
@@ -59,10 +64,11 @@ int main(int argc, char** argv) {
     // left for it (base/workers.hpp). One pool for every owner, each with a port of its own: what the
     // workers finish for an owner rings its bell, which it sleeps on for its mail too.
     const u32 processors = base::usable_processors();
-    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(processors, 2, 16), kOwners);
-    std::vector<std::unique_ptr<base::Workers>> workers;  // by owner
+    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(processors, 2, 16), kOwners, "work",
+                          there.owners());
+    std::unique_ptr<base::Workers> workers[kOwners];
     for (u32 owner = 0; owner < kOwners; ++owner)
-        workers.push_back(std::make_unique<base::Workers>(pool, owner, &mail.bell(owner)));
+        if (there.owners() >> owner & 1) workers[owner] = std::make_unique<base::Workers>(pool, owner, &mail.bell(owner));
     // Who may come in, before anything that takes long: a list of bans that cannot be read is no server.
     server::Access access;
     if (!server::load_access(s, access, err)) {
@@ -79,7 +85,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     server::Shared shared(world.seed, world.kept);
-    server::load_scoreboard(world.dir, shared.scoreboard());
+    server::load_scoreboard(world.dir, shared.scoreboard(), world.writes);
     shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
@@ -98,6 +104,9 @@ int main(int argc, char** argv) {
         rc.max_conns = s.seats() + 256;  // head-room for status pings and logins in progress
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
         rc.owners = kOwners;
+        rc.there = there.owners();
+        // (Two kilobytes each, filled in turn: as many as four for each player, of whom each has one in use for a moment.)
+        rc.recv_bufs = std::clamp(std::bit_ceil(s.max_players * 4), 256u, 2048u);
         rc.play_limits = proto::kPlayBodyLimits;
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
@@ -129,7 +138,7 @@ int main(int argc, char** argv) {
         // A game is made on its own thread - its pools, the first touch of its pages - and never
         // touched by this one.
         std::vector<std::thread> games;
-        for (u32 dimension = 0; dimension < server::kDimensionCount; ++dimension) {
+        for (const u32 dimension : there) {
             games.emplace_back([&, dimension] {
                 base::set_thread_name(server::kDimensions[dimension].thread);
                 // The store of this thread's stacks, as above: before the game, and let go after it.

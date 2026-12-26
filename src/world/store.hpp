@@ -19,6 +19,9 @@
 //            runs and hands the new table back.
 //   between  a chunk that is asked for while its bytes wait or are being written is decoded from
 //            those bytes - they are newer than the file.
+//   kept     a store that writes nothing (`writes` false: a world that is run and not changed, by many servers at once it may be)
+//            keeps what is saved here for as long as it runs, as bytes that wait and are never written: the chunk is read from
+//            them when it is asked for again. Of all of them the kMostKept bytes that were saved last.
 //   made     a generator that makes chunks in stages has its own way through the workers
 //            (world/gen_pipeline.hpp): a chunk whose blocks are its to make waits here, with
 //            whatever else was read of it, until they come.
@@ -41,13 +44,22 @@ class ChunkStore {
   public:
     // `dir`: the directory of the dimension's region files, made if it is not there. Empty:
     // nothing is kept, every chunk is the generator's and save() must not be called.
-    // `sync`: fdatasync around every header switch (see world/region.hpp).
-    ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync);
+    // `sync`: fdatasync around every header switch (see world/region.hpp). Without `writes` nothing in the directory is made,
+    // written or opened for that.
+    ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync, bool writes = true);
     ~ChunkStore();
     ChunkStore(const ChunkStore&) = delete;
     ChunkStore& operator=(const ChunkStore&) = delete;
 
     bool persistent() const { return !dir_.empty(); }
+    bool writes() const { return writes_; }
+    // Of a store that writes nothing: how much it keeps of what was saved, and how much at the most. (A chunk of terrain is some
+    // tens of kilobytes, and one that is as the disk has it is not saved: this is a map of eighty by eighty chunks of which every
+    // one was changed, or as many that were made since. Of more than that what was saved first is let go of: it is as the disk
+    // has it, or is made again.)
+    static constexpr usize kMostKept = usize{256} << 20;
+    usize kept_bytes() const { return kept_bytes_; }
+    void set_most_kept(usize bytes) { most_kept_ = bytes; }  // (tests)
 
     // Ask for the chunk at (cx, cz). It arrives in loaded() after a later Workers::poll(). The
     // caller asks once and waits: there is no second request for a chunk that is on its way.
@@ -119,6 +131,11 @@ class ChunkStore {
         u16 index;
         Blob* blob;
     };
+    struct Kept {  // what was saved in a store that writes nothing: whose chunk's bytes, if they still are
+        i32 cx, cz;
+        const Blob* blob;
+    };
+    void keep(i32 cx, i32 cz, Blob* blob);
     struct LoadJob;
     struct Region {
         enum State : u8 { kNone, kClosed, kOpening, kOpen, kFailed };
@@ -165,8 +182,8 @@ class ChunkStore {
     Layout layout_;
     ChunkGenerator& gen_;
     std::string dir_;
-    bool sync_;
-    bool flush_ = false, failed_ = false;
+    bool sync_, writes_;
+    bool flush_ = false, failed_ = false, forgot_ = false;
     bool held_ = false, stopped_ = false;  // no load is begun: for the length of finish(); for good
     u64 now_ = 0;
     u32 jobs_ = 0;
@@ -174,6 +191,9 @@ class ChunkStore {
     u64 written_ = 0;
     std::unordered_map<u64, Region*> regions_;  // looked at once per chunk loaded or saved, never per tick
     std::vector<Region*> dirty_;                // regions with something pending
+    std::deque<Kept> kept_;                     // in the order they were saved in; one that was saved again is in it twice
+    usize kept_bytes_ = 0, kept_live_ = 0,
+          most_kept_ = kMostKept;  // of those that are still their chunk's, how much and how many
     std::vector<LoadedChunk*> loaded_;
     // The requests that have not been handed on, by their number: a ring, each place taken when
     // its chunk is done (or will never be: forgotten) and waiting for the ones asked for earlier.

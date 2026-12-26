@@ -29,8 +29,9 @@ class Files {
     // `found` false: there is no such file (or it could not be read, which the log says).
     using Done = void (*)(void* ctx, u64 tag, std::span<const u8> bytes, bool found);
 
-    // `sync`: a write is on the disk (fdatasync) before it takes its file's place.
-    Files(base::Workers& workers, bool sync) : workers_(workers), sync_(sync) {}
+    // `sync`: a write is on the disk (fdatasync) before it takes its file's place. Without `writes` nothing that is written gets
+    // there: files of a world that is only read (elaine.json: saving.world).
+    Files(base::Workers& workers, bool sync, bool writes = true) : workers_(workers), sync_(sync), writes_(writes) {}
     ~Files() { finish(); }
     Files(const Files&) = delete;
     Files& operator=(const Files&) = delete;
@@ -62,7 +63,7 @@ class Files {
     static void write_done(base::Task& t);
 
     base::Workers& workers_;
-    bool sync_;
+    bool sync_, writes_;
     u32 jobs_ = 0;
     // Files with a write out. Cold: a join, a leave, an autosave.
     std::unordered_map<std::string, Entry> writing_;

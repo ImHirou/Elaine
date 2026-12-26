@@ -95,6 +95,9 @@ enum class MailKind : u16 {
     // game to the hub, and the hub to the game the errand names.
     kErrand,
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
+    // A byte: whether nothing ticks from here on. Nobody is on, and has not been for long (Hub::watch_empty): each game saves its
+    // world, and is led - which it is where there is something for it to do.
+    kPause,
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
 };
@@ -114,12 +117,15 @@ class Mail {
     // of a megabyte holds 250 of the longest there are, and forty thousand of any length.
     static constexpr u32 kMaxBytes = 4u << 10;
 
-    explicit Mail(u32 owners, u32 ring_bytes = 1u << 20);
+    // `there`: which of the owners there are, a bit each (DimensionSet::owners) - the hub always is. One that is not has no
+    // rings: nobody may mail it, and it says nothing.
+    explicit Mail(u32 owners, u32 ring_bytes = 1u << 20, u32 there = ~0u);
     ~Mail();
     Mail(const Mail&) = delete;
     Mail& operator=(const Mail&) = delete;
 
     u32 owners() const { return owners_; }
+    u32 there() const { return there_; }
     // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
     // reactors' ports).
     base::Bell& bell(u32 owner) { return bells_[owner]; }
@@ -128,6 +134,9 @@ class Mail {
       public:
         u32 owner() const { return owner_; }
         u32 owners() const { return mail_->owners_; }
+        // Whether there is such an owner, and all there are, a bit each.
+        bool has(u32 owner) const { return owner < 32 && (mail_->there_ >> owner & 1) != 0; }
+        u32 there() const { return mail_->there_; }
         base::Bell& bell() { return mail_->bell(owner_); }
 
         // Never waits: see the top.
@@ -145,6 +154,8 @@ class Mail {
         }
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
+        // How many records it has sent, ever: another number than a moment ago is something new for somebody.
+        u32 sent() const { return sent_; }
         // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
         bool settled() const { return waiting() == 0; }
         // ...and how many records do.
@@ -228,6 +239,7 @@ class Mail {
         Mail* mail_ = nullptr;
         u32 owner_ = 0;
         u32 loop_ = 0;
+        u32 sent_ = 0;
         std::vector<Out> out_;  // by whom it is to
     };
     Box& box(u32 owner) { return boxes_[owner]; }
@@ -243,12 +255,12 @@ class Mail {
     };
     base::SpscBytes& ring(u32 from, u32 to) { return *rings_[from * owners_ + to]; }
 
-    u32 owners_;
+    u32 owners_, there_;
     std::unique_ptr<base::Bell[]> bells_;
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;
-    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none from an owner to itself
+    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none to itself, nor of one that is not there
     std::vector<Box> boxes_;
 };
 
@@ -256,7 +268,8 @@ class Mail {
 
 // MailKind::kLoopEnded.
 struct LoopEnded {
-    u64 due_ns;  // when this game's next loop is due by its own pace; 0: at once (a tick of a sprint)
+    u64 due_ns;    // when this game's next loop is due by its own pace; 0: at once (a tick of a sprint)
+    u64 busy = 0;  // 1: something here goes on that needs a loop, whether anybody asks for one or not (Game::unsettled)
 };
 
 // A connection, as the reactors know it: what names a player to whoever does not hold it.

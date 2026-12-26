@@ -40,7 +40,9 @@ Reactor::Reactor(const ReactorConfig& cfg, PreSink& sink, u32 index)
     : cfg_(cfg), sink_(sink), index_(index), conns_(cfg.max_conns) {
     DCHECK(cfg.owners >= 1 && cfg.owners <= 250);
     for (u32 owner = 0; owner < cfg.owners; ++owner)
-        ports_.push_back(std::make_unique<Port>(owner == kHubOwner ? cfg.hub_ring_bytes : cfg.inbound_ring_bytes));
+        ports_.push_back(owner != kHubOwner && !(cfg.there >> owner & 1)
+                             ? nullptr
+                             : std::make_unique<Port>(owner == kHubOwner ? cfg.hub_ring_bytes : cfg.inbound_ring_bytes));
     unsent_ = std::make_unique<std::atomic<u32>[]>(cfg.max_conns);
     free_slots_.reserve(cfg.max_conns);
     for (u32 i = cfg.max_conns; i-- > 0;) {
@@ -60,6 +62,7 @@ Reactor::~Reactor() {
     }
     // Buffers that were in transit between the threads when the server stopped.
     for (auto& port : ports_) {
+        if (!port) continue;
         base::ByteBuf* b;
         while (port->recycled.pop(b)) delete b;
         OutMsg m;
@@ -90,6 +93,7 @@ void Reactor::run_on_loop(std::function<void()> fn) {
 void Reactor::begin_pass() {
     const u64 now = now_ns_ = base::now_ns();
     for (const auto& of_owner : ports_) {
+        if (!of_owner) continue;
         Port& port = *of_owner;
         const u64 read = port.inbound.look();
         if (read != port.read || (read == port.inbound.produced() && now - port.began_ns >= kEmptyEpochNs)) {
@@ -134,8 +138,9 @@ void Reactor::ask_held() {
 // that it has drained: then the loop looks for itself.
 u32 Reactor::wait_ms() const {
     bool waits = !held_.empty();
-    for (const auto& port : ports_) waits |= !port->backlog.empty();
-    return waits ? 5 : 250;
+    for (const auto& port : ports_) waits |= port && !port->backlog.empty();
+    // (With no connection there is no deadline either, and who posts something wakes it, as who stops it does: a second.)
+    return waits ? 5 : sockets() != 0 ? 250 : 1000;
 }
 
 // What a pass of the loop does once the backend has handled its completions.
@@ -178,6 +183,7 @@ void Reactor::drain_tasks() {
 
 void Reactor::drain_outbox() {
     for (u32 owner = 0; owner < ports_.size(); ++owner) {
+        if (!ports_[owner]) continue;
         OutMsg m;
         while (ports_[owner]->outbox.pop(m)) {
             Conn* c = m.slot < cfg_.max_conns ? &conns_[m.slot] : nullptr;
@@ -216,7 +222,7 @@ void Reactor::drain_outbox() {
                     // Whatever the old owner sent is queued (the Sends before this one in its
                     // outbox); what is read of the connection from here on goes to the new one. The
                     // old owner is told first: it passes the player on when it has read this.
-                    if (valid && m.to < ports_.size() && m.to != owner) {
+                    if (valid && m.to < ports_.size() && ports_[m.to] && m.to != owner) {
                         c->owner = static_cast<u8>(m.to);
                         c->awaited = true;
                         c->had_bytes = c->had_packets = 0;
@@ -255,7 +261,7 @@ void Reactor::send_backlog(Port& port) {
 
 void Reactor::publish_ports() {
     for (auto& port : ports_) {
-        if (!port->unseen) continue;
+        if (!port || !port->unseen) continue;
         port->unseen = false;
         port->inbound.publish();
         if (port->bell) port->bell->ring();

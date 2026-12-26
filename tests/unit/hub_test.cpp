@@ -194,7 +194,7 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     auto state = std::make_unique<WorldState>();
     state->dimension = 0;
     state->game_time = 4321;
-    state->clocks[0].total_ticks = 111;  // (the overworld's clock is the overworld's game's; the end's is not)
+    state->clocks[0].total_ticks = 111;  // (its own - and the end's, which has no game here: clock_owner)
     state->clocks[1].total_ticks = 222;
     state->weather.raining = true;
     rig.one.send(kHub, MailKind::kWorld, {}, std::move(state));
@@ -217,9 +217,9 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     EXPECT_NE(json.find("\"spawn_dimension\":\"minecraft:overworld\""), std::string::npos) << json;
     EXPECT_NE(json.find("\"game\":4321"), std::string::npos) << json;
     EXPECT_NE(json.find("\"minecraft:the_nether\":1234"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":4321"), std::string::npos) << json;  // (it has none of its own yet)
+    EXPECT_NE(json.find("\"games\":{\"minecraft:the_nether\":1234}"), std::string::npos) << json;  // (the end has none yet)
     EXPECT_NE(json.find("\"minecraft:overworld\":{\"total_ticks\":111"), std::string::npos) << json;
-    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":0"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":222"), std::string::npos) << json;
     EXPECT_NE(json.find("\"raining\":true,\"thundering\":false"), std::string::npos) << json;
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
 }

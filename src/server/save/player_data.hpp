@@ -160,6 +160,8 @@ struct PlayerData {
     // version before 18).
     Deeds::Place left_for_nether, thrown_at, impulse;
     u8 impulse_grace = 0;
+    // (Not in the file.) It is not where the file has it: nor is what it came on (Game::begin_at_spawn).
+    bool moved = false;
 };
 
 namespace record {

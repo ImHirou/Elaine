@@ -375,7 +375,7 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             // ...and a player: ServerPlayer.findRespawnPositionAndUseSpawnBlock(false, DO_NOTHING) - its own place
             // to come back to, with nothing of it used up; where that is none (TeleportTransition.missingRespawnBlock)
             // or it has none (createDefault), where a newcomer stands - which may be in yet another dimension.
-            const u32 spawn_dimension = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
+            const u32 spawn_dimension = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
             bool missing = a.kind == Arrival::kHomeMissing;
             if (!missing && who.respawn && who.respawn->set && who.respawn->dimension == dimension_) {
                 if (!respawn_chunks_ready(who.respawn->pos)) return Found::kWaits;
@@ -746,6 +746,7 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
             // NetherPortalBlock.getPortalDestination: "currentLevel.dimension() == Level.NETHER ? Level.OVERWORLD :
             // Level.NETHER"; ServerLevel.isAllowedToEnterPortal asks a rule that is true.
             to = dimension_ == kNetherDimension ? kOverworldDimension : kNetherDimension;
+            if (UNLIKELY(!there_.has(to))) return;  // "if (newLevel == null) return null"
             const double scale = type_of(kDimensions[dimension_]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
             // "newWorldBorder.clampToBounds(entity.getX() * teleportationScale, entity.getY(), entity.getZ() *
             // teleportationScale)" - which is the border of the dimension it comes to, and so that game's to ask (find_place).
@@ -775,14 +776,15 @@ void Game::go_through_portal(u32 row, const InPortal& st) {
             // anywhere else.
             if (dimension_ != kEndDimension) {
                 to = kEndDimension;
+                if (UNLIKELY(!there_.has(to))) return;  // "if (newLevel == null) return null"
                 a.kind = Arrival::kEndPortal;
             } else if (player) {
                 const Player& p = players_[row];
-                const u32 spawn = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
-                to = p.respawn.set && p.respawn.dimension < kDimensionCount ? p.respawn.dimension : spawn;
+                const u32 spawn = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
+                to = p.respawn.set && there_.has(p.respawn.dimension) ? p.respawn.dimension : spawn;
                 a.kind = Arrival::kHome;
             } else {
-                to = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
+                to = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
                 a.kind = Arrival::kWorldSpawn;
             }
             break;

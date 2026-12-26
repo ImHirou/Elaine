@@ -169,8 +169,13 @@ void Game::create_portal_blocks(const PortalShape& shape) {
             for (i32 x = x0; x <= x1; ++x) set_block({x, y, z}, portal, kUpdateClients | kUpdateKnownShape);
 }
 
-// BaseFireBlock.inPortalDimension: "level.dimension() == Level.OVERWORLD || level.dimension() == Level.NETHER".
-bool Game::in_portal_dimension() const { return dimension_ == kOverworldDimension || dimension_ == kNetherDimension; }
+// BaseFireBlock.inPortalDimension: "level.dimension() == Level.OVERWORLD || level.dimension() == Level.NETHER". On a server
+// without the nether no dimension is one of them: a fire in a frame is a fire. (In vanilla, which has a nether, a portal without
+// one would be lit and lead nowhere, as an end portal's does here, whose eyes are gone by then: nobody is made to wonder about
+// this one.)
+bool Game::in_portal_dimension() const {
+    return there_.has(kNetherDimension) && (dimension_ == kOverworldDimension || dimension_ == kNetherDimension);
+}
 
 // BaseFireBlock.onPlace, of a fire that was no fire before: "if (inPortalDimension(level)) { Optional<PortalShape>
 // optionalShape = PortalShape.findEmptyPortalShape(level, pos, Direction.Axis.X); if (optionalShape.isPresent()) {

@@ -31,6 +31,11 @@ struct Options {
     struct {
         bool statistics = true, advancements = true, recipe_book = true;
     } players;
+    // What comes to the disk. Without `world` the world is read and nothing of it is written, nor is it held against another
+    // server that does the same; without `players` nobody's file is read or written, and whoever comes is new.
+    struct {
+        bool world = true, players = true;
+    } saving;
 };
 
 // A row for each option, in the order they are written in: those of one group (what stands before the dot)

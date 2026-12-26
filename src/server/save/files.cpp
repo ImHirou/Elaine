@@ -35,6 +35,7 @@ void Files::read(const std::string& path, void* ctx, u64 tag, Done done) {
 }
 
 void Files::write(const std::string& path, std::span<const u8> bytes) {
+    if (UNLIKELY(!writes_)) return;
     const auto [it, fresh] = writing_.try_emplace(path);
     Entry& e = it->second;
     e.latest.assign(bytes.begin(), bytes.end());

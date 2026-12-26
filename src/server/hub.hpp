@@ -21,6 +21,7 @@
 //   * world.json, of what each game hands it and what is the server's own (server/shared.hpp);
 //   * a game that is frozen or sprinting, which it conducts: every loop of every game begins when all
 //     have ended the one before and the slowest of them is due;
+//   * a server that nobody is on, whose games it lets stand (pause-when-empty-seconds: watch_empty);
 //   * stopping.
 //
 // It does nothing per entity, per block or per tick: it has no tick. It sleeps on its bell until
@@ -80,6 +81,9 @@ class Hub {
     static constexpr u32 kOverworldGame = owner_of_dimension(kOverworldDimension);
     // A game that has not looped for this long stands: the log says so, once.
     static constexpr u64 kStandsNs = 10 * 1'000'000'000ull;
+    // How long the hub of a server that is paused looks about itself as ever, before it sleeps until it is rung: what it does
+    // once a second is done by then (keep_access).
+    static constexpr u64 kWindsDownNs = 2 * 1'000'000'000ull;
 
     // Somebody whose connection is the hub's: from its Join until a game has it.
     struct Joining {
@@ -143,6 +147,7 @@ class Hub {
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
         u64 due_ns = 0;        // ...which is due then by its own pace (0: at once)
+        bool busy = false;     // ...and which it needs, whoever is on (LoopEnded::busy)
         bool stopped = false;  // it mails nothing more
         bool quiet = false;    // it has left its loop for good: it sends nobody on any more
         bool ready = false;    // it has opened its world and waits to begin its first loop
@@ -152,7 +157,7 @@ class Hub {
         bool stands = false;
     };
 
-    u32 games() const { return box_.owners() - 1; }
+    bool is_game(u32 owner) const { return owner != kHub && box_.has(owner); }
     void drain(u32 ri);
     void read_mail(u32 game);
     void post(u32 ri, const net::OutMsg& m);
@@ -200,6 +205,9 @@ class Hub {
 
     // ---- conducting, the console, stopping
     void conduct(u64 now);
+    void watch_empty(u64 now);
+    void pause(bool on, u64 now);
+    bool sleeps() const;
     void read_console();
     void begin_stop();
     void watch_loops(u64 now);
@@ -244,7 +252,15 @@ class Hub {
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
     bool conducting_ = false;
+    bool sprinting_ = false;  // ...sprinting, by the same word
+    // Nobody is on (watch_empty): since when, 0: somebody is, or the game sprints; and that nothing ticks for that. What the hub
+    // had mailed when it last began a loop: more by now is something for a game. And when it last did anything of the kind.
+    u64 empty_since_ns_ = 0;
+    bool paused_ = false;
+    u32 sent_at_loop_ = 0;
+    u64 stirred_ns_ = 0;
     std::vector<Loop> loops_;  // by owner
+    std::vector<u32> games_;   // the owners that are games: one for each dimension the server runs (DimensionSet)
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
 

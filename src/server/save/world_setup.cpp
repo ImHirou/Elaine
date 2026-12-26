@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <random>
+#include <utility>
 
 #include "base/log.hpp"
 #include "server/save/import.hpp"
@@ -319,7 +320,9 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_sint(doc, time, "game", now.game_time);
     yyjson_mut_val* games = yyjson_mut_obj_add_obj(doc, time, "games");
     for (u32 d = 0; d < kDimensionCount; ++d) {
-        if (d == kOverworldDimension) continue;
+        // (Of one that has none of its own yet - it has never been run, or not since it had - nothing: it begins at the
+        // overworld's.)
+        if (d == kOverworldDimension || kept.other_time[d] < 0) continue;
         const std::string_view name = kDimensions[d].name;
         yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
     }
@@ -408,7 +411,9 @@ WorldInfo::~WorldInfo() {
     if (lock_fd >= 0) base::close_file(lock_fd);
 }
 
-bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
+namespace {
+
+bool open_it(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
     out.biome = static_cast<u16>(proto::reg::worldgen_biome::kPlains);
     if (s.level_name.empty()) {
         if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
@@ -417,27 +422,39 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
         return true;
     }
     out.dir = s.level_name;
+    out.writes = s.options.saving.world;
     std::error_code ec;
-    std::filesystem::create_directories(out.dir, ec);
+    if (out.writes) std::filesystem::create_directories(out.dir, ec);
     if (ec) {
         err = "cannot make " + out.dir + ": " + ec.message();
         return false;
     }
     // DirectoryLock: vanilla's file and vanilla's lock (FileChannel.tryLock; base::lock_file), so
-    // that a world is run by one server, whichever kind.
+    // that a world is run by one server, whichever kind. Those that only read it hold it together - as many as there are -, and
+    // no other runs it meanwhile: what that wrote where they look chunks up would be nonsense to them. (No file, no lock: nobody
+    // has run it.)
     const std::string lock = out.dir + "/session.lock";
-    out.lock_fd = base::open_file(lock.c_str(), base::kOpenRead | base::kOpenWrite | base::kOpenCreate);
-    if (out.lock_fd < 0 || !base::lock_file(out.lock_fd)) {
+    out.lock_fd =
+        base::open_file(lock.c_str(), base::kOpenRead | (out.writes ? u32{base::kOpenWrite} | u32{base::kOpenCreate} : 0u));
+    if (out.lock_fd < 0 ? out.writes || !base::file_missing() : !base::lock_file(out.lock_fd, !out.writes)) {
         err = "the world in " + out.dir + " is in use by another server (" + lock + " is locked)";
         return false;
     }
     // Where players' files are (server/save/player_data.hpp). Without it nothing of a player is kept.
-    out.player_dir = out.dir + "/playerstate";
-    std::filesystem::create_directories(out.player_dir, ec);
-    if (ec) {
-        LOG_ERROR("cannot make %s: %s - nothing of a player will be kept", out.player_dir.c_str(), ec.message().c_str());
-        out.player_dir.clear();
+    if (s.options.saving.players) {
+        out.player_dir = out.dir + "/playerstate";
+        std::filesystem::create_directories(out.player_dir, ec);
+        if (ec) {
+            LOG_ERROR("cannot make %s: %s - nothing of a player will be kept", out.player_dir.c_str(), ec.message().c_str());
+            out.player_dir.clear();
+        }
     }
+    if (!out.writes || !s.options.saving.players)
+        LOG_INFO("world %s: %s", out.dir.c_str(),
+                 out.writes ? "nothing is kept of a player: whoever comes is new (saving.players)"
+                 : s.options.saving.players
+                     ? "it is read and never written; what is kept of players is (saving.world)"
+                     : "it is read and never written, and whoever comes is new (saving.world, saving.players)");
 
     const std::string meta = out.dir + "/world.json";
     if (std::filesystem::exists(meta, ec)) {
@@ -450,18 +467,41 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
                  out.imported ? ", imported from vanilla" : "");
         if (!seeded) out.seed = random_seed();  // a world from before worlds had seeds: it has this one from now on
         // (A world of terrain from before such worlds had a spawn gets one when the game begins: Game::find_spawn.)
-        if (seeded) return true;
+        if (seeded || !out.writes) return true;
         return write_meta(meta, out, err);
     }
     // A world that is made here has the seed the settings name; one that vanilla made has its own.
     if (!worldgen::parse_seed(s.level_seed, out.seed)) out.seed = random_seed();
     if (std::filesystem::exists(out.dir + "/level.dat", ec)) {
+        if (!out.writes) {
+            err = "the world in " + out.dir +
+                  " is a vanilla world: it has to be taken over once, by a server that may write it (saving.world)";
+            return false;
+        }
         if (!import_world(out.dir, workers, out, err)) return false;
     } else {
         if (!new_generator(s, out, err)) return false;
         LOG_INFO("world %s: a new %s world", out.dir.c_str(), out.flat ? "flat" : "noise");
+        if (!out.writes) return true;
     }
     return write_meta(meta, out, err);
+}
+
+}  // namespace
+
+bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
+    if (!open_it(s, workers, out, err)) return false;
+    // MinecraftServer.findRespawnDimension: "respawnLevel != null ? respawnLevel : this.overworld()". In vanilla that is the
+    // overworld at the numbers of the other dimension's place; here it is where the overworld would have a world begin.
+    if (out.spawn.has && !dimensions_of(s.options).has(out.spawn.dimension)) {
+        const std::string_view in = kDimensions[out.spawn.dimension].name;
+        LOG_WARN(
+            "the world's spawn is in %.*s, which this server leaves out: whoever is new, or has no place of its own to come back "
+            "to, appears where the overworld begins",
+            static_cast<int>(in.size()), in.data());
+        out.spawn_elsewhere = std::exchange(out.spawn, {});
+    }
+    return true;
 }
 
 }  // namespace server

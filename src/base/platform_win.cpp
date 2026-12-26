@@ -121,10 +121,10 @@ i64 file_size(File f) {
 
 bool sync_file(File f) { return FlushFileBuffers(handle_of(f)) ? true : failed(); }
 
-bool lock_file(File f) {
+bool lock_file(File f, bool shared) {
     OVERLAPPED ov{};  // from byte 0, as FileChannel.tryLock() does
-    return LockFileEx(handle_of(f), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, MAXDWORD, &ov) ? true
-                                                                                                                     : failed();
+    const DWORD how = (shared ? 0 : LOCKFILE_EXCLUSIVE_LOCK) | LOCKFILE_FAIL_IMMEDIATELY;
+    return LockFileEx(handle_of(f), how, 0, MAXDWORD, MAXDWORD, &ov) ? true : failed();
 }
 
 bool replace_file(const char* from, const char* to) {
@@ -166,6 +166,8 @@ void set_thread_background() { SetThreadPriority(GetCurrentThread(), THREAD_PRIO
 
 // (A job object may hold a process to less, as a container's does: that is not looked at.)
 u32 usable_processors() { return std::max(std::thread::hardware_concurrency(), 1u); }
+
+void give_memory_back() {}  // (the process's heap gives back by itself what it gives back)
 
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     static_assert(sizeof(std::atomic<u32>) == sizeof(u32));

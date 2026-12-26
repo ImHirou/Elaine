@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/store.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <utility>
 
 #include "base/log.hpp"
 
@@ -41,7 +43,7 @@ struct ChunkStore::OpenJob {
     ChunkStore* store;
     Region* region;
     std::string path;
-    bool create;
+    bool create, writes;
     RegionFile* file = nullptr;
     bool ok = false;
     std::string error;
@@ -56,12 +58,12 @@ struct ChunkStore::WriteJob {
     std::string error;
 };
 
-ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync)
-    : workers_(workers), layout_(layout), gen_(gen), dir_(std::move(dir)), sync_(sync) {
+ChunkStore::ChunkStore(base::Workers& workers, const Layout& layout, ChunkGenerator& gen, std::string dir, bool sync, bool writes)
+    : workers_(workers), layout_(layout), gen_(gen), dir_(std::move(dir)), sync_(sync), writes_(writes) {
     if (gen_.staged()) pipeline_ = std::make_unique<GenPipeline>(workers_, gen_, &made, this);
     if (dir_.empty()) return;
     std::error_code ec;
-    std::filesystem::create_directories(dir_, ec);
+    if (writes_) std::filesystem::create_directories(dir_, ec);
     if (ec) {
         LOG_ERROR("cannot make %s: %s - the world will not be saved", dir_.c_str(), ec.message().c_str());
         failed_ = true;
@@ -81,7 +83,7 @@ void ChunkStore::finish() {
     // what is out comes back, and nothing new is begun meanwhile.)
     held_ = true;
     if (pipeline_) pipeline_->hold(true);
-    if (!persistent()) {
+    if (!persistent() || !writes_) {
         workers_.drain();
     } else {
         flush_ = true;
@@ -391,7 +393,7 @@ void ChunkStore::load_done(base::Task& t) {
 void ChunkStore::start_open(Region& r, bool create) {
     r.state = Region::kOpening;
     r.want_create = create;
-    auto* job = new OpenJob{this, &r, path_of(r), create, nullptr, false, {}};
+    auto* job = new OpenJob{this, &r, path_of(r), create, writes_, nullptr, false, {}};
     ++jobs_;
     workers_.submit({&open_work, &open_done, this, job, 0, 0, 0, 0}, 1);
 }
@@ -399,7 +401,7 @@ void ChunkStore::start_open(Region& r, bool create) {
 void ChunkStore::open_work(base::Task& t) {
     auto* job = static_cast<OpenJob*>(t.data);
     job->file = new RegionFile();
-    job->ok = job->file->open(job->path, job->create, job->error);
+    job->ok = job->file->open(job->path, job->create, job->error, job->writes);
 }
 
 void ChunkStore::open_done(base::Task& t) {
@@ -451,6 +453,7 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     blob->refs = 1;
     blob->len = static_cast<u32>(bytes.size());
     copy_bytes(blob->data(), bytes.data(), bytes.size());
+    if (UNLIKELY(!writes_)) return keep(cx, cz, blob);
     const u16 index = local_of(cx, cz);
     for (Item& it : r.pending) {
         if (it.index != index) continue;
@@ -467,7 +470,50 @@ void ChunkStore::save(i32 cx, i32 cz, std::span<const u8> bytes) {
     }
 }
 
+// ...where nothing is written: they wait for good, and are what the chunk is read from (begin) - until all of them are more than
+// is kept.
+void ChunkStore::keep(i32 cx, i32 cz, Blob* blob) {
+    std::vector<Item>& pending = region(cx >> 5, cz >> 5).pending;
+    const u16 index = local_of(cx, cz);
+    const auto at = std::find_if(pending.begin(), pending.end(), [&](const Item& it) { return it.index == index; });
+    if (at != pending.end()) {
+        kept_bytes_ -= at->blob->len;
+        release(at->blob);
+        at->blob = blob;
+    } else {
+        pending.push_back({index, blob});
+        ++kept_live_;
+    }
+    kept_bytes_ += blob->len;
+    kept_.push_back({cx, cz, blob});
+    const auto bytes_of = [&](const Kept& k) {  // where the bytes are still what the chunk is read from; else their end
+        std::vector<Item>& of = region(k.cx >> 5, k.cz >> 5).pending;
+        const auto it = std::find_if(of.begin(), of.end(), [&](const Item& i) { return i.index == local_of(k.cx, k.cz); });
+        return std::pair{&of, it != of.end() && it->blob == k.blob ? it : of.end()};
+    };
+    while (kept_bytes_ > most_kept_ && kept_live_ > 1) {
+        const Kept oldest = kept_.front();
+        kept_.pop_front();
+        const auto [of, it] = bytes_of(oldest);
+        if (it == of->end()) continue;  // (it was saved again since: that is further on)
+        if (!forgot_)
+            LOG_WARN("%s is not written, and more was changed in it than is kept: what is longest ago is as it was",
+                     dir_.c_str());
+        forgot_ = true;
+        kept_bytes_ -= it->blob->len;
+        --kept_live_;
+        release(it->blob);
+        of->erase(it);
+    }
+    if (kept_.size() > 64 && kept_.size() > 2 * kept_live_)
+        std::erase_if(kept_, [&](const Kept& k) {
+            const auto [of, it] = bytes_of(k);
+            return it == of->end();
+        });
+}
+
 bool ChunkStore::written(i32 cx, i32 cz) {
+    if (!writes_) return true;
     Region* r = find_region(cx >> 5, cz >> 5);
     const u16 index = local_of(cx, cz);
     return !r || (!find(r->pending, index) && !find(r->in_flight, index));
@@ -583,7 +629,9 @@ void ChunkStore::tick(u64 now) {
     if (flush_ && waiting_ == 0) flush_ = false;
     if (now % 200 == 0) {
         for (auto& [key, r] : regions_) {
-            if (r->state != Region::kOpen || r->readers || r->writing || !r->pending.empty() || !r->in_flight.empty()) continue;
+            if (r->state != Region::kOpen || r->readers || r->writing || (writes_ && !r->pending.empty()) ||
+                !r->in_flight.empty())
+                continue;
             if (now - r->last_used < kCloseAfter) continue;
             delete r->file;
             r->file = nullptr;

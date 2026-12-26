@@ -66,18 +66,19 @@ void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize mo
 // ---------------------------------------------------------------------------- which games tick
 
 // Every game counts its loops where any thread may read the count (Mail::Box::looped). This game
-// looks at the others' once a loop and remembers when each last moved.
+// looks at the others' once a loop and remembers when each last moved. (Of a server that was paused none did, for as long as that
+// was: that is no game that stands.)
 void Game::watch_games() {
-    for (u32 owner = 1; owner < box_.owners() && owner < kOwners; ++owner) {
-        const u32 loops = box_.loops_of(owner);
-        if (loops != seen_[owner].loops || seen_[owner].moved_ms == 0) seen_[owner] = {loops, tick_ms_};
+    for (const u32 dimension : there_) {
+        Seen& seen = seen_[owner_of_dimension(dimension)];
+        const u32 loops = box_.loops_of(owner_of_dimension(dimension));
+        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_)) seen = {loops, tick_ms_};
     }
 }
 
+// ...or there is none: nobody goes to a dimension that the server leaves out, and nothing is asked of it.
 bool Game::game_stands(u32 dimension) {
-    const u32 owner = owner_of_dimension(dimension);
-    if (owner >= box_.owners() || owner >= kOwners) return true;  // (there is none)
-    return tick_ms_ - seen_[owner].moved_ms > kStandsMs;
+    return !there_.has(dimension) || tick_ms_ - seen_[owner_of_dimension(dimension)].moved_ms > kStandsMs;
 }
 
 // ---------------------------------------------------------------------------- leaving

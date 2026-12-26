@@ -50,7 +50,8 @@ i64 file_size(File f);   // -1: it cannot be told
 bool sync_file(File f);  // what was written is on the disk (fdatasync)
 // The whole file for this process alone, without waiting (vanilla's DirectoryLock: fcntl's lock
 // there, LockFileEx here - FileChannel.tryLock on either system). The lock goes with the handle.
-bool lock_file(File f);
+// `shared`: any number of processes may hold it so at once, and none for itself alone meanwhile.
+bool lock_file(File f, bool shared = false);
 // `from` takes the place of `to`, which may be there: a reader sees one or the other, whole.
 bool replace_file(const char* from, const char* to);
 void remove_file(const char* path);
@@ -67,6 +68,9 @@ void set_thread_background();
 // container's or a service's quota (base/cgroup.hpp), a part of a processor as a whole one. At least one.
 // (More threads at work than that, and what is left of the period all of them stand still, the one that ticks as well.)
 u32 usable_processors();
+// What this process has freed and its allocator keeps goes back to the system. Takes milliseconds: for a server that nobody is
+// on.
+void give_memory_back();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);

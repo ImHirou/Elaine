@@ -36,6 +36,8 @@ build/release/bench [filter]                               # micro-benchmarks (r
                                                            # `bench 'gen view'`, `'gen flight'` = how fast a new world comes, by the number of
                                                            # workers; `bench 'gen hash'` = is it still the same world (before a change and after)
                                                            # `bench 'ai: paths'` = a mob's path search, by length and by ground (us a search)
+tools/idle_cost.py build/release/elaine                    # what a server costs that nobody is on - memory, threads, processor time -, with
+                                                           # three dimensions and fewer; `--asleep`: when it stands (pause-when-empty-seconds)
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
                                                            # vanilla, or minecraft:flat - say what a world that is made new is,

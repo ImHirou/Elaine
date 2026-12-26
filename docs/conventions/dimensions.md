@@ -1,7 +1,8 @@
 # Dimensions (designed 2026-12-20; steps 1-8 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
-beside the hub. **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
+beside the hub. (Or fewer, where `elaine.json` leaves them out: "A server without some of them". What this file says of all three is then said of those
+there are.) **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
 to a place that is in another dimension - **and so does an entity, and both by a portal** (step 6: the nether's,
 the end's, an end gateway). **A command reaches into every dimension** (step 7): whom it names may be anywhere,
 and `execute in` makes any of the three its level. A
@@ -540,6 +541,16 @@ told it in.
 - A conducted game is no faster than its slowest dimension, by design: it is the state for looking, not for
   playing.
 
+**A server that nobody is on stands** (built: `Hub::watch_empty`, `MailKind::kPause`). With nobody on for `pause-when-empty-seconds` - and no sprint - every
+game is told so: it saves its world in its next loop (`Game::save_all_`, `tend_chunks`) and is led from there on, as a frozen one is, its loops leaving
+out what a frozen game's do and the count of a `/tick step` as well. But the hub begins no loop while there is nothing for one to do (`Hub::sleeps`):
+everybody sleeps until they are rung, the hub too, and what was kept to be quick with the next chunk is given back (`world::Dimension::shrink`,
+`base::give_memory_back`). A loop is begun for all of them when the hub has mailed anything to any - a line of the console or of RCON, another game's
+errand - and again for as long as one says that it is not done (`LoopEnded::busy`, `Game::unsettled`: **what waits over a loop's end for a worker, an answer or a
+place is entered there**, or it waits for somebody to join). A player who joins, or a sprint, ends it. (Vanilla goes on with twenty loops a second in which it sees
+to its connections and its console and to nothing else - `MinecraftServer.tickServer`, `emptyTicks` -: what a client and the console see is the same.)
+That a game has not looped for an hour is then no game that stands (`watch_loops`, `watch_games`).
+
 A probe step that crosses dimensions is therefore exact: sent in loop *n*, there in loop *n + 1*. Vanilla ticks
 its levels in turn, so what goes "forward" (overworld to nether to end) ticks there in the same tick and what goes
 back in the next; here it is always the next.
@@ -933,12 +944,27 @@ their order; every id a client is told.
 Three today, and nothing but one table says so. **The dimensions are rows of one table** (built:
 `server::kDimensions` in `server/dimensions.hpp` - name, directory, thread name, dimension type, generator, the
 biome and the sea level of one that has no terrain yet; the index is the row's, the clock the type's) and
-everything that is "one for each dimension" is made by walking it - the games and their threads (`main.cpp`), the
-reactors' and the workers' ports, the mail's rings (`kOwners`), the directories on disk, what an import reads, what
+everything that is "one for each dimension" is made by walking it, or those of its rows the server runs (`server::DimensionSet`, next) - the games and
+their threads (`main.cpp`), the reactors' and the workers' ports, the mail's rings (`kOwners`), the directories on disk, what an import reads, what
 `login` names. No code names the overworld, the nether or the end where it means "each of them"; where it means
 that one (the overworld's weather, the end's platform), it names it through the table's index
 (`kOverworldDimension`) or asks the table (`can_have_weather`, `clock_owner`). A fourth dimension is then a row,
 its generator and whatever is its own - not a search through the code.
+
+**A server without some of them** (built: `dimensions.nether`, `dimensions.end` of `elaine.json`; `docs/config.md`). Which it runs is a
+`server::DimensionSet`, made once (`dimensions_of`) and known to the mail, which every owner asks: `Game::there_`, `Hub::games_`. The table, the indices and the
+owners' numbers stay what they are; what is not there has no thread, no game, no port of a reactor or the workers and no ring (`Mail`, `WorkerPool`,
+`ReactorConfig::there`). It is no game that stands: `game_stands` says yes of it, so that whoever asks before sending somebody there is
+answered as vanilla answers a level that is null, and nobody waits. So:
+
+- "Each of them" walks the set (`for (const u32 d : there_)`); the table is walked for what a world keeps, whoever runs it (`world.json`, an import).
+- **A dimension that is named by somebody** - a command's argument, a file - goes through `there_.named(name)` or `there_.has(d)`, never through
+  `dimension_named` and `kDimensionCount` alone: a command says "Unknown dimension", as of any other name.
+- A dimension that something keeps - a player's place to come back to, a villager's workplace, a lodestone - stays what it is and is asked of nobody.
+- What only leads there is not made: the strongholds are not looked for where there is no end.
+
+What it looks like from inside: a fire lights no nether portal, and a portal of either kind that is there takes nobody; an end portal opens still
+(`EnderEyeItem.useOn` asks for no level). Whoever joins from there, the world's spawn, maps, the end's clock: `what-is-kept-on-disk.md`.
 
 **What of a dimension is its type's** is read from the generated type (`type_of(kDimensions[dimension_])`,
 `dimension::Type`): `min_y`, `height`, lava's speed, water that evaporates, a bed's rule, whether its time is fixed,

@@ -13,6 +13,7 @@
 #include "base/log.hpp"
 #include "base/platform.hpp"
 #include "server/access.hpp"
+#include "server/dimensions.hpp"
 
 namespace server {
 
@@ -25,7 +26,8 @@ namespace {
 constexpr OptionRow kRows[] = {
     {"dimensions.nether", FIELD(dimensions.nether)},     {"dimensions.end", FIELD(dimensions.end)},
     {"players.statistics", FIELD(players.statistics)},   {"players.advancements", FIELD(players.advancements)},
-    {"players.recipe_book", FIELD(players.recipe_book)},
+    {"players.recipe_book", FIELD(players.recipe_book)}, {"saving.world", FIELD(saving.world)},
+    {"saving.players", FIELD(saving.players)},
 };
 #undef FIELD
 
@@ -139,6 +141,11 @@ bool read_group(yyjson_val* group, const std::string& under, Options& out, std::
 }  // namespace
 
 std::span<const OptionRow> option_rows() { return kRows; }
+
+DimensionSet dimensions_of(const Options& options) {
+    return DimensionSet(1u << kOverworldDimension | (options.dimensions.nether ? 1u << kNetherDimension : 0) |
+                        (options.dimensions.end ? 1u << kEndDimension : 0));
+}
 
 bool read_options(std::string_view json, Options& out, std::vector<std::string>& unknown, std::string& err) {
     std::string text = file_text(json);
