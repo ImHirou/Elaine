@@ -224,8 +224,9 @@ Error Doc::parse(std::span<const u8> bytes, Form form, const Limits& limits) {
     return Error::kNone;
 }
 
-i64 Tag::as_long() const {
-    const u8* p = payload();
+namespace number {
+
+i64 as_long(Type type, const u8* p) {
     switch (type) {
         case kByte: return static_cast<i8>(*p);
         case kShort: return static_cast<i16>(load_be16(p));
@@ -237,30 +238,34 @@ i64 Tag::as_long() const {
     }
 }
 
-i32 Tag::as_int() const {
-    const u8* p = payload();
+i32 as_int(Type type, const u8* p) {
     switch (type) {
         case kFloat: return java_int(std::bit_cast<float>(load_be32(p)));
         case kDouble: return java_int(std::bit_cast<double>(load_be64(p)));
-        default: return static_cast<i32>(as_long());  // (int) of a long keeps the low bits
+        default: return static_cast<i32>(as_long(type, p));  // (int) of a long keeps the low bits
     }
 }
 
-double Tag::as_double() const {
-    const u8* p = payload();
+double as_double(Type type, const u8* p) {
     switch (type) {
         case kFloat: return std::bit_cast<float>(load_be32(p));
         case kDouble: return std::bit_cast<double>(load_be64(p));
-        default: return static_cast<double>(as_long());
+        default: return static_cast<double>(as_long(type, p));
     }
 }
 
 // (A long is rounded once, not by way of a double.)
-float Tag::as_float() const { return type == kLong ? static_cast<float>(as_long()) : static_cast<float>(as_double()); }
+float as_float(Type type, const u8* p) {
+    return type == kLong ? static_cast<float>(as_long(type, p)) : static_cast<float>(as_double(type, p));
+}
 
-i64 Tag::long_value() const { return type == kDouble ? java_long(std::floor(as_double())) : as_long(); }
+i64 long_value(Type type, const u8* p) { return type == kDouble ? java_long(std::floor(as_double(type, p))) : as_long(type, p); }
 
-i32 Tag::int_value() const { return type == kFloat || type == kDouble ? java_int(std::floor(as_double())) : as_int(); }
+i32 int_value(Type type, const u8* p) {
+    return type == kFloat || type == kDouble ? java_int(std::floor(as_double(type, p))) : as_int(type, p);
+}
+
+}  // namespace number
 
 Tag Tag::get(std::string_view key) const {
     if (type != kCompound) return {};

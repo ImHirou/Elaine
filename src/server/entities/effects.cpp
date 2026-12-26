@@ -790,7 +790,8 @@ void Game::read_effects_tag(nbt::Tag list, std::vector<Active>& out) {
 }
 
 // LivingEntity.readAdditionalSaveData: "activeEffects.clear(); ... activeEffects.put(effect.getEffect(),
-// effect)" - no hook hears of it (the modifiers came with the attributes); effectsDirty.
+// effect); this.effectsDirty = true" - no hook hears of it (the modifiers came with the attributes), and where there is none in
+// the tag nothing is dirty: whoever was invisible by one stays so until something else is.
 void Game::load_effects(u32 row, std::vector<Active>&& effects) {
     const u32 slot = ents_.slot[row];
     std::vector<Active> had;
@@ -799,7 +800,7 @@ void Game::load_effects(u32 row, std::vector<Active>&& effects) {
         Active& put = ents_.effects.put(slot, a.now);
         put.hidden = std::move(a.hidden);
     }
-    effects_dirty(row);
+    if (!effects.empty()) effects_dirty(row);
     if (row >= players_.size() && !(effects.empty() && had.empty())) {
         queue_effects(row);
         effect_moves(row, 0);

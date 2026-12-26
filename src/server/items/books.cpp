@@ -17,6 +17,7 @@
 //     ComponentUtils.resolve as it went in.
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
+#include "server/commands/data_access.hpp"
 #include "server/game.hpp"
 #include "server/records/scores.hpp"
 #include "text/component.hpp"
@@ -107,7 +108,10 @@ void Game::open_book(u32 pi, u32 hand) {
     ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     if (item::effective(held, comp::kWrittenBookContent).state != State::kSet) return;
     // "ResolutionContext.create(this.createCommandSourceStack())": whoever a selector in it names is asked as of who opens it
-    if (resolve_book(held, [&](std::vector<u8>& page) { Scores::resolve(*this, page, source_of(pi), kNone, nullptr); })) {
+    DataBudget budget;
+    if (resolve_book(held, [&](std::vector<u8>& page) {
+            Scores::resolve(*this, page, source_of(pi), kNone, nullptr, nullptr, &budget);
+        })) {
         dirty_[pi] |= kEquipDirty;
         tell_menu(pi);  // "containerMenu.broadcastChanges()": its client opens what it holds
     }

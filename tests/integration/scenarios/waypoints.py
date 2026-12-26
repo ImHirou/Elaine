@@ -274,6 +274,10 @@ def waypoints_may_be_mobs():
         pass_ticks((a,), lambda got: pig in a.waypoints)
         assert a.waypoints[pig] == {"style": "minecraft:bowtie", "color": 0x55FFFF, "kind": "block", "at": (11, -60, 8)}, a.waypoints
         make_op(srv, a, "Alice")
+        # Another icon as its whole tag is written to it (/data): its attributes are written again with it, which makes it known anew.
+        _waypoints_quiet(a)
+        _waypoints_say(a, f"data modify entity {near} locator_bar_icon.color set value 255")
+        assert _waypoints_news(a) == [("track", pig, "block", (11, -60, 8), 0x0000FF, "minecraft:bowtie")]
         run_command(a, f"kill {near}")
         pass_ticks((a,), lambda got: pig not in a.waypoints)
         assert said_one(a, "waypoint list")["with"][0] == 1

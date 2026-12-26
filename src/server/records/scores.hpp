@@ -12,6 +12,8 @@
 
 namespace server {
 
+struct DataBudget;
+
 struct Game::Scores {
     // ---- telling (Game::tell_scoreboard, send_scoreboard)
     static void tell(Game& g, Scoreboard::Reading& reading, u32 but);             // to everybody here but one
@@ -46,8 +48,10 @@ struct Game::Scores {
     // it is written over. `reader`: whose score "*" is (ResolutionContext.defaultScoreboardEntity), kNone: the source's own
     // entity's - a sign, a console and a command block have none, and "*" is nobody. False, and the text as it was: a selector in
     // it names several, or the source may use none (EntitySelector.checkPermissions); `why` is what vanilla says of that.
+    // `budget`: of what is one to who wrote it - the pages of a book, the lines of a sign - and costs what one may
+    // (data_access.hpp).
     static bool resolve(Game& g, std::vector<u8>& text, const cmd::Source& source, u32 reader, const cmd::Invocation* in,
-                        text::Text* why = nullptr);
+                        text::Text* why = nullptr, DataBudget* budget = nullptr);
     // ...of a sign's side, as SignText's StreamCodec writes one (server/blocks/signs.cpp).
     static void resolve_sign(Game& g, base::ByteBuf& text, proto::BlockPos pos);
     // createCommandSourceStack(player, level, pos) of a sign, a lectern: the middle of the block, as a game master, unheard - and

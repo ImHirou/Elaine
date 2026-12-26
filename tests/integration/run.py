@@ -2396,8 +2396,8 @@ def creative_inventory(srv: Server):
     boxed = {"kTool": varint(0)}   # what an item does: a behaviour component
     c.send("set_creative_mode_slot", struct.pack(">h", 42) + mc.item_stack(I["kStone"], 1, boxed))
     c.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, boxed))
-    # ...and so is a text with a part it does not read (a selector), or lore longer than a stack carries here.
-    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"selector": "@a"})}))
+    # ...and so is a text with a part it does not read (a sprite), or lore longer than a stack carries here.
+    c.send("set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt({"sprite": "x"})}))
     c.send("set_creative_mode_slot", struct.pack(">h", 45) + mc.item_stack(I["kStone"], 1, {
         "kLore": varint(20) + b"".join(mc.nbt(chr(97 + i) * 60000) for i in range(20))}))     # 1.2 MiB
     settle(c)
@@ -10914,7 +10914,7 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
-    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
+    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
     # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
     assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
     assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]
@@ -11194,7 +11194,7 @@ def command_data_and_tellraw(srv: Server):
     a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(0, 0))
     settle(a)
 
-    # A storage: nothing writes one here, and one nobody wrote to is empty.
+    # A storage that nobody wrote to is empty. (What writes one: scenarios/data.py.)
     assert data("data get storage some:where") == ("commands.data.storage.query", ["some:where"], "{}")
     assert run_command(a, "data get storage some:where a.b")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "a"))]
 
@@ -20786,7 +20786,7 @@ def entity_tags():
         before = len(a.entities)
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
-        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{selector:"@a"}}')
+        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{sprite:"x"}}')
         assert got["said"] == [failure("Names with parts of a text this server does not read are not supported by this server yet")], got
         settle(a)
         assert len(a.entities) == before

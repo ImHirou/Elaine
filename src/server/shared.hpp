@@ -28,6 +28,7 @@
 #include "base/types.hpp"
 #include "server/access.hpp"
 #include "server/commands/stopwatches.hpp"
+#include "server/commands/storages.hpp"
 #include "server/login/services_keys.hpp"
 #include "server/names.hpp"
 #include "server/profiles.hpp"
@@ -119,6 +120,9 @@ class Shared {
     // The stopwatches of `/stopwatch`, behind a mutex of their own.
     Stopwatches& stopwatches() { return stopwatches_; }
 
+    // The tags of `/data ... storage`, behind a mutex of their own (docs/conventions/commands.md, "/data").
+    Storages& storages() { return storages_; }
+
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -147,6 +151,7 @@ class Shared {
     Names names_;
     ServicesKeys services_keys_;
     Stopwatches stopwatches_;
+    Storages storages_;
     Profiles profiles_{names_};  // (behind the names, which its threads write)
 };
 

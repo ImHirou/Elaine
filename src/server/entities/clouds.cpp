@@ -253,11 +253,11 @@ bool Game::read_cloud_tag(nbt::Tag tag, CloudTag& out, std::string& why) {
     return true;
 }
 
-// ...onto the cloud that was made for it.
+// ...onto the cloud that was made for it, or onto one that is in the world: whom that has reached, and when it may again, no tag
+// says, and it goes on.
 void Game::load_cloud(u32 slot, CloudTag&& tag) {
     Cloud& c = clouds_[cloud_of_slot_[slot]];
     static_cast<CloudState&>(c) = std::move(tag.state);
-    c.victims.clear();
     ents_.set_cloud_radius(ents_.by_slot(slot), tag.radius);
     cloud_contents(c);
 }

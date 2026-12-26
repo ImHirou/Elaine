@@ -65,6 +65,7 @@ other work). **The game rule `locator_bar` is what switches it off.**
 - Who comes into the level or leaves it says so: `Locator::enters`, `leaves` (beside `Tracker::vanish`), `gone` (`remove_entity`). A new way in or out of one calls them.
 - A range is written by `change_attribute` alone: `attribute_changed` tells the table at once (`range_written`), the end of the entity's tick what follows (`changed`, by `Attributes::take_ranges`: to write what it is already is news too).
 - An icon is written by `/waypoint` and by a tag (`Locator::take_icon`); its style is of 256 bytes at the most, a longer one is none (`WaypointIcon::kMostStyle`). It is kept with a mob's tag and in a player's file.
+  `/data modify` of a mob writes its attributes again with it: one that has a range is made known anew, in the icon it has by then.
 - Whoever changes what a player's view is needs do nothing: `hear` is told of it each tick.
 
 ## Where this differs from vanilla

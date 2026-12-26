@@ -26,8 +26,10 @@
 // What is NOT here:
 //   * the sound of leaves (animateTick is the client's).
 #include "server/game.hpp"
+#include "server/live_features.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/place.hpp"
 #include "worldgen/shape.hpp"
 
 #include <optional>
@@ -52,14 +54,14 @@ struct LiveFeatures {
     // RandomState's seeds, of a dimension whose chunks no generator of noise makes (a flat one): a Region is
     // one of a world - its height, its sea. Nothing a tree does asks it for more.
     std::unique_ptr<worldgen::NoiseWorld> own_world;
-    std::vector<i32> trace;  // x, y, z, state of every block the features set, in that order...
-    std::vector<u32> flags;  // ...and how each was set (Region::set_trace_flags)
+    worldgen::Ground ground{};  // ...and what such a dimension stands on (Game::place_world)
+    std::vector<i32> trace;     // x, y, z, state of every block the features set, in that order...
+    std::vector<u32> flags;     // ...and how each was set (Region::set_trace_flags)
     u64 folded = 0;
-    struct Edge {  // a tree that was placed: its box and which blocks of it are the tree (TreeFeature.updateLeaves)
-        i32 box[6];
-        std::vector<u64> shape;
-    };
-    std::vector<Edge> edges;
+    // Whether what is placed may be anything (`/place`: Game::live_run_whole), and what a structure's pieces have learnt in the
+    // chunks they were placed in before (world::GenNote), by chunk: they are lent to the next that hold it.
+    bool whole = false;
+    LiveNotes* notes = nullptr;
     worldgen::FeatureRandom source{worldgen::XoroshiroRandom{u64{0}, u64{0}}};
     std::optional<worldgen::Region> at;  // between live_begin and live_end
 };
@@ -104,8 +106,9 @@ u32 distance_at(BlockState s) {
 
 // The chunks around `around` are lent to a Region, for features to be placed in and for whoever places them to
 // read what they made (live_block): nothing of it is in the world until live_end. False - and nothing begun -
-// where the chunks around are not all there, which vanilla would wait for.
-bool Game::live_begin(BlockPos around) {
+// where the chunks around are not all there, which vanilla would wait for - and which `whole` has here, as it has all that a tree
+// does not ask for: the other three heightmaps, and how light it is.
+bool Game::live_begin(BlockPos around, bool whole) {
     // (A dimension is its preset's, by its place in both tables.)
     static_assert(std::size(worldgen::settings::kPresets) == kDimensionCount);
     DCHECK(worldgen::settings::kPresets[dimension_].dimension == dim_.name);
@@ -114,6 +117,8 @@ bool Game::live_begin(BlockPos around) {
     if (world_.min_y() != preset.level_min_y || world_.sections() != sections) return false;
     const i32 cx = around.x >> 4, cz = around.z >> 4;
     const world::Chunk* live[9];
+    if (UNLIKELY(whole))
+        for (i32 i = 0; i < 9; ++i) world_.ticking(cx - 1 + i % 3, cz - 1 + i / 3);
     for (i32 i = 0; i < 9; ++i)
         if (!(live[i] = world_.find(cx - 1 + i % 3, cz - 1 + i / 3))) return false;
     if (!live_features_) live_features_.reset(new LiveFeatures());
@@ -133,24 +138,42 @@ bool Game::live_begin(BlockPos around) {
             for (u32 cell = 0; cell < 64; ++cell)
                 g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : c.biome[si];
         }
-        // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing here asks).
+        // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing but `whole` asks).
         for (u32 column = 0; column < 256; ++column) {
             g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface.get(column));
             g.height[world::heightmap::kMotionBlocking][column] = static_cast<i16>(c.motion_blocking.get(column));
             g.height[world::heightmap::kMotionBlockingNoLeaves][column] =
                 static_cast<i16>(c.motion_blocking_no_leaves.get(column));
         }
+        // (The two a chunk is made by a live one has no more: "Heightmap.primeHeightmaps" makes them of the blocks as they are.
+        // Vanilla makes them once and lets them be, whatever is built there until the chunk is read again.)
+        if (UNLIKELY(whole)) {
+            worldgen::prime_heightmaps(g, 1u << world::heightmap::kOceanFloor | 1u << world::heightmap::kOceanFloorWg |
+                                              1u << world::heightmap::kWorldSurfaceWg);
+            if (lf.notes)
+                if (const auto at = lf.notes->of.find(LiveNotes::key(c.x, c.z)); at != lf.notes->of.end()) g.notes = at->second;
+        }
         chunks[i] = &g;
     }
+    lf.whole = whole;
     lf.trace.clear();
     lf.flags.clear();
-    lf.edges.clear();
+    lf.work.edges.clear();
     lf.folded = 0;
     lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.own_world, chunks, cx - 1, cz - 1, 3, 3);
     lf.at->begin(cx, cz);
     lf.at->set_log(&lf.folded);
     lf.at->set_trace(&lf.trace);
     lf.at->set_trace_flags(&lf.flags);
+    lf.at->set_sea_level(sea_level_);
+    if (UNLIKELY(whole))  // LevelReader.getRawBrightness(pos, 0); getBrightness(LightLayer.BLOCK, pos)
+        lf.at->set_light(
+            [](const void* game, i32 x, i32 y, i32 z, bool block) {
+                const Game& g = *static_cast<const Game*>(game);
+                return static_cast<i32>(block ? u32{g.world_.light().light(world::LightEngine::kBlock, x, y, z)}
+                                              : g.raw_brightness({x, y, z}, 0));
+            },
+            this);
     lf.work.edge_is_callers = true;
     // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
     lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
@@ -164,13 +187,7 @@ bool Game::live_place(u32 feature, BlockPos origin, bool is_placed) {
     worldgen::Decorator decorator(*lf.at, lf.work);
     const worldgen::Pos at{origin.x, origin.y, origin.z};
     if (is_placed) return decorator.place(feature, lf.source, at, nullptr);
-    const bool placed = decorator.place_feature(feature, lf.source, at);
-    if (placed && ft::kFeatures[feature].type == ft::FeatureType::kTree) {
-        LiveFeatures::Edge& edge = lf.edges.emplace_back();
-        std::copy(lf.work.tree_box, lf.work.tree_box + 6, edge.box);
-        edge.shape = lf.work.shape;
-    }
-    return placed;
+    return decorator.place_feature(feature, lf.source, at);
 }
 
 // What a block is there, with what was placed since live_begin.
@@ -201,6 +218,17 @@ void Game::live_end() {
             break_block(pos, true);
             continue;
         }
+        if (UNLIKELY(lf.flags[i] & worldgen::Region::kTold)) {
+            update_neighbors_at(pos, world::block_of(state));
+            continue;
+        }
+        // (BulkSectionAccess: an ore goes into the section itself, and nobody hears of it - no neighbour, and no client either,
+        // which sees it when it is sent the chunk again.)
+        if (UNLIKELY(lf.flags[i] & worldgen::Region::kBare)) {
+            set_block(pos, state,
+                      kUpdateUnseen | kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace);
+            continue;
+        }
         if (!set_block(pos, state, lf.flags[i] & kKnown)) continue;
         // A block entity the feature filled in (a nest's bees, where a gateway leads): nothing here knows what it holds - it
         // is kept as the tag a chunk in the making would save, like the nest of a tree that came with the world.
@@ -218,12 +246,20 @@ void Game::live_end() {
                        doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
                 // ...and a gateway's exit (TheEndGatewayBlockEntity.setExitPosition, which is a setChanged).
                 if (Gateway* g = gateway_of(ref->data)) read_gateway_tag(doc.root(), *g), gateway_changed(pos, true);
+            } else if (UNLIKELY(lf.whole) && ref && !(ref->data & kOpaqueBlockEntity)) {
+                // ...and whatever else has something in it: a chest and its loot, a spawner, a sign.
+                bool changed = false;
+                std::string why;
+                if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+                    load_block_entity(pos, doc.root(), true, changed, why);
+                if (changed) world_.block_changed(pos.x, pos.y, pos.z);
             } else if (!ref) {
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
             }
         }
     }
     lf.at.reset();
+    if (UNLIKELY(lf.whole)) live_rest();
     for (world::GenChunk& g : lf.chunks) {
         g.marks.clear(), g.block_ticks.clear(), g.fluid_ticks.clear(), g.block_entities.clear();
         g.tags.clear(), g.notes.clear(), g.entities.clear();
@@ -232,7 +268,7 @@ void Game::live_end() {
     // TreeFeature.place: StructureTemplate.updateShapeAtEdge(level, 3, shape, ...) - every face between a block
     // of the tree and one that is not: the one inside is asked its shape, then the one outside, and what
     // either becomes is set without telling its neighbours ("updateFlags & -2").
-    for (LiveFeatures::Edge& edge : lf.edges) {
+    for (worldgen::FeatureWork::Edge& edge : lf.work.edges) {
         const i32* b = edge.box;
         const worldgen::ShapeBox box{b[0], b[1], b[2], b[3], b[4], b[5]};
         worldgen::for_all_faces(worldgen::ShapeBits{edge.shape, box}, [&](i32 x, i32 y, i32 z, u32 dir) {
@@ -244,6 +280,64 @@ void Game::live_end() {
             if (made_beside != beside) set_block(beside_pos, made_beside, kUpdateClients);
         });
     }
+}
+
+// What `whole` placed beside its blocks: the ticks it asked for - at once, unless the block that was set asked for its own ("one
+// per position and type") -, who came with it, and what its pieces will want to know in the next chunk.
+void Game::live_rest() {
+    LiveFeatures& lf = *live_features_;
+    for (world::GenChunk& g : lf.chunks) {
+        const auto place = [&](const world::SavedTick& t) {
+            return BlockPos{g.x * 16 + t.x, world_.min_y() + static_cast<i32>(t.y), g.z * 16 + t.z};
+        };
+        for (const world::SavedTick& t : g.block_ticks) {
+            const BlockPos at = place(t);
+            world_.schedule_tick(at.x, at.y, at.z, t.type, t.delay, t.priority);
+        }
+        for (const world::SavedTick& t : g.fluid_ticks) {
+            const BlockPos at = place(t);
+            world_.schedule_fluid_tick(at.x, at.y, at.z, t.type, t.delay);
+        }
+        if (lf.notes) lf.notes->of[LiveNotes::key(g.x, g.z)] = g.notes;
+        // ("addFreshEntityWithPassengers": as one of a structure that generated is made - server/mobs/structure_mobs.cpp.)
+        nbt::Doc doc;
+        for (usize at = 0; at + 4 <= g.entities.size();) {
+            const u32 len = load_le<u32>(g.entities.data() + at);
+            if (doc.parse({g.entities.data() + at + 4, len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+                make_generated_entity(doc.root());
+            at += 4 + usize{len};
+        }
+    }
+}
+
+// The generator's world - or, where no noise makes this dimension, one of its seed for what a Region asks of one, and what is
+// there instead of terrain: the layers of a flat world, or nothing.
+worldgen::PlaceWorld Game::place_world() {
+    if (noise_generator_) return {noise_generator_->world()};
+    if (!live_features_) live_features_.reset(new LiveFeatures());
+    LiveFeatures& lf = *live_features_;
+    if (!lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dimension_);
+    if (made_by_world_ && info_.flat) lf.ground.layers = flat_generator_.column();
+    lf.ground.sea = sea_level_;
+    return {*lf.own_world, &lf.ground, own_biome()};
+}
+
+// Anything of world generation, about a place, in the live world: `/place`. The chunks about it are brought in where they are
+// not there. `notes`: what is kept from one chunk of a structure to the next.
+bool Game::live_run_whole(BlockPos around, LiveNotes* notes, const LiveMaker& make) {
+    if (!live_features_) live_features_.reset(new LiveFeatures());
+    LiveFeatures& lf = *live_features_;
+    lf.notes = notes;
+    if (!live_begin(around, true)) {
+        lf.notes = nullptr;
+        return false;
+    }
+    LiveWork with{*lf.at, lf.work, lf.source};
+    const bool made = make(with);
+    live_end();
+    lf.whole = false;
+    lf.notes = nullptr;
+    return made;
 }
 
 // One feature, at once: Feature.place in the live world. False: it placed nothing.

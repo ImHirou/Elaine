@@ -121,6 +121,9 @@ bool RegionFile::open(const std::string& path, bool create, std::string& err, bo
         std::memcpy(zero.data(), head, sizeof head);
         if (!pwrite_all(fd, zero.data(), zero.size(), 0)) {
             err = os_error(path.c_str());
+            // (Half a header is no region's: whoever tries again begins with nothing.)
+            close();
+            base::remove_file(path.c_str());
             return false;
         }
         size = static_cast<i64>(zero.size());
