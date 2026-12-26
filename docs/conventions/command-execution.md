@@ -56,7 +56,10 @@ let go. So nobody reads another game's memory, as ever: what is asked and answer
 - **Who does not answer**: a game that has left its loop says so in the same word that says "I listen" and is not waited for; one that hangs - it has
   not come to a safe place for ten seconds - is given up, and not asked again until it loops. What such a line would have done there is not done,
   and is said as today.
-- A game that listens has its bytes of that loop still to send: what a command writes to its players goes out with its next flush, as in any loop.
+- **A dimension the server is made without** is as one that has left: `Floor::has`, `FloorEnd::is_there`. Whoever walks the dimensions to ask them asks that first.
+- A game that listens has its bytes of that loop still to send: what a command writes to its players goes out with its next flush, as in any loop. So does its
+  mail, and what it asked its workers for is taken in its next loop: **a run that had the floor needs one more loop of every game** (`FloorEnd::had`), where they
+  do not loop by themselves - a server that sleeps because nobody is on.
 - **While it stands** it takes what its workers finish, wherever it stands (`Game::take_finished`): a worker waits where a game's ring of answers is
   full, and the game it is needed for next may be the one that has the floor.
 - **No mutex is held by who asks for another game**: not `Shared::Held`, not the scoreboard's. The one that is asked may want it before it comes to a safe
@@ -94,7 +97,7 @@ that wait"): that is seconds, and nobody may stand still for it.
 `ExecutionContext`, method by method (`server/commands/run.*`): the queue, the frames, the two limits, the callbacks. A run belongs to one game, the one it began in; a
 source in it may be anywhere:
 
-- **A source** (built: `cmd::Source`) has who is told (`CommandSource`: `told`, `ear`) apart from who it is (`getEntity`: `entity`, a handle, which names
+- **A source** (built: `cmd::Source`) has who is told (`CommandSource`: `told`, `ear`, `listener`) apart from who it is (`getEntity`: `entity`, a handle, which names
   its dimension): `execute as` changes the second alone. It has its level, its place, its turn, its anchor, its permission level, whether it is silent,
   its callbacks. It holds nothing that is dear to copy: what its entity is called is asked where that is, when somebody is to read it
   (`Game::shown_name`) - of one that this command took away, from a list that lasts as long as the run (`gone_names_`).

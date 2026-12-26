@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Who runs one line and is told in one piece what came of it: RconConsoleSource (docs/conventions/remote-console.md).
 //
-// A line may be done long after it was run - it is held for Mojang's answer, a search goes on behind it - and nobody says when. So
-// nobody has to: the line's source has a share of its listener, each copy of that source has one - in a held line, in a run, in
-// what a search has to say -, and when the last of them has gone nobody is left who could still say anything. That is
-// when the listener hands on what it was told, on whichever thread it is.
+// A line may be done long after it was run - it is held for Mojang's answer, a search goes on behind it - and nobody says when.
+// So nobody has to: the line's source has a share of its listener, each copy of that source has one - in a held line, in a run,
+// in what a search has to say -, and when the last of them has gone nobody is left who could still say anything. That is when the
+// listener hands on what it was told, on whichever thread it is.
 #pragma once
 
 #include <memory>
@@ -23,9 +23,9 @@ class Listener {
     Listener& operator=(const Listener&) = delete;
     virtual ~Listener() = default;  // (what it was told is `said_`: whoever derives from it hands that on here)
 
-    // RconConsoleSource.sendSystemMessage: "this.buffer.append(message.getString())" - one message straight behind the other. From
-    // any game's thread: a line is done in every dimension it reaches, and each says what it did (one after the other: the mutex
-    // is for what a search in another dimension has to say later).
+    // RconConsoleSource.sendSystemMessage: "this.buffer.append(message.getString())" - one message straight behind the other.
+    // From any game's thread: a line is done in every dimension it reaches, and each says what it did (one after the other: the
+    // mutex is for what a search in another dimension has to say later).
     void hear(const text::Text& message);
 
   protected:

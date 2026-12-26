@@ -363,7 +363,7 @@ void Game::run() {
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
-        listen();  // (behind this loop's own commands, with everybody here who has come)
+        listen();                                     // (behind this loop's own commands, with everybody here who has come)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -709,6 +709,7 @@ void Game::stop_with_the_hub() {
     mail_crossers();  // (what left in a loop that did not end)
     stop_telling_places();
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
+    say_owed();
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
     box_.flush();

@@ -345,8 +345,8 @@ void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
     for (usize i = 0; i < selectors.size(); ++i) {
         const LineSelector& s = selectors[i];
         cmd::NamedList mine;
-        if (s.from && source.dimension != dimension_)
-            name_here(s, source, mine);  // (its stacks are put together where the line's level is)
+        if (source.dimension != dimension_)
+            name_here(s, source, mine);  // (what the line takes from them it needs where its level is)
         else
             name_here(*s.sel, source, s.players_only, mine);
         for (u32 d = 0; d < kDimensionCount; ++d) {
@@ -670,8 +670,8 @@ void Game::run_last_lines() {
     say_too_late();
 }
 
-// This game has done its last line, and whoever sends one more is told that it is not done: an answer of nothing is what a line gets
-// that was.
+// This game has done its last line, and whoever sends one more is told that it is not done: an answer of nothing is what a line
+// gets that was.
 void Game::say_too_late() {
     if (console_lines_.empty()) return;
     std::vector<cmd::ConsoleLine> lines;

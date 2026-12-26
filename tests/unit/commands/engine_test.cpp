@@ -163,6 +163,8 @@ TEST(Floor, OneThatHangsIsGivenUpAndOneThatLeftIsNotAsked) {
     EXPECT_TRUE(end.has());                          // ...and the run goes on, with whom it reaches
     for (u32 i = 0; i < 1000; ++i) EXPECT_FALSE(end.reach(2, kPatience));
     end.let_go();
+    EXPECT_TRUE(end.had());  // (what it asked of the others may need a loop of theirs)
+    EXPECT_FALSE(end.had());
     // It ticks again: it is asked again.
     mail.box(2).looped();
     std::thread second([&] {
@@ -181,6 +183,7 @@ TEST(Floor, OneThatHangsIsGivenUpAndOneThatLeftIsNotAsked) {
     second.join();
     EXPECT_FALSE(end.reach(2));
     EXPECT_FALSE(end.has());  // (for one that is gone nobody takes the floor)
+    EXPECT_TRUE(end.had());   // (from before)
     EXPECT_FALSE(end.reach(0));
     EXPECT_FALSE(end.reach(kGames + 1));
 }
@@ -224,6 +227,23 @@ TEST(Floor, GoesRoundAndEachWordHasOneThatIsFirst) {
     EXPECT_NE(mail.bell(1).seen(), before);  // who asked is told that nobody comes
     EXPECT_FALSE(floor.ask(1, 2));
     EXPECT_EQ(floor.state(2), Floor::kGone);
+}
+
+// A server without the nether: that one is as one that has left, and the floor goes past it.
+TEST(Floor, OneThatWasNeverMadeIsPassedBy) {
+    base::Bell bells[4];
+    Floor floor(4, bells, 0b1011);
+    EXPECT_TRUE(floor.has(1) && floor.has(3));
+    EXPECT_FALSE(floor.has(0) || floor.has(2) || floor.has(4));
+    EXPECT_EQ(floor.state(2), Floor::kGone);
+    ASSERT_TRUE(floor.is_mine(1));
+    EXPECT_FALSE(floor.ask(1, 2));
+    ASSERT_TRUE(floor.ask(1, 3));
+    ASSERT_TRUE(floor.answer(3));
+    floor.release(3);
+    floor.want(3);
+    floor.pass_on(1);
+    EXPECT_EQ(floor.holder(), 3u);
 }
 
 // A game sleeps to its next tick on its bell: no shorter than it is to, whatever rings meanwhile, and for nothing that comes

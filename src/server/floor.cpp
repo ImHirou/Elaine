@@ -31,8 +31,12 @@ constexpr u32 asker_of(u32 word) { return word >> 8; }
 
 // ---------------------------------------------------------------------------- what the threads share
 
-Floor::Floor(u32 owners, base::Bell* bells)
-    : owners_(owners), bells_(bells), spins_(base::usable_processors() > 3), words_(new Word[owners]) {}
+Floor::Floor(u32 owners, base::Bell* bells, u32 there)
+    : owners_(owners), there_(there), bells_(bells), spins_(base::usable_processors() > 3), words_(new Word[owners]) {
+    DCHECK(owners <= 32);
+    for (u32 game = 1; game < owners; ++game)
+        if (!has(game)) words_[game].is.store(word_of(kGone, 0), std::memory_order_relaxed);
+}
 
 bool Floor::is_mine(u32 game) {
     u32 has = holder();
@@ -104,7 +108,7 @@ bool FloorEnd::carry_out(u32 answers_from, bool* answered) {
     Mail::Box& box = mail_.box(owner_);
     bool any = false;
     for (u32 from = 1; from < mail_.owners(); ++from) {
-        if (from == owner_) continue;
+        if (from == owner_ || !floor_.has(from)) continue;  // (from one that was never made there is no ring)
         // (Taken out of the ring before it is done: what is called may call back, and that is read from the same ring. There is
         // never more than one in it.)
         Call call;
@@ -184,7 +188,7 @@ void FloorEnd::take() {
         if (floor_.is_mine(owner_)) break;
         wait(seen, base::now_ns() + kLookNs, true);
     }
-    has_ = true;
+    has_ = had_ = true;
 }
 
 bool FloorEnd::is_there(u32 game) const {
@@ -194,7 +198,7 @@ bool FloorEnd::is_there(u32 game) const {
 
 bool FloorEnd::reach(u32 game, u64 patience_ns) {
     if (game == owner_) return true;
-    if (game == 0 || game >= mail_.owners() || aside_ || !is_there(game)) return false;
+    if (!floor_.has(game) || aside_ || !is_there(game)) return false;
     if (!has_ && listens_ == 0) take();
     // (Of one that listens: the game whose run this is waits for its answer, and carries out what it is asked.)
     if (floor_.holder() == game || floor_.state(game) == Floor::kListens) return true;

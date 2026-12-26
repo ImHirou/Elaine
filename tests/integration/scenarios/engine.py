@@ -43,7 +43,7 @@ def _engine_at_once(c: Client, *lines: str) -> list:
 
 
 @test()
-def test_engine_a_line_is_done_everywhere_when_it_is_answered(srv: Server):
+def engine_a_line_is_done_everywhere_when_it_is_answered(srv: Server):
     """Vanilla has one thread: what a command does in another level is done when it returns, and the line behind it finds it so. Here each
     dimension has its own, and stands still for a line that reaches into it: the answer of each is there before the ping behind it is
     answered, every line finds what the one before it did, and what several dimensions did of one line is one sentence."""
@@ -80,7 +80,7 @@ def test_engine_a_line_is_done_everywhere_when_it_is_answered(srv: Server):
 
 
 @test()
-def test_engine_a_command_block_counts_what_it_did_elsewhere(srv: Server):
+def engine_a_command_block_counts_what_it_did_elsewhere(srv: Server):
     """BaseCommandBlock.performCommand: its callback counts a success, in whichever level that was. So the conditional block of a chain
     runs behind a command that did something in the nether, in the tick that did it, and not behind one that did nothing there."""
     a, b = _engine_start(srv)
@@ -96,7 +96,7 @@ def test_engine_a_command_block_counts_what_it_did_elsewhere(srv: Server):
 
 
 @test()
-def test_engine_two_dimensions_that_want_each_other_go_on(srv: Server):
+def engine_two_dimensions_that_want_each_other_go_on(srv: Server):
     """Two games that need each other at the same moment - twenty lines from either side in one write, and a command block on either side
     that reaches across every tick - take turns: everybody is answered, both dimensions tick on, and the server stops in the middle of
     it as any other."""
@@ -127,7 +127,7 @@ def test_engine_two_dimensions_that_want_each_other_go_on(srv: Server):
 
 
 @test()
-def test_engine_a_server_that_stands_is_reached_as_well(srv: Server):
+def engine_a_server_that_stands_is_reached_as_well(srv: Server):
     """A game that is frozen is led loop by loop, and listens between two of them: what a line does over there is done when it is answered,
     and who is there sees it with the next loop."""
     a, b = _engine_start(srv)
@@ -141,7 +141,7 @@ def test_engine_a_server_that_stands_is_reached_as_well(srv: Server):
 
 
 @test()
-def test_engine_who_clicks_a_sign_is_told_by_name(srv: Server):
+def engine_who_clicks_a_sign_is_told_by_name(srv: Server):
     """SignBlockEntity.createCommandSourceStack: the player runs what its line says, and CommandSource.NULL is told of it. So nothing is
     said of what the command did or could not do - but what is said to who runs it is ("sendSystemMessage: player = getPlayer()"):
     `/version`, and the copy of a whisper."""

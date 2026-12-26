@@ -641,6 +641,36 @@ def access_a_ban_stands_though_its_operator_has_left():
 
 
 @test()
+def access_an_operator_who_has_crossed_is_told_there():
+    """An operator types `/ban` and is in the nether by the time Mojang has said who that is: what came of it is said to that operator, there,
+    and not to the log as of one who has left."""
+    mock = _AccessMojang()
+    srv = Server(EXE, online_mode="true", session_server=mock.url, profile_server=mock.url)
+    try:
+        a, = _access_online(srv, "Alice")
+        _access_operator(srv, a, "Alice")
+        mock.open.clear()
+        a.send("chat_command", mc.mc_str("ban Carol for later"))
+        _access_asked(mock, "carol")
+        settle(a)
+        a.order = []
+        srv.console("execute in minecraft:the_nether run tp Alice 8.5 80 8.5")
+        crossed(a, said=False)
+        mark = len(a.chat)
+        mock.open.set()
+        banned = tr("commands.ban.success", "Carol", "for later")
+        pass_ticks((a,), lambda got: banned in a.said(mark), ticks=4000)
+        assert "has left since" not in srv.read_log()
+        kept = list_says(_access_lists(srv, "banned-players.json"), bool)
+        assert [(e["source"], e["reason"]) for e in kept] == [("Alice", "for later")], kept
+    finally:
+        mock.open.set()
+        code = srv.stop()
+        mock.stop()
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test()
 def access_a_ban_typed_before_a_stop():
     """`/stop` behind lines that wait for Mojang: whoever is known without it - in usercache.json, online, by an address - is banned before
     the server ends, in the files too, and each line that could not be done is in the log, and told to who typed it."""

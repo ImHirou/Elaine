@@ -40,8 +40,9 @@
 //      reactors and the hub it waits as ever, and none of those waits for a game - but a worker, which stands where a game has
 //      not taken what is finished: so a game takes that wherever it stands (`meanwhile`). And nobody asks for the floor or for
 //      another game with a mutex held that a tick may want (server/shared.hpp, records/scoreboard.hpp).
-//   3. One that has left its loop has said so in the word it would have listened with. One that hangs is given up after a while
-//      (kPatienceNs), and until it loops again nobody waits for it a second time.
+//   3. One that has left its loop has said so in the word it would have listened with; one that was never made has that word from
+//      the start. One that hangs is given up after a while (kPatienceNs), and until it loops again nobody waits for it a second
+//      time.
 //   4. Who waits for the floor gets it: a run ends (its two limits), and the floor goes round (pass_on).
 //
 // What a run costs that needs nobody is nothing: no word of these is written, and a safe place is one load of a line that this
@@ -50,6 +51,7 @@
 
 #include <atomic>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "base/bell.hpp"
@@ -63,10 +65,12 @@ class Floor {
   public:
     enum State : u8 { kBusy, kAsked, kListens, kGone };
 
-    // `bells`: by owner, as in the mail (0 is the hub, which has no part in this).
-    Floor(u32 owners, base::Bell* bells);
+    // `bells`: by owner, as in the mail (0 is the hub, which has no part in this). `there`: which of the owners there are, a bit
+    // each - one that is not is as one that has left before it began.
+    Floor(u32 owners, base::Bell* bells, u32 there = ~0u);
 
     u32 owners() const { return owners_; }
+    bool has(u32 game) const { return game != 0 && game < owners_ && (there_ >> game & 1) != 0; }
     State state(u32 game) const { return static_cast<State>(words_[game].is.load(std::memory_order_seq_cst) & 0xFF); }
 
     // ---- who has it
@@ -94,7 +98,7 @@ class Floor {
     };
     void ring(u32 game) { bells_[game].ring(); }
 
-    const u32 owners_;
+    const u32 owners_, there_;
     base::Bell* const bells_;
     const bool spins_;
     std::unique_ptr<Word[]> words_;
@@ -141,6 +145,11 @@ class FloorEnd {
     // The run is over: every game that stood for it goes on, and the floor is the next one's.
     void let_go();
 
+    // Once a loop of this game's: whether a run of it had the floor since it was last asked. Others did something for it then,
+    // and what comes of that - mail, chunks that are asked for, somebody who is to be told - is theirs to see to in a loop of
+    // theirs, which a server that nobody is on does not begin by itself.
+    bool had() { return std::exchange(had_, false); }
+
     bool has() const { return has_; }              // this game's run has the floor
     bool listens() const { return listens_ > 0; }  // it does what another one tells it
     // This game has left its loop: nobody waits for it from here on.
@@ -157,7 +166,7 @@ class FloorEnd {
     const u32 owner_;
     void* const here_;
     const Meanwhile meanwhile_;
-    bool has_ = false;
+    bool has_ = false, had_ = false;
     u32 listens_ = 0;
     bool aside_ = false;        // it takes what its workers have finished
     std::vector<u64> gave_up_;  // by owner: its count of loops when it was given up, and one; 0: it was not

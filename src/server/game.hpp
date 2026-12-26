@@ -4019,7 +4019,8 @@ class Game {
     u32 entity_of(const cmd::Source& source) const;
     u32 player_of(const cmd::Source& source) const;
     bool elsewhere(const cmd::Source& source) const;
-    u32 told_in(const cmd::Source& source) const;
+    u32 told_row(const cmd::Source& source);
+    u32 told_in(const cmd::Source& source);
     // getTextName, getDisplayName, and Entity.getEyeHeight of its entity - wherever that is, or was when the command took it
     // away.
     std::string text_name(const cmd::Source& source);
@@ -6063,7 +6064,7 @@ class Game {
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;                   // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
-    FloorEnd floor_;              // what it has of the floor: whom it has stand still for it, and for whom it does (server/floor.hpp)
+    FloorEnd floor_;  // what it has of the floor: whom it has stand still for it, and for whom it does (server/floor.hpp)
     u32 begun_ = 0;               // the last loop the hub told it to begin (Mail::Box::begun)
     bool led_ = false;            // this loop was begun by the hub: only what was mailed before it is read
     bool hub_stop_ = false;       // the hub has said that the server stops (MailKind::kStop)

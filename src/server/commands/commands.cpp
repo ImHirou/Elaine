@@ -157,10 +157,21 @@ u32 Game::player_of(const cmd::Source& source) const {
 bool Game::elsewhere(const cmd::Source& source) const {
     return source.entity != 0 && entity::handle_dimension(source.entity) != dimension_;
 }
-// The dimension of who is told: this one, if that is nobody's - the consoles hear every game.
-u32 Game::told_in(const cmd::Source& source) const {
+// The player that is told, if that one is here: by its UUID, where it has been in another dimension since the line began, and is
+// another entity (a search ends later than its line).
+u32 Game::told_row(const cmd::Source& source) {
+    u32 row = ents_.resolve(source.ear);
+    if (UNLIKELY(row == kNone)) row = ents_.find(source.ear_uuid);
+    return row < players_.size() ? row : kNone;
+}
+// The dimension of who is told: this one, if that is nobody's, or nobody any more - the consoles hear every game.
+u32 Game::told_in(const cmd::Source& source) {
     switch (source.told) {
-        case cmd::Source::kPlayer:
+        case cmd::Source::kPlayer: {
+            if (LIKELY(told_row(source) != kNone)) return dimension_;
+            const Roster::Row* const away = others_.who(source.ear_uuid);
+            return away ? away->dimension : dimension_;
+        }
         case cmd::Source::kCart: return entity::handle_dimension(source.ear);
         case cmd::Source::kBlock: return source.home;
         default: return dimension_;
@@ -203,15 +214,14 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
         source.listener->hear(message);
     } else if (source.told == Source::kConsole) {
         LOG_INFO("%s", message.plain().c_str());
-    } else if (const u32 row = ents_.resolve(source.ear); row < players_.size()) {
-        heard = row;
-        if (send_command_feedback_) system_message(row, message);
+    } else if (heard = told_row(source); heard != kNone && send_command_feedback_) {
+        system_message(heard, message);
     }
     // CommandSource.shouldInformAdmins: a command block, the remote console, the console - and a player always does.
-    const bool informs = block                              ? command_block_output_
-                         : source.told == Source::kRemote   ? s_.broadcast_rcon_to_ops
+    const bool informs = block                             ? command_block_output_
+                         : source.told == Source::kRemote  ? s_.broadcast_rcon_to_ops
                          : source.told == Source::kConsole ? s_.broadcast_console_to_ops || source.was_player
-                                                            : true;
+                                                           : true;
     if (!broadcast || !informs) return;
     Text admin = tr("chat.type.admin");
     admin.arg(shown_name(source)).arg(message).color(Color::kGray).italic();
@@ -254,7 +264,7 @@ void Game::to_its_ear(const cmd::Source& source, const Text& message) {
         case cmd::Source::kConsole: LOG_INFO("%s", message.plain().c_str()); break;
         case cmd::Source::kRemote: source.listener->hear(message); break;
         case cmd::Source::kPlayer:
-            if (const u32 row = ents_.resolve(source.ear); row < players_.size()) system_message(row, message);
+            if (const u32 row = told_row(source); row != kNone) system_message(row, message);
             break;
         case cmd::Source::kBlock:
         case cmd::Source::kCart: command_block_said(source, message); break;
@@ -316,8 +326,7 @@ Text Game::shown_name(const cmd::Source& source) {
     if (source.name.empty()) return called(source).shown;
     if (source.block != cmd::kNone) {
         CalledThere ask{&source, {}};
-        if (have(source.home, &block_called_there, ask) && !ask.called.shown.empty())
-            return std::move(ask.called.shown);
+        if (have(source.home, &block_called_there, ask) && !ask.called.shown.empty()) return std::move(ask.called.shown);
     }
     return Text::literal(source.name);
 }

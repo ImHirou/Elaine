@@ -122,15 +122,15 @@ bool Game::Gate::still_may(Game& g, Held& held) {
         LOG_WARN("%s has fewer rights than when this was typed, and it is run with those: /%s", name.c_str(), held.line.c_str());
         source.level = level;
     }
-    // Nobody is where it was typed to be told what comes of it: that goes where the console's goes - to the log, and to the
-    // operators, under the name of who typed it.
-    if (g.ents_.resolve(source.ear) == kNone) {
-        LOG_INFO("%s typed this and has %s since: /%s", name.c_str(), online ? "gone to another dimension" : "left",
-                 held.line.c_str());
+    // Nobody is there to be told what comes of it: that goes where the console's goes - to the log, and to the operators, under
+    // the name of who typed it. (One that is in another dimension by now is told there: Game::told_in.)
+    if (!online) {
+        LOG_INFO("%s typed this and has left since: /%s", name.c_str(), held.line.c_str());
         source.told = cmd::Source::kConsole;
         source.was_player = true;
-        if (source.entity == source.ear) source.entity = 0, source.is_player = false, source.name = name;
     }
+    if (source.entity == source.ear && g.entity_of(source) == kNone)
+        source.entity = 0, source.is_player = false, source.name = name;
     return true;
 }
 
