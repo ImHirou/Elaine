@@ -279,7 +279,8 @@ def border_of_a_vanilla_world_is_imported():
 @test()
 def border_that_leaves_the_spawn_out_has_the_dead_come_back_in_its_middle(srv: Server):
     """Level.getWorldBorderAdjustedRespawnData: on top of the ground there, for as long as the world's spawn is not within it - also of
-    one who comes back from another dimension, whose game is told of it; and a newcomer appears where the spawn was set."""
+    one who comes back from another dimension, whose game is told of it; and a newcomer appears where the spawn was set - or a block beside it
+    (PlayerSpawnFinder.findSpawn: "if (distToBorder <= 1) radius = 1", whatever respawn_radius is)."""
     a, b = _border_start(srv)
     run_command(a, f"setworldspawn {int(SPAWN[0])} {int(SPAWN[1])} {int(SPAWN[2])}")
     setblock(a, (40, -57, 24), "stone")
@@ -294,7 +295,8 @@ def border_that_leaves_the_spawn_out_has_the_dead_come_back_in_its_middle(srv: S
         return at
     assert dies(b) == (40.5, -56.0, 24.5)
     c = srv.client()
-    assert join(c, "Carol")["teleport"]["pos"] == SPAWN
+    at = join(c, "Carol")["teleport"]["pos"]
+    assert at[1] == SPAWN[1] and at[0] - SPAWN[0] in (-1, 0, 1) and at[2] - SPAWN[2] in (-1, 0, 1), at
     c.close()
     for one in (a, b):
         one.expect("player_info_update")
