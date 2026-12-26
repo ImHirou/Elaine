@@ -28,7 +28,8 @@ bool valid_name(std::string_view name) {
 
 struct Prelogin::Pre {
     enum class Stage { Hello, Forward, Key, Auth, Ack, KnownPacks, Finish } stage = Stage::Hello;
-    bool asked = false;  // it has asked for the server's status
+    bool asked = false;   // it has asked for the server's status
+    bool unsaid = false;  // its PROXY header does not say from where it comes: Conn::remote is whoever sent the header
     u64 request = 0;     // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
     std::string name;
     Uuid uuid;
@@ -163,6 +164,7 @@ i32 Prelogin::on_header(Reactor&, Conn& c, std::span<const u8> got) {
             "%s: closed: %s", c.remote.c_str(),
             trusted ? "it does not begin with a PROXY header (proxy.haproxy)" : "it is not in proxy.trusted (proxy.haproxy)");
     if (h.length > 0 && h.says) c.remote = remote_text(h.from, std::to_string(h.port));
+    if (h.length > 0 && !h.says) static_cast<Pre*>(c.pre)->unsaid = true;
     return h.length;
 }
 
@@ -213,8 +215,11 @@ void Prelogin::handshake(Reactor& r, Conn& c, u32 id, Reader& rd) {
             static_cast<i32>(h.protocol) < 754 ? "multiplayer.disconnect.outdated_client" : "multiplayer.disconnect.incompatible",
             std::string(gen::kVersionName));
     else if (proxy_.in_the_handshake()) {
+        // (Behind a header that says nothing the address is the one of who sent the header, and he is trusted: for that, not for
+        // whomever he brings.)
+        const Address from = static_cast<Pre*>(c.pre)->unsaid ? Address{} : address_of_remote(c.remote);
         Forwarded who;
-        const Denial denial = read_bungee(proxy_, address_of_remote(c.remote), h.host, who);
+        const Denial denial = read_bungee(proxy_, from, h.host, who);
         is_brought(r, c, denial, std::move(who));
     }
 }

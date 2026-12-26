@@ -10,6 +10,11 @@ PROXY_UNVERIFIED = {"text": "Unable to verify player details"}
 PROXY_NOT_FORWARDED = {"text": "If you wish to use IP forwarding, please enable it in your BungeeCord config as well!"}
 PROXY_NOT_THE_PROXY = {"text": "This server can only be joined through its proxy."}
 PROXY_VELOCITY = {"proxy.mode": "velocity", "proxy.secret": PROXY_SECRET}
+# Headers of HAProxy's that say nothing of who connects: UNKNOWN, a line; LOCAL, UNSPEC, UDP and a socket of UNIX's, binary.
+PROXY_SILENT = [b"PROXY UNKNOWN\r\n", b"PROXY UNKNOWN 203.0.113.7 whatever\r\n"] + [
+    b"\r\n\r\n\x00\r\nQUIT\n" + bytes([command, family]) + struct.pack(">H", len(rest)) + rest
+    for command, family, rest in ((0x20, 0x00, b""), (0x20, 0x11, bytes(12)), (0x21, 0x00, b"\x04\x00\x00"), (0x21, 0x12, bytes(12)),
+                                  (0x21, 0x31, bytes(216)))]
 
 
 def _proxy_uuid(name: str) -> str:
@@ -110,6 +115,10 @@ def proxy_velocity_says_who_somebody_is(srv: Server):
     j = join(b, "Bob")
     assert {t["name"]: (t["uuid"], t["props"]) for t in j["tab"]} == {"Notch": (_proxy_uuid("Notch"), PROXY_SKIN), "Bob": (_proxy_uuid("Bob"), [])}
     srv.wait_log("Bob (2001:db8::7:")
+    # A token of BungeeGuard's that Velocity has among the properties is for other servers, and told to nobody.
+    c = _proxy_velocity(srv, _proxy_signed(_proxy_said("Carol", "203.0.113.8", props=PROXY_SKIN + [("bungeeguard-token", "hush", "")])))
+    j = join(c, "Carol")
+    assert j["profile"]["props"] == PROXY_SKIN and {t["name"]: t["props"] for t in j["tab"]}["Carol"] == PROXY_SKIN, j["profile"]
     assert "a secret of these tests" not in srv.read_log()
 
 
@@ -147,6 +156,33 @@ def proxy_velocity_refuses_who_is_not_its_proxys(srv: Server):
     c.send("custom_query_answer", varint(number + 1) + b"\x01" + signed)
     assert json.loads(c.expect("login_disconnect").str()) == unexpected
     c.expect_closed()
+    # While the question is open nothing else goes on, and once it is answered no other answer is taken.
+    illegal = lambda what: tr("disconnect.genericReason", "Internal Exception: java.lang.IllegalStateException: " + what)   # noqa: E731
+    hello = mc.mc_str("Whoever") + bytes(16)
+    for name, body, told in (("hello", hello, illegal("Unexpected hello packet")), ("key", varint(0) * 2, illegal("Unexpected key packet")),
+                             ("login_acknowledged", b"", illegal("Unexpected login acknowledgement packet"))):
+        c = srv.client()
+        c.handshake(2)
+        c.send("hello", hello)
+        c.expect("custom_query")
+        c.send(name, body)
+        assert json.loads(c.expect("login_disconnect").str()) == told, name
+        c.expect_closed()
+    other = _proxy_signed(_proxy_said("Mallory", "203.0.113.9"))
+    for name, body, told in (("custom_query_answer", varint(number) + b"\x01" + other, unexpected),
+                             ("custom_query_answer", varint(number) + b"\x01" + signed, unexpected),
+                             ("hello", hello, illegal("Unexpected hello packet"))):
+        c = srv.client()
+        c.handshake(2)
+        c.send("hello", hello)
+        c.expect("custom_query")
+        c.send("custom_query_answer", varint(number) + b"\x01" + signed)
+        c.threshold = c.expect("login_compression").varint()
+        r = c.expect("login_finished")
+        assert (r.uuid(), r.str()) == (_proxy_uuid("Notch"), "Notch")
+        c.send(name, body)
+        assert json.loads(c.expect("login_disconnect").str()) == told, name
+        c.expect_closed()
     # (An address is 255 characters at the most where nobody forwards anything in it.)
     c = srv.client()
     c.handshake(1, host="x" * 256)
@@ -173,6 +209,35 @@ def proxy_an_address_is_banned_and_not_the_proxy(srv: Server):
     srv.typed()
     srv.typed()
     assert join(_proxy_velocity(srv, carol), "Carol")["profile"]["name"] == "Carol"
+
+
+@test()
+def proxy_the_whitelist_and_the_operators_are_by_the_forwarded_uuid():
+    """Who is on the whitelist and who is an operator is whom the proxy brings - its UUID, not the one a name has in offline mode, nor whoever
+    `hello` names: an operator's name there opens nothing, and gives nothing to somebody who may come in."""
+    lists = tempfile.mkdtemp(prefix="lists-proxy-")
+    dashed = lambda u: "-".join((u[:8], u[8:12], u[12:16], u[16:20], u[20:]))      # noqa: E731
+    who = {name: {"uuid": dashed(_proxy_uuid(name)), "name": name} for name in ("Olga", "Alice")}
+    for name, what in (("ops.json", [who["Olga"] | {"level": 4, "bypassesPlayerLimit": False}]), ("whitelist.json", [who["Alice"]])):
+        with open(os.path.join(lists, name), "w") as f:
+            json.dump(what, f)
+    srv = Server(EXE, options=PROXY_VELOCITY, ops_file=os.path.join(lists, "ops.json"), white_list="true")
+    try:
+        def comes(name: str, uid: str) -> Client:
+            return _proxy_velocity(srv, _proxy_signed(_proxy_said(name, "203.0.113.7", uid=uid)))
+        not_listed = tr("multiplayer.disconnect.not_whitelisted")
+        for name, uid, hello in (("Bob", _proxy_uuid("Bob"), "Bob"), ("Bob", _proxy_uuid("Bob"), "Olga"), ("Bob", _proxy_uuid("Bob"), "Alice"),
+                                 ("Olga", _proxy_uuid("Bob"), "Olga"), ("Olga", mc.offline_uuid("Olga"), "Olga"),
+                                 ("Alice", mc.offline_uuid("Alice"), "Alice")):
+            assert _proxy_refused(comes(name, uid), hello) == not_listed, (name, uid, hello)
+        o, a = comes("Olga", _proxy_uuid("Olga")), comes("Alice", _proxy_uuid("Alice"))
+        assert join(o, "Whoever")["profile"]["name"] == "Olga"
+        assert join(a, "Olga")["profile"]["name"] == "Alice"
+        assert (o.permission_level, a.permission_level) == (4, 0), (o.permission_level, a.permission_level)
+    finally:
+        code = srv.stop()
+        shutil.rmtree(lists, ignore_errors=True)
+        assert code == 0, f"server exit code {code}\n{srv.read_log()}"
 
 
 class _ProxyMojang(MockSessionServer):
@@ -213,6 +278,7 @@ def proxy_a_name_is_mojangs_as_the_proxy_has_it():
             assert told == {"translate": "multiplayer.disconnect.banned.reason", "with": ["not her"]}, told
             j = join(_proxy_velocity(srv, _proxy_signed(_proxy_said("Bob", "203.0.113.7", uid=uid("Bob")))), "Bob")
             assert j["login"]["online_mode"] is online and j["profile"]["uuid"] == uid("Bob")
+            assert ("in OFFLINE mode itself" in srv.read_log()) is not online
         finally:
             code = srv.stop()
             mock.stop()
@@ -281,9 +347,7 @@ def proxy_a_header_says_from_where(srv: Server):
         check_join(join(c, f"Bot{i}"), f"Bot{i}")
         srv.wait_log(f"Bot{i} ({source}:{41000 + i}) joined")
         there.append(c)
-    unspoken = [b"PROXY UNKNOWN\r\n", b"PROXY UNKNOWN 203.0.113.7 whatever\r\n", b"\r\n\r\n\x00\r\nQUIT\n\x20\x00\x00\x00",
-                b"\r\n\r\n\x00\r\nQUIT\n\x20\x11\x00\x0c" + bytes(12), b"\r\n\r\n\x00\r\nQUIT\n\x21\x00\x00\x03\x04\x00\x00"]
-    for i, header in enumerate(unspoken):
+    for i, header in enumerate(PROXY_SILENT):
         c = srv.client()
         own = c.sock.getsockname()[1]
         c.send_raw(header)
@@ -349,6 +413,18 @@ def proxy_a_header_is_taken_of_the_proxy_alone():
                 srv.wait_log("Alice (203.0.113.8:41000) joined")
             else:
                 assert _proxy_refused(c, "Alice") == PROXY_NOT_THE_PROXY
+        # A header that does not say from where: HAProxy is trusted to send it, and not to bring anybody. (A status is anybody's.)
+        for header in PROXY_SILENT:
+            c = srv.client()
+            c.send_raw(header)
+            c.host = forwarded
+            assert _proxy_refused(c, "Alice") == PROXY_NOT_THE_PROXY, header
+        assert "it is not known from where it comes" in srv.read_log()
+        c = srv.client()
+        c.send_raw(PROXY_SILENT[0])
+        c.handshake(1)
+        c.send("status_request")
+        c.expect("status_response")
     finally:
         code = srv.stop()
         mock.stop()
@@ -408,9 +484,15 @@ def proxy_a_start_that_would_trust_anybody():
                                       ("online-mode is to be false", "true", {"mode": "bungeecord"}),
                                       ("proxy.secret_file is to name", "false", {"mode": "velocity"}),
                                       ("both set", "false", {"mode": "velocity", "secret": "hush", "secret_file": paths["good"]}),
-                                      (paths["empty"] + " is empty", "false", {"mode": "velocity", "secret_file": paths["empty"]}),
+                                      (paths["empty"] + ": it is empty", "false", {"mode": "velocity", "secret_file": paths["empty"]}),
                                       ("there is no such file", "false", {"mode": "velocity", "secret_file": paths["good"] + "er"}),
                                       ("proxy.tokens is to have", "false", {"mode": "bungeeguard"}),
+                                      ("a secret is set, which nobody", "false", {"secret": "hush"}),
+                                      ("a secret is set, which nobody", "false", {"secret_file": paths["good"]}),
+                                      ("a secret is set, which nobody", "false", {"mode": "bungeecord", "secret": "hush"}),
+                                      ("proxy.tokens are set, which nobody", "false", {"mode": "bungeecord", "tokens": "hush"}),
+                                      ("proxy.tokens are set, which nobody", "false", {"mode": "velocity", "secret": "a", "tokens": "hush"}),
+                                      ("a net with everybody in it", "false", {"mode": "bungeecord", "trusted": "::1,0.0.0.0/0"}),
                                       ("proxy.trusted is empty", "false", {"mode": "bungeecord", "trusted": ""}),
                                       ("proxy.trusted is empty", "false", {"haproxy": "true", "trusted": ""}),
                                       ("'10.0.0.0/33' is no address and no net", "false", {"mode": "bungeecord", "trusted": "::1,10.0.0.0/33"})):
@@ -419,6 +501,22 @@ def proxy_a_start_that_would_trust_anybody():
         srv = Server(EXE, options={"proxy.mode": "velocity", "proxy.secret_file": paths["good"]})
         try:
             assert join(_proxy_velocity(srv, _proxy_signed(_proxy_said("Notch", "203.0.113.7"))), "Notch")["profile"]["name"] == "Notch"
+        finally:
+            assert srv.stop() == 0, srv.read_log()
+        # Velocity's own mode "bungeeguard": the token is its secret, and the file of the one is that of the other.
+        srv = Server(EXE, options={"proxy.mode": "bungeeguard", "proxy.secret_file": paths["good"]})
+        try:
+            at = ("play.example.org", "203.0.113.7", _proxy_uuid("Notch"))
+            c = _proxy_bungee(srv, *at, props=[("bungeeguard-token", PROXY_SECRET, "")])
+            assert join(c, "Notch")["profile"]["uuid"] == _proxy_uuid("Notch")
+            c = _proxy_bungee(srv, *at, props=[("bungeeguard-token", PROXY_SECRET + "\n", "")])
+            assert _proxy_refused(c, "Notch") == PROXY_UNVERIFIED
+        finally:
+            assert srv.stop() == 0, srv.read_log()
+        # With a header alone everybody may be trusted, and the log says what comes of it.
+        srv = Server(EXE, options={"proxy.haproxy": "true", "proxy.trusted": "0.0.0.0/0"})
+        try:
+            assert "no ban by address holds" in srv.read_log()
         finally:
             assert srv.stop() == 0, srv.read_log()
     finally:

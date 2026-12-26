@@ -27,6 +27,7 @@ struct AddressNet {
     Address base{};
     u32 bits = 128;
     bool has(const Address& a) const;
+    bool holds_everybody() const;  // all of IPv4, or of IPv6
 };
 bool parse_net(std::string_view text, AddressNet& out);
 
@@ -35,7 +36,7 @@ struct Proxy {
     ProxyMode mode = ProxyMode::kNone;
     bool haproxy = false;             // every connection begins with a header (read_proxy_header)
     std::string secret;               // Velocity's
-    std::vector<std::string> tokens;  // BungeeGuard's: any of them
+    std::vector<std::string> tokens;  // BungeeGuard's: any of them (the secret among them, where there is one)
     std::vector<AddressNet> trusted;  // who is asked for no proof: BungeeCord, and whoever sends the header
 
     bool in_the_handshake() const { return mode == ProxyMode::kBungeecord || mode == ProxyMode::kBungeeguard; }
@@ -69,7 +70,8 @@ inline constexpr u8 kVelocityVersion = 1;
 Denial read_velocity(const Proxy& proxy, std::span<const u8> answer, Forwarded& out);
 
 // BungeeCord's: the address in the handshake is "host \0 address \0 uuid" and, where there are any, "\0 properties as JSON".
-// `from`: who is connected. A String of a packet's is 32767 characters at the most, and here it may be.
+// `from`: who is connected; nought where that is not known, and then it is nobody who is trusted. A String of a packet's is 32767
+// characters at the most, and here it may be.
 inline constexpr u32 kMostForwardedHost = 32767;
 Denial read_bungee(const Proxy& proxy, const Address& from, std::string_view host, Forwarded& out);
 

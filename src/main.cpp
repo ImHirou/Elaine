@@ -129,7 +129,8 @@ int main(int argc, char** argv) {
     }
     std::string mode = s.online_mode ? "online mode" : "OFFLINE mode";
     if (proxy.mode != server::ProxyMode::kNone)
-        mode = "behind a proxy (" + std::string(server::kProxyModes[s.options.proxy.mode]) + ")";
+        mode = "behind a proxy (" + std::string(server::kProxyModes[s.options.proxy.mode]) +
+               (s.authenticates() ? ")" : ") that is in OFFLINE mode itself");
     if (proxy.haproxy) mode += ", connections begin with a PROXY header";
     LOG_INFO("Minecraft %.*s (protocol %d) listening on %s:%u - %s, compression %d, %u net thread(s)",
              static_cast<int>(proto::gen::kVersionName.size()), proto::gen::kVersionName.data(), proto::gen::kProtocolVersion,

@@ -251,7 +251,8 @@ bool load_options(const std::string& path, Options& out, std::string& err) {
         case ReadFile::kBad: err = path + ": " + why; return false;
         case ReadFile::kMissing: {
             // (A directory that is not there, or not this server's to write in: it goes by what it is built with.)
-            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate);
+            // It is its owner's alone to read: somebody may write a secret into it (proxy.secret).
+            const base::File f = base::open_file(path.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenPrivate);
             if (f == base::kNoFile) return true;
             json = options_json(out);
             const bool whole = base::pwrite_all(f, reinterpret_cast<const u8*>(json.data()), json.size(), 0);

@@ -22,7 +22,7 @@ known of them, and neither has met a real one yet ("Tested", below). `docs/confi
 |---|---|---|
 | `velocity` | In the login state: behind `hello` the server asks (`custom_query`, the channel `velocity:player_info`, one byte: the highest version it understands, 1), and the answer is the version, the address, the UUID, the name, the properties | 32 bytes in front of it are the HMAC-SHA256 of all of it by a secret that both have |
 | `bungeecord` | In the handshake, whose address is `host \0 address \0 UUID [\0 properties as JSON]` | The connection comes from an address of `proxy.trusted`. Nothing in it is proof |
-| `bungeeguard` | The same | A property `bungeeguard-token` is one of `proxy.tokens`, wherever it comes from |
+| `bungeeguard` | The same | A property `bungeeguard-token` is one of `proxy.tokens`, or the secret of `proxy.secret` / `proxy.secret_file`, wherever it comes from |
 
 And beside any of them, or none, `proxy.haproxy`: HAProxy's PROXY protocol, a header in front of a connection's first byte - version 1, a line,
 or 2, binary - that says from where somebody comes, and nothing of who it is. It is taken of `proxy.trusted` alone. A connection without one is
@@ -38,9 +38,11 @@ closed, a status ping too, and so is every one of anybody else.
   no key made for its chat (`ClientPacketListener.handleLogin`: "if (packet.onlineMode()) this.prepareKeyPair()"). Never ask
   `Settings::online_mode` for it: that says only whether *this* server encrypts and asks.
 - **BungeeCord behind HAProxy**: `proxy.trusted` is asked twice, of the socket - may it send a header? - and of the address in the header - is it
-  BungeeCord's? Whoever comes by HAProxy straight says who he is in vain.
+  BungeeCord's? Whoever comes by HAProxy straight says who he is in vain. A header may say nothing (UNKNOWN; LOCAL, UNSPEC, UDP, a socket of
+  UNIX's): then the connection keeps HAProxy's address, and HAProxy is trusted to send headers, not to bring anybody. So that is remembered
+  (`Pre::unsaid`), and `read_bungee` is handed an address of nought, which nobody trusts.
 - **A token is told to nobody.** Properties go to every client that is shown the player, so `bungeeguard-token` is taken out of them in every
-  mode that reads them, asked for or not.
+  mode that reads them, asked for or not (`take_tokens`, the one place): with `velocity` too, whose proxy may have the plugin for other servers.
 - **What was forwarded is bounded as a client reads it** (`ByteBufCodecs.GAME_PROFILE_PROPERTIES`: sixteen properties, a name of 64 letters, a
   value of 32767, a signature of 1024): one too many would close the connection of everybody who sees the player. A UUID of nought is
   refused: here it means nobody, and the console.
@@ -52,16 +54,32 @@ closed, a status ping too, and so is every one of anybody else.
 
 ## What does not start
 
-`open_proxy`, before anything that takes long: a mode with `online-mode=true` (the proxy's connection is not encrypted, and no session is
-Mojang's to know), `velocity` without a secret, `bungeeguard` without a token, `bungeecord` or a header with nobody trusted, a net that is none.
-The secret is in the options or in a file of its own; what a file has is taken as Velocity takes it, its lines one behind the other.
+`open_proxy`, before anything that takes long:
+
+- a mode with `online-mode=true`: the proxy's connection is not encrypted, and no session is Mojang's to know;
+- `velocity` without a secret, `bungeeguard` without a token; `bungeecord` or a header with nobody trusted; a net that is none;
+- **a proof that nobody would ask for**: a secret in another mode than these two, tokens in another than `bungeeguard`. The mode is forgotten, or
+  is not the one that was meant, and the server would stand open while whoever set it up believes it shut;
+- `bungeecord` with a net that has everybody in it - all of IPv4, or all of IPv6 that is given out (`AddressNet::holds_everybody`). With a header
+  alone that is a warning: there it lets anybody choose his address, not who he is.
+
+The secret is in the options or in a file of its own; what a file has is taken as Velocity takes it, its lines one behind the other. The file of the
+options is made readable for its owner alone (`base::kOpenPrivate`), for it may have one.
 
 ## What is left to whoever runs it
 
-- **The port.** With `bungeecord` everybody who can connect from a trusted address is everybody he likes: on a machine with other users the
-  default, the loopback, is no protection. With `velocity` and `bungeeguard` a stranger gets no further than being told so, but a token goes over
-  the wire as it is, and what was signed once is signed for good (the protocol has no number that is used once): whoever reads the line
-  between the two can say it again. So the server listens where only the proxy is (`server-ip`), or a firewall sees to it.
+- **`velocity` or `bungeeguard` is what we recommend.** `bungeecord` has three holes that this server cannot shut, for it sees nothing of them:
+  1. *A proxy in `proxy.trusted` that does not forward.* BungeeCord's `ip_forward` is `false` until somebody changes it, and then it hands on what
+     the client wrote behind its host's name (known of it, not run here). A client that writes an address and an operator's UUID there comes from
+     the trusted address, in three parts, and is that operator - while honest players are told to enable forwarding. So **every** proxy in `trusted`
+     has `ip_forward: true` before this server listens.
+  2. *Whoever else has that address.* On the loopback, which is the default, that is every user and every program of the machine - and whatever
+     lets strangers in there and speaks for them: a tunnel (ssh, ngrok, playit), or Docker's userland proxy, behind which every connection comes
+     from the gateway of the bridge, or from the loopback.
+  3. *Another machine that takes the address*, in a net where one may.
+- **The port, in every mode.** With `velocity` and `bungeeguard` a stranger gets no further than being told so, but a token goes over the wire as it
+  is, and what was signed once is signed for good (the protocol has no number that is used once): whoever reads the line between the two can say
+  it again. So the server listens where only the proxy is (`server-ip`), or a firewall sees to it.
 - Forge's marks in the address of a handshake (`\0FML3\0`) are not looked for: BungeeCord leaves them out where it forwards (known of it, not
   run here).
 - Velocity's versions 2 to 4 are not asked for: 2 and 3 have the keys of clients of 1.19 in them, 4 has the fields of 1 (known of it likewise).
@@ -77,8 +95,10 @@ plays the proxy. **No real proxy has been run against it**: that is the user's t
    address and Mojang's UUID (`usercache.json`), the skin is there for a second player, faces are in the list of players. Join past it, at the
    server's own port: "This server requires you to connect with Velocity." Change a letter of the secret: "Unable to verify player details".
 2. *BungeeCord.* `config.yml`: `ip_forward: true`, `online_mode: true`; here `proxy.mode` `bungeecord`. The same three; past it the words are
-   BungeeCord's. With the plugin BungeeGuard on the proxy: `bungeeguard`, its token in `proxy.tokens`.
-3. *HAProxy.* A `server` line with `send-proxy`, then with `send-proxy-v2 check`: the status in the list of servers, a join, the address in the log,
+   BungeeCord's. With the plugin BungeeGuard on the proxy: `bungeeguard`, its token in `proxy.tokens`. And hole 1 above, which is only known of
+   BungeeCord: `ip_forward: false`, and a client whose server address is one with an address and a UUID behind it.
+3. *Velocity as BungeeGuard.* `player-info-forwarding-mode = "bungeeguard"`; here `proxy.mode` `bungeeguard` and `proxy.secret_file` as in 1.
+4. *HAProxy.* A `server` line with `send-proxy`, then with `send-proxy-v2 check`: the status in the list of servers, a join, the address in the log,
    and no line a second about the checks.
-4. Two servers behind one proxy, and `/server` between them, there and back: who comes back is put out nowhere ("You logged in from another
+5. Two servers behind one proxy, and `/server` between them, there and back: who comes back is put out nowhere ("You logged in from another
    location" would be a connection that the server had not seen end).

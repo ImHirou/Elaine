@@ -4,6 +4,7 @@
 // the protocols say.
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
@@ -217,6 +218,15 @@ TEST(Proxy, WhoIsNotVelocitysIsRefused) {
     EXPECT_EQ(with(1, {{std::string(65, 'n'), "v", ""}}), kUnread);
     EXPECT_EQ(with(1, {{"n", std::string(32768, 'v'), ""}}), kUnread);
     EXPECT_EQ(with(1, {{"n", "v", std::string(1025, 's')}}), kUnread);
+    // BungeeGuard's token is told to nobody in this mode either, whatever it is.
+    Forwarded guarded;
+    ASSERT_FALSE(velocity_says(said_with([](Said& s) {
+                                   s.properties = 3;
+                                   s.props = {{"bungeeguard-token", "first", ""}, {"n", "v", ""}, {"bungeeguard-token", "", "s"}};
+                               }),
+                               guarded));
+    ASSERT_EQ(guarded.props.size(), 1u);
+    EXPECT_EQ(guarded.props[0].name, "n");
     // Cut anywhere, and signed so.
     const std::string whole = Said{}.text();
     for (usize n = 0; n < whole.size(); ++n) {
@@ -281,7 +291,12 @@ TEST(Proxy, WhoIsNotBungeeCordsIsRefused) {
     EXPECT_EQ(told(good, here), "");
     for (const char* stranger : {"10.0.0.1", "::1", "128.0.0.1"})
         EXPECT_EQ(told(good, address(stranger)), "This server can only be joined through its proxy.") << stranger;
+    // (Of whom it is not known from where he comes - his header does not say -, everybody trusted or not.)
+    Proxy all = bungee();
+    all.trusted = {net("::/0")};
+    Forwarded nobody;
     EXPECT_EQ(told(good, Address{}), "This server can only be joined through its proxy.");
+    EXPECT_EQ(read_bungee(all, Address{}, good, nobody).told, "This server can only be joined through its proxy.");
     for (const std::string& host : {std::string("localhost"), std::string(), parts({"host", "FML3", ""}).substr(0, 9),
                                     parts({"host", "203.0.113.7"}), parts({"host", "203.0.113.7", kDashless, "[]", ""})})
         EXPECT_EQ(told(host, here), kConfig) << host;
@@ -478,23 +493,66 @@ TEST(Proxy, AServerThatWouldTrustAnybodyDoesNotStart) {
     EXPECT_TRUE(open_proxy(s, p, err)) << err;
     EXPECT_EQ(p.secret, " hushhush");
 
+    // Velocity in a mode of that name sends its secret for a token: it is one more beside those that are set.
     o.mode = static_cast<u8>(ProxyMode::kBungeeguard);
-    EXPECT_NE(refused().find("proxy.tokens"), std::string::npos);
+    EXPECT_TRUE(open_proxy(s, p, err)) << err;
+    EXPECT_EQ(p.tokens, std::vector<std::string>{" hushhush"});
+    EXPECT_TRUE(p.secret.empty());
+    o.tokens = {"hush"};
+    EXPECT_TRUE(open_proxy(s, p, err)) << err;
+    EXPECT_EQ(p.tokens, (std::vector<std::string>{"hush", " hushhush"}));
+    o.secret = "hush";
+    EXPECT_NE(refused().find("both set"), std::string::npos);
+    o.secret.clear();
+    o.secret_file.clear();
     o.tokens = {"hush", ""};
+    EXPECT_NE(refused().find("proxy.tokens"), std::string::npos);
+    o.tokens.clear();
     EXPECT_NE(refused().find("proxy.tokens"), std::string::npos);
     o.tokens = {"hush"};
     o.trusted.clear();
     EXPECT_TRUE(open_proxy(s, p, err)) << err;  // (the token is proof enough)
-    o.mode = static_cast<u8>(ProxyMode::kBungeecord);
+
+    // What nobody would be asked for: the mode is another than was meant.
+    for (const ProxyMode mode : {ProxyMode::kNone, ProxyMode::kVelocity, ProxyMode::kBungeecord}) {
+        o.mode = static_cast<u8>(mode);
+        EXPECT_NE(refused().find("proxy.tokens are set, which nobody would be asked for"), std::string::npos);
+    }
+    o.tokens.clear();
+    o.trusted = {"127.0.0.1"};
+    for (const ProxyMode mode : {ProxyMode::kNone, ProxyMode::kBungeecord}) {
+        o.mode = static_cast<u8>(mode);
+        for (std::string* const secret : {&o.secret, &o.secret_file}) {
+            *secret = "hush";
+            for (const bool online : {false, true}) {
+                s.online_mode = online;
+                EXPECT_NE(refused().find("a secret is set, which nobody would be asked for"), std::string::npos);
+            }
+            secret->clear();
+        }
+        s.online_mode = false;
+        EXPECT_TRUE(open_proxy(s, p, err)) << err;
+    }
+
+    // Who is trusted: somebody, each of them an address or a net - and where nothing else is proof, not everybody.
+    o.trusted.clear();
     EXPECT_NE(refused().find("proxy.trusted is empty"), std::string::npos);
     o.trusted = {"127.0.0.1", "10.0.0.0/33"};
     EXPECT_NE(refused().find("'10.0.0.0/33' is no address and no net"), std::string::npos);
-    o.trusted = {"10.0.0.0/8"};
-    EXPECT_TRUE(open_proxy(s, p, err)) << err;
+    for (const char* everybody : {"0.0.0.0/0", "::/0", "::ffff:0:0/96", "::/3", "2000::/3"}) {
+        o.trusted = {"127.0.0.1", everybody};
+        EXPECT_NE(refused().find("a net with everybody in it"), std::string::npos) << everybody;
+    }
+    for (const char* some : {"10.0.0.0/8", "0.0.0.0/1", "2000::/4", "::/97"}) {
+        o.trusted = {some};
+        EXPECT_TRUE(open_proxy(s, p, err)) << some << ": " << err;
+    }
     o.mode = 0;
     o.haproxy = true;
     s.online_mode = true;
     EXPECT_TRUE(open_proxy(s, p, err)) << err;  // (it says nothing of who somebody is)
+    o.trusted = {"0.0.0.0/0"};
+    EXPECT_TRUE(open_proxy(s, p, err)) << err;  // (...nor may anybody who comes so be who he likes: the log warns)
     o.trusted.clear();
     EXPECT_NE(refused().find("proxy.trusted is empty"), std::string::npos);
     // A proxy that asks nobody who somebody is.
@@ -503,6 +561,24 @@ TEST(Proxy, AServerThatWouldTrustAnybodyDoesNotStart) {
     o.online_mode = false;
     EXPECT_FALSE(s.authenticates());
 }
+
+#if !defined(_WIN32)
+// The file of the options, where the server makes it, is its owner's to read: a secret may be written into it. One that is there
+// stays as it is.
+TEST(Proxy, WhatMayHoldASecretIsItsOwners) {
+    namespace fs = std::filesystem;
+    const TempDir dir;
+    const std::string path = dir.path + "/options.json";
+    Options o;
+    std::string err;
+    ASSERT_TRUE(load_options(path, o, err)) << err;
+    EXPECT_EQ(fs::status(path).permissions(), fs::perms::owner_read | fs::perms::owner_write);
+    const fs::perms group = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
+    fs::permissions(path, group);
+    ASSERT_TRUE(load_options(path, o, err)) << err;
+    EXPECT_EQ(fs::status(path).permissions(), group);
+}
+#endif
 
 // ---------------------------------------------------------------------------- the packets
 
