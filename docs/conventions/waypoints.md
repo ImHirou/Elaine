@@ -57,7 +57,7 @@ each receiver what is news to it. Nothing is asked in the middle of a move. What
 
 **A wide view is the dearest.** Vanilla makes an azimuth of whoever is farther than 332 blocks and ends it for whoever is in view: where a view reaches past that - a view distance of nineteen and more; the one it comes with
 is ten - whoever is in both is `track`ed anew, whole, with each step of either. Five hundred who walk over 1000 x 1000 blocks are 583 KiB a tick at a view distance of ten and **3966 KiB a tick at thirty-two**
-(`bench waypoints`, "view 32"), three quarters of it these. The packets are left as vanilla's are; saying them costs half of what it did before they were copied (8 to 9 ms a tick after 13 to 20, on a machine that had
+(`bench waypoints`, "view 32"), three quarters of it these. The packets are left as vanilla's are; saying them costs half of what it did before they were copied (8 to 10 ms a tick after 13 to 20, on a machine that had
 other work). **The game rule `locator_bar` is what switches it off.**
 
 ## Rules
