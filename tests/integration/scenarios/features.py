@@ -189,16 +189,32 @@ def features_what_was_kept_is_there_again():
         hungry = a.food
         first = ends(a)
 
-        for _ in range(2):                                      # (...and what was kept is read, and kept, a second time)
+        slept = first[0]
+        for visit in range(2):                                  # (...and what was kept is read, and kept, a second time)
             a = begins(off)
             assert a.ask_stats() == {} and not a.advancements and not a.book and a.food == 20, (a.stats, a.food)
             a.go(20.5, SPAWN[1], 8.5)
             for slot in (1, 3):
                 give(a, slot, I["kOakPlanks"], 1)
             settle(a, ticks=20)
+            if visit:                                           # ...and what is kept goes with her: to another dimension and back
+                run_command(a, "gamemode creative")
+                a.ignore |= SURVIVES
+                cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+                cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+                settle(a, ticks=10)
             second = ends(a)
             assert second[1:] == first[1:], "what is switched off is written as it was read"
-            assert second[0] > first[0], (first[0], second[0])
+            assert second[0] > slept, (slept, second[0])
+            slept = second[0]
+
+        a = begins(off)                                         # ...and through a death, which has her awake anew
+        run_command(a, "kill @s", ticks=6)
+        come_back(a)
+        settle(a, ticks=10)
+        assert a.food == 20 and a.ask_stats() == {}, a.food
+        second = ends(a)
+        assert second[1:] == first[1:] and second[0] < slept, (slept, second[0])
 
         a = begins({})
         now = a.ask_stats()
@@ -379,6 +395,121 @@ def features_a_mob_without_a_mind_is_a_body(srv: Server):
     assert cow.id not in a.entities
 
 
+@test(view_distance=10, options={"mobs.awake_within": "32"})
+def features_one_that_dozes_grows_idle_as_ever(srv: Server):
+    """Mob.checkDespawn asks who has been idle for six hundred ticks and no sooner: one zombie that dozes by itself, eighty-eight blocks from
+    the only player, is there after five hundred and seventy, however often it was looked at."""
+    a = _features_start(srv, view=10)
+    run_command(a, "time set 14000")
+    run_command(a, f'summon zombie {SPAWN[0] + 88} {SPAWN[1]} {SPAWN[2]} {{Tags:["z"],OnGround:1b,{NO_SPEED}}}')
+    for ticks in (190, 190, 190):
+        step_game(a, ticks)
+        assert _features_tag(a, "@e[tag=z,limit=1]", "Health") == "20.0f"
+
+
+@test(view_distance=10, options={"mobs.awake_within": "32"})
+def features_what_is_tame_comes_after_whose_it_is(srv: Server):
+    """FollowOwnerGoal, of a wolf that has stood beside her for long: she is a hundred blocks off all at once, and it is with her - who is
+    tame and free to follow does not doze. One that was told to sit stays, and thinks no more."""
+    a = _features_start(srv, view=10)
+    x, y, z = SPAWN
+    hers = _wolf_owner("Alice") + ",OnGround:1b"
+    follows = _mob(a, "kWolf", f'summon wolf {x + 2} {y} {z + 1} {{{hers},Tags:["follows"]}}')
+    sits = _mob(a, "kWolf", f'summon wolf {x + 2} {y} {z - 1} {{{hers},Sitting:1b,Tags:["sits"]}}')
+    step_game(a, 300)
+    run_command(a, f"tp @s {x + 100} {y} {z}", ticks=20)
+    for _ in range(12):
+        step_game(a, 10)
+        if math.dist(follows.pos, (x + 100, y, z)) < 12.0:
+            break
+    assert math.dist(follows.pos, (x + 100, y, z)) < 12.0, follows.pos
+    mark = len(a.entity_log)
+    step_game(a, 300)
+    assert math.dist(sits.pos, (x + 2, y, z - 1)) < 1.0 and not _features_heads(a, [sits], mark), sits.pos
+
+
+@test(view_distance=10, options={"mobs.awake_within": "32"})
+def features_a_mob_with_a_brain_dozes_and_fights_on(srv: Server):
+    """Mobs that think with a Brain: goats eighty-eight blocks off stand still once each of them has come to rest, and those beside her go on
+    strolling. A piglin that has somebody before it whom it is after shoots on, however far everybody is."""
+    a = _features_start(srv, view=10)
+    x, y, z = SPAWN
+    goats = {far: [_mob(a, "kGoat", f"summon goat {x + far} {y} {z - 10 + 4 * i} {{OnGround:1b}}") for i in range(5)] for far in (6, 88)}
+    run_command(a, f"summon wither_skeleton {x + 88} {y} {z + 24} {{Tags:[\"prey\"],NoAI:1b,PersistenceRequired:1b,OnGround:1b,"
+                   "attributes:[{id:\"minecraft:max_health\",base:1024d}],Health:1024f}")
+    run_command(a, f'summon piglin {x + 81} {y} {z + 24} {{IsImmuneToZombification:1b,PersistenceRequired:1b,CannotHunt:1b,OnGround:1b,'
+                   f'{NO_SPEED},equipment:{{mainhand:{{id:"minecraft:crossbow"}}}}}}')
+    health = lambda: float(_features_tag(a, "@e[tag=prey,limit=1]", "Health").rstrip("f"))      # noqa: E731
+    step_game(a, 900)
+    were, had = {far: [g.pos for g in some] for far, some in goats.items()}, health()
+    step_game(a, 500)
+    assert [g.pos for g in goats[88]] == were[88], "those far off stand where they came to rest"
+    assert [g.pos for g in goats[6]] != were[6], "those beside her go about"
+    assert had < 1024.0 and health() < had, (had, health())
+
+
+@test(options={"mobs.think": "false"})
+def features_without_a_mind_what_has_begun_comes_to_its_end(srv: Server):
+    """mobs.think off: what is only counted in a mob's own tick is counted all the same. A wither that gathers its strength is through with
+    it and can be hurt from then on; a warden that is called up stands on the ground after a hundred and thirty-four ticks, and can be hurt;
+    a wandering trader whose time is over is gone, and one that is to stay stays; a creeper that was lit goes off."""
+    a = _features_start(srv, view=3)
+    x, y, z = SPAWN
+    run_command(a, "gamerule mob_griefing false")
+    trader = _mob(a, "kWanderingTrader", f"summon wandering_trader {x - 4} {y} {z - 6} {{DespawnDelay:60,OnGround:1b}}")
+    other = _mob(a, "kWanderingTrader", f"summon wandering_trader {x - 6} {y} {z - 6} {{OnGround:1b}}")
+    step_game(a, 58)
+    assert trader.id in a.entities
+    step_game(a, 4)
+    assert trader.id not in a.entities and other.id in a.entities
+
+    setblock(a, (30, -60, 8), "sculk_shrieker[can_summon=true,shrieking=true]{warning_level:4}")
+    setblock(a, (30, -60, 8), "air destroy")
+    settle(a)
+    (warden,) = of_type(a, "kWarden").values()
+    hurt = lambda who: said_one(a, f"damage @e[type={who},limit=1] 10 minecraft:mob_attack").get("translate") == "commands.damage.success"  # noqa: E731
+    assert _warden_pose(warden) == "Emerging" and not hurt("warden")
+    step_game(a, 130)
+    assert _warden_pose(warden) == "Emerging"
+    step_game(a, 8)
+    assert _warden_pose(warden) == "Standing" and hurt("warden"), warden.data
+
+    wither = _mob(a, "kWither", f"summon wither {x + 14} {y} {z + 20} {{Invul:40}}")
+    assert not hurt("wither")
+    step_game(a, 45)
+    assert _wither_shows(wither, WITHER_DATA["kIdInv"]) == 0 and hurt("wither"), wither.data
+
+    creeper = _mob(a, "kCreeper", f"summon creeper {x - 14} {y} {z + 14} {{ignited:1b,OnGround:1b}}")
+    step_game(a, 25)
+    assert creeper.id in a.entities
+    step_game(a, 10)
+    assert creeper.id not in a.entities
+
+
+@test(view_distance=6, options={"mobs.think": "false"})
+def features_without_a_mind_who_hovers_or_swims_is_a_body_too(srv: Server):
+    """mobs.think off, of what never comes to rest: ghasts hang where they were put, and are gone for being idle forty blocks from everybody as
+    they would be with a mind - each at a draw in eight hundred a tick once it has been idle for six hundred -, but for the one that is
+    to stay. A cod in its tank is alive and in it."""
+    a = _features_start(srv, view=6)
+    x, y, z = SPAWN
+    ghasts = [_mob(a, "kGhast", f"summon ghast {x + 45} {y + 10} {z - 40 + 7 * i} {{OnGround:0b}}") for i in range(10)]
+    stays = _mob(a, "kGhast", f"summon ghast {x + 45} {y + 20} {z} {{PersistenceRequired:1b}}")
+    run_command(a, "fill 12 -60 4 14 -57 6 glass"), run_command(a, "fill 13 -59 5 13 -58 5 water")
+    cod = _mob(a, "kCod", "summon cod 13.5 -58.5 5.5 {PersistenceRequired:1b}")
+    where = [g.pos for g in ghasts]
+    step_game(a, 500)
+    assert [g.pos for g in ghasts] == where and all(g.id in a.entities for g in ghasts), "they hang there, and are not idle for long yet"
+    for _ in range(10):
+        mark = len(srv.read_log())
+        srv.console("tick sprint 400")
+        srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(a,))
+        settle(a)
+        a.mark_chat_read()
+    assert sum(g.id in a.entities for g in ghasts) < 5, "after four thousand ticks one in a hundred and thirty is left"
+    assert stays.id in a.entities and cod.id in a.entities and -59.1 < cod.pos[1] < -57.0, cod.pos
+
+
 def _features_night(srv: Server, at: int | None = None) -> Client:
     """The beginning of a night on flat ground, where monsters come by themselves, and nobody has come yet. `at`: so many ticks behind a
     whole four hundred of the world's time."""
@@ -435,10 +566,10 @@ def features_a_round_of_spawning_comes_as_often_as_is_said(srv: Server):
 
 # ---------------------------------------------------------------------------- what lies about, and who pushes whom
 
-@test(options={"entities.item_seconds": "2", "entities.arrow_seconds": "1", "entities.orb_seconds": "3"})
+@test(options={"entities.item_seconds": "5", "entities.arrow_seconds": "1", "entities.orb_seconds": "3"})
 def features_what_lies_about_lies_as_long_as_is_said(srv: Server):
-    """entities.item_seconds, arrow_seconds, orb_seconds: an item is gone after forty ticks, at rest as it is, an arrow after twenty in the
-    ground, an orb after sixty - and not before. (She stands too far off to take any of them.)"""
+    """entities.item_seconds, arrow_seconds, orb_seconds: an item is gone after a hundred ticks, at rest as it is, an arrow after twenty in
+    the ground, an orb after sixty - and not before. (She stands too far off to take any of them.)"""
     a = _features_start(srv, view=3)
     x, y, z = SPAWN[0] + 20, SPAWN[1], SPAWN[2]
     item = _mob(a, "kItem", f'summon item {x} {y} {z} {{Item:{{id:"minecraft:stone",count:1}},OnGround:1b}}')
@@ -449,14 +580,38 @@ def features_what_lies_about_lies_as_long_as_is_said(srv: Server):
     assert there() == (True, True, True), there()
     step_game(a, 10)
     assert there() == (True, True, False), there()
-    step_game(a, 11)
+    step_game(a, 30)
     assert there() == (True, True, False), there()
-    step_game(a, 3)
-    assert there() == (False, True, False), there()
-    step_game(a, 16)
-    assert there() == (False, True, False), there()
     step_game(a, 4)
+    assert there() == (True, False, False), there()
+    step_game(a, 37)
+    assert there() == (True, False, False), there()
+    step_game(a, 3)
     assert there() == (False, False, False), there()
+
+
+@test(options={"entities.item_seconds": "400"})
+def features_an_item_may_lie_longer_than_vanillas(srv: Server):
+    """entities.item_seconds of more than vanilla's three hundred: an item is there after 6100 ticks, and gone after 8000. The one that
+    `/give` shows flying into her lives for a tick (ItemEntity.makeFakeItem), however long the others do."""
+    a = _features_start(srv, view=3)
+    item = _mob(a, "kItem", f'summon item {SPAWN[0] + 20} {SPAWN[1]} {SPAWN[2]} {{Item:{{id:"minecraft:stone",count:1}},OnGround:1b}}')
+
+    def sprint(ticks: int) -> None:
+        mark = len(srv.read_log())
+        srv.console(f"tick sprint {ticks}")
+        srv.wait_log("Sprint completed", timeout=120, since=mark, clients=(a,))
+        a.mark_chat_read()
+        settle(a)
+        a.mark_chat_read()
+
+    said_one(a, "give @s stone 3")
+    step_game(a, 3)
+    assert set(of_type(a, "kItem")) == {item.id}, of_type(a, "kItem")
+    sprint(6100)
+    assert item.id in a.entities
+    sprint(1950)
+    assert item.id not in a.entities
 
 
 @test(options={"entities.push": "false"})
@@ -520,6 +675,24 @@ def features_a_sensor_hears_nothing(srv: Server):
     run_command(a, "kill @e[tag=dies]")
     blocks = step_game(a, 6)
     assert catalyst not in blocks and not a.vibrations, (blocks, a.vibrations)
+
+
+@test(gamemode="survival", options={"world.vibrations": "false"})
+def features_a_shrieker_warns_nobody(srv: Server):
+    """world.vibrations off: who steps on a shrieker that may call a warden is not warned, and it does not shriek; one that shrieked as its
+    world was saved falls silent, and nobody comes. (Each does: a_sculk_shrieker_warns_of_a_warden, warden_comes_up.)"""
+    a = _features_start(srv)
+    at, calls = (8, -60, 14), mc.BLOCK["kSculkShrieker"] - 4    # can_summon: true, false; shrieking: true, false; waterlogged
+    setblock(a, at, "sculk_shrieker[can_summon=true]")
+    a.level_events.clear()
+    got = run_command(a, "tp @s 8.5 -59.5 14.5", ticks=6)["blocks"]
+    assert at not in got and at not in step_game(a, 5) and not [e for e in a.level_events if e[0] == 3007], (got, a.level_events)
+    assert "warning_level: 0" in shown(said_one(a, "data get entity @s warden_spawn_tracker")["with"][1])
+    setblock(a, at, "air")
+    setblock(a, at, "sculk_shrieker[can_summon=true,shrieking=true]{warning_level:4}")
+    setblock(a, at, "air destroy")
+    step_game(a, 10)
+    assert not of_type(a, "kWarden") and mc.EFFECT["kDarkness"] not in a.effects.get(a.entity_id, {}), a.effects
 
 
 # ---------------------------------------------------------------------------- what it costs

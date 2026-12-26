@@ -137,6 +137,7 @@ class Listeners {
     // (Before anything is told: so of a game that is deaf nobody hears anything - the option world.vibrations.)
     bool any() const { return total_ != 0 && !deaf_; }
     void deafen() { deaf_ = true; }
+    bool deaf() const { return deaf_; }  // (of what is told past game_event: who steps on one)
     u32 count(Kind kind) const { return count_[kind]; }
 
     // `radius`: GameEventListener.getListenerRadius (of this version's 8 or 16; sixteen bits of a square bear 181).

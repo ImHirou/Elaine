@@ -291,6 +291,7 @@ void Game::tick_entities() {
         ticked_ = i + 1;  // Entity.commonTick: "tickCount++", before anything of its tick
         if (thinks) {
             if (UNLIKELY(awake_chunks_ != 0) && may_doze(slot, row, *mind)) {
+                idle_for(row, *mind, 1);  // (this tick, in which it could have been gone already)
                 doze(slot);
                 continue;
             }
@@ -653,6 +654,21 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         phys::living_stay(w, kind, m, mvp->body);
     };
     if (mind) {
+        // Nobody asks it what it wants: it is idle for that, and what of it has to come to its end goes on.
+        if (UNLIKELY(!has_.think) && !thought) {
+            idle_for(row, *mind, 1);
+            if (under_way(row, *mind)) {
+                MobTick t = tick_of(slot, row, *mind, kind);
+                go_on(t);
+                if ((row = t.row) == kNone) return;
+                mvp = &movers_[slot];
+                m = motion_of(row);
+                std::copy_n(m.pos, 3, before);
+                as_it_was();
+                if (resizes) resize_body(row, own);
+                wants = true;
+            }
+        }
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
         if (thinks && UNLIKELY((mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
                                 (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) ||

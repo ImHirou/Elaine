@@ -786,11 +786,48 @@ bool Game::despawn_check(u32 slot, u32 row, ai::Mind& m, u32 ticks) {
 //
 // Ours, not vanilla's (the options mobs.awake_within and mobs.think; docs/conventions/mob-ai.md, "Who dozes").
 
-// Whether a mob that rests and thinks may leave that off: nothing has touched it for a while, it is after nobody, and nobody is
-// near.
+// Whether a mob that rests and thinks may leave that off: nothing has touched it for a while, nobody is near, and nothing keeps
+// it awake.
 bool Game::may_doze(u32 slot, u32 row, const ai::Mind& m) {
-    if (static_cast<i32>(static_cast<u32>(entity_tick_) - movers_[slot].awake_until) < 0 || m.target != 0) return false;
-    return !players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake;
+    if (static_cast<i32>(static_cast<u32>(entity_tick_) - movers_[slot].awake_until) < 0) return false;
+    return !players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake && !keeps_awake(row, m);
+}
+
+// Who goes on thinking however far everybody is: who is after somebody; what is tame and free to follow whose it is, who is here
+// (FollowOwnerGoal: from any distance it is put beside them); a raider, for as long as it is of a raid - which asks after it, and
+// whose it is keeps it from being gone; and of whom something has to come to its end.
+bool Game::keeps_awake(u32 row, const ai::Mind& m) {
+    if ((UNLIKELY(m.bits & ai::kHasBrain) ? brain_target(m) : m.target) != 0) return true;
+    if (UNLIKELY(is_a(m, mobs::kClassTamableAnimal)) && is_tame(row) && owner_of(row) != kNone && !kept_from_owner(row))
+        return true;
+    if (UNLIKELY(is_a(m, mobs::kClassRaider)) && raid_id(row) != 0) return true;
+    return under_way(row, m);
+}
+
+// What is counted in a mob's own tick and has to come to its end whoever is about: a creeper's fuse once it is lit, an
+// endermite's two minutes, a trap, a trader's llama - and what a class with hooks says of itself. And one tick of it, of a mob
+// that is not asked what it wants (the option mobs.think); `t.row` is kNone behind it if that was its end.
+bool Game::under_way(u32 row, const ai::Mind& m) const {
+    if (const auto fn = hooks_of(m.type).under_way; UNLIKELY(fn != nullptr)) return fn(*this, row, m);
+    if (is_a(m, mobs::kClassCreeper)) return ents_.monster(row, entity::cold::kIgnited);
+    if (is_a(m, mobs::kClassEndermite)) {
+        const entity::Cold* c = ents_.cold(row);
+        return !(c && (c->bits & entity::cold::kPersistent));
+    }
+    return is_a(m, mobs::kClassAbstractHorse) && horse_under_way(row, m);
+}
+void Game::go_on(MobTick& t) {
+    if (const auto fn = hooks_of(t.mind.type).goes_on; fn != nullptr)
+        fn(t);
+    else if (is_a(t.mind, mobs::kClassCreeper))
+        creeper_tick(t.slot, t.row, t.mind);
+    else if (is_a(t.mind, mobs::kClassEndermite))
+        endermite_ages(t.slot, t.row, t.mind);
+    else if (ents_.type[t.row] == entity_type::kTraderLlama)
+        trader_llama_step(t.row, t.mind);
+    else if (ents_.type[t.row] == entity_type::kSkeletonHorse)
+        skeleton_trap_waits(t.row, t.mind);
+    t.row = ents_.by_slot(t.slot);
 }
 
 void Game::doze(u32 slot) {
@@ -798,32 +835,42 @@ void Game::doze(u32 slot) {
     DCHECK(mv.asleep && mv.dozes == kNone);
     tick_order_[mv.order] = slot | kAsleep;
     mv.dozes = static_cast<u32>(dozing_.size());
-    dozing_.push_back(slot);
+    dozing_.push_back({slot, passes_begun()});
 }
 
-// (rouse's: its entry of the list that ticks is that one's to write.)
+// (rouse's: its entry of the list that ticks is that one's to write. Its mind may have ended by now: stop_ticking.)
 void Game::doze_over(u32 slot) {
     u32& at = movers_[slot].dozes;
+    if (ai::Mind* m = mind_of(slot)) idle_for(ents_.by_slot(slot), *m, passes_begun() - dozing_[at].looked);
     dozing_[at] = dozing_.back();
-    movers_[dozing_[at]].dozes = at;
+    movers_[dozing_[at].slot].dozes = at;
     dozing_.pop_back();
     at = kNone;
 }
 
-// Those that doze, by turns, each once in kDozeTurns ticks or so: is somebody near it by now? If not, what of its tick the
-// world would miss is done for all of them at once: it is idle for that much longer, and may be gone for it (Mob.checkDespawn) -
-// or else the caps would be full of those nobody sees, and none would come where somebody is.
+// Mob.serverAiStep: "++noActionTime", of so many ticks in which nobody asked it. (Of one whose tag says NoAI vanilla does not
+// count: isEffectiveAi.)
+void Game::idle_for(u32 row, ai::Mind& m, u32 ticks) {
+    if (LIKELY(!no_ai(row))) m.no_action_time = java_add(m.no_action_time, static_cast<i32>(ticks));
+}
+
+// Those that doze, by turns, each once in kDozeTurns ticks at the least: is somebody near it by now, or is it needed? If not,
+// what of its ticks the world would miss is done for all that have passed since it was looked at last: it is idle for so much
+// longer, and has had as many draws to be gone for it (Mob.checkDespawn) - or else the caps would be full of those nobody sees,
+// and none would come where somebody is.
 void Game::tend_dozing() {
+    const u32 now = passes_begun();
     for (usize left = (dozing_.size() + kDozeTurns - 1) / kDozeTurns; left > 0 && !dozing_.empty(); --left) {
         if (doze_turn_ >= dozing_.size()) doze_turn_ = 0;
-        const u32 slot = dozing_[doze_turn_], row = ents_.by_slot(slot);
-        if (has_.think && players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake) {
+        const u32 slot = dozing_[doze_turn_].slot, row = ents_.by_slot(slot);
+        ai::Mind& m = *mind_of_slot_[slot];
+        if (has_.think && (players_near(chunk_of(ents_.x[row]), chunk_of(ents_.z[row])).awake || keeps_awake(row, m))) {
             wake(slot);  // (the last of the list has its place in it now, and the next turn)
             continue;
         }
-        ai::Mind& m = *mind_of_slot_[slot];
-        m.no_action_time = java_add(m.no_action_time, static_cast<i32>(kDozeTurns));
-        if (despawn_check(slot, row, m, kDozeTurns)) ++doze_turn_;
+        const u32 passed = now - std::exchange(dozing_[doze_turn_].looked, now);
+        idle_for(row, m, passed);
+        if (despawn_check(slot, row, m, passed)) ++doze_turn_;
     }
 }
 

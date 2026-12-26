@@ -23,7 +23,8 @@ one line, at the place and in the turn the vanilla method has it. `who` is the c
 left out where vanilla says null (a lever's puller is null, a door's is not: read it). The block matters: wool and carpet are
 told of and never heard. It costs one test while nobody in the dimension listens, and a look at a few words of a map while
 nobody listens near. **That one test, `Listeners::any`, is also where a world is deaf** (the option `world.vibrations`: `Listeners::deafen`): the
-listeners are listed as ever and nobody is told anything. So whatever tells a listener past `game_event` - a step on a sensor does - asks it as well.
+listeners are listed as ever and nobody is told anything. So whatever tells a listener past `game_event` asks `Listeners::deaf` as well: a step on a sensor, and all that
+a shrieker does (`try_shriek`, `shrieker_responds`), which a step sets off without a noise.
 
 **Porting a class that calls `gameEvent(`**: post it, and enter in `POSTS` where. The generator stops at a method of the jar
 that is not entered, one that is gone, and one that posts another event than it did. What has no owner here stays entered as

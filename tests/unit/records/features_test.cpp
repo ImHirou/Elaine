@@ -60,7 +60,7 @@ TEST(Features, ANumberOutsideItsEndsIsRefused) {
          std::vector<std::tuple<const char*, const char*, const char*>>{{"mobs.awake_within", "0", "1024"},
                                                                         {"mobs.spawn_every", "1", "400"},
                                                                         {"mobs.caps.monster", "0", "1000"},
-                                                                        {"entities.item_seconds", "1", "1600"},
+                                                                        {"entities.item_seconds", "5", "1600"},
                                                                         {"entities.arrow_seconds", "1", "1600"},
                                                                         {"entities.orb_seconds", "1", "300"},
                                                                         {"network.compression_level", "1", "12"}}) {

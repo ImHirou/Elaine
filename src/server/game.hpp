@@ -224,8 +224,8 @@ class Game {
     struct Tracks;    // what a player is in the middle of, who is credited with a death (server/records/tracks.hpp)
     struct Scores;    // the scoreboard, as a game has it (server/records/scores.hpp)
     friend bool score_holders(cmd::Invocation& in, std::string_view argument, bool wildcard, std::vector<ScoreHolder>& out);
-    struct Gate;     // who may come in, as commands have it (server/commands/access.hpp)
-    struct Borders;  // /worldborder (server/world_border.hpp)
+    struct Gate;        // who may come in, as commands have it (server/commands/access.hpp)
+    struct Borders;     // /worldborder (server/world_border.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     friend struct cmd::Invocation;
 
@@ -1739,9 +1739,15 @@ class Game {
     static constexpr u32 kStaysAwake = 100;  // ticks, from whatever woke it
     static constexpr u32 kDozeTurns = 20;    // ...and in so many each of them is looked at once (tend_dozing)
     bool may_doze(u32 slot, u32 row, const ai::Mind& m);
+    bool keeps_awake(u32 row, const ai::Mind& m);
+    bool under_way(u32 row, const ai::Mind& m) const;
+    void go_on(MobTick& t);
     void doze(u32 slot);
     void doze_over(u32 slot);
+    void idle_for(u32 row, ai::Mind& m, u32 ticks);
     void tend_dozing();
+    // How many passes over the entities have begun, by the lower half: what a mob that dozes has missed is counted by it.
+    u32 passes_begun() const { return static_cast<u32>(next_pass() - 1); }
     // Something reached the mind of a mob and left its body alone - somebody to be after, a noise, what another tells it: it
     // is asked what it wants for a while, wherever it is. (Whatever wakes its body does that too: wake.)
     void stir(u32 slot) {
@@ -2894,6 +2900,8 @@ class Game {
     void llama_spit(MobTick& t, u32 target);
     u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
+    void skeleton_trap_waits(u32 row, ai::Mind& mind);
+    bool horse_under_way(u32 row, const ai::Mind& mind) const;
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
     bool touches_air(const world::Aabb& box) const;
@@ -6379,8 +6387,11 @@ class Game {
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
     u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
-    std::vector<u32> dozing_;             // the slots of those that doze (Mover::dozes: where in it)
-    u32 doze_turn_ = 0;                   // whose turn it is of them (tend_dozing)
+    struct Dozing {
+        u32 slot, looked;  // ...and the last pass that it had a tick in, or was looked at (passes_begun)
+    };
+    std::vector<Dozing> dozing_;  // those that doze (Mover::dozes: where in it)
+    u32 doze_turn_ = 0;           // whose turn it is of them (tend_dozing)
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;
     phys::Scratch phys_scratch_;
