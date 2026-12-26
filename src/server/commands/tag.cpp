@@ -9,6 +9,7 @@
 
 #include "server/commands/assorted.hpp"
 #include "server/commands/lists.hpp"
+#include "server/save/player_data.hpp"
 
 namespace server {
 
@@ -46,10 +47,13 @@ bool Game::Assorted::remove_tag(Game& g, u32 row, std::string_view tag) {
 }
 
 // addTag, removeTag: whom nothing was done to is not counted (ElementType.NON_ZERO).
-void Game::Assorted::change_tags(Invocation& in, const std::vector<u32>& slots, Tally& out) {
+bool Game::Assorted::change_tags(Invocation& in, const std::vector<u32>& slots, Tally& out) {
     Game& g = in.game;
     const bool adds = in.has("add");
     const std::string& tag = in.value("name")->text;
+    // (A command block's line may have a word of sixty-four thousand letters. One that a player's file would not be read with is
+    // nobody's; nor is there a string in a tag that is twice as long.)
+    if (adds && tag.size() > record::kPlayerTagBytes) return in.fail(Text::literal("That tag is too long for this server"));
     for (const u32 slot : slots) {
         const u32 row = g.ents_.by_slot(slot);
         if (row == kNone || !(adds ? add_tag(g, row, tag) : remove_tag(g, row, tag))) continue;
@@ -63,6 +67,7 @@ void Game::Assorted::change_tags(Invocation& in, const std::vector<u32>& slots, 
     out.multiple =
         tr(adds ? "commands.tag.add.success.multiple" : "commands.tag.remove.success.multiple").arg(tag).arg(Text::kHole);
     out.failed = tr(adds ? "commands.tag.add.failed" : "commands.tag.remove.failed");
+    return true;
 }
 
 // listTags. "sendFeedback(source, false, ...)" goes by those that have any, whichever message it says: of whoever has none it is

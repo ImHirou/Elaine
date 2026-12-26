@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <deque>
+#include <limits>
 
 #include <cmath>
 
@@ -422,6 +423,10 @@ bool Registry::add(std::string_view syntax, Level level, Handler run, void* user
                     err = "'" + n.name + "' is registered with another permission level";
                     return false;
                 }
+                if (!first && asks != kAll && nodes_[c].level != asks) {  // (it is there, and had none: it would stay anybody's)
+                    err = "'" + n.name + "' is already there with another permission level";
+                    return false;
+                }
                 next.push_back(c);
             }
         }
@@ -577,13 +582,17 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             const bool f = n.type == Type::kFloat;
             const u32 start = r.at;
             if (!read_double(r, out.number, err, f)) return false;
-            const bool low = n.bounded_min && out.number < (f ? static_cast<double>(static_cast<float>(n.min)) : n.min);
-            const bool big = n.bounded_max && out.number > (f ? static_cast<double>(static_cast<float>(n.max)) : n.max);
+            // "floatArg(min) = floatArg(min, Float.MAX_VALUE)", "floatArg() = floatArg(-Float.MAX_VALUE)": a number of so many
+            // digits that it is infinite is too big, whatever ends were named. (A double's: Double.MAX_VALUE.)
+            const double most = f ? static_cast<double>(std::numeric_limits<float>::max()) : std::numeric_limits<double>::max();
+            const double least_of_it = n.bounded_min ? (f ? static_cast<double>(static_cast<float>(n.min)) : n.min) : -most;
+            const double most_of_it = n.bounded_max ? (f ? static_cast<double>(static_cast<float>(n.max)) : n.max) : most;
+            const bool low = out.number<least_of_it, big = out.number> most_of_it;
             if (low || big) {
                 r.at = start;
                 Text t = Text::translatable(f ? (low ? "argument.float.low" : "argument.float.big")
                                               : (low ? "argument.double.low" : "argument.double.big"));
-                const double bound = low ? n.min : n.max;
+                const double bound = low ? least_of_it : most_of_it;
                 if (f)
                     t.arg(static_cast<float>(bound)).arg(static_cast<float>(out.number));
                 else

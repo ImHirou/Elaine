@@ -696,6 +696,7 @@ void Game::stop_with_the_hub() {
     }
     mail_crossers();  // (what left in a loop that did not end)
     stop_telling_places();
+    Assorted::stop(*this);
     run_last_lines();  // (what they change is the hub's to write: ahead of this game's last word)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);

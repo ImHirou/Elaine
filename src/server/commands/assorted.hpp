@@ -27,7 +27,7 @@ struct Game::Assorted {
     // ---- tag.cpp. Entity.addTag, removeTag: false, it has as many as it may, has it already - or has it not.
     static bool add_tag(Game& g, u32 row, const std::string& tag);
     static bool remove_tag(Game& g, u32 row, std::string_view tag);
-    static void change_tags(cmd::Invocation& in, const std::vector<u32>& slots, Tally& out);
+    static bool change_tags(cmd::Invocation& in, const std::vector<u32>& slots, Tally& out);
     static i32 list_tags(cmd::Invocation& in);
 
     // ---- enchant.cpp. `given`: how many the line named, in every dimension. False: the source has been told why not.
@@ -58,10 +58,14 @@ struct Game::Assorted {
         Uuid who{};            // answer()
         std::string_view key;  // "commands.fetchprofile.name", ".id": what is said of it
         std::string argument;
+        std::string line;  // as it was typed: what is not done when the server stops
     };
     struct Waits {
         std::vector<Question> questions;
         std::vector<std::unique_ptr<Scatter>> spreads;
+        usize next = 0;                  // whose turn it is
+        u64 tick = ~0ull, spent_ns = 0;  // what the spreads of this tick have taken of it
+        bool may_spread(const Game& g);
         Waits();
         ~Waits();  // (spreadplayers.cpp, which knows what a Scatter is)
     };
@@ -69,12 +73,17 @@ struct Game::Assorted {
     // Once a loop while there is any, where the console's lines are run.
     static void tend(Game& g);
     static void tend_spreads(Game& g, Waits& w);
+    static void finish_spread(Game& g, Waits& w, usize i, bool done);
+    // The server stops: whoever waits is told that it is not done, as of any line that does (Game::not_done).
+    static void stop(Game& g);
+    static void stop_spreads(Game& g, Waits& w);
 
     // What Mojang said (null: there is nobody), told to who asked.
     static void answer_question(Game& g, const Question& q, const FullProfile* found);
 
     // Who is told what comes later: the player that the source is now, if it is one - wherever that is by then.
     static Uuid told(const Game& g, const cmd::Source& source);
+    static cmd::Source found_again(Game& g, const cmd::Source& source, const Uuid& who);
     static void answer(Game& g, const cmd::Source& source, const Uuid& who, const text::Text& text, bool success, bool broadcast);
 };
 

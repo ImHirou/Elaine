@@ -309,7 +309,10 @@ def small_spread_waits_for_ground_that_is_not_there(srv: Server):
     """Far from everybody no chunk is in the world: the game goes on until they are, and then the one who asked for it is told and everybody
     is there. One of them comes from the nether: the line's level is where they go."""
     a, b = _small_two(srv)
+    srv.console("op Bob")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
     _small_to_nether(a, b)
+    heard = len(b.chat)
     run_command(a, "summon armor_stand 8.5 -60 11.5 {Tags:[far]}")
     before = len(b.respawns)
     b.order = []
@@ -332,6 +335,62 @@ def small_spread_waits_for_ground_that_is_not_there(srv: Server):
     for x, y, z in there.values():
         assert 5899 <= x <= 6101 and -6101 <= z <= -5899 and y == -60, there
     assert math.dist(*there.values()) > 20 - 1.5, there
+    # The operators are told of it as of any line, however late it is done.
+    pass_ticks((a, b), lambda got: any("spreadplayers.success" in json.dumps(m) for m in b.said(heard)))
+    assert [m["translate"] for m in b.said(heard) if "spreadplayers.success" in json.dumps(m)] == ["chat.type.admin"], b.said(heard)
+
+
+@test()
+def small_spreads_that_wait_beside_each_other(srv: Server):
+    """Two of them wait at once and each is answered; who has left the server meanwhile is sent nowhere, and is counted; where nothing can be
+    stood on it is given up, with vanilla's words, when so many chunks have been looked at in vain."""
+    a, b = _small_two(srv)
+    for i in range(40):
+        a.send("chat_command", mc.mc_str(f"summon armor_stand {i % 8}.5 -60 {10 + i // 8}.5 {{Tags:[s{i % 2}]}}"))
+        if i % 5 == 4:
+            pass_ticks((a, b), lambda got: True)
+    until(a, lambda got: len(of_type(a, "kArmorStand")) == 40, others=(b,))
+    a.mark_chat_read()
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("spreadplayers 6000 6000 4 60 false @e[tag=s0]"))
+    a.send("chat_command", mc.mc_str("spreadplayers -6000 6000 0 60 false Bob"))
+    pass_ticks((a, b), lambda got: True)        # (he is there when the line is read, and not when his place is found - or a moment longer)
+    b.close()
+    pass_ticks((a,), lambda got: len(a.said(mark)) >= 2, ticks=2000)
+    said = sorted(_small_words(m).rsplit(" ", 1)[0] for m in a.said(mark))
+    assert said == ["spreadplayers.success.entities 1 -6000.0 6000.0", "spreadplayers.success.entities 20 6000.0 6000.0"], said
+    until(a, lambda got: len(of_type(a, "kArmorStand")) == 20)
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("spreadplayers 20000 20000 0 9000 under -62 false @e[tag=s1]"))
+    pass_ticks((a,), lambda got: a.said(mark), ticks=4000)
+    assert _small_words(a.said(mark)[0]).startswith("! spreadplayers.failed.entities 20 20000.0 20000.0 "), a.said(mark)
+    assert len(of_type(a, "kArmorStand")) == 20
+
+
+@test()
+def small_what_waits_is_not_done_at_a_stop():
+    """The server stops while a spread looks for ground and Mojang is asked: whoever typed either is told that it is not done, and the log has
+    both by their whole lines."""
+    mock = _SmallMojang()
+    srv = Server(EXE, session_server=mock.url, profile_server=mock.url)
+    try:
+        a, b = _small_two(srv)
+        mock.open.clear()
+        lines = ("fetchprofile name Carol", "spreadplayers 9000 9000 0 9000 under -62 false @s")
+        for line in lines:
+            a.send("chat_command", mc.mc_str(line))
+        pass_ticks((a, b), lambda got, n=[0]: n.append(0) or len(n) > 5)
+        assert srv.stop() == 0, srv.read_log()
+        log = srv.read_log()
+        for line in lines:
+            assert log.count(f"the server stops, and this is not done: /{line}") == 1, (line, log)
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        mock.open.set()
+        if srv:
+            srv.stop()
+        mock.stop()
 
 
 class _SmallMojang(MockSessionServer):
@@ -402,6 +461,30 @@ def small_fetch_a_profile():
         n = len(mock.asked)
         assert _small(a, "fetchprofile name no name at all") == "! fetchprofile.name.failure no name at all" and len(mock.asked) == n
         assert _small_wrong(a, "fetchprofile id Carol") == "! argument.uuid.invalid"
+
+        # ---- many want to know one thing: it is asked once. And she goes to the nether before it is there, where she is told - of a line
+        # of the overworld's and of one that was the nether's from the start.
+        mock.open.clear()
+        for line in ("fetchprofile id 5-5-5-5-5", "execute in minecraft:the_nether run fetchprofile id 5-5-5-5-5", "fetchprofile id 5-5-5-5-5"):
+            a.send("chat_command", mc.mc_str(line))
+        deadline = time.time() + 20
+        while len(mock.asked) == n:
+            assert time.time() < deadline, "nobody was asked"
+            time.sleep(0.01)
+        pass_ticks((a, b), lambda got, n=[0]: n.append(0) or len(n) > 5)
+        cross_over(a, "execute in minecraft:the_nether run tp @s 5.5 70 8.5")
+        a.send("player_loaded")
+        a.mark_chat_read()
+        mark = len(a.chat)
+        mock.open.set()
+        pass_ticks((a, b), lambda got: len(a.said(mark)) >= 3)
+        assert [_small_words(m) for m in a.said(mark)] == ["! fetchprofile.id.failure 00000005-0005-0005-0005-000000000005"] * 3, a.said(mark)
+        assert len(mock.asked) == n + 1, mock.asked[n:]
+        n += 1
+        cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+        a.send("player_loaded")
+        settle(a, b)
+        a.mark_chat_read()
 
         # ---- who stands there, here and in the nether
         def of(name: str) -> tuple:

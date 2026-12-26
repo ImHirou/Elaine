@@ -472,6 +472,18 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_FALSE(read_player(wrong + vi(1025), back)) << "more tags than anybody may have";
     EXPECT_FALSE(read_player(wrong + vi(1) + vi(32768) + Bytes(32768, 'a'), back)) << "one longer than a file holds";
     EXPECT_TRUE(read_player(wrong + vi(1) + vi(32767) + Bytes(32767, 'a'), back));
+    // Whatever a player has come to have, what is written of it can be read: what is more than a file takes is left out.
+    PlayerData odd = d;
+    odd.tags = {std::string(32768, 'b'), std::string(32767, 'c'), "d"};
+    odd.pearls.push_back(pearl);
+    odd.pearls[0].velocity[1] = 10.5;
+    ASSERT_TRUE(read_player(written(odd), back));
+    EXPECT_EQ(back.tags, (std::vector<std::string>{std::string(32767, 'c'), "d"}));
+    ASSERT_EQ(back.pearls.size(), 1u);
+    EXPECT_EQ(back.pearls[0].velocity[1], -1.25);
+    odd.tags.assign(1025, "e");
+    ASSERT_TRUE(read_player(written(odd), back));
+    EXPECT_EQ(back.tags.size(), 1024u);
     // One that nobody hurt says so in a byte - and one that one of the two did, whose hit it was.
     d.hurt_by_player.some = false;
     EXPECT_EQ(written(d).size(), expected.size() - 20);

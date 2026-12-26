@@ -8,11 +8,14 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../nbt_bytes.hpp"
 #include "../temp_dir.hpp"
+#include "base/clock.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/packets.hpp"
 #include "proto/wire.hpp"
@@ -98,6 +101,36 @@ TEST(SmallArguments, ANodeMayAskForMoreThanItsCommand) {
     };
     EXPECT_EQ(nodes(cmd::kAll), 4u);  // the root, random, value, range
     EXPECT_EQ(nodes(cmd::kGamemasters), 6u);
+}
+
+// A node that is there with another level is an error, whichever of the two lines comes first: it would stay anybody's.
+TEST(SmallArguments, ANodeHasOneLevel) {
+    cmd::Registry r;
+    std::string err;
+    EXPECT_TRUE(r.add("a reset <name:word>", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_FALSE(r.add("a @2reset *", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_EQ(err, "'reset' is already there with another permission level");
+    EXPECT_TRUE(r.add("b @2reset *", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_TRUE(r.add("b @2reset again", cmd::kAll, &nothing, nullptr, err));
+    EXPECT_TRUE(r.add("b reset <name:word>", cmd::kAll, &nothing, nullptr, err)) << "(it goes on from what is there)";
+}
+
+// FloatArgumentType, DoubleArgumentType: where no end is named it is the type's own, and what is infinite is past it.
+TEST(SmallArguments, ANumberOfTooManyDigits) {
+    cmd::Registry r;
+    r.add("f <v:float(1)>", cmd::kAll, &nothing);
+    r.add("d <v:double>", cmd::kAll, &nothing);
+    const auto said = [&](const std::string& line) {
+        cmd::Parsed p;
+        r.parse(line, cmd::kAll, p);
+        return p.run ? "ok" : p.error.message.plain() + " @" + std::to_string(p.error.cursor);
+    };
+    EXPECT_EQ(said("f 1" + std::string(40, '0')), "Float must not be more than 3.4028235E38: found Infinity @2");
+    EXPECT_EQ(said("f 1" + std::string(38, '0')), "ok");
+    EXPECT_EQ(said("f -1" + std::string(40, '0')), "Float must not be less than 1.0: found -Infinity @2");
+    EXPECT_EQ(said("d 1" + std::string(400, '0')), "Double must not be more than 1.7976931348623157E308: found Infinity @2");
+    EXPECT_EQ(said("d -1" + std::string(400, '0')), "Double must not be less than -1.7976931348623157E308: found -Infinity @2");
+    EXPECT_EQ(said("d 1" + std::string(300, '0')), "ok");
 }
 
 // The bytes a client is sent of them: the root, "random", its two, the range (its type has no properties) and - with
@@ -353,10 +386,40 @@ TEST(SmallSpread, InPartsItIsTheSame) {
     }
 }
 
-// A range is a float of any size: one that is no number of blocks makes places that are none, and ends all the same.
-TEST(SmallSpread, ARangeMayBeAnyNumber) {
+// Where some time has gone by, the ground is looked at once more: what was built on meanwhile is another height, and who stood
+// where nothing is safe any more finds another place.
+TEST(SmallSpread, TheGroundIsLookedAtOnceMore) {
     Known next;
-    Spread s(3, 0.0f, 0.0f, 5.0f, std::numeric_limits<float>::infinity(), next);
+    Spread s(4, 0.0f, 0.0f, 3.0f, 20.0f, next);
+    ASSERT_EQ(s.run(1'000'000, next, kFlat), Spread::kDone);
+    EXPECT_TRUE(s.look_again(kFlat));
+    EXPECT_EQ(s.run(1'000'000, next, kFlat), Spread::kDone);
+    const std::vector<Spread::Position> was = s.positions();
+    const auto higher = [](const Spread::Position&, Landing& out) {
+        out = {70, true};
+        return true;
+    };
+    EXPECT_TRUE(s.look_again(higher));
+    EXPECT_EQ(s.y(2), 70);
+    const auto flooded = [&](const Spread::Position& p, Landing& out) {
+        out = {71, !(p.x == was[1].x && p.z == was[1].z)};
+        return true;
+    };
+    EXPECT_FALSE(s.look_again(flooded));
+    ASSERT_EQ(s.run(1'000'000, next, flooded), Spread::kDone);
+    EXPECT_NE(s.positions()[1].x, was[1].x);
+    EXPECT_GE(s.nearest(1), 3.0);
+    // ...and where its chunk has gone it is waited for.
+    const auto gone = [](const Spread::Position&, Landing&) { return false; };
+    EXPECT_FALSE(s.look_again(gone));
+    EXPECT_EQ(s.run(1'000'000, next, gone), Spread::kWaits);
+    EXPECT_EQ(s.run(1'000'000, next, kFlat), Spread::kDone);
+}
+
+// A centre is a float of any size: one that is no number of blocks makes places that are none, and ends all the same.
+TEST(SmallSpread, ACentreMayBeAnyNumber) {
+    Known next;
+    Spread s(3, std::numeric_limits<float>::quiet_NaN(), 0.0f, 5.0f, 10.0f, next);
     EXPECT_EQ(s.run(1'000'000'000, next, kFlat), Spread::kDone);
     EXPECT_TRUE(std::isnan(s.positions()[0].x));
 }
@@ -390,6 +453,31 @@ TEST(SmallStopwatches, RunByTheClockAndAreKept) {
     ASSERT_EQ(out.stopwatches.size(), 1u);
     EXPECT_EQ(out.stopwatches[0].id, "a:b");
     EXPECT_GE(out.stopwatches[0].elapsed_ms, 1500);
+}
+
+// Nobody can be asked: everybody who wants to know is told so, once each; a name that is nobody's is answered at once.
+TEST(SmallProfiles, AreAskedForOnceAndAnsweredToEach) {
+    Names names;
+    Profiles profiles(names);
+    profiles.open("http://127.0.0.1:9", "http://127.0.0.1:9");
+    std::shared_ptr<const FullProfile> found = std::make_shared<FullProfile>();
+    const u64 none = profiles.ask("a name of many words");
+    ASSERT_TRUE(profiles.take(none, found));
+    EXPECT_EQ(found, nullptr);
+    EXPECT_FALSE(profiles.take(none, found)) << "an answer is given once";
+    std::vector<u64> asked{profiles.ask(Uuid{1, 2}), profiles.ask(Uuid{1, 2}), profiles.ask("Carol"), profiles.ask("Carol")};
+    const u64 until = base::now_ns() + 30'000'000'000ull;
+    while (!asked.empty()) {
+        ASSERT_LT(base::now_ns(), until);
+        std::erase_if(asked, [&](u64 q) {
+            found = std::make_shared<FullProfile>();
+            if (!profiles.take(q, found)) return false;
+            EXPECT_EQ(found, nullptr);
+            return true;
+        });
+        std::this_thread::yield();
+    }
+    EXPECT_TRUE(profiles.take(profiles.ask(Uuid{1, 2}), found)) << "for some seconds nobody is asked again";
 }
 
 // RandomSequences.reset, setSeedDefaults, clear, createSequence.

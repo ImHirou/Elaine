@@ -3448,8 +3448,7 @@ struct Game::Commands {
         std::vector<u32> slots;
         Assorted::Tally t;
         if (!entities(in, "targets", slots)) return 0;
-        Assorted::change_tags(in, slots, t);
-        return tallied(in, t);
+        return Assorted::change_tags(in, slots, t) ? tallied(in, t) : 0;
     }
     static i32 enchant(Invocation& in) {
         std::vector<u32> slots;

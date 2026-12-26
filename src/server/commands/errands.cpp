@@ -709,6 +709,10 @@ void Game::on_errand(Errand& e) {
                 send_chat(pi, m, e.chat_type, Text::encoded(e.name), e.target.empty() ? nullptr : &target);
                 break;
             }
+            // (Its player has come here since the line was typed: Assorted::found_again.)
+            if (e.source.player != cmd::kNone && e.source.uuid != Uuid{} && player_of(e.source) == kNone)
+                if (const u32 row = ents_.find(e.source.uuid); row < players_.size())
+                    e.source.player = row, e.source.entity = ents_.handle(row);
             const Text message = Text::encoded(e.text);
             if (e.how == Errand::kSuccess)
                 command_success(e.source, message, e.broadcast);

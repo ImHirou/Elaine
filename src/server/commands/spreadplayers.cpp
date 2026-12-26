@@ -4,19 +4,21 @@
 //
 // The line is run by the game of its level, for all it names wherever they are: they are read (Game::selectors_of), not acted
 // on by the games that have them. Who is in this dimension is put there at once; anybody else by a line of the server's own,
-// "tp <uuid> x y z yaw pitch", which is how anybody is sent into another dimension.
+// "tp <uuid> x y z", which is how anybody is sent into another dimension.
 //
 // **Ground that is not in the world.** Vanilla loads or makes each chunk it asks a block of, and stands still for it: seconds,
 // or for ever over an ocean, where each of ten thousand rounds asks for chunks nobody has seen. Here a line that finds all its
 // chunks there is done where it is typed, and its result is what vanilla's is. One that does not asks for them (as many at once
-// as the workers have use for) and waits: the tick goes on, everybody is sent when all of them have a place, and the source is
-// told then. So whoever ran it hears nothing yet, and a command block, `execute store` count it as none. Nor does one line take
-// more of a tick than kBudget, however many it is for.
+// as the workers have use for) and waits: the tick goes on, everybody is sent when all of them have a place - whose ground is
+// looked at once more by then -, and the source is told. So whoever ran it hears nothing yet, and a command block, `execute
+// store` count it as none. Nor do all of these lines together, those that are begun and those that wait, take more of a tick than
+// kNsATick, however many they are for.
 #include "server/commands/spread.hpp"
 
 #include <bit>
 #include <cstdio>
 
+#include "base/clock.hpp"
 #include "base/java_number.hpp"
 #include "item/food.hpp"
 #include "server/commands/assorted.hpp"
@@ -28,9 +30,10 @@ using text::Text;
 
 namespace {
 
-// What all the lines that wait may do in a tick together: positions measured against another (one nanosecond or two each), a
-// column of ground counted as Spread::kColumnCost of them.
-constexpr u64 kBudget = 1'000'000;
+// What all these lines together may have of a tick, by the clock. A slice of it is so many steps of one line (a position measured
+// against another takes four to eight nanoseconds: kSlice is some hundred microseconds), and a row of its positions at the least.
+constexpr u64 kNsATick = 2 * base::kNsPerMs;
+constexpr u64 kSlice = 20'000;
 constexpr usize kMostSpreads = 16;  // that wait at once, in one dimension
 constexpr u32 kAskedAtOnce = 64;    // chunks that are on their way for one of them
 constexpr u64 kWaitsMs = 60'000;    // ...and then the space is as good as too small
@@ -45,11 +48,11 @@ struct Game::Assorted::Scatter {
         Uuid uuid{};
         u32 slot = 0;
         u8 game = 0;
-        float yaw = 0, pitch = 0;
         u32 position = 0;
     };
     cmd::Source source;
     Uuid who{};
+    std::string line;
     std::vector<Target> targets;
     Spread spread;
     i32 max_height;
@@ -57,6 +60,8 @@ struct Game::Assorted::Scatter {
     float x, z;
     u64 until_ms = 0;
     u32 asked = 0;  // chunks, so far
+    bool waited = false;
+    bool idle = false;  // it waits for chunks, in this tick (tend_spreads)
 
     // How many chunks it may have made: vanilla has no bound, and over an ocean makes them until somebody stops the server.
     u32 most() const { return 1024 + 8 * spread.size(); }
@@ -87,12 +92,20 @@ struct Game::Assorted::Scatter {
         return true;
     }
 
-    // On with it. kWaits, kMore: another time.
-    Spread::Step go_on(Game& g, u64 budget) {
-        const Spread::Step step = spread.run(
-            std::max(budget, spread.every()), [&] { return next(g); },
-            [&](const Spread::Position& p, Landing& out) { return ground(g, p, out); });
-        if (step != Spread::kWaits) return step;
+    // On with it, for a slice. kMore: another.
+    Spread::Step slice(Game& g, Waits& w) {
+        const u64 began = base::now_ns();
+        const auto under = [&](const Spread::Position& p, Landing& out) { return ground(g, p, out); };
+        Spread::Step step = spread.run(std::max(kSlice, spread.every()), [&] { return next(g); }, under);
+        // (One that has waited looks once more, for as many as it sends: that is less than sending them is.)
+        if (step == Spread::kDone && waited && !spread.look_again(under)) step = Spread::kMore;
+        if (step == Spread::kWaits) step = ask(g);
+        w.spent_ns += base::now_ns() - began;
+        return step;
+    }
+
+    // kWaits: for chunks, which are asked for. kFailed: that would be more than one line may have.
+    Spread::Step ask(Game& g) {
         // Of it and of those behind it: where they lie now they stay, unless there is nothing to stand on.
         u32 coming = 0;
         for (u32 i = spread.waits_for(); i < spread.size() && coming < kAskedAtOnce; ++i) {
@@ -130,10 +143,9 @@ struct Game::Assorted::Scatter {
                 g.teleport(row, x_, y, z_, 0, g.ents_.yaw[row], g.ents_.pitch[row], true, still);
                 continue;
             }
-            // (Every number with its point: a whole one means the middle of its block. And no exponent, which no line has.)
+            // (Every number with its point: a whole one means the middle of its block. Without a turn it keeps the one it has.)
             char where[512];
-            std::snprintf(where, sizeof where, " %.1f %.1f %.1f %.9f %.9f", x_, y, z_, static_cast<double>(t.yaw),
-                          static_cast<double>(t.pitch));
+            std::snprintf(where, sizeof where, " %.1f %.1f %.1f", x_, y, z_);
             g.run_command(server, "tp " + text::uuid_string(t.uuid) + where);
         }
         const double distance = targets.size() < 2 ? 0.0 : all / static_cast<double>(targets.size());
@@ -155,8 +167,15 @@ struct Game::Assorted::Scatter {
 Game::Assorted::Waits::Waits() = default;
 Game::Assorted::Waits::~Waits() = default;
 
+bool Game::Assorted::Waits::may_spread(const Game& g) {
+    if (tick != g.tick_) tick = g.tick_, spent_ns = 0;
+    return spent_ns < kNsATick;
+}
+
 i32 Game::Assorted::spread(Invocation& in) {
     Game& g = in.game;
+    Waits& w = waits(g);  // (before anything is worked out: a block that says this every tick is told no for nothing)
+    if (w.spreads.size() >= kMostSpreads) return in.fail(Text::literal("Too many lines wait for places to spread somebody to"));
     // Vec2Argument.getVec2: "new Vec2((float) vec3.x, (float) vec3.z)"
     const cmd::Coordinates& center = in.value("center")->coords;
     const float x = static_cast<float>(center.c[0].relative ? center.c[0].value + in.source.x : center.c[0].value);
@@ -181,40 +200,61 @@ i32 Game::Assorted::spread(Invocation& in) {
             position = static_cast<u32>(std::find(seen.begin(), seen.end(), team) - seen.begin());
             if (position == seen.size()) seen.push_back(team);
         }
-        targets.push_back({n.uuid, n.slot, n.game, n.yaw, n.pitch, position});
+        targets.push_back({n.uuid, n.slot, n.game, position});
     }
     const u32 count = static_cast<u32>(teams ? seen.size() : targets.size());
-    auto s = std::make_unique<Scatter>(Scatter{in.source, told(g, in.source), std::move(targets),
+    auto s = std::make_unique<Scatter>(Scatter{in.source, told(g, in.source), std::string(in.input), std::move(targets),
                                                Spread(count, x, z, distance, range, [&] { return Scatter::next(g); }), max_height,
                                                teams, x, z});
-    const Spread::Step step = s->go_on(g, kBudget);
+    Spread::Step step = Spread::kMore;
+    while (step == Spread::kMore && w.may_spread(g)) step = s->slice(g, w);
     if (step == Spread::kDone) {
         in.success(s->placed(g));
         return static_cast<i32>(count);
     }
     if (step == Spread::kFailed) return in.fail(s->failed());
-    std::vector<std::unique_ptr<Scatter>>& waiting = waits(g).spreads;
-    if (waiting.size() >= kMostSpreads) return in.fail(Text::literal("Too many lines wait for places to spread somebody to"));
     s->until_ms = g.tick_ms_ + kWaitsMs;
-    waiting.push_back(std::move(s));
+    s->waited = true;
+    w.spreads.push_back(std::move(s));
     in.failed = true;  // (what it comes to nobody knows yet: counted as none, as every line that waits)
     return 0;
 }
 
+// A slice for each in turn, until the tick's time for them is over or all of them wait; the next tick begins with who comes next.
 void Game::Assorted::tend_spreads(Game& g, Waits& w) {
-    const u64 budget = kBudget / w.spreads.size();
-    for (usize i = 0; i < w.spreads.size();) {
-        Spread::Step step = w.spreads[i]->go_on(g, budget);
-        if ((step == Spread::kWaits || step == Spread::kMore) && g.tick_ms_ >= w.spreads[i]->until_ms) step = Spread::kFailed;
-        if (step == Spread::kWaits || step == Spread::kMore) {
-            ++i;
+    for (const std::unique_ptr<Scatter>& s : w.spreads) s->idle = false;
+    for (usize idle = 0; idle < w.spreads.size() && w.may_spread(g);) {
+        if (w.next >= w.spreads.size()) w.next = 0;
+        Scatter& at = *w.spreads[w.next];
+        if (at.idle) {
+            ++idle, ++w.next;
             continue;
         }
-        const std::unique_ptr<Scatter> s = std::move(w.spreads[i]);
-        w.spreads.erase(w.spreads.begin() + static_cast<std::ptrdiff_t>(i));
-        const bool done = step == Spread::kDone;
-        answer(g, s->source, s->who, done ? s->placed(g) : s->failed(), done, true);
+        idle = 0;
+        const Spread::Step step = at.slice(g, w);
+        if (step == Spread::kDone || step == Spread::kFailed) {
+            finish_spread(g, w, w.next, step == Spread::kDone);
+            continue;
+        }
+        at.idle = step == Spread::kWaits;
+        ++w.next;
     }
+    for (usize i = 0; i < w.spreads.size();)
+        if (g.tick_ms_ >= w.spreads[i]->until_ms)
+            finish_spread(g, w, i, false);
+        else
+            ++i;
+}
+
+void Game::Assorted::finish_spread(Game& g, Waits& w, usize i, bool done) {
+    const std::unique_ptr<Scatter> s = std::move(w.spreads[i]);
+    w.spreads.erase(w.spreads.begin() + static_cast<std::ptrdiff_t>(i));
+    answer(g, s->source, s->who, done ? s->placed(g) : s->failed(), done, true);
+}
+
+void Game::Assorted::stop_spreads(Game& g, Waits& w) {
+    for (const std::unique_ptr<Scatter>& s : w.spreads) g.not_done(found_again(g, s->source, s->who), s->line);
+    w.spreads.clear();
 }
 
 }  // namespace server

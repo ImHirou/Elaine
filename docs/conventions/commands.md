@@ -52,7 +52,8 @@ as `SharedSuggestionProvider.suggest` does. **A command that names somebody who 
 
 **A node that asks for more than its command does** (`ArgumentBuilder.requires` further along a line) is written with the level in front:
 `random value <range:int_range> [@2<sequence:identifier=@random_sequences>]`. Whoever has less has no such node: it is not read, not
-suggested, not in the tree they are sent.
+suggested, not in the tree they are sent. Two lines that share the node say the same level, or one of them none behind the other; else it is an
+error at the start.
 
 **A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
 (`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
@@ -97,14 +98,17 @@ A file each in `server/commands/`, over one header, `assorted.hpp` (`Game::Assor
 - **`/spreadplayers`**: the arithmetic is `spread.hpp`'s, which knows no world and can stop anywhere; whoever changes it runs `SmallSpread.*`. The
   line is run by the game of its level, reads its targets, puts there who is here, and sends the others by a line of its own (`tp <uuid> ...`). Done
   at once if every chunk it asks about is in the world and it is not too much for a tick; else it waits (`Assorted::Waits`, tended where the
-  console's lines are run) for a minute at the most.
+  console's lines are run) for a minute at the most. All of these lines together have two milliseconds of a tick, by the clock
+  (`kNsATick`), those that are begun among them; sixteen wait in a dimension, and the next is refused before it costs anything. One that has
+  waited looks at its ground once more before anybody is sent.
 - **`/fetchprofile`** asks `Shared::profiles()` (`server/profiles.hpp`: a thread each for the session and the profile server, made with the first
-  question, ten minutes and 256 answers kept) and returns 1, as vanilla; the answer is looked for once a loop while one is waited for.
+  question, ten minutes and 256 answers kept, one question for whoever is asked for however many want to know) and returns 1, as vanilla; the answer is looked for once a loop while one is waited for.
 - **Stopwatches** (`stopwatches.hpp`) go by the clock, behind a mutex of their own; how long each has run is in `world.json`.
 
-What comes later than its line is told through `Assorted::answer`, which finds a player who has gone to another dimension meanwhile. Where they
+What comes later than its line is told through `Assorted::answer`, which finds a player who has gone to another dimension meanwhile; what still
+waits when the server stops is said to be not done (`Assorted::stop`). Where they
 differ from vanilla: a spread over chunks that are not there, or of very many, is answered later and counts as no success for a command block or a
 `store`, and is given up as too crowded after a minute, or after 1024 chunks and eight for each place (vanilla stands still, for as long as it takes);
-suggestions of tags are those of this dimension; what Mojang could not be asked is asked again the next time (vanilla remembers "nobody" for ten minutes).
+suggestions of tags are those of this dimension; what Mojang could not be asked is asked again after five seconds (vanilla remembers "nobody" for ten minutes).
 
 Compared by `compare.py records_probe -k small`; scenarios `small_*`; units `Small*`.

@@ -2,6 +2,7 @@
 #include "server/profiles.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
@@ -28,25 +29,30 @@ void Profiles::open(std::string session_server, std::string profile_server) {
 }
 
 template <class Map, class Key>
-bool Profiles::known(Map& map, const Key& key, Found& out) {
-    const auto at = map.find(key);
-    if (at == map.end()) return false;
+Profiles::Look Profiles::look(Map& map, const Key& key, Known*& out) {
     const u64 now = now_ms();
-    if (now - at->second.last_ms >= kKeptMs) {
-        map.erase(at);
-        return false;
+    if (const auto at = map.find(key); at != map.end()) {
+        Known& k = at->second;
+        out = &k;
+        if (k.asked) return kWait;
+        if (now - k.last_ms < (k.outage ? kOutageMs : kKeptMs)) {
+            if (!k.outage) k.last_ms = now;
+            return kThere;
+        }
+    } else {
+        if (map.size() >=
+            kKept) {  // whom nobody has asked for the longest (but who is being asked for: the questions have an end)
+            auto oldest = map.end();
+            for (auto it = map.begin(); it != map.end(); ++it)
+                if (!it->second.asked && (oldest == map.end() || it->second.last_ms < oldest->second.last_ms)) oldest = it;
+            if (oldest != map.end()) map.erase(oldest);
+        }
+        out = &map[key];
     }
-    at->second.last_ms = now;
-    out = at->second.found;
-    return true;
-}
-
-template <class Map, class Key>
-void Profiles::keep(Map& map, const Key& key, Found found) {
-    if (map.size() >= kKept && !map.contains(key))
-        map.erase(std::min_element(map.begin(), map.end(),
-                                   [](const auto& a, const auto& b) { return a.second.last_ms < b.second.last_ms; }));
-    map.insert_or_assign(key, Known{std::move(found), now_ms()});
+    out->asked = true;
+    out->outage = false;
+    out->found = nullptr;
+    return kAsk;
 }
 
 SessionAuth& Profiles::sessions() {
@@ -60,14 +66,11 @@ SessionAuth& Profiles::profiles() {
 }
 
 u64 Profiles::begin() {
-    if (asked_.size() + answers_.size() >= kMostWaiting) return 0;
-    asked_.insert(++questions_);
-    return questions_;
+    if (waiting_ >= kMostWaiting) return 0;
+    ++waiting_;
+    return ++questions_;
 }
-void Profiles::answer(u64 question, Found found) {
-    asked_.erase(question);
-    answers_.insert_or_assign(question, std::move(found));
-}
+void Profiles::answer(u64 question, Found found) { answers_.insert_or_assign(question, std::move(found)); }
 
 bool Profiles::take(u64 question, std::shared_ptr<const FullProfile>& out) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -75,30 +78,40 @@ bool Profiles::take(u64 question, std::shared_ptr<const FullProfile>& out) {
     if (at == answers_.end()) return false;
     out = std::move(at->second);
     answers_.erase(at);
+    --waiting_;
     return true;
 }
 
-// profileCacheById's loader: "sessionService.fetchProfile(profileId, true)". `name`: what was asked for, where it was a name -
-// whose answer this is then too. (What nobody could be asked is not kept as nobody's, as vanilla keeps it for ten minutes: the
-// next who asks may be answered.)
-void Profiles::fetch(u64 question, const Uuid& id, std::string name) {
+void Profiles::settle(Known& known, const Found& found, bool outage) {
+    known.asked = false;
+    known.outage = outage;
+    known.found = found;
+    known.last_ms = now_ms();
+    for (const u64 question : std::exchange(known.waits, {})) answer(question, found);
+}
+void Profiles::settle_name(const std::string& name, const Found& found, bool outage) {
+    if (const auto at = by_name_.find(name); at != by_name_.end()) settle(at->second, found, outage);
+}
+
+// profileCacheById's loader: "sessionService.fetchProfile(profileId, true)".
+void Profiles::fetch(const Uuid& id) {
     SessionAuth* ask;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         ask = &sessions();
     }
     // (Not under the lock: the answer takes it, and may be there before this returns.)
-    ask->fetch_profile(id, [this, question, id, name = std::move(name)](AuthResult&& got) {
+    ask->fetch_profile(id, [this, id](AuthResult&& got) {
         if (got.unavailable)
             LOG_WARN("Couldn't look up profile properties for %s: %s", crypto::uuid_to_string(id).c_str(), got.error.c_str());
         Found found;
         if (got.ok) found = std::make_shared<const FullProfile>(FullProfile{got.uuid, std::move(got.name), std::move(got.props)});
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!got.unavailable) {
-            keep(by_id_, id, found);
-            if (!name.empty()) keep(by_name_, name, found);
-        }
-        answer(question, std::move(found));
+        const auto at = by_id_.find(id);  // (it is there: who is being asked for is not forgotten)
+        if (at == by_id_.end()) return;
+        const std::vector<std::string> names = std::exchange(at->second.names, {});
+        settle(at->second, found, got.unavailable);
+        for (const std::string& name : names) settle_name(name, found, got.unavailable);
     });
 }
 
@@ -106,55 +119,78 @@ u64 Profiles::ask(const Uuid& id) {
     u64 question;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        question = begin();
-        if (question == 0) return 0;
-        if (Found found; known(by_id_, id, found)) {
-            answer(question, std::move(found));
-            return question;
-        }
+        Known* its;
+        const Look what = look(by_id_, id, its);
+        question = its->waits.size() < kMostForOne ? begin() : 0;
+        if (question != 0 && what != kThere) its->waits.push_back(question);
+        if (question != 0 && what == kThere) answer(question, its->found);
+        if (what == kAsk && question == 0) by_id_.erase(id);  // (nobody waits for it: it is not asked for)
+        if (what != kAsk || question == 0) return question;
     }
-    fetch(question, id, {});
+    fetch(id);
     return question;
 }
 
 // fetchByName: "nameToIdCache.get(name).flatMap(nameAndId -> profileCacheById.getUnchecked(nameAndId.id()))" - whom this server
 // knows by that name first, then Mojang. (Vanilla's offline server makes up a UUID for a name that Mojang does not know, and
 // then asks whose that is: nobody's. Here it is nobody's at once.)
-u64 Profiles::ask(std::string_view name) {
+u64 Profiles::ask(std::string_view typed) {
+    const std::string name(typed);
     u64 question;
-    Profile whose;
-    const bool here = valid_name(name) && whose_.cached(name, whose);
-    SessionAuth* ask = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        question = begin();
-        if (question == 0) return 0;
-        Found found;
-        if (!valid_name(name) || known(by_name_, std::string(name), found) || (here && known(by_id_, whose.uuid, found))) {
-            answer(question, std::move(found));
+        if (!valid_name(name)) {
+            question = begin();
+            if (question != 0) answer(question, nullptr);
             return question;
         }
-        if (!here) ask = &profiles();
+        Known* its;
+        const Look what = look(by_name_, name, its);
+        question = its->waits.size() < kMostForOne ? begin() : 0;
+        if (question != 0 && what != kThere) its->waits.push_back(question);
+        if (question != 0 && what == kThere) answer(question, its->found);
+        if (what == kAsk && question == 0) by_name_.erase(name);
+        if (what != kAsk || question == 0) return question;
     }
-    if (here) {
-        fetch(question, whose.uuid, std::string(name));
-        return question;
+    Profile whose;
+    if (whose_.cached(name, whose))
+        whose_is(name, whose.uuid);
+    else
+        find(name);
+    return question;
+}
+
+// The name is this one's: what is known of the UUID is the name's answer, or will be.
+void Profiles::whose_is(const std::string& name, const Uuid& id) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Known* its;
+        const Look what = look(by_id_, id, its);
+        if (what == kThere) return settle_name(name, its->found, its->outage);
+        its->names.push_back(name);
+        if (what == kWait) return;
+    }
+    fetch(id);
+}
+
+void Profiles::find(const std::string& name) {
+    SessionAuth* ask;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ask = &profiles();
     }
     std::string lower(name);  // (CachedUserNameToIdResolver.get: "name.toLowerCase(Locale.ROOT)")
     for (char& c : lower)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    ask->find_profile(std::move(lower), [this, question, name = std::string(name)](AuthResult&& got) {
+    ask->find_profile(std::move(lower), [this, name](AuthResult&& got) {
         if (got.unavailable) LOG_WARN("Mojang could not be asked who %s is: %s", name.c_str(), got.error.c_str());
-        // (An answer about somebody else is none.)
-        if (got.ok && same_name(got.name, name)) {
+        if (got.ok && same_name(got.name, name)) {  // (An answer about somebody else is none.)
             whose_.learnt({got.uuid, got.name});
-            return fetch(question, got.uuid, name);
+            return whose_is(name, got.uuid);
         }
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!got.unavailable) keep(by_name_, name, nullptr);
-        answer(question, nullptr);
+        settle_name(name, nullptr, got.unavailable);
     });
-    return question;
 }
 
 }  // namespace server

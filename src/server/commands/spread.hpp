@@ -130,9 +130,23 @@ class Spread {
                         for (u32 j = 0; j < n; ++j)
                             if (j != i_) nearest_[i_] = java_min(at_[i_].dist(at_[j]), nearest_[i_]);
                     }
-                    return kDone;
+                    return kDone;  // (and again, until look_again() says otherwise)
             }
         }
+    }
+
+    // kDone, and some time has gone by since the first of them was looked at: what is under each now, as setPlayerPositions asks
+    // it once more for each that it sends ("position.getSpawnY(level, maxHeight)"). False: one is not there any more, or is no
+    // ground to stand on - run() goes on from the ground, and looks for another place where it has to.
+    template <class Ground>
+    bool look_again(Ground&& ground) {
+        bool as_it_was = true;
+        for (u32 i = 0; i < at_.size(); ++i) {
+            known_[i] = ground(at_[i], ground_[i]);
+            as_it_was = as_it_was && known_[i] && ground_[i].safe;
+        }
+        if (!as_it_was) phase_ = Phase::kGround, i_ = 0, collided_ = false;
+        return as_it_was;
     }
 
     u64 every() const { return std::max<u64>(at_.size(), kColumnCost); }  // the least a budget may be
@@ -150,7 +164,7 @@ class Spread {
   private:
     enum class Phase : u8 { kApart, kGround, kMeasure };
 
-    // Math.min: a NaN stays one (of a range that is no number of blocks any more: "1" and four hundred noughts).
+    // Math.min: a NaN stays one (of a centre that is no number of blocks: "1" and forty noughts, which is no error of the line).
     static double java_min(double a, double b) { return a != a ? a : b != b ? b : std::min(a, b); }
 
     // Mth.nextDouble(random, min, max): no draw where there is nothing to choose.
