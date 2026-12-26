@@ -18,6 +18,8 @@ namespace server {
 
 using RecipeNumber = u16;
 inline constexpr RecipeNumber kNoRecipe = 0xFFFF;
+// What is said where the option players.recipe_book leaves it out, to whoever asks for it by name.
+inline constexpr std::string_view kNoRecipeBook = "The recipe book is switched off on this server";
 
 // ---- the recipes by their numbers
 // Of a row of the tables that what is made is looked up in (item/recipes.hpp, item/stations.hpp): of what item::craft says

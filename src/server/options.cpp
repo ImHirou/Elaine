@@ -23,9 +23,32 @@ namespace {
 #define FIELD(member) [](Options& o) -> auto& { return o.member; }
 
 constexpr OptionRow kRows[] = {
-    {"dimensions.nether", FIELD(dimensions.nether)},     {"dimensions.end", FIELD(dimensions.end)},
-    {"players.statistics", FIELD(players.statistics)},   {"players.advancements", FIELD(players.advancements)},
+    {"dimensions.nether", FIELD(dimensions.nether)},
+    {"dimensions.end", FIELD(dimensions.end)},
+    {"players.statistics", FIELD(players.statistics)},
+    {"players.advancements", FIELD(players.advancements)},
     {"players.recipe_book", FIELD(players.recipe_book)},
+    {"players.hunger", FIELD(players.hunger)},
+    {"players.join_messages", FIELD(players.join_messages)},
+    {"mobs.think", FIELD(mobs.think)},
+    {"mobs.awake_within", FIELD(mobs.awake_within), 0, 1024},
+    {"mobs.spawn_every", FIELD(mobs.spawn_every), 1, 400},
+    {"mobs.caps.monster", FIELD(mobs.caps.monster), 0, 1000},
+    {"mobs.caps.creature", FIELD(mobs.caps.creature), 0, 1000},
+    {"mobs.caps.ambient", FIELD(mobs.caps.ambient), 0, 1000},
+    {"mobs.caps.axolotls", FIELD(mobs.caps.axolotls), 0, 1000},
+    {"mobs.caps.underground_water_creature", FIELD(mobs.caps.underground_water_creature), 0, 1000},
+    {"mobs.caps.water_creature", FIELD(mobs.caps.water_creature), 0, 1000},
+    {"mobs.caps.water_ambient", FIELD(mobs.caps.water_ambient), 0, 1000},
+    // (An age is kept as a short, which ends at 1638 seconds; and an orb is gone for its client at 300, whatever is said here:
+    // ExperienceOrb.tick, "if (age >= 6000) discard()" on either side.)
+    {"entities.item_seconds", FIELD(entities.item_seconds), 1, 1600},
+    {"entities.arrow_seconds", FIELD(entities.arrow_seconds), 1, 1600},
+    {"entities.orb_seconds", FIELD(entities.orb_seconds), 1, 300},
+    {"entities.push", FIELD(entities.push)},
+    {"world.fluids", FIELD(world.fluids)},
+    {"world.vibrations", FIELD(world.vibrations)},
+    {"network.compression_level", FIELD(network.compression_level), 1, 12},
 };
 #undef FIELD
 

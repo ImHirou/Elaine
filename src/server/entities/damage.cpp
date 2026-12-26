@@ -1747,6 +1747,7 @@ void Game::set_difficulty(Difficulty difficulty) {
 
 // Player.causeFoodExhaustion: not of one nothing hurts (a creative player, a spectator).
 void Game::cause_exhaustion(u32 pi, float amount) {
+    if (UNLIKELY(!has_.hunger)) return;
     Player& p = players_[pi];
     if (p.abilities().flags & Abilities::kInvulnerable) return;
     food_exhaust(p.food, amount);
@@ -1758,6 +1759,15 @@ void Game::cause_exhaustion(u32 pi, float amount) {
 // one that has nothing starves.
 void Game::tick_food(u32 pi) {
     Player& p = players_[pi];
+    if (UNLIKELY(!has_.hunger)) {
+        const float has = health(pi);
+        const bool hurt = has > 0.0f && has < max_health(pi);
+        const bool peace = difficulty_ == Difficulty::kPeaceful && natural_regeneration_ && p.ticks % 20 == 0;
+        const FoodTick tick = fed_tick(p.food, natural_regeneration_, hurt);
+        if (hurt && peace) heal(pi, 1.0f);
+        if (tick.heal > 0.0f) heal(pi, tick.heal);
+        return;
+    }
     if (UNLIKELY(difficulty_ == Difficulty::kPeaceful) && natural_regeneration_) {
         if (food_peaceful(p.food, p.ticks) && health(pi) < max_health(pi)) heal(pi, 1.0f);
     }

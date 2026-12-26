@@ -134,7 +134,9 @@ class Listeners {
         std::vector<u64> came;
     };
 
-    bool any() const { return total_ != 0; }
+    // (Before anything is told: so of a game that is deaf nobody hears anything - the option world.vibrations.)
+    bool any() const { return total_ != 0 && !deaf_; }
+    void deafen() { deaf_ = true; }
     u32 count(Kind kind) const { return count_[kind]; }
 
     // `radius`: GameEventListener.getListenerRadius (of this version's 8 or 16; sixteen bits of a square bear 181).
@@ -300,6 +302,7 @@ class Listeners {
     }
 
     u32 count_[kKinds] = {}, total_ = 0;
+    bool deaf_ = false;
     u64 came_ = 0;
     Field fields_[kKinds];
     std::vector<u32> place_;                                  // of a listener's gadget: which of its section's it is

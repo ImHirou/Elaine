@@ -736,6 +736,7 @@ void Game::tick_arrow(u32 slot, u32 row) {
     Shot& s = shots_[slot];
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
+    w.arrow_life = arrow_life_;
     float rot[2] = {ents_.yaw[row], ents_.pitch[row]};
     const double began[3] = {m.pos[0], m.pos[1], m.pos[2]};
     phys::Flight f;

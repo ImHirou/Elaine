@@ -180,6 +180,37 @@ every 5th tick: control flags Mob.tick: updateControlFlags (Game::update_control
 - **How its jump differs** (`Sniffer.jumpFromGround`: one that jumps while it all but stands is pushed a tenth of a
   block ahead) is a field of `phys::Steer`, set by the class's step (`pushes_off`).
 
+## Who dozes
+
+Ours, and by an option alone (`mobs.awake_within`, `docs/config.md`; off, as vanilla has it, unless somebody says how far): **a mob at rest that is
+further than that from every player is not asked what it wants.** What a tick of the pass does with it is what it does with an armor stand
+that rests: it reads the list's entry and goes on (`Game::doze`: the entry loses `kAsleepThinks`, `Mover::dozes` is its place in
+`dozing_`).
+
+- **Only from rest** (`may_doze`, asked where `think_at_rest` would be): so nobody stops in the middle of a way, in water it has to keep itself up in, in
+  the air, on a lead or on somebody's back, and no state of a mind is left half done - it is what it was, and goes on from there. What never rests,
+  what flies and what swims, never dozes. Nor who has a target; nor anybody for a hundred ticks (`kStaysAwake`, `Mover::awake_until`) after it was made or
+  something woke it. What a mob does of itself in its own thought does not count as that (`tick_entities` puts `awake_until` back): a mob that strolls now and then
+  would never doze.
+- **Who ends it.** Whatever wakes a body (`Game::wake`: a hit, a push, a block beside it, a lead, a teleport, its chunk that stops ticking) ends
+  it too: it has its whole tick again. What reaches a mind and leaves the body alone says **`Game::stir(slot)`**: `set_target`, a noise it hears
+  (`mob_hears`, `tell_mob`), a bell, what a piglin or a hoglin tells the others, who it is to walk to. A new way for one mob, a block or a
+  command to write in another's mind says it too - and says it only where it writes: two that look into each other's minds with every tick would keep each
+  other awake for ever.
+- **Who comes near** is looked for by turns (`tend_dozing`): each of them once in twenty ticks, by the chunk it is in
+  (`Near::awake`, of the same cells as `despawn_check` asks: a chunk, never a distance - so a mob is awake at least as far as was said). Who
+  watches and who is dead count.
+- **What goes by the clock goes on**: an age, a hen's egg (`growing_`, `laying_`), whatever is a stamp of its ticks - it is not `passed_by`, for its chunk
+  ticks. **It may be gone as ever**: the same turn counts the twenty ticks onto `no_action_time` and asks `despawn_check` for so many draws at once, or
+  the caps would be full of those nobody sees. What a class counts down by itself in its tick waits.
+
+**`mobs.think` off** is the same list with everybody on it: a mob still has its mind - what its class keeps, a villager's offers, a
+horse's temper, lies there and is saved from there -, and nothing asks it. `tick_living` moves its body as if it had had its thought and wanted nothing
+(`thinks`), and all that is a mind's is passed over: what its class does before and behind its tick, the sun, what lies by it. (`NoAI` is another thing:
+such a mob is not moved at all.)
+
+Tested by `tests/integration/scenarios/features.py`. A server's own account of its ticks (`--debug`) says how many doze.
+
 ## Where a mind is kept
 
 ```cpp

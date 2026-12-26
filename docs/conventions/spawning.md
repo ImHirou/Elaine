@@ -89,6 +89,10 @@ every chunk of the area       that ticks, has a player within 128 blocks and tic
                                 holds there (spawns_at): a structure's own, or the biome's
 ```
 
+**The options** (`docs/config.md`): `mobs.caps` are `max` above, a category each; their defaults are the jar's, which a unit test holds them to
+(`Features.TheCapsAreTheJars...`). `mobs.spawn_every`: only every so manieth tick has a round, and of the rounds of four hundred ticks the first is that
+of the animals - as often as in vanilla, whatever the number. The time a chunk has been lived in is counted with every tick all the same.
+
 **Whether monsters come is not asked in the tick**: `Game::spawn_enemies_` is `spawn_mobs && spawn_monsters` as they were when that was
 settled last (`MinecraftServer.updateMobSpawningFlags`: as the server starts, by a new difficulty, by the rule `spawn_monsters`) - and not by
 `spawn_mobs`. A world whose difficulty is set while `spawn_mobs` is off, and which has it turned on again, gets its animals and no monster

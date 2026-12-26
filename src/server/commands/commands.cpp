@@ -628,7 +628,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                 // "if (!(e instanceof ServerPlayer player)) return false", then every one that is named has to be as it is asked
                 // for: of one that there is not, "return false".
                 case cmd::Selector::Test::kAdvancements: {
-                    if (!is_player) return false;
+                    if (!is_player || !has_.advancements) return false;  // (where there are none, nobody is as far as asked)
                     const Advancements& has = players_[row].records.advancements;
                     is = std::all_of(t.progress.begin(), t.progress.end(), [&](const cmd::Selector::Test::Progress& p) {
                         return p.number != advancement::kNone &&
@@ -3129,6 +3129,7 @@ struct Game::Commands {
     // was or says how many (ANY).
     static i32 advancements(Invocation& in) {
         Game& g = in.game;
+        if (UNLIKELY(!g.has_.advancements)) return in.fail(Text::literal(advancement::kSwitchedOff));
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
         const bool grant = in.has("grant");
@@ -3278,6 +3279,7 @@ struct Game::Commands {
     // (CommandResponseTracker: NON_ZERO); nothing for anybody is the command's failure.
     static i32 recipe(Invocation& in) {
         Game& g = in.game;
+        if (UNLIKELY(!g.has_.recipe_book)) return in.fail(Text::literal(kNoRecipeBook));
         std::vector<u32> slots;
         if (!players(in, "targets", slots)) return 0;
         RecipeNumber one = kNoRecipe;

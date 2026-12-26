@@ -27,3 +27,6 @@ components are cases in `mob_buckets.cpp`; what is drawn of one that comes by it
 class's hook `to_bucket` adds - how long an axolotl hunts nobody yet; `from_bucket` reads that -, is
 checked as any stack's value is, and one that would not fit leaves its mob where it is. By a hand and by a dispenser:
 `mob_probe -k pickup`.
+
+By the option `world.fluids` nothing flows: `run_fluid_ticks` is not run, and that is all of it. Whatever asks for a fluid's tick asks as ever, so the tick waits
+in its chunk - in the file too - and comes when the option is on again. (What a fluid does by being put beside another - lava that turns to stone - it does.)

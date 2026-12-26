@@ -1967,7 +1967,7 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
         if (!(a.has_last_state && a.last_state == in) && arrow_should_fall(w, m)) {
             arrow_start_falling(m, a, random_float, rng);
-        } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
+        } else if (LIKELY(!a.stays) && ++a.life >= w.arrow_life) {  // tickDespawn
             tick = ArrowTick::kGone;
         }
         ++a.in_ground_time;

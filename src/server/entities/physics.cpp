@@ -23,6 +23,8 @@
 // -> wake_near), a push or a teleport, another entity put where it stands, a player in its box.
 // A chunk that stops ticking wakes the items in it (Game::tend_chunks): at rest or not, nothing
 // is ticked where chunks do not tick.
+// A mob at rest goes on thinking, and that is most of what it costs: by the options one that is
+// far from every player dozes instead, and is passed by like the rest (server/mobs/mobs.cpp, "who dozes").
 //
 // What is NOT here (docs/architecture.md has the reasons):
 //   * a mind: a mob whose type thinks is moved by what its mind wants (server/mobs/mobs.cpp: the thought is
@@ -69,6 +71,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     mv = {};
     mv.kind = mover;
     mv.born = next_pass();
+    mv.awake_until = static_cast<u32>(mv.born) + kStaysAwake;
     mv.order = static_cast<u32>(tick_order_.size());
     tick_order_.push_back(slot);
     // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
@@ -224,7 +227,8 @@ void Game::tick_entities() {
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(!ents_.leads.none())) tick_still_leads();
     if (UNLIKELY(!hung_.empty())) tick_hung();
-    if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
+    if (UNLIKELY(asleep_living_ != 0) && LIKELY(has_.push)) wake_at_players();
+    if (UNLIKELY(!dozing_.empty())) tend_dozing();
     const bool exits = !locals_.empty();  // (whoever is put there within this pass has had its turn in it)
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
@@ -286,8 +290,16 @@ void Game::tick_entities() {
         }
         ticked_ = i + 1;  // Entity.commonTick: "tickCount++", before anything of its tick
         if (thinks) {
-            if (LIKELY(!think_at_rest(slot))) continue;
-            wake(slot);  // the mind moves its body: the rest of this tick is a tick in full
+            if (UNLIKELY(awake_chunks_ != 0) && may_doze(slot, row, *mind)) {
+                doze(slot);
+                continue;
+            }
+            // (What it does of itself is no reason to stay awake: who strolls now and then would never doze.)
+            const u32 until = movers_[slot].awake_until;
+            const bool moves = think_at_rest(slot);
+            movers_[slot].awake_until = until;
+            if (LIKELY(!moves)) continue;
+            rouse(slot);  // the mind moves its body: the rest of this tick is a tick in full
             // (By its slot again: what it hit in its thought may have made or removed entities.)
             if (const u32 now = ents_.by_slot(slot); now != kNone) tick_living(slot, now, true);
         } else {
@@ -501,6 +513,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
     }
     speed_asked(slot, row);
+    // (By the option mobs.think it has none: then all that is a mind's is passed over, as if it had had its thought and wanted
+    // nothing.)
+    const bool thinks = !thought && LIKELY(has_.think);
     if (!thought && UNLIKELY(ents_.sleeping(row))) {  // (server/blocks/beds.cpp)
         tick_lying(slot, movers_[slot].body.first_tick);
         if ((row = ents_.by_slot(slot)) == kNone) return;
@@ -639,9 +654,9 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     };
     if (mind) {
         // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
-        if (!thought && UNLIKELY((mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
-                                  (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) ||
-                                 own_code.before)) {
+        if (thinks && UNLIKELY((mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes &
+                                (mobs::kClassMonster | mobs::kClassSniffer | mobs::kClassStrider)) ||
+                               own_code.before)) {
             if (!mob_before(slot, row, *mind)) return;
             mvp = &movers_[slot];
             // (What a class of its own did there - it moves another way, it is of another size - is so from here on.)
@@ -653,19 +668,18 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
             }
         }
         // (Of one that has thought it was asked before it did: think_at_rest.)
-        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && !thought)
-            mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
+        if (UNLIKELY(kind.water_travel == gp::kWaterSwims) && thinks) mvp->body.wants_to_swim = !put && wants_to_swim(row, *mind);
         fate = begin();
         if (UNLIKELY(kind.water_travel == gp::kWaterSwims || goes != nullptr)) {
             if (goes != nullptr && rides) mvp->body.swimming = false;  // updateSwimming: "&& !isPassenger()"
             ents_.set_shared_flag(row, entity::shared_flag::kSwimming, mvp->body.swimming);
         }
         if (LIKELY(fate == phys::Fate::kStays) && UNLIKELY(driver != kNone)) {
-            if (!thought) ambient_sound(row, *mind);
+            if (thinks) ambient_sound(row, *mind);
             steered();
         } else if (LIKELY(fate == phys::Fate::kStays)) {
             float yaw = ents_.yaw[row];
-            if (!thought) {
+            if (thinks) {
                 ambient_sound(row, *mind);
                 // What a thought does to its mob's velocity - a leap, a blow that throws it back - it does to the
                 // entity's: which is, for the length of the thought, what its base tick left of it.
@@ -794,10 +808,11 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     // snow golem, which is no monster, melts and leaves snow; an iron golem's anger runs out; a camel mends and grazes; lava
     // bears a strider).
     // And of any mob that may: it takes up what lies by it.
-    if (UNLIKELY(mind != nullptr) && UNLIKELY(picks || own_code.after || mobs::kMobs[mobs::kMobOf[mind->type]].burns ||
-                                              (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
-                                               (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem |
-                                                mobs::kClassAbstractHorse | mobs::kClassStrider)))) {
+    if (UNLIKELY(mind != nullptr) && LIKELY(has_.think) &&
+        UNLIKELY(picks || own_code.after || mobs::kMobs[mobs::kMobOf[mind->type]].burns ||
+                 (mobs::kMobs[mobs::kMobOf[mind->type]].classes &
+                  (mobs::kClassMonster | mobs::kClassSnowGolem | mobs::kClassIronGolem | mobs::kClassAbstractHorse |
+                   mobs::kClassStrider)))) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         wants |= mob_after(slot, row, *mind, picks);
         if (UNLIKELY(ents_.by_slot(slot) == kNone)) return;
@@ -842,13 +857,20 @@ void Game::sleep(u32 slot) {
     tick_order_[mv.order] = slot | kAsleep | still;
     ++asleep_;
     asleep_living_ += !item;
+    if (UNLIKELY(!has_.think) && still == kAsleepThinks) doze(slot);
 }
 
 // Something about it or around it changed: it is ticked in full again, from the state it has -
 // which is, to the bit, the one the full ticks would have left it in.
 void Game::wake(u32 slot) {
     if (slot >= movers_.size() || !movers_[slot].asleep) return;
+    rouse(slot);
+    movers_[slot].awake_until = static_cast<u32>(entity_tick_) + kStaysAwake;
+}
+void Game::rouse(u32 slot) {
     Mover& mv = movers_[slot];
+    if (!mv.asleep) return;
+    if (UNLIKELY(mv.dozes != kNone)) doze_over(slot);
     mv.asleep = false;
     mv.patience = 0;
     mv.retry = 0;
@@ -923,8 +945,9 @@ void Game::wake_at_players() {
 bool Game::push_entities(u32 row, float width, float height) {
     // (Of what flies a bat pushes nobody - "pushEntities() {}" -, a parrot no player, and a vex nothing: it has no physics while
     // it ticks, which Entity.push asks of both. But a crowd it is in crams it.)
+    // (And by the option entities.push nobody pushes anybody: no grid is walked.)
     const u8 pushes = gp::kFlight[ents_.type[row]].pushes;
-    if (UNLIKELY(pushes == gp::kPushesNobody)) return false;
+    if (UNLIKELY(pushes == gp::kPushesNobody || !has_.push)) return false;
     // (A player from where its own travel has just taken it: it is put back behind this.)
     double at[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
     if (row < players_.size()) std::copy_n(players_[row].own.at, 3, at);
