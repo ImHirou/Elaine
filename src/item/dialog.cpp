@@ -37,6 +37,12 @@ namespace {
 constexpr Result kOk = Result::kOk, kBad = Result::kInvalid, kNotRead = Result::kUnsupported;
 constexpr i32 kMostWidth = 1024;  // Dialog.WIDTH_CODEC: intRange(1, 1024)
 constexpr i32 kAnyMost = 0x7FFFFFFF;
+// ExtraCodecs.POSITIVE_INT is all that vanilla asks of `columns` - and a client makes an array of that many ints for a last row
+// that is not full (DialogScreen.packControlsIntoColumns, GridLayout.arrangeElements: "new int[maxColumn + 1]"): with 2147483647
+// it is gone. Whoever writes a dialog may open it for somebody else, so here there is an end. (Of the other numbers none is made
+// or counted by: `max_length` and `max_lines` are only compared with, and 2147483647 of either says "no limit"; the widths
+// and heights have ends of vanilla's own.)
+constexpr i32 kMostColumns = 1024;
 
 // Identifier.read: in full, or nothing where it is none.
 std::string identifier_of(std::string_view written) {
@@ -176,6 +182,8 @@ class Reading {
             if (const Tag exit = t.get("exit_action"))
                 if (const Result r = button(exit, "exit_action"); r != kOk) return r;
             if (const Result r = number(t, "columns", 1, kAnyMost, 2); r != kOk) return r;
+            if (const Tag columns = t.get("columns"); columns && columns.as_int() > kMostColumns)
+                return no(kNotRead, "It has more columns than this server lets a client make");
             if (!multi)
                 if (const Result r = number(t, "button_width", 1, kMostWidth, 150); r != kOk) return r;
         }
@@ -316,7 +324,8 @@ class Reading {
             const Tag id = t.get("id"), additions = t.get("additions");
             const std::string name = id.type == nbt::kString ? identifier_of(id.str()) : std::string();
             if (name.empty()) return bad("Not an identifier:", "id");
-            w_.put_string("id", name);
+            // (One that is longer than a string of a tag, now that its namespace is said, is written as nothing: writeUTF("").)
+            w_.put_string("id", name.size() <= nbt::kMaxStringBytes ? std::string_view(name) : std::string_view());
             if (additions) {  // CompoundTag.CODEC: passed on as it is
                 if (additions.type != nbt::kCompound) return bad("Not a compound:", "additions");
                 w_.entry(nbt::kCompound, "additions");

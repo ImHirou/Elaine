@@ -1717,6 +1717,21 @@ TEST(ComponentHash, ComponentsAsTheirCodecsEncodeThem) {
     EXPECT_EQ(component_hash(comp::kLore, "[\"a\",{text:\"b\",bold:true}]"), 0xe50417e1u);
 }
 
+// A text is hashed as its Codec encodes it, whose bytes are booleans - but for what a click hands on, which is a tag type for
+// type (ExtraCodecs.NBT, CompoundTag.CODEC: NbtOps.convertTo, "outOps.createByte(value)"). The numbers: mcproto.py's hash_ops,
+// which has a boolean and a byte for two things.
+TEST(ComponentHash, WhatAClickHandsOnKeepsItsBytes) {
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:{a:2b}}}"), 0xeb7ca5b9u);
+    EXPECT_NE(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:{a:1b}}}"), 0xeb7ca5b9u);
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,bold:1b,click_event:{action:custom,id:a,payload:1b}}"), 0x4ecfe626u);
+    EXPECT_EQ(component_hash(comp::kCustomName, "{text:x,click_event:{action:custom,id:a,payload:[1b,s,{b:0b}]}}"), 0xb7792b59u);
+    EXPECT_EQ(
+        component_hash(comp::kCustomName,
+                       "{text:x,click_event:{action:show_dialog,dialog:{type:notice,title:T,pause:0b,action:{label:G,action:{"
+                       "type:\"dynamic/custom\",id:a,additions:{a:1b}}}}}}"),
+        0x7dea33cau);
+}
+
 TEST(ComponentHash, AHashedPatchNamesAStacksPatch) {
     const u32 held = item::patches().live();
     {

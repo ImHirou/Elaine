@@ -185,7 +185,19 @@ def show_post_effects_stay_with_their_player():
         assert said_one(a, "posteffect clear Bob") == failure(tr("commands.posteffect.clear.failed"))
         settle(b)
         assert b.post_effect_log == [[]], b.post_effect_log
-        # (Two lines in one loop: she writes them together.)
+        # Two changes in one tick - a command block and the one it leads to: he is told once, of both.
+        told = len(b.post_effect_log)
+        x, y, z = int(SPAWN[0]) - 4, int(SPAWN[1]), int(SPAWN[2]) + 4
+        run_command(a, f'setblock {x} {y} {z} command_block[facing=east]{{Command:"posteffect add Bob one"}}')
+        run_command(a, f'setblock {x + 1} {y} {z} chain_command_block[facing=east]{{auto:1b,Command:"posteffect add Bob two"}}')
+        run_command(a, f"setblock {x} {y} {z + 1} redstone_block", ticks=6)
+        settle(b)
+        assert b.post_effect_log[told:] == [["minecraft:one", "minecraft:two"]], b.post_effect_log
+        run_command(a, "posteffect clear Bob")
+        a.mark_chat_read()
+        # (Two lines that she writes together: read in one loop, or in two.)
+        settle(b)
+        told = len(b.post_effect_log)
         mark = len(a.chat)
         a.send_together(("chat_command", mc.mc_str("posteffect add Bob invert")), ("chat_command", mc.mc_str("posteffect add @a a:b/c")))
         settle(a, b)
@@ -193,7 +205,7 @@ def show_post_effects_stay_with_their_player():
                                 tr("commands.posteffect.add.success.multiple", "a:b/c", 2)], a.said(mark)
         both = ["minecraft:invert", "a:b/c"]
         assert b.post_effect_log[-1] == both and a.post_effects == ["a:b/c"], (a.post_effect_log, b.post_effect_log)
-        assert len(b.post_effect_log) in (2, 3), "both lines were read in one tick, or in two"
+        assert b.post_effect_log[told:] in ([both], [both[:1], both]), b.post_effect_log
         assert said_one(a, "posteffect add Bob minecraft:invert") == failure(tr("commands.posteffect.add.failed"))
         assert said_one(a, "posteffect list Bob") == tr("commands.posteffect.list.success", bob, 2, "minecraft:invert,a:b/c")
         assert run_command(a, "posteffect list @a")["said"][0] == failure(tr("argument.player.toomany"))
@@ -252,6 +264,12 @@ def show_dialogs(srv: Server):
     assert said_one(a, "dialog show Nobody quick_actions") == failure(tr("argument.entity.notfound.player"))
     settle(b)
     assert len(b.dialog_log) == 3, b.dialog_log
+    # ---- a score in one stays a score: nobody resolves a dialog's texts.
+    run_command(a, "scoreboard objectives add o dummy")
+    run_command(a, "scoreboard players set Bob o 7")
+    said_one(a, 'dialog show Bob {type:notice,title:{score:{name:"*",objective:"o"}}}')
+    settle(b)
+    assert b.dialog == {"title": {"score": {"name": "*", "objective": "o"}}, "type": "minecraft:notice"}, b.dialog
     # ---- a text that opens one, and a sign: the one is the client's to click, the other the server's.
     shown = {"text": "x", "click_event": {"dialog": "minecraft:server_links", "action": "show_dialog"}}
     run_command(a, 'tellraw @s {text:"x",click_event:{action:"show_dialog",dialog:"server_links"}}')
@@ -265,6 +283,62 @@ def show_dialogs(srv: Server):
         click(a, pos, 2, seq=2 - may)
         collect(a)
         assert a.dialog_log[mark:] == opened, (may, a.dialog_log)
+
+
+@test()
+def show_a_sign_that_tells_the_server_something(srv: Server):
+    """A sign's click event of the type `custom` comes to nothing (MinecraftServer.handleCustomClickAction writes a line of the debug log)
+    and takes the click; what stands on the lines behind it is done all the same."""
+    a, = _show_start(srv, "Alice")
+    pos = (int(SPAWN[0]), int(SPAWN[1]), int(SPAWN[2]) + 2)
+    custom = '{text:"x",click_event:{action:"custom",id:"a:b",payload:{a:1b}}}'
+    run = '{text:"y",click_event:{action:"run_command",command:"title @s actionbar \\"done\\""}}'
+    for seq, (lines, title) in enumerate(((f'{custom},"","",""', None), (f'{custom},{run},"",""', "done")), 1):
+        run_command(a, "setblock %d %d %d air" % pos)
+        run_command(a, "setblock %d %d %d oak_sign[rotation=8]{is_waxed:1b,allow_op_features:1b,front_text:{messages:[%s]}}" % (*pos, lines))
+        mark = len(a.dialog_log)
+        click(a, pos, 2, seq=seq)
+        collect(a)
+        assert a.action_bar == title and a.dialog_log[mark:] == [], (lines, a.action_bar, a.dialog_log)
+
+
+@test()
+def show_no_more_than_a_client_can_take(srv: Server):
+    """What vanilla puts no end to and a client cannot live with is refused, and nobody is sent anything: particles without number, a
+    dialog of two thousand million columns; so is a title that fits no frame, and one post effect too many. A name whose click has an
+    identifier that is too long with its namespace is a stack that everybody can read, with none."""
+    a, b = _show_start(srv, "Alice", "Bob")
+    marks = len(b.particles), len(b.dialog_log), len(b.title_log)
+    assert said_one(a, "particle flame ~ ~ ~ 0 0 0 0 65536") == tr("commands.particle.success", "minecraft:flame")
+    for what, count in (("flame", 65537), ("flame", 2147483647), ("geyser{water_blocks:4}", 10923), ("geyser{water_blocks:64}", 1000)):
+        said = said_one(a, f"particle {what} ~ ~ ~ 0 0 0 0 {count}")
+        assert said == failure("Those are more particles than this server has a client make"), said
+    assert said_one(a, "particle geyser{water_blocks:4} ~ ~ ~ 0 0 0 0 10") == tr("commands.particle.success", "minecraft:geyser")
+    said = run_command(a, "dialog show Bob {type:multi_action,title:T,actions:[{label:A}],columns:2147483647}")["said"]
+    assert said[0]["extra"][0]["translate"] == "argument.resource_or_id.failed_to_parse", said
+    # Nine megabytes of a title: three hundred scores, each shown as thirty thousand letters.
+    run_command(a, "scoreboard objectives add o dummy")
+    run_command(a, "scoreboard players set Bob o 7")
+    run_command(a, 'scoreboard objectives modify o numberformat fixed "' + "x" * 30000 + '"')
+    score = '{score:{name:"*",objective:"o"}}'
+    assert said_one(a, f'title Bob title ["",{",".join([score] * 300)}]') == failure("That text is too large to send")
+    # Sixty-four kilobytes of names: two of thirty thousand letters, and no third.
+    for letter, fits in (("a", True), ("b", True), ("c", False)):
+        said = said_one(a, "posteffect add Bob " + letter * 32000)
+        assert (said == failure(tr("commands.posteffect.add.failed"))) != fits, str(said)[:200]
+    said = said_one(a, "posteffect list Bob")
+    assert said["with"][1] == 2 and len(said["with"][2]) == 2 * 32010 + 1, str(said)[:200]
+    settle(b)
+    assert (len(b.particles), len(b.dialog_log), len(b.title_log)) == (marks[0] + 2, marks[1], marks[2])
+    assert [len(e) for e in b.post_effects] == [32010, 32010]
+    # ---- the name of a stack, as a creative client sends it
+    name = {"text": "x", "click_event": {"action": "custom", "id": "a" * 65530}}
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kStone"], 1, {"kCustomName": mc.nbt(name)}))
+    a.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, b)
+    shown = {"text": "x", "click_event": {"action": "custom", "id": ""}}
+    assert server_menu(a)[36][2]["kCustomName"] == shown, str(server_menu(a)[36])[:200]
+    assert b.entities[a.entity_id].equipment[MAINHAND][2]["kCustomName"] == shown
 
 
 @test()

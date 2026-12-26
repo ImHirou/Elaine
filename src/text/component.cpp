@@ -743,13 +743,15 @@ class Transcoder {
         }
     }
 
-    // Identifier.toString: always with its namespace
+    // Identifier.toString: always with its namespace. One that is too long for a string of a tag with that before it - it was not
+    // without - is written as nothing (NbtIo.StringFallbackDataOutput.writeUTF: 'super.writeUTF("")').
     static void put_identifier(std::string_view name, Tag value, nbt::Writer& w) {
         proto::Identifier id;
         proto::parse_identifier(value.str(), id);
-        u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + id.size()), nbt::kString, name);
-        store_be16(p, static_cast<u16>(id.size()));
-        w.buf().commit(id.put(p + 2));
+        const usize size = id.size() <= nbt::kMaxStringBytes ? id.size() : 0;
+        u8* p = put_tag_header(w.buf().reserve(3 + name.size() + 2 + size), nbt::kString, name);
+        store_be16(p, static_cast<u16>(size));
+        w.buf().commit(size != 0 ? id.put(p + 2) : p + 2);
     }
 
     static u8* put_tag_header(u8* p, nbt::Type type, std::string_view name) {

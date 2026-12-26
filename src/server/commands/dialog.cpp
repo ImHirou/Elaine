@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // /dialog (DialogCommand): a screen that a client shows (item/dialog.hpp says what one is), and that it shows no more. Nothing of
-// it is kept: a client that has one open does with it what the dialog says - it runs a command as if its player had typed it
-// (and asks the player first, where the tree of commands says that not everybody may: the nodes' restricted flag), or sends
-// custom_click_action (server/custom_click.hpp).
+// it is kept: a client that has one open does with it what the dialog says. A button that runs a command comes as chat_command,
+// with the rights of its player and no more - if it comes (ClientPacketListener.sendUnattendedCommand, by which a click in a text
+// goes too): at once where all is well; where the line cannot be read, or not without permissions (the nodes' restricted flag),
+// when the player has said yes; and never where it has a message argument (/msg, /say, /me), which would have to be signed: the
+// player is offered it for the chat box. A button of the type `custom` sends custom_click_action (server/custom_click.hpp).
 #include <memory>
 
 #include "item/dialog.hpp"

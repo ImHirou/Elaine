@@ -16,7 +16,7 @@
 //
 // Not read, and answered kUnsupported: what a text component or a stack in it has that they do not read; a variable whose name
 // has other letters than a to z (Character.isLetterOrDigit knows those of every script); one nested in others deeper than
-// kMostNested.
+// kMostNested; one of more columns than a client can be trusted with (kMostColumns).
 #pragma once
 
 #include <span>

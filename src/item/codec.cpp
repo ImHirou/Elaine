@@ -1808,9 +1808,13 @@ u32 hash_compound(const u8*& p, bool passed, const std::pair<u32, u32>* first = 
     if (first) entries.push_back(*first);
     while (const u8 type = *p++) {
         const u16 len = load_be16(p);
-        const u32 key = hash_string({reinterpret_cast<const char*>(p + 2), len});
+        const std::string_view name{reinterpret_cast<const char*>(p + 2), len};
         p += 2 + len;
-        entries.emplace_back(key, hash_payload(type, p, passed));
+        // What a click hands on is a tag passed on as it is, in a text that is none: ClickEvent.Custom's `payload`
+        // (ExtraCodecs.NBT) and, of a dialog that a click opens, CustomAll's `additions` (CompoundTag.CODEC) - their bytes are
+        // bytes. (By their names: a text is kept as its tag. No Codec has a boolean, or a map with one in it, under either.)
+        const bool handed_on = name == "payload" || name == "additions";
+        entries.emplace_back(hash_string(name), hash_payload(type, p, passed || handed_on));
     }
     std::sort(entries.begin(), entries.end());
     Crc h;

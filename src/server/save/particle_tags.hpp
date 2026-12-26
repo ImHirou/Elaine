@@ -22,7 +22,7 @@ struct Particle {
 };
 
 // `tag` read by the codec into `out`: none, where it answers with an error. False: a particle of a stack with components that
-// this server does not read.
+// this server does not read, or of more water than it lets a client make (kMostWater).
 bool read_particle(nbt::Tag tag, Particle& out);
 // The options of a particle of the type `type` (ParticleType.codec): the entries of `options` beside the type, or none of them
 // where it is no compound. kOk: `out` is that particle; else it is none, and `why` says what is wrong in words of our own.

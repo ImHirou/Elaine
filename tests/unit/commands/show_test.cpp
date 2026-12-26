@@ -193,6 +193,14 @@ TEST(Dialogs, TheOtherTypes) {
               ok({s("title", "T"), s("type", "minecraft:multi_action"), l("actions", 10, {compound({s("label", "A")})})}));
     EXPECT_EQ(dialog("{type:multi_action,title:T,actions:[]}"), kInvalid);
     EXPECT_EQ(dialog("{type:multi_action,title:T,actions:[{label:A}],columns:0}"), kInvalid);
+    // More columns than a client makes and lives: vanilla has no end, here there is one, wherever the dialog comes from.
+    EXPECT_EQ(dialog("{type:multi_action,title:T,actions:[{label:A}],columns:1024}").result, Result::kOk);
+    EXPECT_EQ(dialog("{type:multi_action,title:T,actions:[{label:A}],columns:1025}"), kUnsupported);
+    EXPECT_EQ(dialog("{type:server_links,title:T,columns:2147483647}"), kUnsupported);
+    EXPECT_EQ(dialog("{type:dialog_list,title:T,dialogs:{type:server_links,title:T,columns:1025}}"), kUnsupported);
+    EXPECT_EQ(
+        dialog("{type:notice,title:{text:T,click_event:{action:show_dialog,dialog:{type:server_links,title:T,columns:1025}}}}"),
+        kUnsupported);
     EXPECT_EQ(dialog("{type:server_links,title:T,columns:1,button_width:310}"),
               ok({i("button_width", 310), i("columns", 1), s("title", "T"), s("type", "minecraft:server_links")}));
     EXPECT_EQ(dialog("{type:server_links,title:T,button_width:2000}"), kInvalid);
@@ -238,6 +246,9 @@ TEST(Dialogs, WhatAButtonDoes) {
     EXPECT_EQ(action("{type:\"dynamic/custom\",id:\"a:b\",additions:{a:1}}"),
               does({c("additions", {i("a", 1)}), s("id", "a:b"), s("type", "minecraft:dynamic/custom")}));
     EXPECT_EQ(action("{type:\"dynamic/custom\",id:\"a:b\",additions:1}"), kInvalid);
+    EXPECT_EQ(action("{type:\"dynamic/custom\",id:\"" + std::string(65530, 'a') + "\"}"),
+              does({s("id", ""), s("type", "minecraft:dynamic/custom")}))
+        << "no string of a tag, with its namespace before it";
     EXPECT_EQ(action("{type:\"dynamic/run_command\",template:\"say $(a_1) costs 5$\"}"),
               does({s("template", "say $(a_1) costs 5$"), s("type", "minecraft:dynamic/run_command")}));
     for (const char* wrong : {"say hi", "say $", "say $(a", "say $(a b)"})
@@ -306,6 +317,8 @@ TEST(Dialogs, WhatIsFilledIn) {
           "{type:text,key:k,label:L,initial:abc,max_length:2}", "{type:text,key:k,label:L,max_length:0}",
           "{type:text,key:k,label:L,multiline:{height:513}}", "{type:other,key:k,label:L}", "x"})
         EXPECT_EQ(input(wrong), kInvalid) << wrong;
+    // "No limit" is a number like any other: a client only compares with these two.
+    EXPECT_EQ(input("{type:text,key:k,label:L,max_length:2147483647,multiline:{max_lines:2147483647}}").result, Result::kOk);
     // Thirty-two characters are as long as it may be, and are counted as Java counts them.
     std::string thirty_two;
     for (u32 n = 0; n < 32; ++n) thirty_two += "\xC3\xA9";
@@ -378,6 +391,9 @@ TEST(ParticleArgument, EveryKindOfOptions) {
 }
 
 TEST(ParticleArgument, WhatIsWrongWithOne) {
+    EXPECT_EQ(particle("geyser_plume{water_blocks:64}"), Bytes{10} + be32(64));
+    EXPECT_TRUE(particle_error("geyser{water_blocks:65}").ends_with("make particles of @-1"));
+    EXPECT_TRUE(particle_error("geyser_poof{water_blocks:2147483647,burst_impulse_base:1}").ends_with("make particles of @-1"));
     EXPECT_EQ(particle_error("nothing 1 2 3"), "Unknown particle: minecraft:nothing @7");
     EXPECT_EQ(particle_error("Flame"), "Unknown particle: minecraft: @0");
     for (const char* wrong : {"dust",

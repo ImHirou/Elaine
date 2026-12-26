@@ -121,9 +121,9 @@ Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, doubl
 // version 17 where its bad omen became a raid omen, who sits on its shoulders and for how long it has not slept, and since
 // version 16 what it rode - behind how often a warden's coming was told it, which stands there since version 15, who hurt it,
 // since version 14, and whether it has seen the credits and how long no portal takes it, since version 13.
-Bytes head19(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+Bytes head20(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
-    head[0] = 19;
+    head[0] = 20;
     return head;
 }
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
@@ -190,7 +190,7 @@ TEST(PlayerData, WhoGlidesDoesSoWhenItIsBack) {
     PlayerData d;
     d.glides = true;
     Bytes file = written(d);
-    ASSERT_EQ(file[0], 19);
+    ASSERT_EQ(file[0], 20);
     EXPECT_EQ(file[2], 4);  // (behind the version and the dimension)
     PlayerData back;
     ASSERT_TRUE(read_player(file, back));
@@ -308,7 +308,7 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head19(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head20(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -512,7 +512,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{20, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{21, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 

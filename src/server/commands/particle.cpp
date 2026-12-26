@@ -9,11 +9,28 @@ namespace server {
 using namespace proto;
 using text::Text;
 
+namespace {
+
+// A client makes them all in the frame it is told in (ClientPacketListener.handleParticleEvent: "for (i = 0; i < packet.count();
+// ++i)", into a queue without an end), and keeps 16384 of a kind (ParticleGroup.add): with 2147483647 it is gone. Vanilla sends
+// any number; here there is an end - and of geysers, each of which makes so many more with every tick, for all of those together.
+constexpr i64 kMostParticles = 65536;
+
+i64 particles_made(const cmd::Value& particle, i32 count) {
+    const std::vector<u8>& wire = particle.tag;
+    if (particle_names()[static_cast<u32>(particle.integer)] != "minecraft:geyser" || wire.size() < 4) return count;
+    return static_cast<i64>(count) * (static_cast<i64>(load_be32(wire.data() + wire.size() - 4)) + 2);  // ("waterBlocks + 2")
+}
+
+}  // namespace
+
 i32 Game::Shown::particle(cmd::Invocation& in, const double at[3], const double delta[3], std::span<const u32> viewers) {
     Game& g = in.game;
     const cmd::Value& name = *in.value("name");
     const bool force = in.has("force");
     const float speed = static_cast<float>(in.number("speed"));
+    if (particles_made(name, in.integer("count")) > kMostParticles)
+        return in.fail(Text::literal("Those are more particles than this server has a client make"));
     // "new ClientboundLevelParticlesPacket(particle, overrideLimiter, alwaysShow, x, y, z, (float) xDist, ..., (float) speed,
     // count)": the first is `force`, the second false.
     cb::LevelParticles packet{static_cast<u32>(name.integer),

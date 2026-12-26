@@ -50,6 +50,11 @@ bool colour_of(nbt::Tag t, bool with_alpha, u32& out) {
     out = channel(v[3]) << 24 | channel(v[0]) << 16 | channel(v[1]) << 8 | channel(v[2]);
     return true;
 }
+// ExtraCodecs.POSITIVE_INT is all that vanilla asks of `water_blocks` - and a client that is shown a geyser makes that many
+// plumes and two with every tick of its (GeyserEruptionParticle.tick), each of which is as high. A geyser of the world has four
+// at the most (PotentSulfurBlock.ALLOWED_WATER_BLOCKS_ABOVE).
+constexpr i32 kMostWater = 64;
+
 // ScalableParticleOptionsBase.SCALE: from 0.01 to 4.
 bool scale_of(nbt::Tag t, float& out) {
     if (!t.numeric()) return false;
@@ -200,6 +205,10 @@ item::Verdict read_particle_options(u32 type, nbt::Tag tag, Particle& out, std::
         case fx::kOptionGeyser:
         case fx::kOptionGeyserBase:
             if (!positive("water_blocks", count)) return no("water_blocks");
+            if (count > kMostWater) {
+                why = "'water_blocks' is more than this server lets a client make particles of";
+                return item::Verdict::kUnsupported;
+            }
             wire.int32(static_cast<u32>(count));
             w.put_int("water_blocks", count);
             if (fx::kParticleOptions[type] == fx::kOptionGeyser) break;

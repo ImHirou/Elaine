@@ -376,6 +376,13 @@ TEST(TextComponent, ClicksThatOpenADialogOrTellTheServer) {
     EXPECT_EQ(click({s("action", "custom"), s("id", "b")}), kept({s("action", "custom"), s("id", "minecraft:b")}));
     EXPECT_EQ(click({s("action", "custom"), s("id", "a:b"), l("payload", 3, {be32(1), be32(2)})}),
               kept({l("payload", 3, {be32(1), be32(2)}), s("action", "custom"), s("id", "a:b")}));
+    // Sixty-five thousand letters are a string, and with "minecraft:" before them they are none: it is written as nothing
+    // (NbtIo.StringFallbackDataOutput). A font is a name of the same kind.
+    const std::string most(65535 - 10, 'a'), more(65535 - 9, 'a');
+    EXPECT_EQ(click({s("action", "custom"), s("id", most)}), kept({s("action", "custom"), s("id", "minecraft:" + most)}));
+    EXPECT_EQ(click({s("action", "custom"), s("id", more)}), kept({s("action", "custom"), s("id", "")}));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", most)})), ok(record({s("text", "t"), s("font", "minecraft:" + most)})));
+    EXPECT_EQ(transcode(record({s("text", "t"), s("font", more)})), ok(record({s("text", "t"), s("font", "")})));
     EXPECT_EQ(click({s("action", "custom"), s("id", "A")}), kInvalid);
     EXPECT_EQ(click({s("action", "custom"), i("payload", 1)}), kInvalid);
 }

@@ -73,9 +73,15 @@ near. What is the same for all of them is encoded once (`Shown::send_same`).
   new type, body, input or action is a case there, with a line in `tests/unit/commands/show_test.cpp` and one in the probe.
 - **A player's post effects** are changed by the command alone and told by `send_post_effects`: whole, with the tick they changed in, and
   to whoever joins, comes back or is in a new level, though there be none.
-- What a client makes of a dialog's button is a command that its player types - with that player's rights; it asks first where the tree
-  says that a node is not everybody's (`FLAG_RESTRICTED`) - or `custom_click_action`, which `server/custom_click.hpp` reads as vanilla
-  bounds it and nobody acts on: it is there for plugins.
+- What a client makes of a dialog's button that runs a command, and of a click in a text, is `chat_command`, with its player's rights
+  (`ClientPacketListener.sendUnattendedCommand`): at once where the line is in order; when the player has said yes, where it cannot be
+  read, or not without permissions (`FLAG_RESTRICTED` in the tree); and never where it has a message argument (`/msg`, `/say`, `/me`): that
+  would have to be signed, so the player is offered it for the chat box. A `run_command` on a **sign** is another matter: the server
+  runs it, as a game master. A `custom` button is `custom_click_action`, which `server/custom_click.hpp` reads as vanilla bounds it and
+  nobody acts on: it is there for plugins.
+- **What a client makes or counts by has an end here**, where vanilla has none: `columns` of a dialog (`kMostColumns`), the particles of a line
+  (`kMostParticles`), the water of a geyser (`kMostWater`) - far above what anybody uses, and refused in words of our own. Whoever writes
+  such a thing shows it to somebody else: a new number is looked up in the client's jar first.
 - What is wrong with a particle or a dialog is said in words of our own behind vanilla's key; DataFixerUpper's are not ours to repeat.
 - Compared by `records_probe.py -k show_` (`tools/vanilla/record_steps/show.py`).
 
