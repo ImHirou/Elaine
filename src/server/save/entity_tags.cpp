@@ -56,6 +56,12 @@ u32 sound_event_id(std::string name, u32 otherwise) {
 // BlockState.CODEC (26.3: "Codec.either(BLOCK.byNameCodec(), FULL_CODEC)"): the block's name alone - its default
 // state -, or {id, properties} (StateHolder.codec: a dispatch on "id", then lenientOptionalFieldOf("properties") - a
 // property that is not named, or named wrongly, is the default state's). Not the {Name, Properties} of a chunk's palette.
+u32 entity_type_of(nbt::Tag id) {
+    proto::Identifier name;
+    if (id.type != nbt::kString || !proto::parse_identifier(id.str(), name)) return world::kNoId;
+    return world::find_entity_type(std::string(name.ns) + ":" + std::string(name.path));
+}
+
 bool block_state_of(nbt::Tag state, world::BlockState& out) {
     const nbt::Tag name = state.type == nbt::kCompound ? state.get("id") : state;
     if (name.type != nbt::kString) return false;
@@ -1094,8 +1100,7 @@ u32 Game::summon_with_riders(u32 type, double x, double y, double z, nbt::Tag ta
         if (riders.type != nbt::kList || (gen::riding::kRows[next.type].flags & gen::riding::kCarriesNobody)) continue;
         const usize first = left.size();
         for (const nbt::Tag rider : riders.elements()) {
-            const nbt::Tag id = rider.get("id");
-            const u32 its = id.type == nbt::kString ? world::find_entity_type(nbt::to_utf8(id.str())) : world::kNoId;
+            const u32 its = entity_type_of(rider.get("id"));
             if (its != world::kNoId && world::summonable(its) && can_spawn(its)) left.push_back({rider, its, at});
         }
         std::reverse(left.begin() + static_cast<std::ptrdiff_t>(first), left.end());  // (the first of them is the next)

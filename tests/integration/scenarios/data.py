@@ -33,6 +33,12 @@ def _data_refused(a: Client, line: str, key: str, *args) -> None:
     assert got == failure(tr(key, *args)), (line, got)
 
 
+def _data_misread(a: Client, line: str, key: str) -> None:
+    """A line that is refused as it is read: what is wrong, and where in the line."""
+    said = run_command(a, "data " + line)["said"]
+    assert len(said) == 2 and said[0] == failure(tr(key)), (line, said)
+
+
 UNCHANGED = "commands.data.merge.failed"
 _DATA_STAND = mc._constants("entities.hpp", "armor_stand")
 
@@ -219,7 +225,7 @@ def data_changes_other_entities_that_somebody_sees(srv: Server):
     step_game(a, 1)
     assert item.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kDiamond"], 2), item.data
     _data_changed(a, f"modify {it} Motion set value [0d,1d,0d]")
-    step_game(a, 1)
+    step_game(a, 4)                                                      # (one that is on the ground moves in every fourth tick alone, unless it slides)
     assert item.pos[1] > y + 0.5, item.pos
     _data_changed(a, f"modify {it} Age set value 5995s")
     assert _data_shows(a, it, "Age") == "5995s"
@@ -283,7 +289,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     run_command(a, "setblock 8 -60 10 chest")
     run_command(a, "setblock 9 -60 10 comparator[facing=west]")
     click(a, (8, -60, 10), 1, seq=1)
-    settle(a)
+    step_game(a, 1)
     assert a.window and a.window["type"] == "kGeneric9x3", a.window
     it = "block 8 -60 10"
     assert _data(a, f'merge {it} {{Items:[{{Slot:0b,id:"stone",count:64}},{{Slot:26b,id:"dirt",count:5}}]}}') == \
@@ -292,7 +298,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     assert a.window["slots"][0] == plain("kStone", 64) and a.window["slots"][26] == plain("kDirt", 5), a.window["slots"]
     assert _data_shows(a, "block 9 -60 10", "OutputSignal") == "1"
     _data_changed(a, f"remove {it} Items[{{Slot:0b}}]")
-    settle(a)
+    step_game(a, 1)
     assert a.window["slots"][0] is None and a.window["slots"][26] == plain("kDirt", 5), a.window["slots"]
     close_window(a)
     assert _data_shows(a, it, "Items") == '[{count: 5, Slot: 26b, id: "minecraft:dirt"}]'
@@ -300,7 +306,7 @@ def data_changes_a_block_entity_that_is_open(srv: Server):
     run_command(a, "setblock 10 -60 10 oak_sign")
     told = len(a.block_entity_data)
     _data_changed(a, 'merge block 10 -60 10 {front_text:{messages:["a","b","",""]}}')
-    settle(a)
+    step_game(a, 1)
     assert [t[2]["front_text"]["messages"][:2] for t in a.block_entity_data[told:]] == [["a", "b"]], a.block_entity_data[told:]
     # A furnace that was cold burns from its next tick on.
     run_command(a, "setblock 12 -60 10 furnace")
@@ -323,7 +329,7 @@ def data_refuses(srv: Server):
     _data_refused(a, "merge entity Bob {}", UNCHANGED)
     _data_refused(a, "remove entity Bob Nothing", UNCHANGED)
     _data_refused(a, "remove entity Bob Health", "commands.data.entity.invalid")
-    _data_refused(a, "merge entity @a {Health:3f}", "argument.entity.toomany")
+    _data_misread(a, "merge entity @a {Health:3f}", "argument.entity.toomany")
     _data_refused(a, "merge block 8 -60 12 {a:1}", "commands.data.block.invalid")
     _data_refused(a, "get storage x:y a", "arguments.nbtpath.nothing_found", "a")
     _data_refused(a, "merge entity @e[type=pig,limit=1] {a:1}", "argument.entity.notfound.entity")
@@ -480,7 +486,8 @@ def data_makes_grown_and_moves_out_of_the_wall(srv: Server):
     run_command(a, f"fill {wall} {int(y)} {int(z) - 6} {wall} {int(y) + 3} {int(z) + 6} stone")
     for kind, young, grown, width in (("cow", "Age:-5000", "{Age:0}", 0.9), ("zombie", "IsBaby:1b", "{IsBaby:0b}", 0.6),
                                       ("zoglin", "IsBaby:1b", "{IsBaby:0b}", 1.3964844), ("piglin", "IsBaby:1b,IsImmuneToZombification:1b", "{IsBaby:0b}", 0.6)):
-        run_command(a, f"summon {kind} {wall - width / 2 + 0.1} {y} {z} {{NoAI:1b,{young},Tags:[it]}}")
+        # (No further into it than it is moved: by half of what it has grown, each way - a young zombie is a tenth of a block less wide.)
+        run_command(a, f"summon {kind} {wall - width / 2 + 0.04} {y} {z} {{NoAI:1b,{young},Tags:[it]}}")
         step_game(a, 2)
         it = "entity @e[tag=it,limit=1]"
         _data_changed(a, f"merge {it} {grown}")
