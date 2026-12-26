@@ -262,7 +262,7 @@ struct NamesIn {
     i64 work = 0;  // what all of it comes to, each done once, at the least: as LootWork counts
 
     void operator()(const LootNumber& n) {
-        ++work;
+        work += n.kind != LootNumber::kConstant;
         if (n.kind == LootNumber::kNamed) out.emplace_back(n.whole ? LootRegistry::kInt : LootRegistry::kFloat, n.name);
         for (const LootNumber& t : n.terms) (*this)(t);
         for (const LootCondition& c : n.conditions) (*this)(c);

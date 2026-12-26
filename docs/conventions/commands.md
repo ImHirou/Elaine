@@ -41,7 +41,8 @@ is, what lies in it, and all that setting it sets off, a refusal among it. A cla
 names are `item/slot_range.hpp`; which of them a line means, and what is put into them, `server/items/slot_source.hpp`. **A loot
 table, a condition, a modifier or a number that a line names or writes out** is an argument type of `ResourceOrIdArgument`'s (`loot_table`,
 `loot_predicate`, `loot_modifier`, `int_provider`, `float_provider`; `parse_loot` in `command_args.cpp`): a name is held against what the packs
-and the jar have as it is read, and what is behind it is found when the line runs - by `Game::Tables` (`mining-and-loot.md`, "Tables that are
+and the jar have as it is read (an identifier is looked for first, and may be of digits: a bare `7` or `2.5` is the name of nothing, as in vanilla - a number
+is written `+7`, or out), and what is behind it is found when the line runs - by `Game::Tables` (`mining-and-loot.md`, "Tables that are
 read while the server runs"). What such a value nests is looked at once for each level (a line is read again for every letter of it:
 `command_suggestion`), no deeper than `resource_or_id` lets it; what it costs to carry out is counted down as it is carried out,
 for all that a line asks out of one purse (`Tables::Line`, `LootContext::pay`; `mining-and-loot.md`, "What it may cost"), and a line that comes to the

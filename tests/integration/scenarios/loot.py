@@ -198,6 +198,7 @@ def loot_goes_to_two_dimensions(srv: Server):
     that were. (A stack is counted for each who took it.)"""
     a, b = srv.client(), srv.client()
     join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
     for cl in (a, b):
         cl.send("player_loaded")
     settle(a, b)
@@ -225,14 +226,17 @@ def compute_works_a_number_out(srv: Server):
     """/compute: a number of either kind, exact or rounded, of a context - nothing, a block, somebody -, and what is no number."""
     a = wet_start(srv)
     x, y, z = (int(v) for v in SPAWN)
-    # A bare number is a name to the argument (createGrammar: an identifier first, and one may be of digits): it has to be written out.
+    # A bare number is a name to the argument (createGrammar: an identifier first, and one may be of digits, dots and dashes): it has to be
+    # written so that it is none, or out.
     assert _loot(a, "compute default integer 7") == "! argument.resource_or_id.no_such_element minecraft:7 minecraft:context_int_provider"
+    assert _loot(a, "compute default float 2.5").startswith("! argument.resource_or_id.no_such_element minecraft:2.5 ")
+    assert _loot(a, "compute default integer +7") == "unnamed.exact 7"
     assert _loot(a, "compute default integer {type:constant,value:7}") == "unnamed.exact 7"
     assert _loot(a, "compute default integer {type:add,inputs:[1,2,{type:mul,inputs:[3,4]}]}") == "unnamed.exact 15"
     assert _loot(a, "compute default integer {type:div,left:1,right:0}") == "! unnamed.invalid / by zero"
-    assert _loot(a, "compute default float {type:constant,value:2.5}") == "unnamed.rounded 2.5 2"
-    assert _loot(a, "compute default float {type:constant,value:2.0}") == "unnamed.exact 2"
-    assert _loot(a, "compute default float {type:constant,value:2.5} 10") == "unnamed.rounded 2.5 25"
+    assert _loot(a, "compute default float +2.5") == "unnamed.rounded 2.5 2"
+    assert _loot(a, "compute default float +2.0") == "unnamed.exact 2"
+    assert _loot(a, "compute default float +2.5 10") == "unnamed.rounded 2.5 25"
     assert _loot(a, "compute default float {type:div,left:1,right:0}") == "! unnamed.invalid Infinity"
     assert _loot(a, "compute default float {type:ceil,input:3000000000.0f}") == "unnamed.exact 2147483647"
     assert _loot(a, 'compute default integer "brewing/uses_default"').startswith("! argument.resource_or_id.failed_to_parse ")
@@ -316,49 +320,52 @@ def loot_of_a_mob_goes_by_its_seed_or_its_sequence(srv: Server):
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
 def loot_gives_a_map_when_its_place_is_found(srv: Server):
     """/loot of a table that makes maps: the line is answered when a worker has found where they lead. Each leads to a place of its
-    own - where a map leads to is passed over from then on (skip_existing_chunks) -, two of one roll and the next one too."""
+    own - where a map leads to is passed over from then on (skip_existing_chunks) -, two of one roll and the next one too. And what
+    happens while a line or a chest waits: who typed it leaves, the packs are read anew, the chest goes."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
     a = srv.client()
     stood = join(a, "Alice")["teleport"]["pos"]
     a.send("player_loaded")
-    settle(a)
-    make_op(srv, a, "Alice")
-    run_command(a, "tick freeze")
+    srv.console("op Alice")
+    srv.wait_log("Made Alice a server operator")
     one = "{type:item,name:map,modifier:{type:exploration_map,destination:\"#minecraft:on_treasure_maps\"}}"
 
-    def given(rolls: int) -> None:
-        mark = len(a.chat)
-        a.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:{rolls},entries:[{one}]}}]}}"))
-        for _ in range(2000):
-            settle(a, ticks=1)
-            if len(a.said(mark)) >= 1:
-                break
-        assert [_loot_words(m).split()[0] for m in a.said(mark)] == ["success.multiple" if rolls > 1 else "success.single"], a.said(mark)
+    def loot(rolls: int) -> tuple:
+        return "chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:{rolls},entries:[{one}]}}]}}")
 
-    given(2)
+    def said(answers: int, *packets: tuple) -> list:
+        """What is said when these have been sent - which a worker has to find first, as long as that takes."""
+        pass_ticks((a,), lambda _: True)
+        mark = len(a.chat)
+        for name, body in packets:
+            a.send(name, body)
+        pass_ticks((a,), lambda _: len(a.said(mark)) >= answers, 3000)
+        return sorted(_loot_words(m).split()[0] for m in a.said(mark))
+
+    assert said(1, loot(2)) == ["success.multiple"]
     # Who has gone when the place is found gets nothing, and holds nobody up.
     b = srv.client()
     join(b, "Bob")
     b.send("player_loaded")
-    make_op(srv, b, "Bob")
-    b.send("chat_command", mc.mc_str(f"loot give @s loot {{pools:[{{rolls:1,entries:[{one}]}}]}}"))
-    settle(b)  # (it is read: a search takes longer than this answer, or it has his map)
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    b.send(*loot(1))
+    pass_ticks((b,), lambda _: True)  # (it is read: a search takes longer than this answer, or he has his map)
     b.close()
-    given(1)
-    # The packs are read anew while a line waits, and a chest that waits is gone when it is known where its map leads.
+    assert said(1, loot(1)) == ["success.single"]
+    # The packs are read anew while a line waits.
     _packs_write(srv.world, "loot", {"my/loot_table/map.json": json.dumps({"pools": [{"rolls": 1, "entries": [{
-        "type": "minecraft:item", "name": "minecraft:map", "modifier": {"type": "minecraft:exploration_map", "destination": "#minecraft:on_treasure_maps"}}]}]})})
-    mark = len(a.chat)
-    for line in (f"loot give @s loot {{pools:[{{rolls:1,entries:[{one}]}}]}}", "reload"):
-        a.send("chat_command", mc.mc_str(line))
-    _packs_until(lambda: len(a.said(mark)) >= 2, "the map was given and the packs were read", a)
-    assert sorted(_loot_words(m).split()[0] for m in a.said(mark)) == ["commands.reload.success", "success.single"], a.said(mark)
-    x, y, z = (math.floor(v) for v in stood)
-    chest = (x, y + 3, z)
-    run_command(a, f"setblock {x} {y + 3} {z} chest{{LootTable:'my:map'}}")
-    click(a, chest, 1, seq=1)
-    settle(a)
-    run_command(a, f"setblock {x} {y + 3} {z} air")
-    given(1)
+        "type": "minecraft:item", "name": "minecraft:map",
+        "modifier": {"type": "minecraft:exploration_map", "destination": "#minecraft:on_treasure_maps"}}]}]})})
+    assert said(2, loot(1), ("chat_command", mc.mc_str("reload"))) == ["commands.reload.success", "success.single"]
+    # A chest that is looked into waits; it is gone when it is known where its map leads.
+    chest = tuple(math.floor(v) + d for v, d in zip(stood, (0, 3, 0)))
+    at = "%d %d %d" % chest
+    assert said(1, ("chat_command", mc.mc_str(f"setblock {at} chest{{LootTable:'my:map'}}"))) == ["commands.setblock.success"]
+    assert said(1, clicking(chest, 1, 1), ("chat_command", mc.mc_str(f"setblock {at} air"))) == ["commands.setblock.success"]
+    assert said(1, loot(1)) == ["success.single"]
+    pass_ticks((a,), lambda _: len([s for s in a.slots[36:45] if s]) >= 5)
     maps = [s for s in a.slots[36:45] if s]
     places = [(s[2]["kMapDecorations"]["+"]["x"], s[2]["kMapDecorations"]["+"]["z"]) for s in maps]
     assert len(places) == 5 and len(set(places)) == 5, maps

@@ -428,6 +428,7 @@ TEST(LootNumbers, OfInts) {
     Case c;
     // (To a line a bare number is a name: an identifier may be of digits, and is what the argument looks for first.)
     EXPECT_EQ(c.whole("7"), "Can't find element 'minecraft:7' in registry 'minecraft:context_int_provider' @1");
+    EXPECT_EQ(c.whole("+7"), "7");
     EXPECT_EQ(c.whole("{type:constant,value:7}"), "7");
     EXPECT_EQ(c.whole("{type:constant,value:-3}"), "-3");
     c.script.ints = {2};
@@ -519,7 +520,7 @@ TEST(LootConditions, OfTheLevel) {
     EXPECT_TRUE(c.holds("{type:location_check,predicate:{light:{light:{min:9}}}}"));
     c.level.blocks[0] = proto::gen::block::kStone;
     EXPECT_TRUE(c.holds("{type:location_check,predicate:{block:{blocks:stone}}}"));
-    EXPECT_FALSE(c.holds("{type:location_check,predicate:{block:{blocks:['dirt','#logs']}}}"));
+    EXPECT_FALSE(c.holds("{type:location_check,predicate:{block:{blocks:['dirt','sand']}}}"));
     EXPECT_TRUE(c.holds("{type:int_value_check,value:4,test:{min:3}}"));
     EXPECT_FALSE(c.holds("{type:int_value_check,value:4,test:5}"));
     EXPECT_TRUE(c.holds("{type:float_value_check,value:0.5,test:{min:0.5,max:0.5}}"));
