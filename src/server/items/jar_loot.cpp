@@ -195,8 +195,13 @@ u32 jar_table_of_type(u32 type) {
 }
 
 namespace {
+// Whether a string of that tag is that name: the whole of it, with its length ahead of it - "minecraft:gameplay/fishing" is the
+// beginning of others.
 bool stands_in(std::span<const u8> tag, std::string_view name) {
-    return std::string_view(reinterpret_cast<const char*>(tag.data()), tag.size()).find(name) != std::string_view::npos;
+    const std::string_view all(reinterpret_cast<const char*>(tag.data()), tag.size());
+    for (usize at = all.find(name); at != std::string_view::npos; at = all.find(name, at + 1))
+        if (at >= 2 && static_cast<usize>(tag[at - 2] << 8 | tag[at - 1]) == name.size()) return true;
+    return false;
 }
 }  // namespace
 
@@ -359,13 +364,11 @@ bool loot_problems(const packs::Library& packs, std::vector<std::string>& out) {
     // not asked.
     for (const std::string_view one : packs.gone) {
         const std::string_view name = one.substr(one.find('/') + 1);
-        std::string text{static_cast<char>(name.size() >> 8), static_cast<char>(name.size())};  // (a string, as a tag has it)
-        text += name;
         for (const auto& [kind, which] :
              {std::pair{kTables, LootRegistry::kTable}, std::pair{kPredicates, LootRegistry::kPredicate},
               std::pair{kInts, LootRegistry::kInt}, std::pair{kFloats, LootRegistry::kFloat}})
             for (const Jar::One& o : jar(kind).all) {
-                if (o.name == name || !stands_in(o.tag, text) || gone(&packs, which, o.name)) continue;
+                if (o.name == name || !stands_in(o.tag, name) || gone(&packs, which, o.name)) continue;
                 const bool another = which == LootRegistry::kTable ? packs.loot_table(o.name) != nullptr
                                      : which == LootRegistry::kPredicate
                                          ? packs.predicate(o.name) != nullptr
