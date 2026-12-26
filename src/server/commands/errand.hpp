@@ -49,7 +49,7 @@ struct Errand final : Parcel {
     u8 voice = 0;
     u8 counts = 0;
     // ...and what the line brings along (`/item ... from`): stacks that the coordinator found and changed, once for all that are
-    // given them (Game::Slots::pack).
+    // given them (Game::Slots::pack) - or tags (`/data modify ... from`: Game::DataAccess::sources).
     std::vector<u8> stacks;
     // kActed
     u32 count = 0;

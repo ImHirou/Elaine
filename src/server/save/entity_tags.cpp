@@ -641,8 +641,10 @@ void Game::take_gravity(u32 slot) {
 // the flag: that is not vanilla's NoGravity.)
 void Game::give_gravity(u32 slot) {
     namespace gp = proto::gen::physics;
-    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
+    const bool moves = slot < movers_.size() && movers_[slot].kind != gp::kMoverNone;
+    if (!moves && !is_shot(slot) && !is_cloud(slot) && !is_item_spawner(slot)) return;
     ents_.set_no_gravity(ents_.by_slot(slot), false);
+    if (!moves) return;
     movers_[slot].body.no_gravity = false;
     if (movers_[slot].kind == gp::kMoverArmorStand) movers_[slot].body.no_physics = false;
 }
@@ -786,7 +788,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         v.by_mob = {t.hurt_by, 0, t.has_hurt_by};
         v.by_player = t.hurt_by_player, v.by_player_time = t.hurt_by_player_time;
-        // (Two shorts, which are counted in twenties here: what is below nought is over.)
+        // (Two shorts, of which nothing here counts more than a byte holds: what is below nought is over.)
         v.hurt_time = static_cast<u8>(std::clamp(t.hurt_time, 0, 255)),
         v.death_time = static_cast<u8>(std::clamp(t.death_time, 0, 255));
         // (What nothing ticks has its counters looked at beside the others' ticks from then on, as from a hit: hurt_living. And
@@ -1243,6 +1245,11 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     write_hurt_by(row, w);
     if (const u32 slot = ents_.slot[row]; is_shot(slot)) write_shot_told(slot, w);
     if (const entity::Ref* const lit = tnt_lit_.find(ents_.slot[row])) put_uuid(w, "owner", lit->id);
+    if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kFallingBlock && falling_[slot].hurts) {
+        w.put_byte("HurtEntities", 1);
+        w.put_float("FallHurtAmount", falling_[slot].damage_per_distance);
+        w.put_int("FallHurtMax", falling_[slot].damage_max);
+    }
     if (const u32 slot = ents_.slot[row]; ents_.type[row] == entity_type::kItem && slot < item_of_slot_.size() &&
                                           item_of_slot_[slot] != kNone && !(item_thrower_[item_of_slot_[slot]] == Uuid{}))
         put_uuid(w, "Thrower", item_thrower_[item_of_slot_[slot]]);

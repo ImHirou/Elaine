@@ -12,6 +12,7 @@
 
 #include "base/java_number.hpp"
 #include "entity/tracker.hpp"
+#include "server/entities/leashes.hpp"
 #include "server/mobs/class_hooks.hpp"
 #include "server/mobs/villager.hpp"
 #include "server/save/tag_values.hpp"
@@ -351,7 +352,10 @@ void Game::DataAccess::put(Game& g, u32 slot, const double at[3]) {
     if (entity::is_attached(type)) return g.hung_goes(slot, at[0], at[1], at[2]);
     if (type == entity_type::kShulker) return g.shulker_set_pos(row, at[0], at[1], at[2]);
     if (entity::is_cart(type)) g.carts_.find(slot)->was_somewhere = false;  // "lastKnownPosition = null"
-    g.snap_mob(row, at[0], at[1], at[2]);
+    double there[3] = {at[0], at[1], at[2]};
+    if (type == entity_type::kLeashKnot)  // (BlockAttachedEntity.setPos: in the middle of its block)
+        leash::knot_place({floor_int(at[0]), floor_int(at[1]), floor_int(at[2])}, there);
+    g.snap_mob(row, there[0], there[1], there[2]);
     if (g.is_shot(slot)) {
         g.move_in_target_grid(slot, at[0], at[2]);
         if (UNLIKELY(g.shot_cells_kept_)) g.move_in_shot_cells(slot);
@@ -390,7 +394,12 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
     double v[3];
     if (!doubles_of(tag.get("Motion"), v)) read.motion[0] = read.motion[1] = read.motion[2] = 0.0, read.has_motion = true;
     if (!tag.get("Rotation")) read.yaw = read.pitch = 0.0f, read.has_yaw = read.has_pitch = true;
-    // ItemEntity.readAdditionalSaveData: "if (getItem().isEmpty()) discard()".
+    // ItemEntity.readAdditionalSaveData: "if (getItem().isEmpty()) discard()". (One that was made without a stack is gone with
+    // its first tick, and has none of what an item has here.)
+    if (type == entity_type::kItem && (slot >= g.item_of_slot_.size() || g.item_of_slot_[slot] == kNone)) {
+        why = not_supported("Items that were summoned without a stack");
+        return false;
+    }
     if (type == entity_type::kItem && read.item.empty()) {
         g.remove_entity(slot);
         return true;
@@ -402,6 +411,7 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
     const i32 air = g.ents_.air(row);
     const bool living = entity_type::kInfo[type].living;
 
+    g.tracker_.answers_for(row);  // (what of it has a size is told out of the purse of whoever typed this)
     put(g, slot, at);
     // ---- what a class keeps beside its row (what its maker sets of a tag: Game::make_tagged)
     bool stack_set = false;  // "entityData.set(DATA_ITEM, stack)": another object each time, and told each time
@@ -451,7 +461,7 @@ bool Game::DataAccess::set_entity(Game& g, u32 slot, nbt::Tag tag, Text& why) {
             1u << (entity::is_frame(type) ? u32{gen::entity_data::item_frame::kItem} : u32{gen::entity_data::item_entity::kItem});
     g.ents_.dirty[row] = told;
     g.ents_.flags[row] |= entity::flag::kNeedsSync;  // "needsSync = true"
-    if (living && g.size_of(row).width > entity_type::kInfo[type].width) g.grew_wider(row);
+    if (living) g.grew_wider(row);                   // (or is narrower by now)
     g.wake(slot);
     // Villager.postDataManipulated: "Player tradingPlayer = getTradingPlayer(); if (tradingPlayer != null)
     // updateSpecialPrices(tradingPlayer)".

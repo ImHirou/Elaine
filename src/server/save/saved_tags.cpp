@@ -1512,7 +1512,8 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
     if (c.bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c.bits & cold::kSilent) w.put_byte("Silent", 1);
     // (What stands still because nothing here moves it has the flag too; that is not vanilla's NoGravity.)
-    if ((ents_.flags[row] & entity::flag::kNoGravity) && body) w.put_byte("NoGravity", 1);
+    if ((ents_.flags[row] & entity::flag::kNoGravity) && (body || is_shot(slot) || is_cloud(slot) || is_item_spawner(slot)))
+        w.put_byte("NoGravity", 1);
     if (c.bits & cold::kGlowing) w.put_byte("Glowing", 1);  // "if (hasGlowingTag)": not what an effect makes glow
     if (c.ticks_frozen > 0) w.put_int("TicksFrozen", c.ticks_frozen);
     if (!c.tags.empty()) {

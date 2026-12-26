@@ -4064,7 +4064,7 @@ class Game {
         bool has_beam = false, show_bottom = true;  // EndCrystal's `beam_target` and `ShowBottom`
         i32 beam[3] = {0, 0, 0};
         bool has_cold = false;
-        // Entity.load of one that is in the world (Game::DataAccess::load_entity) and not of one that was just made: it has had
+        // Entity.load of one that is in the world (Game::DataAccess::set_entity) and not of one that was just made: it has had
         // ticks, somebody may see it, and what no tag says of it stays what it is. What it was told as then is not what it is
         // now.
         bool live = false;
@@ -5591,7 +5591,7 @@ class Game {
         bool alive = false;
         bool hurts = false;             // hurtEntities (setHurtsEntities): a stalactite's tip
         float damage_per_distance = 0;  // fallDamagePerDistance
-        i32 damage_max = 0;             // fallDamageMax
+        i32 damage_max = 40;            // fallDamageMax
     };
     void falling_hurts(u32 slot, const double pos[3], world::BlockState on, double distance);
     u32 fall(proto::BlockPos pos, world::BlockState state);
