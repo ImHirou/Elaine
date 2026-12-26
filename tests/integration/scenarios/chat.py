@@ -366,6 +366,7 @@ def chat_commands_are_signed():
         b.command("teammsg go", message="go")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("go", "secure")]] * 2 + [[]]
         c.say("what?")
+        settle(c)       # (whose line is read first is nobody's to say, of two connections)
         b.say("nothing")
         assert [[h[1:] for h in x] for x in _chat_new(a, b, c)] == [[("what?", "secure"), ("nothing", "secure")]] * 3
         # No client signs these, and nobody is held to it.
