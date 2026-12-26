@@ -558,6 +558,13 @@ TEST(Components, StringsAreUtf8OfLimitedLength) {
     EXPECT_EQ(read_value(comp::kPotionContents, potion_named(vi(0xFFFFFFFF))), Verdict::kMalformed);  // a negative length
 }
 
+// A text with a part this server does not read: a shadow's colour in four parts (text/component.hpp says which there are).
+Bytes not_read() {
+    Bytes colour = Bytes{9} + n::str("shadow_color") + Bytes{5} + n::be32(4);
+    for (int part = 0; part < 4; ++part) colour = colour + n::be32(0x3F00'0000);  // 0.5f
+    return n::root(10, n::compound({n::s("text", "x"), colour}));
+}
+
 TEST(Components, NamesAreTextComponents) {
     const Bytes hi = n::root(8, n::str("hi"));
     for (const u32 type : {comp::kCustomName, comp::kItemName}) {
@@ -576,7 +583,7 @@ TEST(Components, NamesAreTextComponents) {
         EXPECT_EQ(read_value(type, n::root(10, n::compound({n::s("color", "red")}))), Verdict::kMalformed);
         EXPECT_EQ(read_value(type, n::root(8, n::be16(1) + Bytes{0x80})), Verdict::kMalformed);  // not modified UTF-8
         // A component with parts this server does not read, and strings it would not write back as they came.
-        EXPECT_EQ(read_value(type, n::root(10, n::compound({n::s("sprite", "x")}))), Verdict::kUnsupported);
+        EXPECT_EQ(read_value(type, not_read()), Verdict::kUnsupported);
         EXPECT_EQ(read_value(type, n::root(8, n::be16(1) + Bytes{0x00})), Verdict::kUnsupported);
     }
     // Nests deeper than vanilla's reader goes.
@@ -602,7 +609,7 @@ TEST(Components, LoreIsAListOfLines) {
     expect_kept(comp::kLore, vi(0), vi(0));
     EXPECT_EQ(read_value(comp::kLore, vi(2) + one), Verdict::kMalformed);  // a line short
     EXPECT_EQ(read_value(comp::kLore, vi(1) + n::root(1, {1})), Verdict::kMalformed);
-    EXPECT_EQ(read_value(comp::kLore, vi(2) + one + n::root(10, n::compound({n::s("sprite", "x")}))), Verdict::kUnsupported);
+    EXPECT_EQ(read_value(comp::kLore, vi(2) + one + not_read()), Verdict::kUnsupported);
     Bytes many = vi(257);
     for (int i = 0; i < 257; ++i) many = many + n::root(8, n::str(""));
     EXPECT_EQ(read_value(comp::kLore, many), Verdict::kMalformed);  // ItemLore: at most 256
@@ -1357,7 +1364,7 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 96u);
+        EXPECT_EQ(read, 97u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||
@@ -1446,11 +1453,11 @@ TEST(ComponentCodec, WhatLiesDeepIsReadOnce) {
     EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2, kDeep / 2 - 1), wire), Verdict::kUnsupported);
     EXPECT_EQ(stored(comp::kContainer, locked(kDeep / 2 - 1, kDeep / 2), wire), Verdict::kUnsupported);
 
-    // An item in a text, whose name is a text that shows an item: four texts, as ever.
-    ASSERT_EQ(stored(comp::kCustomName, names(3, "b"), wire), Verdict::kOk);
+    // An item in a text, whose name is a text that shows an item: twelve texts (text/component.cpp: kMaxLevels).
+    ASSERT_EQ(stored(comp::kCustomName, names(11, "b"), wire), Verdict::kOk);
     EXPECT_EQ(read_value(comp::kCustomName, wire, &again), Verdict::kOk);
     EXPECT_EQ(again, wire);
-    EXPECT_EQ(stored(comp::kCustomName, names(4, "b"), wire), Verdict::kUnsupported);
+    EXPECT_EQ(stored(comp::kCustomName, names(12, "b"), wire), Verdict::kUnsupported);
 }
 
 // A map in a tag that names one thing twenty thousand times, or as many things once: each name was looked for among all of them.

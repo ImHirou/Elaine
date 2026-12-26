@@ -55,7 +55,7 @@ struct Game::Packs {
     static i32 reload(cmd::Invocation& in);
     static i32 schedule(cmd::Invocation& in);
     static i32 schedule_clear(cmd::Invocation& in);
-    // `=@packs_on`, `=@packs_off`, `=@scheduled` of the lines above in Game::fill_commands; false: another's list.
+    // `=@packs_on`, `=@packs_off`, `=@@scheduled` of the lines above in Game::fill_commands; false: another's list.
     static bool suggest(Game& g, std::string_view list, std::vector<std::string>& out);
     // FunctionCommand.SUGGEST_FUNCTION: the tags behind a '#', then the functions.
     static void suggest_functions(Game& g, std::string_view typed, std::vector<std::string>& out);

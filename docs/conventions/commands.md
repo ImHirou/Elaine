@@ -65,7 +65,7 @@ than that.
 
 **What a node suggests from a list the game has** - who is banned, who is no operator yet - is `<targets:profile=@banned>`: the word behind
 the '@' is what `Game::ask_server` is asked by (`Registry::Asked::list`; `Game::Gate::suggest`), and each text is held against what is typed
-as `SharedSuggestionProvider.suggest` does. **A command that names somebody who may not be here** takes a `profile` and asks
+as `SharedSuggestionProvider.suggest` does - or, of a list written `=@@scheduled`, as `suggestResource` does: which of the two is the jar's to say. **A command that names somebody who may not be here** takes a `profile` and asks
 `Game::Gate::profiles`, never the roster (`access.md`, "Names").
 
 **A node that asks for more than its command does** (`ArgumentBuilder.requires` further along a line) is written with the level in front:

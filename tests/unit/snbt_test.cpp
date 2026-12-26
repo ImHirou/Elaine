@@ -679,5 +679,5 @@ TEST(PrettyNbt, OneLine) {
     for (int n = 0; n < 129; ++n) many += "1,";
     many += "]";
     const std::string folded = shown(many);
-    EXPECT_TRUE(folded.ends_with("1B,<...>]")) << folded;
+    EXPECT_TRUE(folded.ends_with("1b,<...>]")) << folded;
 }
