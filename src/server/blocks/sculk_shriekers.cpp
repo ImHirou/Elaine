@@ -98,13 +98,16 @@ void Game::shrieker_stepped_on(u32 row, BlockPos pos) {
 
 // ---------------------------------------------------------------------------- the shriek
 
-// canRespond: one that can summon, in a game that is not peaceful, while the rule spawn_wardens holds.
+// canRespond: one that can summon, in a game that is not peaceful, while the rule spawn_wardens holds. (And of a world that is
+// deaf - the option world.vibrations - none answers, one that shrieked as it was saved neither.)
 bool Game::shrieker_responds(BlockState state) const {
-    return can_summon(state) && difficulty_ != Difficulty::kPeaceful && spawn_wardens_;
+    return can_summon(state) && difficulty_ != Difficulty::kPeaceful && spawn_wardens_ && !listeners_.deaf();
 }
 
-// tryShriek, shriek. One that can answer shrieks only if whoever set it off may be warned.
+// tryShriek, shriek. One that can answer shrieks only if whoever set it off may be warned. (A step on it is no noise that it
+// hears; in a deaf world nobody is warned all the same.)
 void Game::try_shriek(BlockPos pos, u32 pi) {
+    if (UNLIKELY(listeners_.deaf())) return;
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     Ear* ear = ear_at(pos);
     if (!ear || shrieking(state)) return;

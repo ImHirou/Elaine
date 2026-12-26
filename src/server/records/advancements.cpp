@@ -148,7 +148,17 @@ const Advancements::Now& Advancements::fresh() {
     return kFresh;
 }
 
-Advancements::Advancements() : state_(std::make_unique_for_overwrite<State>()) { state_->now = fresh(); }
+Advancements::Advancements() : state_(new State) { state_->now = fresh(); }  // (the times are left as they are)
+
+Advancements::State* Advancements::nobodys() {
+    static const State nothing = [] {
+        State s{};
+        s.now.tab = advancement::kNone;
+        return s;
+    }();
+    return const_cast<State*>(&nothing);  // (who asks is_none() before it writes, writes to none)
+}
+Advancements Advancements::none() { return Advancements(nobodys()); }
 
 void Advancements::listen(u32 criterion) {
     Now& s = state_->now;
@@ -186,6 +196,7 @@ bool Advancements::complete(u32 advancement) const {
 }
 
 Advancements::Award Advancements::award(u32 criterion, i64 now_ms, u32 nth) {
+    if (UNLIKELY(is_none())) return Award::kNothing;  // (of a server without them: whoever asks for one has asked in vain)
     Now& s = state_->now;
     if (has(s.met, criterion)) return Award::kNothing;  // AdvancementProgress.grantProgress
     const u32 a = table::kAdvancementOf[criterion];
@@ -240,8 +251,9 @@ i64 Advancements::came(u32 advancement) const {
 }
 
 bool Advancements::news(News& out) {
-    Now& s = state_->now;
     out.added.clear(), out.removed.clear(), out.progress.clear(), out.came.clear();
+    if (UNLIKELY(is_none())) return false;
+    Now& s = state_->now;
     each_bit(s.trees, 0, [&](u32 t) {  // updateTreeVisibility
         const table::Tree& tree = table::kTrees[t];
         const u16* const nodes = table::kTree + tree.begin;
@@ -289,6 +301,7 @@ bool Advancements::news(News& out) {
 }
 
 bool Advancements::select_tab(u32 advancement) {
+    if (UNLIKELY(is_none())) return false;
     Now& s = state_->now;
     const u16 was = s.tab;
     const bool root = advancement != advancement::kNone && kRows[advancement].parent == advancement::kNone;
@@ -381,6 +394,7 @@ void Advancements::save(base::ByteBuf& out) const {
 }
 
 bool Advancements::load(std::span<const u8> bytes) {
+    if (UNLIKELY(is_none())) return false;
     state_->now = fresh();
     Reader r(bytes);
     const u8 version = r.u8v();
@@ -418,8 +432,17 @@ void Game::note_advancements(u32 pi) {
 // PlayerList.getPlayerAdvancements, of who joins: from here on its criteria are asked for (registerListeners), and what it brings
 // with it is told in its first tick.
 void Game::begin_advancements(u32 pi) {
+    if (UNLIKELY(!has_.advancements)) return;  // (nothing listens, and never will: send_no_advancements)
     players_[pi].listens = players_[pi].records.advancements.listens();
     note_advancements(pi);
+}
+
+// Of a server without them (the option players.advancements) a client is told that once: a first packet with nothing in it, which
+// takes away whatever another server behind the same proxy has told it.
+void Game::send_no_advancements(u32 pi) {
+    Advancements::News nothing;
+    nothing.reset = true;
+    send(pi, UpdateAdvancements{nothing, players_[pi].records.advancements, false});
 }
 
 // PlayerAdvancements.award. What is given for an advancement may award again - a recipe that is new to a player is something that

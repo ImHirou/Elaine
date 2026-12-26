@@ -3,6 +3,8 @@
 // (MinecraftServer.onGameRuleChanged, 26.3).
 #include "server/game_rules.hpp"
 
+#include "base/log.hpp"
+
 #include "server/game.hpp"
 
 namespace server {
@@ -67,6 +69,10 @@ void Game::put_game_rule(u32 rule, i32 value) {
     // (MinecraftServer.onGameRuleChanged: every client is told of it. None does anything with it.)
     if (kGameRules[rule].setting == Setting::kLimitedCrafting)
         broadcast(proto::cb::GameEvent{proto::cb::GameEvent::kLimitedCrafting, value ? 1.0f : 0.0f});
+    if (kGameRules[rule].setting == Setting::kLimitedCrafting && value && !has_.recipe_book && dimension_ == kOverworldDimension)
+        LOG_WARN(
+            "the game rule limited_crafting is on, and there is no recipe book (players.recipe_book): everybody may craft "
+            "everything");
     // (The one rule that a body asks with every tick, however still it is: who rests by what it was is asked again.)
     if (kGameRules[rule].setting == Setting::kMaxEntityCramming)
         for (u32 slot = 0; slot < movers_.size(); ++slot) wake(slot);

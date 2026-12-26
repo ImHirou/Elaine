@@ -174,6 +174,11 @@ cb::SetDefaultSpawnPosition Game::spawn_position(BlockPos at) const {
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
            const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
     : s_(s),
+      has_(s.options),
+      item_life_(i64{s.options.entities.item_seconds} * 20),
+      arrow_life_(s.options.entities.arrow_seconds * 20),
+      orb_life_(s.options.entities.orb_seconds * 20),
+      awake_chunks_((s.options.mobs.awake_within + 15) / 16),
       reactors_(reactors),
       workers_(workers),
       info_(world),
@@ -227,6 +232,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     for (u32 rule = 0; rule < kGameRuleCount; ++rule)
         if (world.kept.rules.has[rule]) put_game_rule(rule, world.kept.rules.value[rule]);
     update_mob_spawning_flags();
+    if (!s.options.world.vibrations) listeners_.deafen();
     look_at_the_date();
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
@@ -384,7 +390,8 @@ void Game::run() {
             world_.set_time(++time_);
             handling_tick_ = true;
             run_block_ticks();
-            run_fluid_ticks();
+            // (By the option world.fluids nothing flows: what asked for its tick waits for it, in its chunk's file too.)
+            if (LIKELY(has_.fluids)) run_fluid_ticks();
             tick_raids();                                     // ("if (runs) raids.tick(this)", ahead of the chunks')
             if (UNLIKELY(!tickets_.empty())) tend_tickets();  // (ServerChunkCache.tick: "purge")
             tick_thunder();        // (ServerChunkCache.tickSpawningChunk: lightning, ahead of a chunk's mobs)
@@ -503,7 +510,7 @@ void Game::run() {
                 "flush, %.3f ms block ticks; "
                 "%.1f KiB/tick sent; %zu players, %u entities (%u at rest), %zu chunks (%zu on their way, %zu to be written, "
                 "%zu with random ticks to run), %llu scheduled ticks, %.1f MiB of world, %.1f MiB of chunks half made and %u "
-                "tasks out that make more",
+                "tasks out that make more; %zu mobs doze",
                 dim_.thread, static_cast<double>(busy_ns) / kStatsEvery / 1e6, static_cast<double>(worst_ns) / 1e6,
                 static_cast<double>(track_ns) / kStatsEvery / 1e6, static_cast<double>(move_ns) / kStatsEvery / 1e6,
                 static_cast<double>(flush_ns) / kStatsEvery / 1e6, static_cast<double>(block_ns) / kStatsEvery / 1e6,
@@ -513,7 +520,7 @@ void Game::run() {
                 static_cast<double>(world_.memory_bytes()) / (1024.0 * 1024.0),
                 static_cast<double>(world_.store().generation() ? world_.store().generation()->kept_bytes() : 0) /
                     (1024.0 * 1024.0),
-                world_.store().generation() ? world_.store().generation()->running() : 0u);
+                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size());
             busy_ns = worst_ns = track_ns = move_ns = flush_ns = block_ns = sent_bytes = 0;
         }
 
@@ -1104,6 +1111,7 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
 void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     const u32 ri = t.conn.reactor, seat = t.seat;
     Player made;
+    if (UNLIKELY(!has_.advancements)) made.records.advancements = Advancements::none();
     made.reactor = ri;
     made.slot = t.conn.slot;
     made.gen = t.conn.gen;
@@ -1156,8 +1164,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // client shows the death screen, and it waits to be asked back.
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
-    if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
-    if (saved) {                      // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, XpSeed, Score
+    if (saved && LIKELY(has_.hunger)) p.food = saved->food;  // FoodData.readAdditionalSaveData
+    if (saved) {  // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, XpSeed, Score
         p.xp.level = saved->xp_level, p.xp.progress = saved->xp_progress, p.xp.total = saved->xp_total;
         // "if (enchantmentSeed == 0) enchantmentSeed = random.nextInt()" - of a file; a player that is new has 0
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
@@ -1177,12 +1185,22 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
             LOG_ERROR("the %s of %s cannot be read: they begin anew", what, p.name.c_str());
             into = {};
         };
-        keep(p.records.stats, saved->stats, "statistics");
-        // (A file from before the statistics has one of them: PlayerData::since_rest.)
-        if (p.records.stats.size() == 0 && saved->since_rest > 0)
+        // What the options leave out is not read, and kept for its next file (Records::Kept).
+        if (LIKELY(has_.statistics)) keep(p.records.stats, saved->stats, "statistics");
+        // (PlayerData::since_rest says the same as the statistic - but in a file from before there were any, and in one that was
+        // written while they were switched off: that one goes on being counted then.)
+        if (std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0) != saved->since_rest)
             p.records.stats.set(stat::gen::kTimeSinceRest, saved->since_rest);
-        keep(p.records.advancements, saved->advancements, "advancements");
-        keep(p.records.recipes, saved->recipes, "known recipes");
+        if (LIKELY(has_.advancements)) keep(p.records.advancements, saved->advancements, "advancements");
+        if (LIKELY(has_.recipe_book)) keep(p.records.recipes, saved->recipes, "known recipes");
+        if (UNLIKELY(!has_.statistics || !has_.advancements || !has_.recipe_book || !has_.hunger)) {
+            p.records.kept = std::make_unique<Records::Kept>();
+            Records::Kept& as_read = *p.records.kept;
+            if (!has_.statistics) as_read.stats = std::move(saved->stats);
+            if (!has_.advancements) as_read.advancements = std::move(saved->advancements);
+            if (!has_.recipe_book) as_read.recipes = std::move(saved->recipes);
+            as_read.food = saved->food;
+        }
     }
     begin_advancements(pi);
     if (saved) {  // LivingEntity.readAdditionalSaveData: who hurt it - looked for by the UUID when somebody asks
@@ -1270,15 +1288,18 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     out(pi).append(recipes_frame_.data, recipes_frame_.len);
     send_permission_level(pi);  // its permission level, and the commands it may use
     send_recipe_book(pi);
+    if (UNLIKELY(!has_.advancements)) send_no_advancements(pi);
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.
     // ("if (player.getGameProfile().name().equalsIgnoreCase(oldName))": who has taken another name since it was here last.)
-    const bool renamed = !t.known_as.empty() && !same_name(t.known_as, p.name);
-    Text joined = Text::translatable(renamed ? "multiplayer.player.joined.renamed" : "multiplayer.player.joined");
-    joined.arg(display_name(pi));
-    if (renamed) joined.arg(t.known_as);
-    broadcast_system(std::move(joined).color(text::Color::kYellow), pi);
+    if (LIKELY(s_.options.players.join_messages)) {
+        const bool renamed = !t.known_as.empty() && !same_name(t.known_as, p.name);
+        Text joined = Text::translatable(renamed ? "multiplayer.player.joined.renamed" : "multiplayer.player.joined");
+        joined.arg(display_name(pi));
+        if (renamed) joined.arg(t.known_as);
+        broadcast_system(std::move(joined).color(text::Color::kYellow), pi);
+    }
 
     await_answer(pi);  // (the first: 1)
     reset_position(pi);
@@ -1598,7 +1619,8 @@ void Game::remove_player(u32 pi) {
     const Uuid uuid = p.uuid;
     slot_to_player_[p.reactor][p.slot] = kNone;
     // removePlayerFromWorld: "Steve left the game" first.
-    broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
+    if (LIKELY(s_.options.players.join_messages))
+        broadcast_system(Text::translatable("multiplayer.player.left").arg(display_name(pi)).color(text::Color::kYellow), pi);
     // PlayerList.remove: the player is saved, then taken out of the level - and Player.remove
     // takes its menus away: what was on a cursor or in a crafting grid falls where it stood,
     // and a chest loses an opener.
@@ -1745,7 +1767,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     d.health = health(pi);
-    d.food = p.food;
+    d.food = LIKELY(has_.hunger) ? p.food : p.records.kept ? p.records.kept->food : Food{};
     d.absorption = ents_.absorption(pi);
     d.sleep_counter = p.sleep_counter;
     d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
@@ -1758,14 +1780,19 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.impulse_grace = p.impulse_grace;
     for (u32 side = 0; side < 2; ++side) d.shoulders[side] = p.shoulders[side].tag;
     d.since_rest = std::max(p.records.stats.get(stat::gen::kTimeSinceRest), 0);  // (its statistics have it too)
-    const auto keep = [&](std::vector<u8>& into, const auto& of) {
+    // (What the options leave out goes back as it was read: nothing, of a player whose file had none of it.)
+    const auto keep = [&](std::vector<u8>& into, const auto& of, bool has, std::vector<u8> Records::Kept::* as_read) {
+        if (UNLIKELY(!has)) {
+            if (p.records.kept) into = p.records.kept.get()->*as_read;
+            return;
+        }
         player_scratch_.clear();
         of.save(player_scratch_);
         into.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     };
-    keep(d.stats, p.records.stats);
-    keep(d.advancements, p.records.advancements);
-    keep(d.recipes, p.records.recipes);
+    keep(d.stats, p.records.stats, has_.statistics, &Records::Kept::stats);
+    keep(d.advancements, p.records.advancements, has_.advancements, &Records::Kept::advancements);
+    keep(d.recipes, p.records.recipes, has_.recipe_book, &Records::Kept::recipes);
     d.portal_cooldown = portal_cooldown(pi);
     {
         last_hurt_by_mob(pi);  // (one that has died since is forgotten)

@@ -185,6 +185,7 @@ bool Game::bell_rings(BlockPos pos) {
         if (const u32 row = hears_bell(b, who, kHear); row != kNone)
             ears(row, [&](ai::Brain& brain, const ai::BrainDef& d) {
                 ai::set_time(brain, d, mobs::kMemoryHeardBellTime, static_cast<i64>(time_));
+                stir(ents_.slot[row]);
             });
     b.resonation_ticks = b.ticks = 0;
     b.shaking = true;

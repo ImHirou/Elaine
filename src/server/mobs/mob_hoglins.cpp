@@ -408,6 +408,7 @@ void Behaviors::tell_hoglins_to_attack(Game& g, ai::Brain& b, const ai::BrainDef
         ai::Brain* its;
         const ai::BrainDef* def;
         if (!brain_at(g, row, its, def) || ai::has_memory(*its, *def, mobs::kMemoryPacified)) return;
+        g.stir(g.ents_.slot[row]);
         u32 nearest = whom;
         if (const ai::Memory* now = ai::memory_of(*its, *def, mobs::kMemoryAttackTarget)) {
             const u32 current = g.ents_.resolve(now->v.entity);
@@ -423,7 +424,9 @@ void Behaviors::tell_hoglins_to_retreat(Game& g, ai::Brain& b, const ai::BrainDe
     each_seen_hoglin(g.ents_, b, d, [&](u32 row) {
         ai::Brain* its;
         const ai::BrainDef* def;
-        if (brain_at(g, row, its, def)) hoglin_retreats(g, row, *its, *def, from);
+        if (!brain_at(g, row, its, def)) return;
+        g.stir(g.ents_.slot[row]);
+        hoglin_retreats(g, row, *its, *def, from);
     });
 }
 

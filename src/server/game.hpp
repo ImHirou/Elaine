@@ -1655,6 +1655,10 @@ class Game {
         static constexpr u8 kBootsWorn = 1, kBootsFresh = 2;
         u8 boots = 0, quick = 0;
         i32 boots_at[3] = {0, 0, 0};
+        // Of a mob at rest that nobody is near: its place in dozing_ (kNone: it is asked what it wants), and the pass over the
+        // entities, by its lower half, before which it does not doze (docs/conventions/mob-ai.md, "Who dozes").
+        u32 dozes = kNone;
+        u32 awake_until = 0;
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -1730,6 +1734,28 @@ class Game {
     bool push_entities(u32 row, float width, float height);
     void sleep(u32 slot);
     void wake(u32 slot);
+    void rouse(u32 slot);
+    // Who dozes: a mob at rest that is further than mobs.awake_within from every player - or any, where mobs.think is off - is
+    // not asked what it wants. What a tick of the pass does with it is what it does with an armor stand that rests: nothing.
+    static constexpr u32 kStaysAwake = 100;  // ticks, from whatever woke it
+    static constexpr u32 kDozeTurns = 20;    // ...and in so many each of them is looked at once (tend_dozing)
+    bool may_doze(u32 slot, u32 row, const ai::Mind& m);
+    bool keeps_awake(u32 row, const ai::Mind& m);
+    bool under_way(u32 row, const ai::Mind& m) const;
+    void go_on(MobTick& t);
+    void doze(u32 slot);
+    void doze_over(u32 slot);
+    void idle_for(u32 row, ai::Mind& m, u32 ticks);
+    void tend_dozing();
+    // How many passes over the entities have begun, by the lower half: what a mob that dozes has missed is counted by it.
+    u32 passes_begun() const { return static_cast<u32>(next_pass() - 1); }
+    // Something reached the mind of a mob and left its body alone - somebody to be after, a noise, what another tells it: it
+    // is asked what it wants for a while, wherever it is. (Whatever wakes its body does that too: wake.)
+    void stir(u32 slot) {
+        if (LIKELY(awake_chunks_ == 0) || slot >= movers_.size()) return;
+        movers_[slot].awake_until = static_cast<u32>(entity_tick_) + kStaysAwake;
+        if (UNLIKELY(movers_[slot].dozes != kNone)) wake(slot);
+    }
     void wake_near(proto::BlockPos pos);
     void wake_touching(const world::Aabb& box, u32 but);
     void wake_at_players();
@@ -1890,7 +1916,8 @@ class Game {
     ai::Self self_of(u32 slot, u32 row, const phys::Kind& kind) const;
     i32 max_fall_of(u32 slot, u32 row) const;
     ai::NavEnv nav_env();
-    bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    // (`ticks`: for so many at once, of who is looked at once in so many.)
+    bool despawn_check(u32 slot, u32 row, ai::Mind& mind, u32 ticks = 1);
     void ambient_sound(u32 row, ai::Mind& mind);
     i32 ambient_interval(u32 row, const ai::Mind& mind) const;
     void reset_ambient_sound(u32 row, ai::Mind& mind) { mind.ambient_sound_time = -ambient_interval(row, mind); }
@@ -2874,6 +2901,8 @@ class Game {
     void llama_spit(MobTick& t, u32 target);
     u32 traders_lead(u32 row) const;  // the wandering trader that leads it; kNone
     void trader_llama_step(u32 row, ai::Mind& mind);
+    void skeleton_trap_waits(u32 row, ai::Mind& mind);
+    bool horse_under_way(u32 row, const ai::Mind& mind) const;
     void tick_spit(u32 slot, u32 row);
     void spit_hit_entity(u32 slot, u32 victim);
     bool touches_air(const world::Aabb& box) const;
@@ -2899,6 +2928,7 @@ class Game {
     struct Near {
         std::span<const u32> players;  // their rows
         bool within8;
+        bool awake;  // one is within awake_chunks_ of it - who watches and who is dead too
     };
     Near players_near(i32 cx, i32 cz);
     void forget_near() { near_tick_ = ~0ull; }
@@ -3325,7 +3355,7 @@ class Game {
         u64 made = 0;  // which beginning of the lists it is of: near_made_
         u32 first = 0;
         u16 count = 0;
-        bool within8 = false;
+        bool within8 = false, awake = false;
     };
     static constexpr u32 kNearCells = 1024;
     std::vector<NearCell> near_cells_;
@@ -3358,8 +3388,12 @@ class Game {
     // through these and through Game::Criteria (server/records/criteria.hpp), and in no other way.
     // ServerPlayer.awardStat, resetStat: the statistic, and every objective of the scoreboard that counts it
     // (server/records/stats.cpp).
-    void award_stat(u32 pi, stat::Id id, i32 n = 1);
+    // (Where statistics are switched off there is one that is counted, which the phantoms ask: tick_stats, reset_stat.)
+    void award_stat(u32 pi, stat::Id id, i32 n = 1) {
+        if (LIKELY(has_.statistics)) count_stat(pi, id, n);
+    }
     void award_stat(u32 pi, stat::gen::Custom which, i32 n = 1) { award_stat(pi, stat::custom(which), n); }
+    void count_stat(u32 pi, stat::Id id, i32 n);
     void reset_stat(u32 pi, stat::Id id);
     void reset_stat(u32 pi, stat::gen::Custom which) { reset_stat(pi, stat::custom(which)); }
     void send_stats(u32 pi);  // ServerStatsCounter.sendStats: what changed since it asked last
@@ -3368,6 +3402,7 @@ class Game {
     // PlayerAdvancements (server/records/advancements.cpp): of who has just joined, before anything is told; award, revoke
     // (false: nothing changed); flushDirty.
     void begin_advancements(u32 pi);
+    void send_no_advancements(u32 pi);  // (...where they are switched off: an empty screen)
     bool award_criterion(u32 pi, u32 criterion);
     bool revoke_criterion(u32 pi, u32 criterion);
     void flush_advancements(u32 pi, bool show);
@@ -5949,6 +5984,23 @@ class Game {
     void await_start();
 
     const Settings& s_;
+    // What the options leave out (server/options.hpp), for what asks it by the tick, the packet or the entity: flags that lie
+    // together. Whatever is asked seldom asks s_.options.
+    struct Has {
+        bool statistics, advancements, recipe_book, hunger, think, push, fluids;
+        explicit Has(const Options& o)
+            : statistics(o.players.statistics),
+              advancements(o.players.advancements),
+              recipe_book(o.players.recipe_book),
+              hunger(o.players.hunger),
+              think(o.mobs.think),
+              push(o.entities.push),
+              fluids(o.world.fluids) {}
+    };
+    const Has has_;
+    const i64 item_life_;                          // ItemEntity.LIFETIME: the age at which an item is discarded, in ticks...
+    const i32 arrow_life_, orb_life_;              // ...an arrow, by how long it has been in the ground; ExperienceOrb.LIFETIME
+    const i32 awake_chunks_;                       // mobs.awake_within in chunks, a part of one for a whole; 0: everywhere
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
     i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
     u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
@@ -6339,6 +6391,11 @@ class Game {
     bool entities_ticked_ = false;        // the pass over them is under way: what is created now has its first tick in the next
     u32 ticked_ = 0;                      // ...in which so many places of the list have had their turn, or have it (tick_count)
     u32 asleep_ = 0, asleep_living_ = 0;  // how many of them are at rest; how many of those are alive
+    struct Dozing {
+        u32 slot, looked;  // ...and the last pass that it had a tick in, or was looked at (passes_begun)
+    };
+    std::vector<Dozing> dozing_;  // those that doze (Mover::dozes: where in it)
+    u32 doze_turn_ = 0;           // whose turn it is of them (tend_dozing)
     std::vector<Mover> movers_;
     std::vector<ItemSleep> item_sleep_;
     phys::Scratch phys_scratch_;

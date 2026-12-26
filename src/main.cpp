@@ -14,6 +14,7 @@
 #include "item/components.hpp"
 #include "net/reactor.hpp"
 #include "proto/body_limits.hpp"
+#include "proto/frame.hpp"
 #include "proto/gen/current.hpp"
 #include "server/access.hpp"
 #include "server/console.hpp"
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
+    proto::set_deflate_level(s.options.network.compression_level);
 
     // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
     // game for each dimension, on a thread of its own. Everything there is one of for each owner is
