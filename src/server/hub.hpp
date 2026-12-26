@@ -141,7 +141,6 @@ class Hub {
         u32 index_for[kOwners] = {};
         std::vector<u8> bytes;
     };
-    static constexpr u32 kSaidKept = 1024;  // (what a traveller can have missed is a loop's worth: as Game::kSaidKept)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
@@ -226,8 +225,8 @@ class Hub {
 
     std::vector<Online> roster_;  // by seat
     Counts counts_[kOwners];
-    std::vector<Said> said_;  // the last kSaidKept, a ring
-    u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
+    SaidLog<Said> said_;  // the last of them
+    u32 said_count_ = 0;  // how many there ever were
     u32 online_count_ = 0;
     bool names_changed_ = false;  // somebody came or went, or stands elsewhere in the list of who is online
     entity::Seats seats_;

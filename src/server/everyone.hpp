@@ -28,8 +28,8 @@
 namespace server {
 
 // A record of what everyone hears is at most this long - far more than a chat message or an advancement is. The mail
-// would take a longer one; but the last 1024 of these are kept, by the hub and by every game, for whoever is between two games
-// when they are said (Hub::kSaidKept, Game::kSaidKept).
+// would take a longer one; but the last of these are kept, by the hub and by every game, for whoever is between two games
+// when they are said (SaidLog).
 inline constexpr u32 kMaxSaid = (64u << 10) - 64;
 
 // MailKind::kTell begins with this; the framed packet follows.
@@ -187,6 +187,11 @@ class Roster {
         return nullptr;
     }
 
+    u32 seat_of(const Uuid& id) const {  // ...and that one's seat; ~0u: nobody's
+        const Row* const row = who(id);
+        return row ? static_cast<u32>(row - rows_.data()) : ~0u;
+    }
+
     // fn(seat, const Row&), of everyone who is elsewhere, by seat.
     template <class F>
     void each_seat(F&& fn) const {
@@ -209,6 +214,46 @@ class Roster {
     std::vector<Row> rows_;
     Row gone_;  // the row hear() last took out
     u32 count_ = 0;
+};
+
+// The last of what everyone was told, each by its number - one more than the one before it. Who was between two games when they
+// were said is told them where it arrives: a loop's worth or two, which is a few, but that whoever is granted every advancement
+// is 121 of them, and that a line of chat that is signed is six kilobytes. So there is room for a thousand, and for a megabyte;
+// of what is older nothing is kept, its memory neither.
+template <class Word>  // (it has `bytes`)
+class SaidLog {
+  public:
+    static constexpr u32 kMost = 1024;
+    static constexpr usize kMostBytes = 1u << 20;
+
+    void put(u32 number, Word word) {
+        if (words_.empty()) words_.resize(kMost);
+        if (count_ == kMost) drop();
+        bytes_ += word.bytes.size();
+        words_[number % kMost] = std::move(word);
+        last_ = number, ++count_;
+        while (bytes_ > kMostBytes && count_ > 1) drop();
+    }
+    // fn(const Word&, number), of those from `first` to `last` that are still there.
+    template <class F>
+    void each(u32 first, u32 last, F&& fn) const {
+        for (u32 left = count_; left > 0; --left) {
+            const u32 number = last_ - left + 1;
+            if (static_cast<i32>(number - first) >= 0 && static_cast<i32>(last - number) >= 0) fn(words_[number % kMost], number);
+        }
+    }
+    u32 count() const { return count_; }
+
+  private:
+    void drop() {
+        Word& oldest = words_[(last_ - count_ + 1) % kMost];
+        bytes_ -= oldest.bytes.size();
+        oldest = Word{};
+        --count_;
+    }
+    std::vector<Word> words_;
+    u32 last_ = 0, count_ = 0;
+    usize bytes_ = 0;
 };
 
 // A record that is one plain struct and bytes behind it, of any length a record may have.

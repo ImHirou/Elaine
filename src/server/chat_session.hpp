@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <deque>
 #include <memory>
 #include <span>
@@ -181,16 +180,21 @@ class Window {
 struct Listener {
     u32 sent = 0;  // nextChatIndex: how many player_chat packets. The client counts along and leaves when the two disagree
     u32 list = 0;  // which of the lists of the last 128 signatures its client has (Relay)
-    // The last signed line that came to it and not to everybody: its session, and its place in that (Relay::tell).
-    i32 aside_index = 0;
-    u64 aside = 0;
+    // It has come from another game and is not told yet what everybody heard meanwhile (Game::settle).
+    bool catching_up = false;
     Window window;
 };
 // ...and the same on its way to another game, which has other numbers: the signatures themselves, each once.
 struct Carried {
+    // How far it has heard whom: of each player that ever signed a line in the game it left, the last of its session that this
+    // client was told, at the most.
+    struct Heard {
+        u32 seat = 0;  // the speaker's, which is the server's
+        Uuid player{}, session{};
+        i32 index = -1;
+    };
+    std::vector<Heard> heard;
     u32 sent = 0;
-    i32 aside_index = 0;
-    u64 aside = 0;
     std::vector<Signature> signatures;
     std::vector<u32> list;     // places in `signatures`
     std::vector<u32> entries;  // Window's, with places for numbers
@@ -199,6 +203,23 @@ struct Carried {
 
 // ---------------------------------------------------------------------------- a line, and those who read it
 
+// Who says a line, as the clients of this game know it (Game::speaker).
+struct Speaker {
+    u32 seat = kNone;      // kNone: nobody has heard of it, or it has left
+    Uuid session{};        // the session they were told it has; nought: none
+    bool expired = false;  // ...whose key has run out: who has come since was told of none
+};
+
+// **No client is told a signed line of a session that is not behind the last one of that session it was told; where that cannot
+// be known, the line goes without its proof.** To a client such a line is an error, and so is everything that player says from
+// then on (SignedMessageValidator.KeyBased: validateChain, isChainValid); and so is a line without a signature of somebody who
+// has a session. Both go as nobody's words (disguised_chat), which every client takes.
+//
+// How it is known: of each speaker (Spoken, by its seat) the last index that everybody here may have heard, and of the few who
+// were told a later one apart - a whisper, a team's - which that was. What anybody here was told is at the most the larger of
+// the two. There is room for a few; when it runs out, all of them count as told to everybody: what is forgotten is that
+// somebody has *not* heard it. So a line that is not below that is behind the last one, whoever reads it, and by which road it
+// came is of no matter. Who comes from another game brings its own (Carried::heard).
 class Relay {
   public:
     enum class Reach : u8 {
@@ -209,23 +230,27 @@ class Relay {
 
     // The line that is told next: `tail` with the proof of it (null: it is not signed) - or as another game wrote it. False: a
     // record that is none.
-    void begin(const proto::cb::PlayerChatTail& tail, const Signed* proof, Reach reach);
-    bool begin(std::span<const u8> record, Reach reach);
+    void begin(const proto::cb::PlayerChatTail& tail, const Signed* proof);
+    bool begin(std::span<const u8> record);
+    // ...and who says it, to whom. Until that is said it is nobody's.
+    void said_by(const Speaker& speaker, Reach reach);
     // ...and as another game is to have it (MailKind::kChat, Tell::kTeamChat).
     std::span<const u8> record() const { return {record_.data, record_.len}; }
     bool is_signed() const { return head_.is_signed != 0; }
     Uuid sender() const;
     Uuid session() const { return {head_.session_hi, head_.session_lo}; }
-    // Its readers' clients have another session of its sender's than it is signed in: to them it is nobody's.
-    void doubt() { late_ = true; }
 
-    // ServerGamePacketListenerImpl.sendPlayerChatMessage. False: its client has said nothing of the last 4096 it was sent, and is
-    // to be put out (once the line is told).
-    bool tell(Listener& to, base::ByteBuf& out, i32 threshold);
+    // ServerGamePacketListenerImpl.sendPlayerChatMessage, to the player in `seat`. False: its client has said nothing of the last
+    // 4096 it was sent, and is to be put out (once the line is told).
+    bool tell(Listener& to, u32 seat, base::ByteBuf& out, i32 threshold);
+    // Whoever is told what it missed (Reach::kLate) is told it against what it brought: until this is said again, with null.
+    void catch_up(Carried* with) { catching_ = with; }
 
     Signatures& signatures() { return signatures_; }
-    Carried pack(const Listener& of) const;
-    void unpack(const Carried& from, Listener& to);
+    Carried pack(const Listener& of, u32 seat) const;
+    void unpack(const Carried& from, Listener& to);  // (...and `heard` of each whose session is the same here)
+    // The player in `seat` was told that line of that session, or may have been.
+    void heard(const Carried::Heard& what, u32 seat);
     void forget(Listener& gone);
     u32 lists() const { return lists_in_use_; }  // how many different ones there are
 
@@ -253,14 +278,33 @@ class Relay {
         std::array<u32, kKnown> ids;  // MessageSignatureCache.entries: the newest first
     };
 
-    bool read(Reach reach);
+    // How far a speaker's lines have been told (above). A hundred bytes a seat, from the first signed line on.
+    struct Spoken {
+        static constexpr u32 kApart = 7;
+        Uuid player{}, session{};
+        i32 all = -1;
+        u32 n = 0;
+        struct Apart {
+            u32 seat;
+            i32 index;
+        } apart[kApart];
+
+        i32 told(u32 seat) const {
+            i32 index = all;
+            for (u32 i = 0; i < n; ++i)
+                if (apart[i].seat == seat) index = std::max(index, apart[i].index);
+            return index;
+        }
+        void tell_all(i32 index);
+        void tell(u32 seat, i32 index);
+    };
+
+    bool read();
+    bool may_prove(const Listener& to, u32 seat, bool& again);
     void step(u32 list);
     void take_list(const std::array<u32, kKnown>& ids, u32 n, u32& index);
     void leave_list(u32 list);
     const base::ByteBuf& nobodys(i32 threshold);
-    static u64 key_of(const Uuid& session) {  // (never 0, which is nobody's)
-        return std::max<u64>((session.hi ^ std::rotl(session.lo, 29)) * 0x9E3779B97F4A7C15ull, 1);
-    }
 
     Signatures signatures_;
     std::deque<List> lists_ = std::deque<List>(1);  // 0: the empty one, which is nobody's to give back
@@ -275,20 +319,19 @@ class Relay {
     u32 own_ = kNone;
     std::array<u32, kSeen> seen_{};
     u32 seen_n_ = 0;
-    u64 session_key_ = 0;
-    bool fits_ = false, late_ = false, aside_ = false, has_nobodys_ = false;
+    Reach reach_ = Reach::kEverybody;
+    // `proven_`: it is signed, in the session its readers know of; `plain_`: it is not, and its sender has none. Neither: it is
+    // nobody's, whoever reads it.
+    bool fits_ = false, proven_ = false, plain_ = false, has_nobodys_ = false;
+    u32 speaker_ = 0;  // proven_: whose of spoken_
     base::ByteBuf packed_, nobodys_;
     // The lists this line has made, by a hash of a few of their entries: two that have become the same are one from then on.
     struct Made {
         u32 line = 0, list = 0;
     };
     std::array<Made, 256> made_{};
-    // What everybody of this game has heard of whom last: by a hash of the session, the newer in the older's place.
-    struct Heard {
-        u64 session = 0;
-        i32 index = 0;
-    };
-    std::vector<Heard> heard_;
+    std::vector<Spoken> spoken_;  // by the speaker's seat
+    Carried* catching_ = nullptr;
 };
 
 }  // namespace server::chat

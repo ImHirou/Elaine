@@ -245,6 +245,7 @@ struct Traveller final : Parcel {
     // ---- what its connection sent on the way. `closed`: it closed before it was handed over - it
     // never was a player here, and whoever takes it lets go of its slot.
     Strays strays;
+    Strays kept;  // ...and what its connection sent the game it arrives in meanwhile
     bool closed = false;
     // ---- of one that was a player in another game (`session`; a join has none): how it comes, the player as
     // it was there - the game's own to read (Game::Crossing): nobody else looks into it - and what its client is
@@ -279,6 +280,10 @@ struct Traveller final : Parcel {
     // player goes to. What that game said behind them, it said to its own players before this one was one -
     // and says to this one as it arrives (Game::arrive).
     u32 hub_read = 0;
+    // The game it arrives in: how many it had said itself when it read of this one. What it says from then on is owed to it, as
+    // what the hub says is: one list, in the order of it all (Game::owed_) - as far as it stood when this one was made a player
+    // (`owed_until`), and was told the rest as everybody.
+    u32 said_at = 0, owed_until = 0;
     // (The game it arrives in: how much of what it owes those who arrive in this loop - what everyone hears,
     // read behind their arrival and before they were made players - had been read when this one came.)
     u32 owed_from = 0;

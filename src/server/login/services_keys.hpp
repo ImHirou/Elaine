@@ -5,7 +5,7 @@
 // (docs/conventions/chat.md, "Mojang's keys").
 #pragma once
 
-#include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,16 +27,23 @@ class ServicesKeys {
     ServicesKeys& operator=(const ServicesKeys&) = delete;
 
     // Begins to ask `<server>/publickeys` (Settings::services_server). Never called: there are none, and no thread.
-    void open(std::string server);
-    void stop();  // nobody waits for an answer any more, and no more are asked for
+    // `minute_ms`: how long a minute is, for a test.
+    void open(std::string server, u32 minute_ms = 60'000);
+    // Nobody waits for an answer any more, and no more are asked for. It takes a second at the most: a request that the system
+    // does not let go of by then is left to end by itself, with what it needs.
+    void stop();
 
     // Null: there are none (Services.profileKeySignatureValidator, "if (keys.isEmpty()) return null").
     std::shared_ptr<const Keys> look() const;
     // Services.canValidateProfileKeys. Any thread, at any time.
-    bool any() const { return any_.load(std::memory_order_acquire); }
-    // Until the first question has its answer, whatever that is ("ready.join()", which in vanilla is the server's own thread at
-    // the first login): for a thread that may stand still. Never longer than one question takes.
-    void wait_for_the_first() const;
+    bool any() const;
+    // Whether the first question has its answer, whatever that is - or nobody asks.
+    bool answered() const;
+    // ...and `then`, once it has, on the thread that asks: at once, on this one, if it has. Never, if the server stops first.
+    // (In vanilla whoever wants to know waits: "ready.join()". That is the server's own thread, before its first tick - it asks
+    // whether it enforces secure profiles for its status, MinecraftServer.buildServerStatus - and if not that, at the first
+    // login.)
+    void when_answered(std::function<void()> then) const;
 
     // The answer, read: the player certificates' keys. False: it is not what it should be, and nothing of it counts.
     static bool parse(const std::string& json, Keys& out);
@@ -46,10 +53,9 @@ class ServicesKeys {
   private:
     // The thread, what it has found and its lock - in services_keys.cpp, as SessionAuth's: <thread> and
     // <condition_variable> are a second of every file that includes this one. Null: open() was not called. (Written before there
-    // is another thread.)
+    // is another thread; the thread has it too, and may outlive this.)
     struct Asking;
-    std::unique_ptr<Asking> asking_;
-    std::atomic<bool> any_{false};
+    std::shared_ptr<Asking> asking_;
 };
 
 // DedicatedServer.enforceSecureProfile: "properties.enforceSecureProfile && properties.onlineMode &&

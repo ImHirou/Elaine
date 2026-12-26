@@ -36,8 +36,8 @@ class _ChatMojang(MockSessionServer):
 def _chat_online(answer: tuple | None = None, **args):
     """A server in online mode where one may say as much as one likes, and Mojang."""
     mock = _ChatMojang(answer)
-    srv = Server(EXE, online_mode="true", session_server=mock.url, services_server=mock.url, chat_spam_threshold_seconds=0,
-                 command_spam_threshold_seconds=0, **args)
+    srv = Server(EXE, **{"online_mode": "true", "session_server": mock.url, "services_server": mock.url, "chat_spam_threshold_seconds": 0,
+                         "command_spam_threshold_seconds": 0, **args})
     try:
         yield srv, mock
     finally:
@@ -51,16 +51,21 @@ def _chat_join(srv: Server, mock: _ChatMojang, *names: str, keys: bool = True, *
     out = []
     for name in names:
         c = srv.client()
-        c.signed.mojang = mock.key
-        j = join(c, name, online=True, **how)
-        c.uuid, c.secure = j["profile"]["uuid"], j["login"]["secure_chat"]
-        c.ignore = {"player_info_update", "player_info_remove"}
-        c.send("player_loaded")
-        if keys:
-            c.begin_chat_session(c.uuid, mock.key, mc.RsaKey.of(name))
         out.append(c)
+        _chat_joins(c, mock, name, keys, **how)
     settle(*out)
     return out
+
+
+def _chat_joins(c: Client, mock: _ChatMojang, name: str, keys: bool = True, **how) -> None:
+    c.signed.mojang = mock.key
+    j = join(c, name, **{"online": True, **how})
+    c.uuid, c.secure = j["profile"]["uuid"], j["login"]["secure_chat"]
+    c.signed.enforced = c.secure
+    c.ignore = {"player_info_update", "player_info_remove"}
+    c.send("player_loaded")
+    if keys:
+        c.begin_chat_session(c.uuid, mock.key, mc.RsaKey.of(name))
 
 
 def _chat_heard(c: Client) -> list:
@@ -151,14 +156,17 @@ def chat_is_signed():
 def chat_who_has_no_key_says_nothing():
     """enforce-secure-profile (vanilla's default), where Mojang's keys are there: who has shown no key cannot speak, by no command
     either that says something, and is told why; everything else it may. With it off such words go out, as not secure - but who has a
-    key signs."""
-    with _chat_online() as (srv, mock):
+    key signs. What is refused is not counted among what is said too quickly (ten lines at once are, and put out)."""
+    with _chat_online(chat_spam_threshold_seconds=10) as (srv, mock):
         a, = _chat_join(srv, mock, "Alice")
         e, = _chat_join(srv, mock, "Eve", keys=False)
         assert set(a.signed.sessions) == {a.uuid}
-        e.say("hello?")
+        mark = len(e.chat)
+        for _ in range(30):
+            e.say("hello?")
         settle(a, e)
         _chat_told(e, "chat.disabled.missingProfileKey")
+        assert len(e.chat) == mark + 30 and srv.read_log().count("Failed to update secure chat state for Eve") == 1
         e.command("me waves")                                   # (as a client sends it that has no key: signed by nothing)
         settle(a, e)
         _chat_told(e, "chat.disabled.missingProfileKey")
@@ -425,6 +433,16 @@ def chat_goes_through_dimensions():
         pass_ticks((a, b, c, d), lambda got: _chat_heard(d))
         assert _chat_new(d) == [[("Alice", "hello Dave", "secure")]]
         _chat_new(a, b, c)
+        # A team is of every dimension.
+        for line in ("team add reds", "team join reds Alice", "team join reds Bob"):
+            a.send("chat_command", mc.mc_str(line))
+        pass_ticks((a, b, c, d), lambda got: len(b.teams.get("reds", {"members": ()})["members"]) == 2)
+        a.command("teammsg to the reds", message="to the reds")
+        pass_ticks((a, b, c, d), lambda got: len(_chat_heard(b)) > b.heard)
+        assert [[h[1:] for h in x] for x in _chat_new(a, b, c, d)] == [[("to the reds", "secure")]] * 2 + [[], []]
+        for line in ("team leave Alice", "team leave Bob"):
+            a.send("chat_command", mc.mc_str(line))
+        pass_ticks((a, b, c, d), lambda got: not b.teams["reds"]["members"])
         # ...and back, with everything she was told meanwhile.
         goes(a, "Alice", "overworld")
         all_hear((a, "back"), (b, "welcome"), (c, "alone here"))
@@ -434,8 +452,9 @@ def chat_goes_through_dimensions():
 
 @test()
 def chat_a_whisper_crosses():
-    """A whisper to somebody in another dimension, with what is said to everybody right in front of it and behind it: every client reads all
-    of it, none finds an error in it - what comes to it behind a later line of the same player is nobody's words there -, and the player is
+    """A whisper to somebody in another dimension comes with its proof, and so does its echo. With what is said to everybody right in front of
+    it and behind it, with what others whisper meanwhile, with a line that waits for whom it names: every client reads all of it, none
+    finds an error in it - what comes to it behind a later line of the same player is nobody's words there -, and the player is
     believed as before."""
     with _chat_online() as (srv, mock):
         a, b, c = everybody = tuple(_chat_join(srv, mock, "Alice", "Bob", "Carol"))
@@ -446,26 +465,262 @@ def chat_a_whisper_crosses():
         crossed(c)
         c.order = None
         c.send("player_loaded")
+        _chat_new(*everybody)
+        a.command("msg Carol alone", message="alone")
+        pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.heard and len(_chat_heard(a)) > a.heard)
+        assert _chat_new(*everybody) == [[("Alice", "alone", "secure")], [], [("Alice", "alone", "secure")]]
+        first = {id(x): len(_chat_heard(x)) for x in everybody}
         for n in range(8):
             a.say(f"before {n}")
             a.command(f"msg Carol psst {n}", message=f"psst {n}")
             a.command(f"msg Bob hey {n}", message=f"hey {n}")
             a.say(f"after {n}")
-        pass_ticks(everybody, lambda got: len(_chat_heard(c)) >= 24 and len(_chat_heard(b)) >= 24 and len(_chat_heard(a)) >= 32)
-        texts = lambda x: sorted(h[1] for h in _chat_heard(x))  # noqa: E731
+        heard = lambda x: _chat_heard(x)[first[id(x)]:]  # noqa: E731
+        pass_ticks(everybody, lambda got: len(heard(c)) >= 24 and len(heard(b)) >= 24 and len(heard(a)) >= 32)
+        texts = lambda x: sorted(h[1] for h in heard(x))  # noqa: E731
         both = [f"{when} {n}" for n in range(8) for when in ("before", "after")]
         assert texts(c) == sorted(both + [f"psst {n}" for n in range(8)]), _chat_heard(c)
         assert texts(b) == sorted(both + [f"hey {n}" for n in range(8)]), _chat_heard(b)
         assert texts(a) == sorted(both + [f"{word} {n}" for n in range(8) for word in ("psst", "hey")]), _chat_heard(a)
+        # Two whispers on their way at once, their echoes with them, and Bob's to Alice in between.
+        _chat_new(*everybody)
+        a.command("msg Carol one", message="one")
+        a.command("msg Bob two", message="two")
+        b.command("msg Alice three", message="three")
+        pass_ticks(everybody, lambda got: len(_chat_heard(a)) - a.heard >= 3 and len(_chat_heard(c)) > c.heard)
+        assert [sorted(h[1] for h in x) for x in _chat_new(*everybody)] == [["one", "three", "two"], ["three", "two"], ["one"]]
+        # A line that names whoever there is waits for what the other dimensions know of them; what is said meanwhile does not.
+        srv.console("op Alice")
+        pass_ticks(everybody, lambda got: a.permission_level == 4)
+        for n in range(4):
+            a.command("say to @a[limit=1]", message="to @a[limit=1]")
+            a.say(f"at once {n}")
+        pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - x.heard >= 8 for x in everybody))
+        for got in _chat_new(*everybody):
+            assert len(got) == 8 and [h[1] for h in got if isinstance(h[1], str)] == [f"at once {n}" for n in range(4)], got
         for x in everybody:
             assert not {"error", "not secure"} & set(x.signed.trust), x.signed.trust
-        _chat_new(*everybody)
         a.say("still me")
         pass_ticks(everybody, lambda got: len(_chat_heard(c)) > c.heard)
         assert _chat_new(*everybody) == [[("Alice", "still me", "secure")]] * 3
 
 
 @test()
+def chat_a_new_key_on_the_way():
+    """Somebody takes another key while who hears of it is between two dimensions, and while what was signed with the old one is on its way:
+    whoever arrives knows the session there is, what came too late for it is nobody's words, and nothing is an error."""
+    with _chat_online() as (srv, mock):
+        a, b, c = everybody = tuple(_chat_join(srv, mock, "Alice", "Bob", "Carol"))
+        for name in ("Alice", "Bob"):
+            srv.console(f"op {name}")
+        pass_ticks(everybody, lambda got: a.permission_level == b.permission_level == 4)
+        until, keys = int(time.time() * 1000) + 72 * 3600_000, 0
+
+        def another() -> None:
+            nonlocal keys
+            keys += 1
+            a.begin_chat_session(a.uuid, mock.key, mc.RsaKey.of(f"Alice {keys}"), until + keys)
+
+        def hear(n: tuple) -> list:
+            pass_ticks(everybody, lambda got: all(len(_chat_heard(x)) - getattr(x, "heard", 0) >= k for x, k in zip(everybody, n)))
+            return _chat_new(*everybody)
+        for n in range(4):
+            # Bob is on his way...
+            b.order = []
+            b.send("chat_command", mc.mc_str(f"execute in minecraft:{('the_nether', 'the_end')[n % 2]} run tp Bob 8.5 70 8.5"))
+            if n % 2:
+                pass_ticks((a, c), lambda got: True)
+            a.say(f"the last {n}")
+            another()
+            a.say(f"the first {n}")
+            crossed(b)
+            b.order = None
+            b.send("player_loaded")
+            both = [("Alice", f"the last {n}", "secure"), ("Alice", f"the first {n}", "secure")]
+            got = hear((2, 2, 2))
+            assert got[0] == got[2] == both and got[1] in (both, [("Alice", f"the last {n}", "nobody's"), both[1]]), got
+            # ...and there: a whisper to him has another way to go than her new session.
+            a.command(f"msg Bob old {n}", message=f"old {n}")
+            another()
+            a.say(f"now {n}")
+            a.command(f"msg Bob new {n}", message=f"new {n}")
+            got = hear((3, 3, 1))
+            assert sorted(h[1] for h in got[0]) == sorted(h[1] for h in got[1]) == [f"new {n}", f"now {n}", f"old {n}"], got
+            assert got[2] == [("Alice", f"now {n}", "secure")]
+            assert b.signed.sessions[a.uuid]["id"] == c.signed.sessions[a.uuid]["id"] == a.signed.session
+            b.say(f"and I am here {n}")
+            assert hear((1, 1, 1)) == [[("Bob", f"and I am here {n}", "secure")]] * 3
+        for x in everybody:
+            assert not {"error", "not secure"} & set(x.signed.trust), x.signed.trust
+
+
+@test(heavy=True)
+def chat_who_waits_at_a_portal():
+    """Who waits for a portal's other side, while the nether is made, is told afterwards what everybody was: each line once, signed, and one
+    player's in the order it said them - also where that one came by a quicker way meanwhile and went on talking there, or waited
+    beside it, and what it said on the way is said when both are there."""
+    with _chat_online(generate_nether_and_end="true", generate_structures="false") as (srv, mock):
+        a, b, c, d = everybody = tuple(_chat_join(srv, mock, "Alice", "Bob", "Carol", "Dave"))
+        for name in ("Alice", "Carol"):
+            srv.console(f"op {name}")
+        pass_ticks(everybody, lambda got: a.permission_level == c.permission_level == 4)
+
+        def stands(name: str, who: Client, x: float) -> None:
+            a.send("chat_command", mc.mc_str(f"tp {name} {x} -60 8.5"))
+            pass_ticks(everybody, lambda got: any(cl is who and packet == "player_position" for cl, packet, _ in got) and
+                       _chat_answers_teleport(who, got))
+
+        def hears(*clients: Client, n: int) -> list:
+            pass_ticks(clients, lambda got: all(len(_chat_heard(x)) - getattr(x, "heard", 0) >= n for x in clients), ticks=6000)
+            return _chat_new(*clients)
+
+        # Bob and Carol side by side in one portal: what she says while both wait, he hears when both are there.
+        stands("Bob", b, 20.5)
+        stands("Carol", c, 20.5)
+        a.send("chat_command", mc.mc_str("setblock 20 -60 8 nether_portal"))
+        pass_ticks((a,), lambda got: len(of_type(a, "kPlayer")) == 1)       # (Dave: the other two are nobody's now)
+        for n in range(3):
+            c.say(f"waiting {n}")
+        assert "Carol arrives" not in srv.read_log(), "the other side was there at once: this says nothing"
+        for x in (b, c):
+            by_portal(x)
+            x.send("player_loaded")
+        want = [("Carol", f"waiting {n}", "secure") for n in range(3)]
+        assert hears(*everybody, n=3) == [want] * 4
+
+        # Dave waits alone, far off. Carol, who is home again, says something, follows by a command, and goes on where she is then.
+        c.order = []
+        c.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp Carol 8.5 -50 8.5"))
+        crossed(c)
+        c.order = None
+        c.send("player_loaded")
+        stands("Dave", d, 4020.5)
+        for _ in range(2000):       # (until the chunk that Dave has come to is there)
+            mark = len(a.chat)
+            a.send("chat_command", mc.mc_str("setblock 4020 -60 8 nether_portal"))
+            pass_ticks((a,), lambda got: a.said(mark))
+            if "commands.setblock.success" in str(a.said(mark)):
+                break
+        else:
+            raise AssertionError(a.said(mark))
+        c.order = []
+        c.say("I am coming")
+        c.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Carol 8.5 100 8.5"))
+        c.say("already here")
+        crossed(c)
+        c.order = None
+        by_portal(d)        # (behind her, as a rule: the nether is made there first. What is heard is the same either way)
+        d.send("player_loaded")
+        c.send("player_loaded")
+        assert hears(*everybody, n=2) == [[("Carol", "I am coming", "secure"), ("Carol", "already here", "secure")]] * 4
+        c.say("and still me")
+        assert hears(*everybody, n=1) == [[("Carol", "and still me", "secure")]] * 4
+
+
+def _chat_answers_teleport(c: Client, got: list) -> bool:
+    for cl, name, r in got:
+        if cl is c and name == "player_position":
+            accept_teleport(c, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                "rot": (r.f32(), r.f32()), "relative": r.i32()})
+    return True
+
+
+@test()
+def chat_said_before_a_key_was_shown():
+    """Where chat is not enforced, what somebody says before it has shown its key is not signed. To a client that knows of its session by the time
+    it is told such a line that would be a lie, and everything after it too: it is told it as nobody's words."""
+    with _chat_online(enforce_secure_profile="false") as (srv, mock):
+        a, b = everybody = tuple(_chat_join(srv, mock, "Alice", "Bob"))
+        srv.console("op Bob")
+        pass_ticks(everybody, lambda got: b.permission_level == 4)
+        for n in range(6):
+            name = f"Eve{n}"
+            e, = _chat_join(srv, mock, name, keys=False)
+            _chat_new(*everybody)
+            b.order = []
+            b.send("chat_command", mc.mc_str(f"execute in minecraft:{('the_nether', 'overworld')[n % 2]} run tp Bob 8.5 70 8.5"))
+            if n % 3:
+                pass_ticks((a,), lambda got: True, ticks=1)
+            e.say("hi")
+            e.begin_chat_session(e.uuid, mock.key, mc.RsaKey.of("Eve"))
+            e.say("signed")
+            crossed(b)
+            b.order = None
+            b.send("player_loaded")
+            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) - x.heard >= 2 for x in everybody))
+            got = _chat_new(*everybody)
+            assert got[0] == [(name, "hi", "not secure"), (name, "signed", "secure")], got[0]
+            assert got[1] in (got[0], [(name, "hi", "nobody's"), (name, "signed", "secure")]), got[1]
+            e.say("again")
+            pass_ticks(everybody + (e,), lambda got: all(len(_chat_heard(x)) > x.heard for x in everybody))
+            assert _chat_new(*everybody) == [[(name, "again", "secure")]] * 2
+            e.close()
+
+
+@test()
+def chat_one_key_after_another(srv: Server):
+    """A client shows a key as it joins, and another every other day. One that shows a thousand is not listened to beyond the tenth - one line of
+    the log says so -, not even where it is no key at all; and it plays on."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    key = mc.RsaKey.of("Alice").spki
+    shown = bytes(16) + struct.pack(">q", 1 << 41) + varint(len(key)) + key + varint(512) + bytes(512)
+    for _ in range(10):
+        a.send_together(*[("chat_session_update", shown)] * 100)
+        settle(a, ticks=1)
+    a.send("chat_session_update", bytes(16) + struct.pack(">q", 1 << 41) + varint(294) + bytes(294) + varint(0))
+    settle(a)
+    log = srv.read_log()
+    assert log.count("due to missing Services public key") == 10 and log.count("they are passed over") == 1, log[-600:]
+    mark = len(a.chat)
+    a.send("chat", chat_body("still here"))
+    settle(a)
+    assert spoken(a, mark) == [by_player("Alice", "still here")]
+
+
+@test()
+def chat_behind_a_proxy():
+    """Behind a proxy that has asked Mojang who somebody is (Velocity), a player's key is held against the UUID that was forwarded. The first who
+    come wait in their login until Mojang's keys are there, as in online mode: they are told that chat is enforced, and can speak."""
+    mock = _ChatMojang()
+    asked, go = threading.Event(), threading.Event()
+    answer = mock.httpd.RequestHandlerClass.do_GET
+
+    def slow(h):
+        if h.path == "/publickeys":
+            asked.set()
+            go.wait(20)
+        answer(h)
+    mock.httpd.RequestHandlerClass.do_GET = slow
+    srv = Server(EXE, services_server=mock.url, options=PROXY_VELOCITY)
+    try:
+        assert asked.wait(20)
+        a, b = (_proxy_velocity(srv, _proxy_signed(_proxy_said(name, "203.0.113.7", props=[]))) for name in ("Alice", "Bob"))
+        comes = threading.Thread(target=lambda: _chat_joins(a, mock, "Alice", online=False))
+        comes.start()
+        p = srv.client()        # (the server answers others meanwhile)
+        p.handshake(1)
+        p.send("status_request")
+        assert json.loads(p.expect("status_response").str())["enforcesSecureChat"] is False
+        assert comes.is_alive() and a.state == "login"
+        go.set()
+        comes.join(30)
+        _chat_joins(b, mock, "Bob", online=False)
+        settle(a, b)
+        assert a.secure and b.secure and a.uuid == _proxy_uuid("Alice")
+        a.say("hello")
+        b.say("hello yourself")
+        assert _chat_new(a, b) == [[("Alice", "hello", "secure"), ("Bob", "hello yourself", "secure")]] * 2
+    finally:
+        go.set()
+        code = srv.stop()
+        mock.stop()
+    assert code == 0, f"server exit code {code}\n{srv.read_log()}"
+
+
+@test(slow=True)
 def chat_who_never_answers_is_put_out():
     """Four thousand and ninety-six signed messages that a client has said nothing of are the most: the next is too much
     (sendPlayerChatMessage)."""

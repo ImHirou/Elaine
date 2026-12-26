@@ -224,7 +224,7 @@ void Window::clear(Signatures& s) {
 
 // ---------------------------------------------------------------------------- a line
 
-void Relay::begin(const cb::PlayerChatTail& tail, const Signed* proof, Reach reach) {
+void Relay::begin(const cb::PlayerChatTail& tail, const Signed* proof) {
     Head h;
     record_.clear();
     const usize seen = proof ? std::min<usize>(proof->seen.size(), kSeen) : 0;
@@ -246,24 +246,23 @@ void Relay::begin(const cb::PlayerChatTail& tail, const Signed* proof, Reach rea
     h.type = static_cast<u32>(p - behind) - 2 - h.shown;  // (behind a flag, what is shown, and the filter's)
     std::memcpy(start, &h, sizeof h);
     record_.commit(p);
-    [[maybe_unused]] const bool ok = read(reach);
+    [[maybe_unused]] const bool ok = read();
     DCHECK(ok);
 }
 
-bool Relay::begin(std::span<const u8> record, Reach reach) {
+bool Relay::begin(std::span<const u8> record) {
     record_.clear();
     record_.append(record.data(), record.size());
-    return read(reach);
+    return read();
 }
 
 // The line's parts out of record_, and what its signatures are here.
-bool Relay::read(Reach reach) {
+bool Relay::read() {
     // (Those of the line before this are held until now: whoever tells a line does so more than once.)
     if (own_ != kNone) signatures_.let_go(own_);
     for (u32 i = 0; i < seen_n_; ++i) signatures_.let_go(seen_[i]);
     own_ = kNone, seen_n_ = 0;
-    fits_ = late_ = has_nobodys_ = false;
-    aside_ = reach == Reach::kSome;
+    fits_ = proven_ = plain_ = has_nobodys_ = false;
     before_ = behind_ = {};
     packed_.clear();
     head_ = {};
@@ -300,16 +299,73 @@ bool Relay::read(Reach reach) {
         of.place = static_cast<u8>(seen_n_);
     }
 
-    // A client is told what a player says to everybody in the order it was said. What is said to some may come by another
-    // road, and be overtaken: to a client that has heard a later one of that session a signed line is an error, and so is
-    // everything of that player's from then on (SignedMessageValidator.KeyBased.validateChain). It is told those words as
-    // nobody's.
-    session_key_ = key_of(session());
-    if (heard_.empty()) heard_.resize(256);
-    Heard& heard = heard_[(session_key_ >> 32) & 255];
-    if (reach == Reach::kLate) return true;  // (to whoever was not here then: that one hears all of it now, in its order)
-    late_ = heard.session == session_key_ && heard.index > head_.index;
-    if (reach == Reach::kEverybody && !late_) heard = {session_key_, head_.index};
+    return true;
+}
+
+// Everybody may have heard as far as this: what somebody heard apart is no news any more, but for what is further on.
+void Relay::Spoken::tell_all(i32 index) {
+    if (index <= all) return;
+    all = index;
+    u32 kept = 0;
+    for (u32 i = 0; i < n; ++i)
+        if (apart[i].index > all) apart[kept++] = apart[i];
+    n = kept;
+}
+
+void Relay::Spoken::tell(u32 seat, i32 index) {
+    if (index <= all) return;
+    for (u32 i = 0; i < n; ++i) {
+        if (apart[i].seat != seat) continue;
+        apart[i].index = std::max(apart[i].index, index);
+        return;
+    }
+    if (n < kApart) {
+        apart[n++] = {seat, index};
+        return;
+    }
+    // (No room to say who has not heard it: then nobody has not.)
+    for (const Apart& one : apart) index = std::max(index, one.index);
+    tell_all(index);
+}
+
+void Relay::said_by(const Speaker& speaker, Reach reach) {
+    reach_ = reach;
+    proven_ = plain_ = false;
+    if (speaker.seat == kNone || !fits_) return;
+    if (!head_.is_signed) {
+        plain_ = speaker.session == Uuid{};
+        return;
+    }
+    if (speaker.expired || !(speaker.session == session())) return;
+    if (speaker.seat >= spoken_.size()) spoken_.resize(speaker.seat + 1);
+    speaker_ = speaker.seat;
+    Spoken& s = spoken_[speaker_];
+    // (By its player and its session together: which UUID a session has is its client's own choice, and may be another's.)
+    if (!(s.player == sender()) || !(s.session == session())) {
+        s = {};
+        s.player = sender(), s.session = session();
+    }
+    proven_ = reach == Reach::kLate || head_.index >= s.all;
+    if (reach == Reach::kEverybody && proven_) s.tell_all(head_.index);
+}
+
+// The rule (the class's comment), for one of its readers - who is then told. `again`: it has heard this very line.
+bool Relay::may_prove(const Listener& to, u32 seat, bool& again) {
+    if (!proven_) return false;
+    Spoken& s = spoken_[speaker_];
+    const i32 index = head_.index;
+    if (reach_ == Reach::kLate && catching_) {
+        auto own = std::ranges::find_if(catching_->heard, [&](const Carried::Heard& h) {
+            return h.seat == speaker_ && h.player == s.player && h.session == s.session;
+        });
+        if (own == catching_->heard.end()) own = catching_->heard.insert(own, {speaker_, s.player, s.session, -1});
+        again = index == own->index;
+        if (index <= own->index) return false;
+        own->index = index;
+    } else if (to.catching_up || index < s.all || (s.n > 0 && index < s.told(seat))) {
+        return false;
+    }
+    if (reach_ != Reach::kEverybody) s.tell(seat, index);
     return true;
 }
 
@@ -340,20 +396,20 @@ const base::ByteBuf& Relay::nobodys(i32 threshold) {
 // "this.send(new ClientboundPlayerChatPacket(this.nextChatIndex++, ..., message.signedBody().pack(this.messageSignatureCache),
 // ...)); if (signature == null) return; this.messageSignatureCache.push(message.signedBody(), signature); this.lastSeenMessages
 // .addPending(signature); if (trackedMessagesCount > 4096) disconnect(...)"
-bool Relay::tell(Listener& to, base::ByteBuf& out, i32 threshold) {
+bool Relay::tell(Listener& to, u32 seat, base::ByteBuf& out, i32 threshold) {
     // (One that no frame holds is not counted either: a client that misses a number closes its connection, handlePlayerChat.)
     if (UNLIKELY(!fits_)) return true;
-    if (!head_.is_signed) {
+    if (plain_) {
         static constexpr u8 kNothingSeen[] = {0};
         frame_stored(out, threshold, cb::PlayerChatTail::kId, to.sent++, before_, kNothingSeen, behind_);
         return true;
     }
-    if (UNLIKELY(late_ || (to.aside == session_key_ && to.aside_index > head_.index))) {
+    if (bool again = false; UNLIKELY(!may_prove(to, seat, again))) {
+        if (again) return true;
         const base::ByteBuf& frame = nobodys(threshold);
         out.append(frame.data, frame.len);
         return true;
     }
-    if (aside_) to.aside = session_key_, to.aside_index = head_.index;
 
     const u32 was = to.list;
     if (lists_[was].line != line_) step(was);
@@ -452,9 +508,12 @@ void Relay::leave_list(u32 list) {
 
 // ---------------------------------------------------------------------------- to another game
 
-Carried Relay::pack(const Listener& of) const {
+Carried Relay::pack(const Listener& of, u32 seat) const {
     Carried out;
-    out.sent = of.sent, out.aside = of.aside, out.aside_index = of.aside_index;
+    out.sent = of.sent;
+    for (u32 speaker = 0; speaker < spoken_.size(); ++speaker)
+        if (const i32 index = spoken_[speaker].told(seat); index >= 0)
+            out.heard.push_back({speaker, spoken_[speaker].player, spoken_[speaker].session, index});
     std::unordered_map<u32, u32> places;  // of each number (a client that says nothing of what it has seen has four thousand)
     const auto place_of = [&](u32 id) {
         const auto [at, is_new] = places.try_emplace(id, static_cast<u32>(out.signatures.size()));
@@ -474,7 +533,8 @@ Carried Relay::pack(const Listener& of) const {
 
 void Relay::unpack(const Carried& from, Listener& to) {
     forget(to);
-    to.sent = from.sent, to.aside = from.aside, to.aside_index = from.aside_index;
+    to.sent = from.sent;
+    to.catching_up = true;
     std::vector<u32> ids;
     ids.reserve(from.signatures.size());
     for (const Signature& s : from.signatures) ids.push_back(signatures_.hold(s));
@@ -496,6 +556,16 @@ void Relay::unpack(const Carried& from, Listener& to) {
     }
     if (from.last != kNone) signatures_.hold(to.window.last_ = ids[from.last]);
     for (const u32 id : ids) signatures_.let_go(id);
+}
+
+void Relay::heard(const Carried::Heard& what, u32 seat) {
+    if (what.seat >= spoken_.size()) spoken_.resize(what.seat + 1);
+    Spoken& s = spoken_[what.seat];
+    if (!(s.player == what.player) || !(s.session == what.session)) {
+        s = {};
+        s.player = what.player, s.session = what.session;
+    }
+    s.tell(seat, what.index);
 }
 
 void Relay::forget(Listener& gone) {

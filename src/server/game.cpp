@@ -540,7 +540,8 @@ void Game::run() {
                 static_cast<double>(world_.memory_bytes()) / (1024.0 * 1024.0),
                 static_cast<double>(world_.store().generation() ? world_.store().generation()->kept_bytes() : 0) /
                     (1024.0 * 1024.0),
-                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size(), sent_on_, sent_on_late_);
+                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size(), sent_on_,
+                sent_on_late_);
             busy_ns = worst_ns = track_ns = move_ns = flush_ns = block_ns = sent_bytes = 0;
         }
 
@@ -623,6 +624,7 @@ void Game::read_mail() {
                           if (!parcel) break;
                           arrivals_.emplace_back(static_cast<Traveller*>(parcel.release()));
                           arrivals_.back()->owed_from = static_cast<u32>(owed_.size());
+                          arrivals_.back()->said_at = said_;
                           break;
                       case MailKind::kCrossed:
                           if (parcel) take_crossers(std::unique_ptr<Crossers>(static_cast<Crossers*>(parcel.release())));
@@ -871,8 +873,20 @@ void Game::admit_arrivals() {
     if (UNLIKELY(ridden)) arrive_mounted();
     for (const auto& t : arrivals_)
         if (!t->waits && t->session) settle(*t);
+    // What each sent on the way, in the order it sent it: what whoever had its connection before read of it, then what this game
+    // did. When all of them have been told what they missed: what one says here now, everybody hears once, and behind that. The
+    // gates that are there do the rest - a move is ignored while its teleport is not confirmed.
+    for (const auto& t : arrivals_) {
+        if (t->waits || t->strays.full || t->kept.full) continue;  // (more than is kept: it is being closed)
+        run_strays(t->conn, t->strays);
+        run_strays(t->conn, t->kept);
+    }
     std::erase_if(arrivals_, [](const std::unique_ptr<Traveller>& t) { return !t->waits; });
-    if (arrivals_.empty()) owed_.clear();
+    // (What is owed is kept from the first that still waits on: where somebody always does, it would grow for as long.)
+    u32 told = static_cast<u32>(owed_.size());
+    for (const auto& t : arrivals_) told = std::min(told, t->owed_from);
+    owed_.erase(owed_.begin(), owed_.begin() + told);
+    for (const auto& t : arrivals_) t->owed_from -= told;
 }
 
 // A join of somebody who has never been here: it waits until its place is found (PrepareSpawnTask: "loadedPosition.position()
@@ -950,7 +964,7 @@ void Game::admit(Traveller& t) {
         t.has_file = false;
         if ((t.waits = newcomer_waits(t))) return;  // (...and as one it waits for its place, among the arrivals)
     }
-    Strays kept;  // what its connection sent this game while its player was on the way
+    Strays& kept = t.kept;
     routed_.take(t.conn, kept);
     if (t.closed || kept.left) {
         // Gone before anybody held it: it never was a player. The slot is this game's to give back.
@@ -963,10 +977,6 @@ void Game::admit(Traveller& t) {
     if (!known) return turn_away(t, "multiplayer.disconnect.generic");
     DCHECK(has_data || t.found);
     finish_join(t, info, has_data ? &data : nullptr);
-    // What it sent before it was a player here, in the order it sent it: what the hub read of it,
-    // then what this game did.
-    run_strays(t.conn, t.strays);
-    run_strays(t.conn, kept);
 }
 
 void Game::run_strays(ConnId conn, const Strays& strays) {
@@ -1967,12 +1977,14 @@ void Game::tell_everyone(Tell::Audience audience) {
 
 // A record of what everyone hears, to the hub - counted, and kept for a while (said_log_).
 void Game::say(MailKind kind, std::span<const u8> head, std::span<const u8> tail) {
-    if (said_log_.empty()) said_log_.resize(kSaidKept);
-    HubWord& kept = said_log_[++said_ % kSaidKept];
-    kept.kind = kind;
-    kept.bytes.assign(head.begin(), head.end());
-    kept.bytes.insert(kept.bytes.end(), tail.begin(), tail.end());
-    box_.send(kHub, kind, kept.bytes);
+    HubWord word{kind, {}};
+    word.bytes.reserve(head.size() + tail.size());
+    word.bytes.assign(head.begin(), head.end());
+    word.bytes.insert(word.bytes.end(), tail.begin(), tail.end());
+    box_.send(kHub, kind, word.bytes);
+    // (Who arrives and is no player yet is told it with what the hub says behind the arrival, in the order all of it happened.)
+    if (UNLIKELY(!arrivals_.empty())) owed_.push_back(word);
+    said_log_.put(++said_, std::move(word));
 }
 
 // What another game told its players and everyone else is to be told: the same bytes, to whoever
@@ -2506,6 +2518,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kChatSessionUpdate: {
+            if (UNLIKELY(!may_show_key(pi))) return;  // (whatever it is)
             const auto u = sb::ChatSessionUpdate::decode(rd);
             // (May kick: nothing of `p` after this. A key that is none is a packet that does not decode.)
             if (rd.done() && !on_chat_session(pi, u)) return kick_malformed(pi, id);

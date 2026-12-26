@@ -594,6 +594,7 @@ class ChatModel:
         self.last = None                # lastTrackedMessage
         self.trust: list = []           # of each player_chat, in order: "secure", "not secure", or "error" - what is shown in its place
         self.answers = True             # False: it says nothing of what it has seen, which no client does
+        self.enforced = False           # what `login` said (enforcesSecureChat): what it thinks of who has no session depends on it
         # Its own, once it has begun one (Client.begin_chat_session).
         self.key = self.session = self.uuid = None
         self.index = 0
@@ -623,11 +624,13 @@ class ChatModel:
                 queue.insert(0, entry)
             i += 1
 
-    def judge(self, m: dict, seen: list) -> str:
-        """SignedMessageValidator.updateAndValidate, ChatTrustLevel.evaluate"""
+    def judge(self, m: dict, seen: list) -> tuple[str, bool | None]:
+        """SignedMessageValidator.updateAndValidate, ChatTrustLevel.evaluate; and whether its signature counts as seen: shown, not shown,
+        or - None - as none: of who has no session ACCEPT_UNSIGNED takes the signature off (removeSignature), and a server that has
+        sent one is out of step with this client from there on."""
         session = self.sessions.get(m["sender"]) if self.answers else None
-        if session is None:             # (ACCEPT_UNSIGNED: removeSignature)
-            return "not secure"
+        if session is None:
+            return ("error", False) if self.enforced else ("not secure", None)      # (REJECT_ALL)
         check = self.checks[m["sender"]]
         now = time.time() * 1000
         whole = check[0] and now <= session["expires"] + 8 * 3600_000 and m["signature"] is not None and rsa_verify(
@@ -635,9 +638,9 @@ class ChatModel:
             m["signature"], "sha256") and (check[1] is None or check[1] == (m["index"], m["signature"]) or m["index"] > check[1][0])
         check[0] = whole
         if not whole:
-            return "error"
+            return "error", False
         check[1] = (m["index"], m["signature"])
-        return "secure" if now <= m["timestamp"] + 7 * 60_000 else "not secure"
+        return "secure" if now <= m["timestamp"] + 7 * 60_000 else "not secure", True
 
     def processed(self, signature: bytes, shown: bool) -> int:
         """markMessageAsProcessed: LastSeenMessagesTracker.addPending. The offset that is to be said by itself, if any."""
@@ -1331,8 +1334,9 @@ class Client:
             assert None not in known, f"a signature that this client has no number for: {m['last_seen']}"
             assert all(isinstance(s, int) or s not in own.numbers for s in m["last_seen"]), "a signature in full that it has a number for"
             own.push(list(known), m["signature"])
-            own.trust.append(own.judge(m, known))
-            if own.answers and m["signature"] is not None and (offset := own.processed(m["signature"], own.trust[-1] != "error")):
+            trust, counts = own.judge(m, known)
+            own.trust.append(trust)
+            if m["signature"] is not None and counts is not None and (offset := own.processed(m["signature"], counts)):
                 self.send("chat_ack", varint(offset))
         r.done()
 

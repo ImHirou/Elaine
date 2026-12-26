@@ -70,14 +70,30 @@ void Game::on_chat_ack(u32 pi, u32 offset) {
     kick(pi, tr("multiplayer.disconnect.chat_validation_failed"));
 }
 
+// A client shows a key as it joins, and another when that one is about to run out: every other day. One that has shown ten may
+// show another a minute, and what is over that is passed over unread - reading a key costs more than anything else a client may
+// send as often as it likes, and what is made of it is a line of the log. (Vanilla reads them all.)
+bool Game::may_show_key(u32 pi) {
+    constexpr u64 kOneInMs = 60'000, kAtOnce = 10;
+    Player& p = players_[pi];
+    const u64 from = std::max(p.keys_shown_ms, tick_ms_);
+    if (LIKELY(from + kOneInMs <= tick_ms_ + kAtOnce * kOneInMs)) {
+        p.keys_shown_ms = from + kOneInMs;
+        return true;
+    }
+    if (!std::exchange(p.keys_passed_over, true))
+        LOG_WARN("%s shows one chat key after another: they are passed over, but for one a minute", p.name.c_str());
+    return false;
+}
+
 // handleChatSessionUpdate, resetPlayerChatState. False: its key is none (ByteBufCodecs.PUBLIC_KEY: a packet that does not
 // decode). What Mojang signed is looked at here, on this game's thread: once a login, some hundred microseconds
 // (docs/conventions/chat.md, "What it costs").
 bool Game::on_chat_session(u32 pi, const sb::ChatSessionUpdate& u) {
-    std::shared_ptr<const crypto::RsaPublicKey> key = crypto::RsaPublicKey::parse(u.key);
-    if (!key) return false;
     Player& p = players_[pi];
     if (p.chat_session && p.chat_session->has_key_of(u)) return true;
+    std::shared_ptr<const crypto::RsaPublicKey> key = crypto::RsaPublicKey::parse(u.key);
+    if (!key) return false;
     if (p.chat_session && u.expires_at < p.chat_session->expires_ms()) {
         kick(pi, tr("multiplayer.disconnect.expired_public_key"));
         return true;
@@ -134,13 +150,23 @@ void Game::send_chat_sessions(u32 pi) {
     }
 }
 
-// The session its players here know of somebody: nothing where there is none, or nobody of that UUID.
-std::span<const u8> Game::chat_session_of(const Uuid& who) const {
-    for (u32 row = 0; row < players_.size(); ++row)  // (once a line: eight kilobytes of UUIDs at the most)
-        if (ents_.uuid[row] == who)
-            return players_[row].chat_session ? players_[row].chat_session->told() : std::span<const u8>();
-    const Roster::Row* const row = others_.who(who);
-    return row ? std::span<const u8>(row->chat_session) : std::span<const u8>();
+// Who says a line, as this game's players know it: it is one of them, or has a row of the roster; its session as they were told
+// it.
+chat::Speaker Game::speaker(const Uuid& who) const {
+    chat::Speaker out;
+    std::span<const u8> told;
+    for (u32 row = 0; row < players_.size() && out.seat == chat::kNone; ++row)  // (once a line: eight kilobytes at the most)
+        if (ents_.uuid[row] == who) {
+            out.seat = ents_.slot[row];
+            if (players_[row].chat_session) told = players_[row].chat_session->told();
+        }
+    if (out.seat == chat::kNone) {
+        out.seat = others_.seat_of(who);
+        if (const Roster::Row* const row = others_.row(out.seat)) told = row->chat_session;
+    }
+    out.session = chat::session_id(told);
+    out.expired = !told.empty() && chat::session_now(told, base::unix_ms()).empty();
+    return out;
 }
 
 // TickThrottler.increment + isUnderThreshold, caught up to this tick, and detectRateSpam: whoever
@@ -158,9 +184,10 @@ bool Game::detect_spam(u32 pi, bool chat) {
     return true;
 }
 
-// handleMessageDecodeFailure: "e.getComponent().copy().withStyle(ChatFormatting.RED)"
+// handleMessageDecodeFailure: "e.getComponent().copy().withStyle(ChatFormatting.RED)". (The log has the first of those in a row.)
 void Game::chat_refused(u32 pi, std::string_view key) {
-    LOG_WARN("Failed to update secure chat state for %s: '%s'", players_[pi].name.c_str(), tr(key).plain().c_str());
+    if (!std::exchange(players_[pi].chat_refused, true))
+        LOG_WARN("Failed to update secure chat state for %s: '%s'", players_[pi].name.c_str(), tr(key).plain().c_str());
     system_message(pi, tr(key).color(Color::kRed));
 }
 
@@ -186,9 +213,12 @@ bool Game::unpack_chat(u32 pi, const u8* signature, i64 sent_ms, i64 salt, const
             LOG_WARN("Received expired chat: '%s'. Is the client/server system time unsynchronized?", m.content.c_str());
         m.proof = std::move(signed_);
     }
-    if (fault == chat::Fault::kNothing) return true;
-    chat_refused(pi, chat::fault_key(fault));
-    return false;
+    if (fault != chat::Fault::kNothing) {
+        chat_refused(pi, chat::fault_key(fault));
+        return false;
+    }
+    p.chat_refused = false;
+    return true;
 }
 
 // SignableCommand.of: the arguments of the line that are a message, as they were typed. "ArgumentVisitor.visitArguments(command,
@@ -264,9 +294,9 @@ void Game::on_chat(u32 pi, const sb::Chat& c) {
     acted(pi);  // tryHandleChat
     ChatMessage m;
     m.content = c.message;  // (a copy: the packet is a view into the inflate buffer)
-    if (unpack_chat(pi, c.signature, c.timestamp, c.salt, seen, m)) broadcast_chat(m, reg::chat_type::kChat, display_name(pi));
-    detect_spam(
-        pi, true);  // (vanilla counts what was said alone; here what was refused, too: each is an answer and a line of the log)
+    if (!unpack_chat(pi, c.signature, c.timestamp, c.salt, seen, m)) return;
+    broadcast_chat(m, reg::chat_type::kChat, display_name(pi));
+    detect_spam(pi, true);
 }
 
 // ---------------------------------------------------------------------------- what goes out
@@ -327,8 +357,8 @@ void Game::encode_chat(const ChatMessage& m, u32 chat_type, const Text& name, co
     } else {
         tail.timestamp = base::unix_ms();  // SignedMessageBody.unsigned: "Instant.now()"
     }
-    chat_relay_.begin(tail, m.proof.get(), reach);
-    doubt_chat();
+    chat_relay_.begin(tail, m.proof.get());
+    chat_relay_.said_by(speaker(m.sender), reach);
 }
 
 // ServerPlayer.sendChatMessage: only to who shows the chat in full. sendPlayerChatMessage counts
@@ -341,20 +371,14 @@ void Game::deliver_chat(u32 pi, bool system) {
 
 void Game::chat_one(u32 pi) {
     if (chat_visibility_[pi] != kFull) return;
-    if (UNLIKELY(!chat_relay_.tell(chat_to_[pi], out(pi), s_.compression_threshold))) unheard_from_.push_back(ents_.handle(pi));
-}
-
-// The line that was begun is signed in the session its sender's clients know of? What was on its way from another dimension while
-// its sender took another key is not, and a client that is told it all the same takes that for a lie.
-void Game::doubt_chat() {
-    if (chat_relay_.is_signed() && !(chat::session_id(chat_session_of(chat_relay_.sender())) == chat_relay_.session()))
-        chat_relay_.doubt();
+    if (UNLIKELY(!chat_relay_.tell(chat_to_[pi], ents_.slot[pi], out(pi), s_.compression_threshold)))
+        unheard_from_.push_back(ents_.handle(pi));
 }
 
 // What a player of another game said, as that game wrote it (chat::Relay::record).
 bool Game::begin_heard_chat(std::span<const u8> record, chat::Relay::Reach reach) {
-    if (!chat_relay_.begin(record, reach)) return false;
-    doubt_chat();
+    if (!chat_relay_.begin(record)) return false;
+    chat_relay_.said_by(speaker(chat_relay_.sender()), reach);
     return true;
 }
 void Game::hear_chat(std::span<const u8> record) {

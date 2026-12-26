@@ -379,6 +379,9 @@ class Game {
         // ServerGamePacketListenerImpl.chatSession and signedMessageDecoder: what its client signs its chat with, once it has
         // said so and Mojang's keys say that it is this player's. Null: none, as everybody's is in offline mode.
         std::unique_ptr<chat::Session> chat_session;
+        u64 keys_shown_ms = 0;  // chat_session_update: how far ahead of the time what it has shown is counted (may_show_key)
+        bool keys_passed_over = false;  // ...and whether the log has said that it is too much
+        bool chat_refused = false;      // what it said last was refused, and the log has said so (Game::chat_refused)
         // What its packets have had everyone near be told of late, as of loud_tick (Game::may_be_loud).
         u32 loud = 0;
         u64 loud_tick = 0;
@@ -3906,6 +3909,7 @@ class Game {
     // ---- chat (server/chat.cpp)
     void on_chat(u32 pi, const proto::sb::Chat& c);
     void on_chat_ack(u32 pi, u32 offset);
+    bool may_show_key(u32 pi);
     bool on_chat_session(u32 pi, const proto::sb::ChatSessionUpdate& u);
     bool chat_seen(u32 pi, const proto::sb::LastSeenUpdate& update, chat::SeenIds& seen);
     bool enforces_secure_profile() const;
@@ -3924,9 +3928,8 @@ class Game {
     void send_chat_sessions(u32 pi);
     void say_chat_session(const Uuid& whose, std::span<const u8> told);  // ...to everybody here
     void tell_chat_session(u32 pi, const Uuid& whose, std::span<const u8> told);
-    std::span<const u8> chat_session_of(const Uuid& who) const;
+    chat::Speaker speaker(const Uuid& who) const;
     bool begin_heard_chat(std::span<const u8> record, chat::Relay::Reach reach);
-    void doubt_chat();
     void kick_unheard();
     bool detect_spam(u32 pi, bool chat);
     void encode_chat(const ChatMessage& m, u32 chat_type, const text::Text& name, const text::Text* target,
@@ -6123,14 +6126,14 @@ class Game {
     // game has read from the hub, and those it has mailed it. A player that is sent on takes both along as they
     // were when it left: the hub knows by them what it heard here and what it did not (Hub::on_travel).
     u32 heard_ = 0, said_ = 0;
-    // The last of what this game said, as it mailed them - the record whose count is n is at n modulo
-    // kSaidKept: who arrives from another dimension is said those the hub had not read when it handed the
-    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one. That is a loop's
-    // worth or two: a few, but that whoever is granted every advancement is 121 of them.
-    static constexpr u32 kSaidKept = 1024;
-    std::vector<HubWord> said_log_;
+    // The last of what this game said, as it mailed them, each by its count: who arrives from another dimension is said those the
+    // hub had not read when it handed the player on (Traveller::hub_read) - this game told its own players then, and nobody else
+    // told that one.
+    SaidLog<HubWord> said_log_;
     std::vector<HubWord> for_one_;  // MailKind::kFor, of this loop's mail: said when those who arrived are players
-    std::vector<HubWord> owed_;     // ...and what everyone hears, read behind an arrival of this loop's mail
+    // ...and what everyone hears, read behind an arrival of this loop's mail, or said here since: in the order it came, for as
+    // long as somebody waits for its place (Traveller::owed_from).
+    std::vector<HubWord> owed_;
     // Entities that left for another dimension in this loop, by the owner they go to (mail_crossers), and
     // those that came and whose place is not known yet (place_crossers).
     std::unique_ptr<Crossers> crossing_[kOwners];

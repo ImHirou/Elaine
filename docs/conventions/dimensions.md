@@ -582,15 +582,17 @@ back in the next; here it is always the next.
   the server is told in that loop would reach it from neither. It hears it from the game it left as long as it
   was there, from the game it arrives in from then on, and what lies between is said to it alone:
   - *The hub counts* what everyone hears (`kTell`, `kChat`, `kSet`: `Hub::Counts`) - the records read from each
-    game and sent to each - and keeps the last of them (`Hub::Said`, 256). A game counts the same two
+    game and sent to each - and keeps the last of them (`Hub::said_`, a `SaidLog`: a thousand, or a megabyte). A game counts the same two
     (`Game::heard_`, `said_`) and says both of a player it sends on as they were when the player left
     (`Travel`). The hub then says to the player alone, behind its arrival (`MailKind::kFor`), what it had sent
     the game the player left behind that count, and what that game said itself behind its own.
   - *The game it arrives in* is told with the traveller how many of its own records the hub had read
     (`Traveller::hub_read`): what it said behind those it said to its own players before this one was one, and
-    says it to this one as it arrives (`Game::said_log_`, its last 1024). And what it reads of the hub's mail
-    behind the arrival and before it has made the player - in the same reading of its mail - it owes it
-    (`Game::owed_`).
+    says it to this one as it arrives (`Game::said_log_`, of the same kind) - as far as it had said by the time it read of the arrival.
+    What it reads of the hub's mail from then on, and what it says itself, it owes it, in one list, until it has made
+    the player (`Game::owed_`; `Traveller::owed_from`, `owed_until`): one that waits for a portal's far side may wait for
+    seconds, and somebody else comes by a quicker way meanwhile and goes on talking. What the arrivals sent on the way
+    is read when all of the loop have been told what they missed.
   - *The tab list* is not said again word by word: the traveller carries what its client has
     (`Traveller::tab`: the roster of the game it left - seat, UUID, game mode, chat session), and the game it arrives in tells
     it what differs from its own (`Game::tell_tab`).

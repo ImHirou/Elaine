@@ -42,8 +42,9 @@ struct Crowd {
         for (u32 i = 0; i < 200; ++i) say(true);
         for (u32 i = 0; each_its_own && i < kPlayers; ++i) {
             const chat::Signed m = message();
-            relay.begin(tail(&m), &m, chat::Relay::Reach::kSome);
-            relay.tell(all[i], *out[i], 256);
+            relay.begin(tail(&m), &m);
+            relay.said_by({0, m.session}, chat::Relay::Reach::kSome);
+            relay.tell(all[i], i, *out[i], 256);
         }
     }
     chat::Signed message() {
@@ -61,10 +62,11 @@ struct Crowd {
     }
     void say(bool is_signed) {
         const chat::Signed m = is_signed ? message() : chat::Signed();
-        relay.begin(tail(is_signed ? &m : nullptr), is_signed ? &m : nullptr, chat::Relay::Reach::kEverybody);
+        relay.begin(tail(is_signed ? &m : nullptr), is_signed ? &m : nullptr);
+        relay.said_by({0, m.session}, chat::Relay::Reach::kEverybody);
         for (u32 i = 0; i < kPlayers; ++i) {
             out[i]->clear();
-            relay.tell(all[i], *out[i], 256);
+            relay.tell(all[i], i, *out[i], 256);
         }
         g_sink += out[0]->len;
         if (!is_signed) return;
@@ -94,8 +96,10 @@ void chat_benchmarks() {
         u32 one = 0;
         bench("chat: a signed line to 500, a list each", kPlayers, "M players/s", [&] {
             const chat::Signed m = crowd.message();
-            crowd.relay.begin(Crowd::tail(&m), &m, chat::Relay::Reach::kSome);
-            crowd.relay.tell(crowd.all[one++ % kPlayers], *crowd.out[0], 256);
+            crowd.relay.begin(Crowd::tail(&m), &m);
+            crowd.relay.said_by({0, m.session}, chat::Relay::Reach::kSome);
+            crowd.relay.tell(crowd.all[one % kPlayers], one % kPlayers, *crowd.out[0], 256);
+            ++one;
             crowd.say(true);
         });
         report("chat: ...how many lists that were", crowd.relay.lists(), "lists");

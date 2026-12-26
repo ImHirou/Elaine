@@ -17,12 +17,13 @@ namespace server {
 
 struct ServicesKeys::Asking {
     std::string url;
-    std::atomic<bool>* any;
+    u32 minute_ms = 0;
     std::mutex mutex;
     std::condition_variable changed;
     std::shared_ptr<const Keys> keys;
-    bool answered = false;
-    std::atomic<bool> stop{false};  // (written under the lock; read without it by a request that is under way)
+    std::vector<std::function<void()>> waiting;                  // when_answered: whom the first answer is for
+    std::atomic<bool> any{false}, answered{false}, stop{false};  // (written under the lock; read without it)
+    bool ended = false;                                          // the thread has nothing left to do
     std::thread thread;
 
     void run();
@@ -32,27 +33,35 @@ struct ServicesKeys::Asking {
 ServicesKeys::ServicesKeys() = default;
 ServicesKeys::~ServicesKeys() { stop(); }
 
-void ServicesKeys::open(std::string server) {
+void ServicesKeys::open(std::string server, u32 minute_ms) {
     while (!server.empty() && server.back() == '/') server.pop_back();
     http::start();
-    asking_ = std::make_unique<Asking>();
+    asking_ = std::make_shared<Asking>();
     asking_->url = std::move(server) + "/publickeys";
-    asking_->any = &any_;
-    asking_->thread = std::thread([a = asking_.get()] {
+    asking_->minute_ms = minute_ms;
+    asking_->thread = std::thread([a = asking_] {
         base::set_thread_name("keys");
         a->run();
+        std::lock_guard<std::mutex> lock(a->mutex);
+        a->ended = true;
+        a->changed.notify_all();
     });
 }
 
 void ServicesKeys::stop() {
     if (!asking_ || !asking_->thread.joinable()) return;
-    {
-        std::lock_guard<std::mutex> lock(asking_->mutex);
-        asking_->stop = true;
-    }
+    std::unique_lock<std::mutex> lock(asking_->mutex);
+    asking_->stop = true;
+    asking_->waiting.clear();
     asking_->changed.notify_all();
-    asking_->thread.join();
-    http::finish();
+    const bool ended = asking_->changed.wait_for(lock, std::chrono::seconds(1), [this] { return asking_->ended; });
+    lock.unlock();
+    if (ended) {
+        asking_->thread.join();
+        return http::finish();
+    }
+    LOG_WARN("the request for Mojang's keys does not end: the server does not wait for it");
+    asking_->thread.detach();
 }
 
 std::shared_ptr<const ServicesKeys::Keys> ServicesKeys::look() const {
@@ -61,10 +70,16 @@ std::shared_ptr<const ServicesKeys::Keys> ServicesKeys::look() const {
     return asking_->keys;
 }
 
-void ServicesKeys::wait_for_the_first() const {
-    if (!asking_) return;
-    std::unique_lock<std::mutex> lock(asking_->mutex);
-    asking_->changed.wait(lock, [this] { return asking_->answered || asking_->stop; });
+bool ServicesKeys::any() const { return asking_ && asking_->any.load(std::memory_order_acquire); }
+bool ServicesKeys::answered() const { return !asking_ || asking_->answered.load(std::memory_order_acquire); }
+
+void ServicesKeys::when_answered(std::function<void()> then) const {
+    if (!answered()) {
+        std::lock_guard<std::mutex> lock(asking_->mutex);
+        if (asking_->stop) return;
+        if (!asking_->answered) return asking_->waiting.push_back(std::move(then));
+    }
+    then();
 }
 
 // RetryableFetch: BASE_FAILURE_INTERVAL_MINUTES = 5, MAX_BACKOFF_EXPONENT = 6, REFRESH_INTERVAL_HOURS = 24. "if (value.get() ==
@@ -82,11 +97,15 @@ void ServicesKeys::Asking::run() {
         if (ask()) failures = 0;
         std::unique_lock<std::mutex> lock(mutex);
         answered = true;
-        changed.notify_all();
+        std::vector<std::function<void()>> told;
+        told.swap(waiting);
+        lock.unlock();
+        for (const std::function<void()>& then : told) then();
+        lock.lock();
         const u32 minutes = minutes_to_the_next(keys != nullptr, failures);
         if (!keys && !stop)
             LOG_WARN("no chat can be signed until Mojang's keys are here: asked for again in %u minutes", minutes);
-        changed.wait_for(lock, std::chrono::minutes(minutes), [this] { return stop.load(); });
+        changed.wait_for(lock, std::chrono::milliseconds(u64{minutes} * minute_ms), [this] { return stop.load(); });
         if (stop) return;
     }
 }
@@ -112,7 +131,7 @@ bool ServicesKeys::Asking::ask() {
     if (got->empty()) return false;
     std::lock_guard<std::mutex> lock(mutex);
     keys = std::move(got);
-    any->store(true, std::memory_order_release);
+    any.store(true, std::memory_order_release);
     return true;
 }
 

@@ -6,16 +6,27 @@
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
+#if !defined(_WIN32)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 #include "crypto/rsa.hpp"
@@ -194,13 +205,115 @@ TEST(ChatKeys, WhenMojangIsAskedAgain) {
 
 TEST(ChatKeys, NobodyIsAskedWhereNobodyIsToBe) {
     const ServicesKeys keys;
-    keys.wait_for_the_first();  // (returns)
+    EXPECT_TRUE(keys.answered());
+    bool told = false;
+    keys.when_answered([&] { told = true; });
+    EXPECT_TRUE(told);  // (nobody waits for what will not come)
     EXPECT_FALSE(keys.any());
     EXPECT_EQ(keys.look(), nullptr);
     Settings s;
     s.online_mode = s.enforce_secure_profile = true;
     EXPECT_FALSE(enforces_secure_profile(s, keys));  // DedicatedServer.enforceSecureProfile: not without Mojang's keys
 }
+
+#if !defined(_WIN32)
+namespace {
+
+// A server on this machine: the nth connection is answered by `answers[n]`, and what is behind the last as that; "" - it is
+// taken, and nothing said.
+struct Mojang {
+    int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+    std::string url;
+    std::atomic<u32> asked{0};
+    std::vector<std::string> answers;
+    std::vector<int> open;
+    std::thread thread;
+
+    explicit Mojang(std::vector<std::string> a) : answers(std::move(a)) {
+        sockaddr_in at{};
+        at.sin_family = AF_INET, at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        socklen_t n = sizeof at;
+        EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof at), 0);
+        EXPECT_EQ(::listen(listener, 8), 0);
+        ::getsockname(listener, reinterpret_cast<sockaddr*>(&at), &n);
+        url = "http://127.0.0.1:" + std::to_string(ntohs(at.sin_port));
+        thread = std::thread([this] {
+            for (int c; (c = ::accept(listener, nullptr, nullptr)) >= 0;) {
+                const std::string& answer = answers[std::min<usize>(asked, answers.size() - 1)];
+                char request[2048];
+                [[maybe_unused]] const auto got = ::recv(c, request, sizeof request, 0);
+                if (!answer.empty()) ::send(c, answer.data(), answer.size(), MSG_NOSIGNAL);
+                ++asked;
+                if (answer.empty())
+                    open.push_back(c);
+                else
+                    ::close(c);
+            }
+        });
+    }
+    ~Mojang() {
+        ::shutdown(listener, SHUT_RDWR);
+        thread.join();
+        ::close(listener);
+        for (const int c : open) ::close(c);
+    }
+    static std::string says(const char* status, const std::string& body) {
+        return std::string("HTTP/1.1 ") + status + "\r\nContent-Length: " + std::to_string(body.size()) +
+               "\r\nConnection: close\r\n\r\n" + body;
+    }
+};
+template <class F>
+bool comes(F&& yes) {
+    for (u32 i = 0; i < 4000 && !yes(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return yes();
+}
+
+}  // namespace
+
+// The first answer is no use, and whoever waited for it goes on without: nothing is enforced. Then the keys come, under players
+// who are here already, and it is.
+TEST(ChatKeys, TheyComeAtTheSecondAsking) {
+    std::string key((players().der().size() + 2) / 3 * 4 + 1, '\0');
+    const Bytes der = players().der();
+    key.resize(static_cast<usize>(EVP_EncodeBlock(reinterpret_cast<u8*>(key.data()), der.data(), static_cast<int>(der.size()))));
+    Mojang mojang({Mojang::says("500 Internal Server Error", "no"),
+                   Mojang::says("200 OK", "{\"playerCertificateKeys\":[{\"publicKey\":\"" + key + "\"}]}")});
+    Settings s;
+    s.online_mode = s.enforce_secure_profile = true;
+    std::atomic<u32> told{0};
+    ServicesKeys keys;
+    keys.open(mojang.url + "/", 100);  // (five of its minutes: half a second)
+    keys.when_answered([&] { ++told; });
+    ASSERT_TRUE(comes([&] { return told == 1; }));
+    EXPECT_TRUE(keys.answered());
+    EXPECT_EQ(mojang.asked, 1u);
+    EXPECT_FALSE(enforces_secure_profile(s, keys));
+    keys.when_answered([&] { ++told; });
+    EXPECT_EQ(told, 2u);
+    ASSERT_TRUE(comes([&] { return keys.any(); }));
+    EXPECT_EQ(mojang.asked, 2u);
+    ASSERT_NE(keys.look(), nullptr);
+    EXPECT_EQ(keys.look()->size(), 1u);
+    EXPECT_TRUE(enforces_secure_profile(s, keys));
+    EXPECT_EQ(told, 2u);  // (once each)
+}
+
+// A server that takes the question and says nothing: whoever stops does not wait for it, and whoever waited is told nothing.
+TEST(ChatKeys, AStopWaitsForNobody) {
+    Mojang mojang({""});
+    std::atomic<u32> told{0};
+    ServicesKeys keys;
+    keys.open(mojang.url);
+    keys.when_answered([&] { ++told; });
+    ASSERT_TRUE(comes([&] { return mojang.asked == 1; }));
+    EXPECT_FALSE(keys.answered());
+    const auto began = std::chrono::steady_clock::now();
+    keys.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - began,
+              std::chrono::seconds(5));  // (a second at the most, on a machine that is not busy)
+    EXPECT_EQ(told, 0u);
+}
+#endif  // !_WIN32
 
 // ---------------------------------------------------------------------------- a session, and the chain of what it says
 
@@ -562,6 +675,11 @@ cb::PlayerChatTail tail_of(const chat::Signed& m) {
     return t;
 }
 using Reach = chat::Relay::Reach;
+// The line is begun in this game, said by who sits in `seat` and has the session it is signed in.
+void begin(chat::Relay& game, const chat::Signed& m, u32 seat, Reach reach) {
+    game.begin(tail_of(m), &m);
+    game.said_by({seat, m.session}, reach);
+}
 
 }  // namespace
 
@@ -575,6 +693,7 @@ TEST(ChatRelay, EveryClientReadsWhatWasSigned) {
         u32 game = 0;
         Uuid id{}, session{};
         i32 said = 0;
+        u32 seat = 0;
     };
     std::vector<Player> players;
     u64 people = 0, numbers = 0, whole = 0, lines = 0;
@@ -583,6 +702,7 @@ TEST(ChatRelay, EveryClientReadsWhatWasSigned) {
         p.game = static_cast<u32>(rng() % 2);
         ++people;
         p.id = {people, 1}, p.session = {people, 2};
+        while (std::ranges::any_of(players, [&](const Player& other) { return other.seat == p.seat; })) ++p.seat;
         players.push_back(std::move(p));
     };
     for (u32 i = 0; i < 10; ++i) join();
@@ -596,10 +716,12 @@ TEST(ChatRelay, EveryClientReadsWhatWasSigned) {
             players.erase(players.begin() + static_cast<std::ptrdiff_t>(at));
         } else if (what < 8) {
             Player& p = players[at];
-            const chat::Carried carried = games[p.game].pack(p.client->listener);
+            const chat::Carried carried = games[p.game].pack(p.client->listener, p.seat);
             games[p.game].forget(p.client->listener);
             p.game ^= 1;
             games[p.game].unpack(carried, p.client->listener);
+            for (const chat::Carried::Heard& heard : carried.heard) games[p.game].heard(heard, p.seat);
+            p.client->listener.catching_up = false;
         } else {
             Player& p = players[at];
             // It says what it has seen, and then something: what its game makes of that is what goes along.
@@ -634,18 +756,19 @@ TEST(ChatRelay, EveryClientReadsWhatWasSigned) {
             };
             ++lines;
             if (what < 85) {
-                games[p.game].begin(tail_of(m), &m, Reach::kEverybody);
+                begin(games[p.game], m, p.seat, Reach::kEverybody);
                 const Bytes record(games[p.game].record().begin(), games[p.game].record().end());
-                ASSERT_TRUE(games[p.game ^ 1].begin(record, Reach::kEverybody));
+                ASSERT_TRUE(games[p.game ^ 1].begin(record));
+                games[p.game ^ 1].said_by({p.seat, m.session}, Reach::kEverybody);
                 for (Player& to : players) {
-                    ASSERT_TRUE(games[to.game].tell(to.client->listener, to.client->out, -1));
+                    ASSERT_TRUE(games[to.game].tell(to.client->listener, to.seat, to.client->out, -1));
                     ASSERT_NO_FATAL_FAILURE(check(to));
                 }
             } else {  // to one, and back to who says it: the same signature twice where that is the same
                 Player& to = players[rng() % players.size()];
                 for (Player* one : {&p, &to}) {
-                    games[one->game].begin(tail_of(m), &m, Reach::kSome);
-                    ASSERT_TRUE(games[one->game].tell(one->client->listener, one->client->out, -1));
+                    begin(games[one->game], m, p.seat, Reach::kSome);
+                    ASSERT_TRUE(games[one->game].tell(one->client->listener, one->seat, one->client->out, -1));
                     ASSERT_NO_FATAL_FAILURE(check(*one));
                 }
             }
@@ -659,7 +782,7 @@ TEST(ChatRelay, EveryClientReadsWhatWasSigned) {
     for (chat::Relay& game : games) {
         EXPECT_EQ(game.lists(), 1u);
         const cb::PlayerChatTail plain{kSteve, "x", 1, {}, {0, kNoName}};
-        game.begin(plain, nullptr, Reach::kEverybody);
+        game.begin(plain, nullptr);
         EXPECT_EQ(game.signatures().held(), 0u);
     }
 }
@@ -675,10 +798,10 @@ TEST(ChatRelay, WhoWasSentTheSameHasTheSameList) {
         chat::Signed m = message("x", kNow);
         m.sender = kSteve, m.session = kSession, m.index = index++;
         m.signature = noise(rng);
-        game.begin(tail_of(m), &m, Reach::kEverybody);
-        for (auto& c : all) {
-            ASSERT_TRUE(game.tell(c->listener, c->out, 256));
-            c->out.clear();
+        begin(game, m, 0, Reach::kEverybody);
+        for (u32 i = 0; i < all.size(); ++i) {
+            ASSERT_TRUE(game.tell(all[i]->listener, i, all[i]->out, -1));
+            EXPECT_EQ(all[i]->read()->id, kPlayerChat);
         }
     };
     for (u32 i = 0; i < 50; ++i) {
@@ -700,8 +823,9 @@ TEST(ChatRelay, WhatIsNotSigned) {
     base::ByteBuf whole;
     whole.commit(plain.encode(whole.reserve(plain.bound())));
     for (u8 i = 0; i < 3; ++i) {
-        game.begin(plain, nullptr, Reach::kEverybody);
-        ASSERT_TRUE(game.tell(a.listener, a.out, -1));
+        game.begin(plain, nullptr);
+        game.said_by({4, {}}, Reach::kEverybody);
+        ASSERT_TRUE(game.tell(a.listener, 0, a.out, -1));
         EXPECT_EQ(body_of(a.out), Bytes({static_cast<u8>(kPlayerChat), i}) + Bytes(whole.data, whole.data + whole.len));
         const auto line = a.read();
         ASSERT_TRUE(line);
@@ -723,60 +847,253 @@ TEST(ChatRelay, WhoNeverSaysWhatItHasSeen) {
         chat::Signed m = message("x", kNow);
         m.index = static_cast<i32>(told);
         m.signature = noise(rng);
-        game.begin(tail_of(m), &m, Reach::kEverybody);
-        goes_on = game.tell(a.listener, a.out, -1);
+        begin(game, m, 0, Reach::kEverybody);
+        goes_on = game.tell(a.listener, 0, a.out, -1);
         a.out.clear();
     }
     EXPECT_EQ(told, 4077u);
     EXPECT_EQ(a.listener.window.tracked(), 4097u);
 }
 
-// What comes to some by another road than what everybody hears may come too late, or make that too late: a client that has heard
-// the seventh of a session is not told the sixth of it signed (it would believe that player nothing more), but as nobody's words
-// - and not the others, who have not heard the seventh.
-TEST(ChatRelay, WhatWasOvertakenIsNobodys) {
+namespace {
+
+// What a client thinks of a line (SignedMessageValidator.KeyBased, of a session it was told of): the last one of each player's;
+// false: an error, and all of that player's is from then on.
+struct PlainChain {
+    std::map<Uuid, std::pair<i32, chat::Signature>,
+             decltype([](const Uuid& a, const Uuid& b) { return std::tie(a.hi, a.lo) < std::tie(b.hi, b.lo); })>
+        last;
+    bool takes(const Reading::Line& line) {
+        const auto [at, is_new] = last.try_emplace(line.sender, line.index, *line.signature);
+        if (is_new || line.index > at->second.first || line.signature == at->second.second) {
+            at->second = {line.index, *line.signature};
+            return true;
+        }
+        return false;
+    }
+};
+chat::Signed numbered(std::mt19937_64& rng, i32 index, Uuid sender = kSteve, Uuid session = kSession) {
+    chat::Signed m = message("n" + std::to_string(index), kNow);
+    m.sender = sender, m.session = session, m.index = index;
+    m.signature = noise(rng);
+    return m;
+}
+
+}  // namespace
+
+// The rule: whatever order lines come in, by which road, twice, to players who come from another game with a list of what they
+// missed in any order - no client is told one that is not behind what it was told of that player. And where nothing was overtaken
+// everything is signed.
+TEST(ChatRelay, NoClientIsToldALineBehindALaterOne) {
+    std::mt19937_64 rng(4242);
+    u64 signed_ = 0, stripped = 0;
+    for (u32 round = 0; round < 60; ++round) {
+        const u32 disorder = round % 4;  // 0: none
+        chat::Relay games[2];
+        struct Reader {
+            std::unique_ptr<Reading> client = std::make_unique<Reading>();
+            PlainChain chain;
+            u32 game = 0;
+        };
+        std::vector<Reader> readers(12);
+        for (Reader& r : readers) r.game = static_cast<u32>(rng() % 2);
+        constexpr u32 kSpeakers = 5;
+        i32 index[kSpeakers] = {};
+        const auto who = [](u32 speaker) { return Uuid{speaker + 1, 7}; };
+        const Uuid same{5, 5};  // (every client says that this is its session's id: that is its own business)
+        struct Late {
+            chat::Signed m;
+            u32 speaker;
+            Reach reach;
+            u32 game;
+            u32 to;
+        };
+        std::vector<Late> on_the_way;
+        const auto tell = [&](const Late& line) {
+            chat::Relay& game = games[line.game];
+            begin(game, line.m, line.speaker, line.reach);
+            for (u32 i = 0; i < readers.size(); ++i) {
+                Reader& r = readers[i];
+                if (r.game != line.game || (line.reach == Reach::kSome && i != line.to)) continue;
+                ASSERT_TRUE(game.tell(r.client->listener, i, r.client->out, -1));
+                const auto read = r.client->read();
+                ASSERT_TRUE(read);
+                const bool proven = read->id == kPlayerChat;
+                ++(proven ? signed_ : stripped);
+                if (proven) {
+                    ASSERT_TRUE(r.chain.takes(*read)) << "round " << round;
+                }
+                if (disorder == 0) {
+                    ASSERT_TRUE(proven);
+                }
+            }
+        };
+        for (u32 step = 0; step < 300; ++step) {
+            const u32 what = static_cast<u32>(rng() % 20);
+            if (what == 0) {  // one goes to the other game, and is told what it missed, or did not: any of what was said
+                const u32 i = static_cast<u32>(rng() % readers.size());
+                Reader& r = readers[i];
+                chat::Carried carried = games[r.game].pack(r.client->listener, i);
+                games[r.game].forget(r.client->listener);
+                r.game ^= 1;
+                chat::Relay& game = games[r.game];
+                game.unpack(carried, r.client->listener);
+                for (const chat::Carried::Heard& heard : carried.heard) game.heard(heard, i);
+                if (disorder) {
+                    game.catch_up(&carried);
+                    for (u32 n = static_cast<u32>(rng() % 6); n > 0 && !on_the_way.empty(); --n) {
+                        const Late& line = on_the_way[rng() % on_the_way.size()];
+                        const chat::Signed m = rng() % 3 ? line.m : numbered(rng, index[line.speaker]++, who(line.speaker), same);
+                        begin(game, m, line.speaker, Reach::kLate);
+                        ASSERT_TRUE(game.tell(r.client->listener, i, r.client->out, -1));
+                        const auto read = r.client->read();
+                        if (read && read->id == kPlayerChat) {
+                            ASSERT_TRUE(r.chain.takes(*read)) << "round " << round << ", late";
+                        }
+                    }
+                    game.catch_up(nullptr);
+                }
+                r.client->listener.catching_up = false;
+                continue;
+            }
+            const u32 speaker = static_cast<u32>(rng() % kSpeakers);
+            const chat::Signed m = numbered(rng, index[speaker]++, who(speaker), same);
+            const Reach reach = what < 12 ? Reach::kEverybody : Reach::kSome;
+            const u32 to = static_cast<u32>(rng() % readers.size());
+            for (u32 game = 0; game < 2; ++game) {
+                if (reach == Reach::kSome && readers[to].game != game) continue;
+                // (A whisper is told where its reader is as it is told: by an errand, or as it is said.)
+                const Late line{m, speaker, reach, game, to};
+                if (disorder && rng() % 5 < disorder)
+                    on_the_way.push_back(line);
+                else
+                    ASSERT_NO_FATAL_FAILURE(tell(line));
+            }
+            while (on_the_way.size() > 12 || (!on_the_way.empty() && rng() % 3 == 0)) {
+                const usize at = rng() % on_the_way.size();
+                const Late line = on_the_way[at];
+                if (rng() % 8) on_the_way.erase(on_the_way.begin() + static_cast<std::ptrdiff_t>(at));  // (or it comes once more)
+                ASSERT_NO_FATAL_FAILURE(tell(line));
+            }
+        }
+    }
+    EXPECT_GT(signed_, 40'000u);
+    EXPECT_GT(stripped, 2'000u);
+}
+
+// A whisper that was overtaken by another of the same player's is known by that, whoever else said something to that reader in
+// between - and it takes the proof off nobody else's lines.
+TEST(ChatRelay, AWhisperThatWasOvertaken) {
     std::mt19937_64 rng(9);
     chat::Relay game;
-    Reading a, b;
-    const auto said = [&](i32 index, Uuid session = kSession) {
-        chat::Signed m = message("n" + std::to_string(index), kNow);
-        m.sender = kSteve, m.session = session, m.index = index;
-        m.signature = noise(rng);
-        return m;
-    };
-    const auto signed_to = [&](Reading& who, const chat::Signed& m, Reach reach) {
-        game.begin(tail_of(m), &m, reach);
-        EXPECT_TRUE(game.tell(who.listener, who.out, -1));
-        const auto line = who.read();
+    Reading readers[10];
+    const Uuid bob{8, 8};
+    const auto proven = [&](u32 reader, const chat::Signed& m, u32 speaker, Reach reach) {
+        begin(game, m, speaker, reach);
+        EXPECT_TRUE(game.tell(readers[reader].listener, reader, readers[reader].out, -1));
+        const auto line = readers[reader].read();
         EXPECT_TRUE(line);
         return line && line->id == kPlayerChat;
     };
-    const chat::Signed five = said(5), six = said(6), seven = said(7), eight = said(8);
-    // A whisper to b that was quicker than what everybody hears.
-    EXPECT_TRUE(signed_to(b, six, Reach::kSome));
-    game.begin(tail_of(five), &five, Reach::kEverybody);
-    EXPECT_TRUE(game.tell(a.listener, a.out, -1));
-    EXPECT_TRUE(game.tell(b.listener, b.out, -1));
+    const chat::Signed four = numbered(rng, 4), five = numbered(rng, 5), six = numbered(rng, 6);
+    EXPECT_TRUE(proven(1, six, 0, Reach::kSome));                     // Steve to Alice,
+    EXPECT_TRUE(proven(1, numbered(rng, 90, bob), 2, Reach::kSome));  // Bob to her,
+    EXPECT_FALSE(proven(1, five, 0, Reach::kSome));                   // and what Steve said before
+    EXPECT_TRUE(proven(3, five, 0, Reach::kSome));                    // ...which to Carol is news
+    EXPECT_TRUE(proven(1, six, 0, Reach::kSome));                     // (the very same again: an echo)
+    // To everybody, and late for Alice alone: disguised_chat, the text as a component, the type as it was.
+    begin(game, five, 0, Reach::kEverybody);
+    for (const u32 reader : {1u, 4u}) EXPECT_TRUE(game.tell(readers[reader].listener, reader, readers[reader].out, -1));
+    EXPECT_EQ(body_of(readers[1].out), Bytes({static_cast<u8>(kDisguised), 8, 0, 2, 'n', '5', 1, 8, 0, 0, 0}));
+    EXPECT_EQ(readers[4].read()->id, kPlayerChat);
+    readers[1].out.clear();
+    // Behind what everybody has heard: nobody's, to who has never heard anything too - it may have.
+    EXPECT_FALSE(proven(5, four, 0, Reach::kSome));
+    // More who were told apart than there is room for: from then on it counts as told to all.
+    for (u32 reader = 0; reader < 9; ++reader)
+        EXPECT_TRUE(proven(reader, numbered(rng, 10 + static_cast<i32>(reader)), 0, Reach::kSome));
+    EXPECT_FALSE(proven(9, numbered(rng, 9), 0, Reach::kSome));
+    EXPECT_TRUE(proven(9, numbered(rng, 30), 0, Reach::kSome));
+}
+
+// A session's id is its client's to choose. Another's, with an index far ahead, is no reason to doubt who has it.
+TEST(ChatRelay, AnothersSessionIdIsNobodysBusiness) {
+    std::mt19937_64 rng(10);
+    chat::Relay game;
+    Reading a;
+    const Uuid mallory{6, 6};
+    for (const auto& [m, seat] :
+         {std::pair{numbered(rng, 11), 0u}, std::pair{numbered(rng, 300, mallory), 1u}, std::pair{numbered(rng, 12), 0u}}) {
+        begin(game, m, seat, Reach::kEverybody);
+        EXPECT_TRUE(game.tell(a.listener, 5, a.out, -1));
+        EXPECT_EQ(a.read()->id, kPlayerChat);
+    }
+    // ...nor where she sat before.
+    begin(game, numbered(rng, 0), 1, Reach::kEverybody);
+    EXPECT_TRUE(game.tell(a.listener, 5, a.out, -1));
     EXPECT_EQ(a.read()->id, kPlayerChat);
-    // disguised_chat: the text as a component, the type as it was.
-    EXPECT_EQ(body_of(b.out), Bytes({static_cast<u8>(kDisguised), 8, 0, 2, 'n', '5', 1, 8, 0, 0, 0}));
-    EXPECT_EQ(b.read()->id, kDisguised);
-    // ...and one that was slower: everybody of this game has heard the eighth.
-    EXPECT_TRUE(signed_to(b, eight, Reach::kEverybody));
-    EXPECT_FALSE(signed_to(a, seven, Reach::kSome));
-    // The same once more is no lie (a whisper, and its echo), nor is what another session says.
-    EXPECT_TRUE(signed_to(a, eight, Reach::kSome));
-    EXPECT_TRUE(signed_to(a, eight, Reach::kSome));
-    EXPECT_TRUE(signed_to(a, said(1, {9, 9}), Reach::kSome));
-    // Who was on its way hears all of it behind the others, in its order.
-    Reading c;
-    for (const chat::Signed* m : {&five, &six, &seven, &eight}) EXPECT_TRUE(signed_to(c, *m, Reach::kLate));
-    // A line signed in a session that these clients do not have.
-    const chat::Signed nine = said(9);
-    game.begin(tail_of(nine), &nine, Reach::kEverybody);
-    game.doubt();
-    EXPECT_TRUE(game.tell(c.listener, c.out, -1));
-    EXPECT_EQ(c.read()->id, kDisguised);
+}
+
+// What a client was told of who speaks decides what it may be told: signed only in the session it knows of, while its key is
+// good; and without a signature only of who has none - to a client that knows of a session such a line breaks the chain as a
+// wrong one does.
+TEST(ChatRelay, WhoseSessionItsReadersKnow) {
+    std::mt19937_64 rng(12);
+    chat::Relay game;
+    Reading a;
+    const auto told = [&](const chat::Signed* m, const chat::Speaker& by) {
+        const cb::PlayerChatTail plain{kSteve, "hi", kNow, {}, {0, kNoName}};
+        game.begin(m ? tail_of(*m) : plain, m);
+        game.said_by(by, Reach::kEverybody);
+        EXPECT_TRUE(game.tell(a.listener, 0, a.out, -1));
+        return a.read()->id;
+    };
+    const chat::Signed m = numbered(rng, 0);
+    EXPECT_EQ(told(&m, {3, kSession}), kPlayerChat);
+    EXPECT_EQ(told(&m, {3, {1, 1}}), kDisguised);          // it has another by now
+    EXPECT_EQ(told(&m, {3, {}}), kDisguised);              // it has none
+    EXPECT_EQ(told(&m, {3, kSession, true}), kDisguised);  // its key has run out: who came since was told of none
+    EXPECT_EQ(told(&m, {}), kDisguised);                   // it has left
+    EXPECT_EQ(told(nullptr, {3, {}}), kPlayerChat);
+    EXPECT_EQ(told(nullptr, {3, kSession}), kDisguised);  // said before it showed its key
+    EXPECT_EQ(told(nullptr, {}), kDisguised);
+    // Nobody has said whose it is: nobody's.
+    game.begin(tail_of(m), &m);
+    EXPECT_TRUE(game.tell(a.listener, 0, a.out, -1));
+    EXPECT_EQ(a.read()->id, kDisguised);
+}
+
+// Who comes from another game brings how far it has heard whom, and is told what it missed against that: what it has heard is
+// left out, what is older is nobody's, and until that is done it is told nothing signed besides.
+TEST(ChatRelay, WhoCatchesUp) {
+    std::mt19937_64 rng(13);
+    chat::Relay from, to;
+    Reading a;
+    const chat::Signed five = numbered(rng, 5), six = numbered(rng, 6), seven = numbered(rng, 7), eight = numbered(rng, 8);
+    begin(from, six, 0, Reach::kEverybody);
+    EXPECT_TRUE(from.tell(a.listener, 4, a.out, -1));
+    EXPECT_EQ(a.read()->id, kPlayerChat);
+    chat::Carried carried = from.pack(a.listener, 4);
+    ASSERT_EQ(carried.heard.size(), 1u);
+    EXPECT_EQ(carried.heard[0].index, 6);
+    from.forget(a.listener);
+    begin(to, seven, 0, Reach::kEverybody);  // (it hears that later)
+    to.unpack(carried, a.listener);
+    const auto told = [&](const chat::Signed& m, Reach reach) -> u32 {
+        begin(to, m, 0, reach);
+        EXPECT_TRUE(to.tell(a.listener, 4, a.out, -1));
+        const auto line = a.read();
+        return line ? line->id : 0;
+    };
+    EXPECT_EQ(told(eight, Reach::kEverybody), kDisguised);
+    to.catch_up(&carried);
+    EXPECT_EQ(told(five, Reach::kLate), kDisguised);
+    EXPECT_EQ(told(six, Reach::kLate), 0u);
+    EXPECT_EQ(told(seven, Reach::kLate), kPlayerChat);
+    EXPECT_EQ(told(seven, Reach::kLate), 0u);
+    to.catch_up(nullptr);
+    a.listener.catching_up = false;
+    EXPECT_EQ(told(numbered(rng, 9), Reach::kEverybody), kPlayerChat);
 }
 
 TEST(ChatRelay, ARecordThatIsNone) {
@@ -786,15 +1103,15 @@ TEST(ChatRelay, ARecordThatIsNone) {
     m.sender = kSteve, m.session = kSession;
     m.signature = noise(rng);
     m.seen = {noise(rng), noise(rng)};
-    game.begin(tail_of(m), &m, Reach::kEverybody);
+    game.begin(tail_of(m), &m);
     const Bytes record(game.record().begin(), game.record().end());
-    ASSERT_TRUE(other.begin(record, Reach::kEverybody));
+    ASSERT_TRUE(other.begin(record));
     EXPECT_EQ(other.sender(), kSteve);
     EXPECT_EQ(other.session(), kSession);
     EXPECT_EQ(Bytes(other.record().begin(), other.record().end()), record);
-    for (usize n = 0; n < record.size(); n += n < 60 ? 1 : 37)
-        EXPECT_FALSE(other.begin(std::span(record).first(n), Reach::kEverybody)) << n;
+    for (usize n = 0; n < record.size(); n += n < 60 ? 1 : 37) EXPECT_FALSE(other.begin(std::span(record).first(n))) << n;
     Reading a;
-    EXPECT_TRUE(other.tell(a.listener, a.out, -1));  // (nothing)
+    other.said_by({0, kSession}, Reach::kEverybody);
+    EXPECT_TRUE(other.tell(a.listener, 0, a.out, -1));  // (nothing)
     EXPECT_EQ(a.out.len, 0u);
 }

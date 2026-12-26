@@ -27,7 +27,7 @@ bool valid_name(std::string_view name) {
 }  // namespace
 
 struct Prelogin::Pre {
-    enum class Stage { Hello, Forward, Key, Auth, Ack, KnownPacks, Finish } stage = Stage::Hello;
+    enum class Stage { Hello, Forward, Key, Auth, Wait, Ack, KnownPacks, Finish } stage = Stage::Hello;
     bool asked = false;   // it has asked for the server's status
     bool unsaid = false;  // its PROXY header does not say from where it comes: Conn::remote is whoever sent the header
     u64 request = 0;      // Stage::Auth: what the session server is asked for it (SessionAuth::cancel)
@@ -322,9 +322,6 @@ void Prelogin::login(Reactor& r, Conn& c, u32 id, Reader& rd) {
         Reactor* rp = &r;
         const u32 slot = c.slot, gen = c.gen;
         pre.request = auth_->verify(pre.name, hash, [this, rp, slot, gen](AuthResult&& res) {
-            // Whether chat is enforced is said to a client once, in `login`: whoever comes in as the server has only just
-            // started waits for the first word about Mojang's keys, on this thread of the workers', which waits for a living.
-            keys_.wait_for_the_first();
             rp->run_on_loop([this, rp, slot, gen, res = std::move(res)]() {
                 Conn* conn = rp->lookup(slot, gen);
                 if (!conn || !conn->pre) return;  // gone while we were asking
@@ -384,6 +381,20 @@ bool Prelogin::may_come_in(Reactor& r, Conn& c, const Uuid& who, const std::stri
 
 void Prelogin::finish_login(Reactor& r, Conn& c) {
     Pre& pre = *static_cast<Pre*>(c.pre);
+    // Whether chat is enforced is said to a client once, in `login`, and what it shows of its key is looked at once, by Mojang's:
+    // whoever comes in as the server has only just started waits for the first word about those, whoever has said who it is.
+    if (UNLIKELY(!keys_.answered())) {
+        pre.stage = Pre::Stage::Wait;
+        r.is_ours(c, true);
+        return keys_.when_answered([this, rp = &r, slot = c.slot, gen = c.gen] {
+            rp->run_on_loop([this, rp, slot, gen] {
+                Conn* conn = rp->lookup(slot, gen);
+                if (!conn || !conn->pre || static_cast<Pre*>(conn->pre)->stage != Pre::Stage::Wait) return;
+                rp->is_ours(*conn, false);
+                finish_login(*rp, *conn);
+            });
+        });
+    }
     if (!may_come_in(r, c, pre.uuid, pre.name)) return;
     if (s_.compression_threshold >= 0) {
         r.send(c, cb::LoginCompression{s_.compression_threshold});  // itself still uncompressed

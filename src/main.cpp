@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
     }
     for (auto& r : reactors) r->stop();
     for (auto& t : threads) t.join();
-    shared.services_keys().stop();  // (somebody whose profile was checked may wait for the first answer)
+    shared.services_keys().stop();  // (somebody may wait in its login for the first answer: that goes to a reactor, too)
     prelogin.stop();                // (before the reactors go: a profile that is still being checked answers to one)
     return 0;
 }
