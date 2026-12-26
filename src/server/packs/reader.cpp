@@ -35,14 +35,14 @@ void by_id(auto& entries) {
 // Its folder, under a namespace.
 std::string_view folder_of(LootRegistry which) { return loot_registry_name(which).substr(std::string_view("minecraft:").size()); }
 
-// A registry's entries, each by its codec (ResourceManagerRegistryLoadTask): JSON, as the tag it stands for. A pack's that lies
-// under one the jar has of that name is none.
+// A registry's entries, each by its codec (ResourceManagerRegistryLoadTask): JSON, as the tag it stands for. Those that are the
+// jar's own are not read here.
 template <class T>
 void read_registry(const Resources& all, LootRegistry which, bool (*read)(nbt::Tag, T&, std::string&), std::vector<Entry<T>>& out,
                    u32& broken) {
     all.each(folder_of(which), ".json", [&](std::string id, Stack stack) {
         const Resource& top = stack.back();
-        if (!all.over_own(top) && jar_has(which, id)) return;
+        if (all.own(top)) return;  // (named_loot_table and its like find it: server/items/jar_loot.cpp)
         Allowance& may = all.may();
         auto made = std::make_shared<T>();
         std::string bytes, why;
@@ -85,13 +85,13 @@ bool read_number(nbt::Tag tag, LootNumber& out, std::string& why) {
 
 // What a filter has taken away of the jar's own and no pack has another of; and in the place of a table, one that makes nothing.
 void read_what_is_gone(const Resources& all, Library& out) {
-    if (!all.filters_own()) return;
+    if (!all.has_own()) return;
     for (const LootRegistry which : {LootRegistry::kTable, LootRegistry::kPredicate, LootRegistry::kInt, LootRegistry::kFloat})
         each_loot_name(nullptr, which, [&](std::string_view id) {
             const std::string folder = std::string(folder_of(which)) + "/",
                               file = folder + std::string(id.substr(id.find(':') + 1)) + ".json";
             // (What a pack beneath the filter had of that name is gone as well: what is there still lies over it.)
-            if (!all.own_is_blocked("minecraft", file) || !all.stack("minecraft", file).empty()) return;
+            if (!all.stack("minecraft", file).empty()) return;
             out.gone.push_back(folder + std::string(id));
             if (which == LootRegistry::kTable) out.loot_tables.push_back({std::string(id), std::make_shared<const LootTable>()});
         });
@@ -197,13 +197,18 @@ void read_function_tags(const Resources& all, Library& out) {
 
 // ReloadableServerResources.loadResources: the registries first - a line of a function may name what stands in one -, then the
 // functions.
-std::shared_ptr<const Library> read_library(const Resources& all, const Compilation& lines, u32 version, u32& broken,
+std::shared_ptr<const Library> read_library(const Resources* packs, const Compilation& lines, u32 version, u32& broken,
                                             const Library* last) {
     const u64 began = base::now_ns();
     broken = 0;
     auto out = std::make_shared<Library>();
     out->version = version;
     out->level = lines.level;
+    if (!packs) {
+        if (last) out->parts = parts_of(*last, *out);
+        return out;
+    }
+    const Resources& all = *packs;
     warn_of_unread(all, When::kReload);
     read_registries(all, *out, broken);
     read_functions(all, lines, *out);

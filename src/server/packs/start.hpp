@@ -13,7 +13,8 @@
 //             functions, templates: read_first here, the keeper's worker later (server/packs/keeper.cpp) - both by read_library.
 //
 // Both ask one view of the packs (`WorldInfo::packs.resources`), which is laid once, in find_packs, and let go of when the second
-// is over.
+// is over. **Where no pack is on but the program's own there is none**: what that holds is the server's tables, and nobody looks
+// at a file of it - neither of the two moments costs anything then.
 //
 // All of it is the thread's that opens the world, before any other is there.
 #pragma once
@@ -40,9 +41,9 @@ namespace packs {
 bool find_packs(const Settings& s, WorldInfo& world, std::string& err);
 
 // What is read once. **Here a reader for one of those kinds is called** (server/packs/kinds.hpp: When::kOnce), with
-// `world.packs.resources` in its hand and the world not opened; what it makes is WorldInfo's to keep. There is none yet: what the
-// packs have of them is named in the log. False, with `err`: the server does not start (vanilla: "Failed to load datapacks, can't
-// proceed with server load").
+// `world.packs.resources` in its hand - where there are any - and the world not opened; what it makes is WorldInfo's to keep.
+// There is none yet: what the packs have of them is named in the log. False, with `err`: the server does not start (vanilla:
+// "Failed to load datapacks, can't proceed with server load").
 bool read_once(WorldInfo& world, std::string& err);
 
 // What a `/reload` reads, for the first time: `world.packs.library`. A loot table, a predicate or a modifier that is wrong is

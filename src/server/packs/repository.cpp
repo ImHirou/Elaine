@@ -194,6 +194,10 @@ Text Pack::link(bool enabled) const {
         .hover_text(std::move(shown));
 }
 
+bool only_own(const std::vector<Pack>& packs) {
+    return std::all_of(packs.begin(), packs.end(), [](const Pack& p) { return p.path.empty(); });
+}
+
 const Pack* Repository::pack(std::string_view id) const {
     const auto at = std::lower_bound(available.begin(), available.end(), id,
                                      [](const Pack& p, std::string_view name) { return p.id < name; });

@@ -7,9 +7,10 @@
 // order, overlays or filters. docs/conventions/data-packs.md, "What lies over what", has the rules; server/packs/kinds.hpp the
 // folders vanilla knows.
 //
-// What the jar holds is no file here: this server has it as tables. It is the pack `vanilla`, which has its place in the order
-// like any other - so whoever has a table of the jar's own asks of a resource whether it lies over that (over_own), and of a row
-// of the table whether some pack has taken it away (own_is_blocked).
+// The jar's own files lie among the others: they are the pack `vanilla` (server/packs/own.hpp), which has its place in the order
+// like any other, and a filter over it takes away of them what it says. What they hold this server has as tables - so whoever
+// reads a kind asks first whether the packs have touched it (touched): where none has, the tables hold and there is nothing to
+// read; where one has, the kind is read whole, the jar's files as well.
 //
 // It is made with the packs' folders and archives open, and holds them open: made, read and let go of by one thread, never a
 // tick's.
@@ -56,10 +57,11 @@ class Resources {
     const Pack& refused() const { return packs_[may_.whose()]; }
 
     // FileToIdConverter(folder, ending).listMatchingResourceStacks: fn(id, stack) of every identifier that has a file there, at
-    // any depth - "x:foo/bar" of data/x/<folder>/foo/bar<ending> -, in the order of Identifier.compareTo (the path, then the
-    // namespace). `stack`: the files that say something of it, the lowest first, never empty. A tag is what all of them say; of
-    // anything else the last is the one that counts (listMatchingResources). `folder` without a '/' at its end: "worldgen/biome",
-    // "tags/block".
+    // any depth - "x:foo/bar" of data/x/<folder>/foo/bar<ending> -, in the order of the files' own identifiers
+    // (Identifier.compareTo: the path, which has the ending, then the namespace), which is the order a registry is filled in
+    // (ResourceManagerRegistryLoadTask.load). `stack`: the files that say something of it, the lowest first, never empty. A tag
+    // is what all of them say; of anything else the last is the one that counts (listMatchingResources). `folder` without a '/'
+    // at its end: "worldgen/biome", "tags/block".
     template <class F>
     void each(std::string_view folder, std::string_view ending, F&& fn) const {
         const std::string under = std::string(folder) + "/";
@@ -81,19 +83,20 @@ class Resources {
     // ResourceManager.getResourceStack of one file. Empty: there is none.
     std::span<const Resource> stack(std::string_view space, std::string_view path) const;
 
-    // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's.)
+    // The bytes of one. False, with `why`: they could not be had. (What is taken of may() from here on is that pack's - or
+    // nobody's, where it is the jar's own.)
     bool read(const Resource& r, std::string& bytes, std::string& why) const {
-        may_.of(r.pack);
+        account(r.pack);
         return open_[r.pack]->read(r.file, may_, bytes, why);
     }
 
-    // ---- what the jar holds: the pack `vanilla`
-    // Whether it lies over the jar's file of that name. (Of a tag: whether it is laid on what the jar's says, or under it.)
-    bool over_own(const Resource& r) const { return static_cast<i32>(r.pack) > own_; }
-    // Whether the jar's file of that name is taken away by the filter of a pack over it. Ask filters_own() first: as a rule no
-    // pack has one.
-    bool own_is_blocked(std::string_view space, std::string_view path) const;
-    bool filters_own() const { return !over_own_.empty(); }
+    bool has_own() const { return own_ >= 0; }  // the jar's are among them (a test may leave them out)
+    // It is the jar's own file: what stands in it is what this server's tables were made of.
+    bool own(const Resource& r) const { return static_cast<i32>(r.pack) == own_; }
+    // **Whether a kind is to be read**: a pack has a file of it, or has taken one of the jar's away, or has touched one of the
+    // tags that the jar's files of it name - else the generated tables are what there is. It is asked by the names of files, and
+    // says yes too often rather than once too seldom (a pack that says of a tag what the jar's says).
+    bool touched(std::string_view folder) const;
 
   private:
     struct Key {
@@ -101,16 +104,14 @@ class Resources {
         auto operator<=>(const Key&) const = default;
     };
     void push(u32 number);
+    void push_own(u32 number);
+    bool as_the_jar_has_it(std::string_view path) const;
+    void account(u32 pack) const { static_cast<i32>(pack) == own_ ? may_.of_own() : may_.of(pack); }
 
     std::vector<Pack> packs_;
-    i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them, and all lie over it
+    i32 own_ = -1;                                  // the place of `vanilla`; -1: it is not among them (a test)
     std::vector<std::unique_ptr<PackFiles>> open_;  // by pack; null: nothing of it can be read, and nothing of it is in files_
     std::map<Key, std::vector<Resource>> files_;
-    struct OverOwn {
-        u32 pack;
-        Filter filter;
-    };
-    std::vector<OverOwn> over_own_;  // of the packs over `vanilla`
     mutable Allowance may_;
 };
 
