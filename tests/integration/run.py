@@ -5,8 +5,8 @@
     python3 tests/integration/run.py build/release/elaine [build/dev/elaine ...] [-k substring]... [-j N] [--failed] [-q] [--slow] [--keep-log]
 
 Each scenario gets a fresh server on a free port. --slow adds the tests that wait on real timers
-(keep-alive every 15 s). -j runs N scenarios at a time, each in a process of its own (0: two a core,
-sixteen at most), the ones that took longest the last time first; several binaries are tested side by
+(keep-alive every 15 s). -j runs N scenarios at a time, each in a process of its own (0: three a
+thread of the machine, 24 at most), the ones that took longest the last time first; several binaries are tested side by
 side, in one pool. --failed runs the ones that failed the last time a binary was tested; -q prints
 what failed and the last line, nothing else.
 """
@@ -17,6 +17,7 @@ import collections
 import concurrent.futures
 import datetime
 import dis
+import gc
 import hashlib
 import http.server
 import itertools
@@ -24,7 +25,9 @@ import json
 import math
 import os
 import re
+import selectors
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -29779,10 +29782,85 @@ def run_one(fn, sargs: dict, keep_log: bool, label: str = "") -> bool:
 HEAVY_AT_ONCE = max(1, (os.cpu_count() or 1) // 4)
 
 
+def in_a_fork(job: tuple[str, str], out, claims: str, keep_log: bool, label: str) -> int:
+    """This process again, for one scenario: its number. Everything is read and compiled in it already - which is 82 000 lines, and 2.9 s
+    of a core for each that was started anew: of the 2600 scenarios of a full run two hours of a core, and most of its half hour
+    (2026-12-26). What a scenario changes of it is its own. (`out`: where what it prints goes; the scheduler has no threads.)"""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if pid := os.fork():
+        return pid
+    code = 1
+    try:
+        global EXE, PORT_CLAIMS
+        EXE, PORT_CLAIMS = job[0], claims
+        os.dup2(out.fileno(), 1)
+        os.dup2(out.fileno(), 2)
+        (fn, sargs), = ((fn, sargs) for fn, _, _, sargs in TESTS if fn.__name__ == job[1])
+        code = 0 if run_one(fn, sargs, keep_log, label) else 1
+    except BaseException:  # noqa: BLE001 (whatever it was: this process goes no further than its scenario)
+        traceback.print_exc()
+    finally:
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        finally:
+            os._exit(code)
+
+
+def forked(jobs: list[tuple[str, str]], at_once: int, claims: str, keep_log: bool, label: dict[str, str], report,
+           heavy: frozenset = frozenset()) -> None:
+    """The scenarios in forks of this process, `at_once` at a time, in the order given; each is reported as it ends. One of the `heavy`
+    counts for HEAVY_WEIGHS: two at a time behind all the others they were five minutes of a full run at a quarter of the machine."""
+    left, running = collections.deque(jobs), {}       # pidfd -> (job, pid, what it prints, since)
+    waiting = selectors.DefaultSelector()
+
+    def weight(job: tuple[str, str]) -> int:
+        return HEAVY_WEIGHS if job in heavy else 1
+
+    def over(fd: int, late: bool) -> None:
+        job, pid, out, t0 = running.pop(fd)
+        if late:
+            os.kill(pid, signal.SIGKILL)
+        _, status = os.waitpid(pid, 0)
+        waiting.unregister(fd)
+        os.close(fd)
+        with out:
+            out.seek(0)
+            text = out.read().decode(errors="replace")
+        if late:
+            text += f"FAIL {label[job[0]]}{job[1]}: still running after {LONGEST} s\n"
+        elif os.WIFSIGNALED(status):
+            text += f"FAIL {label[job[0]]}{job[1]}: killed by signal {os.WTERMSIG(status)}\n"
+        report((job, not late and status == 0, text, time.time() - t0))
+
+    try:
+        while left or running:
+            while left and (not running or sum(weight(job) for job, _, _, _ in running.values()) + weight(left[0]) <= at_once):
+                job = left.popleft()
+                out = tempfile.TemporaryFile()
+                pid = in_a_fork(job, out, claims, keep_log, label[job[0]])
+                fd = os.pidfd_open(pid)
+                running[fd] = (job, pid, out, time.time())
+                waiting.register(fd, selectors.EVENT_READ)
+            for key, _ in waiting.select(timeout=5.0):
+                over(key.fd, False)
+            for fd in [fd for fd, (_, _, _, t0) in running.items() if time.time() - t0 > LONGEST]:
+                over(fd, True)
+    finally:
+        for _, pid, _, _ in running.values():       # (^C, or a mistake of this one's)
+            os.kill(pid, signal.SIGTERM)
+        waiting.close()
+
+
+LONGEST = 900       # seconds a scenario may take
+HEAVY_WEIGHS = 3    # a scenario that waits for ticks takes a third of a thread of the machine, a heavy one a whole one (2026-12-26)
+
+
 def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: list[tuple[str, str]], jobs: int, quiet: bool,
               keep_log: bool, label: dict[str, str]) -> tuple[list[tuple[str, str]], dict[tuple[str, str], float]]:
     """Every scenario - (binary, name) - in a process of its own, `jobs` at a time and in the order
-    given, then the heavy ones a few at a time, then the ones that want the machine to themselves.
+    given (`pool`; the `heavy` ones are among them, and count for more), then the ones that want the machine to themselves.
     What a scenario printed comes out in one piece when it is over. Returns who failed, and how long
     each of the others took."""
     failed, took = [], {}
@@ -29794,11 +29872,11 @@ def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: 
         cmd = [sys.executable, os.path.abspath(__file__), exe, "--one", name, "--label", label[exe]] + (["--keep-log"] if keep_log else [])
         t0 = time.time()
         try:
-            p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
+            p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=LONGEST)
             return job, p.returncode == 0, p.stdout, time.time() - t0
         except subprocess.TimeoutExpired as e:
             out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-            return job, False, out + f"FAIL {label[exe]}{name}: still running after 900 s\n", time.time() - t0
+            return job, False, out + f"FAIL {label[exe]}{name}: still running after {LONGEST} s\n", time.time() - t0
 
     def report(result: tuple[tuple[str, str], bool, str, float]) -> None:
         job, ok, out, seconds = result
@@ -29811,7 +29889,13 @@ def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: 
             sys.stdout.flush()
 
     try:
-        for some, at_once in ((pool, jobs), (heavy, HEAVY_AT_ONCE)):
+        if hasattr(os, "fork") and hasattr(os, "pidfd_open") and not plat.AS_WINDOWS:
+            gc.collect()
+            gc.freeze()         # (nobody looks through what they all share, and so nobody has a copy of it)
+            forked(pool, jobs, claims, keep_log, label, report, frozenset(heavy))
+            forked(alone, 1, claims, keep_log, label, report)
+            return failed, took
+        for some, at_once in (([job for job in pool if job not in heavy], jobs), (heavy, HEAVY_AT_ONCE)):
             with concurrent.futures.ThreadPoolExecutor(max(1, at_once)) as threads:
                 for done in concurrent.futures.as_completed([threads.submit(one, job) for job in some]):
                     report(done.result())
@@ -52744,7 +52828,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("exe", nargs="+", help="the server binary; several are tested side by side, in one pool")
     ap.add_argument("-k", action="append", default=[], help="only tests whose name contains this (may be given more than once)")
-    ap.add_argument("-j", type=int, default=1, help="scenarios at a time (0: two a core, sixteen at most)")
+    ap.add_argument("-j", type=int, default=1, help="scenarios at a time (0: three a thread of the machine, 24 at most)")
     ap.add_argument("--failed", action="store_true", help="only the tests that failed the last time a binary was tested")
     ap.add_argument("-q", action="store_true", help="print only what failed, and the last line")
     ap.add_argument("--slow", action="store_true", help="include tests that wait on real timers")
@@ -52800,12 +52884,13 @@ def main() -> int:
     # A scenario mostly waits for ticks to pass, its client blocked in recv: all 67 of them, eight at a
     # time on four cores with two threads each, took 78 s; sixteen at a time 58 s and 0.9 of a core,
     # with each scenario as long as before (2026-11-22).
-    jobs = args.j if args.j > 0 else max(1, min(16, 2 * (os.cpu_count() or 1)))
+    # Since each is a fork of a process that has read them all (2026-12-26) sixteen left half of eight threads idle: three a thread.
+    jobs = args.j if args.j > 0 else max(1, min(24, 3 * (os.cpu_count() or 1)))
     if jobs > 1 or args.q or len(exes) > 1:
         # Longest first (as long as they took the last time; one never timed counts as longest): the
         # pool is over when its last scenario is, and a long one that starts last is all of the tail.
         longest_first = lambda job: -times[job[0]].get(job[1], math.inf)  # noqa: E731
-        pool = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if not apart or jobs == 1), key=longest_first)
+        pool = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if apart != "alone" or jobs == 1), key=longest_first)
         heavy = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "heavy" and jobs > 1), key=longest_first)
         alone = [(exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "alone" and jobs > 1]
         failed, took = run_apart(pool, heavy, alone, jobs, args.q, args.keep_log, label)

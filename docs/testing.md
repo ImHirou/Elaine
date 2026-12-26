@@ -93,7 +93,7 @@ The whole of them; AGENTS.md has the gate.
   and the answer behind it; `Client.order`, set to a list, keeps the names of the play packets in the order they came, which is
   how a scenario holds a burst to the order of the vanilla method it was read from). One that measures the server's ticks with every core
   to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest; one that fills cores and measures nothing
-  (a world of terrain, `many_players`) is `@test(heavy=True)`: after the pool, two at a time on eight threads. A client joins with the smallest view (`join()`'s
+  (a world of terrain, `many_players`) is `@test(heavy=True)`: it counts for three of the pool's places. A client joins with the smallest view (`join()`'s
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
 - **What comes by a draw is waited for, and as the very thing that is asserted.** A mob strolls, looks about it and comes into
   the world in a tick of its own choosing. So a scenario waits for what it asks for (`until`), not for what is as a rule

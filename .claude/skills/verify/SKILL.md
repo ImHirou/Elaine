@@ -41,13 +41,13 @@ timings go wrong, scenarios fail that would not have).
   hand, do too. `bench` is built only when a benchmark is about to be run.
 - The dev preset is a second build tree: an edit is compiled twice. Leave it to step 3 unless the bug is one only
   a sanitizer shows (then `tools/check.py --dev -k <scenario>`).
-- All scenarios, sixteen at a time and the longest first (as long as they took the last time:
+- All scenarios, 24 at a time and the longest first (as long as they took the last time:
   `build/<preset>/integration-times.json`), their servers at a hundred ticks a second. A scenario waits for ticks,
-  not for a core, so `full` puts the release and the dev scenarios in one pool, beside the unit tests' shards: about
-  two minutes for all of it when there is nothing to build (four cores, 186 scenarios, 2026-11-30: ten minutes of
-  CPU, so it is the cores that are waited for now - nothing else belongs on the machine while it runs). The ones
-  marked `heavy=True` - the worlds of terrain, `many_players` - fill cores and run after the pool, two at a time
-  on eight threads; the ones marked `alone=True` (the crowds of `--slow`) measure ticks and run last, by themselves.
+  not for a core, so `full` puts the release and the dev scenarios in one pool, beside the unit tests' shards. On four
+  cores that was 17 minutes at sixteen at a time (2968 scenarios, 2026-12-26, an hour and a quarter of CPU: nothing else belongs on
+  the machine while it runs). Each is a fork of one process that has read them all: started anew it read
+  82 000 lines first, 2.9 s of a core. The ones marked `heavy=True` - the worlds of terrain, `many_players` - count for
+  three; the ones marked `alone=True` (the crowds of `--slow`) measure ticks and run last, by themselves.
 - A client gives a silent server thirty seconds (`Client`'s timeout). It was five, and a `full` run failed two times
   in three on the dev build: the first stack with components cost the tick thread up to a second there (the table
   of every item's own components, which a server makes as it starts now), and beside thirty servers that was more
