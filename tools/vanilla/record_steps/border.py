@@ -555,7 +555,6 @@ def record(p) -> dict:
         was = mc.Reader(bytes.fromhex(next(data for name, data in reversed(a.log) if name == "set_default_spawn_position")))
         was.str()
         bx, by, bz = mc.unpack_block_pos(was.u64())
-        p.console("gamerule minecraft:respawn_radius 0")
         x, _, z = p.at(0, 0, 0)
 
         def told(client, since: int) -> list:
@@ -593,7 +592,6 @@ def record(p) -> dict:
         p.run(1)
         steps.append(("and it is within again", {"told": told(b, mark), "dead": dies()}))
         p.console(f"setworldspawn {bx} {by} {bz} 0 0")
-        p.console("gamerule minecraft:respawn_radius 10")
         p.console(f"tp {b.name} {p.w(-2, 0, 0)}")
 
     return {part: rows for part, rows in out.items() if rows}

@@ -564,6 +564,8 @@ struct World {
     // level's to know). Asked where a move has ended, of who grips (Kind::grips). Null: Body::climbs is as it was handed over.
     bool (*climbs_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
     void* level = nullptr;
+    // Which portals do not break the fall of a player who comes by them (ClipContext.Block.FALLDAMAGE_RESETTING).
+    world::FallsThrough falls_through = world::FallsThrough::kNetherPortals;
     // EntityGetter.getEntityCollisions(who moves, area): the box of everybody who is a wall to it (Entity.canBeCollidedWith: a
     // shulker that lives, a boat) and in `area`, put behind what `out` holds. Null where there is nobody of the sort in all
     // the dimension: then a move asks no more than that. `mover` (the game's word for who moves) is no wall to itself.
@@ -578,6 +580,8 @@ struct World {
     // apply_block_effects. What an advancement of the jar asks for, water and a gateway of the end, is one of the two. And by
     // its cell: of string, whose getEntityInsideCollisionShape is its own shape, who is over it has "entered" it here.)
     bool names_entered = false;
+    // AbstractArrow.tickDespawn: for how many ticks in the ground an arrow lasts, where its game says otherwise (arrow_begin).
+    i32 arrow_life = 1200;
     // ...and whether it slid down the side of a honey block (HoneyBlock.isSlidingDown): set here, false before.
     bool slid = false;
     // Entity.getKnownMovement, of what a player steers: how far that one's client took it. A berry bush asks, of what a client
@@ -958,7 +962,7 @@ struct Arrow {
     bool has_last_state = false;     // lastState != null
     world::BlockState last_state{};  // lastState: the block it hit (onHitBlock)
     u8 shake = 0;                    // shakeTime: seven ticks after it hit, in which nobody picks it up
-    i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn)
+    i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn; World::arrow_life)
     i32 in_ground_time = 0;          // inGroundTime
     // What a trident has of its own (ThrownTrident):
     float water_inertia = 0.6f;  // getWaterInertia: 0.99, of one

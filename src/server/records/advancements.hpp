@@ -38,6 +38,8 @@ namespace advancement {
 namespace gen = proto::gen::advancements;
 inline constexpr u32 kCount = gen::kCount, kCriteria = gen::kCriteria;
 inline constexpr u32 kNone = 0xFFFF;  // no advancement; no criterion
+// What is said where the option players.advancements leaves them out, to whoever asks for one by name.
+inline constexpr std::string_view kSwitchedOff = "Advancements are switched off on this server";
 
 std::string_view id(u32 advancement);                   // "minecraft:story/mine_stone"
 u32 find(const proto::Identifier& id);                  // ServerAdvancementManager.get; kNone
@@ -98,6 +100,9 @@ void evaluate_visibility(u32 n, const Parent& parent, const Shown& shown, const 
 class Advancements {
   public:
     Advancements();  // of a player that is new: nothing is met, every criterion listens
+    // Of a server that has none (the option players.advancements): nothing is met, nothing listens, and nothing makes it
+    // otherwise. All who have none have this one between them, and no memory for it.
+    static Advancements none();
 
     bool listening(u32 criterion) const { return has(state_->now.open, criterion); }  // activeTriggers has it
     bool done(u32 advancement) const { return has(state_->now.done, advancement); }   // AdvancementProgress.isDone
@@ -163,6 +168,15 @@ class Advancements {
         i64 met_at[advancement::kCriteria];
     };
 
+    static State* nobodys();  // everybody's who has none: read from every thread, and never written
+    bool is_none() const { return state_.get() == nobodys(); }
+    explicit Advancements(State* of) : state_(of) {}
+    struct Free {
+        void operator()(State* s) const {
+            if (s != nobodys()) delete s;
+        }
+    };
+
     static const Now& fresh();
     static bool has(const u64* bits, u32 i) { return (bits[i >> 6] >> (i & 63) & 1) != 0; }
     u64 met_of(u32 advancement) const;  // which of its criteria are met: a bit each, from its first
@@ -171,7 +185,8 @@ class Advancements {
     void listen(u32 criterion);
     void unlisten(u32 criterion);
 
-    std::unique_ptr<State> state_;  // (34 KB a player, most of it never touched: it moves with the player and is not copied)
+    // (34 KB a player, most of it never touched: it moves with the player and is not copied)
+    std::unique_ptr<State, Free> state_;
 };
 
 // update_advancements (ClientboundUpdateAdvancementsPacket).

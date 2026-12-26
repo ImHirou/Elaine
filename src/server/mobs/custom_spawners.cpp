@@ -16,11 +16,15 @@ using world::BlockState;
 // new WanderingTraderSpawner(savedDataStorage))": the overworld's, in this order; any other dimension has none. Called as
 // ServerChunkCache.tickChunks ends - behind the chunks' own ticks -, where the rule spawn_mobs lets mobs come at all.
 // `enemies`: ServerChunkCache.spawnEnemies.
+//
+// (Where no mob thinks - the option mobs.think - a patrol goes nowhere, a siege besieges nothing and a trader never walks off:
+// none of the three comes. A phantom and a cat do, and are gone again for being far away.)
 void Game::tick_custom_spawners(bool enemies) {
     if (dimension_ != kOverworldDimension) return;
     tick_phantom_spawner(enemies);
-    tick_patrol_spawner(enemies);
+    if (LIKELY(has_.think)) tick_patrol_spawner(enemies);
     tick_cat_spawner(enemies);
+    if (UNLIKELY(!has_.think)) return;
     tick_village_siege(enemies);
     tick_trader_spawner(enemies);
 }

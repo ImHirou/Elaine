@@ -89,6 +89,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kSpectator) |
                                        (mode == GameType::kSpectator ? entity::flag::kSpectator : 0));
     forget_near();  // (players_near: a step in this very loop may have asked whether anybody is there who is no spectator)
+    view_asks_again(pi);
     // Whoever flew and may go on flying comes down if it is at the ground.
     if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
     send_abilities(pi);
@@ -472,7 +473,8 @@ void Game::send_support_blocks(u32 pi, const double from[3]) {
 // (Entity.isInWater, isEyeInFluid: its base tick's, or this very move's, if that took it in - doCheckFallDamage, "if
 // (!isInWater()) updateFluidInteraction()"); where it climbs is where it is now.
 void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
-    if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
+    if (dx == 0 && dy == 0 && dz == 0) return;               // didNotMove
+    if (UNLIKELY(!has_.statistics && !has_.hunger)) return;  // (it counts nothing, and costs nothing)
     const Player& p = players_[pi];
     const phys::Body& body = movers_[ents_.slot[pi]].body;
     const u32 flags = ents_.shared_flags[pi];
@@ -496,6 +498,8 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         went(stat::gen::kWalkUnderWaterOneCm, whole(), food::kExhaustionSwim);
     } else if (in_water) {
         went(stat::gen::kWalkOnWaterOneCm, across(), food::kExhaustionSwim);
+    } else if (UNLIKELY(!has_.statistics)) {  // (of all that is left only a sprint costs anything)
+        if (on_ground && sprinting && !on_climbable(pi)) went(stat::gen::kSprintOneCm, across(), food::kExhaustionSprint);
     } else if (UNLIKELY(on_climbable(pi))) {
         if (dy > 0) award_stat(pi, stat::gen::kClimbOneCm, stat::hundredths(dy));
     } else if (on_ground) {
@@ -682,7 +686,7 @@ void Game::tick_players() {
             if (touches(pi) && !players_[pi].spectator()) touch_mobs(pi);
     // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from it, and it from that. (Only
     // asked while there is anything but players to push - and not while the game stands: ServerPlayer.pushEntities.)
-    if (UNLIKELY(push_grid_.size() > n) && rate_.runs_normally()) {
+    if (UNLIKELY(push_grid_.size() > n) && rate_.runs_normally() && LIKELY(has_.push)) {
         for (u32 pi = 0; pi < n; ++pi) {
             if (players_[pi].spectator() || !touches(pi)) continue;  // Player.aiStep: a spectator touches nothing
             const PoseSize size = pose_size(ents_.pose[pi]);

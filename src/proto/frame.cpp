@@ -9,10 +9,12 @@ namespace proto {
 
 namespace {
 
-// libdeflate (de)compressors are not thread-safe but are reusable: one per thread, forever.
 // Level 4 is the knee for chunk data: ~2x zlib-6 speed at nearly the same ratio.
+int deflate_level = 4;  // (written before there is a second thread: set_deflate_level)
+
+// libdeflate (de)compressors are not thread-safe but are reusable: one per thread, forever.
 struct Codec {
-    libdeflate_compressor* c = libdeflate_alloc_compressor(4);
+    libdeflate_compressor* c = libdeflate_alloc_compressor(deflate_level);
     libdeflate_decompressor* d = libdeflate_alloc_decompressor();
     // Separate scratch per direction: an inflated inbound body must stay valid while the handler
     // that is reading it writes (and maybe compresses) its replies.
@@ -30,6 +32,8 @@ Codec& codec() {
 }
 
 }  // namespace
+
+void set_deflate_level(int level) { deflate_level = level; }
 
 bool frame_compress(base::ByteBuf& out, u32 mark, u32 n) {
     Codec& k = codec();

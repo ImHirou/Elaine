@@ -737,7 +737,23 @@ TEST(Worldgen, OneStandsOnTheGroundOfAColumn) {
             return world::kAir;
         };
         i32 y = kNowhere;
-        return spawn_in_column(3, 5, kMinY, kHeight, under_ceiling, block, y) ? y : kNowhere;
+        const i32 found = spawn_in_column(3, 5, kMinY, kHeight, under_ceiling, block, y) ? y : kNowhere;
+        // ...and with the two heights a chunk keeps (Chunk::motion_blocking, world_surface), which say where to begin: the same,
+        // by no more blocks than there are from the surface down.
+        const auto highest = [&](u8 bit) {
+            i32 at = kMinY + kHeight - 1;
+            while (at >= kMinY && !(proto::gen::worldgen::kHeightmaps[block(3, at, 5)] & bit)) --at;
+            return at;
+        };
+        const ColumnTops tops{highest(proto::gen::worldgen::kMotionBlocking), highest(proto::gen::worldgen::kWorldSurface)};
+        i32 reads = 0;
+        const auto counted = [&](i32 x, i32 at, i32 z) { return ++reads, block(x, at, z); };
+        const i32 sooner = spawn_in_column(3, 5, kMinY, kHeight, under_ceiling, counted, y = kNowhere, tops) ? y : kNowhere;
+        EXPECT_EQ(sooner, found);
+        if (under_ceiling == kNoCeiling) {
+            EXPECT_LE(reads, 2 * (tops.world_surface - kMinY + 1) + 2);
+        }
+        return found;
     };
     EXPECT_EQ(stands({}), kNowhere);
     EXPECT_EQ(stands({{10, blk::kStone}}), -54);

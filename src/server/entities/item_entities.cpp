@@ -31,7 +31,6 @@ using namespace proto;
 
 namespace {
 
-constexpr i64 kLifetime = 6000;        // ItemEntity.LIFETIME: age at which it is discarded
 constexpr i32 kAgeless = -32768;       // ItemEntity.INFINITE_LIFETIME: the age that does not count
 constexpr i8 kHealth = 5;              // ItemEntity.health: what an explosion has to take before it is gone
 constexpr u32 kMergePeriod = 40;       // ItemEntity.tick: an item that did not change block looks for neighbours this often,
@@ -126,7 +125,7 @@ i32 Game::item_age(u32 k) const {
 // ItemSleep::expires: the pass its age ends it in. One without an age is looked at again after as long, and has another.
 u32 Game::item_expires(u32 k) const {
     const i64 from = item_age_from_[k] == kItemNever ? static_cast<i64>(entity_tick_) : item_age_from_[k];
-    return static_cast<u32>(from + kLifetime - 1);
+    return static_cast<u32>(from + item_life_ - 1);
 }
 
 // Entity.discard: whoever sees it is told at once, then the entity is gone.
@@ -238,8 +237,9 @@ void Game::tick_item(u32 slot, u32 row) {
             if (k == kNone) return;
         }
     }
-    // age++, then "age >= 6000 -> discard": the item has had `age` ticks, this one included.
-    if (UNLIKELY(static_cast<i64>(entity_tick_) - item_age_from_[k] + 1 >= kLifetime)) return remove_item(slot);
+    // age++, then "age >= 6000 -> discard" (item_life_: the option entities.item_seconds): the item has had `age` ticks, this
+    // one included.
+    if (UNLIKELY(static_cast<i64>(entity_tick_) - item_age_from_[k] + 1 >= item_life_)) return remove_item(slot);
 
     // At rest? Asked when a tick in which it tried the ground left it where it was, and - of an
     // item that then was not (one on a slime block never is) - less and less often.
@@ -300,7 +300,7 @@ void Game::merge_item(u32 k) {
     const auto mergable = [&](u32 i, u32 row) {
         const ItemStack& s = ents_.item[row];
         return !s.empty() && item_pickup_[i] != kItemNever && item_age_from_[i] != kItemNever &&
-               static_cast<i64>(entity_tick_) - item_age_from_[i] < kLifetime && s.count() < s.max_stack();
+               static_cast<i64>(entity_tick_) - item_age_from_[i] < item_life_ && s.count() < s.max_stack();
     };
     const u32 row = ents_.by_slot(item_slot_[k]);
     if (!mergable(k, row)) return;

@@ -156,6 +156,11 @@ bool Names::answered(u64 question) const {
     return !asked_.contains(question);
 }
 
+void Names::learnt(const Profile& p) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (online_) add(p);
+}
+
 std::string Names::joined(const Uuid& who, const std::string& name) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto known = by_uuid_.find(who);

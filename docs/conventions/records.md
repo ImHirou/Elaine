@@ -40,6 +40,23 @@ On disk it is three runs of bytes near the end of the player's file (version 18;
 version of its own: one that cannot be read begins anew, and says so in the log, and takes nothing else with it. Ids in them are this data
 version's, as everywhere in that file.
 
+## What the options leave out
+
+`players.statistics`, `players.advancements` and `players.recipe_book` (`docs/config.md`) switch each of the three off for the server. Who says that something
+happened knows nothing of it; it ends in the function that is told, at a flag of the game (`Game::has_`):
+
+- **Statistics**: `award_stat` (inline: one test and no call), `reset_stat`, `rode_so_far`; `moved_so_far` works out only what the way costs in food; `send_stats`
+  answers with a packet of none. One is counted all the same, for the phantoms ask it: `time_since_rest`, by `tick_stats` itself.
+- **Advancements**: a player has `Advancements::none()` - one state for all of them, that is read by everything and written by nothing -, so `Player::listens`
+  is nought for good and every trigger ends at its bit test; `Criteria::look` looks at no slot. A client is told once that it has none
+  (`send_no_advancements`). `/advancement` and the selector's `advancements={...}` ask the flag.
+- **The recipe book**: `award_recipes` teaches nothing, so nobody knows any and whatever asks a book finds it empty; `may_make` lets everybody make everything.
+  `/recipe` and the knowledge book ask the flag.
+
+**What the player's file said of it** is not read, and is in `Records::kept` until the next file is written, byte for byte. The one number that goes on is
+`PlayerData::since_rest`: where the statistics are on again and it says another than theirs, it is right (`finish_join`). A new thing that is kept of a player and can be
+switched off goes the same way: a run of bytes of its own, a field of `Records::Kept`.
+
 ## Saying that something happened
 
 - **A statistic**: `award_stat(pi, stat::used(item))`, `award_stat(pi, stat::gen::kJump)`, `reset_stat(...)` - where vanilla says `awardStat`

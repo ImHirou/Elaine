@@ -26,7 +26,7 @@ struct Settings {
     u32 view_distance = 10;            // view-distance
     u32 simulation_distance = 10;      // simulation-distance
     u32 entity_broadcast_range = 100;  // entity-broadcast-range-percentage: scales how far entities are shown
-    u32 net_threads = 1;               // net-threads: io_uring reactors (1 is plenty for ~1000 players)
+    u32 net_threads = 0;               // net-threads: io_uring reactors; 0: as many as net_threads_for() says
     u32 login_timeout = 30;            // login-timeout: seconds a connection may take to become a player
     std::string session_server = "https://sessionserver.mojang.com";  // session-server
     std::string brand = "vanilla";                                    // server-brand: shown on the client's F3 screen
@@ -36,6 +36,9 @@ struct Settings {
     // player-idle-timeout: minutes a player may do nothing before it is thrown out; 0 or less: for ever (vanilla's
     // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
     i32 player_idle_timeout = 0;
+    // pause-when-empty-seconds: with nobody on for so long the world is saved and nothing ticks until somebody comes
+    // (Hub::watch_empty); 0 or less: never. (Vanilla's default.)
+    i32 pause_when_empty_seconds = 60;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
     // Is who comes in who it says it is - because this server has asked Mojang, or the proxy in front of it has? Then a name is
     // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list
@@ -103,6 +106,9 @@ struct Settings {
     // it, over solid ground or a third, become a source itself (FlowingFluid.getNewLiquid)?
     bool water_source_conversion = true;
     bool lava_source_conversion = false;  // lava-source-conversion: the same of lava
+    // respawn-radius: the game rule respawn_radius - how far about the world's spawn, in blocks, a newcomer and who has no
+    // place of its own to come back to may appear.
+    i32 respawn_radius = 10;
     // tick-rate: ticks a second, what vanilla's /tick rate sets (1 to 10000) - until there is a /tick.
     // What is counted in seconds (keep-alives, autosaves, chunk-unload-seconds) stays in seconds.
     float tick_rate = 20.0f;
@@ -139,6 +145,19 @@ struct Settings {
 
     Options options;
 };
+
+// How many reactors a server has whose settings do not say, on a machine with so many processors for it.
+//   What they read, frame and hand to the system one does for a thousand players. What asks for more is the cipher, which takes
+// 3 ms a megabyte: two and a half megabytes are what a tick tells five hundred who all see each other (docs/architecture.md,
+// "What a tick of this costs") - 8 ms, if the processor is nobody else's, until the last of them has it. So where connections are
+// enciphered there is a reactor for every 250 seats begun: such a crowd has its tick within 4 ms, and one of 250, whose bytes are
+// a quarter of that, within 2. And no more than a quarter of the processors: the games, the workers and the system have the rest,
+// and two of a core share the one unit that does this. A server that enciphers nothing has one, and so has every small one.
+//   One more costs up to 31 MiB, which the system gives as it is first used: 8 for each game's inbound ring - four times the
+// largest packet, whoever's it is, so it is no smaller for a reactor that has fewer connections -, 4 of receive buffers, 3 for
+// the rest.
+inline constexpr u32 kMostNetThreads = 64;
+u32 net_threads_for(const Settings& s, u32 processors);
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.
 bool load_properties(const std::string& path, Settings& s, std::string& err);

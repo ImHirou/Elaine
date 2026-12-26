@@ -57,11 +57,11 @@ namespace block_kind = proto::gen::block_kind;
 namespace fluid = world::fluid;
 namespace st = world::state;
 
-// WaterFluid's and LavaFluid's answers, as far as a setting or the dimension decides one
-// (canConvertToSource is a game rule in vanilla, how fast lava is an attribute of the dimension).
+// WaterFluid's and LavaFluid's answers, as far as a game rule or the dimension decides one
+// (canConvertToSource is a rule of each, how fast lava is an attribute of the dimension).
 world::FluidRules Game::fluid_rules(u32 family) const {
-    return family == fluid::kLavaFamily ? world::lava_rules(world_.fast_lava(), s_.lava_source_conversion)
-                                        : world::water_rules(s_.water_source_conversion);
+    return family == fluid::kLavaFamily ? world::lava_rules(world_.fast_lava(), lava_source_conversion_)
+                                        : world::water_rules(water_source_conversion_);
 }
 
 // ServerLevel.tick: fluidTicks.tick(gameTime, 65536, this::tickFluid) - after the blocks' ticks.

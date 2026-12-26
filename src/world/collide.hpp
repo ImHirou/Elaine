@@ -244,8 +244,11 @@ double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, cons
 bool clip_hits(const Dimension& w, const double from[3], const double to[3]);
 // The same with ClipContext.Block.FALLDAMAGE_RESETTING and Fluid.WATER: a block in
 // #fall_damage_resetting (cobweb, what can be climbed) counts as a full cube, water as the part
-// of its cell it fills, everything else as nothing.
-bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3]);
+// of its cell it fills, everything else as nothing. Of a player portals count too, each as a full cube: the end's and its
+// gateways, and - where the game rule players_nether_portal_default_delay is nought - the nether's.
+enum class FallsThrough : u8 { kPortals, kNetherPortals, kNone };  // what does not break it
+bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const double to[3],
+                              FallsThrough portals = FallsThrough::kPortals);
 
 // The same answers the long way round (see top). For tests and for nothing else.
 namespace slow {

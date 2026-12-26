@@ -33,8 +33,7 @@
 //
 // What is NOT here:
 //   * comparators (Level.updateNeighbourForOutputSignal, affectNeighborsAfterRemoval of the
-//     containers), redstone wire's updateIndirectNeighbourShapes: there are none;
-//   * the game rule spread_vines.
+//     containers), redstone wire's updateIndirectNeighbourShapes: there are none.
 #include "base/log.hpp"
 #include "server/game.hpp"
 

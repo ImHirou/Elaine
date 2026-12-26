@@ -43,6 +43,7 @@ struct SessionAuth::Pool {
         u64 number;
         std::string username, hash;  // (no hash: who has that name)
         std::function<void(AuthResult&&)> done;
+        bool by_id = false;  // `username` is a UUID's thirty-two digits: whose that is
     };
     void worker();
     u64 push(Job job);
@@ -92,6 +93,12 @@ u64 SessionAuth::find_profile(std::string username, std::function<void(AuthResul
     return pool_->push({0, std::move(username), {}, std::move(done)});
 }
 
+u64 SessionAuth::fetch_profile(const Uuid& id, std::function<void(AuthResult&&)> done) {
+    std::string digits = crypto::uuid_to_string(id);
+    std::erase(digits, '-');  // UndashedUuid.toString
+    return pool_->push({0, std::move(digits), {}, std::move(done), true});
+}
+
 void SessionAuth::cancel(u64 request) {
     std::lock_guard<std::mutex> lk(pool_->mu);
     std::erase_if(pool_->jobs, [request](const Pool::Job& job) { return job.number == request; });
@@ -112,8 +119,10 @@ void SessionAuth::Pool::worker() {
         std::string body;
         const bool lookup = job.hash.empty();
         const std::string name = http::escape(client, job.username);
-        const std::string url = lookup ? base_url + "/users/profiles/minecraft/" + name
-                                       : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
+        // (Where Mojang's directory of services has it: discovery.minecraftservices.com, session/getProfileById.)
+        const std::string url = job.by_id ? base_url + "/session/minecraft/profile/" + name + "?unsigned=false"
+                                : lookup  ? base_url + "/users/profiles/minecraft/" + name
+                                          : base_url + "/session/minecraft/hasJoined?username=" + name + "&serverId=" + job.hash;
         int status = 0;
         std::string why;
         if (!http::get(client, url, body, status, why, stop)) {

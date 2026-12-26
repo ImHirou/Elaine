@@ -1318,7 +1318,8 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
             const double check = std::min(length, 8.0);
             const double to[3] = {m.pos[0] + mv[0] / length * check, m.pos[1] + mv[1] / length * check,
                                   m.pos[2] + mv[2] / length * check};
-            if (world::clip_hits_fall_resetting(w.blocks, m.pos, to)) b.fall_distance = 0;
+            const world::FallsThrough portals = k.player ? w.falls_through : world::FallsThrough::kPortals;
+            if (world::clip_hits_fall_resetting(w.blocks, m.pos, to, portals)) b.fall_distance = 0;
         }
         // (Behind those before it only where its thought moved it in this tick: any other move is the tick's one.)
         const u32 place = UNLIKELY(b.stroked) ? std::min<u32>(b.moves, Body::kMaxMoves - 1) : 0;
@@ -2076,7 +2077,7 @@ ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flig
         // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
         if (!(a.has_last_state && a.last_state == in) && arrow_should_fall(w, m)) {
             arrow_start_falling(m, a, random_float, rng);
-        } else if (LIKELY(!a.stays) && ++a.life >= 1200) {  // tickDespawn
+        } else if (LIKELY(!a.stays) && ++a.life >= w.arrow_life) {  // tickDespawn
             tick = ArrowTick::kGone;
         }
         ++a.in_ground_time;
@@ -2657,7 +2658,8 @@ bool player_moved(World& w, const Kind& k, Motion& m, Body& b, OwnWay& own, cons
             const double check_far = std::min(length, 8.0);
             const double to[3] = {from[0] + mv[0] / length * check_far, from[1] + mv[1] / length * check_far,
                                   from[2] + mv[2] / length * check_far};
-            if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0, b.fall_over |= kFallOverAhead;
+            if (world::clip_hits_fall_resetting(w.blocks, from, to, w.falls_through))
+                b.fall_distance = 0, b.fall_over |= kFallOverAhead;
         }
         for (u32 a = 0; a < 3; ++a) at.pos[a] = at.pos[a] + mv[a];
     }

@@ -9,8 +9,8 @@
 //                    command finds it in the other level already. Its row stays until the loop ends, and
 //                    what its connection sends behind the mark is kept for where it arrives (keep_for_arrival).
 //   leave_marked     where the loop ends, before its flush: what is kept of the player is written as a
-//                    file is (server/save/player_data.hpp), the bytes of this loop are encrypted by themselves
-//                    and posted - the last this game writes to the stream - and behind them the Route.
+//                    file is (server/save/player_data.hpp), the bytes of this loop are posted by
+//                    themselves - the last this game writes to the stream - and behind them the Route.
 //   finish_departures  behind the flush: the reactor's records are read on until it has said that the
 //                    connection is the other game's (InKind::Routed); what the connection sent until then
 //                    goes along (strays), what other connections sent is kept for the next loop's drain
@@ -66,18 +66,19 @@ void bound_strays(std::span<const std::unique_ptr<Traveller>> arrivals, usize mo
 // ---------------------------------------------------------------------------- which games tick
 
 // Every game counts its loops where any thread may read the count (Mail::Box::looped). This game
-// looks at the others' once a loop and remembers when each last moved.
+// looks at the others' once a loop and remembers when each last moved. (Of a server that was paused none did, for as long as that
+// was: that is no game that stands.)
 void Game::watch_games() {
-    for (u32 owner = 1; owner < box_.owners() && owner < kOwners; ++owner) {
-        const u32 loops = box_.loops_of(owner);
-        if (loops != seen_[owner].loops || seen_[owner].moved_ms == 0) seen_[owner] = {loops, tick_ms_};
+    for (const u32 dimension : there_) {
+        Seen& seen = seen_[owner_of_dimension(dimension)];
+        const u32 loops = box_.loops_of(owner_of_dimension(dimension));
+        if (loops != seen.loops || seen.moved_ms == 0 || UNLIKELY(paused_)) seen = {loops, tick_ms_};
     }
 }
 
+// ...or there is none: nobody goes to a dimension that the server leaves out, and nothing is asked of it.
 bool Game::game_stands(u32 dimension) {
-    const u32 owner = owner_of_dimension(dimension);
-    if (owner >= box_.owners() || owner >= kOwners) return true;  // (there is none)
-    return tick_ms_ - seen_[owner].moved_ms > kStandsMs;
+    return !there_.has(dimension) || tick_ms_ - seen_[owner_of_dimension(dimension)].moved_ms > kStandsMs;
 }
 
 // ---------------------------------------------------------------------------- leaving
@@ -198,7 +199,7 @@ void Game::on_pull(Note note) {
 // A player died in another dimension: the pearls it has here are gone (ThrownEnderpearl.tick: "owner instanceof
 // ServerPlayer && !owner.isAlive() && !wonGame && ENDER_PEARLS_VANISH_ON_DEATH" - discard).
 void Game::owner_died(Uuid who) {
-    for (usize i = shot_slots_.size(); i-- > 0;) {
+    for (usize i = shot_slots_.size(); i-- > 0 && pearls_vanish_;) {
         const Shot& s = shots_[shot_slots_[i]];
         if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == who) remove_shot(shot_slots_[i]);
     }
@@ -328,18 +329,15 @@ void Game::leave(u32 pi, Departure& d) {
     std::unique_ptr<Traveller> t = pack_traveller(pi, d);
     Player& p = players_[pi];
 
-    // ---- the stream: what this loop wrote for it is the last this game sends it, encrypted by itself
+    // ---- the stream: what this loop wrote for it is the last this game sends it, posted ahead of the flush
     // (kick() is the precedent) - and behind it the connection is the other game's. The reactor answers
     // with Routed, to this game first: until then what the connection sends is read here.
     if (base::ByteBuf* b = out_[pi]; b->len) {
-        if (p.encrypted) p.enc.encrypt(b->data, b->len);
         b->tag = net::buf_tag(owner_);
         post(p.reactor, {p.slot, p.gen, OutKind::Send, 0, b});
         out_[pi] = pool_.get(kOutInitial);
     }
     post(p.reactor, {p.slot, p.gen, OutKind::Route, d.to, nullptr});
-    t->transport.enc = p.enc;
-    t->transport.encrypted = p.encrypted;
     t->transport.threshold = p.threshold;
 
     // ---- the roster: this game's players go on seeing it in their tab lists - it is on the server - and
@@ -466,6 +464,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     p.steers = 0;
     p.camera = Player::kNoCamera;
     p.respawn_waiting = false;
+    p.spawn_search = {};
     p.jump_waits = false;
     p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
     // (But for Player::fishing, which goes along: a handle says which dimension it is of, and there the hook is out still.)
@@ -541,9 +540,11 @@ void Game::finish_departures() {
     for (usize i = 0; i < departed_.size();) {
         Departed& d = departed_[i];
         if (!d.routed) {
+            if (!d.late) d.late = true, ++sent_on_late_;
             ++i;
             continue;
         }
+        ++sent_on_;
         box_.send_as(kHub, MailKind::kTravel, d.travel, {}, std::move(d.traveller));
         // ...and what the hub wanted of it meanwhile, back to the hub behind it: the roster then says who has it.
         for (const HubWord& word : d.held) box_.send(kHub, word.kind, word.bytes);
