@@ -679,7 +679,9 @@ back in the next; here it is always the next.
   next number when it is made. Neither can wait for mail and both are cold, so they are behind a mutex, as
   rule 1 allows ("mutexes exist only on cold paths"; the scoreboard, the door and the names, which `Shared` has too, have
   one each: `records.md`, `access.md`). What is there is reached through `Shared::Held`, which holds
-  the mutex while it lives (a sequence is drawn from by reference: the draw is inside). Nothing is added there that
+  the mutex while it lives (a sequence is drawn from by reference: the draw is inside). A table that is run as it is written
+  may take long, and is run with nothing held: its sequence is taken out and put back (`take_out`, `put_back`), and who asks for
+  the same one meanwhile draws from a fork (`mining-and-loot.md`). Nothing is added there that
   a tick could want twice. (How many maps there are is asked without it, by anybody at any time: `Shared::last_map()`
   is a count that is only read, as `Mail::Box::holds` is.)
 

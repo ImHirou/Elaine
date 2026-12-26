@@ -14,14 +14,21 @@
 // write and tell of, is behind one of its own: records/scoreboard.hpp.)
 //
 // Whoever wants any of it holds it (Held) for as long as it reads and writes - a whole fill of a
-// container, which may make maps on its way - so that two games that open containers of one table
-// in the same tick draw one after the other, in either order, never from the same numbers. The
-// mutex is one a thread may take again: what holds it calls what holds it.
+// container out of the jar's rows, which may make maps on its way - so that two games that open
+// containers of one table in the same tick draw one after the other, in either order, never from the
+// same numbers. The mutex is one a thread may take again: what holds it calls what holds it.
+//
+// A table that is run as it is written - a line's, a data pack's (Game::Tables) - may take as long as
+// its author likes, and holds nothing meanwhile: its sequence is taken out (take_out) and put back when
+// it is done. Who asks for the same one in between is of another dimension, and draws from a fork of it.
 #pragma once
 
 #include <atomic>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -48,9 +55,17 @@ class Shared {
           sequence_seeds_(kept.sequence_seeds),
           last_map_(kept.last_map),
           map_starts_(kept.map_starts),
-          stopwatches_(kept.stopwatches) {}
+          stopwatches_(kept.stopwatches) {
+        for (u32 i = 0; i < sequences_.size(); ++i) by_name_.emplace(sequences_[i].name, i);
+    }
     Shared(const Shared&) = delete;
     Shared& operator=(const Shared&) = delete;
+
+    // A sequence that somebody draws from without holding this.
+    struct Taken {
+        RandomSequence its;
+        u32 reset = 0;  // which of the sequences' beginnings it is of
+    };
 
     class Held {
       public:
@@ -59,15 +74,31 @@ class Shared {
         // RandomSequences.get: the sequence of that name, begun from the world's seed and the name
         // where nobody drew from it before. The reference holds while this is held.
         RandomSequence& sequence(std::string_view name) {
-            for (RandomSequence& s : s_.sequences_)
-                if (s.name == name) return s;
+            if (const auto at = s_.by_name_.find(name); at != s_.by_name_.end()) return s_.sequences_[at->second];
             const worldgen::Seed128 begun = s_.begun(name, s_.sequence_seeds_);
+            s_.by_name_.emplace(name, static_cast<u32>(s_.sequences_.size()));
             return s_.sequences_.emplace_back(RandomSequence{std::string(name), begun.lo, begun.hi});
+        }
+        // The sequence of that name, to draw from while nobody waits for it. What stands in its place until it is back is a fork
+        // of it, another each time, so that no two ever draw the same; who comes back last has left what the next one goes on
+        // from. With one dimension asking at a time that is vanilla's one sequence, to the bit.
+        Taken take_out(std::string_view name) {
+            RandomSequence& its = sequence(name);
+            Taken out{its, s_.resets_};
+            const u64 fork = ++s_.forks_ * worldgen::kGoldenRatio64;
+            its.lo = worldgen::mix_stafford13(its.lo ^ fork), its.hi = worldgen::mix_stafford13(its.hi + fork);
+            return out;
+        }
+        // (Of one that was begun anew meanwhile nothing is left to go on with.)
+        void put_back(const Taken& from) {
+            if (from.reset != s_.resets_) return;
+            RandomSequence& its = sequence(from.its.name);
+            its.lo = from.its.lo, its.hi = from.its.hi;
         }
         // ...where it stands, of one that is only looked at: nothing is begun, nothing kept.
         worldgen::Seed128 peek_sequence(std::string_view name) const {
-            for (const RandomSequence& s : s_.sequences_)
-                if (s.name == name) return {s.lo, s.hi};
+            if (const auto at = s_.by_name_.find(name); at != s_.by_name_.end())
+                return {s_.sequences_[at->second].lo, s_.sequences_[at->second].hi};
             return s_.begun(name, s_.sequence_seeds_);
         }
         // RandomSequences.reset: the sequence of that name begins anew, from the world's defaults or from what is given.
@@ -75,12 +106,14 @@ class Shared {
             const worldgen::Seed128 begun = s_.begun(name, from ? *from : s_.sequence_seeds_);
             RandomSequence& its = sequence(name);
             its.lo = begun.lo, its.hi = begun.hi;
+            ++s_.resets_;
         }
         // RandomSequences.setSeedDefaults, clear: how many there were. (No reference to one is to be kept over this.)
         void set_sequence_seeds(const SequenceSeeds& seeds) { s_.sequence_seeds_ = seeds; }
         u32 clear_sequences() {
             const u32 n = static_cast<u32>(s_.sequences_.size());
-            s_.sequences_.clear();
+            s_.sequences_.clear(), s_.by_name_.clear();
+            ++s_.resets_;
             return n;
         }
         const std::vector<RandomSequence>& sequences() const { return s_.sequences_; }
@@ -142,7 +175,10 @@ class Shared {
 
     std::recursive_mutex mutex_;
     i64 seed_;
-    std::vector<RandomSequence> sequences_;
+    std::vector<RandomSequence> sequences_;  // in the order they were begun
+    std::map<std::string, u32, std::less<>> by_name_;
+    u64 forks_ = 0;   // how many were taken out
+    u32 resets_ = 0;  // how often any was begun anew
     SequenceSeeds sequence_seeds_;
     std::atomic<i32> last_map_;
     std::vector<MapStart> map_starts_;
