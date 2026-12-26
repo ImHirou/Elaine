@@ -373,7 +373,7 @@ std::string scoreboard_file(const std::string& world_dir) { return world_dir + "
 
 // One that is there and cannot be read - a later version's, one that names a block there is no more, a disk that fails - is
 // somebody's all the same: it is moved aside, and nothing is written over it.
-void load_scoreboard(const std::string& world_dir, Scoreboard& board) {
+void load_scoreboard(const std::string& world_dir, Scoreboard& board, bool writes) {
     if (world_dir.empty()) return;
     const std::string path = scoreboard_file(world_dir);
     const base::File file = base::open_file(path.c_str(), base::kOpenRead);
@@ -387,6 +387,10 @@ void load_scoreboard(const std::string& world_dir, Scoreboard& board) {
         base::close_file(file);
     }
     if (whole && Scoreboard::Held(board).read(bytes)) return;
+    if (!writes) {
+        LOG_ERROR("%s is not a file this server reads: the scoreboard begins empty", path.c_str());
+        return;
+    }
     // (The first that was moved aside stays the first: a second one stands beside it.)
     const auto there = [](const std::string& name) {
         const base::File f = base::open_file(name.c_str(), base::kOpenRead);
