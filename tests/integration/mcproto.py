@@ -1576,15 +1576,8 @@ class Client:
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key] = entries
             elif got == "update_tags":
-                tags = {}
-                for _ in range(r.varint()):
-                    key = r.str()
-                    tags[key] = {}
-                    for _ in range(r.varint()):
-                        tname = r.str()
-                        tags[key][tname] = [r.varint() for _ in range(r.varint())]
+                cfg["tags"] = self.tags = read_tags(r)
                 r.done()
-                cfg["tags"] = tags
             elif got == "finish_configuration":
                 r.done()
                 break
@@ -1595,6 +1588,19 @@ class Client:
         self.send("finish_configuration")
         self.state = "play"
         return cfg
+
+
+def read_tags(r) -> dict:
+    """update_tags (TagNetworkSerialization): of each registry its tags, and of each the ids of what it holds. As a client configures,
+    and again in play when the server has read its data packs anew."""
+    tags = {}
+    for _ in range(r.varint()):
+        key = r.str()
+        tags[key] = {}
+        for _ in range(r.varint()):
+            name = r.str()
+            tags[key][name] = [r.varint() for _ in range(r.varint())]
+    return tags
 
 
 # ----------------------------------------------------------------------------- what is kept of what players did
@@ -2027,6 +2033,7 @@ class ChunkCache(dict):
 SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (registries.json of the 26.3 jar)
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
+                "update_tags",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
                  "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
@@ -2325,6 +2332,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert self.window and cid == self.window["id"], (cid, self.window)
         self.window = None
         self.menu_log.append((name, cid))
+    elif name == "update_tags":     # ClientCommonPacketListenerImpl.handleUpdateTags
+        self.tags = read_tags(r)
     elif name == "update_recipes":
         for _ in range(r.varint()):
             key = r.str()

@@ -1,0 +1,394 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A world's data packs (docs/conventions/data-packs.md): what runs by itself of them, /reload, /datapack, /schedule. What a pack's file
+# may be, and what of several packs is read, is tests/unit/packs'; what a vanilla server answers, tools/vanilla/record_steps/packs.py's.
+import zipfile
+
+PACKS_META = {"min_format": 121, "max_format": 121}
+PACKS_BUILT_IN = ["minecart_improvements", "redstone_experiments", "trade_rebalance"]
+
+
+def _packs_write(world: str, name: str, files: dict, says: str = "a pack") -> None:
+    """Files of the pack `name`, by their paths under data/; a list is a function's lines, or a tag's values."""
+    root = os.path.join(world, "datapacks", name)
+    os.makedirs(os.path.join(root, "data"), exist_ok=True)
+    with open(os.path.join(root, "pack.mcmeta"), "w") as f:
+        json.dump({"pack": {"description": says, **PACKS_META}}, f)
+    for path, what in files.items():
+        at = os.path.join(root, "data", path)
+        os.makedirs(os.path.dirname(at), exist_ok=True)
+        with open(at, "w") as f:
+            f.write(_packs_text(path, what))
+
+
+def _packs_text(path: str, what) -> str:
+    if isinstance(what, str):
+        return what
+    return "\n".join(what) + "\n" if path.endswith(".mcfunction") else json.dumps({"values": what})
+
+
+def _packs_link(name: str, on: bool, says="a pack", source: str = "world", title=None) -> dict:
+    """Pack.getChatLink."""
+    title = title or name.removeprefix("file/")
+    typed = name if all(ch.isalnum() or ch in "_-.+" for ch in name) else f'"{name}"'
+    return {"translate": "chat.square_brackets",
+            "with": [{"translate": "pack.nameAndSource", "with": [name, tr(f"pack.source.{source}")], "color": "gray"}],
+            "color": "green" if on else "red", "insertion": typed,
+            "hover_event": {"action": "show_text", "value": {"text": "", "extra": [title, "\n", says]}}}
+
+
+PACKS_VANILLA = _packs_link("vanilla", True, tr("dataPack.vanilla.description"), "builtin", tr("dataPack.vanilla.name"))
+
+
+def _packs_list(which: str, *links) -> dict:
+    key = f"commands.datapack.list.{which}"
+    if not links:
+        return tr(f"{key}.none")
+    said = links[0]
+    if len(links) > 1:
+        said = {"text": "", "extra": [x for link in links for x in ({"text": ", ", "color": "gray"}, link)][1:]}
+    return tr(f"{key}.success", len(links), said)
+
+
+def _packs_ask(c: Client, *lines: str, answers: int = 1, ticks: int = 1500) -> list:
+    """These lines, typed one behind the other in one tick, and their answers - which wait for what a worker reads."""
+    mark = len(c.chat)
+    for line in lines:
+        c.send("chat_command", mc.mc_str(line))
+    for _ in range(ticks):
+        settle(c, ticks=1)
+        if len(c.said(mark)) >= answers:
+            break
+    settle(c, ticks=2)
+    said = c.said(mark)
+    c.mark_chat_read()
+    assert len(said) == answers, (lines, said)
+    return said
+
+
+def _packs_score(c: Client, holder: str) -> int:
+    said = said_one(c, f"scoreboard players get {holder} n")
+    assert said["translate"] == "commands.scoreboard.players.get.success", said
+    return said["with"][1]
+
+
+def _packs_time(c: Client) -> int:
+    said = said_one(c, "time query gametime")
+    assert said["translate"] == "commands.time.query.gametime", said
+    return said["with"][0]
+
+
+def _packs_op(srv: Server, name: str = "Alice") -> Client:
+    c = srv.client()
+    join(c, name)
+    c.send("player_loaded")
+    settle(c)
+    make_op(srv, c, name)
+    return c
+
+
+class _PacksWorld:
+    """A world that is kept from one server to the next, and taken away in the end."""
+
+    def __init__(self):
+        self.path, self.srv = tempfile.mkdtemp(prefix="world-packs-"), None
+
+    def __enter__(self):
+        return self
+
+    def start(self, **args) -> Server:
+        self.srv = Server(EXE, world=self.path, **args)
+        return self.srv
+
+    def stop(self) -> str:
+        srv, self.srv = self.srv, None
+        code, log = srv.stop(), srv.read_log()
+        assert code == 0, log
+        os.unlink(srv.log.name)
+        return log
+
+    def __exit__(self, kind, *_):
+        try:
+            if self.srv:
+                self.srv.stop() if kind else self.stop()
+        finally:
+            shutil.rmtree(self.path, ignore_errors=True)
+
+
+PACKS_COUNTING = {
+    "a/function/load.mcfunction": ["scoreboard objectives add n dummy", "scoreboard players add loads n 1", "scoreboard players set ticks n 0"],
+    "a/function/tick.mcfunction": ["# one more", "scoreboard players add ticks n 1"],
+    "minecraft/tags/function/load.json": ["a:load"], "minecraft/tags/function/tick.json": ["a:tick"]}
+
+
+@test()
+def packs_load_runs_once_and_tick_with_every_tick():
+    """What `minecraft:load` holds runs in the first tick, ahead of what `minecraft:tick` holds, which runs in every tick of a game
+    that runs - and nobody is told what they answer. A reload has `load` run again, once the game runs."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "counting", PACKS_COUNTING)
+        a = _packs_op(w.start())
+        run_command(a, "tick freeze")
+        ticks = _packs_score(a, "ticks")
+        assert ticks > 0 and _packs_score(a, "loads") == 1, ticks
+        settle(a, ticks=5)
+        assert _packs_score(a, "ticks") == ticks, "a game that stands ran a tick function"
+        step_game(a, 7)
+        assert _packs_score(a, "ticks") == ticks + 7
+        assert _packs_ask(a, "reload", "datapack list available", answers=2) == [tr("commands.reload.success"), _packs_list("available")]
+        assert (_packs_score(a, "loads"), _packs_score(a, "ticks")) == (1, ticks + 7), "load ran in a game that stands"
+        step_game(a, 1)
+        assert (_packs_score(a, "loads"), _packs_score(a, "ticks")) == (2, 1)
+        step_game(a, 2)
+        assert (_packs_score(a, "loads"), _packs_score(a, "ticks")) == (2, 3)
+
+
+@test()
+def packs_reload_reads_them_anew_and_a_line_behind_it_knows_them(srv: Server):
+    """A line that is typed behind `/reload` finds what the packs hold then; a function with a mistake is not there, and the log says
+    which line; a predicate with one has all of it stay as it was; and what is new is switched on."""
+    a = _packs_op(srv)
+    assert said_one(a, "schedule function a:f 1000s") == failure(tr("arguments.function.unknown", "a:f"))
+    _packs_write(srv.world, "p", {"a/function/f.mcfunction": ["say one"], "a/function/old.mcfunction": []})
+    reloaded, scheduled = _packs_ask(a, "reload", "schedule function a:f 1000s", answers=2)
+    assert reloaded == tr("commands.reload.success") and scheduled["translate"] == "commands.schedule.created.function", scheduled
+    assert _packs_ask(a, "datapack list enabled") == [_packs_list("enabled", PACKS_VANILLA, _packs_link("file/p", True))]
+
+    since = len(srv.read_log())
+    _packs_write(srv.world, "p", {"a/function/f.mcfunction": ["say one", "", "no command"], "a/function/slash.mcfunction": ["/say one"]})
+    _, unknown, fine = _packs_ask(a, "reload", "schedule function a:f 1000s", "schedule function a:old 1000s", answers=3)
+    assert unknown == failure(tr("arguments.function.unknown", "a:f")), unknown
+    assert fine["translate"] == "commands.schedule.created.function", fine
+    log = srv.read_log()[since:]
+    assert "Failed to load function a:f: Whilst parsing command on line 3: Unknown or incomplete command" in log, log
+    assert "Failed to load function a:slash: Unknown or invalid command '/say one' on line 1 (did you mean 'say'?" in log, log
+
+    os.unlink(os.path.join(srv.world, "datapacks", "p", "data", "a", "function", "old.mcfunction"))
+    _packs_write(srv.world, "p", {"a/predicate/broken.json": "{"})
+    since = len(srv.read_log())
+    _, failed, kept = _packs_ask(a, "reload", "schedule function a:old 999s", answers=3)
+    assert failed == failure(tr("commands.reload.failure")), failed
+    assert kept["translate"] == "commands.schedule.created.function", "what there was did not stay"
+    assert "a:broken" in srv.read_log()[since:]
+
+
+@test()
+def packs_reload_tells_every_client_anew(srv: Server):
+    """PlayerList.reloadResources: the tags, then of each player what its screens ask about recipes and its recipe book; its
+    advancements, whole, with its next tick."""
+    a = _packs_op(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    settle(a, b)
+    run_command(a, "give @a stone")
+    settle(a, b, ticks=6)
+    tags, sets, book, trees = b.tags, dict(b.recipe_sets), b.book, b.advancements
+    assert tags and sets and trees
+    b.order, packets = [], len(b.advancement_packets)
+    _packs_ask(a, "reload", "datapack list available", answers=2)
+    settle(a, b)
+    told = [name for name in b.order if name in ("update_tags", "update_recipes", "recipe_book_settings", "recipe_book_add", "update_advancements")]
+    assert told == ["update_tags", "update_recipes", "recipe_book_settings", "recipe_book_add", "update_advancements"], told
+    assert b.tags == tags and b.recipe_sets == sets and b.book.keys() == book.keys(), "another than it was told as it joined"
+    assert [p["reset"] for p in b.advancement_packets[packets:]] == [True] and b.advancements.keys() == trees.keys()
+
+
+@test()
+def packs_are_switched_on_and_off_and_stay_so():
+    """`/datapack` list, disable, enable at its places, and its errors; which are on, and in what order, is the world's, over a restart;
+    a pack that is off stays off, and one that nobody has seen is switched on."""
+    with _PacksWorld() as w:
+        for name in ("a", "b", "c"):
+            _packs_write(w.path, name, {"x/function/which.mcfunction": [f"scoreboard players set {name} n 1"]}, says=f"pack {name}")
+        a = _packs_op(w.start(initial_disabled_packs="file/c"))
+
+        def link(name: str, on: bool = True) -> dict:
+            return _packs_link(f"file/{name}", on, f"pack {name}")
+
+        assert _packs_ask(a, "datapack list", answers=2) == [_packs_list("enabled", PACKS_VANILLA, link("a"), link("b")),
+                                                             _packs_list("available", link("c", False))]
+        for line, key, args in (
+                ('enable "file/a"', "enable.failed", ["file/a"]), ('disable "file/c"', "disable.failed", ["file/c"]),
+                ("enable nothing", "unknown", ["nothing"]), ('enable "file/c" after "file/d"', "unknown", ["file/d"]),
+                ('enable "file/c" before "file/c"', "disable.failed", ["file/c"]),
+                ("enable minecart_improvements", "enable.failed.no_flags", ["minecart_improvements", "minecraft:minecart_improvements"])):
+            assert said_one(a, f"datapack {line}") == failure(tr(f"commands.datapack.{key}", *args)), line
+        assert suggestions(a, "/datapack disable ")[2] == ['"file/a"', '"file/b"', "vanilla"]
+        assert suggestions(a, "/datapack enable ")[2] == ['"file/c"']
+
+        # ---- off, and on again at a place of its own
+        assert _packs_ask(a, 'datapack disable "file/a"', "datapack list enabled", answers=2) == [
+            tr("commands.datapack.modify.disable", link("a")), _packs_list("enabled", PACKS_VANILLA, link("b"))]
+        order = ["b"]
+        for name, where, at in (("a", "", 1), ("c", ' before "file/a"', 1)):
+            order.insert(at, name)
+            assert _packs_ask(a, f'datapack enable "file/{name}"{where}', "datapack list enabled", answers=2) == [
+                tr("commands.datapack.modify.enable", link(name)), _packs_list("enabled", PACKS_VANILLA, *map(link, order))], order
+        for name, where, places in (("a", " first", ["a", None, "b", "c"]), ("b", " last", ["a", None, "c", "b"]),
+                                    ("c", ' after "file/a"', ["a", "c", None, "b"])):
+            _packs_ask(a, f'datapack disable "file/{name}"', f'datapack enable "file/{name}"{where}', answers=2)
+            assert _packs_ask(a, "datapack list enabled") == [_packs_list("enabled", *(link(p) if p else PACKS_VANILLA for p in places))], places
+        _packs_ask(a, 'datapack disable "file/b"', "datapack list enabled", answers=2)
+        w.stop()
+
+        with open(os.path.join(w.path, "world.json")) as f:
+            kept = json.load(f)["data_packs"]
+        assert kept == {"enabled": ["file/a", "file/c", "vanilla"], "disabled": ["file/b", *PACKS_BUILT_IN]}, kept
+        _packs_write(w.path, "new", {}, says="pack new")
+        shutil.rmtree(os.path.join(w.path, "datapacks", "a"))
+        a = _packs_op(w.start())
+        assert _packs_ask(a, "datapack list", answers=2) == [_packs_list("enabled", link("c"), PACKS_VANILLA, link("new")),
+                                                             _packs_list("available", link("b", False))]
+        assert "Missing data pack file/a" in w.srv.read_log()
+
+
+@test()
+def packs_are_made_by_a_command(srv: Server):
+    """`/datapack create`: a folder with a pack.mcmeta that says what was typed, off until somebody switches it on; a name that no folder
+    may have, and one that there is already."""
+    a = _packs_op(srv)
+    said = {"text": "Mine", "bold": 1}
+    assert _packs_ask(a, 'datapack create mine {text:"Mine",bold:true}') == [tr("commands.datapack.create.success", "mine")]
+    with open(os.path.join(srv.world, "datapacks", "mine", "pack.mcmeta")) as f:
+        assert json.load(f) == {"pack": {"description": {"text": "Mine", "bold": True}, "min_format": 121, "max_format": 121}}
+    assert os.path.isdir(os.path.join(srv.world, "datapacks", "mine", "data"))
+    assert _packs_ask(a, "datapack list available") == [_packs_list("available", _packs_link("file/mine", False, said))]
+    os.makedirs(os.path.join(srv.world, "datapacks", "no_pack"))
+    for name, why in (("mine", "already_exists"), ("no_pack", "already_exists"), ("Mine", "invalid_name"), ('".."', "invalid_name"), ('"a/b"', "invalid_name"),
+                      ("con.txt", "invalid_full_name"), ("a.", "invalid_full_name")):
+        assert _packs_ask(a, f'datapack create {name} "x"') == [failure(tr(f"commands.datapack.create.{why}", name.strip('"')))], name
+
+
+@test()
+def packs_in_an_archive_are_read():
+    """A .zip is a pack as a folder is, whether what is in it is deflated or not; one that cannot be read is passed over, and the log says
+    so."""
+    with _PacksWorld() as w:
+        os.makedirs(os.path.join(w.path, "datapacks"))
+        at = os.path.join(w.path, "datapacks", "counting.zip")
+        with zipfile.ZipFile(at, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("pack.mcmeta", json.dumps({"pack": {"description": "a pack", **PACKS_META}}), zipfile.ZIP_STORED)
+            for path, what in PACKS_COUNTING.items():
+                z.writestr("data/" + path, _packs_text(path, what))
+        with open(at, "rb") as f, open(os.path.join(w.path, "datapacks", "half.zip"), "wb") as half:
+            half.write(f.read()[:-30])
+        a = _packs_op(w.start())
+        assert _packs_ask(a, "datapack list enabled") == [_packs_list("enabled", PACKS_VANILLA, _packs_link("file/counting.zip", True))]
+        assert _packs_score(a, "loads") == 1 and _packs_score(a, "ticks") > 0
+        assert "Failed to open pack" in w.srv.read_log()
+
+
+@test()
+def packs_schedule_runs_a_function_at_its_time_over_a_restart_too():
+    """`/schedule`: at the tick it says and not before, once however often it was put off with `replace` and as often as it was with
+    `append`, a tag's functions all of them; `clear`; its errors; from another dimension by the overworld's time; and what waits when
+    the server stops is run when its time comes."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"a/function/f.mcfunction": ["scoreboard players add f n 1"], "a/function/g.mcfunction": ["scoreboard players add g n 1"],
+                                   "a/function/again.mcfunction": ["scoreboard players add again n 1", "schedule function a:again 3t"],
+                                   "a/function/macro.mcfunction": ["$say $(what)"], "a/tags/function/both.json": ["a:g", "a:f"]})
+        a = _packs_op(w.start())
+        run_command(a, "scoreboard objectives add n dummy")
+        for holder in ("f", "g", "again"):
+            run_command(a, f"scoreboard players set {holder} n 0")
+        run_command(a, "tick freeze")
+        now = _packs_time(a)
+        assert said_one(a, "schedule function a:f 10t") == tr("commands.schedule.created.function", "a:f", 10, now + 10)
+        assert said_one(a, "schedule function a:f 1s") == tr("commands.schedule.created.function", "a:f", 20, now + 20)   # in its place
+        assert said_one(a, "schedule function a:f 5 append") == tr("commands.schedule.created.function", "a:f", 5, now + 5)
+        assert said_one(a, "schedule function #a:both 6") == tr("commands.schedule.created.tag", "a:both", 6, now + 6)
+        assert _packs_ask(a, "execute in minecraft:the_nether run schedule function a:again 7") == [
+            tr("commands.schedule.created.function", "a:again", 7, now + 7)]
+        counts = []
+        for steps in (4, 1, 1, 1, 2, 1, 9, 1):
+            step_game(a, steps)
+            counts.append((_packs_score(a, "f"), _packs_score(a, "g"), _packs_score(a, "again")))
+        assert counts == [(0, 0, 0), (1, 0, 0), (2, 1, 0), (2, 1, 1), (2, 1, 1), (2, 1, 2), (2, 1, 5), (3, 1, 5)], counts
+
+        for line, why in (("function a:f 0", tr("commands.schedule.same_tick")), ("function a:none 5", tr("arguments.function.unknown", "a:none")),
+                          ("function a:macro 5", tr("commands.schedule.macro")), ("clear a:f", tr("commands.schedule.cleared.failure", "a:f"))):
+            assert said_one(a, f"schedule {line}") == failure(why), line
+        for ticks in (100, 200, 300):
+            run_command(a, f"schedule function a:g {ticks} append")
+        assert suggestions(a, "/schedule clear ")[2] == ["a:again", "a:g"]
+        assert suggestions(a, "/schedule function a:")[2] == ["a:again", "a:f", "a:g", "a:macro"]
+        assert suggestions(a, "/schedule function #")[2] == ["#a:both"]
+        assert said_one(a, "schedule clear a:g") == tr("commands.schedule.cleared.success", 3, "a:g")
+        assert said_one(a, "schedule clear a:again") == tr("commands.schedule.cleared.success", 1, "a:again")
+
+        run_command(a, "schedule function a:f 400")
+        run_command(a, "schedule function #a:both 1400")
+        due = _packs_time(a) + 400
+        w.stop()
+        with open(os.path.join(w.path, "world.json")) as f:
+            kept = json.load(f)["scheduled_events"]
+        assert kept == [{"trigger_time": due, "id": "a:f", "function": "a:f"}, {"trigger_time": due + 1000, "id": "#a:both", "function": "a:both", "tag": True}], kept
+        a = _packs_op(w.start(tick_rate=20))        # (few ticks go by before the game stands)
+        run_command(a, "tick freeze")
+        left = due - _packs_time(a)
+        assert 1 < left <= 400 and _packs_score(a, "f") == 3, left
+        run_command(a, "tick rate 1000")
+        run_command(a, f"tick step {left - 1}")
+        until(a, lambda _: _packs_time(a) == due - 1, ticks=4000)
+        assert _packs_score(a, "f") == 3, "ahead of its time"
+        step_game(a, 1)
+        assert _packs_score(a, "f") == 4 and _packs_score(a, "g") == 1
+
+
+@test()
+def packs_of_a_vanilla_world_are_what_they_were():
+    """An import takes which packs are on out of level.dat (DataPacks), and what `/schedule` had put off out of
+    data/minecraft/scheduled_events.dat."""
+    import gzip
+    with _PacksWorld() as w:
+        anvil_world(w.path)
+        version = mc.META["world_version"]
+        with open(os.path.join(w.path, "level.dat"), "wb") as f:
+            f.write(gzip.compress(anvil_named({"Data": {
+                "DataVersion": version, "LevelName": "by hand", "version": 19133, "Time": mc.Long(1000),
+                "spawn": {"dimension": "minecraft:overworld", "pos": mc.IntArray([4, -60, 4]), "yaw": mc.Float(0.0), "pitch": mc.Float(0.0)},
+                "DataPacks": {"Enabled": ["file/b", "vanilla"], "Disabled": ["file/off"]}}})))
+        with open(os.path.join(w.path, "data", "minecraft", "scheduled_events.dat"), "wb") as f:
+            f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {"events": [
+                {"trigger_time": mc.Long(900), "id": "x:f", "callback": {"type": "minecraft:function", "id": "x:f"}},
+                {"trigger_time": mc.Long(1 << 40), "id": "#x:t", "callback": {"type": "minecraft:function_tag", "id": "x:t"}},
+                {"trigger_time": mc.Long(5), "id": "bad", "callback": {"type": "minecraft:other", "id": "x:f"}}]}})))
+        for name in ("b", "off", "seen_never"):
+            _packs_write(w.path, name, {"x/function/f.mcfunction": ["scoreboard objectives add n dummy", "scoreboard players add f n 1"]} if name == "b" else {})
+        a = _packs_op(w.start(start_timeout=60))
+        assert _packs_ask(a, "datapack list", answers=2) == [
+            _packs_list("enabled", _packs_link("file/b", True), PACKS_VANILLA, _packs_link("file/seen_never", True)),
+            _packs_list("available", _packs_link("file/off", False))]
+        assert _packs_score(a, "f") == 1, "what was due while nobody ran it"
+        w.stop()
+        with open(os.path.join(w.path, "world.json")) as f:
+            assert json.load(f)["scheduled_events"] == [{"trigger_time": 1 << 40, "id": "#x:t", "function": "x:t", "tag": True}]
+
+
+@test()
+def packs_that_hold_what_is_not_read_are_named():
+    """A kind that this server does not read yet is counted in the log, those a world is made of before the world is opened; what it does read
+    of such a pack is there."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"x/recipe/a.json": "{}", "x/recipe/deep/b.json": "{}", "x/tags/block/c.json": [], "x/worldgen/biome/d.json": "{}",
+                                   "x/anything/e.json": "{}", "x/function/f.mcfunction": []})
+        a = _packs_op(w.start())
+        log = w.srv.read_log()
+        says = "The data pack file/p holds what this server does not read yet: "
+        once, anew = says + "1 of worldgen/biome\n", says + "2 of recipe, 1 of tags/block\n"
+        assert once in log and anew in log and log.index(once) < log.index(": a new flat world") < log.index(anew), log
+        assert said_one(a, "schedule function x:f 1000")["translate"] == "commands.schedule.created.function"
+
+
+@test()
+def packs_cost_a_player_nothing_it_may_not(srv: Server):
+    """Who is no operator has none of these commands; and what is not a pack in the folder of packs is no mistake."""
+    os.makedirs(os.path.join(srv.world, "datapacks", "nothing"))
+    a = _packs_op(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    settle(a, b)
+    for line in ("reload", "datapack list", "schedule clear a:f"):
+        assert run_command(b, line)["said"][0] == failure(tr("command.unknown.command")), line
+    assert _packs_ask(a, "datapack list", answers=2) == [_packs_list("enabled", PACKS_VANILLA), _packs_list("available")]
