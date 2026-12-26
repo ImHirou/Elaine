@@ -523,7 +523,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{19, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{record::kPlayerVersion + 1, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 
