@@ -192,6 +192,9 @@ def _const(comment: str, args: str) -> Val:
     return Val(v, cat=2 if kind in ("long", "double") else 1)
 
 
+_WIDE = {f"{t}{way}_w" for t in "ailfd" for way in ("load", "store")} | {"iinc_w"}
+
+
 def _joined(recipe: str, args: list[str]) -> str:
     """What a string is put together from, in its order: 'Loaded \\u0001 recipes' of n is "Loaded ", n, " recipes"."""
     texts = recipe.split("\\u0001")
@@ -205,6 +208,8 @@ def _joined(recipe: str, args: list[str]) -> str:
 
 def render(method: Method, boot: dict[int, str], counts: bool = False, recipes: dict[int, str] | None = None) -> list[str]:
     ins = method.ins
+    if counts:      # (a method with more than 256 locals: what stands behind that has instructions of its own)
+        ins = [(pc, op[:-2] if op in _WIDE else op, args, comment) for pc, op, args, comment in ins]
     out: list[str] = []
     if not ins:
         return out
