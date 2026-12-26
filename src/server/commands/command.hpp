@@ -191,7 +191,8 @@ enum class Type : u8 {
     kLootPredicate,
     kIntProvider,
     kFloatProvider,
-    kSlot,  // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
+    kSlot,      // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
+    kHexColor,  // hex_color: "F00" or "FF0000" (HexColorArgument): 0xFFRRGGBB in `integer`
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};

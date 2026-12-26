@@ -13576,7 +13576,7 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+PLAYER_VERSION = 21    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
 
 
 def player_file(name: str) -> str:

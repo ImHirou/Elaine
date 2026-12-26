@@ -56,6 +56,7 @@
 #include "entity/leads.hpp"
 #include "entity/riding.hpp"
 #include "entity/teams.hpp"
+#include "entity/waypoint_icon.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -459,6 +460,8 @@ class Store {
     // through the game (server/entities/leashes.cpp).
     BySlot<Lead> leads;
     BySlot<Home> homes;
+    // ...and what stands for it on a locator bar, of whoever was given something else than all have (entity/waypoint_icon.hpp).
+    BySlot<WaypointIcon> icons;
     // ...and which team each is of (entity/teams.hpp), by slot. Ask it through the game (Game::team_of).
     Teams teams;
 

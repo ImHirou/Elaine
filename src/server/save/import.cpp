@@ -712,12 +712,12 @@ void region_done(base::Task& t) {
 }
 
 // The game rules of vanilla that are none here (GameRules.<clinit>: what each is made as; those there are: game_rules.hpp): the
-// one of the experiment minecart_improvements, whose carts are not here either, and the locator bar's until that is. One that
-// the world has set to something else is lost with the import, which is done once: said in one line.
+// one of the experiment minecart_improvements, whose carts are not here either. One that the world has set to something else is
+// lost with the import, which is done once: said in one line.
 constexpr struct {
     std::string_view name;
     i32 standard;
-} kRulesNotHere[] = {{"locator_bar", 1}, {"max_minecart_speed", 8}};
+} kRulesNotHere[] = {{"max_minecart_speed", 8}};
 void warn_of_rules(nbt::Tag rules) {
     std::string lost;
     for (const auto& rule : kRulesNotHere) {
