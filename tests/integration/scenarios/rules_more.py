@@ -480,9 +480,10 @@ def rules_more_a_sound_is_played_in_one_level(srv: Server):
     _more_in_the_nether(a, b)
     mark = len(b.sounds)
     harp = "minecraft:block.note_block.harp"
-    assert reaches(a, f"playsound {harp} master @a", (b,)) == [tr("commands.playsound.success.single", harp, player_name("Alice"))]
+    # (By a least volume whoever is too far away would hear it as well.)
+    assert reaches(a, f"playsound {harp} master @a ~ ~ ~ 1 1 1", (b,)) == [tr("commands.playsound.success.single", harp, player_name("Alice"))]
     a.mark_chat_read()
-    assert reaches(a, f"playsound {harp} master Bob", (b,)) == [failure(tr("commands.playsound.failed"))]
+    assert reaches(a, f"playsound {harp} master Bob ~ ~ ~ 1 1 1", (b,)) == [failure(tr("commands.playsound.failed"))]
     hears(4, a, b)
     assert b.sounds[mark:] == [], b.sounds[mark:]
 
