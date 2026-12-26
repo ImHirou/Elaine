@@ -46,9 +46,10 @@ constexpr float kMinChunksPerTick = 0.01f, kMaxChunksPerTick = 64.0f;
 constexpr i32 kMaxUnacknowledgedBatches = 10;
 // What a batch may come to in bytes: the rest of it waits a tick. No rule of vanilla's: its batches are counted in chunks, and
 // a chunk may be two megabytes of what was written on its signs - 64 of them a tenth of a gigabyte for one player in one tick, as
-// often as it steps over a border. It is this thread that enciphers them, and what one player alone is sent goes through the
-// cipher at a quarter of its speed (docs/architecture.md, "AES-CFB8"): so much of it takes 25 ms. Sixty-four chunks of 32 KiB
-// each are within it, which is more than ground deflates to as a rule, and it is 40 MiB a second.
+// often as it steps over a border. This thread copies them, and the one that sends them enciphers them for as long as that takes:
+// what one player alone is sent goes through the cipher at a quarter of its speed (docs/architecture.md, "AES-CFB8"), so much of
+// it in 25 ms (others have their turn meanwhile: net::Reactor::encipher). Sixty-four chunks of 32 KiB each are within it, which
+// is more than ground deflates to as a rule, and it is 40 MiB a second.
 constexpr usize kMaxBatchBytes = 2u << 20;
 // While more than this waits to be sent to a player, no further batch goes. Vanilla has no such rule: for a client that
 // takes little or nothing ten batches wait in its connection, up to 640 chunks. No line is slower for it: one that takes
@@ -69,6 +70,18 @@ bool Game::chunk_tracked(u32 pi, i32 cx, i32 cz) const {
     return in_view(pcx_[pi], pcz_[pi], pview_[pi], cx, cz) && !senders_[pi].test(cx, cz);
 }
 
+// ChunkMap.skipPlayer, turned about: chunks are loaded for the player, and run where it is. Without the game rule
+// spectators_generate_chunks none are for a spectator: it is shown what is there for the sake of others (PlayerMap.ignored).
+bool Game::asks_for_chunks(u32 pi) const { return LIKELY(spectators_generate_chunks_) || !players_[pi].spectator(); }
+
+// The rule, or the player's mode, is another: what its view asks for follows. (Vanilla looks with the next ChunkMap.move, which
+// a client that stands still brings about once a second.)
+void Game::view_asks_again(u32 pi) {
+    if (!senders_[pi].has_view || asks_for_chunks(pi) == (pload_[pi] != 0)) return;
+    if (reading_) return view_behind(pi);
+    apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+}
+
 // ChunkMap.updateChunkTracking + applyChunkTrackingView: the player's view becomes the one
 // around (cx, cz) with this view distance. The client is told the new centre; what left the view
 // is forgotten (unless it was still waiting to be sent), what entered it and can be sent is
@@ -78,11 +91,11 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     ChunkSender& cs = senders_[pi];
     const bool had = cs.has_view;
     const i32 ocx = pcx_[pi], ocz = pcz_[pi], od = pview_[pi];
-    if (had && ocx == cx && ocz == cz && od == distance) return;
-    if (!had || ocx != cx || ocz != cz) {
-        send(pi, cb::SetChunkCacheCenter{cx, cz});
-        move_simulation(had, ocx, ocz, true, cx, cz);
-    }
+    const bool asks = asks_for_chunks(pi), asked = had && pload_[pi] != 0;
+    if (had && ocx == cx && ocz == cz && od == distance && asks == asked) return;
+    const bool moved = !had || ocx != cx || ocz != cz;
+    if (moved) send(pi, cb::SetChunkCacheCenter{cx, cz});
+    if (moved || asks != asked) move_simulation(asked, ocx, ocz, asks, cx, cz);
 
     u64 bits[ChunkSender::kWords] = {};
     const i32 x0 = cx - distance - 1, z0 = cz - distance - 1;
@@ -133,12 +146,14 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     pcx_[pi] = cx;
     pcz_[pi] = cz;
     pview_[pi] = distance;
+    pload_[pi] = asks ? distance : 0;
     tracker_.set_view_distance(pi, static_cast<u32>(distance));
 
     // What has to be in the world for this view: a request for a chunk that is there, or on its
     // way, is two lookups. Ring by ring from the middle - the workers take them in this order, and
     // the chunk the player stands in is the first that can tick.
     if (had) forget_view(ocx, ocz, od);
+    if (UNLIKELY(!asks)) return;
     const i32 reach = distance + 1 + (kLoadMargin - kViewMargin);
     // What this view still waits for is asked for again, in the order of where the player is now: a chunk's
     // turn was its distance from where the player was when it was asked for, and a player that moves faster
@@ -206,7 +221,7 @@ void Game::restart_view(u32 pi, i32 cx, i32 cz) {
     ChunkSender& cs = senders_[pi];
     const bool had = cs.has_view;
     const i32 ocx = pcx_[pi], ocz = pcz_[pi], od = pview_[pi];
-    if (had) move_simulation(true, ocx, ocz, false, 0, 0);
+    if (had && pload_[pi] != 0) move_simulation(true, ocx, ocz, false, 0, 0);
     cs.has_view = false;
     cs.pending = 0;
     cs.side = 0;
@@ -226,7 +241,7 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
     for (i32 z = cz - reach; z <= cz + reach; ++z)
         for (i32 x = cx - reach; x <= cx + reach; ++x)
             if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin) &&
-                !any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, x, z, kLoadMargin) &&
+                !any_in_view(pcx_.data(), pcz_.data(), pload_.data(), n, x, z, kLoadMargin) &&
                 !(UNLIKELY(!tickets_.empty()) && ticketed(x, z)) && !arena_holds(x, z))
                 world_.forget(x, z);
 }
@@ -333,7 +348,7 @@ bool Game::ticketed(i32 cx, i32 cz, bool its_own) const {
 // goes on for as long as somebody is there asks this. (chunk_held asks what a vanilla server would have, whatever the views are.)
 bool Game::somebody_has(i32 cx, i32 cz) const {
     return world_.find(cx, cz) != nullptr &&
-           (any_in_view(pcx_.data(), pcz_.data(), pview_.data(), static_cast<u32>(players_.size()), cx, cz, kLoadMargin) ||
+           (any_in_view(pcx_.data(), pcz_.data(), pload_.data(), static_cast<u32>(players_.size()), cx, cz, kLoadMargin) ||
             (UNLIKELY(!tickets_.empty()) && ticketed(cx, cz, true)) || arena_holds(cx, cz));
 }
 
@@ -345,7 +360,7 @@ void Game::simulate_adopted(world::Chunk& c) {
     const i32 r = simulated_radius();
     i32 sim = 0, block = 0;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (!senders_[pi].has_view) continue;
+        if (!senders_[pi].has_view || pload_[pi] == 0) continue;
         const i32 d = std::max(std::abs(c.x - pcx_[pi]), std::abs(c.z - pcz_[pi]));
         sim += d <= r;
         block += d <= r + 1;
@@ -400,9 +415,9 @@ void Game::send_chunks() {
         if (cs.quota < 1.0f || cs.pending == 0) continue;
         if (reactors_[players_[pi].reactor]->unsent(players_[pi].slot) > kMostUnsentBeforeBatch) continue;
         // Nothing goes out before the chunk the player is in: a client waits for that one, and
-        // vanilla's loading order (nearest first, strictly) amounts to the same.
+        // vanilla's loading order (nearest first, strictly) amounts to the same. (Whom no chunk is loaded for has what there is.)
         const world::Chunk* own = world_.find(pcx_[pi], pcz_[pi]);
-        if (!own || !own->ticking) continue;
+        if ((!own || !own->ticking) && LIKELY(pload_[pi] != 0)) continue;
         const bool own_pending = cs.test(pcx_[pi], pcz_[pi]);
 
         // collectChunksToSend: all of them if they fit the batch, else the nearest that do
@@ -554,7 +569,7 @@ void Game::tend_chunks() {
     if (UNLIKELY(fight_ != nullptr)) tend_kept_dragon();
     const auto may = [&](const world::Chunk& c) { return LIKELY(fight_ == nullptr) || may_be_written(chunk_key(c.x, c.z)); };
     world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
-        const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin) ||
+        const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pload_.data(), n, c.x, c.z, kLoadMargin) ||
                             (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z)) || arena_holds(c.x, c.z);
         if (wanted) {
             c.idle_tick = 0;
@@ -588,11 +603,6 @@ void Game::tend_chunks() {
         c->unloading = false;
     }
     for (world::Chunk* c : leaving_) {
-        // (Who appears at the world's spawn while its chunk is away does so where there is room for one now.)
-        if (const BlockPos begin = world_begins(); UNLIKELY(c->x == begin.x >> 4 && c->z == begin.z >> 4))
-            place_spawn(false, true);
-        if (const BlockPos now = spawn_now(); UNLIKELY(spawn_moved_.moved && c->x == now.x >> 4 && c->z == now.z >> 4))
-            place_spawn(false);
         save_chunk(*c, true);
         sky_chunks_.leave(c->x, c->z);
         world_.unload(*c);

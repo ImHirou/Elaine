@@ -97,6 +97,7 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     read(id::kSetCommandBlock, kPos + kUtf + kVar + 1);
     read(id::kSetCommandMinecart, kVar + kUtf + kBool);
     read(id::kSetCreativeModeSlot, kAnyRead);
+    read(id::kSetGameRule, kAnyRead);
     read(id::kSetJigsawBlock, kPos + 5 * kUtf + 2 * kVar);
     read(id::kSetStructureBlock, kPos + 2 * kVar + kUtf + 6 + 2 * kVar + utf(128) + kFloat + 10 + 1);
     read(id::kSetTestBlock, kPos + kVar + kUtf);
@@ -117,7 +118,6 @@ constexpr std::array<BodyLimit, ids::play::sb::kCount> play_body_limits() {
     unread(id::kLockDifficulty, kBool);
     unread(id::kPong, 4);
     unread(id::kResourcePack, kUuid + kVar);
-    unread(id::kSetGameRule, kAnyFrame);
     unread(id::kCustomClickAction, kUtf + kVar + 65536);
 
     for (const bool there : entered)

@@ -196,7 +196,7 @@ bool Stats::load(std::span<const u8> bytes) {
 
 // ServerPlayer.awardStat: "stats.increment(this, stat, count); getScoreboard().forAllObjectives(stat, this, score ->
 // score.add(count))".
-void Game::award_stat(u32 pi, stat::Id id, i32 n) {
+void Game::count_stat(u32 pi, stat::Id id, i32 n) {
     DCHECK(pi < players_.size() && stat::valid(id));
     players_[pi].records.stats.add(id, n);
     score_add(pi, id, n);
@@ -205,16 +205,21 @@ void Game::award_stat(u32 pi, stat::Id id, i32 n) {
 // ServerPlayer.resetStat: "stats.setValue(this, stat, 0); getScoreboard().forAllObjectives(stat, this, ScoreAccess::reset)".
 void Game::reset_stat(u32 pi, stat::Id id) {
     DCHECK(pi < players_.size() && stat::valid(id));
+    if (UNLIKELY(!has_.statistics)) {  // (what is left of them: tick_stats)
+        if (id == stat::custom(stat::gen::kTimeSinceRest)) players_[pi].records.stats.set(id, 0);
+        return;
+    }
     players_[pi].records.stats.set(id, 0);
     score_set(pi, id, 0);
 }
 
 // ServerStatsCounter.sendStats, for a client that asks (REQUEST_STATS): what has changed since it asked last - all it has, the
 // first time -, or a packet of none. Vanilla answers each time it is asked, and so does this: what an answer costs is what has
-// changed since the last, so a client that asks a hundred times in a tick has a hundred packets of some four bytes.
+// changed since the last, so a client that asks a hundred times in a tick has a hundred packets of some four bytes. (Where they
+// are switched off every answer is one of none: its screen opens when it has one, and shows noughts.)
 void Game::send_stats(u32 pi) {
     std::vector<cb::AwardStats::Count> changed;
-    players_[pi].records.stats.take_changed(changed);
+    if (LIKELY(has_.statistics)) players_[pi].records.stats.take_changed(changed);
     send(pi, cb::AwardStats{changed});
 }
 
@@ -224,6 +229,10 @@ void Game::send_stats(u32 pi) {
 // it dies of behind this, see the end of tick_players) -, ahead of its health and its experience as its client is told them, and
 // as the scoreboard has them (updateScoreForCriteria).
 void Game::tick_stats(u32 pi) {
+    if (UNLIKELY(!has_.statistics)) {  // Of all of them one is asked by the game: how long it has not slept (the phantoms).
+        if (!sleeping(pi)) players_[pi].records.stats.add(stat::gen::kTimeSinceRest, 1);
+        return;
+    }
     const Player& p = players_[pi];
     if (UNLIKELY(p.spectator())) {
         // "if (!isSpectator() || !touchingUnloadedChunk())" stands over the whole of its tick: its box, a block wider all about.
@@ -244,7 +253,7 @@ void Game::tick_stats(u32 pi) {
 // ServerPlayer.checkRidingStatistics, of who sits on `vehicle` and has been carried so far by its last tick: what it sits on
 // itself, whatever carries that. A way too short to be a hundredth of a block counts for none of it, and is a statistic it has.
 void Game::rode_so_far(u32 pi, u32 vehicle, double dx, double dy, double dz) {
-    if (dx == 0 && dy == 0 && dz == 0) return;  // didNotMove
+    if (!has_.statistics || (dx == 0 && dy == 0 && dz == 0)) return;  // didNotMove
     const u32 which = stat::ridden(ents_.type[vehicle]);
     if (which != stat::gen::kCustomCount)
         award_stat(pi, static_cast<stat::gen::Custom>(which), stat::centimetres(dx * dx + dy * dy + dz * dz));

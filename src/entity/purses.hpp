@@ -19,8 +19,9 @@
 //             the ticks have made up for it (kBig). Such things wait for each other, and stand in no small thing's way:
 //             a purse has a list of them by itself.
 //
-// What is counted is the time it takes on this thread, as the bytes that are enciphered in as much of it: 1 MiB is 3 ms of
-// AES-CFB8. That is with eight buffers side by side. One that is longer than all others goes through the cipher alone, at a
+// What is counted is the time it takes, as the bytes that are enciphered in as much of it: 1 MiB is 3 ms of AES-CFB8. (Not on
+// this thread, which only copies them: on the reactors', net::Reactor::encipher, who have everything else to send as well.)
+// That is with eight buffers side by side. One that is longer than all others goes through the cipher alone, at a
 // quarter of the speed (docs/architecture.md, "AES-CFB8"), and four such as fast as one: so to tell one player costs what it
 // costs to tell four (copies). To deflate it, once, is taken to cost as much as three copies (framing). That is a guess, and
 // so is every number here: chosen, not measured.

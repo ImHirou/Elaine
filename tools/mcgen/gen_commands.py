@@ -34,13 +34,20 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:team", "minecraft:team_color",
                   # (the scoreboard's: server/commands/scoreboard.cpp)
                   "minecraft:objective", "minecraft:objective_criteria", "minecraft:operation", "minecraft:score_holder",
-                  "minecraft:scoreboard_slot", "minecraft:style"]
+                  "minecraft:scoreboard_slot", "minecraft:style",
+                  # (/random's range, /fetchprofile's id)
+                  "minecraft:int_range", "minecraft:uuid"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
 LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "chat", "multiplayer", "disconnect", "entity",
                  "item", "block", "permissions", "snbt", "gameMode", "spectator", "attribute", "death", "effect", "sleep", "clear",
-                 "recipe", "advancement", "advancements", "team")
+                 "recipe", "advancement", "advancements", "team",
+                 # (...by the registries and lists they are of: "Applied enchantment Sharpness V to ...")
+                 "enchantment", "container", "event", "biome", "stat", "stat_type", "color", "dataPack", "pack", "gamerule",
+                 "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion")
+# ...and of a first part that is nearly all the client's screens: "The difficulty is Normal".
+LANG_PARTS = ("options.difficulty.",)
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 
@@ -184,8 +191,9 @@ def emit_command_data(header: str, d: Path, static_regs: dict, blocks_report: di
 def emit_lang(header: str, version: str) -> str:
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         lang = json.loads(z.read("assets/minecraft/lang/en_us.json"))
-    keep = sorted(k for k in lang if k.split(".", 1)[0] in LANG_PREFIXES)
-    for must in ("commands.setblock.success", "command.context.here", "chat.type.admin", "multiplayer.disconnect.kicked"):
+    keep = sorted(k for k in lang if k.split(".", 1)[0] in LANG_PREFIXES or k.startswith(LANG_PARTS))
+    for must in ("commands.setblock.success", "command.context.here", "chat.type.admin", "multiplayer.disconnect.kicked",
+                 "options.difficulty.normal", "enchantment.level.1"):
         if must not in keep:
             die(f"en_us.json has no {must}")
     o = [header, "\n#include <string_view>\n\n// assets/minecraft/lang/en_us.json: the messages a server prints, sorted by key.\n"

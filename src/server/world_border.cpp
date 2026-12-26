@@ -113,7 +113,7 @@ void Game::tend_world_spawn() {
     const bool elsewhere =
         now.moved && !(spawn_moved_.moved && now.pos[0] == spawn_moved_.pos[0] && now.pos[2] == spawn_moved_.pos[2]);
     spawn_moved_ = now;
-    if (elsewhere) place_spawn(true);
+    if (elsewhere) world_.load(now.pos[0] >> 4, now.pos[2] >> 4);  // (its ground is known with the next tick)
     tell_hub(Setting::kSpawnMoved, {reinterpret_cast<const u8*>(&now), sizeof now});
 }
 

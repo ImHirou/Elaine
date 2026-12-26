@@ -17,7 +17,8 @@ class FramedLine {
   public:
     // So many for one player in a loop: a wall of a hundred is there within a second.
     static constexpr u32 kAtOnce = 8;
-    // ...and so many bytes for all of them together. Each is enciphered for who gets it, at some 3 ns: a millisecond and a half.
+    // ...and so many bytes for all of them together. Each is enciphered for who gets it (net::Reactor), at some 3 ns: a
+    // millisecond and a half.
     static constexpr usize kBytes = 512u << 10;
 
     enum class Answer : u8 {

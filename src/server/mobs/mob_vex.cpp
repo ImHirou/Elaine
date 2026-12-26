@@ -179,6 +179,8 @@ struct ClassCode<Vex> {
         if (vexes::withers(o.limited, o.life)) g.hurt(row, entity::damage_of(dmg::kStarve), 1.0f);
         return false;
     }
+    static bool under_way(const Game&, u32, const ai::Mind& m) { return own<VexOwn>(m, mobs::kClassVex).limited; }
+    static void goes_on(T& t) { after(t.g, t.slot, t.row, t.mind); }
 
     static float brightness(const Game&, u32) { return 1.0f; }
 
@@ -230,6 +232,8 @@ using VexCode = ClassCode<Vex>;
 
 constinit const ClassHooks kHooksVex = {.move_control = VexCode::move_control,
                                         .after = VexCode::after,
+                                        .under_way = VexCode::under_way,
+                                        .goes_on = VexCode::goes_on,
                                         .brightness = VexCode::brightness,
                                         .finalize = VexCode::finalize,
                                         .equip = VexCode::equip,

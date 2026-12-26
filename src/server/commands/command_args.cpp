@@ -1442,4 +1442,27 @@ bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<con
     return true;
 }
 
+bool parse_int_range(std::string_view line, u32& cursor, Range& out, Error& err) {
+    Reader r{line, cursor};
+    out = {};
+    if (!read_range(r, true, false, out, err)) return false;
+    cursor = r.at;
+    return true;
+}
+
+// "Pattern.compile("^([-A-Fa-f0-9]+)")", then UUID.fromString of that.
+bool parse_uuid_argument(std::string_view line, u32& cursor, Uuid& out, Error& err) {
+    u32 end = cursor;
+    const auto allowed = [](char c) {
+        return c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    };
+    while (end < line.size() && allowed(line[end])) ++end;
+    if (end == cursor || end - cursor > 36 || !parse_uuid(line.substr(cursor, end - cursor), out)) {
+        err = at(cursor, tr("argument.uuid.invalid"));
+        return false;
+    }
+    cursor = end;
+    return true;
+}
+
 }  // namespace server::cmd

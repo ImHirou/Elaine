@@ -13,6 +13,7 @@
 #include "net/reactor.hpp"
 #include "proto/wire.hpp"
 #include "server/access.hpp"
+#include "server/login/forwarding.hpp"
 #include "server/login/services_keys.hpp"
 #include "server/login/session_auth.hpp"
 #include "server/settings.hpp"
@@ -39,6 +40,9 @@ class Prelogin final : public net::PreSink {
     // that chat is signed.
     Prelogin(const Settings& s, const std::atomic<u32>& online, const Door& door, const ServicesKeys& keys);
     ~Prelogin();
+    // Who is in front of the server and is believed (docs/conventions/proxies.md); nobody, until this is said: before the
+    // reactors run.
+    void stands_behind(Proxy proxy) { proxy_ = std::move(proxy); }
     // The server stops, and its reactors have: nobody asks for a profile to be checked any more.
     // Whoever checks one still is waited for here - its answer goes to a reactor
     // (Reactor::run_on_loop), which must outlive it.
@@ -47,6 +51,7 @@ class Prelogin final : public net::PreSink {
     void on_open(net::Reactor& r, net::Conn& c) override;
     void on_frame(net::Reactor& r, net::Conn& c, std::span<const u8> body) override;
     void on_close(net::Reactor& r, net::Conn& c) override;
+    i32 on_header(net::Reactor& r, net::Conn& c, std::span<const u8> got) override;
 
   private:
     struct Pre;
@@ -59,11 +64,14 @@ class Prelogin final : public net::PreSink {
     void disconnect(net::Reactor& r, net::Conn& c, std::string_view key, const std::string& with = {});
     bool may_come_in(net::Reactor& r, net::Conn& c, const Uuid& who, const std::string& name);
     void refuse(net::Reactor& r, net::Conn& c, std::string_view key, const std::string& with = {});  // ...and it is logged
+    void refuse(net::Reactor& r, net::Conn& c, const Denial& denial);
+    bool is_brought(net::Reactor& r, net::Conn& c, const Denial& denial, Forwarded&& who);
 
     const Settings& s_;
     const std::atomic<u32>& online_;
     const Door& door_;
     const ServicesKeys& keys_;
+    Proxy proxy_;
     Uuid session_id_;
     std::unique_ptr<crypto::ServerKey> key_;  // online mode only
     std::unique_ptr<SessionAuth> auth_;       // online mode only
