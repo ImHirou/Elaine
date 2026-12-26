@@ -181,6 +181,42 @@ bool Game::DataAccess::read(Game& g, const DataTarget& target, const nbt::Path* 
     return true;
 }
 
+bool Game::DataAccess::members(Game& g, const DataTarget& target, const nbt::Path* path, std::span<const std::string> names,
+                               DataRead& read, base::ByteBuf& out, Text& why) {
+    nbt::Writer w(out);
+    if (target.kind != DataTarget::kStorage) {
+        if (!whole(g, target, read.whole_, why)) return false;
+        along(read.whole_.root, path, Want::kSize, read);
+        if (read.count != 1 || read.type != nbt::kCompound) return true;
+        w.root(nbt::kCompound);
+        for (const std::string& name : names)
+            if (const nbt::Tag tag = read.found[0].get(name)) w.put_raw(name, tag.type, tag.bytes());
+        w.end_compound();
+        return true;
+    }
+    const Storages::Look at = g.shared_.storages().look(target.storage);
+    const nbt::Tree none = nbt::Tree::empty(nbt::kCompound);
+    std::vector<nbt::Spot> spots;
+    std::deque<nbt::Tree> loose;
+    std::string_view missing;
+    const nbt::Path all;
+    nbt::find(path ? *path : all, at.tag ? *at.tag : none, spots, loose, missing);
+    read.missing = missing;
+    read.count = static_cast<u32>(spots.size());
+    if (read.count != 1) return true;
+    const nbt::Tree& tag = *spots[0].tag;
+    read.type = tag.type();
+    if (read.type != nbt::kCompound) return true;
+    w.root(nbt::kCompound);
+    for (const std::string& name : names)
+        if (const nbt::Tree* const its = tag.get(name)) {
+            w.entry(its->type(), name);
+            its->write(out);
+        }
+    w.end_compound();
+    return true;
+}
+
 bool Game::DataAccess::get(Game& g, const DataTarget& target, base::ByteBuf& out, Text& why) {
     DataWhole data;
     if (!whole(g, target, data, why)) return false;

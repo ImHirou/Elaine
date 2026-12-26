@@ -115,7 +115,7 @@ u32 Game::asks(const cmd::Selector& sel, const cmd::Source& now, bool players_on
     return where;
 }
 
-cmd::Named Game::named(u32 row, bool words) const {
+cmd::Named Game::named(u32 row) const {
     cmd::Named n;
     n.uuid = ents_.uuid[row];
     n.entity = ents_.handle(row);
@@ -127,7 +127,6 @@ cmd::Named Game::named(u32 row, bool words) const {
     n.x = ents_.x[row], n.y = ents_.y[row], n.z = ents_.z[row];
     n.yaw = ents_.yaw[row], n.pitch = ents_.pitch[row];
     n.eyes = size_of(row).eyes;  // Entity.getEyeHeight(), as it is now
-    if (!words) return n;
     if (n.player) n.name = players_[row].name;
     base::ByteBuf shown;
     display_name(row).encode(shown);
@@ -135,14 +134,34 @@ cmd::Named Game::named(u32 row, bool words) const {
     return n;
 }
 
+// ...and of who is no more in the world (gone_self): where it was, and what it is called. (Its slot is nobody's that is meant.)
+cmd::Named Game::named(const Gone& gone) const {
+    cmd::Named n;
+    n.uuid = gone.uuid;
+    n.entity = gone.who;
+    n.game = static_cast<u8>(dimension_);
+    n.player = !gone.player.empty();
+    n.slot = static_cast<u32>(gone.who & entity::kMaxEntities);
+    n.type = gone.type;
+    n.x = gone.x, n.y = gone.y, n.z = gone.z;
+    n.yaw = gone.yaw, n.pitch = gone.pitch, n.eyes = gone.eyes;
+    n.name = gone.player;
+    base::ByteBuf shown;
+    called(gone).shown.encode(shown);
+    n.shown.assign(shown.data, shown.data + shown.len);
+    return n;
+}
+
 // Whom the selector names in this game, in this game's order - sorted and cut as if there were no other (which loses nobody the
 // whole list would keep), but for a random order, of which every one is needed.
-void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out, bool words) {
+void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out) {
     std::vector<u32> slots;
     select(sel, now, players_only, slots, sel.order == cmd::Selector::kRandom);
     out.all.clear();
     out.all.reserve(slots.size());
-    for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot), words));
+    for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
+    if (UNLIKELY(slots.empty()))
+        if (const Gone* const gone = gone_self(sel, now, players_only)) out.all.push_back(named(*gone));
 }
 
 // ...for another game, and of whom the line reads the data (`/data ... from entity`) what they save as, and of whom it takes
@@ -182,11 +201,27 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
 // to those `list` has already, where the selector asks for nothing that a row does not say. (For a command that reads who
 // they are and no more: where such a one stands nobody knows.)
 void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list) {
-    using Test = cmd::Selector::Test;
-    constexpr u32 kPlayer = proto::entity_type::kPlayer;
     // (Who crossed between two games' answers is named by both.)
     std::unordered_set<Uuid, UuidHash> there;
     std::erase_if(list.all, [&](const cmd::Named& n) { return !there.insert(n.uuid).second; });
+    each_listed(sel, now, [&](u32 seat, const Roster::Row& row) {
+        if (there.contains(row.uuid)) return;
+        cmd::Named& n = list.all.emplace_back();
+        n.uuid = row.uuid;
+        n.game = row.dimension;
+        n.player = true;
+        n.name = row.name;
+        n.slot = seat;
+        n.order = row.listed_ns;
+        n.type = proto::entity_type::kPlayer;
+        base::ByteBuf shown;
+        player_display_name(row.name, row.uuid).encode(shown);
+        n.shown.assign(shown.data, shown.data + shown.len);
+    });
+}
+void Game::each_listed(const cmd::Selector& sel, const cmd::Source& now, const std::function<void(u32, const Roster::Row&)>& fn) {
+    using Test = cmd::Selector::Test;
+    constexpr u32 kPlayer = proto::entity_type::kPlayer;
     if (others_.count() == 0) return;
     if (sel.current_entity && !(now.is_player && elsewhere(now))) return;
     if (!roster_says(sel)) return;
@@ -208,7 +243,7 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
     if (UNLIKELY(!sel.scores.empty())) {
         std::vector<std::string> who;
         others_.each([&](const Roster::Row& row) {
-            if (!there.contains(row.uuid) && names(row)) scored.push_back(&row), who.push_back(row.name);
+            if (names(row)) scored.push_back(&row), who.push_back(row.name);
         });
         std::vector<bool> fits;
         Scores::scored(*this, sel, who, fits);
@@ -219,18 +254,7 @@ void Game::name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::Na
         return LIKELY(sel.scores.empty()) || std::find(scored.begin(), scored.end(), &row) != scored.end();
     };
     others_.each_seat([&](u32 seat, const Roster::Row& row) {
-        if (there.contains(row.uuid) || !names(row) || !fits(row)) return;
-        cmd::Named& n = list.all.emplace_back();
-        n.uuid = row.uuid;
-        n.game = row.dimension;
-        n.player = true;
-        n.name = row.name;
-        n.slot = seat;
-        n.order = row.listed_ns;
-        n.type = kPlayer;
-        base::ByteBuf shown;
-        player_display_name(row.name, row.uuid).encode(shown);
-        n.shown.assign(shown.data, shown.data + shown.len);
+        if (names(row) && fits(row)) fn(seat, row);
     });
 }
 
@@ -267,7 +291,7 @@ void Game::choose(const cmd::Selector& sel, const cmd::Source& now, bool players
 
 // Whom each selector of a line names in every dimension: the others' own answers (`ask`: a bit for each that is asked) and this
 // game's made one list, in vanilla's order, and cut as one.
-void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
+bool Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
                            std::vector<cmd::NamedList>& named) {
     const cmd::Source& source = *at.source;
     named.resize(selectors.size());
@@ -282,7 +306,7 @@ void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
     for (u32 d = 0; d < kDimensionCount; ++d) {
         if (!(ask & bit(d))) continue;
         theirs[d].at = at;
-        have(d, &find_there, theirs[d]);
+        if (have(d, &find_there, theirs[d]) && UNLIKELY(!theirs[d].read)) return false;
     }
     for (usize i = 0; i < selectors.size(); ++i) {
         const LineSelector& s = selectors[i];
@@ -301,10 +325,12 @@ void Game::name_everywhere(const LineThere& at, const std::vector<LineSelector>&
         if (s.listed) name_listed(*s.sel, source, named[i]);
         choose(*s.sel, source, s.players_only, named[i]);
     }
+    return true;
 }
 void Game::find_there(Game& g, NamesThere& ask) {
     const KeptLines::Line line = g.run_->lines.find(ask.at.name);
-    if (!line) return;
+    if (UNLIKELY(!line)) return;
+    ask.read = true;
     ask.named.resize(line->selectors.size());
     for (usize i = 0; i < line->selectors.size(); ++i) g.name_here(line->selectors[i], *ask.at.source, ask.named[i]);
 }
@@ -354,7 +380,7 @@ struct Game::Saying {
 // who runs it (Commands::self), and only the handler knows that: one that finds its source's entity elsewhere has done nothing
 // yet, and is run there. A line about who may come in, or about scores, is about what the server has one of, whatever its level:
 // this game does it.
-Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted) {
+Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted, Fault& fault) {
     const u32 level = line.in_turn || line.of_server ? dimension_ : source.dimension;
     // Who may do no more than anybody has no dimension stand still for it, or everybody could (dimensions.md: "a dimension that
     // falls behind falls behind alone"): whom a name means is what the list of who is online says, and who is elsewhere is told
@@ -369,13 +395,20 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
     u32 ask = 0;
     if (LIKELY(waits))
         for (const LineSelector& s : selectors) ask |= asks(*s.sel, source, s.players_only, s.listed);
+    const auto no = [&](std::string_view why) {
+        if (!forked) fault = Text::literal(why);
+        return Outcome{};
+    };
+    // (For a loop behind a reload a game may have other packs than the one that has the run: what the line names is not there
+    // then.)
+    const auto other_packs = [&] { return no("The data packs are others there by now: this is no command"); };
     const LineThere at{line.name, &source, forked, wanted};
     DeedThere deed;
     deed.at = at;
     std::vector<cmd::NamedList> named;
     u32 acting = bit(level);
     if (UNLIKELY(ask != 0 || ((level != dimension_ || !waits) && !selectors.empty()))) {
-        name_everywhere(at, selectors, ask, named);
+        if (UNLIKELY(!name_everywhere(at, selectors, ask, named))) return other_packs();
         deed.named = &named;
         u32 about = 0;
         for (usize i = 0; i < selectors.size(); ++i) {
@@ -389,10 +422,7 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         }
         if (about != 0) acting = about;
     }
-    const auto not_there = [&] {
-        if (!forked) command_failure(source, Text::literal("That dimension does not tick: no command is run there"));
-        return Outcome{};
-    };
+    const auto not_there = [&] { return no("That dimension does not tick: no command is run there"); };
     const auto done_in = [&](u32 d) {
         bool there = true;
         if (LIKELY(d == dimension_)) {
@@ -415,18 +445,21 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         stacks.named = &named;
         if (!have(level, &stacks_there, stacks)) return not_there();
         say_all(stacks.said);
-        if (!stacks.found) return {};
+        if (!stacks.found) return fault = std::move(stacks.fault), Outcome{};
         deed.stacks = &stacks.stacks;
     }
     if (LIKELY(std::has_single_bit(acting))) {
         if (!done_in(static_cast<u32>(std::countr_zero(acting)))) return not_there();
-        if (LIKELY(!deed.away)) return deed.came;
-        if (!deed.named && !selectors.empty()) {
-            name_everywhere(at, selectors, ask, named);
-            deed.named = &named;
+        if (UNLIKELY(deed.away)) {
+            if (!deed.named && !selectors.empty()) {
+                if (!name_everywhere(at, selectors, ask, named)) return other_packs();
+                deed.named = &named;
+            }
+            deed.away = false;
+            if (!done_in(entity::handle_dimension(source.entity))) return not_there();
         }
-        deed.away = false;
-        return done_in(entity::handle_dimension(source.entity)) ? deed.came : not_there();
+        if (UNLIKELY(deed.fault.has_value())) fault = std::move(deed.fault);
+        return deed.came;
     }
     std::vector<cmd::Part> parts;
     parts.reserve(kDimensionCount);
@@ -436,9 +469,13 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
         deed.part = &parts.emplace_back();
         deed.came = {};
         done_in(d);  // (it was there a moment ago, to say whom the line names)
+        if (UNLIKELY(deed.fault.has_value())) {
+            deed.part->has_fault = true, deed.part->fault = std::move(*deed.fault);
+            deed.fault.reset();
+        }
         if (deed.came.success) all.success = true, all.result = java_add(all.result, deed.came.result);
     }
-    return say_parts(source, parts, all, forked);
+    return say_parts(source, parts, all, forked, fault);
 }
 
 // What a handler is given: the nodes of the line, whom its selectors name, and what the line brings.
@@ -459,10 +496,14 @@ void Game::act(const KeptLine& line, const std::vector<LineSelector>& selectors,
     running_as_ = was;
     deed.away = in.away && !in.failed;
     if (!in.failed && !in.away) deed.came = {true, result};
+    if (UNLIKELY(in.fault.has_value())) deed.fault = std::move(in.fault);
 }
 void Game::do_there(Game& g, DeedThere& deed) {
     const KeptLines::Line line = g.run_->lines.find(deed.at.name);
-    if (!line) return;
+    if (UNLIKELY(!line)) {
+        if (!deed.at.forked) deed.fault = Text::literal("The data packs are others there by now: this is no command");
+        return;
+    }
     const Saying list(g, deed.said);
     const Run::ForAnother run(*g.run_, deed.begun);
     g.act(*line, line->selectors, deed);
@@ -476,12 +517,13 @@ void Game::stacks_there(Game& g, StacksThere& ask) {
     deed.named = ask.named;
     cmd::Invocation in = g.invocation(*line, line->selectors, deed);
     ask.found = g.line_stacks(in, ask.stacks);
+    ask.fault = std::move(in.fault);
 }
 
 // What several games did of one line, said as one: of one by its name - as the game that has it wrote it -, of more by their
 // number; of none, the command's failure where it has one. What is wrong with the line itself is said once, and so is what each
 // of them says in the same words. (`forked`: what is wrong is said to nobody.)
-Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked) {
+Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked, Fault& fault) {
     std::vector<std::vector<u8>> words;
     base::ByteBuf buf;
     for (const cmd::Part& p : parts) {
@@ -498,24 +540,24 @@ Outcome Game::say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts
     }
     u32 count = 0;
     i32 amount = 0;
-    cmd::Part *first = nullptr, *one = nullptr, *fault = nullptr;
+    cmd::Part *first = nullptr, *one = nullptr, *wrong = nullptr;
     for (cmd::Part& p : parts) {
-        if (p.has_fault && !fault) fault = &p;
+        if (p.has_fault && !wrong) wrong = &p;
         if (!p.counted) continue;
         if (!first) first = &p;
         if (p.count == 1 && !one) one = &p;
         count += p.count;
         amount = java_add(amount, p.amount);
     }
-    if (first && count == 0 && !fault && (first->has_failed || (amount == 0 && first->has_none))) {
-        if (!forked) command_failure(source, amount == 0 && first->has_none ? first->none : first->failed);
+    if (first && count == 0 && !wrong && (first->has_failed || (amount == 0 && first->has_none))) {
+        if (!forked) fault = amount == 0 && first->has_none ? first->none : first->failed;
         return {};
     }
-    if (first && (count != 0 || !fault))
+    if (first && (count != 0 || !wrong))
         command_success(source, count == 1 ? one->single : first->multiple.fill(static_cast<i32>(count), amount),
                         first->broadcast);
-    if (fault && !forked) command_failure(source, fault->fault);
-    return fault && first && count == 0 ? Outcome{} : came;
+    if (wrong && !forked) fault = std::move(wrong->fault);
+    return wrong && first && count == 0 ? Outcome{} : came;
 }
 
 // ---------------------------------------------------------------------------- what a command answers
@@ -579,6 +621,7 @@ void Game::not_done(const cmd::Source& source, std::string_view line) {
 // somebody let in -, if whom it names is known by now: nobody answers any more. The log has every other by its whole line.
 void Game::run_last_lines() {
     const InOneGo whole(*this);
+    run_->last = true;
     const auto last = [&](const cmd::Source& source, std::string_view line) {
         if (line.starts_with('/')) line.remove_prefix(1);
         cmd::Error why;

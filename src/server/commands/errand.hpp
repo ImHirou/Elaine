@@ -30,6 +30,7 @@ namespace packs {
 struct Library;
 }
 
+using cmd::Fault;
 using cmd::Named;
 using cmd::NamedList;
 
@@ -88,13 +89,15 @@ struct Begun {
 
 struct NamesThere {
     LineThere at;
-    std::vector<NamedList> named;  // (answered) by the line's selectors, in their order (Game::selectors_of)
+    std::vector<NamedList> named;  // (answered) by the line's selectors, in their order (selectors_of)
+    bool read = false;             // ...it is a line there as well
 };
 
 struct StacksThere {
     LineThere at;
     const std::vector<NamedList>* named = nullptr;
     bool found = false;  // (answered)
+    Fault fault;
     std::vector<u8> stacks;
     std::vector<Said> said;
 };
@@ -107,6 +110,7 @@ struct DeedThere {
     cmd::Part* part = nullptr;  // several games do their part of it
     // ---- answered
     Outcome came;
+    Fault fault;
     bool away = false;  // it is about who runs it, who is in another dimension than its level: nothing was done
     std::vector<Said> said;
     std::vector<Begun> begun;

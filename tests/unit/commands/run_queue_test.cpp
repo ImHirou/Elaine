@@ -3,223 +3,17 @@
 // ContinuationTask, FallthroughTask, IsolatedCall, FunctionCommand.queueFunctions, ReturnCommand and
 // ExecuteCommand.scheduleFunctionConditionsAndTest, over lines of a few words and a host that writes down what is done. What each
 // test expects was worked out by hand from those methods, as mcgen.py pseudo shows them.
-#include <gtest/gtest.h>
+#include "run_rig.hpp"
 
-#include <map>
-#include <memory>
-#include <string>
-#include <vector>
-
-#include "server/commands/run_queue.hpp"
-
-using namespace server;
-using run::Came;
-using run::End;
-using run::Way;
-
-namespace {
-
-// A line: stages with " | " between them, and a command behind the last.
-//
-//   as 3          three of each: "a" becomes "a1", "a2", "a3" (fork); copies 3: ...called the same
-//   if x          those whose name has an x in it go on (fork)
-//   pass          the same one (redirect)
-//   wrong         a stage that fails (redirect), wrongs: ...that forks
-//   run           nothing: `run`
-//   return run
-//   if f:name     those for whom the function returns a number go on; unless f:name
-//
-//   say x         done, and comes to 1; n 7: comes to 7
-//   fail          cannot be done
-//   throw         what no line is meant to come to: the run is over
-//   return 5, return fail
-//   call f g      `function`, of a tag that holds these
-//   nest line; nest call f     something that runs a line, or a function, from inside a command: with `;` for its " | "
-struct Line {
-    struct Stage {
-        Way way;
-        bool forks;
-        std::string what;
-    };
-    std::string words;
-    std::vector<Stage> before;
-    End last = End::kCommand;
-    i32 number = 0;
-    std::string command;
-
-    u32 stages() const { return static_cast<u32>(before.size()); }
-    Way way(u32 i) const { return before[i].way; }
-    bool forks(u32 i) const { return before[i].forks; }
-    bool wanted(u32 i) const { return before[i].what.starts_with("if"); }
-    End end() const { return last; }
-    i32 value() const { return number; }
-    std::string_view text() const { return words; }
-
-    explicit Line(const std::string& text) : words(text) {
-        std::string rest = text;
-        for (usize bar; (bar = rest.find(" | ")) != std::string::npos; rest = rest.substr(bar + 3)) {
-            const std::string s = rest.substr(0, bar);
-            const bool of_function = s.starts_with("if f:") || s.starts_with("unless f:");
-            const Way way = s == "run"          ? Way::kPass
-                            : s == "return run" ? Way::kReturnRun
-                            : of_function       ? Way::kIfFunction
-                                                : Way::kModify;
-            before.push_back(
-                {way, of_function || s.starts_with("as ") || s.starts_with("copies ") || s.starts_with("if ") || s == "wrongs",
-                 s});
-        }
-        command = rest;
-        if (rest == "return fail")
-            last = End::kReturnFail;
-        else if (rest.starts_with("return "))
-            last = End::kReturn, number = std::stoi(rest.substr(7));
-        else if (rest.starts_with("call "))
-            last = End::kFunction;
-    }
-};
-
-struct Body {
-    std::string called;
-    std::vector<std::unique_ptr<Line>> lines;
-    u32 size() const { return static_cast<u32>(lines.size()); }
-    const Line* line(u32 i) const { return lines[i].get(); }
-    std::string_view name() const { return called; }
-};
-
-struct Types {
-    struct Source {
-        std::string name;
-        bool silent = true;
-    };
-    using Line = const ::Line*;
-    using Body = const ::Body*;
-    struct Write {
-        std::vector<std::string>* into = nullptr;
-        std::string what;
-        void clear() { into = nullptr; }
-    };
-};
-
-struct Rig {
-    using Source = Types::Source;
-    using Runner = run::Runner<Types>;
-    using Queue = run::Queue<Types, Rig>;
-
-    std::map<std::string, Body> functions_;
-    std::vector<std::unique_ptr<Line>> typed_;
-    std::vector<std::string> log;
-    std::vector<std::string> found_;
-    i32 most_commands = 65536, most_forks = 65536;
-    Queue queue;
-
-    explicit Rig(usize most_queued = Queue::kMostQueued) : queue(*this, most_queued) {}
-
-    void function(const std::string& name, std::initializer_list<const char*> lines) {
-        Body& b = functions_[name];
-        b.called = name;
-        for (const char* line : lines) b.lines.push_back(std::make_unique<Line>(line));
-    }
-    const Line* read(const std::string& line) { return typed_.emplace_back(std::make_unique<Line>(line)).get(); }
-    Queue::Callback heard(const std::string& who = "told") {
-        Queue::Callback c = queue.writes();
-        c->write = {&log, who};
-        return c;
-    }
-
-    // What was done of a line, in order, with what its callback was told.
-    std::vector<std::string> of(const std::string& line, const std::string& by = "a", bool silent = true) {
-        log.clear();
-        queue.begin(read(line), {by, silent}, heard());
-        queue.run(most_commands, most_forks);
-        EXPECT_TRUE(queue.holds_nothing()) << line;
-        return log;
-    }
-
-    // ---- the host
-    bool modify(const Line* l, u32 stage, std::vector<Runner>& who, const Runner& original, bool forked, usize most) {
-        const std::string& s = l->before[stage].what;
-        std::vector<Runner> next;
-        for (const Runner& r : who) {
-            if (s == "wrong" || s == "wrongs") {
-                if (forked) continue;
-                log.push_back(r.source.name + " is told: wrong");
-                return false;
-            }
-            const u32 n = s.starts_with("as ") || s.starts_with("copies ")
-                              ? static_cast<u32>(std::stoi(s.substr(s.find(' ') + 1)))
-                          : s.starts_with("if ") ? r.source.name.find(s.substr(3)) != std::string::npos
-                                                 : 1;
-            if (next.size() + n >= most) {
-                if (!forked) log.push_back(original.source.name + " is told: too many");
-                return false;
-            }
-            for (u32 i = 1; i <= n; ++i) {
-                next.push_back(r);
-                if (s.starts_with("as ")) next.back().source.name += std::to_string(i);
-            }
-        }
-        who = std::move(next);
-        return true;
-    }
-    Came command(const Line* l, const Source& by, bool forked, bool wanted) {
-        const std::string& c = l->command;
-        log.push_back(by.name + ": " + c + (wanted ? "" : " (nobody asks)"));
-        if (c == "fail") {
-            if (!forked) log.push_back(by.name + " is told: it cannot be done");
-            return {};
-        }
-        if (c == "throw") return queue.end(), Came{true, 1};
-        if (c.starts_with("nest ")) {
-            std::string what = c.substr(5);
-            for (usize at; (at = what.find(';')) != std::string::npos;) what.replace(at, 1, " | ");
-            if (what.starts_with("call "))
-                queue.begin(&functions_.at(what.substr(5)), {by.name + "'", true});
-            else
-                queue.begin(read(what), {by.name + "'", true});
-        }
-        return {true, c.starts_with("n ") ? std::stoi(c.substr(2)) : 1};
-    }
-    // "f g": a tag of those. "-": one of nothing. "?": there is none of that name. "broken": one that a macro of cannot be filled
-    // in.
-    bool functions(const Line* l, u32 stage, const Source& by, bool forked) {
-        std::string names = stage < l->stages() ? l->before[stage].what : l->command;
-        names = names.substr(names.find(stage < l->stages() ? ':' : ' ') + 1);
-        found_.clear();
-        for (usize space; !names.empty(); names = space == std::string::npos ? "" : names.substr(space + 1))
-            space = names.find(' '), found_.push_back(names.substr(0, space));
-        if (found_[0] == "-") found_.clear();
-        if (!found_.empty() && found_[0] == "?") {
-            if (!forked) log.push_back(by.name + " is told: unknown function");
-            return false;
-        }
-        return true;
-    }
-    u32 called() const { return static_cast<u32>(found_.size()); }
-    const Body* function(u32 i, const Source& by, bool forked) {
-        if (found_[i] != "broken") return &functions_.at(found_[i]);
-        if (!forked) log.push_back(by.name + " is told: broken");
-        return nullptr;
-    }
-    Source inner(const Source& s) const { return {s.name, true}; }
-    bool hears(const Source& s) const { return !s.silent; }
-    void report(Types::Write& write, const Source& s, const Body* f) { write = {&log, s.name + " is told of " + f->called}; }
-    void write(Types::Write& w, bool success, i32 result) {
-        w.into->push_back(w.what + " = " + (success ? std::to_string(result) : std::string("failed")));
-    }
-    void out_of_commands() { log.push_back("no more commands"); }
-    void out_of_room() { log.push_back("no more room"); }
-};
-
-using Log = std::vector<std::string>;
-
-}  // namespace
+using namespace run_rig;
 
 // ExecuteCommand and its callback: what it returned, or that it failed - and of a line that has forked each of them, with nobody
 // told what is wrong.
 TEST(RunQueue, ACommandIsRunForEachThatIsLeft) {
     Rig rig;
     EXPECT_EQ(rig.of("n 7"), (Log{"a: n 7", "told = 7"}));
-    EXPECT_EQ(rig.of("fail"), (Log{"a: fail", "a is told: it cannot be done", "told = failed"}));
+    // "catch (CommandSyntaxException) { resultConsumer.onCommandComplete(ctx, false, 0); throw }": what is wrong is said last.
+    EXPECT_EQ(rig.of("fail"), (Log{"a: fail", "told = failed", "a is told: it cannot be done"}));
     EXPECT_EQ(rig.of("as 2 | say x"), (Log{"a1: say x", "told = 1", "a2: say x", "told = 1"}));
     EXPECT_EQ(rig.of("as 2 | fail"), (Log{"a1: fail", "told = failed", "a2: fail", "told = failed"}));
     EXPECT_EQ(rig.of("as 3 | if 2 | run | pass | n 4"), (Log{"a2: n 4", "told = 4"}));
@@ -306,7 +100,7 @@ TEST(RunQueue, AReturnRunHandsOnWhatTheCommandCameTo) {
     rig.function("runs", {"return run | n 6", "say no"});
     rig.function("fails", {"return run | fail", "say no"});
     EXPECT_EQ(rig.of("call runs"), (Log{"a: n 6", "told = 6"}));
-    EXPECT_EQ(rig.of("call fails"), (Log{"a: fail", "a is told: it cannot be done", "told = failed"}));
+    EXPECT_EQ(rig.of("call fails"), (Log{"a: fail", "told = failed", "a is told: it cannot be done"}));
     // "returningSource = currentSources.get(0)": of many the first alone runs the command.
     rig.function("first", {"as 3 | return run | n 6", "say no"});
     rig.function("behind", {"return run | as 3 | n 6", "say no"});
@@ -469,4 +263,44 @@ TEST(RunQueue, ARunThatWantsTooMuchAtOnceEnds) {
     const Log all = rig.of("call f");
     ASSERT_EQ(all.size(), 1u);
     EXPECT_EQ(all[0], "no more room");
+}
+
+// ...and so are the callbacks it hangs on its sources, and the functions of a tag that is called for many: looked at as they
+// come, not when all are there. Behind it nothing is left of any.
+TEST(RunQueue, StoresAndCallsAreCounted) {
+    Rig rig(1000);
+    EXPECT_EQ(rig.of("as 100 | store | store | store | say x").size(), 100u * 5);
+    EXPECT_EQ(rig.of("as 100 | store | store | store | store | store | store | say x"), Log{"no more room"});
+    rig.function("f", {"say x"});
+    EXPECT_EQ(rig.of("as 100 | call f f f f f").size(), 500u);
+    EXPECT_EQ(rig.of("as 100 | call f f f f f f f f f f f f"), Log{"no more room"});
+}
+
+// `return run execute store ... run function <itself>`: every level hangs what it stores before what its caller is told, and
+// nothing of all that waits in the queue. As long as a run may be, it is told, and let go, without a call inside of a call.
+TEST(RunQueue, AChainOfCallbacksHasNoEnd) {
+    Rig rig;
+    rig.function("f", {"return run | store | call f"});
+    rig.most_commands = 600'000;
+    EXPECT_EQ(rig.of("call f"), Log{"no more commands"});
+    Rig::Queue::Callback all;
+    for (u32 i = 0; i < 300'000; ++i) all = rig.queue.both(rig.heard("one"), all);
+    rig.log.clear();
+    rig.queue.begin(rig.read("n 3"), {"a", true}, std::move(all));
+    rig.queue.run(65536, 65536);
+    EXPECT_EQ(rig.log.size(), 300'001u);
+    EXPECT_EQ(rig.log.back(), "one = 3");
+    EXPECT_TRUE(rig.queue.holds_nothing());
+}
+
+// The host may say that all of it is to end - the server stops -, wherever a run is: nobody is told anything more.
+TEST(RunQueue, ARunCanBeStopped) {
+    Rig rig;
+    rig.function("ever", {"say x", "call ever"});
+    rig.stops_after = 5;
+    EXPECT_EQ(rig.of("call ever"), (Log{"a: say x (nobody asks)", "a: say x (nobody asks)"}));
+    rig.stops_after = 2;
+    EXPECT_EQ(rig.of("as 3 | say x"), (Log{"a1: say x", "told = 1"}));
+    rig.stops_after = ~usize{0};
+    EXPECT_EQ(rig.of("say x"), (Log{"a: say x", "told = 1"}));
 }

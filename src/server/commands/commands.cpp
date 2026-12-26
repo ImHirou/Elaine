@@ -36,6 +36,7 @@
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/commands/access.hpp"
+#include "server/commands/around.hpp"
 #include "server/commands/assorted.hpp"
 #include "server/commands/data_access.hpp"
 #include "server/commands/execute_tree.hpp"
@@ -110,8 +111,9 @@ i32 cmd::Invocation::fail(const text::Text& message) {  // CommandSourceStack.ha
     failed = true;
     if (UNLIKELY(part != nullptr)) {
         if (!part->has_fault) part->has_fault = true, part->fault = message;
-    } else if (!forked) {
-        game.command_failure(source, message);
+    } else if (!forked && !source.silent) {
+        if (UNLIKELY(fault.has_value())) game.command_failure(source, *fault);  // (it has said two)
+        fault = message;
     }
     return 0;
 }
@@ -316,30 +318,38 @@ void Game::command_chat(const cmd::Source& source, const ChatMessage& m, u32 cha
 
 // ---------------------------------------------------------------------------- what a source is called
 
-void Game::remember_name(u32 row) {
+void Game::remember(u32 row) {
     if (LIKELY(running_as_ == 0 && (!run_ || (!run_->running && !run_->begun)))) return;
-    const bool player = row < players_.size();
-    const entity::Cold* const c = ents_.cold(row);
-    gone_.push_back({ents_.handle(row), ents_.uuid[row], ents_.type[row], kind_of(row), team_of(row), size_of(row).eyes,
-                     player ? players_[row].name : std::string(), c ? c->name : std::vector<u8>()});
+    const entity::Store& e = ents_;
+    const entity::Cold* const c = e.cold(row);
+    const PoseSize size = size_of(row);
+    Gone gone;
+    gone.who = e.handle(row), gone.uuid = e.uuid[row];
+    gone.x = e.x[row], gone.y = e.y[row], gone.z = e.z[row];
+    gone.yaw = e.yaw[row], gone.pitch = e.pitch[row];
+    gone.eyes = size.eyes, gone.width = size.width, gone.height = size.height;
+    gone.type = e.type[row], gone.kind = kind_of(row), gone.team = team_of(row);
+    if (row < players_.size()) gone.player = players_[row].name;
+    if (c) gone.name = c->name, gone.tags = c->tags;
+    gone_.add(std::move(gone));
 }
 
 // The entity of a source: here, gone, or asked of the game it is in. Nobody: nothing.
 Game::Called Game::called(const cmd::Source& source) {
     if (const u32 row = entity_of(source); row != kNone) return {entity_name(row).plain(), display_name(row), size_of(row).eyes};
-    for (const Gone& gone : gone_) {
-        if (gone.who != source.entity) continue;
-        if (!gone.player.empty()) return {gone.player, player_display_name(gone.player, gone.uuid), gone.eyes};
-        const Text name = name_as(gone.type, gone.kind, gone.name);
-        return {name.plain(),
-                name_in_team(team_at(gone.team), name)
-                    .hover_entity(world::entity_type_name(gone.type), gone.uuid, name)
-                    .insertion(text::uuid_string(gone.uuid)),
-                gone.eyes};
-    }
+    if (const Gone* const gone = gone_.find(source.entity)) return called(*gone);
     CalledThere ask{&source, {}};
     if (elsewhere(source)) have(entity::handle_dimension(source.entity), &called_there, ask);
     return std::move(ask.called);
+}
+Game::Called Game::called(const Gone& gone) const {
+    if (!gone.player.empty()) return {gone.player, player_display_name(gone.player, gone.uuid), gone.eyes};
+    const Text name = name_as(gone.type, gone.kind, gone.name);
+    return {name.plain(),
+            name_in_team(team_at(gone.team), name)
+                .hover_entity(world::entity_type_name(gone.type), gone.uuid, name)
+                .insertion(text::uuid_string(gone.uuid)),
+            gone.eyes};
 }
 void Game::called_there(Game& g, CalledThere& ask) { ask.called = g.called(*ask.source); }
 void Game::block_called_there(Game& g, CalledThere& ask) { ask.called.shown = g.command_block_name(*ask.source); }
@@ -663,33 +673,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         if (row != kNone && (!players || row < np)) slots.push_back(ents_.slot[row]);
         return;
     }
-    // The point distances are taken from: the source's, or the selector's own x, y, z.
-    const double at[3] = {sel.has_pos[0] ? sel.pos[0] : source.x, sel.has_pos[1] ? sel.pos[1] : source.y,
-                          sel.has_pos[2] ? sel.pos[2] : source.z};
-    // EntitySelectorParser.getSelector: dx/dy/dz make a box from that point, a largest distance
-    // one around it; an entity is in it if its own box touches it.
-    bool boxed = false;
-    double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
-    if (sel.has_delta[0] || sel.has_delta[1] || sel.has_delta[2]) {
-        boxed = true;
-        for (u32 a = 0; a < 3; ++a) {
-            const double d = sel.has_delta[a] ? sel.delta[a] : 0.0;
-            lo[a] = at[a] + std::min(d, 0.0);
-            hi[a] = at[a] + std::max(d, 0.0) + 1.0;
-        }
-    } else if (sel.has_distance && sel.distance.has_max) {
-        boxed = true;
-        for (u32 a = 0; a < 3; ++a) {
-            lo[a] = at[a] - sel.distance.max;
-            hi[a] = at[a] + sel.distance.max + 1.0;
-        }
-    }
-    const auto in_rotation = [](const cmd::Range& range, float value) {  // createRotationPredicate
-        const float min = wrap_degrees(range.has_min ? static_cast<float>(range.min) : 0.0f);
-        const float max = wrap_degrees(range.has_max ? static_cast<float>(range.max) : 359.0f);
-        const float v = wrap_degrees(value);
-        return min > max ? v >= min || v <= max : v >= min && v <= max;
-    };
+    const Around around(sel, source);
     bool conditions = false;  // one of a pack's was asked
     const auto matches = [&](u32 row) {
         const bool is_player = row < np;
@@ -744,19 +728,11 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
             }
             if (is == t.inverted) return false;
         }
-        if (sel.has_rot_x && !in_rotation(sel.rot_x, ents_.pitch[row])) return false;
-        if (sel.has_rot_y && !in_rotation(sel.rot_y, ents_.yaw[row])) return false;
+        if (sel.has_rot_x && !turned_within(sel.rot_x, ents_.pitch[row])) return false;
+        if (sel.has_rot_y && !turned_within(sel.rot_y, ents_.yaw[row])) return false;
         // "entity instanceof ServerPlayer player && level.matches(player.experienceLevel)"
         if (sel.has_level && !(is_player && sel.level.matches(players_[row].xp.level))) return false;
-        const double dx = ents_.x[row] - at[0], dy = ents_.y[row] - at[1], dz = ents_.z[row] - at[2];
-        // AABB.intersects(entity.getBoundingBox()): of a calf a calf's, of who sneaks or sleeps that pose's
-        if (boxed && !world::intersects({{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}}, box_of(row))) return false;
-        if (sel.has_distance) {  // MinMaxBounds.Doubles.matchesSqr
-            const double d2 = dx * dx + dy * dy + dz * dz;
-            if (sel.distance.has_min && sel.distance.min * sel.distance.min > d2) return false;
-            if (sel.distance.has_max && sel.distance.max * sel.distance.max < d2) return false;
-        }
-        return true;
+        return around.has(ents_.x[row], ents_.y[row], ents_.z[row], [&] { return box_of(row); });
     };
     if (sel.current_entity) {  // @s
         const u32 row = players ? player_of(source) : entity_of(source);
@@ -800,19 +776,19 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         // "level.getEntities(type, absoluteAabb, predicate, result, limit)": who is looked for in a box is looked for in the
         // sections about it, where who is wider than four blocks may not be, though its own box meets this one. (Of players alone
         // each is asked: getPlayers.)
-        const world::Aabb box{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+        const world::Aabb& box = around.box;
         // (Of a small box among many it is asked who is in it: `execute as @a at @s if entity @e[distance=..3]` would look at all
         // there are for each. In the same order, so that the first few are the same few.)
         constexpr u32 kMany = 64;
-        const double cells = ((hi[0] - lo[0]) / 4 + 3) * ((hi[2] - lo[2]) / 4 + 3);
-        if (!players && boxed && ents_.size() > kMany && cells * 2 < ents_.size()) {
+        const double cells = ((box.max[0] - box.min[0]) / 4 + 3) * ((box.max[2] - box.min[2]) / 4 + 3);
+        if (!players && around.boxed && ents_.size() > kMany && cells * 2 < ents_.size()) {
             entities_in(box, select_near_, true);
             std::sort(select_near_.begin(), select_near_.end());
             for (usize i = 0; i < select_near_.size() && rows.size() < limit; ++i)
                 if (matches(select_near_[i])) rows.push_back(select_near_[i]);
         } else {
             for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
-                if (matches(row) && (players || !boxed || in_search(row, box))) rows.push_back(row);
+                if (matches(row) && (players || !around.boxed || in_search(row, box))) rows.push_back(row);
         }
     }
     // (Asked more than a line may: some have not been asked, and nobody is done anything to for being among the first.)
@@ -828,7 +804,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
             for (usize i = rows.size(); i > 1; --i) std::swap(rows[i - 1], rows[random_int(static_cast<u32>(i))]);
         } else {
             const auto distance2 = [&](u32 row) {
-                const double dx = ents_.x[row] - at[0], dy = ents_.y[row] - at[1], dz = ents_.z[row] - at[2];
+                const double dx = ents_.x[row] - around.at[0], dy = ents_.y[row] - around.at[1], dz = ents_.z[row] - around.at[2];
                 return dx * dx + dy * dy + dz * dz;
             };
             const bool nearest = sel.order == cmd::Selector::kNearest;
@@ -1264,7 +1240,7 @@ void Game::remove_entity(u32 slot, bool leaves, bool killed) {
     if (!leaves)
         Scores::gone(*this, ents_.by_slot(slot));
     else
-        remember_name(ents_.by_slot(slot));
+        remember(ents_.by_slot(slot));
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot, true);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot, true);
     if (is_shot(slot)) return remove_shot(slot, true);
@@ -1413,7 +1389,12 @@ struct Game::Commands {
         }
         std::vector<u32> slots;
         in.game.select(sel, in.source, false, slots);
-        if (slots.empty()) return in.fail(tr("argument.entity.notfound.entity"));
+        if (UNLIKELY(slots.empty())) {
+            const Gone* const gone = in.game.gone_self(sel, in.source);
+            if (!gone) return in.fail(tr("argument.entity.notfound.entity"));
+            out = in.game.named(*gone);
+            return true;
+        }
         if (slots.size() > 1) return in.fail(tr("argument.entity.toomany"));
         out = in.game.named(in.game.ents_.by_slot(slots[0]));
         return true;

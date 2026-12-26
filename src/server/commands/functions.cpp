@@ -2,6 +2,7 @@
 // `/function` (FunctionCommand) and `execute if function`: which functions are meant, what their macros are filled in with, and
 // what is said of it. In what order they run, who is told what they return, and `/return`, is the queue's
 // (server/commands/run_queue.hpp); what a function is made of, server/commands/kept_lines.hpp.
+#include <algorithm>
 #include <utility>
 
 #include "base/log.hpp"
@@ -29,7 +30,8 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     called_by_line_ = stage == line->stages();
     const KeptLine::Part& part = called_by_line_ ? line->last : line->parts[stage];
     const cmd::Value& name = *part.v[0];
-    const packs::Library& library = *g.library_;
+    called_of_ = g.library_;
+    const packs::Library& library = *called_of_;
     called_.clear();
     arguments_ = {};
     if (name.flag) {  // (ServerFunctionLibrary.getTag: of a tag there is not, no functions)
@@ -75,6 +77,11 @@ bool Game::Run::arguments_of(const KeptLine::Part& part, const cmd::Source& sour
         ArgumentsThere there;
         there.path = part.v[2] ? &part.v[2]->path : nullptr;
         there.out = &given_;
+        wants_.clear();
+        for (const u32 i : called_)
+            for (const std::string& name : lines.parameters(i))
+                if (std::find(wants_.begin(), wants_.end(), name) == wants_.end()) wants_.push_back(name);
+        there.names = wants_;
         u8 game;
         Uuid entity{};
         if (const Text* const wrong = target_of(*part.v[1], {source, {}}, there.target, game, entity)) {
@@ -97,35 +104,34 @@ bool Game::Run::arguments_of(const KeptLine::Part& part, const cmd::Source& sour
 }
 void Game::Run::arguments_there(Game& g, ArgumentsThere& ask) {
     DataRead read;
-    if (!DataAccess::read(g, ask.target, ask.path, DataAccess::Want::kTags, read, ask.why)) return;
-    if (read.found.empty()) {
+    if (!DataAccess::members(g, ask.target, ask.path, ask.names, read, *ask.out, ask.why)) return;
+    if (read.count == 0)
         ask.why = tr("arguments.nbtpath.nothing_found").arg(read.missing);
-        return;
-    }
-    if (read.found.size() > 1) {  // DataCommands.getSingleTag
+    else if (read.count > 1)  // DataCommands.getSingleTag
         ask.why = tr("commands.data.get.multiple");
-        return;
-    }
-    const nbt::Tag tag = read.found[0];
-    if (tag.type != nbt::kCompound) {
-        ask.why = tr("commands.function.error.argument_not_compound").arg(kTagNames[tag.type]);
-        return;
-    }
-    const u8 type = nbt::kCompound;
-    const std::span<const u8> payload = tag.bytes();
-    ask.out->append(&type, 1);
-    ask.out->append(payload.data(), payload.size());
-    ask.found = true;
+    else if (read.type != nbt::kCompound)
+        ask.why = tr("commands.function.error.argument_not_compound").arg(kTagNames[read.type]);
+    else
+        ask.found = true;
 }
 
 // CommandFunction.instantiate, and what either of its callers says of one that cannot be.
 KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forked) {
     Text why;
-    KeptLines::Body body = lines.function(called_[i], arguments_, why);
+    std::string thrown;
+    const std::string& id = called_of_->functions[called_[i]].id;
+    u32 at = called_[i];
+    if (UNLIKELY(called_of_ != g.library_)) {  // (read anew while it was waited for: the one of that name there is now)
+        const packs::Function* const now = g.library_->function(id);
+        at = now ? static_cast<u32>(now - g.library_->functions.data()) : ~0u;
+        if (!now) why = tr("arguments.function.unknown").arg(id);
+    }
+    KeptLines::Body body = at != ~0u ? lines.function(at, arguments_, why, thrown) : KeptLines::Body();
+    if (UNLIKELY(!thrown.empty())) return broke(thrown), KeptLines::Body();
     if (UNLIKELY(!body) && !forked)
         wrong(source,
               tr(called_by_line_ ? "commands.function.instantiationFailure" : "commands.execute.function.instantiationFailure")
-                  .arg(g.library_->functions[called_[i]].id)
+                  .arg(id)
                   .arg(why),
               false);
     return body;
@@ -158,8 +164,10 @@ void Game::run_functions(std::span<const std::string> ids, const cmd::Source& so
 }
 void Game::Run::call(u32 function, const cmd::Source& source) {
     if (UNLIKELY(begun != nullptr)) return begun->push_back({source, g.library_->functions[function].id, true});
+    if (UNLIKELY(stopping())) return;
     Text why;
-    KeptLines::Body body = lines.function(function, {}, why);
+    std::string thrown;
+    KeptLines::Body body = lines.function(function, {}, why, thrown);
     if (!body) return;
     queue.begin(std::move(body), source);
     if (running) return;

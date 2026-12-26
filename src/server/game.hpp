@@ -42,6 +42,7 @@
 #include "server/chat_session.hpp"
 #include "server/commands/command.hpp"
 #include "server/commands/errand.hpp"
+#include "server/commands/gone.hpp"
 #include "server/commands/listener.hpp"
 #include "server/console.hpp"
 #include "server/custom_bars.hpp"
@@ -249,6 +250,9 @@ class Game {
     struct Land;        // the commands that change or hold the land (server/commands/land.hpp)
     struct Structures;  // a structure template in the live world (server/structures.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
+    struct Run;         // the lines it has read, and the run of commands that is under way (server/commands/run.hpp)
+    // (Ahead of whatever keeps a line beside its words - command blocks, carts: it is taken apart behind them.)
+    std::unique_ptr<Run> run_;
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
     friend struct cmd::Invocation;
@@ -2202,6 +2206,7 @@ class Game {
     void alert_others(MobTick& t, std::span<const unsigned short> types, u32 whom, bool grown_only = false,
                       bool (*only)(const Game& g, u32 other) = nullptr);
     bool can_attack(u32 row, u32 target) const;
+    const entity::Ref* hurt_from_elsewhere(u32 row);
     u32 last_hurt_by_mob(u32 row);
     bool back_since(u32 pi, u32 row,
                     i32 ago) const;  // it is a player that has come back from its death within `ago` ticks of `row`
@@ -4059,8 +4064,9 @@ class Game {
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
     // `wanted`: somebody asks what it comes to, which is what this returns then - unless another command runs this one: it comes
-    // behind that, and nothing is known of it yet (server/commands/run.cpp).
-    Outcome run_command(const cmd::Source& source, std::string_view line, bool wanted = false);
+    // behind that, and nothing is known of it yet (server/commands/run.cpp). `beside`: where who says it again and again keeps
+    // what was read of it.
+    Outcome run_command(const cmd::Source& source, std::string_view line, bool wanted = false, ReadLine* beside = nullptr);
     // The command at the end of a line, for who it is run by behind what stands in front: here and now, and a part of no run.
     Outcome do_command(const cmd::Source& source, std::string_view words, u8 level, bool forked = false);
     void unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why);
@@ -4069,8 +4075,6 @@ class Game {
     void run_functions(std::span<const u32> functions, const cmd::Source& source);
     void run_functions(std::span<const std::string> ids, const cmd::Source& source);
     void run_console();
-    struct Run;  // ...the lines it has read, and the run that is under way (server/commands/run.hpp)
-    std::unique_ptr<Run> run_;
 
     // ---- what is done in several dimensions as one (server/floor.hpp)
     // The other games that this one needs stand still for as long as one of these is there: a command line is one, and so is
@@ -4136,19 +4140,22 @@ class Game {
         std::string name;
     };
     bool waits_its_turn(const KeptLine& line, const cmd::Source& source);
-    Outcome carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted);
+    // (`fault`: what is wrong with it is the caller's to say.)
+    Outcome carry_out(const KeptLine& line, const cmd::Source& source, bool forked, bool wanted, Fault& fault);
     void act(const KeptLine& line, const std::vector<LineSelector>& selectors, DeedThere& deed);
-    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked);
+    Outcome say_parts(const cmd::Source& source, std::vector<cmd::Part>& parts, Outcome came, bool forked, Fault& fault);
     u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only, bool listed);
-    // (`words`: with what it is called, and how that is shown.)
-    cmd::Named named(u32 row, bool words = true) const;
-    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out, bool words = true);
+    cmd::Named named(u32 row) const;
+    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
     void name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out);
-    void name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
+    // (False: it is no line in one of them, which has read other packs.)
+    bool name_everywhere(const LineThere& at, const std::vector<LineSelector>& selectors, u32 ask,
                          std::vector<cmd::NamedList>& named);
     bool line_stacks(cmd::Invocation& in, std::vector<u8>& out);  // (server/commands/commands.cpp)
     cmd::Invocation invocation(const KeptLine& line, const std::vector<LineSelector>& selectors, const DeedThere& deed);
     void name_listed(const cmd::Selector& sel, const cmd::Source& now, cmd::NamedList& list);
+    // ...each of them: `fn(seat, row)`, for a selector that asks nothing a row of the roster does not say.
+    void each_listed(const cmd::Selector& sel, const cmd::Source& now, const std::function<void(u32, const Roster::Row&)>& fn);
     void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
     // ...and what another game has this one do of it.
     static void find_there(Game& g, NamesThere& ask);
@@ -4209,18 +4216,13 @@ class Game {
     static void called_there(Game& g, CalledThere& ask);
     static void block_called_there(Game& g, CalledThere& ask);
     entity::Handle running_as_ = 0;  // the entity a command is being run by; 0: none, or by nobody
-    // Who was taken away while a run is under way, for as long as that is: some source of it may be that one still, and says so
-    // behind it - which vanilla, that has the entity in its hand, can. Put into words when it is asked for.
-    struct Gone {
-        entity::Handle who = 0;
-        Uuid uuid{};
-        u32 type = 0, kind = 0, team = 0;  // (`kind`: kind_of)
-        float eyes = 0;
-        std::string player;    // its name, of one
-        std::vector<u8> name;  // CustomName
-    };
-    std::vector<Gone> gone_;
-    void remember_name(u32 row);
+    // Who was taken away while a run is under way, for as long as that is (server/commands/gone.hpp): some source of it may be
+    // that one still.
+    GoneList gone_;
+    void remember(u32 row);
+    Called called(const Gone& gone) const;
+    cmd::Named named(const Gone& gone) const;
+    const Gone* gone_self(const cmd::Selector& sel, const cmd::Source& source, bool players_only = false) const;
     // What a type is called by beside its name: an item entity by its item, a falling block by its block, a villager by its
     // trade.
     u32 kind_of(u32 row) const;

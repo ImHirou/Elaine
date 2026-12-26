@@ -171,15 +171,18 @@ Game::Run::Answer Game::Run::regions(Game& g, BlockPos start, BlockPos end, Bloc
         if (why) *why = tr("commands.execute.blocks.toobig").arg(static_cast<i32>(kMostTested)).arg_long(area);
         return Answer::kWrong;
     }
-    // (Vanilla loads the chunks it walks into; here they are here first.)
+    // (Level.getBlockState loads the chunk it comes to: of the three corners each is here, of what lies between them nobody has
+    // asked. So a chunk that is not here is waited for where the walk comes to it - and it ends at the first block that differs.)
     const i32 dx = to.x - lo.x, dy = to.y - lo.y, dz = to.z - lo.z;
-    for (const bool there : {false, true}) {
-        const i32 x0 = lo.x + (there ? dx : 0), x1 = hi.x + (there ? dx : 0), z0 = lo.z + (there ? dz : 0),
-                  z1 = hi.z + (there ? dz : 0);
-        for (i32 cz = z0 >> 4; cz <= z1 >> 4; ++cz)
-            for (i32 cx = x0 >> 4; cx <= x1 >> 4; ++cx)
-                if (!g.world_.find(cx, cz)) g.world_.load(cx, cz);
-    }
+    BlockPos at[2] = {{INT32_MIN, 0, 0}, {INT32_MIN, 0, 0}};  // the chunk that each of the two is in
+    const auto block = [&](u32 which, i32 x, i32 y, i32 z) {
+        const i32 cx = x >> 4, cz = z >> 4;
+        if (UNLIKELY(at[which].x != cx || at[which].z != cz)) {
+            if (!g.world_.find(cx, cz)) g.world_.load(cx, cz);
+            at[which] = {cx, 0, cz};
+        }
+        return g.world_.block(x, y, z);
+    };
     const i32 bottom = g.world_.min_y(), top = g.world_.max_y();
     base::ByteBuf saved[2];
     nbt::Doc docs[2];
@@ -187,16 +190,22 @@ Game::Run::Answer Game::Run::regions(Game& g, BlockPos start, BlockPos end, Bloc
     for (i32 z = lo.z; z <= hi.z; ++z) {
         for (i32 y = lo.y; y <= hi.y; ++y) {
             for (i32 x = lo.x; x <= hi.x; ++x) {
-                const world::BlockState state = g.world_.block(x, y, z);
+                const world::BlockState state = block(0, x, y, z);
                 if (masked && state == world::kAir) continue;  // "sourceBlock.is(Blocks.AIR)": of the three airs this one
                 // (Level.getBlockState: above and below the world there is VOID_AIR, which is no other's equal)
-                if (y + dy < bottom || y + dy > top || state != g.world_.block(x + dx, y + dy, z + dz)) return Answer::kNo;
+                if (y + dy < bottom || y + dy > top || state != block(1, x + dx, y + dy, z + dz)) return Answer::kNo;
                 if (const world::BlockEntityRef* const a = g.world_.block_entity(x, y, z)) {
                     const world::BlockEntityRef* const b = g.world_.block_entity(x + dx, y + dy, z + dz);
                     if (!b || a->type != b->type) return Answer::kNo;
                     saved[0].clear(), saved[1].clear();
                     const Saved is[2] = {g.save_block_entity(x, y, z, saved[0]),
                                          g.save_block_entity(x + dx, y + dy, z + dz, saved[1])};
+                    // (Of one that a world was generated with and that no class here reads nobody knows what is in it: `/data`
+                    // refuses it too.)
+                    if (UNLIKELY(is[0] == Saved::kUnknown || is[1] == Saved::kUnknown)) {
+                        if (why) *why = Text::literal("What a block entity there holds is not known to this server yet");
+                        return Answer::kWrong;
+                    }
                     if (is[0] != is[1]) return Answer::kNo;
                     if (is[0] == Saved::kOk) {
                         for (u32 i = 0; i < 2; ++i)
@@ -250,6 +259,7 @@ struct Game::Run::OfThem {
     std::span<const Whom> them;
     i32* counts;  // of each; less than nought: something is wrong
     Text* why;
+    bool goes_on;  // though the server stops
 };
 void Game::Run::of_them_there(Game& g, OfThem& ask) {
     const KeptLine::Part* part = ask.part;
@@ -260,6 +270,7 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
         part = ask.stage < own->parts.size() ? &own->parts[ask.stage] : &own->last;
     }
     for (usize i = 0; i < ask.them.size(); ++i) {
+        if (g.shared_.stopping() && !ask.goes_on) return;
         const u32 row = g.ents_.resolve(ask.them[i].entity);
         if (row == kNone) continue;
         const u32 slot = g.ents_.slot[row];
@@ -282,13 +293,23 @@ void Game::Run::of_them_there(Game& g, OfThem& ask) {
         ask.counts[i] = count;
     }
 }
+// (In lots, for `who` may each name all there are: of the next so many as keep what they name to some thousands.)
 void Game::Run::ask_them(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Text* why, i32* count) {
+    constexpr usize kAtOnce = 16384;
+    for (usize first = 0, lot = kAtOnce / (g.ents_.size() + 1) + 1; first < who.size() && !stopping();) {
+        const std::span<Runner> part = who.subspan(first, std::min(lot, who.size() - first));
+        ask_some(line, stage, part, answers_.data() + first, why, count);
+        first += part.size();
+        lot = std::clamp<usize>(kAtOnce * part.size() / (found_.size() + 1), 1, kAtOnce);
+    }
+}
+void Game::Run::ask_some(const KeptLines::Line& line, u32 stage, std::span<Runner> who, Answer* answers, Text* why, i32* count) {
     const KeptLine::Part& part = stage < line->parts.size() ? line->parts[stage] : line->last;
     whom(part.v[0]->selector, who, queue.kMostQueued, found_);
     counts_.assign(found_.size(), -1);
     for (usize i = 0, end; i < found_.size(); i = end) {
         for (end = i + 1; end < found_.size() && found_[end].game == found_[i].game;) ++end;
-        OfThem ask{&part, line->name, stage, &g, who, {found_.data() + i, end - i}, counts_.data() + i, why};
+        OfThem ask{&part, line->name, stage, &g, who, {found_.data() + i, end - i}, counts_.data() + i, why, last};
         if (UNLIKELY(!g.have(found_[i].game, &of_them_there, ask)) && why)
             *why = Text::literal("That dimension does not tick: nothing is known of it");
     }
@@ -303,7 +324,7 @@ void Game::Run::ask_them(const KeptLines::Line& line, u32 stage, std::span<Runne
             good = false;
             if (why) *why = tr(i == first ? "argument.entity.notfound.entity" : "argument.entity.toomany");
         }
-        answers_[k] = !good ? Answer::kWrong : sum > 0 ? Answer::kYes : Answer::kNo;
+        answers[k] = !good ? Answer::kWrong : sum > 0 ? Answer::kYes : Answer::kNo;
         if (count) *count = sum;
     }
 }
@@ -385,15 +406,13 @@ void Game::Run::consider(const KeptLines::Line& line, u32 stage, std::span<Runne
         case Stage::kIfScore:
         case Stage::kIfScoreIn: ask_scores(part, who, why); break;
         case Stage::kIfEntity:
-            for (usize k = 0; k < who.size(); ++k) {
-                if (!count) {  // "getOptionalEntities(c, "entities").isEmpty()"
-                    answers_[k] = is(anybody(part.v[0]->selector, who[k]));
-                    continue;
-                }
-                whom(part.v[0]->selector, who.subspan(k, 1), queue.kMostQueued, found_);
-                *count = static_cast<i32>(found_.size());
-                answers_[k] = is(!found_.empty());
+            if (!count) {
+                anybody(part.v[0]->selector, who);
+                break;
             }
+            whom(part.v[0]->selector, who, queue.kMostQueued, found_);  // (of one)
+            *count = static_cast<i32>(found_.size());
+            all(is(!found_.empty()));
             break;
         case Stage::kIfStopwatch: {
             const std::optional<double> elapsed = g.shared_.stopwatches().elapsed(part.v[0]->text);
@@ -454,7 +473,11 @@ run::Came Game::Run::tested(const KeptLines::Line& line, const cmd::Source& sour
     i32 count = 0;
     consider(line, line->stages(), {&one, 1}, forked ? nullptr : &why, &count);
     const Answer is = answers_[0];
-    if (is == Answer::kWrong) return wrong(source, why, forked), run::Came{};
+    const auto no = [&](Text what) {  // (it is a command like any other: said behind its callback)
+        if (!forked) fault = std::move(what);
+        return run::Came{};
+    };
+    if (is == Answer::kWrong) return no(std::move(why));
     const bool regions = part.stage == Stage::kIfBlocks;
     const bool counts = part.stage == Stage::kIfEntity || part.stage == Stage::kIfData || part.stage == Stage::kIfItems ||
                         part.stage == Stage::kIfSlots;
@@ -467,12 +490,9 @@ run::Came Game::Run::tested(const KeptLines::Line& line, const cmd::Source& sour
                 false);
         return {true, many ? count : 1};
     }
-    if (!forked)
-        wrong(source,
-              !part.wanted && (counts || regions) ? tr("commands.execute.conditional.fail_count").arg(count)
-                                                  : tr("commands.execute.conditional.fail"),
-              false);
-    return {};
+    if (forked) return {};
+    return no(!part.wanted && (counts || regions) ? tr("commands.execute.conditional.fail_count").arg(count)
+                                                  : tr("commands.execute.conditional.fail"));
 }
 
 }  // namespace server
