@@ -25,7 +25,7 @@ A receiver knows somebody (`WaypointTransmitter.Connection`) as one of three:
 | Chunk | else, out of the receiver's view | it is in another chunk | two chunks at once; **the chunk it was told last** is in view; ignored |
 | Block | else | it is in another block | two blocks at once (`distManhattan`: round a corner is two); ignored |
 
-So what a pair is hangs on how it came to be so: a block that walks away step by step stays one at any distance, and a chunk stays one beyond 332. **Ignored** (`doesSourceIgnoreReceiver`), but
+So what a pair is hangs on how it came to be so: a block that walks away step by step stays one at any distance, and a chunk stays one beyond 332. And who stands still is the block it was to whoever goes away from it, however far: only its own two blocks at once, or its range, end that. **Ignored** (`doesSourceIgnoreReceiver`), but
 by a spectator, who ignores nobody: who is a spectator, who carries the receiver, and who is as far as the smaller of the two ranges or farther. Nobody hears of one that has had no tick yet, nor of itself.
 
 `track` is told where a connection is made, `update` where it is told again, `untrack` where it ends. A client takes the place of an `update` and not its icon.
@@ -73,6 +73,9 @@ other work). **The game rule `locator_bar` is what switches it off.**
 - **What only passes within a tick is not told.** Vanilla asks at each step of a tick, and twice for one that crosses into another chunk - with the view it had, then with the one it has: who is teleported is told
   of somebody as a chunk and then as a block. Here it is told the last of it. Two steps of a tick are one way: a corner turned in two packets is a `track` and not two `update`s - **and what it is made as may be another
   kind, and stays so**: a block that is known 300 blocks away, out of view, and goes round a corner in two packets of one tick is a block yet in vanilla, a chunk here. (In vanilla too, where it does so in one packet.)
+  So it is with **a player in the air**, too: vanilla lets its body fall in each of its ticks and puts it back where its client said it was (`ServerGamePacketListenerImpl.tickPlayer`: `doTick`, `absSnapTo`), and where that
+  crosses the edge of a block it tells of both, there and back. Here that way is worked out too (`phys::player_tick`, `physics.md`), but where it leads nobody is told: `Locator::tick` asks where its client said it is. Who flies does
+  not fall: a probe has its player fly where it is to hang in the air.
 - **An `update` has the icon that a `track` would have by then.** Vanilla's has the one its connection was made with, which is another where the team of a mob has changed since. (A client does not read it.)
 - **`/waypoint modify` of somebody in another dimension** changes the one that is there, for those who are there. Vanilla goes by the dimension the line is typed in: everybody in that is shown somebody who is not
   in it, for good, and those who are with that one are told nothing.
