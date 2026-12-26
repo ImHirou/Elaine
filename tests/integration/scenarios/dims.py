@@ -234,11 +234,17 @@ def dims_what_a_dimension_kept_is_there_again():
 def dims_an_empty_server_stands_and_wakes(srv: Server):
     """MinecraftServer.tickServer: with nobody on for pause-when-empty-seconds the world is saved and time stands still - and no thread
     of a dimension wakes. What is typed on the console is done all the same, in either dimension, and no tick passes for it; a sprint
-    goes through its ticks, and the server stands again behind it; whoever comes finds what was done, and time goes on."""
+    goes through its ticks, and the server stands again behind it; whoever comes finds what was done, and time goes on. (A block is set
+    where a chunk is loaded and nowhere else, there as on a vanilla server - BlockPosArgument.getLoadedBlockPos: "if
+    (!level.hasChunkAt(pos)) throw ERROR_NOT_LOADED" -, and that is where she was a moment ago: of either dimension.)"""
     paused = "Server empty for 1 seconds, pausing"
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    cross_over(a, f"execute in {DIMS_NETHER} run tp @s 8.5 71 8.5")
+    cross_over(a, f"execute in {DIMS_OVERWORLD} run tp @s 8.5 -60 8.5")
     settle(a)
     first = _dims_time(srv)
     settle(a, ticks=10)
@@ -296,7 +302,6 @@ def dims_an_empty_server_stands_and_wakes(srv: Server):
     assert now >= later
     settle(a, ticks=10)
     assert _dims_time(srv) >= now + 10
-    make_op(srv, a, "Alice")
     cross_over(a, f"execute in {DIMS_NETHER} run tp @s 8.5 71 8.5")
     assert a.block_at((8, 70, 8)) == mc.BLOCK["kGoldBlock"], a.block_at((8, 70, 8))
 
@@ -591,6 +596,8 @@ def dims_two_servers_run_one_world_and_write_nothing():
             c.send("player_loaded")
             settle(c)
         _dims_typed(one, "setblock 8 -60 4 dirt", "Changed the block at 8, -60, 4")
+        until(a, lambda told: told == {(8, -60, 4): dirt})
+        assert collect(b) == {}, "nobody on the other server is told of it"
         give(a, 36, mc.ITEM["kDiamond"], 7)
         settle(a, b)
         since = len(one.read_log())

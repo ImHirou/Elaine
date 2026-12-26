@@ -212,7 +212,7 @@ void Game::Packs::run_lines(Game& g) {
             g.run_command(g.console_source({{}, next.source.listener}), next.line);
         } else if (const u32 pi = g.player_of(next.source); pi != Game::kNone) {
             cmd::Source source = g.source_of(pi);
-            source.signs = next.source.signs;
+            source.signing = next.source.signing;  // (checked as it was typed: what a client signs is one chain)
             g.run_command(source, next.line);
         } else {
             LOG_INFO("%s has left, and this is not done: /%s", next.source.name.c_str(), next.line.c_str());
@@ -238,7 +238,7 @@ void Game::Packs::send_along(Game& g, u32 pi, std::vector<WaitingLine>& out) {
     const u64 entity = g.source_of(pi).entity;
     std::erase_if(g.packs_->lines, [&](Line& l) {
         if (l.source.player == cmd::kNone || l.source.entity != entity) return false;
-        out.push_back({std::move(l.line), l.source.signs, l.until_ms});
+        out.push_back({std::move(l.line), std::move(l.source.signing), l.until_ms});
         return true;
     });
 }
@@ -257,7 +257,7 @@ void Game::Packs::arrive(Game& g, u32 pi, std::vector<WaitingLine> lines) {
     g.box_.send(kHub, MailKind::kPacks, {}, std::move(request));
     for (WaitingLine& w : lines) {
         cmd::Source source = asked.source;
-        source.signs = w.signs;
+        source.signing = std::move(w.signing);
         p.lines.push_back({std::move(source), std::move(w.line), asked.id, w.until_ms, g.tick_ms_});
     }
     p.asked.push_back(std::move(asked));

@@ -9,11 +9,12 @@
 #include "nbt/nbt.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/item_modifier.hpp"
+#include "server/items/jar_loot.hpp"
 #include "server/items/loot_table.hpp"
+#include "server/items/slot_source.hpp"
 #include "server/packs/functions.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
-#include "server/packs/own.hpp"
 
 namespace server::packs {
 
@@ -31,14 +32,17 @@ void by_id(auto& entries) {
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
 }
 
+// Its folder, under a namespace.
+std::string_view folder_of(LootRegistry which) { return loot_registry_name(which).substr(std::string_view("minecraft:").size()); }
+
 // A registry's entries, each by its codec (ResourceManagerRegistryLoadTask): JSON, as the tag it stands for. A pack's that lies
 // under one the jar has of that name is none.
 template <class T>
-void read_registry(const Resources& all, std::string_view registry, bool (*read)(nbt::Tag, T&, std::string&),
-                   std::vector<Entry<T>>& out, u32& broken) {
-    all.each(registry, ".json", [&](std::string id, Stack stack) {
+void read_registry(const Resources& all, LootRegistry which, bool (*read)(nbt::Tag, T&, std::string&), std::vector<Entry<T>>& out,
+                   u32& broken) {
+    all.each(folder_of(which), ".json", [&](std::string id, Stack stack) {
         const Resource& top = stack.back();
-        if (!all.over_own(top) && jar_has(registry, id)) return;
+        if (!all.over_own(top) && jar_has(which, id)) return;
         Allowance& may = all.may();
         auto made = std::make_shared<T>();
         std::string bytes, why;
@@ -58,9 +62,9 @@ void read_registry(const Resources& all, std::string_view registry, bool (*read)
         }
         if (may.over()) return;  // (that is said once, of the pack)
         ++broken;
-        LOG_ERROR("Registry loading errors: in registry minecraft:%.*s, element %s (%s of %s): %s",
-                  static_cast<int>(registry.size()), registry.data(), id.c_str(), top.file.path.c_str(),
-                  all.pack_of(top).id.c_str(), why.c_str());
+        const std::string registry(loot_registry_name(which));
+        LOG_ERROR("Registry loading errors: in registry %s, element %s (%s of %s): %s", registry.c_str(), id.c_str(),
+                  top.file.path.c_str(), all.pack_of(top).id.c_str(), why.c_str());
     });
     by_id(out);
 }
@@ -74,19 +78,41 @@ bool read_typed(nbt::Tag tag, T& out, std::string& why) {
     return false;
 }
 
+template <bool Whole>
+bool read_number(nbt::Tag tag, LootNumber& out, std::string& why) {
+    return read_loot_number(tag, Whole, out, why);
+}
+
 // What a filter has taken away of the jar's own and no pack has another of; and in the place of a table, one that makes nothing.
 void read_what_is_gone(const Resources& all, Library& out) {
     if (!all.filters_own()) return;
-    for (const std::string_view registry : {"loot_table", "predicate", "context_int_provider", "context_float_provider"})
-        each_of_jar(registry, [&](std::string id) {
-            const std::string folder = std::string(registry) + "/", file = folder + id.substr(id.find(':') + 1) + ".json";
+    for (const LootRegistry which : {LootRegistry::kTable, LootRegistry::kPredicate, LootRegistry::kInt, LootRegistry::kFloat})
+        each_loot_name(nullptr, which, [&](std::string_view id) {
+            const std::string folder = std::string(folder_of(which)) + "/",
+                              file = folder + std::string(id.substr(id.find(':') + 1)) + ".json";
             // (What a pack beneath the filter had of that name is gone as well: what is there still lies over it.)
             if (!all.own_is_blocked("minecraft", file) || !all.stack("minecraft", file).empty()) return;
-            out.gone.push_back(folder + id);
-            if (registry == "loot_table") out.loot_tables.push_back({std::move(id), std::make_shared<const LootTable>()});
+            out.gone.push_back(folder + std::string(id));
+            if (which == LootRegistry::kTable) out.loot_tables.push_back({std::string(id), std::make_shared<const LootTable>()});
         });
     std::sort(out.gone.begin(), out.gone.end());
     by_id(out.loot_tables);
+}
+
+// ReloadableServerRegistries: all of them, and then whether what they name is there (ValidationContext) - which is asked when all
+// have been read, for a file may name one that is read behind it.
+void read_registries(const Resources& all, Library& out, u32& broken) {
+    read_registry(all, LootRegistry::kTable, &read_loot_table, out.loot_tables, broken);
+    read_registry(all, LootRegistry::kPredicate, &read_loot_condition, out.predicates, broken);
+    read_registry(all, LootRegistry::kFloat, &read_number<false>, out.float_providers, broken);
+    read_registry(all, LootRegistry::kInt, &read_number<true>, out.int_providers, broken);
+    read_registry(all, LootRegistry::kModifier, &read_typed<ItemModifier, &read_item_modifier>, out.modifiers, broken);
+    read_registry(all, LootRegistry::kSlotSource, &read_typed<SlotSource, &read_slot_source>, out.slot_sources, broken);
+    read_what_is_gone(all, out);
+    if (all.may().over()) return;
+    std::vector<std::string> problems;
+    if (!loot_problems(out, problems)) ++broken;
+    for (const std::string& problem : problems) LOG_WARN("Found loot table element validation problem in %s", problem.c_str());
 }
 
 // ---------------------------------------------------------------------------- functions
@@ -110,10 +136,14 @@ bool good_line(void* ctx, std::string_view line, std::string& why) {
 
 void read_functions(const Resources& all, const Compilation& lines, Library& out) {
     std::pair<cmd::Registry, u8> commands{{}, lines.level};
+    // (A line may name a table, a predicate, a number of these very packs - this library's, which is not a game's yet. It is not
+    // this one's to free.)
+    const std::shared_ptr<const Library> names(std::shared_ptr<const Library>(), &out);
     LineCheck check;
     all.each("function", ".mcfunction", [&](std::string id, Stack stack) {
         if (lines.commands && !check.good) {  // (the first there is: a server without any makes none)
             lines.commands(commands.first);
+            commands.first.names_of(&names);
             check = {&good_line, &commands};
         }
         Function function;
@@ -175,21 +205,21 @@ std::shared_ptr<const Library> read_library(const Resources& all, const Compilat
     out->version = version;
     out->level = lines.level;
     warn_of_unread(all, When::kReload);
-    read_registry(all, "loot_table", &read_loot_table, out->loot_tables, broken);
-    read_registry(all, "predicate", &read_loot_condition, out->predicates, broken);
-    read_registry(all, "item_modifier", &read_typed<ItemModifier, &read_item_modifier>, out->modifiers, broken);
-    read_what_is_gone(all, *out);
+    read_registries(all, *out, broken);
     read_functions(all, lines, *out);
     read_function_tags(all, *out);
     if (all.may().over()) return nullptr;
     if (last) out->parts = parts_of(*last, *out);
-    if (!out->functions.empty() || !out->function_tags.empty() || !out->predicates.empty() || !out->modifiers.empty() ||
-        !out->loot_tables.empty())
+    const usize others = out->predicates.size() + out->modifiers.size() + out->slot_sources.size() + out->int_providers.size() +
+                         out->float_providers.size();
+    if (!out->functions.empty() || !out->function_tags.empty() || !out->loot_tables.empty() || others != 0)
         LOG_INFO(
-            "Loaded %zu functions, %zu tags of them, %zu loot tables, %zu predicates and %zu item modifiers of data packs in "
-            "%llu ms",
+            "Loaded %zu functions, %zu tags of them, %zu loot tables, %zu predicates, %zu item modifiers and %zu numbers and "
+            "slot "
+            "sources of data packs in %llu ms",
             out->functions.size(), out->function_tags.size(), out->loot_tables.size(), out->predicates.size(),
-            out->modifiers.size(), static_cast<unsigned long long>((base::now_ns() - began) / base::kNsPerMs));
+            out->modifiers.size(), others - out->predicates.size() - out->modifiers.size(),
+            static_cast<unsigned long long>((base::now_ns() - began) / base::kNsPerMs));
     return out;
 }
 

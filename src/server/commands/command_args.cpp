@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The argument types that are vanilla's own: coordinates, entity selectors, block states and
 // items. Each is the port of its parser in net.minecraft.commands.arguments (26.3) - the same
-// steps over the reader, the same error at the same cursor - named at each function.
-//
-// What is NOT read, and answered with an error of this server's own instead of vanilla's
-// "expected ...":
-//   * a block's `{...}`, and the `[...]` of an item predicate (an item's own is read);
-//   * the selector option that asks what is not here: predicate.
+// steps over the reader, the same error at the same cursor - named at each function. (An item predicate has a file of its own:
+// item_predicate.cpp.)
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
@@ -14,14 +10,18 @@
 #include <map>
 
 #include "item/codec.hpp"
+#include "item/dialog.hpp"
 #include "item/slot_range.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
 #include "proto/static_data.hpp"
 #include "proto/wire.hpp"
 #include "server/commands/command.hpp"
-#include "server/items/slot_source.hpp"
+#include "server/items/jar_loot.hpp"
+#include "server/items/loot_table.hpp"
+#include "server/packs/library.hpp"
 #include "server/records/advancements.hpp"
+#include "server/save/particle_tags.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
 
@@ -248,9 +248,9 @@ bool parse_coordinates(std::string_view line, u32& cursor, Type type, Coordinate
         }
         const bool ok = out.local                 ? local_double(r, start, out.c[i], err)
                         : type == Type::kBlockPos ? world_int(r, out.c[i], err)
-                        : type == Type::kRotation
-                            ? world_double(r, false, out.c[i], err)
-                            : world_double(r, i != 1 || two, out.c[i], err);  // x and z are centred, y is not
+                        : type == Type::kRotation ? world_double(r, false, out.c[i], err)
+                                                  // x and z are centred, y is not - and of a vec3(false) none is
+                                                  : world_double(r, type != Type::kVec3Exact && (i != 1 || two), out.c[i], err);
         if (!ok) return false;
     }
     if (type == Type::kVec2) {  // "new WorldCoordinates(x, new WorldCoordinate(true, 0.0), z)"
@@ -688,12 +688,11 @@ bool SelectorParser::option(std::string_view key, u32 key_start, Error& err) {
         }
         sel.tests.push_back(std::move(test));
         sel.includes_entities = false;
-    } else {  // predicate
-        std::string what = "Selectors with '";
-        what += key;
-        what += "'";
-        err = at(key_start, unsupported(what));
-        return false;
+    } else {  // predicate: "ALWAYS_AVAILABLE", looked up when it is asked (Game::Tables::selects)
+        const bool inverted = eat('!');
+        Selector::Test test{Selector::Test::kPredicate, inverted, 0, {}, {}, {}};
+        if (!read_identifier(r, test.text, err)) return false;
+        sel.tests.push_back(std::move(test));
     }
     return true;
 }
@@ -991,12 +990,6 @@ bool BlockArg::test(world::BlockState s) const {
     return true;
 }
 
-bool ItemArg::test(u32 item_id) const {
-    if (any) return true;
-    if (is_tag) return std::find(tag_items.begin(), tag_items.end(), item_id) != tag_items.end();
-    return item_id == item;
-}
-
 // BlockStateParser.parse: `predicate` is its forTesting - a tag may stand for the block.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 
@@ -1203,60 +1196,22 @@ bool item_components(Reader& r, item::PatchId& out, Error& err) {
 
 }  // namespace
 
-// A predicate is ItemPredicateArgument's grammar (ComponentPredicateParser): each of its terms
-// skips the whitespace in front of it, and a lookup that finds nothing throws with the reader
-// where it stopped - behind the name (ItemPredicateArgument.Context.forElementType). An item is
-// ItemParser's, which puts the cursor back in front of the name.
+// An item is ItemParser's, which puts the cursor back in front of the name. (A predicate: server/commands/item_predicate.cpp.)
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err) {
+    if (predicate) return parse_item_predicate(line, cursor, out, err);
     Reader r{line, cursor};
     out = {};
     std::string id;
-    if (predicate) r.skip_whitespace();
     const u32 start = r.at;
-    // The grammar's names are Identifier.readNonEmpty's: one of no characters at all is no name.
-    const auto name = [&] {
-        const u32 from = r.at;
-        if (!read_identifier(r, id, err)) return false;
-        if (predicate && r.at == from) {
-            err = at(from, tr("argument.id.invalid"));
-            return false;
-        }
-        return true;
-    };
-    if (predicate && r.can_read() && r.peek() == '*') {
-        ++r.at;
-        out.any = true;
-    } else if (predicate && r.can_read() && r.peek() == '#') {
-        ++r.at;
-        r.skip_whitespace();
-        if (!name()) return false;
-        out.is_tag = true;
-        if (!tag_members("minecraft:item", id, out.tag_items)) {
-            err = here(r, tr("arguments.item.tag.unknown").arg(id));
-            return false;
-        }
-    } else {
-        if (!name()) return false;
-        out.item = world::find_item(id);
-        if (out.item == world::kNoId) {
-            err = at(predicate ? r.at : start, tr("argument.item.id.invalid").arg(id));
-            return false;
-        }
+    if (!read_identifier(r, id, err)) return false;
+    out.item = world::find_item(id);
+    if (out.item == world::kNoId) {
+        err = at(start, tr("argument.item.id.invalid").arg(id));
+        return false;
     }
     item::PatchId patch = 0;
-    if (predicate) {
-        // "type [ conditions ]" or the type alone: what follows the type is the next argument's,
-        // unless it is a '[' - after whitespace too.
-        Reader ahead = r;
-        ahead.skip_whitespace();
-        if (ahead.can_read() && ahead.peek() == '[') {
-            err = here(ahead, unsupported("Item predicates with components"));
-            return false;
-        }
-    } else if (r.can_read() && r.peek() == '[') {
-        if (!item_components(r, patch, err)) return false;
-    }
-    if (!predicate) out.stack = item::ItemStack(out.item, out.item ? 1 : 0, item::sanitized(out.item, patch));
+    if (r.can_read() && r.peek() == '[' && !item_components(r, patch, err)) return false;
+    out.stack = item::ItemStack(out.item, out.item ? 1 : 0, item::sanitized(out.item, patch));
     cursor = r.at;
     return true;
 }
@@ -1346,6 +1301,7 @@ bool path_node(Reader& r, bool first, nbt::Path::Node& node, Error& err) {
     // readObjectNode
     if (name.empty()) return invalid();
     node.name = mutf8(name);
+    if (node.name.size() > nbt::kMaxStringBytes) return invalid();  // (no tag can be saved with such a name: writeUTF throws)
     node.kind = Node::kChild;
     if (r.can_read() && r.peek() == '{') {
         node.kind = Node::kMatchObject;
@@ -1377,40 +1333,90 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
             }
         }
     }
+    // "nodeToOriginalPosition.put(node, ...)": a map by the node itself, and every "[]" is one (AllElementsNode.INSTANCE) - so
+    // each of them ends, where an error names it, where the last one does.
+    u32 last_all = 0;
+    for (const nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) last_all = n.end;
+    for (nbt::Path::Node& n : out.nodes)
+        if (n.kind == nbt::Path::Node::kAll) n.end = last_all;
     out.text.assign(line.substr(cursor, r.at - cursor));
     cursor = r.at;
     return true;
 }
 
+// ---------------------------------------------------------------------------- what a text component is read with
+
+namespace {
+
+// CompilableString.CommandParserHelper: a string that is an argument, and nothing behind it (SelectorContents, NbtContents and
+// its sources: text/component.hpp).
+template <class Read>
+bool whole(std::string_view text, Read&& read) {
+    u32 cursor = 0;
+    Error none;
+    return read(cursor, none) && cursor == text.size();
+}
+[[maybe_unused]] const bool compilers_set =
+    (text::set_compilers(
+         {.selector =
+              [](std::string_view text) {
+                  Selector s;
+                  return whole(text,
+                               [&](u32& at, Error& err) { return parse_selector(text, at, Type::kEntities, true, s, err); });
+              },
+          .path =
+              [](std::string_view text) {
+                  nbt::Path p;
+                  return whole(text, [&](u32& at, Error& err) { return parse_nbt_path(text, at, p, err); });
+              },
+          .position =
+              [](std::string_view text) {
+                  Coordinates c;
+                  return whole(text, [&](u32& at, Error& err) { return parse_coordinates(text, at, Type::kBlockPos, c, err); });
+              }}),
+     true);
+
+}  // namespace
+
 // ---------------------------------------------------------------------------- what a data pack would have, or written out
 
 namespace {
 
-// ResourceOrIdArgument.parse: the name of an element of the registry, or one written out as its codec reads it - `read`, which
-// says what is wrong in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat). Both registries that are asked
-// for here come from data packs and are empty in vanilla's own: every name is one of nothing.
-template <class T>
-bool resource_or_id(Reader& r, std::string_view registry, bool (*read)(nbt::Tag, T&, std::string&), std::shared_ptr<const T>& out,
+// ResourceOrIdArgument.parse: the name of an element of the registry - which there has to be, a pack's or the jar's: `out` is
+// then that name and nothing else, and what is behind it is found when the line runs -, or one written out as its codec reads it,
+// which says what is wrong in words of our own (vanilla's are DataFixerUpper's, and not ours to repeat).
+template <class T, class Read>
+bool resource_or_id(Reader& r, const packs::Library* packs, LootRegistry registry, Read&& read, std::shared_ptr<const T>& out,
                     Error& err) {
+    static const packs::Library kNoPacks;
+    const packs::Library* const there = packs ? packs : &kNoPacks;
     // createGrammar: an identifier that is not empty (IdentifierParseRule, which passes over whitespace), else a value.
     Reader name = r;
     name.skip_whitespace();
     const u32 from = name.at;
-    std::string id;
+    std::string id, why;
+    auto made = std::make_shared<T>();
     if (Error none; read_identifier(name, id, none) && name.at != from) {
-        err = here(name, tr("argument.resource_or_id.no_such_element").arg(id).arg(registry));
-        return false;
+        if (!loot_name_there(there, registry, id)) {
+            err = here(name, tr("argument.resource_or_id.no_such_element").arg(id).arg(loot_registry_name(registry)));
+            return false;
+        }
+        if constexpr (!std::is_same_v<T, LootTable>) made->kind = T::kNamed;
+        if constexpr (std::is_same_v<T, LootNumber>) made->whole = registry == LootRegistry::kInt;
+        made->name = std::move(id);
+        r.at = name.at;
+        return out = std::move(made), true;
     }
     std::vector<u8> tag;
     if (!parse_nbt(r.s, r.at, false, tag, err)) return false;
     // (The readers call themselves for what lies in what: no deeper than any pack goes, where vanilla goes as deep as a tag may.)
     constexpr nbt::Limits kNested{nbt::kTrusted.quota, 128};
     nbt::Doc doc;
-    auto made = std::make_shared<T>();
-    std::string why;
+    LootReading reading{there, why};
     if (doc.parse(tag, nbt::Form::kNameless, kNested) != nbt::Error::kNone)
         why = "It is nested deeper than this server reads";
-    else if (read(doc.root(), *made, why))
+    else if (read(reading, doc.root(), *made))
         return out = std::move(made), true;
     err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));
     return false;
@@ -1418,8 +1424,9 @@ bool resource_or_id(Reader& r, std::string_view registry, bool (*read)(nbt::Tag,
 
 }  // namespace
 
-bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, std::shared_ptr<const SlotSource>& out,
-                       Error& err) {
+// SlotSourceArgument.parse: a range of slots by its name, or a slot source.
+bool parse_slot_source(std::string_view line, u32& cursor, const packs::Library* packs, std::string& name,
+                       std::shared_ptr<const SlotSource>& out, Error& err) {
     Reader r{line, cursor};
     name.clear();
     const std::string_view rest = line.substr(cursor);
@@ -1430,14 +1437,121 @@ bool parse_slot_source(std::string_view line, u32& cursor, std::string& name, st
         cursor += static_cast<u32>(word.size());
         return true;
     }
-    if (!resource_or_id<SlotSource>(r, "minecraft:slot_source", &read_slot_source, out, err)) return false;
+    const auto read = [](LootReading& reading, nbt::Tag tag, SlotSource& into) { return read_slot_source(reading, tag, into); };
+    if (!resource_or_id<SlotSource>(r, packs, LootRegistry::kSlotSource, read, out, err)) return false;
+    if (out->kind == SlotSource::kNamed) name = out->name;  // "holder.getRegisteredNameIfPresent()"
     cursor = r.at;
     return true;
 }
 
-bool parse_loot_modifier(std::string_view line, u32& cursor, std::shared_ptr<const ItemModifier>& out, Error& err) {
+bool parse_loot(std::string_view line, u32& cursor, const packs::Library* packs, Type type, Value& out, Error& err) {
     Reader r{line, cursor};
-    if (!resource_or_id<ItemModifier>(r, "minecraft:item_modifier", &read_item_modifier, out, err)) return false;
+    bool ok = false;
+    switch (type) {
+        case Type::kLootTable:
+            ok = resource_or_id<LootTable>(
+                r, packs, LootRegistry::kTable,
+                [](LootReading& reading, nbt::Tag tag, LootTable& into) { return read_loot_table(reading, tag, into); },
+                out.table, err);
+            if (ok) out.text = out.table->name;
+            break;
+        case Type::kLootPredicate:
+            ok = resource_or_id<LootCondition>(
+                r, packs, LootRegistry::kPredicate,
+                [](LootReading& reading, nbt::Tag tag, LootCondition& into) { return read_condition(reading, tag, into); },
+                out.condition, err);
+            break;
+        case Type::kLootModifier:
+            ok = resource_or_id<ItemModifier>(
+                r, packs, LootRegistry::kModifier,
+                [](LootReading& reading, nbt::Tag tag, ItemModifier& into) { return read_item_modifier(reading, tag, into); },
+                out.modifier, err);
+            break;
+        default: {  // kIntProvider, kFloatProvider
+            const bool whole = type == Type::kIntProvider;
+            ok = resource_or_id<LootNumber>(
+                r, packs, whole ? LootRegistry::kInt : LootRegistry::kFloat,
+                [whole](LootReading& reading, nbt::Tag tag, LootNumber& into) { return read_number(reading, tag, whole, into); },
+                out.provider, err);
+            if (ok && out.provider->kind == LootNumber::kNamed) out.text = out.provider->name;
+        }
+    }
+    if (ok) cursor = r.at;
+    return ok;
+}
+
+// SlotArgument.parse: the name of a range that is one slot. Both errors are told behind it.
+bool parse_slot(std::string_view line, u32& cursor, i32& slot, Error& err) {
+    Reader r{line, cursor};
+    const std::string_view rest = line.substr(cursor);
+    const std::string_view word = rest.substr(0, rest.find(' '));
+    r.at += static_cast<u32>(word.size());
+    const item::SlotRange* const range = item::slot_range(word);
+    if (!range || range->slots.size() != 1) {
+        err = here(r, tr(range ? "slot.only_single_allowed" : "slot.unknown").arg(word));
+        return false;
+    }
+    slot = range->slots[0];
+    cursor = r.at;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- what a command shows
+
+bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err) {
+    Reader r{line, cursor};
+    std::string id;  // readParticleType
+    if (!read_identifier(r, id, err)) return false;
+    const u32 found = find_particle(id);
+    if (found == kNoParticle) {
+        err = here(r, tr("particle.notFound").arg(id));
+        return false;
+    }
+    std::vector<u8> tag;  // "reader.canRead() && reader.peek() == '{'": its options, or none
+    if (r.can_read() && r.peek() == '{' && !parse_nbt(line, r.at, false, tag, err)) return false;
+    nbt::Doc doc;
+    if (!tag.empty()) doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted);
+    Particle made;
+    std::string why;
+    if (read_particle_options(found, doc.root(), made, why) != item::Verdict::kOk) {
+        err = {tr("particle.invalidOptions").arg(why), -1};  // (create: no place. Vanilla's words for why are DataFixerUpper's.)
+        return false;
+    }
+    type = static_cast<i32>(found);
+    wire = std::move(made.wire);
+    cursor = r.at;
+    return true;
+}
+
+bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err) {
+    // (ResourceOrIdArgument.createGrammar, as resource_or_id has it - of a registry that is not empty.)
+    Reader name{line, cursor};
+    name.skip_whitespace();
+    const u32 from = name.at;
+    std::string text;
+    if (Error none; read_identifier(name, text, none) && name.at != from) {
+        id = item::find_dialog(text);
+        if (id < 0) {
+            err = here(name, tr("argument.resource_or_id.no_such_element").arg(text).arg("minecraft:dialog"));
+            return false;
+        }
+        written.clear();
+        cursor = name.at;
+        return true;
+    }
+    Reader r{line, cursor};
+    std::vector<u8> tag;
+    if (!parse_nbt(line, r.at, false, tag, err)) return false;
+    nbt::Doc doc;
+    base::ByteBuf out;
+    std::string why = "It is nested deeper than this server reads";
+    if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone ||
+        item::inline_dialog_from_nbt(doc.root(), out, &why) != text::Result::kOk) {
+        err = here(r, tr("argument.resource_or_id.failed_to_parse").arg(why));
+        return false;
+    }
+    id = -1;
+    written.assign(out.data, out.data + out.len);
     cursor = r.at;
     return true;
 }

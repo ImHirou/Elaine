@@ -339,6 +339,11 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         }
         return;
     }
+    if (asked.type == cmd::Type::kStorage) {  // StorageDataAccessor.SUGGEST_STORAGE: suggestResource(getGlobalTags(c).keys(), p)
+        for (std::string& id : static_cast<const AskContext*>(ctx)->game->shared_.storages().keys())
+            if (cmd::suggests_resource(asked.typed, id)) out.push_back(std::move(id));
+        return;
+    }
     if (asked.type == cmd::Type::kBossBar) return static_cast<const AskContext*>(ctx)->game->suggest_bars(asked.typed, out);
     if (asked.type == cmd::Type::kTeam) {  // SharedSuggestionProvider.getAllTeams
         const TeamView& teams = *static_cast<const AskContext*>(ctx)->game->teams_.view;

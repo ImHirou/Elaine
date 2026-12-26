@@ -178,7 +178,12 @@ def profile(p) -> list:
     for text in ('{player:{name:"Steve"}}', '{object:"player",player:"Steve",hat:false,color:"red"}', '{sprite:"item/apple"}', '{object:"atlas",atlas:"minecraft:blocks",sprite:"item/apple"}',
                  '{atlas:"minecraft:gui",sprite:"a:b",fallback:{text:"x",bold:true}}', '{player:{},fallback:"nobody"}', '{type:"object",sprite:"a:b",extra:["and more"]}',
                  '{object:"player",sprite:"a:b"}', '{object:"nothing",sprite:"a:b"}', '{sprite:5}', '{player:"a name that is too long"}', '{player:{id:[I;1,2,3,4],name:"Steve",properties:[{name:"a",value:"b"}]}}'):
-        lines(p, out, f"tellraw @s {text}")
+        said = p.said(p.a, f"tellraw @s {text}")
+        for m in said:          # (what the codec missed, in DataFixerUpper's words: of no component does this server repeat them)
+            for of in m.get("extra", []) if isinstance(m, dict) else ():
+                if isinstance(of, dict) and of.get("translate") == "argument.component.invalid":
+                    of["with"] = ["<why>"]
+        out.append((f"tellraw @s {text}", {"said": said}))
     p.console("kill @e[type=!player]")
     p.run(25)
     return out

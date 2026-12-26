@@ -147,8 +147,8 @@ For each hit inside a function a tick reaches:
   survival has tested half of it. For every check you port, one case each side of each condition.
 - **Do not assert what was already true.** `LastOutput` was left from the first run; the assertion after the
   second run passed whatever the second run did. Mark, act, read what came after the mark.
-- **What a scenario may not ask for.** `/data merge` of an entity and `/execute as` are not there: summon it with the tag it is to
-  have, and name whom you mean by a selector.
+- **What a scenario asks for.** An entity in some state is summoned with the tag it is to have, or changed by `/data merge`; whom you mean
+  you name by a selector.
 - **A selector without a place asks every dimension**, and its answer comes loops later (`docs/conventions/dimensions.md`): wait for
   the answer, or give it a place (`x=..,distance=..`), before the next tick is counted.
 - **A docstring is a list of what is asserted.** "...and draws what it makes next" over a scenario in which

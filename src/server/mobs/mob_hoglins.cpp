@@ -221,12 +221,15 @@ void Game::zoglin_hurt(u32 row, const DamageSource& source) {
 }
 
 // Zoglin.setBaby: DATA_BABY_ID - a client makes it small - and one that is made a baby hits for half a point
-// ("getAttribute(ATTACK_DAMAGE).setBaseValue(0.5)": one that is made grown again keeps that).
+// ("getAttribute(ATTACK_DAMAGE).setBaseValue(0.5)": one that is made grown again keeps that). One that is made grown in the world
+// is moved to where that fits (Entity.refreshDimensions).
 void Game::set_baby_zoglin(u32 row, bool baby) {
+    const bool was = ents_.monster(row, cold::kBabyZombie);
     ents_.set_monster(row, cold::kBabyZombie, baby, ed::zoglin::kBaby);
     if (baby)
         change_attribute(row, attr::kAttackDamage,
                          [](entity::Attributes& at, u32 s) { at.set_base(s, attr::kAttackDamage, kBabyDamage); });
+    if (was && !baby && had_ticks(ents_.slot[row])) grown(row, young_size(ents_.type[row]));
     wake(ents_.slot[row]);
 }
 

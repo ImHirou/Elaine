@@ -70,6 +70,9 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # `off` stand over it until it is changed (access.json); `enforce-whitelist`:
                                                            # who is not on it is put out as well; `profile-server`: who is asked, in
                                                            # online mode, whose a name is that a command names)
+                                                           # (`enforce-secure-profile`: in online mode, who has no key that Mojang
+                                                           # signed says nothing - vanilla's default; `services-server`: who is
+                                                           # asked for the keys that is checked by)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
                                                            # (`function-permission-level`: what a data pack's functions may do, 2 as in vanilla;

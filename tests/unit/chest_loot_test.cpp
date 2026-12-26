@@ -18,7 +18,9 @@
 #include "item/stack.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/snbt.hpp"
+#include "server/items/jar_loot.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_table.hpp"
 #include "worldgen/random.hpp"
 
 using item::ItemStack;
@@ -78,10 +80,8 @@ server::loot::Context context_of(Random& random) {
     return ctx;
 }
 
-// LootTable.fill of 27 empty slots: the number made of them, as the script makes it.
-u64 filled(const server::loot::Context& ctx, u32 table, std::FILE* texts, const std::string& what) {
-    ItemStack slots[27];
-    server::loot::fill(ctx, table, slots, 27);
+// The number the script makes of 27 slots.
+u64 number_of(const ItemStack (&slots)[27], std::FILE* texts, const std::string& what) {
     u64 h = 0xcbf29ce484222325ull;
     for (u32 slot = 0; slot < 27; ++slot) {
         if (slots[slot].empty()) continue;
@@ -92,8 +92,45 @@ u64 filled(const server::loot::Context& ctx, u32 table, std::FILE* texts, const 
     return h;
 }
 
-TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
+// LootTable.fill of 27 empty slots, by the rows of a table...
+template <class Random>
+void fill_by_rows(const std::string& name, Random& random, ItemStack (&slots)[27]) {
+    const i32 table = server::loot::chest_table(name);
+    if (table >= 0) server::loot::fill(context_of(random), static_cast<u32>(table), slots, 27);
+}
+// ...and by the table as it is read while the server runs (server/items/loot_table.hpp).
+template <class Random>
+void fill_as_read(const std::string& name, Random& random, ItemStack (&slots)[27]) {
+    const server::LootTable* const table = server::named_loot_table(nullptr, name);
+    ASSERT_NE(table, nullptr) << name;
+    server::LootLevel nowhere;
+    server::LootContext ctx{nowhere,
+                            {&random, [](void* r, i32 bound) { return static_cast<Random*>(r)->next_int(bound); },
+                             [](void* r) { return static_cast<Random*>(r)->next_float(); }},
+                            [](void* r) { return static_cast<Random*>(r)->next_boolean(); }};
+    server::fill_from(*table, ctx, slots, 27);
+    EXPECT_FALSE(ctx.spent) << name;
+}
+
+struct ByRows {
+    static void fill(const std::string& name, auto& random, ItemStack (&slots)[27]) { fill_by_rows(name, random, slots); }
+};
+struct AsRead {
+    static void fill(const std::string& name, auto& random, ItemStack (&slots)[27]) { fill_as_read(name, random, slots); }
+};
+
+template <class By>
+class ChestLoot : public testing::Test {};
+using Ways = testing::Types<ByRows, AsRead>;
+TYPED_TEST_SUITE(ChestLoot, Ways);
+
+TYPED_TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
     item::load_defaults();
+    const auto filled = [](const std::string& name, auto& random, std::FILE* texts, const std::string& what) {
+        ItemStack slots[27];
+        TypeParam::fill(name, random, slots);
+        return number_of(slots, texts, what);
+    };
     In in;
     ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "LOOTCH02");
     in.p += 8;
@@ -119,7 +156,7 @@ TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
             if (table < 0) continue;
             // LootContext.Builder.withOptionalRandomSeed: RandomSource.create(seed), a LegacyRandomSource.
             worldgen::LegacyRandom random(seed);
-            wrong_here += filled(context_of(random), static_cast<u32>(table), texts, name + " " + std::to_string(seed)) != want;
+            wrong_here += filled(name, random, texts, name + " " + std::to_string(seed)) != want;
         }
         EXPECT_EQ(wrong_here, 0u) << name << ": of " << seeds << " seeds";
         wrong += wrong_here != 0;
@@ -132,7 +169,7 @@ TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
         for (u32 k = 0; k < 2; ++k) {
             const u64 want = in.num<u64>();
             if (table < 0) continue;
-            const bool same = filled(context_of(sequence), static_cast<u32>(table), texts, name + " sequence") == want;
+            const bool same = filled(name, sequence, texts, name + " sequence") == want;
             EXPECT_TRUE(same) << name << ": container " << k + 1 << " of the world's sequence";
             wrong += !same;
         }

@@ -147,8 +147,17 @@ def reload(p) -> list:
         write("wrong", {"data/x/item_modifier/m.json": what})
         out.append((name, {"said": told(p, "reload", 1 if what is one else 2)}))
     told(p, "schedule clear x:there")
+    # A function names what the same pack holds; a filter that takes what the jar's own tables name, and one that takes what nothing names.
+    write("wrong", {"data/x/loot_table/t.json": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]}]},
+                    "data/x/function/loots.mcfunction": ["loot give @a loot x:t"], "data/x/function/nobodys.mcfunction": ["loot give @a loot x:none"]})
     anew(p)
-    off(p, "wrong")
+    for name in ("loots", "nobodys"):
+        out.append((f"a function that names a table: {name}", {"said": told(p, f"schedule function x:{name} 100000")}))
+    told(p, "schedule clear x:loots")
+    for name, path in (("a predicate that tables name", "^predicate/tool/can_shear"), ("a table that nothing names", "^loot_table/blocks/dirt\\.json$")):
+        write("wrong_filter", {}, {"pack": {"description": "d", **META}, "filter": {"block": [{"path": path}]}})
+        out.append((f"a filter over {name}", {"said": told(p, "reload", 2 if "predicate" in path else 1), "then": told(p, "loot give @a loot minecraft:blocks/dirt")}))
+    off(p, "wrong", "wrong_filter")
     return out
 
 

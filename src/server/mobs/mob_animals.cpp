@@ -36,6 +36,7 @@
 #include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "server/items/loot.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/records/criteria.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -225,6 +226,11 @@ void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause, bool aged) {
     own_.love_ends = aged && ticks != 0;
     if (own_.love_ends) m->bits |= ai::kOwnStep;
     if (cause) own_.love_cause = *cause, own_.has_cause = true;
+}
+
+void Game::forget_love_cause(u32 row) {
+    if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAnimal))
+        own<AnimalOwn>(*m, mobs::kClassAnimal).has_cause = false;
 }
 
 // Animal.resetLove
@@ -427,7 +433,10 @@ void Game::set_egg_time(u32 row, i32 ticks) {
     if (UNLIKELY(c.jockey)) return;
     // (The least int, which a tag may say, is the largest once one is taken off it: that is no egg, but one in 2^31 ticks.)
     const u64 left = ticks == INT32_MIN ? u64{1} << 31 : static_cast<u64>(std::max(ticks, 1));
-    c.egg_at = c.entered = next_pass() + left - 1;
+    c.egg_at = next_pass() + left - 1;
+    // (One that is looked at by then is entered anew when it is: as who grows up, set_age.)
+    if (c.entered > entity_tick_ && c.entered <= c.egg_at) return;
+    c.entered = c.egg_at;
     laying_.push_back({c.egg_at, ents_.handle(row)});
     std::push_heap(laying_.begin(), laying_.end(), [](const Due& a, const Due& b) { return a.at > b.at; });
 }
@@ -604,6 +613,11 @@ void Game::show_age_lock(u32 row, i32 left) {
 // LivingEntity.dropFromLootTable(level, key, params, consumer), of a table the game names for what a mob gives
 // while it lives (LootContextParamSets.SHEARING: the entity, the place, the tool; GIFT: the entity, the place).
 u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loot::kMaxDrops]) {
+    if (const LootTable* const other = Tables::in_place_of_row(*this, table); UNLIKELY(other != nullptr)) {
+        std::vector<ItemStack> made;
+        Tables::of_mob(*this, *other, row, tool, made);
+        return Tables::as_drops(made, out);
+    }
     static const ItemStack kNoTool;
     struct Asked {
         Game* game;

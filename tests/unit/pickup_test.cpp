@@ -13,6 +13,7 @@
 #include "item/components.hpp"
 #include "item/stack.hpp"
 #include "proto/varint.hpp"
+#include "proto/wire.hpp"
 #include "server/mobs/pickup.hpp"
 
 #include PROTO_GEN_ATTRIBUTES_HPP
@@ -132,6 +133,22 @@ TEST(MobPickup, WhatAStackMakesOfAnAttribute) {
     item::PatchBuilder b;  // "!attribute_modifiers": EMPTY
     b.remove(comp::kAttributeModifiers);
     EXPECT_EQ(item::attribute_with(built(it::kIronSword, b), attr::kAttackDamage, 3.0, eq::kMainhand), 3.0);
+    // Its own in the place of the item's: ten more on the head or the chest ("armor"), and twice as much of all of it.
+    base::ByteBuf value;
+    u8* p = proto::put_varint(value.reserve(128), 2);
+    for (const auto& [amount, operation] : {std::pair{10.0, 0u}, std::pair{1.0, 2u}}) {
+        p = proto::put_str(proto::put_varint(p, attr::kAttackDamage), operation ? "a:c" : "a:b");
+        p = proto::put_varint(proto::put_varint(proto::put_varint(proto::put_f64(p, amount), operation), 8), 0);
+    }
+    value.commit(p);
+    b.set(comp::kAttributeModifiers, {value.data, value.len});
+    const ItemStack own = built(it::kIronSword, b);
+    EXPECT_EQ(item::attribute_with(own, attr::kAttackDamage, 3.0, eq::kMainhand), 3.0);
+    EXPECT_EQ(item::attribute_with(own, attr::kAttackDamage, 3.0, eq::kHead), 26.0);
+    std::vector<item::Given> given;
+    item::item_modifiers(own, eq::kBody, given);
+    ASSERT_EQ(given.size(), 2u);
+    EXPECT_EQ(given[1].id, "a:c");
 }
 
 // AbstractSkeleton.getPreferredWeaponType: a bow before any sword - of a wither skeleton: null, the harder hit.

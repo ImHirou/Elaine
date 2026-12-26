@@ -186,6 +186,15 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     RosterWord listed = word(RosterWord::kListed, 2, alice);
     listed.listed_ns = 77;
     ASSERT_TRUE(roster.hear(listed, {}));
+    // Its chat session, for whoever joins later: it stays with the row wherever it goes, until there is another - or none.
+    const std::vector<u8> session{1, 2, 3};
+    EXPECT_TRUE(roster.row(2)->chat_session.empty());
+    EXPECT_EQ(roster.seat_of(alice), 2u);
+    EXPECT_EQ(roster.seat_of(bob), ~0u);
+    ASSERT_TRUE(roster.hear(word(RosterWord::kChatSession, 2, alice), session));
+    EXPECT_FALSE(roster.hear(word(RosterWord::kChatSession, 2, bob), {}));
+    ASSERT_TRUE(roster.hear(moved, {}));
+    EXPECT_EQ(roster.row(2)->chat_session, session);
     EXPECT_FALSE(roster.hear(word(RosterWord::kMoved, 2, bob), {}));
     EXPECT_FALSE(roster.hear(word(RosterWord::kListed, 2, bob), {}));
     u32 seen = 0;
@@ -204,6 +213,48 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     EXPECT_EQ(gone->uuid, alice);  // (as it was: whom its players are told is gone)
     EXPECT_EQ(roster.count(), 0u);
     roster.each([&](const Roster::Row&) { ADD_FAILURE(); });
+    // Who comes to a seat has no session of somebody's before.
+    arrived.name_len = 5;
+    ASSERT_TRUE(roster.hear(arrived, {reinterpret_cast<const u8*>(tail.data()), tail.size()}));
+    EXPECT_TRUE(roster.row(2)->chat_session.empty());
+}
+
+// What was said to everybody is kept for who was on the way: a thousand of them at the most, and a megabyte - whatever is over
+// that goes, the oldest first, and its memory.
+TEST(SaidLog, IsAsLongAsWhatCanBeOnItsWay) {
+    struct Word {
+        u32 n = 0;
+        std::vector<u8> bytes;
+    };
+    SaidLog<Word> log;
+    const auto kept = [&](u32 first, u32 last) {
+        std::vector<u32> out;
+        log.each(first, last, [&](const Word& w, u32 number) {
+            EXPECT_EQ(w.n, number);
+            out.push_back(number);
+        });
+        return out;
+    };
+    EXPECT_TRUE(kept(0, 100).empty());
+    u32 number = 0xFFFFFFF0u;  // (a count may run over)
+    const auto put = [&](usize bytes) {
+        ++number;
+        log.put(number, {number, std::vector<u8>(bytes, 1)});
+    };
+    for (u32 i = 0; i < 20; ++i) put(10);
+    EXPECT_EQ(kept(number - 2, number), (std::vector<u32>{number - 2, number - 1, number}));
+    EXPECT_EQ(kept(number - 2, number - 1), (std::vector<u32>{number - 2, number - 1}));
+    EXPECT_EQ(kept(number - 500, number + 7).size(), 20u);
+    for (u32 i = 0; i < 3000; ++i) put(10);
+    EXPECT_EQ(log.count(), 1024u);
+    EXPECT_EQ(kept(number - 5000, number).front(), number - 1023);
+    for (u32 i = 0; i < 300; ++i) put(6000);
+    EXPECT_EQ(log.count(), (1u << 20) / 6000);
+    EXPECT_EQ(kept(number - 5000, number).size(), (1u << 20) / 6000);
+    put(3u << 20);  // (one is kept whatever it is: it was said a moment ago)
+    EXPECT_EQ(kept(number - 5000, number), std::vector<u32>{number});
+    put(1);
+    EXPECT_EQ(kept(number - 5000, number), std::vector<u32>{number});
 }
 
 // A change of this game's own that is still on its way: what its owner says of that clock is not

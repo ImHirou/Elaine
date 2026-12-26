@@ -43,7 +43,7 @@ constexpr u32 bit(u32 dimension) { return 1u << dimension; }
 // game, which is what an Errand's lists go by. Whom a command is about and whom it only reads is its argument's
 // name: a teleport's destination, what somebody is turned to, who dealt a `/damage`, whom a spectator watches, who the
 // players of a bar are, whose stacks `/item` takes a copy of, whose tags are listed, whom `/spreadplayers` finds places for (it
-// sends them there itself).
+// sends them there itself), whom a `/particle` is shown to that is near enough.
 void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const {
     out.clear();
     if (first >= parsed.steps.size()) return;
@@ -60,11 +60,13 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source") || root == "spreadplayers" || lists_tags;
+                                  ((root == "item" || root == "data") && name == "source") || root == "spreadplayers" ||
+                                  lists_tags || (root == "loot" && name == "target") || root == "compute" || root == "particle";
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
                 out.back().tags = lists_tags;
+                out.back().tag = root == "data" && name == "source";
                 if (root == "item" && name == "source")  // (its slots stand behind it)
                     for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
                         if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
@@ -84,9 +86,12 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 if (s.value.selector.uses_selector || s.value.selector.by_uuid)
                     out.push_back({&s.value.selector, false, false, false, true});
                 break;
-            // ...and those a text shows (Game::Scores::resolve).
+            // ...and those a text shows (Game::Scores::resolve) - or whose data it does: that comes with who they are.
             case cmd::Type::kComponent:
-                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, true});
+                for (cmd::MessagePart& part : s.value.parts) {
+                    out.push_back({&part.selector, false, false, false, !part.tag});
+                    out.back().tag = part.tag;
+                }
                 break;
             default: break;
         }
@@ -103,7 +108,8 @@ static bool roster_says(const cmd::Selector& sel) {
         (sel.type != cmd::kNone && sel.type != proto::entity_type::kPlayer))
         return false;
     return std::none_of(sel.tests.begin(), sel.tests.end(), [](const Test& t) {
-        return t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements;
+        return t.kind == Test::kTag || t.kind == Test::kNbt || t.kind == Test::kAlive || t.kind == Test::kAdvancements ||
+               t.kind == Test::kPredicate;
     });
 }
 
@@ -175,7 +181,8 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
 }
 
-// ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
+// ...for another game, and of whom the line reads the data (`/data ... from entity`) what they save as, and of whom it takes
+// stacks what lies in their slots now; nothing at all, not even how many they
 // are, of those that are more than one errand brings. (Those of who runs the line - a source's `this` - are not asked for here:
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
@@ -183,20 +190,36 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
     if (UNLIKELY(s.tags))
         for (cmd::Named& n : out.all)
             if (const entity::Cold* c = ents_.cold(ents_.by_slot(n.slot))) n.tags = c->tags;
-    if (!s.from) return;
+    if (!s.from && !s.tag) return;
     usize left = Slots::kMostPacked;
+    if (s.tag) {  // (it is one of them in the end, or an error)
+        constexpr usize kMostOfThem = 256;
+        base::ByteBuf saved;
+        for (usize i = 0; i < std::min(out.all.size(), kMostOfThem); ++i) {
+            saved.clear();
+            save_entity(ents_.by_slot(out.all[i].slot), saved);
+            if (saved.len > left) break;
+            left -= saved.len;
+            out.all[i].stacks.assign(saved.data, saved.data + saved.len);
+        }
+        return;
+    }
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
-        SlotCollection(*s.from, its, nullptr).copies(stacks);
+        SlotCollection(*s.from, SlotOwners{library_.get(), &its, nullptr, {}, nullptr}).copies(stacks);
         if (!Slots::pack(stacks, n.stacks, left)) break;
         left -= n.stacks.size();
     }
 }
 
-// The line is one that brings stacks from somewhere (`/item ... from`): what a game that has no part in that is told.
+// The line is one that brings stacks, or tags, from somewhere (`/item ... from`, `/loot`, `/data modify ... from`): what a game
+// that has no part in that is told.
 bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
-    if (first >= parsed.steps.size() || commands_.node_name(parsed.steps[first].node) != "item") return false;
+    if (first >= parsed.steps.size()) return false;
+    const std::string_view root = commands_.node_name(parsed.steps[first].node);
+    if (root == "loot") return true;  // (what the table gives: drawn once)
+    if (root != "item" && root != "data") return false;
     for (usize i = first; i < parsed.steps.size(); ++i)
         if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
     return false;
@@ -409,7 +432,7 @@ bool Game::run_line(const cmd::Source& source, std::string_view line, const Shar
 // What a handler is given: the nodes of the line, and - with a share - whom its selectors name, and who speaks.
 cmd::Invocation Game::invocation(const cmd::Source& now, std::string_view line, const cmd::Parsed& parsed, usize first,
                                  const std::vector<LineSelector>& selectors, const Share* share) {
-    cmd::Invocation in{*this, now, parsed.user, line, {}, false, {}};
+    cmd::Invocation in{*this, now, parsed.user, line, {}, false, false, {}};
     in.steps.reserve(parsed.steps.size() - first);
     for (usize i = first; i < parsed.steps.size(); ++i) {
         const cmd::Parsed::Step& s = parsed.steps[i];
@@ -704,6 +727,7 @@ void Game::on_errand(Errand& e) {
                 if (pi == kNone) break;  // (it has left since)
                 ChatMessage m;
                 m.sender = e.sender;
+                m.proof = std::move(e.proof);
                 m.content = std::move(e.line);
                 m.decorated = e.decorated;
                 if (m.decorated) m.shown = Text::encoded(e.text);
@@ -813,6 +837,7 @@ void Game::relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_
     e->to = source.home;
     e->how = Errand::kChat;
     e->sender = m.sender;
+    e->proof = m.proof;
     e->line = m.content;
     e->decorated = m.decorated;
     e->chat_type = chat_type;

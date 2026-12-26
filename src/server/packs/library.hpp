@@ -18,6 +18,8 @@ namespace server {
 struct ItemModifier;   // server/items/item_modifier.hpp
 struct LootCondition;  // ...
 struct LootTable;      // server/items/loot_table.hpp
+struct LootNumber;     // server/items/loot_context.hpp
+struct SlotSource;     // server/items/slot_source.hpp
 
 namespace packs {
 
@@ -59,10 +61,13 @@ struct Library {
     std::vector<FunctionTag> function_tags;
     std::vector<Entry<LootCondition>> predicates;
     std::vector<Entry<ItemModifier>> modifiers;
-    std::vector<Entry<LootTable>> loot_tables;  // (the packs' own: the jar's are gen::loot's rows)
-    // What a pack's filter has taken away of the jar's own (server/packs/own.hpp), "predicate/minecraft:tool/can_shear", and no
-    // pack has another of: there is none of that name. (Of a loot table one that makes nothing is above, for the game to draw
-    // from: whoever is asked for a table by its name asks here first.)
+    std::vector<Entry<LootTable>> loot_tables;       // (the packs' own: the jar's are read by server/items/jar_loot.hpp)
+    std::vector<Entry<SlotSource>> slot_sources;     // slot_source/
+    std::vector<Entry<LootNumber>> int_providers;    // context_int_provider/
+    std::vector<Entry<LootNumber>> float_providers;  // context_float_provider/
+    // What a pack's filter has taken away of the jar's own, "predicate/minecraft:tool/can_shear", and no pack has another of:
+    // there is none of that name (server/items/jar_loot.cpp asks). Of a loot table one that makes nothing is above, for the game
+    // to draw from.
     std::vector<std::string> gone;
 
     // By an id in full; null: there is none.
@@ -71,6 +76,8 @@ struct Library {
     const LootCondition* predicate(std::string_view id) const;
     const ItemModifier* modifier(std::string_view id) const;
     const LootTable* loot_table(std::string_view id) const;
+    const SlotSource* slot_source(std::string_view id) const;
+    const LootNumber* number(std::string_view id, bool whole) const;  // of int_providers, or of float_providers
     // Asked by whoever would ask the jar, having found nothing above.
     bool took_away(std::string_view registry, std::string_view id) const;
 };

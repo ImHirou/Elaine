@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **functions and
-their tags, predicates, item modifiers, loot tables**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers)**. The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
 
 ## Where things are
 
@@ -16,7 +16,6 @@ their tags, predicates, item modifiers, loot tables**. The others are a wave of 
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
 | `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
 | `src/server/packs/allowance.hpp` | `Allowance`: what one reading may cost, in bytes read, bytes kept and steps of work; asked in every loop whose length a pack decides |
-| `src/server/packs/own.*` | Which loot tables, predicates and number providers the jar's own pack has, by name |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
 | `src/server/packs/keeper.*` | `packs::Keeper`, the hub's: one request after the other, a worker for each, and what came of it to every game |
@@ -69,7 +68,8 @@ warning. A row that is there and not read is counted in one line a pack ("The da
 
 ## What is read
 
-`function/*.mcfunction`, `tags/function/*.json`, `predicate/*.json`, `item_modifier/*.json`, `loot_table/*.json`, at any depth, in every namespace.
+`function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, at any depth, in every
+namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
@@ -79,9 +79,13 @@ warning. A row that is there and not read is counted in one line a pack ("The da
   whatever the level, and a function that somebody calls by that one.
 - **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
   and named; vanilla does not start then.
-- A predicate may be a list (all of them); an item modifier may not, though what somebody types may (`LootItemFunctions.TYPED_CODEC`).
+- An item modifier or a slot source that is a list is wrong, though what somebody types may be one (`LootItemFunctions.TYPED_CODEC`, `SlotSources.TYPED_CODEC`).
+- **What these name has to be there**, in a pack or in the jar (`loot_problems`): a table that names one that is not, or that comes back to itself by others, fails the reload as a mistake in it does. So does a filter that
+  takes away what one of the jar's own still names.
+- **A line of a function may name what the same packs hold** (`loot spawn ~ ~ ~ loot my:table`): the registry the lines are read by has the library that is being made (`cmd::Registry::names_of`), never a game's - which is
+  why the functions are read last.
 - JSON becomes the tag that `JsonOps` over `NbtOps` makes of it, and is read by what reads the same thing typed as SNBT: `read_loot_table`, `read_loot_condition`,
-  `read_item_modifier` (`mining-and-loot.md`).
+  `read_item_modifier`, `read_slot_source`, `read_loot_number` (`mining-and-loot.md`).
 
 **Packs with a feature.** `minecart_improvements`, `redstone_experiments` and `trade_rebalance` are there as in vanilla and cannot be switched on: "required flags are not enabled in this world",
 which is what vanilla says in a world that was not made with them. None is made with them here, for none of the three is built; a world of vanilla's that has one goes on

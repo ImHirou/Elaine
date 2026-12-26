@@ -10,6 +10,8 @@
 
 #include "../temp_dir.hpp"
 #include "server/commands/command.hpp"
+#include "server/items/jar_loot.hpp"
+#include "server/items/loot_table.hpp"
 #include "server/packs/keeper.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
@@ -298,28 +300,96 @@ TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
     EXPECT_TRUE(l->function_tag("x:empty")->functions.empty());
 }
 
-// A file of a registry that is no object: a predicate may be a list, an item modifier not (LootItemFunctions.TYPED_CODEC).
-TEST_F(Packs, AListIsNoItemModifier) {
-    const std::string one = "{\"type\":\"minecraft:set_count\",\"count\":1}";
+const std::string kAlways = "{\"type\":\"minecraft:random_chance\",\"chance\":1.0}";
+
+// A file of a registry is one of them, never a list - which what somebody types may be, of the item modifiers and the slot
+// sources (LootItemFunctions.TYPED_CODEC, SlotSources.TYPED_CODEC).
+TEST_F(Packs, AListIsNoFileOfARegistry) {
     put("a/pack.mcmeta", kMeta);
-    put("a/data/x/item_modifier/m.json", one);
-    put("a/data/x/predicate/p.json", "[]");
+    const std::pair<const char*, std::string> each[] = {
+        {"item_modifier", "{\"type\":\"minecraft:set_count\",\"count\":1}"},
+        {"slot_source", "{\"type\":\"minecraft:empty\"}"},
+        {"predicate", kAlways},
+    };
+    for (const auto& [folder, one] : each) {
+        const std::string file = std::string("a/data/x/") + folder + "/m.json";
+        u32 broken = 0;
+        put(file, one);
+        read({"file/a"}, &broken);
+        EXPECT_EQ(broken, 0u) << folder;
+        put(file, "[" + one + "]");
+        read({"file/a"}, &broken);
+        EXPECT_EQ(broken, 1u) << folder;
+        put(file, one);
+    }
+    const std::shared_ptr<const Library> l = read({"file/a"});
+    EXPECT_TRUE(l->modifier("x:m") && l->slot_source("x:m") && l->predicate("x:m"));
+}
+
+// Everything a loot table is made of is read; and what one of them names is there, or nothing of it is taken.
+TEST_F(Packs, WhatLootNamesHasToBeThere) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/context_int_provider/n.json", "3");
+    put("a/data/x/context_float_provider/f.json", "0.5");
+    put("a/data/x/loot_table/t.json",
+        "{\"pools\":[{\"rolls\":\"x:n\",\"entries\":[{\"type\":\"minecraft:loot_table\",\"value\":\"x:other\"}]}]}");
     u32 broken = 0;
+    read({"file/a"}, &broken);
+    EXPECT_EQ(broken, 1u);  // (there is no x:other)
+    put("a/data/x/loot_table/other.json", "{}");
     std::shared_ptr<const Library> l = read({"file/a"}, &broken);
     EXPECT_EQ(broken, 0u);
-    EXPECT_TRUE(l->modifier("x:m") && l->predicate("x:p"));
-    put("a/data/x/item_modifier/m.json", "[" + one + "]");
-    l = read({"file/a"}, &broken);
-    EXPECT_EQ(broken, 1u);
-    EXPECT_FALSE(l->modifier("x:m"));
+    EXPECT_TRUE(l->loot_table("x:t") && l->number("x:n", true) && l->number("x:f", false));
+    EXPECT_FALSE(l->number("x:n", false));
+    put("a/data/x/loot_table/other.json",
+        "{\"pools\":[{\"rolls\":1,\"entries\":[{\"type\":\"minecraft:loot_table\",\"value\":\"x:t\"}]}]}");
+    read({"file/a"}, &broken);
+    EXPECT_EQ(broken, 1u);  // (it comes back to itself)
+}
+
+// A line of a function may name what the same packs hold: it is read against the library that is being made. What nobody has is
+// no line, and nor is what a filter has taken away.
+TEST_F(Packs, AFunctionNamesWhatItsPackHolds) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/loot_table/mine.json", "{}");
+    put("a/data/x/predicate/mine.json", kAlways);
+    put("a/data/x/context_int_provider/mine.json", "3");
+    put("a/data/x/function/table.mcfunction", "loot spawn ~ ~ ~ loot x:mine");
+    put("a/data/x/function/predicate.mcfunction", "execute if predicate x:mine");
+    put("a/data/x/function/number.mcfunction", "compute x:mine");
+    put("a/data/x/function/jar.mcfunction",
+        "loot spawn ~ ~ ~ loot minecraft:gameplay/fishing\nexecute if predicate tool/can_shear");
+    put("a/data/x/function/nobody.mcfunction", "loot spawn ~ ~ ~ loot x:nobodys");
+    const auto with = [&](const Strings& on) {
+        const Resources all(look().those(on));
+        u32 broken = 0;
+        return read_library(all,
+                            {2,
+                             [](cmd::Registry& r) {
+                                 const cmd::Handler run = [](cmd::Invocation&) { return 1; };
+                                 r.add("loot spawn <pos:vec3> loot <table:loot_table>", cmd::kGamemasters, run);
+                                 r.add("execute if predicate <predicate:loot_predicate>", cmd::kGamemasters, run);
+                                 r.add("compute <number:int_provider>", cmd::kGamemasters, run);
+                             }},
+                            1, broken);
+    };
+    std::shared_ptr<const Library> l = with({"vanilla", "file/a"});
+    for (const char* there : {"x:table", "x:predicate", "x:number", "x:jar"}) EXPECT_TRUE(l->function(there)) << there;
+    EXPECT_FALSE(l->function("x:nobody"));
+    put("b/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":["
+        "{\"path\":\"^loot_table/gameplay/fishing.json\"}]}}");
+    l = with({"vanilla", "file/a", "file/b"});
+    EXPECT_TRUE(l->function("x:table"));
+    EXPECT_FALSE(l->function("x:jar"));
 }
 
 // The jar has predicates, numbers and loot tables of its own: a pack's of that name counts where it lies over them, and a filter
-// over them takes them away.
+// over them takes them away - for whoever asks for one by its name, for the names that are offered, for the tables that change.
 TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
     put("a/pack.mcmeta", kMeta);
-    put("a/data/minecraft/predicate/tool/can_shear.json", "{}");
-    put("a/data/minecraft/predicate/mine.json", "{}");
+    put("a/data/minecraft/predicate/tool/can_shear.json", kAlways);
+    put("a/data/minecraft/predicate/mine.json", kAlways);
     put("a/data/minecraft/loot_table/blocks/stone.json", "{}");
     std::shared_ptr<const Library> l = read({"vanilla", "file/a"});
     EXPECT_TRUE(l->predicate("minecraft:tool/can_shear") && l->loot_table("minecraft:blocks/stone"));
@@ -328,23 +398,47 @@ TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
     EXPECT_FALSE(l->loot_table("minecraft:blocks/stone"));
     EXPECT_TRUE(l->predicate("minecraft:mine"));
     EXPECT_TRUE(l->gone.empty());
-    put("b/pack.mcmeta",
-        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":["
-        "{\"path\":\"^predicate/tool\"},{\"path\":\"^context_int_provider/brewing\"},{\"path\":\"^loot_table/blocks/"
-        "stone.json\"}]}}");
-    put("b/data/minecraft/predicate/tool/can_silk_touch.json", "{}");
-    l = read({"vanilla", "file/a", "file/b"});
-    EXPECT_FALSE(l->predicate("minecraft:tool/can_shear"));
-    EXPECT_TRUE(l->predicate("minecraft:mine"));
-    EXPECT_TRUE(l->predicate("minecraft:tool/can_silk_touch"));  // (its own is not meant)
-    EXPECT_TRUE(l->took_away("predicate", "minecraft:tool/can_shear"));
-    EXPECT_FALSE(l->took_away("predicate", "minecraft:tool/can_silk_touch"));
-    EXPECT_FALSE(l->took_away("predicate", "minecraft:block/fast_cooking"));
+
+    const auto filter = [&](const std::string& paths) {
+        put("b/pack.mcmeta",
+            "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":[" + paths + "]}}");
+    };
+    filter("{\"path\":\"^context_int_provider/brewing\"},{\"path\":\"^loot_table/blocks/stone.json\"}");
+    u32 broken = 0;
+    l = read({"vanilla", "file/a", "file/b"}, &broken);
+    EXPECT_EQ(broken, 0u);
+    EXPECT_TRUE(l->predicate("minecraft:tool/can_shear"));
     EXPECT_TRUE(l->took_away("context_int_provider", "minecraft:brewing/uses_default"));
     EXPECT_FALSE(l->took_away("context_float_provider", "minecraft:brewing/speed_default"));
     EXPECT_TRUE(l->took_away("loot_table", "minecraft:blocks/stone"));
-    EXPECT_TRUE(l->loot_table("minecraft:blocks/stone"));  // (one that makes nothing: that is what the game asks for)
-    EXPECT_FALSE(read({"file/b", "vanilla", "file/a"})->took_away("predicate", "minecraft:tool/can_shear"));
+    EXPECT_FALSE(loot_name_there(l.get(), LootRegistry::kTable, "minecraft:blocks/stone"));
+    EXPECT_TRUE(loot_name_there(nullptr, LootRegistry::kTable, "minecraft:blocks/stone"));
+    ASSERT_TRUE(named_loot_table(l.get(), "minecraft:blocks/stone"));  // (what the game draws from: one that makes nothing)
+    EXPECT_TRUE(named_loot_table(l.get(), "minecraft:blocks/stone")->pools.empty());
+    EXPECT_FALSE(named_number(l.get(), "minecraft:brewing/uses_default", true));
+    EXPECT_TRUE(tables_changed_by(*l)[jar_table_named("minecraft:blocks/stone")]);
+    const auto offered = [&](LootRegistry which, std::string_view name) {
+        u32 times = 0;
+        each_loot_name(l.get(), which, [&](std::string_view id) { times += id == name; });
+        return times;
+    };
+    EXPECT_EQ(offered(LootRegistry::kTable, "minecraft:blocks/stone"), 0u);
+    EXPECT_EQ(offered(LootRegistry::kTable, "minecraft:blocks/dirt"), 1u);
+    EXPECT_EQ(offered(LootRegistry::kPredicate, "minecraft:tool/can_shear"), 1u);  // (the pack's and the jar's are one name)
+    EXPECT_EQ(offered(LootRegistry::kPredicate, "minecraft:mine"), 1u);
+
+    // What tables of the jar's still name is not taken away for nothing: the packs are not taken - unless another is there.
+    filter("{\"path\":\"^predicate/tool\"}");
+    l = read({"vanilla", "file/a", "file/b"}, &broken);
+    EXPECT_EQ(broken, 1u);
+    EXPECT_FALSE(named_condition(l.get(), "minecraft:tool/can_silk_touch"));
+    EXPECT_TRUE(l->predicate("minecraft:mine"));
+    for (const char* name : {"can_shear", "can_silk_touch"})
+        put(std::string("b/data/minecraft/predicate/tool/") + name + ".json", kAlways);
+    l = read({"vanilla", "file/a", "file/b"}, &broken);
+    EXPECT_EQ(broken, 0u);
+    EXPECT_TRUE(l->gone.empty());  // (a pack's own are not meant by its filter)
+    EXPECT_TRUE(named_condition(l.get(), "minecraft:tool/can_silk_touch"));
 }
 
 // ---------------------------------------------------------------------------- the start

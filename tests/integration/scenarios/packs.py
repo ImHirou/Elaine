@@ -293,8 +293,22 @@ def packs_a_line_goes_along_through_a_portal(srv: Server):
     srv.console("say meanwhile")
     srv.wait_log("Scheduled function", since=since, timeout=120, clients=(a, b))
     log = srv.read_log()[since:]
-    took = int(re.search(r"item modifiers of data packs in (\d+) ms", log)[1])
+    took = int(re.search(r"slot sources of data packs in (\d+) ms", log)[1])
     assert took < 3000 or log.index("[Server] meanwhile") < log.index("Scheduled function"), (took, log)
+
+
+@test()
+def packs_a_function_names_what_its_pack_holds(srv: Server):
+    """`/loot` in a function with a table of the same pack, whose numbers are the pack's too: the line is one as the packs are read, and does it when it
+    runs. (In the reading of one pack, not only behind it: nothing of it was there before.)"""
+    a = _packs_op(srv)
+    _packs_write(srv.world, "p", {
+        "my/context_int_provider/three.json": "3",
+        "my/loot_table/stones.json": json.dumps({"pools": [{"rolls": "my:three", "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}]}]}),
+        "my/function/give.mcfunction": ["loot give @a loot my:stones"]})
+    reloaded, scheduled = _packs_ask(a, "reload", "schedule function my:give 1", answers=2)
+    assert scheduled["translate"] == "commands.schedule.created.function", (scheduled, srv.read_log())
+    until(a, lambda _: sum(s[1] for s in a.slots if s and s[0] == I["kStone"]) == 3, ticks=200)
 
 
 @test()

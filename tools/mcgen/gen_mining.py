@@ -1179,8 +1179,9 @@ class LootCompiler:
             return max(self.entry_most(c) for c in self.refs[refs:refs + n])
         return {"kItem": 1, "kTagItems": 1, "kTable": self.most.get(a, 0)}.get(kind, 0)
 
-    def pools_of(self, t: dict) -> int:
-        """A table's pools and functions as its row; 0 for one without pools."""
+    def pools_of(self, t: dict, named: bool = False) -> int:
+        """A table's pools and functions as its row; 0 for one without pools. `named`: a row of its own, whatever other is the
+        same - by its row it is known which table it is (NamedRow)."""
         pools = []
         most = 0
         for p in t.get("pools", []):
@@ -1205,7 +1206,11 @@ class LootCompiler:
             return 0
         first, n = self.func_list(t.get("modifier"))
         row = (self.run(self.pools, pools), first, len(pools), n)
-        at = self.intern(self.tables, row)
+        if named:
+            self.tables.append(row)
+        at = len(self.tables) - 1 if named else self.intern(self.tables, row)
+        if at >= NONE:
+            die("more loot tables than 16 bits name")
         self.most[at] = max(self.most.get(at, 0), most)
         return at
 
@@ -1231,7 +1236,7 @@ class LootCompiler:
                 die(f"{self.where}: a table of type {t.get('type')}")
             if ({"minecraft:chest", EQUIPMENT_TYPE} & set(types)) and t.get("random_sequence") != name:
                 die(f"{self.where}: its random sequence is {t.get('random_sequence')}: server/items/loot.cpp takes it to be the table's name")
-            self.table_ids[name] = self.pools_of(t)
+            self.table_ids[name] = self.pools_of(t, True)
         return self.table_ids[name]
 
     def entity_table(self, name: str | None) -> int:
@@ -1274,7 +1279,7 @@ class LootCompiler:
             self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
             if t.get("type") != "minecraft:block_interact":
                 die(f"{self.where}: a table of type {t.get('type')}")
-            self.table_ids[name] = self.pools_of(t)
+            self.table_ids[name] = self.pools_of(t, True)
         return self.table_ids[name]
 
     def mob_table(self, name: str, kind: str) -> int:
@@ -1573,6 +1578,12 @@ struct Chest {
         blocks = [at for k, at in interact.items() if k not in MOB_TABLES]
         o.append(f"// ...and by their place in gen_game.INTERACT_TABLES, from 1 (BlockTransform::loot).\n"
                  f"inline constexpr unsigned short kInteractTables[{len(blocks) + 1}] = {{0, {', '.join(map(str, blocks))}}};\n")
+        rows = sorted((at, name) for name, at in self.table_ids.items() if at)
+        o.append("// The tables that are named - all but the blocks' - by their row in kTables: which one a number stands for, where a data\n"
+                 "// pack may have put another in its place.\nstruct NamedRow {\n    unsigned short table;\n    std::string_view name;\n};\n"
+                 f"inline constexpr NamedRow kNamedRows[{len(rows)}] = {{\n")
+        o.extend(f'    {{{at}, "{name}"}},\n' for at, name in rows)
+        o.append("};\n")
         # Mob.dropCustomDeathLoot: what the enchantments say of the chance that something a mob wears drops - the two
         # effect components EnchantmentHelper asks for there, each of one enchantment in the jar.
         drops, keeps = [], []

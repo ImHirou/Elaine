@@ -28,6 +28,8 @@
 #include "base/types.hpp"
 #include "server/access.hpp"
 #include "server/commands/stopwatches.hpp"
+#include "server/commands/storages.hpp"
+#include "server/login/services_keys.hpp"
 #include "server/names.hpp"
 #include "server/packs/timers.hpp"
 #include "server/profiles.hpp"
@@ -113,6 +115,8 @@ class Shared {
     // behind a mutex of its own, which nothing else is asked for under.
     Door& door() { return door_; }
     Names& names() { return names_; }
+    // What a player's chat key is checked by (docs/conventions/chat.md): asked once a session and once a login.
+    ServicesKeys& services_keys() { return services_keys_; }
     // ...and what Mojang keeps of somebody, skin and all: `/fetchprofile` (server/profiles.hpp).
     Profiles& profiles() { return profiles_; }
 
@@ -121,6 +125,8 @@ class Shared {
 
     // What `/schedule` has put off, behind a mutex of its own.
     TimerQueue& timers() { return timers_; }
+    // The tags of `/data ... storage`, behind a mutex of their own (docs/conventions/commands.md, "/data").
+    Storages& storages() { return storages_; }
 
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
@@ -149,7 +155,9 @@ class Shared {
     Scoreboard scoreboard_;
     Door door_;
     Names names_;
+    ServicesKeys services_keys_;
     Stopwatches stopwatches_;
+    Storages storages_;
     TimerQueue timers_;
     Profiles profiles_{names_};  // (behind the names, which its threads write)
 };

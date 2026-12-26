@@ -8,8 +8,8 @@
 //   * what it has heard is told and saved in the order of whose it is, not in a hash map's (gossips.hpp);
 //   * a place it holds in another dimension is free a loop later (Game::release_place).
 //
-// What is NOT here: the two lines of vanilla's log, of one that dies and of one that is struck by lightning, and what
-// postDataManipulated does behind a change by /data, which only reads here.
+// What is NOT here: the two lines of vanilla's log, of one that dies and of one that is struck by lightning.
+// (postDataManipulated, what it does behind a change by /data, is Game::DataAccess::set_entity's.)
 #include "server/mobs/villager.hpp"
 
 #include <algorithm>

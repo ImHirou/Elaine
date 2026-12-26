@@ -37,6 +37,11 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:scoreboard_slot", "minecraft:style",
                   # (/random's range, /fetchprofile's id)
                   "minecraft:int_range", "minecraft:uuid",
+                  # (of loot tables: server/commands/loot.cpp)
+                  "minecraft:loot_table", "minecraft:loot_predicate", "minecraft:context_int_provider",
+                  "minecraft:context_float_provider", "minecraft:item_slot",
+                  # (what a command shows: /particle, /dialog)
+                  "minecraft:particle", "minecraft:dialog",
                   # (/schedule, /function)
                   "minecraft:function"]
 
@@ -47,7 +52,7 @@ LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "cha
                  "recipe", "advancement", "advancements", "team",
                  # (...by the registries and lists they are of: "Applied enchantment Sharpness V to ...")
                  "enchantment", "container", "event", "biome", "stat", "stat_type", "color", "dataPack", "pack", "gamerule",
-                 "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion")
+                 "jukebox_song", "instrument", "painting", "trim_pattern", "trim_material", "filled_map", "potion", "particle")
 # ...and of a first part that is nearly all the client's screens: "The difficulty is Normal".
 LANG_PARTS = ("options.difficulty.",)
 

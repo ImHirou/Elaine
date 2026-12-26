@@ -11,7 +11,7 @@ def _small_words(m) -> str:
     if m.get("color") == "red" and m.get("extra") and not m.get("text"):
         return "! " + _small_words(m["extra"][0])
     if key := m.get("translate"):
-        return " ".join([key.removeprefix("commands.")] + [_small_words(w) for w in m.get("with", [])])
+        return " ".join([key.removeprefix("commands.")] + [_small_words(w) for w in m.get("with", [])]) + "".join(map(_small_words, m.get("extra", [])))
     return str(m.get("text", "")) + "".join(_small_words(x) for x in m.get("extra", []))
 
 
@@ -140,7 +140,7 @@ def small_enchant_what_is_held(srv: Server):
     assert _small(a, "enchant @s sharpness 6") == "! enchant.failed.level 6 5"
     assert _small(a, "enchant @s sharpness 5") == "enchant.success.single enchantment.minecraft.sharpness enchantment.level.5 Alice"
     assert '"minecraft:sharpness": 5' in on(), on()
-    assert a.slots[36][0] == 1 and a.slots[36] != plain("kDiamondSword"), a.slots[36]
+    assert a.slots[36] == (I["kDiamondSword"], 1, {"kEnchantments": {ENCHANTMENT["minecraft:sharpness"]: 5}}), a.slots[36]
     for no in ("smite", "sharpness 2", "protection"):       # (they shut each other out; it is there; it is for armour)
         assert _small(a, f"enchant @s {no}") == "! enchant.failed.incompatible Diamond Sword", no
     assert _small(a, "enchant @s vanishing_curse") == "enchant.success.single enchantment.minecraft.vanishing_curse Alice"
@@ -261,7 +261,7 @@ def small_random_numbers_and_sequences(srv: Server):
 @test()
 def small_spread_players_over_the_ground(srv: Server):
     """/spreadplayers (SpreadPlayersCommand): everybody in the middle of a block, on ground, no two nearer than was asked - teams as one;
-    `under` a height; too many for the space, or a height below the world, and nobody is moved."""
+    `under` a height; round the middle of the block that a whole number names (Vec2Argument.vec2); too many for the space, or a height below the world, and nobody is moved."""
     a = wet_start(srv)
     for i in range(6):
         run_command(a, f"summon pig {i}.5 -60 12.5 {{NoAI:1b,Tags:[s]}}")      # (nobody pushes it from where it is put)
@@ -272,7 +272,7 @@ def small_spread_players_over_the_ground(srv: Server):
         said = _small(a, "spreadplayers " + line).split()
         step_game(a, 3)
         return said
-    assert spread("8 8 5 1 false @e[tag=s]")[:5] == ["!", "spreadplayers.failed.entities", "6", "8.0", "8.0"]
+    assert spread("8 8 5 1 false @e[tag=s]")[:5] == ["!", "spreadplayers.failed.entities", "6", "8.5", "8.5"]
     assert spread("8 8 0 5 false @e[tag=nobody]") == ["!", "argument.entity.notfound.entity"]
     assert spread("8 8 0 5 under -65 false @e[tag=s]") == ["!", "spreadplayers.failed.invalid.height", "-65", "-64"]
     assert where() == put, where()
@@ -280,11 +280,11 @@ def small_spread_players_over_the_ground(srv: Server):
         assert _small_wrong(a, "spreadplayers " + wrong).startswith("! argument.float.low"), wrong
 
     said = spread("8 8 3 12 false @e[tag=s]")
-    assert said[:4] == ["spreadplayers.success.entities", "6", "8.0", "8.0"] and float(said[4]) >= 3, said
+    assert said[:4] == ["spreadplayers.success.entities", "6", "8.5", "8.5"] and float(said[4]) >= 3, said
     at = where()
     assert at != put and len(at) == 6
     for x, y, z in at:
-        assert y == -60 and x % 1 == z % 1 == 0.5 and -4.5 <= x <= 20.5 and -4.5 <= z <= 20.5, at
+        assert y == -60 and x % 1 == z % 1 == 0.5 and -3.5 <= x <= 20.5 and -3.5 <= z <= 20.5, at
     # (They are put into the middles of the blocks where they lie: that may be a block and a half less than was asked.)
     assert min(math.dist(p, q) for i, p in enumerate(at) for q in at[:i]) > 3 - 1.5, at
 
@@ -295,7 +295,7 @@ def small_spread_players_over_the_ground(srv: Server):
     spread("8 8 1 12 under -50 false @e[tag=s]")
     assert {y for _, y, _ in where()} == {-60}, where()
     # ---- those of no team are one, and so is whoever is no player: all of them in one place, which no other is near
-    assert spread("8 8 1 12 true @e[tag=s]") == ["spreadplayers.success.teams", "1", "8.0", "8.0", "Infinity"]
+    assert spread("8 8 1 12 true @e[tag=s]") == ["spreadplayers.success.teams", "1", "8.5", "8.5", "Infinity"]
     assert len(set(where())) == 1, where()
     # ---- one alone, and the player that says it
     got = run_command(a, "spreadplayers ~ ~ 0 5 false @s")
@@ -330,10 +330,10 @@ def small_spread_waits_for_ground_that_is_not_there(srv: Server):
         return len(there) == 2 and bool(a.said(mark))
     pass_ticks((a, b), read, ticks=2000)
     said = _small_words(a.said(mark)[0]).split()
-    assert said[:4] == ["spreadplayers.success.entities", "3", "6000.0", "-6000.0"] and float(said[4]) >= 20, said
+    assert said[:4] == ["spreadplayers.success.entities", "3", "6000.5", "-5999.5"] and float(said[4]) >= 20, said
     assert len(b.respawns) == before + 1, "he is in the overworld again"
     for x, y, z in there.values():
-        assert 5899 <= x <= 6101 and -6101 <= z <= -5899 and y == -60, there
+        assert 5900 <= x <= 6101 and -6100 <= z <= -5899 and y == -60, there
     assert math.dist(*there.values()) > 20 - 1.5, there
     # The operators are told of it as of any line, however late it is done.
     pass_ticks((a, b), lambda got: any("spreadplayers.success" in json.dumps(m) for m in b.said(heard)))
@@ -358,12 +358,12 @@ def small_spreads_that_wait_beside_each_other(srv: Server):
     b.close()
     pass_ticks((a,), lambda got: len(a.said(mark)) >= 2, ticks=2000)
     said = sorted(_small_words(m).rsplit(" ", 1)[0] for m in a.said(mark))
-    assert said == ["spreadplayers.success.entities 1 -6000.0 6000.0", "spreadplayers.success.entities 20 6000.0 6000.0"], said
+    assert said == ["spreadplayers.success.entities 1 -5999.5 6000.5", "spreadplayers.success.entities 20 6000.5 6000.5"], said
     until(a, lambda got: len(of_type(a, "kArmorStand")) == 20)
     mark = len(a.chat)
     a.send("chat_command", mc.mc_str("spreadplayers 20000 20000 0 9000 under -62 false @e[tag=s1]"))
     pass_ticks((a,), lambda got: a.said(mark), ticks=4000)
-    assert _small_words(a.said(mark)[0]).startswith("! spreadplayers.failed.entities 20 20000.0 20000.0 "), a.said(mark)
+    assert _small_words(a.said(mark)[0]).startswith("! spreadplayers.failed.entities 20 20000.5 20000.5 "), a.said(mark)
     assert len(of_type(a, "kArmorStand")) == 20
 
 
@@ -412,7 +412,10 @@ class _SmallMojang(MockSessionServer):
             h.send_response(200 if body else 404)
             h.send_header("Content-Length", str(len(text)))
             h.end_headers()
-            h.wfile.write(text)
+            try:
+                h.wfile.write(text)
+            except OSError:     # (a server that has stopped meanwhile waits for nothing)
+                pass
         self.httpd.RequestHandlerClass.do_GET = do_GET
 
 

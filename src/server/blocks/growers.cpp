@@ -732,7 +732,7 @@ void Game::pick_berries(BlockPos pos, BlockState state, u32 who) {
     const BlockState picked = static_cast<BlockState>(bush ? info.first_state + 1 : state + 1);
     const entity::Handle picker = ents_.handle(who);
     std::vector<ItemStack> berries;
-    block_drops(state, pos, ItemStack(), true, berries, table);
+    block_drops(state, pos, ItemStack(), true, berries, table, nullptr, who);
     for (ItemStack& stack : berries) pop_resource(pos, std::move(stack));
     // "0.8F + random.nextFloat() * 0.4F", and of the vines Mth.randomBetween(random, 0.8F, 1.2F): the same float.
     play_sound(sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 0.8f + random_float() * 0.4f);
