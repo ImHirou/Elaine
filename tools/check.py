@@ -40,8 +40,8 @@ class Job:
     """A command running in the background, its output going to a file (two of them writing into
     pipes nobody reads at the time would block)."""
 
-    def __init__(self, cmd: list[str], env: dict | None = None):
-        self.cmd = cmd
+    def __init__(self, cmd: list[str], env: dict | None = None, by_hand: list[str] | None = None):
+        self.cmd = by_hand or cmd       # (what is said of one that failed: what somebody would type)
         self.out = tempfile.TemporaryFile("w+", errors="replace")
         self.t0 = time.time()
         self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=self.out, stderr=subprocess.STDOUT)
@@ -112,8 +112,10 @@ def scenarios(presets: list[str], exe: str, args: list[str]) -> Job:
     # ASAN_OPTIONS means nothing to a binary without the sanitizers: it may be set for all of them.
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1")
-    cmd = [sys.executable, "tests/integration/run.py"] + [os.path.join("build", p, exe) for p in presets] + ["-j", "0", "-q"] + args
-    job = Job(cmd, env)
+    # (As a module, whose compiled code is kept: a program is compiled each time it is started, and run.py is two seconds of that.)
+    run = "import sys; sys.path.insert(0, 'tests/integration'); import run; sys.exit(run.main())"
+    what = [os.path.join("build", p, exe) for p in presets] + ["-j", "0", "-q"] + args
+    job = Job([sys.executable, "-c", run] + what, env, [sys.executable, "tests/integration/run.py"] + what)
     job.presets = presets
     return job
 
