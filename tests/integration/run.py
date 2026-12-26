@@ -10909,7 +10909,7 @@ def command_tree_and_operators(srv: Server):
     assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
     line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
     assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
-    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
+    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure(tr("commands.locate.biome.not_found", "#minecraft:is_ocean"))]
     # (A type is looked for in its registry as the line is read: what is none is an error of the line, told behind the name.)
     assert run_command(a, "locate poi minecraft:home")["said"] == [failure(tr("commands.locate.poi.not_found", "minecraft:home"))]
     assert run_command(a, "locate poi #village")["said"] == [failure(tr("commands.locate.poi.not_found", "#minecraft:village"))]

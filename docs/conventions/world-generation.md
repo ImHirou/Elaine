@@ -161,6 +161,17 @@ Compared with a vanilla server by `structure_probe.py locate <exe>` (`-k village
 far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as. Who lives in the
 structures is compared by `structure_probe.py people <exe>` (`--places=X:Y:Z`), the game frozen on both: who a bot is shown, where, which
 way each looks, and what a client is told of what was drawn for it.
+**Where the nearest biome is** (`/locate biome`: `worldgen::BiomeSearch`, `NoiseGenerator::locate_biome`) is `BiomeSource.findClosestBiome3d`: columns in a
+spiral 32 blocks apart (`BlockPos.spiralAround`), of each a cell every 64 blocks outwards from the height it is asked at, the first that has one of
+the wanted. It asks the climate and no chunk - what `/fillbiome` made of a place it does not know, as vanilla does not. A dimension of one biome answers there and then.
+**In a world that is there** (`/place`: `worldgen/place.hpp`, `Game::live_run_whole` in `server/blocks/trees.cpp`): the nine chunks about a chunk are lent to
+a `Region` as copies, the generator's own code places in them, and every block it set is then set in the world, in its order and with its flags - so a
+feature, a piece, a processor is written once. What `whole` lends beyond what a tree asks for: the heightmaps of a chunk in the making, primed of the blocks as they are; the light; the
+notes of the pieces (`LiveNotes`, from one chunk to the next); and what it takes back: ticks, block entities, entities. A structure begins with
+`start_anywhere` ("_ -> true": any biome) and is placed a chunk at a time by `place_start`; where no noise makes the dimension, `Ground` says what it stands on. A new
+type of feature, or a piece that reads something new of the world, is looked at with this in mind: is it in the copy? `gen_features.py`,
+`gen_jigsaw.py` and `gen_templates.py` enter every feature, pool and template of the jar behind those that a biome or a structure names, so
+that no number of these moves; one whose type is not written stops the generator.
 **Who asks for the nearest stronghold again and again** - whoever throws an eye of ender - asks no search: `NoiseGenerator::find_ring`
 finds the 128 places of the rings once, a place a step, and whether each has its start; `RingStarts::nearest` is then vanilla's walk
 over them, and says what `locate` would (`EnderEye.FindsTheStrongholdThatLocateFinds`).

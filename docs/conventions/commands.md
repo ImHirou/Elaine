@@ -77,3 +77,24 @@ or sent on for another dimension has not succeeded yet when it returns, and is c
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
 and stands over `server.properties`, which says what a rule is until then.
+
+**The commands of the land** (`Game::Land`: `server/commands/land.hpp` says which file has which class of vanilla's). What they share is
+there, and a new command that names a place asks it there:
+- *Is the place there?* `Land::loaded_block` is `getLoadedBlockPos` (an argument), `placed_at` that or where the source is, `chunks_there`
+  `hasChunksAt` over a box. In vanilla a chunk that is loaded ticks or can; here one that is on its way out does not: `open_chunks`
+  (`Dimension::ticking`) before the first block of it is set. How many blocks one line may change is `max_block_modifications_`, for all of them.
+- *Two dimensions* (`/clone from .. to ..`): each step is a function that works on one game, run by `Land::in_game` - here, or by the other
+  dimension's game while this one waits. What goes over is states, tags and ticks: never a stack, never a row of somebody's world.
+- `/clone` keeps vanilla's order, which shows: whole blocks, then those with a block entity, then the rest; a barrier everywhere first, from the
+  last to the first; block entities filled when all blocks stand; then the neighbours; the scheduled ticks last (`Dimension::copy_ticks`, `paste_ticks`).
+- `/fillbiome` changes a chunk through `Dimension::refill_biomes` and nothing else does: whatever is known of a chunk by its biomes (is it cold
+  somewhere, what may spawn) is asked again behind it, and `Game::resend_biomes` tells who has the chunk.
+- `/forceload`: `Game::force_chunk` is the one way a chunk is forced or is not (`ForcedChunks`: for every chunk in reach of a forced one, how many hold
+  it and for what - asked by `ticketed`, `simulate_adopted`; empty, it costs a test). A chunk that is forced is there when the line is over.
+- `/place`: what world generation places goes through `Game::live_run_whole` (`world-generation.md`, "In a world that is there"), a template
+  through `Game::Structures::place` (`server/structures.hpp`), block by block as `StructureTemplate.placeInWorld` does - for whatever else has
+  a template to place in a world somebody lives in.
+- `/save-all` is a word that goes round: the game it is typed in, the hub, every game (`begin_saves`, `tend_saves`), the hub, and back. No game waits for a
+  disk; "Saved the game" is said when the last is done, some loops after "Saving the game (this may take a moment!)" - with `flush` when all of it is on the disk. `/save-off` is `Game::autosave_`:
+  what writes a level's own files on a schedule asks it (`save_time`, `tend_chunks`, `save_fight`), and a new such file must too.
+Held to vanilla by `records_probe.py -k land` (`record_steps/land.py`); what a line does to who looks on, over a restart, in two dimensions: `tests/integration/scenarios/land.py`.
