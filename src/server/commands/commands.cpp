@@ -437,7 +437,7 @@ bool Game::read_line(const cmd::Source& source, std::string_view line, cmd::Pars
         if (chain != cmd::kChainIn) continue;
         // DimensionArgument.getDimension: "Unknown dimension '%s'", when the line runs.
         const std::string& name = parsed.steps[i].value.text;
-        const u32 to = dimension_named(name);
+        const u32 to = there_.named(name);
         if (to == kDimensionCount) {
             if (say) command_failure(source, tr("argument.dimension.invalid").arg(name));
             return false;

@@ -48,7 +48,7 @@ constexpr std::string_view kServerStops = "multiplayer.disconnect.server_shutdow
 // world's own, as they are made: with their trees. Asked once; the world has its spawn from then on.
 void Game::find_spawn() {
     i32 origin_x = 0, origin_z = 0;
-    if (!generator_.spawn_origin(origin_x, origin_z)) return;
+    if (!generator_.spawn_origin(origin_x, origin_z)) return find_spawn_in_files();
     const i32 cx = origin_x >> 4, cz = origin_z >> 4;
     world_spawn_.pos[0] = cx * 16 + 8;
     world_spawn_.pos[1] = generator_.spawn_height();
@@ -71,8 +71,36 @@ void Game::find_spawn() {
         dx += step_x;
         dz += step_z;
     }
+    world_begins_here();
+}
+
+// A world over nothing - an import -, whose own spawn lies in a dimension that this server leaves out: whoever is new would come
+// to the middle of the first chunk, whether there is one or not, and fall. So the overworld begins in the nearest of the chunks
+// its files have that has a block to stand on - near to where vanilla would have it, which is at the numbers the spawn has in the
+// other dimension (MinecraftServer.findRespawnDimension).
+void Game::find_spawn_in_files() {
+    if (!info_.spawn_elsewhere.has || info_.flat) return;
+    const i32* const at = info_.spawn_elsewhere.pos;
+    constexpr usize kMost = 256;  // (chunks that are looked at: each is read for it)
+    for (const auto& [cx, cz] : world_.store().nearest_in_files(at[0] >> 4, at[2] >> 4, kMost)) {
+        const i32 x0 = cx * 16, z0 = cz * 16;
+        world_.load(cx, cz);
+        if (worldgen::spawn_in_chunk(
+                cx, cz, world_.min_y(), static_cast<i32>(world_.sections() * 16),
+                [&](i32 x, i32 y, i32 z) { return world_.block(x0 + x, y, z0 + z); }, world_spawn_.pos))
+            return world_begins_here();
+    }
+    LOG_WARN(
+        "the overworld has nothing to stand on near %d, %d: whoever is new falls, until /setworldspawn says where the world "
+        "begins",
+        at[0], at[2]);
+}
+
+// world_spawn_.pos is where the world begins from now on, for nobody has said so yet.
+void Game::world_begins_here() {
     world_spawn_.has = true;
     world_spawn_.dimension = static_cast<u8>(dimension_);
+    world_spawn_.stands_in = info_.spawn_elsewhere.has;
     LOG_INFO("the world begins at %d, %d, %d", world_spawn_.pos[0], world_spawn_.pos[1], world_spawn_.pos[2]);
     // The spawn is the world's from now on: the hub is told, and world.json has it at once.
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
@@ -171,13 +199,16 @@ bool Game::spawn_chunk_ready(BlockPos at) {
 // is told: the spawn is the server's, and world.json has it with the next save, as level.dat does.
 void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
     const cb::SetDefaultSpawnPosition was = spawn_position(world_begins());
-    if (world_spawn_.dimension == dimension_ && was.x == pos.x && was.y == pos.y && was.z == pos.z &&
+    // (One that stands in for another - WorldInfo::spawn_elsewhere - is not the world's until somebody says so: here.)
+    const bool stands_in = info_.spawn_elsewhere.has && (!world_spawn_.has || world_spawn_.stands_in);
+    if (!stands_in && world_spawn_.dimension == dimension_ && was.x == pos.x && was.y == pos.y && was.z == pos.z &&
         std::bit_cast<u32>(was.yaw) == std::bit_cast<u32>(yaw) && std::bit_cast<u32>(was.pitch) == std::bit_cast<u32>(pitch))
         return;
     world_spawn_.has = true;
     world_spawn_.dimension = static_cast<u8>(dimension_);  // (RespawnData.of(level.dimension(), ...): where it was typed)
     world_spawn_.pos[0] = pos.x, world_spawn_.pos[1] = pos.y, world_spawn_.pos[2] = pos.z;
     world_spawn_.yaw = yaw, world_spawn_.pitch = pitch;
+    world_spawn_.stands_in = false;
     spawn_moved_ = {};
     broadcast(spawn_position());  // PlayerList.broadcastAll: as it was set, wherever the world border is
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
@@ -204,6 +235,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       dim_(kDimensions[dimension]),
       dimension_(dimension),
       has_weather_(can_have_weather(dimension)),
+      there_(DimensionSet::of_owners(mail.there())),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
       others_(s.seats()),
@@ -223,13 +255,13 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
                                               : empty_generator_),
       sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
-             s.sync_chunk_writes),
+             s.sync_chunk_writes, world.writes),
       poi_(type_of(dim_).min_y / 16, static_cast<u32>(type_of(dim_).height) / 16),
       ents_(s.seats(), dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
-      files_(workers, s.sync_chunk_writes),
+      files_(workers, s.sync_chunk_writes, world.writes),
       rng_(base::now_ns() | 1) {
-    DCHECK(owner_ < mail.owners());
+    DCHECK(owner_ < mail.owners() && there_.has(dimension));
     DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
     access_ = shared.door().look()->access;
@@ -342,7 +374,9 @@ void Game::run() {
     // The world is open. Every game begins its first loop when all of them have come this far: the
     // games count their ticks - and run every clock - from the same moment.
     await_start();
-    find_strongholds();  // (ServerLevel: "getGeneratorState().ensureStructuresGenerated()")
+    // (ServerLevel: "getGeneratorState().ensureStructuresGenerated()". They are what an eye of ender flies to, and lead to the
+    // end: where there is none, it finds nothing.)
+    if (there_.has(kEndDimension)) find_strongholds();
     u64 next = base::now_ns();
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
@@ -397,8 +431,10 @@ void Game::run() {
         // packets holds this tick already, one from the console (below) the next. What a frozen
         // game leaves out is what ServerLevel.tick and Level.tickBlockEntities ask runsNormally()
         // for; a player is no frozen entity (isEntityFrozen), nor is what one rides (tick_steered_frozen).
-        rate_.tick();
-        const bool runs = rate_.runs_normally();
+        // (...and one that nobody is on - Hub::watch_empty - leaves out as much, and its own ticks: a loop of it is there for
+        // what somebody typed.)
+        if (LIKELY(!paused_)) rate_.tick();
+        const bool runs = rate_.runs_normally() && !paused_;
         tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
         tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
         if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
@@ -545,7 +581,8 @@ void Game::run() {
                 static_cast<double>(world_.memory_bytes()) / (1024.0 * 1024.0),
                 static_cast<double>(world_.store().generation() ? world_.store().generation()->kept_bytes() : 0) /
                     (1024.0 * 1024.0),
-                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size(), sent_on_, sent_on_late_);
+                world_.store().generation() ? world_.store().generation()->running() : 0u, dozing_.size(), sent_on_,
+                sent_on_late_);
             busy_ns = worst_ns = track_ns = move_ns = flush_ns = block_ns = sent_bytes = 0;
         }
 
@@ -563,9 +600,10 @@ void Game::run() {
             else if (now - next > base::kNsPerSec)
                 next = now;  // fell more than a second behind: do not try to replay the backlog
         }
-        led_ = (rate_.frozen || rate_.sprinting()) && !stop_requested_;
+        led_ = (rate_.frozen || rate_.sprinting() || paused_) && !stop_requested_;
         if (UNLIKELY(led_)) {
             await_begin(due);
+            if (UNLIKELY(paused_)) next = base::now_ns();  // (that was no tick that took long: nothing is made up for)
         } else if (due) {
             // Until the next tick. What the workers finish meanwhile is taken as it comes: a chunk
             // that is made in stages goes on to its next stage now, not a tick later - which would
@@ -667,6 +705,13 @@ void Game::read_mail() {
                       case MailKind::kBar: hear_bar(bytes); break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
+                      case MailKind::kPause:
+                          paused_ = !bytes.empty() && bytes[0] != 0;
+                          if (paused_)
+                              save_all_ = true;
+                          else
+                              look_at_the_date();  // (it may be another day by now)
+                          break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
                       default: break;
@@ -691,7 +736,13 @@ void Game::await_start() {
 // This loop is over, and the next begins when the hub says so. What the workers finish before
 // it is due is taken as it comes, as in a loop that waits by itself.
 void Game::await_begin(u64 due_ns) {
-    box_.send_as(kHub, MailKind::kLoopEnded, LoopEnded{due_ns});
+    const bool busy = UNLIKELY(paused_) && unsettled();
+    // (Nobody is on, and nothing goes on: what is kept here to be quick with the next one is not worth keeping.)
+    if (UNLIKELY(paused_) && !busy) {
+        world_.shrink();
+        pool_.drop();
+    }
+    box_.send_as(kHub, MailKind::kLoopEnded, LoopEnded{due_ns, busy});
     box_.flush();
     base::Bell& bell = box_.bell();
     for (;;) {
@@ -702,10 +753,23 @@ void Game::await_begin(u64 due_ns) {
             workers_.poll(due_ns);
             continue;
         }
-        bell.sleep(seen, now < due_ns ? due_ns - now : 250 * base::kNsPerMs);
+        // (That this loop has ended may stand behind more than the hub's ring had room for: what this loop said is flushed until
+        // the hub has all of it, or it would never hear that, and begin nobody.)
+        bell.sleep(seen, box_.before_sleep(now < due_ns       ? due_ns - now
+                                           : paused_ && !busy ? base::Bell::kUntilRung
+                                                              : 250 * base::kNsPerMs));
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);  // (what this game mails from here on is this loop's)
+}
+
+// Something is under way here that a later loop has to go on with - a chunk is asked for or is being written, a line waits for
+// its answer, somebody waits for a place: a server that nobody is on loops for it until it is done (Hub::sleeps).
+bool Game::unsettled() {
+    return workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ || save_now_ ||
+           !console_lines_.empty() || !errands_in_.empty() || !held_.empty() || !reports_.empty() || !notes_in_.empty() ||
+           !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
+           !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr;
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -738,7 +802,7 @@ void Game::stop_with_the_hub() {
         read_mail();
         say_too_late();
         if (hub_last_) break;
-        bell.sleep(seen, 50 * base::kNsPerMs);
+        bell.sleep(seen, box_.before_sleep(50 * base::kNsPerMs));
     }
     for (const auto& t : arrivals_) turn_away(*t, kServerStops);
     arrivals_.clear();
@@ -885,8 +949,11 @@ void Game::admit_arrivals() {
 // waits). It is nobody's player meanwhile: whom the hub wants out - its profile logs in once more, is banned -, and one whose
 // connection is gone, waits for nothing, and admit lets go of it (PrepareSpawnTask.close; handleConfigurationFinished asks
 // whether it may be here behind that task, and nobody ever hears that it was).
+// So does one whose file has it in a dimension that this server leaves out (begin_at_spawn).
 bool Game::newcomer_waits(Traveller& t) {
-    if (t.has_file || t.closed || t.strays.full || t.found || !t.kicks.empty() || routed_.gone(t.conn)) return false;
+    if ((t.has_file && LIKELY(there_.has(player_dimension(t.file)))) || t.closed || t.strays.full || t.found ||
+        !t.kicks.empty() || routed_.gone(t.conn))
+        return false;
     double at[3];
     if (!find_spawn_place(t.arrival.search, world_begins(), at)) return true;
     t.found = true;
@@ -967,6 +1034,7 @@ void Game::admit(Traveller& t) {
     if (t.strays.full || kept.full) return turn_away(t, {});     // it sent more than is kept for one who is no player yet
     if (!known) return turn_away(t, "multiplayer.disconnect.generic");
     DCHECK(has_data || t.found);
+    if (has_data && UNLIKELY(!there_.has(data.dimension))) begin_at_spawn(data, info.name, t.placed);
     finish_join(t, info, has_data ? &data : nullptr);
     // What it sent before it was a player here, in the order it sent it: what the hub read of it,
     // then what this game did.
@@ -1152,6 +1220,32 @@ void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
     if (joining) ents_.attrs.set_base(slot, entity::attr::kMovementSpeed, static_cast<double>(0.1f));
 }
 
+// It was in a dimension that this server leaves out (elaine.json), and the hub has sent it here: it stands where a newcomer does,
+// with all it has, and with what it rode. That is where it is from now on - its file says so when it is written -, also when the
+// server has that dimension again. What was about the place it was in is over: how it fell, the pearls it had in the air there.
+// (Its own place to come back to stays its own, wherever that is: respawn.)
+// In vanilla it would stand in the spawn's level at the numbers it had in the other, whatever is there - PrepareSpawnTask.start:
+// "loadedPosition.position().map(CompletableFuture::completedFuture).orElseGet(...)".
+void Game::begin_at_spawn(PlayerData& d, const std::string& name, const Placed& at) {
+    const u32 left = d.dimension;
+    const std::string_view was = kDimensions[left].name;
+    LOG_INFO("%s was in %.*s, which this server leaves out: it comes to the world's spawn", name.c_str(),
+             static_cast<int>(was.size()), was.data());
+    d.dimension = static_cast<u8>(dimension_);
+    d.x = at.x, d.y = at.y, d.z = at.z;
+    d.yaw = world_spawn_.yaw, d.pitch = world_spawn_.pitch;
+    d.on_ground = d.glides = false;
+    d.fall_distance = 0;
+    d.sleep_counter = 0;
+    d.pearls.clear();
+    d.has_raid_omen_at = false;
+    d.left_for_nether = d.thrown_at = d.impulse = {};
+    d.impulse_grace = 0;
+    d.moved = true;
+    // (That one's clock stands where it stood when the world was last written with it, which was as this file was or behind it.)
+    d.ahead = static_cast<i64>(time_) - info_.kept.game_time(left);
+}
+
 // `saved`: what is kept of this player from its last visit, null for a first one.
 void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     const u32 ri = t.conn.reactor, seat = t.seat;
@@ -1300,10 +1394,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
     // (MinecraftServer.levelKeys: every level there is, in the order they were made.)
     std::string_view dims[kDimensionCount];
-    for (u32 d = 0; d < kDimensionCount; ++d) dims[d] = kDimensions[d].name;
+    usize levels = 0;
+    for (const u32 d : there_) dims[levels++] = kDimensions[d].name;
     cb::Login login{};
     login.entity_id = ents_.net_id(pi);
-    login.dimensions = dims;
+    login.dimensions = {dims, levels};
     login.max_players = s_.max_players;
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
@@ -1382,7 +1477,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     p.menu.send_all(out(pi), p.threshold);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
     // PrepareSpawnTask.Ready.spawn, behind placeNewPlayer: what it rode is there again, and it rides that.
-    if (saved && UNLIKELY(!saved->vehicle.empty())) bring_vehicle(pi, saved->vehicle);
+    if (saved && UNLIKELY(!saved->vehicle.empty())) {
+        Placed at;
+        at.x = x, at.y = y, at.z = z, at.yaw = yaw, at.pitch = pitch;
+        bring_vehicle(pi, saved->vehicle, saved->moved ? &at : nullptr, saved->ahead);
+    }
 }
 
 // What a player's file, or a player that comes from another dimension, has with it as what it rides (PlayerData::vehicle), with
@@ -1401,10 +1500,11 @@ u32 Game::make_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 a
 }
 
 // ServerPlayer.loadAndSpawnParentVehicle. One that is in the world already - of a file older than the chunk that kept it - is
-// that one, and its rider is on its feet ("!serverLevel.addWithUUID(e) ? null : e").
-void Game::bring_vehicle(u32 pi, std::span<const u8> kept) {
+// that one, and its rider is on its feet ("!serverLevel.addWithUUID(e) ? null : e"). `at`: where it is, if that is not where it
+// was (begin_at_spawn).
+void Game::bring_vehicle(u32 pi, std::span<const u8> kept, const Placed* at, i64 ahead) {
     Uuid attach{};
-    const u32 slot = make_vehicle(pi, kept, nullptr, 0, attach);
+    const u32 slot = make_vehicle(pi, kept, at, ahead, attach);
     if (slot == kNone) return;
     std::vector<u32> all;
     group_of(slot, all);
@@ -1476,10 +1576,12 @@ void Game::respawn(u32 pi) {
         if (!mark_leaving(pi, dimension, arrival)) wait_to_respawn(pi);
     };
     if (UNLIKELY(dirty_[pi] & kLeaving)) return;  // (on its way already: asked twice in one loop)
-    const u32 spawn_dimension = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
-    if (players_[pi].respawn.set) {
+    const u32 spawn_dimension = there_.has(world_spawn_.dimension) ? world_spawn_.dimension : kOverworldDimension;
+    // ("if (respawnLevel != null && respawnConfig != null)": one that is in a dimension the server leaves out is no place, and is
+    // kept - createDefault, which says of nothing that it is missing.)
+    if (players_[pi].respawn.set && there_.has(players_[pi].respawn.dimension)) {
         const u32 in = players_[pi].respawn.dimension;
-        if (in != dimension_ && in < kDimensionCount) return send_on(in, Arrival::kRespawn);
+        if (in != dimension_) return send_on(in, Arrival::kRespawn);
         if (!respawn_chunks_ready(players_[pi].respawn.pos)) return wait_to_respawn(pi);
         // (PlayerList.respawn: "if (!missingRespawnBlock) copyRespawnPosition" - a place that is none is forgotten.)
         placed = find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch);

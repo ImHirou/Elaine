@@ -54,3 +54,25 @@ noise, or void), `structures` - the list the world was made with, the nether's a
 `nether_and_end`: the nether and the end have their terrain. Absent, they are the void - a world from before they were
 made here, an imported one, one made with `generate-nether-and-end=false` - and stay it: nothing turns it on for a
 world that is there, whose chunks would end at a wall of what came later.
+
+**What is of a dimension that the server leaves out** (`dimensions.nether`, `dimensions.end`) nobody opens, and it stays as it is: its directory; what
+`world.json` has of it, which the hub writes again as it read it (`time.games`, `world_border`; the world's spawn, if that lies there:
+`WorldInfo::spawn_elsewhere`, until somebody sets another; the overworld begins meanwhile where a new one would, and one over nothing - an import -
+where its files have the nearest chunk to stand on: `Game::find_spawn_in_files`). Of a dimension that has never run `time.games` says nothing, and it begins at the overworld's
+time when it first does. Its clock is the server's, runs on, and is the overworld's to keep (`clock_owner`). Its maps are the overworld's to keep
+(`MapData::shows`): nobody draws on them and no player is on them, for nobody is there; a banner that is clicked and a frame mark them, as they mark a map of any
+dimension in vanilla; and their files say whose they are. A player whose file names it is put at the world's spawn
+as it joins (`Game::begin_at_spawn`), and its next file says that. The place a player comes back to is kept whatever it names.
+
+**A world that is not written** (`WorldInfo::writes`, `saving.world`): everything is read as ever, and whatever would write asks first. The ways to the disk are
+few, and each knows by itself: `world::ChunkStore` keeps what is saved as bytes in memory, from which the chunk is read when it is asked for again - the
+last 256 MB of them (`kMostKept`): of chunks that were changed or made since, and of every one that has anybody in it -, and opens no file for writing; a game's `Files` drops what it is given; the hub writes neither `world.json` nor
+`scoreboard.bin`; `open_world` makes no directory and imports nothing. What is added there that writes by another way asks `Game::keeps_world` or
+`WorldInfo::writes`. `session.lock` is held shared (`base::lock_file`): any number of such servers at once, and none that writes, whose region files would
+change under what the others know of them. (Where there is none it is not made, and the log says that nobody holds the world. `world.json` could not stand
+in: who writes it puts another file in its place, and a lock goes with the file.) What is kept of players has a `session.lock` of its own in `playerstate/`,
+which whoever keeps it holds alone (`WorldInfo::players_lock_fd`): one owner of a file, and of two servers the second is refused. Without `saving.players` there is no `player_dir`, and nothing of a player is read or written, as in a world that
+is not kept at all (`dims_two_servers_run_one_world_and_write_nothing`).
+
+**What is written beside a file on its way into its place** is this process's own (`temporary_name`: the process's number is in it), so that two servers that write
+one file - the lists of who may come in, where they share a directory - leave one or the other, never half of each.

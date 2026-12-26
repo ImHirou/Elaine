@@ -114,7 +114,8 @@ class Server:
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
-                "session-server": "http://127.0.0.1:9"}                         # nor what a skin is)
+                "session-server": "http://127.0.0.1:9",                         # nor what a skin is)
+                "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))

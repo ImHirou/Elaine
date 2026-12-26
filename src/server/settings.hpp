@@ -36,6 +36,9 @@ struct Settings {
     // player-idle-timeout: minutes a player may do nothing before it is thrown out; 0 or less: for ever (vanilla's
     // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
     i32 player_idle_timeout = 0;
+    // pause-when-empty-seconds: with nobody on for so long the world is saved and nothing ticks until somebody comes
+    // (Hub::watch_empty); 0 or less: never. (Vanilla's default.)
+    i32 pause_when_empty_seconds = 60;
     u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
     // Is who comes in who it says it is - because this server has asked Mojang, or the proxy in front of it has? Then a name is
     // Mojang's to know (server/names.hpp), and `login` says "onlineMode": without that word a client shows no faces in its list

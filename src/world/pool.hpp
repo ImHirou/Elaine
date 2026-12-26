@@ -33,12 +33,7 @@ class BlockPool {
     explicit BlockPool(u32 block_bytes) { init(block_bytes); }
     BlockPool(const BlockPool&) = delete;
     BlockPool& operator=(const BlockPool&) = delete;
-    ~BlockPool() {
-        for (void* s : slabs_) {
-            WORLD_UNPOISON(s, static_cast<usize>(size_) * per_slab_);
-            base::aligned_delete(s);
-        }
-    }
+    ~BlockPool() { give_back(); }
 
     void init(u32 block_bytes) {
         DCHECK(slabs_.empty() && block_bytes >= sizeof(Node));
@@ -62,6 +57,12 @@ class BlockPool {
         --live_;
     }
 
+    // Its slabs back to where they came from, if no block is in use: of a world that everybody has left. (How many of a slab's
+    // blocks are, nobody counts: it is all of them or none.)
+    void shrink() {
+        if (live_ == 0) give_back();
+    }
+
     u32 block_bytes() const { return size_; }
     usize live() const { return live_; }
     usize reserved_bytes() const { return slabs_.size() * static_cast<usize>(size_) * per_slab_; }
@@ -72,6 +73,14 @@ class BlockPool {
         Node* next;
     };
 
+    void give_back() {
+        for (void* s : slabs_) {
+            WORLD_UNPOISON(s, static_cast<usize>(size_) * per_slab_);
+            base::aligned_delete(s);
+        }
+        slabs_ = {};
+        free_ = nullptr;
+    }
     NOINLINE void refill() {
         u8* slab = static_cast<u8*>(base::aligned_new(64, static_cast<usize>(size_) * per_slab_));
         if (UNLIKELY(!slab)) std::abort();

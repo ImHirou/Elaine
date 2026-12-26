@@ -915,6 +915,7 @@ void Game::map_crafted(ItemStack& stack, bool refused) {
     const i32 x = from.center_x, z = from.center_z;
     const u8 scale = from.scale;
     const bool tracking = from.tracking, unlimited = from.unlimited;
+    const u8 shows = from.shows;
     u32 id;
     if (how == 0) {  // MapPostProcessing.LOCK
         id = new_map(x, z, scale);
@@ -930,6 +931,7 @@ void Game::map_crafted(ItemStack& stack, bool refused) {
     }
     maps_[id]->tracking = tracking;
     maps_[id]->unlimited = unlimited;
+    maps_[id]->shows = shows;
     ItemStack made = map_stack(id, stack.patch());
     if (!made.empty()) {
         made.set_count(count);
@@ -955,7 +957,7 @@ void Game::load_maps() {
     const i32 last_map = shared_.last_map();
     std::error_code ec;
     const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
-    std::filesystem::create_directories(dir, ec);
+    if (info_.writes) std::filesystem::create_directories(dir, ec);
     std::vector<u8> bytes(kLargestMapFile + 1);
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         const std::string name = entry.path().filename().string();
@@ -971,10 +973,12 @@ void Game::load_maps() {
         if (!f) continue;
         // (Its head says whose it is: the rest of another dimension's map is that one's game's to read.)
         usize n = std::fread(bytes.data(), 1, kMapHead, f);
+        // (One of a dimension that the server leaves out is the overworld's to keep: MapData::shows.)
         const u32 whose = map_dimension({bytes.data(), n});
-        if (whose == dimension_) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
+        const bool left_out = dimension_ == kOverworldDimension && whose != kDimensionCount && !there_.has(whose);
+        if (whose == dimension_ || left_out) n += std::fread(bytes.data() + n, 1, bytes.size() - n, f);
         std::fclose(f);
-        if (whose != dimension_ && whose != kDimensionCount) {
+        if (whose != dimension_ && whose != kDimensionCount && !left_out) {
             maps_elsewhere_ = true;  // (its players may carry one: tick_maps)
             continue;
         }
@@ -986,6 +990,7 @@ void Game::load_maps() {
             continue;
         }
         maps_told_ = true;
+        if (UNLIKELY(left_out)) map->shows = static_cast<u8>(whose);
         const usize at = static_cast<usize>(id);
         if (maps_.size() <= at) maps_.resize(at + 1);
         maps_[at] = std::move(map);
@@ -994,12 +999,12 @@ void Game::load_maps() {
 
 // The maps that changed since they were written, to their files (through a worker: server/save/files.hpp).
 void Game::save_maps() {
-    if (info_.dir.empty()) return;
+    if (!keeps_world()) return;
     std::vector<u8> bytes;
     for (u32 id = 0; id < maps_.size(); ++id) {
         MapData* map = maps_[id].get();
         if (!map || !map->unsaved || map->foreign) continue;
-        write_map(*map, dimension_, bytes);
+        write_map(*map, map->shows == MapData::kHere ? dimension_ : map->shows, bytes);
         files_.write(info_.dir + "/maps/" + std::to_string(id) + ".bin", bytes);
         map->unsaved = false;
     }
@@ -1058,7 +1063,7 @@ void Game::carry_map(u32 pi, MapData::Holder& own, const ItemStack& stack, u32 i
     }
     // "if (otherPlayer.level().dimension() == this.dimension && this.trackingPosition)"
     const auto put_on = [&](MapData::Holder& h, u32 row) {
-        if (map.tracking)
+        if (map.tracking && LIKELY(map.shows == MapData::kHere))
             map.add_decoration(player_mark(), h.key, ents_.x[row], ents_.z[row],
                                map_rotation(static_cast<double>(ents_.yaw[row])), &h.mark);
     };
@@ -1206,7 +1211,8 @@ void Game::tick_maps(u32 pi) {
             continue;
         }
         carry_map(pi, *own, stack, id, hides);
-        if (!map.locked && (i == inv.selected || i == inv::kOffhand)) draw_map(pi, map, *map.find_holder(p.uuid, p.map_at[i]));
+        if (!map.locked && LIKELY(map.shows == MapData::kHere) && (i == inv.selected || i == inv::kOffhand))
+            draw_map(pi, map, *map.find_holder(p.uuid, p.map_at[i]));
     }
     if (UNLIKELY(!p.lodestones_sought.empty())) forget_lodestones(p);
     if (!any) return;

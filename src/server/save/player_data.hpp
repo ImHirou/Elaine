@@ -168,6 +168,10 @@ struct PlayerData {
     std::vector<std::string> tags;
     // ServerPlayer.postEffects: none where the file says nothing of them (of a version before 20).
     std::vector<std::string> post_effects;
+    // (Not in the file.) It is not where the file has it, but in another dimension, and so is what it came on: whose clock is so
+    // far ahead of the one that wrote the file (Game::begin_at_spawn).
+    bool moved = false;
+    i64 ahead = 0;
 };
 
 namespace record {
