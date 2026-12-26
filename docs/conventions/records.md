@@ -169,7 +169,8 @@ are, the namespace `advancement` beside it says, by their numbers.
 
 **Where this differs from vanilla**: the children of an advancement go by their ids - where each lies in the tree (`TreeNodePosition`), and in which order
 `from` and `through` come to them. In vanilla they lie in a set by their addresses, in another order each time the server starts. **Left out**: loot and functions
-as rewards, for no advancement has them as long as there is no data pack but vanilla's; `PlayerAdvancements.reload`, for there is no `/reload`.
+as rewards, for no advancement has them as long as those of a data pack are not read (`data-packs.md`). `PlayerAdvancements.reload` - a `/reload` - is `save` and `load` of a player's own (`Game::Packs::tell`), and comes only where the
+packs have changed what advancements there are: `data-packs.md`, "What a client is told".
 
 Tests: `tests/unit/records/advancements_test.cpp` (the tables by hand from the JSON, the packets, progress against a model, its order against one
 of Java's map), `scenarios/advancements.py`; against vanilla `records_probe.py -k advancements`: `advancement_table` holds each of the 1866 to the real server's, field by

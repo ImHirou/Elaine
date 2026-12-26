@@ -38,6 +38,7 @@
 #include "server/commands/storages.hpp"
 #include "server/login/services_keys.hpp"
 #include "server/names.hpp"
+#include "server/packs/timers.hpp"
 #include "server/profiles.hpp"
 #include "server/records/scoreboard.hpp"
 #include "server/save/world_info.hpp"
@@ -57,6 +58,7 @@ class Shared {
           map_starts_(kept.map_starts),
           stopwatches_(kept.stopwatches) {
         for (u32 i = 0; i < sequences_.size(); ++i) by_name_.emplace(sequences_[i].name, i);
+        timers_.load(kept.scheduled, kept.time.game_time);
     }
     Shared(const Shared&) = delete;
     Shared& operator=(const Shared&) = delete;
@@ -153,11 +155,14 @@ class Shared {
     // The stopwatches of `/stopwatch`, behind a mutex of their own.
     Stopwatches& stopwatches() { return stopwatches_; }
 
+    // What `/schedule` has put off, behind a mutex of its own.
+    TimerQueue& timers() { return timers_; }
     // The tags of `/data ... storage`, behind a mutex of their own (docs/conventions/commands.md, "/data").
     Storages& storages() { return storages_; }
 
     // What world.json keeps of it, as it is now: for the hub, which writes the file.
     void copy_to(WorldKept& out) {
+        out.scheduled = timers_.all();
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         out.sequences = sequences_;
         out.sequence_seeds = sequence_seeds_;
@@ -188,6 +193,7 @@ class Shared {
     ServicesKeys services_keys_;
     Stopwatches stopwatches_;
     Storages storages_;
+    TimerQueue timers_;
     Profiles profiles_{names_};  // (behind the names, which its threads write)
 };
 

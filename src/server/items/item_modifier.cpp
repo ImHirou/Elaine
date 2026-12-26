@@ -1262,7 +1262,8 @@ bool fields_of(LootReading& r, nbt::Tag in, std::string_view type, const std::st
         if (seed && !seed.numeric()) return r.no("Not a number: seed");
         if (table.type != nbt::kString) return r.no("Only names of loot tables are supported");  // ID_ONLY_CODEC
         const std::string its = loot_name(table);
-        if (its.empty() || (r.known && !named_loot_table(r.known, its))) return r.no("Unknown loot table '" + its + "'");
+        if (its.empty() || (r.known && !loot_name_there(r.known, LootRegistry::kTable, its)))
+            return r.no("Unknown loot table '" + its + "'");
         return read_value(r, component::kContainerLoot, "a loot table", out.bytes, [&](nbt::Writer& w) {
             w.root(nbt::kCompound);
             w.put_string("loot_table", its);

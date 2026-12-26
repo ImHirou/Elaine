@@ -154,6 +154,9 @@ struct Game::Tables {
     // ---- /loot and /compute (server/commands/loot.cpp)
     static i32 loot(cmd::Invocation& in);
     static i32 compute(cmd::Invocation& in);
+    // ...and what `/data modify ... compute` puts there: an int or a float, as a tag (type, payload). False: Invocation::fail has
+    // said why not.
+    static bool computed(cmd::Invocation& in, base::ByteBuf& out);
     // What `/loot` drops, for a line that several games carry out (Game::line_stacks), and by which table it says it was.
     static bool drops(cmd::Invocation& in, std::vector<ItemStack>& out, std::string& table);
     static bool pack_drops(cmd::Invocation& in, std::vector<u8>& out);
@@ -176,6 +179,8 @@ struct Game::Tables {
         static bool container(cmd::Invocation& in, proto::BlockPos pos);  // BlockItemAccessor.getContainer, of a target
         static i32 say(cmd::Invocation& in, u32 n, text::Text single, std::string_view multiple, const std::string* table);
     };
+
+    static bool compute_from(cmd::Invocation& in, Asked& asked);
 
     friend struct TableWaits;
     struct Waiting;

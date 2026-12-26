@@ -469,6 +469,67 @@ TEST(DataPath, FindsInATreeWhatItFindsInBytes) {
     }
 }
 
+// A copy that may be so long and no longer, behind what the buffer has already; ~0 is no end.
+TEST(DataPath, WritesNoMoreThanItMay) {
+    const Snbt root("{a:'0123456789',b:[1,2,3]}");
+    usize weighs = 0;
+    const nbt::Tree tree(root.tag(), weighs);
+    base::ByteBuf whole;
+    tree.write(whole);
+    for (const usize before : {0, 1, 100})
+        for (const usize most :
+             {usize{0}, usize{whole.len} - 1, usize{whole.len}, usize{whole.len} + 1, ~usize{0} - 1, ~usize{0}}) {
+            base::ByteBuf out;
+            for (usize i = 0; i < before; ++i) out.append("x", 1);
+            EXPECT_EQ(tree.write(out, most), most >= whole.len) << before << " " << most;
+            if (most >= whole.len) {
+                EXPECT_EQ(std::string(out.data + before, out.data + out.len), std::string(whole.data, whole.data + whole.len));
+            }
+            out.clear();
+            for (usize i = 0; i < before; ++i) out.append("x", 1);
+            EXPECT_EQ(tree.write_shown(out, most), most >= whole.len) << before << " " << most;
+        }
+}
+
+// What is read out of a tag is a copy, and may go into the same one: into what it was read from, beside it, over what holds it.
+TEST(DataPath, IsSourceAndTargetAtOnce) {
+    const auto from_itself = [](std::string_view root, std::string_view source, std::string_view target, auto&& run) {
+        const Snbt r(root);
+        Changed c(r.tag());
+        std::vector<nbt::Spot> spots;
+        std::deque<nbt::Tree> loose;
+        std::string_view missing;
+        EXPECT_TRUE(nbt::find(path(source), c.tree, spots, loose, missing)) << source;
+        // As Game::DataAccess::read copies them: a list, each wrapped.
+        base::ByteBuf bytes;
+        nbt::Writer w(bytes);
+        w.root(nbt::kList);
+        w.begin_list(nbt::kCompound, static_cast<u32>(spots.size()));
+        for (const nbt::Spot& s : spots) {
+            w.entry(s.tag->type(), {});
+            EXPECT_TRUE(s.tag->write(bytes, ~usize{0}));
+            w.end_compound();
+        }
+        nbt::Doc doc;
+        EXPECT_EQ(doc.parse({bytes.data, bytes.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        std::vector<nbt::Tag> tags;
+        for (const nbt::Tag t : doc.root().elements()) tags.push_back(t);
+        EXPECT_EQ(tags.size(), spots.size());
+        return outcome(c, run(c.edit, path(target), tags));
+    };
+    const auto sets = [](Edit& e, const nbt::Path& p, const std::vector<nbt::Tag>& tags) { return e.set(p, tags.back()); };
+    const auto appends = [](Edit& e, const nbt::Path& p, const std::vector<nbt::Tag>& tags) { return e.insert(p, -1, tags); };
+    const auto merges = [](Edit& e, const nbt::Path& p, const std::vector<nbt::Tag>& tags) { return e.merge(p, tags); };
+    EXPECT_EQ(from_itself("{b:{c:[1,2]}}", "b.c[-1]", "e.f", sets), "1 {b:{c:[1,2]},e:{f:2}}");
+    EXPECT_EQ(from_itself("{b:{c:[1,2]}}", "b.c", "b", sets), "1 {b:[1,2]}");                      // over what holds it
+    EXPECT_EQ(from_itself("{b:{c:[1,2]}}", "b", "b.c", sets), "1 {b:{c:{c:[1,2]}}}");              // into itself
+    EXPECT_EQ(from_itself("{b:{c:[1,2]}}", "{}", "b.c[0]", sets), "1 {b:{c:[{b:{c:[1,2]}},2]}}");  // all of it, deep in it
+    EXPECT_EQ(from_itself("{l:[{s:1}]}", "l[]", "l", appends), "1 {l:[{s:1},{s:1}]}");
+    EXPECT_EQ(from_itself("{l:[1,{s:1},'x']}", "l[]", "l", appends), "1 {l:[1,{s:1},\"x\",1,{s:1},\"x\"]}");
+    EXPECT_EQ(from_itself("{l:[I;1,2]}", "l[]", "l", appends), "1 {l:[I;1,2,1,2]}");
+    EXPECT_EQ(from_itself("{a:{b:{x:1}}}", "a", "a.b", merges), "1 {a:{b:{b:{x:1},x:1}}}");
+}
+
 // ---------------------------------------------------------------------------- storages
 
 struct Stored {

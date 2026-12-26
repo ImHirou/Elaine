@@ -222,6 +222,8 @@ class Game {
     // The command tree: where a command is added (server/commands/command.hpp says how). Players are
     // sent the tree again at the end of the tick in which it changed.
     cmd::Registry& commands() { return commands_; }
+    // The server's own commands, into any registry: a function of a data pack is held against one before a game has it.
+    static void fill_commands(cmd::Registry& r);
 
     // One mob's tick, to its mind (server/mobs/goals.hpp): what a goal - the server's, later a plugin's - works on.
     struct MobTick;
@@ -246,6 +248,7 @@ class Game {
     struct Structures;  // a structure template in the live world (server/structures.hpp)
     struct Locator;     // the locator bar, and /waypoint (server/locator.hpp)
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
+    struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -301,6 +304,8 @@ class Game {
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
         std::array<double, 3> awaited{};  // awaitingPositionFromClient: where that put it, and it is once it has answered
+        u32 awaiting_since = 0;           // awaitingTeleportTime, of its `ticks`: asked again twenty later (Game::awaits_answer)
+        u64 awaiting_loop = kNever;  // ...and in which loop of the server's it was asked: none hears of it before that is over
         // The view distance its client has asked for since its view was last looked at (kViewBehind); 0: none.
         u8 view_asked = 0;
         bool keepalive_pending = false;
@@ -538,9 +543,19 @@ class Game {
         u32 support_sent = 0;  // lastSupportedBlocksSend, of its `ticks` (Game::send_support_blocks)
         // "receivedMovePacketCount - knownMovePacketCount": its movement packets since that tick, as far as a byte counts.
         u8 moves = 0;
-        // It moved too quickly: when the log last said so, and how often it did since (Game::moved_too_quickly).
-        u64 quick_said = kNever;
-        u32 quick_unsaid = 0;
+        // It moved too quickly, or wrongly - itself or what it steers -: when the log last said so, and how often it did since
+        // (Game::may_say).
+        struct Said {
+            u64 at = kNever;
+            u32 unsaid = 0;
+        } quick_said, wrong_said;
+        // clientIsFloating and aboveGroundTickCount: by its client's last word it hangs in the air, and for so many ticks it has
+        // - and clientVehicleIsFloating, aboveGroundVehicleTickCount, of what it steers (Game::tick_aloft).
+        struct Aloft {
+            bool floats = false, vehicle_floats = false;
+            i32 ticks = 0, vehicle_ticks = 0;
+            bool any() const { return floats || vehicle_floats || (ticks | vehicle_ticks) != 0; }
+        } aloft;
         // The server's part in how it goes, beside what its client says: what its own travel goes by (phys::player_tick), but
         // for its velocity, which is the entity table's like anybody's (Entity.deltaMovement).
         phys::OwnWay own;
@@ -592,6 +607,7 @@ class Game {
         i64 shouldered_at = 0;
         // ---- what is kept of what it did (server/records/records.hpp), whatever becomes of its body.
         Records records;
+        packs::Parts packs_told;  // what its client was last told of the packs (Packs::tell_some)
         // ...and what it is in the middle of, of which a trigger asks how far it went (Game::Tracks: server/records/tracks.hpp).
         Deeds deeds;
         // The triggers something of its advancements still listens to: a bit a trigger::Trigger (Game::Criteria::heard). Written
@@ -606,6 +622,11 @@ class Game {
     // What of it no file holds, on its way to the game it goes to: the Player as it was - moved, without a
     // stack (item::Patches is a thread's: its inventory is in the file, and comes out of it there) - and what
     // the tables beside it held.
+    struct WaitingLine {
+        std::string line;
+        std::shared_ptr<const chat::SignedArguments> signing;  // cmd::Source's
+        u64 until_ms = 0;                                      // Packs::Line's
+    };
     struct Crossing final : Parcel {
         Player player;
         // Its connection's: the view it asked for, what its client was sent of the chat, what of that it
@@ -644,7 +665,8 @@ class Game {
         // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
         u8 portal = 0;
         i32 portal_time = 0;
-        Player::Use used;  // (Departure::used)
+        Player::Use used;                  // (Departure::used)
+        std::vector<WaitingLine> waiting;  // what it typed behind a `/reload` (Packs::send_along)
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -1029,7 +1051,7 @@ class Game {
     void tick_players();
     void update_swimming(u32 pi);
     void update_pose(u32 pi);
-    bool fits(u32 pi, float height) const;
+    bool fits(u32 pi, float height);
     world::Aabb touch_area(u32 pi) const;  // Player.aiStep: where the items, the arrows and the orbs lie that it touches
 
     // ---- the inventory (server/items/inventory_actions.cpp)
@@ -1652,7 +1674,7 @@ class Game {
     void grow_up_due();
     bool growing_up_ = false;  // ...is making somebody grown up, whose tick that ends is still to come
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
-    bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
+    bool find_free_position(const double centre[3], const double reach[3], const double size[3], world::Who who, double to[3]);
     bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
     struct GrowingUp {
         u64 at;  // entity::Cold::grows_entered: when it is grown, as it was as this was entered (it may have waited since)
@@ -2605,6 +2627,7 @@ class Game {
     void dismount_location(u32 vehicle, u32 row, double at[3]);
     double floor_height(proto::BlockPos at, bool climbs = false) const;
     bool can_dismount_to(u32 row, const double at[3], u32 pose, float width = 0.0f) const;
+    world::Who who_asks(u32 row) const;
     void dismount_to(u32 row, const double at[3]);  // dismountTo: a player's client is told, and its rotation kept
     // The tick of who sits on something is its vehicle's to begin (ServerLevel.tickPassenger): behind the vehicle's own, in
     // order. `slot`: a vehicle that has had its tick.
@@ -5715,6 +5738,16 @@ class Game {
     void reset_position(u32 pi);
     void go_back(u32 pi);
     bool moved_too_quickly(u32 pi, const double to[3]);
+    bool may_say(Player::Said& said, std::string& more);
+    void say_moved(u32 pi, Player::Said& said, const char* how);
+    void say_moved(u32 pi, Player::Said& said, const char* how, double x, double y, double z);
+    bool awaits_answer(u32 pi);
+    void put_back(u32 pi, const phys::Motion& goes, const double from[3], bool up_or_down, bool jumped, bool sprinting);
+    void pay_jump(u32 pi, bool sprinting);
+    void came_down(u32 pi);
+    bool floats(u32 pi, double up, bool stood, bool glides);
+    double gravity_of(u32 row) const;
+    void tick_aloft();
     // ...and whoever else sleeps: a villager, and what a tag says does.
     double sleep_height(proto::BlockPos at) const;
     bool put_to_bed(u32 row, proto::BlockPos bed);
@@ -6245,6 +6278,8 @@ class Game {
     Shared& shared_;
     // What the data packs hold, as this game has it: never null, and another after a reload (docs/conventions/data-packs.md).
     std::shared_ptr<const packs::Library> library_ = std::make_shared<const packs::Library>();
+    std::unique_ptr<Packs> packs_;
+    bool functions_tick_ = false;  // there is something for Packs::tick to run in the next tick
     // Who pays for what a line, a text or a draw asks of the packs' and the jar's conditions, numbers and tables (Tables::Line,
     // Tables::Asked): null while nothing asks.
     LootWork* loot_work_ = nullptr;

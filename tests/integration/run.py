@@ -20,6 +20,7 @@ import dis
 import gc
 import hashlib
 import http.server
+import importlib.machinery
 import itertools
 import json
 import math
@@ -41,6 +42,8 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plat  # noqa: E402
 plat.utf8_mode()  # (before mcproto reads the generated headers)
+if not plat.WINDOWS:
+    import resource     # (--costs)
 import mcproto as mc  # noqa: E402
 from mcproto import Client, META, varint  # noqa: E402
 
@@ -64,6 +67,7 @@ def test(fn=None, *, slow=False, alone=False, heavy=False, **server_args):
 # and the servers bind with SO_REUSEPORT: both would start, and share the connections. A port is
 # therefore claimed by a file in a directory the runs share before it is used.
 PORT_CLAIMS = os.environ.get("MC_TEST_PORT_CLAIMS")
+COSTS = None        # --costs: the file each scenario writes its line to
 
 
 def free_port() -> int:
@@ -84,6 +88,47 @@ def free_port() -> int:
 # for ticks, not for seconds - settle() and the rest count pongs - so five times the rate is a fifth of
 # the waiting. One that measures the server's ticks, or times what it does by the clock, asks for 20.
 TICK_RATE = 100
+
+
+class Costs:
+    """What a scenario takes of the processor, in seconds (--costs): each of its servers until it listens, while it is used, and from
+    the asking it to stop to its end - all threads, the kernel's part with them -, and the client. A scenario is a process of its
+    own (in_a_fork): what the system counts of that, and of the children it has waited for, is the scenario's."""
+    counted: "Costs | None" = None
+
+    def __init__(self):
+        self.began, self.servers, self.started, self.used, self.stopped = time.time(), 0, 0.0, 0.0, 0.0
+
+    @staticmethod
+    def of(pid: int) -> float:
+        """What a process has had so far (clock_getcpuclockid)."""
+        return time.clock_gettime((~pid << 3) | 2)
+
+    @staticmethod
+    def of_children() -> float:
+        r = resource.getrusage(resource.RUSAGE_CHILDREN)
+        return r.ru_utime + r.ru_stime
+
+    def write(self, path: str, preset: str, name: str) -> None:
+        me, its = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+        self.used = its.ru_utime + its.ru_stime - self.started - self.stopped       # (with those that ended by themselves)
+        with open(path, "a") as f:      # (one line, one write: the scenarios beside this one write there too)
+            f.write(json.dumps({"preset": preset, "name": name, "wall": time.time() - self.began, "servers": self.servers,
+                                "started": self.started, "used": self.used, "stopped": self.stopped,
+                                "client": me.ru_utime + me.ru_stime, "system": me.ru_stime + its.ru_stime, "megabytes": its.ru_maxrss >> 10}) + "\n")
+
+    @staticmethod
+    def report(path: str) -> None:
+        with open(path) as f:
+            rows = [json.loads(line) for line in f]
+        cost = lambda r: r["started"] + r["used"] + r["stopped"] + r["client"]      # noqa: E731
+        print(f"{'seconds of a core':18}{'runs':>6}{'all':>8}{'started':>9}{'used':>8}{'stopped':>9}{'client':>8}{'(system)':>10}{'wall':>8}{'MB each':>9}")
+        for preset in sorted({r["preset"] for r in rows}):
+            of = [r for r in rows if r["preset"] == preset]
+            total = lambda key: sum(r[key] for r in of)         # noqa: E731, B023
+            print(f"{preset:18}{len(of):6}{sum(map(cost, of)):8.0f}{total('started'):9.0f}{total('used'):8.0f}{total('stopped'):9.0f}{total('client'):8.0f}"
+                  f"{total('system'):10.0f}{total('wall'):8.0f}{total('megabytes') / len(of):9.0f}")
+            print("    the dearest: " + ", ".join(f"{r['name']} {cost(r):.1f}" for r in sorted(of, key=cost, reverse=True)[:12]))
 
 
 class Server:
@@ -113,6 +158,7 @@ class Server:
                 "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
                 "tick-rate": TICK_RATE, "difficulty": "normal",     # (where a hit is what its source says it is: the default is easy)
                 "natural-health-regeneration": "false", "spawn-mobs": "false", "respawn-radius": 0,
+                "allow-flight": "true",     # (the test client has no weight: @test(allow_flight="false"), of who is to be put out for it)
                 "white-list": "false", "profile-server": "http://127.0.0.1:9",  # (nobody of Mojang's is asked who has a name,
                 "session-server": "http://127.0.0.1:9",                         # nor what a skin is,
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
@@ -153,6 +199,7 @@ class Server:
                     self.stop()
                     raise RuntimeError("server did not start listening")
                 time.sleep(0.002)
+        self.cost = Costs.of(self.proc.pid) if Costs.counted else 0.0
         if begins:
             self.wait_log("the world begins at", timeout=180)
 
@@ -202,6 +249,9 @@ class Server:
 
     def stop(self) -> int:
         if self.proc.poll() is None:
+            costs = Costs.counted
+            if costs:
+                so_far, others = Costs.of(self.proc.pid), Costs.of_children()
             plat.ask_stop(self.proc)
             try:
                 # (As long as a client waits for a silent server: a world of thirty megabytes of signs took five seconds to
@@ -210,6 +260,11 @@ class Server:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+            if costs:
+                costs.servers += 1
+                costs.started += self.cost
+                costs.used += so_far - self.cost
+                costs.stopped += Costs.of_children() - others - so_far
         if self.proc.stdin:
             self.proc.stdin.close()
         if self.own_lists:
@@ -17294,7 +17349,7 @@ def said_one(c: Client, line: str, ticks: int = 3) -> dict:
     return got[0]
 
 
-def come_back(c: Client) -> dict:
+def come_back(c: Client, view: int = 2) -> dict:
     """The death screen's button (client_command: PERFORM_RESPAWN) and what answers it, up to the
     chunks of the new level: the packets that are not the model's, in order, and the teleport."""
     before = len(c.respawns)
@@ -17319,7 +17374,7 @@ def come_back(c: Client) -> dict:
         else:
             assert name == "set_default_spawn_position", f"unexpected {name} as a player comes back"
     assert len(c.respawns) == before + 1
-    c.sync_chunks(2)
+    c.sync_chunks(view)
     c.send("move_player_status_only", b"\x00")
     return {"order": order, "teleport": tp}
 
@@ -19704,8 +19759,8 @@ def a_player_falls_off_a_ladder():
         settle(a, b)
 
         # A fall that is not over goes with who leaves: five blocks of it, ended when it is back.
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 6, 3.5, 0))
-        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 1, 3.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 6, 9.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 9.5, by + 1, 9.5, 0))
         settle(a, b)
         b.close()
         settle(a, ticks=6)
@@ -19713,7 +19768,7 @@ def a_player_falls_off_a_ladder():
         join(c, "Bob")
         c.send("player_loaded")
         settle(a, c, ticks=6)
-        c.send("move_player_pos", struct.pack(">dddB", 3.5, by, 3.5, 1))
+        c.send("move_player_pos", struct.pack(">dddB", 9.5, by, 9.5, 1))
         settle(a, c)
         assert c.health == 17.0, c.health            # six blocks in all: three points
     finally:
@@ -20786,7 +20841,7 @@ def entity_tags():
         before = len(a.entities)
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
-        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{sprite:"x"}}')
+        got = run_command(a, 'summon pig 8.5 -60 14.5 {CustomName:{text:"x",shadow_color:[0.5f,0.5f,0.5f,1.0f]}}')
         assert got["said"] == [failure("Names with parts of a text this server does not read are not supported by this server yet")], got
         settle(a)
         assert len(a.entities) == before
@@ -29875,7 +29930,10 @@ def in_a_fork(job: tuple[str, str], out, claims: str, keep_log: bool, label: str
         os.dup2(out.fileno(), 1)
         os.dup2(out.fileno(), 2)
         (fn, sargs), = ((fn, sargs) for fn, _, _, sargs in TESTS if fn.__name__ == job[1])
+        Costs.counted = Costs() if COSTS else None
         code = 0 if run_one(fn, sargs, keep_log, label) else 1
+        if COSTS:
+            Costs.counted.write(COSTS, os.path.basename(os.path.dirname(job[0])), job[1])
     except BaseException:  # noqa: BLE001 (whatever it was: this process goes no further than its scenario)
         traceback.print_exc()
     finally:
@@ -29931,6 +29989,26 @@ def forked(jobs: list[tuple[str, str]], at_once: int, claims: str, keep_log: boo
         waiting.close()
 
 
+def read_ahead(exe: str) -> None:
+    """What every client is sent alike - the registries, the tags, the tree of commands, as anybody has it and as an operator - read by
+    this process, which the scenarios are forks of (mc.read_once): of the 48 ms of a core that a client took to join and to become an
+    operator that was 40, and a full run has four thousand of them. Where there is no such server there is nothing read ahead: what is
+    wrong with it the scenarios say."""
+    srv = None
+    try:
+        srv = Server(exe)
+        c = srv.client()
+        join(c, "Ahead")
+        make_op(srv, c, "Ahead")
+        c.close()
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        if srv:
+            srv.stop()
+            os.unlink(srv.log.name)
+
+
 LONGEST = 900       # seconds a scenario may take
 HEAVY_WEIGHS = 3    # a scenario that waits for ticks takes a third of a thread of the machine, a heavy one a whole one (2026-12-26)
 
@@ -29968,6 +30046,8 @@ def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: 
 
     try:
         if hasattr(os, "fork") and hasattr(os, "pidfd_open") and not plat.AS_WINDOWS:
+            if len(pool) > 8:
+                read_ahead(pool[0][0])
             gc.collect()
             gc.freeze()         # (nobody looks through what they all share, and so nobody has a copy of it)
             forked(pool, jobs, claims, keep_log, label, report, frozenset(heavy))
@@ -52902,7 +52982,7 @@ def a_creaking_and_its_heart_are_kept_across_a_restart():
 
 
 def main() -> int:
-    global EXE
+    global EXE, COSTS
     ap = argparse.ArgumentParser()
     ap.add_argument("exe", nargs="+", help="the server binary; several are tested side by side, in one pool")
     ap.add_argument("-k", action="append", default=[], help="only tests whose name contains this (may be given more than once)")
@@ -52911,6 +52991,8 @@ def main() -> int:
     ap.add_argument("-q", action="store_true", help="print only what failed, and the last line")
     ap.add_argument("--slow", action="store_true", help="include tests that wait on real timers")
     ap.add_argument("--keep-log", action="store_true")
+    ap.add_argument("--costs", nargs="?", const="", metavar="FILE",
+                    help="with -j: say at the end what the processor's time went to; FILE: a line of JSON a scenario, too")
     ap.add_argument("--one", help=argparse.SUPPRESS)    # (a scenario by its whole name: what -j starts)
     ap.add_argument("--label", default="", help=argparse.SUPPRESS)  # (...and what it says before that name)
     args = ap.parse_args()
@@ -52971,7 +53053,14 @@ def main() -> int:
         pool = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if apart != "alone" or jobs == 1), key=longest_first)
         heavy = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "heavy" and jobs > 1), key=longest_first)
         alone = [(exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "alone" and jobs > 1]
+        if args.costs is not None:
+            COSTS = args.costs or os.path.join(tempfile.gettempdir(), f"costs-{os.getpid()}.jsonl")
+            open(COSTS, "w").close()
         failed, took = run_apart(pool, heavy, alone, jobs, args.q, args.keep_log, label)
+        if COSTS:
+            Costs.report(COSTS)
+            if not args.costs:
+                os.unlink(COSTS)
     else:
         EXE = exes[0]
         failed, took = [], {}
@@ -53008,8 +53097,8 @@ def main() -> int:
 SCENARIOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scenarios")
 for _name in sorted(os.listdir(SCENARIOS)):
     if _name.endswith(".py"):
-        with open(os.path.join(SCENARIOS, _name)) as _f:
-            _code = compile(_f.read(), os.path.join(SCENARIOS, _name), "exec")
+        # (compiled once and kept, as a module's is: all of them are a second)
+        _code = importlib.machinery.SourceFileLoader("scenarios." + _name[:-3], os.path.join(SCENARIOS, _name)).get_code("scenarios." + _name[:-3])
         # (One that takes a name again would have it changed for whoever used it before - a helper of the same name in two files.)
         _again = set(_code.co_names) & globals().keys() & {_i.argval for _i in dis.get_instructions(_code) if _i.opname == "STORE_NAME"}
         _again = {_n for _n in _again if not isinstance(globals()[_n], type(os))}      # (a module is the same one however often it is imported)

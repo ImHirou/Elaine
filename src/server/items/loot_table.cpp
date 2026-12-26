@@ -113,7 +113,8 @@ bool read_loot_table(LootReading& r, nbt::Tag tag, LootTable& out) {
     if (tag.type == nbt::kString) {
         out.name = loot_name(tag);
         if (out.name.empty()) return r.no("Not a loot table");
-        return !r.known || named_loot_table(r.known, out.name) || r.no("Unknown loot table '" + out.name + "'");
+        return !r.known || loot_name_there(r.known, LootRegistry::kTable, out.name) ||
+               r.no("Unknown loot table '" + out.name + "'");
     }
     if (tag.type != nbt::kCompound) return r.no("Not a loot table");
     // ("lenientOptionalFieldOf": one that is none of LootContextParamSets is as good as none)

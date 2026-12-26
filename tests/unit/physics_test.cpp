@@ -1030,7 +1030,8 @@ TEST(Physics, WhoWatchesGoesNowhereByItself) {
     const double from[3] = {8.5, -50.0, 9.5};
     m.pos[0] = 11.5;
     phys::Movement leg;
-    phys::player_moved(w, player, m, body, own, from, false, 0.0f, leg);
+    phys::Checked check;
+    phys::player_moved(w, player, m, body, own, from, false, 0.0f, leg, check);
     for (u32 a = 0; a < 3; ++a) EXPECT_EQ(own.at[a], m.pos[a]) << a;
 }
 

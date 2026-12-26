@@ -16,6 +16,7 @@
 #include "server/custom_click.hpp"
 #include "server/locator.hpp"
 #include "server/mobs/goals.hpp"
+#include "server/packs/packs.hpp"
 #include "server/records/criteria.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
@@ -344,6 +345,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
     init_commands();
+    Packs::begin(*this);
 }
 
 Game::~Game() {
@@ -433,6 +435,8 @@ void Game::run() {
         // what somebody typed.)
         if (LIKELY(!paused_)) rate_.tick();
         const bool runs = rate_.runs_normally() && !paused_;
+        // MinecraftServer.tickChildren begins with "getFunctions().tick()": what the packs' `load` and `tick` name.
+        if (UNLIKELY(functions_tick_) && runs) Packs::tick(*this);
         tick_clocks(runs);                // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
         tend_world_spawn();               // ...then updateEffectiveRespawnData, and the level
         if (LIKELY(runs)) tick_border();  // ServerLevel.tick begins with it: getWorldBorder().tick()
@@ -446,6 +450,9 @@ void Game::run() {
             // (ServerChunkCache.tickChunks) the random ticks.
             world_.set_time(++time_);
             handling_tick_ = true;
+            // (tickTime ends with it: "this.server.getScheduledEvents().tick(this.server, time)" - of the one level whose time it
+            // is.)
+            if (dimension_ == kOverworldDimension && shared_.timers().due(static_cast<i64>(time_))) Packs::tick_timers(*this);
             run_block_ticks();
             // (By the option world.fluids nothing flows: what asked for its tick waits for it, in its chunk's file too.)
             if (LIKELY(has_.fluids)) run_fluid_ticks();
@@ -723,6 +730,8 @@ void Game::read_mail() {
                               save_all_ = true;
                           else
                               look_at_the_date();  // (it may be another day by now)
+                      case MailKind::kPacks:
+                          if (parcel) Packs::hear(*this, static_cast<const PackWord&>(*parcel));
                           break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       case MailKind::kLast: hub_last_ = true; break;
@@ -781,7 +790,8 @@ bool Game::unsettled() {
     return workers_.in_flight() != 0 || world_.store().busy() || world_.loading_count() != 0 || save_all_ ||
            (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !errands_in_.empty() || !held_.empty() ||
            !reports_.empty() || !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() ||
-           !gateway_searches_.empty() || !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr;
+           !gateway_searches_.empty() || !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr ||
+           !packs_->lines.empty();
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
@@ -916,6 +926,9 @@ void Game::turn_away(const Traveller& t, std::string_view key) {
         b->tag = net::buf_tag(owner_);
     }
     post(t.conn.reactor, {t.conn.slot, t.conn.gen, OutKind::SendClose, 0, b});
+    if (t.session)
+        for (const Crossing& c = static_cast<const Crossing&>(*t.session); const WaitingLine& w : c.waiting)
+            LOG_INFO("%s has left, and this is not done: /%s", c.player.name.c_str(), w.line.c_str());
     // One that was a player in another dimension a loop ago has a file that no disk holds: it is written as it
     // left there - it never arrived. (One that joins has what the disk has.)
     std::unique_ptr<Bytes> kept;
@@ -1454,6 +1467,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     send_permission_level(pi);  // its permission level, and the commands it may use
     send_recipe_book(pi);
     if (UNLIKELY(!has_.advancements)) send_no_advancements(pi);
+    p.packs_told = library_->parts;  // (the tags it was told as it was configured)
     send_scoreboard(pi);
     // "Steve joined the game", to those who are here: vanilla says it before the newcomer is
     // one of the players it speaks to.

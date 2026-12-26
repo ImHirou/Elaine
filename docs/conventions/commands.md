@@ -193,6 +193,8 @@ names in it - how many, and of one how much it is, which costs no copy (`Want::k
   looks at; a build at -O3 on a machine that was busy). The save takes them one at a time: whoever wants one meanwhile waits for one to be written (10 ms at 4 MB).
   One weighs at most 16 MiB, all of them 48: ours, and said in words. They are suggested from the namespaces that were asked for since the server began, as
   vanilla opens a namespace's file when it is named.
+- **`modify ... compute`** puts a number there that `/compute` works out (`Game::Tables::computed`, server/commands/loot.cpp): an int or a float, of the context the line names - and
+  nought where `/compute` says that there is no such number (`getInt`, `getFloat`, and not their `Unsafe`). A line that goes to another dimension takes the number along.
 - **An answer that nobody hears is not made** (`Invocation::heard`, vanilla's Supplier): in a function a text of a large tag would cost more than the command.
   What is too large for one message is said to be, in words of ours, and `/data get` has succeeded with its size all the same.
 - **Across dimensions**: `target` is whom the line is about, `source` is only read. An entity that is a source and elsewhere comes as its tag

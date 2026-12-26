@@ -243,19 +243,40 @@ i32 Game::Tables::loot(Invocation& in) {
 
 // ---------------------------------------------------------------------------- /compute
 
-i32 Game::Tables::compute(Invocation& in) {
+// LootContextSources: `default`, `block <computePos>`, `entity <computeTarget>`. (By its arguments: a line of /data has words of
+// that name of its own.)
+bool Game::Tables::compute_from(Invocation& in, Asked& asked) {
     Game& g = in.game;
-    Asked asked(g, kTheLine);
     source_of(asked, in.source);
-    if (in.has("block")) {
+    if (in.value("computePos")) {
         BlockPos pos;
-        if (!Arguments::loaded_pos(in, "computePos", pos)) return 0;
+        if (!Arguments::loaded_pos(in, "computePos", pos)) return false;
         asked.block(pos, g.world_.block(pos.x, pos.y, pos.z));
-    } else if (in.has("entity")) {
+    } else if (in.value("computeTarget")) {
         u32 row;
-        if (!Arguments::entity(in, "computeTarget", row)) return 0;
+        if (!Arguments::entity(in, "computeTarget", row)) return false;
         asked.who(LootTarget::kTargetEntity, row);
     }
+    return true;
+}
+
+// DataCommands.decorateModification, "compute": "IntTag.valueOf(provider.value().getInt(lootContext))", or a FloatTag of getFloat
+// - which are nought where /compute says that there is no such number.
+bool Game::Tables::computed(Invocation& in, base::ByteBuf& out) {
+    Asked asked(in.game, kTheLine);
+    if (!compute_from(in, asked)) return false;
+    const cmd::Value& written = *in.value("provider");
+    nbt::Writer w(out);
+    if (written.type == cmd::Type::kIntProvider)
+        w.root(nbt::kInt), w.put_int(int_of(*written.provider, asked.ctx));
+    else
+        w.root(nbt::kFloat), w.put_float(float_of(*written.provider, asked.ctx));
+    return !asked.ctx.spent() || too_much(in) != 0;
+}
+
+i32 Game::Tables::compute(Invocation& in) {
+    Asked asked(in.game, kTheLine);
+    if (!compute_from(in, asked)) return 0;
     const cmd::Value& written = *in.value("provider");
     const std::string& id = written.text;
     const LootNumber& number = *written.provider;
