@@ -21,7 +21,6 @@
 // which way it grows, how likely, what its other block is - is its block's (BlockInfo::alt, gen_game.GROWING).
 //
 // What is NOT here:
-//   * the game rule spread_vines: vines spread;
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
 #include "server/game.hpp"
 #include "server/items/loot.hpp"
@@ -471,6 +470,7 @@ BlockState Game::vine_for_placement(u32 pi, const sb::UseItemOn& u, const BlockI
 // or - while few vines are near - a vine in the air beside it, on what holds one there. Up: its top, or a
 // vine above with some of its sides. Else down: a vine below with some of its sides.
 void Game::tick_vine(BlockState state, BlockPos pos) {
+    if (!spread_vines_) return;
     if (random_int(4) != 0) return;
     const BlockInfo& info = world::block_info_of(state);
     const u32 faces = vine_faces(state, info);

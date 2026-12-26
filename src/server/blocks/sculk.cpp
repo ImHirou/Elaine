@@ -395,10 +395,11 @@ bool Game::should_drop_experience(u32 row) const {
 }
 
 // LivingEntity.getExperienceReward: a mob's by its kind; a player's seven points a level, a hundred at most -
-// nothing of a spectator (Player.getBaseExperienceReward). No enchantment of the jar changes it.
+// nothing of a spectator, nor while the game rule keep_inventory holds (Player.getBaseExperienceReward). No enchantment of the
+// jar changes it.
 i32 Game::death_experience(u32 row) {
     if (row >= players_.size()) return experience_reward(row);
-    return players_[row].spectator() ? 0 : xp_death_reward(players_[row].xp.level);
+    return keep_inventory_ || players_[row].spectator() ? 0 : xp_death_reward(players_[row].xp.level);
 }
 
 // CatalystListener.handleGameEvent, of ENTITY_DIE (Game::post_game_event: within eight blocks, block to block, and the nearest

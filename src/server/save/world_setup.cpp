@@ -270,6 +270,19 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             out.kept.sequences.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
                                           static_cast<u64>(yyjson_get_sint(lo)), static_cast<u64>(yyjson_get_sint(hi))});
         }
+        if (yyjson_val* seeds = yyjson_obj_get(root, "random_sequence_seeds"); yyjson_is_obj(seeds)) {
+            const auto flag = [&](const char* key) {
+                yyjson_val* v = yyjson_obj_get(seeds, key);
+                return !yyjson_is_bool(v) || yyjson_get_bool(v);
+            };
+            out.kept.sequence_seeds = {static_cast<i32>(yyjson_get_sint(yyjson_obj_get(seeds, "salt"))),
+                                       flag("include_world_seed"), flag("include_sequence_id")};
+        }
+        yyjson_val* ran;
+        yyjson_obj_foreach(yyjson_obj_get(root, "stopwatches"), at, count, name, ran) {
+            if (yyjson_is_int(ran))
+                out.kept.stopwatches.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)), yyjson_get_sint(ran)});
+        }
     }
     yyjson_doc_free(doc);
     return ok;
@@ -402,6 +415,17 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
             yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
         }
+    }
+    if (const SequenceSeeds& s = kept.sequence_seeds; s != SequenceSeeds{}) {  // (as vanilla's file calls them)
+        yyjson_mut_val* seeds = yyjson_mut_obj_add_obj(doc, root, "random_sequence_seeds");
+        yyjson_mut_obj_add_int(doc, seeds, "salt", s.salt);
+        yyjson_mut_obj_add_bool(doc, seeds, "include_world_seed", s.world_seed);
+        yyjson_mut_obj_add_bool(doc, seeds, "include_sequence_id", s.sequence_id);
+    }
+    if (!kept.stopwatches.empty()) {  // (for how many milliseconds each has run)
+        yyjson_mut_val* all = yyjson_mut_obj_add_obj(doc, root, "stopwatches");
+        for (const KeptStopwatch& s : kept.stopwatches)
+            yyjson_mut_obj_add(all, yyjson_mut_strncpy(doc, s.id.data(), s.id.size()), yyjson_mut_sint(doc, s.elapsed_ms));
     }
     if (kept.bars.size() != 0) {  // (each as the tag vanilla keeps of it, in SNBT)
         yyjson_mut_val* bars = yyjson_mut_obj_add_obj(doc, root, "boss_bars");

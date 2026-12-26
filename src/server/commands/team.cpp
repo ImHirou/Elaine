@@ -12,6 +12,7 @@
 #include <algorithm>
 
 #include "server/commands/command.hpp"
+#include "server/commands/lists.hpp"
 #include "server/records/scores.hpp"
 #include "server/records/teams.hpp"
 #include "text/text.hpp"
@@ -28,26 +29,6 @@ Text tr(std::string_view key) { return Text::translatable(key); }
 Text tr(std::string key, std::string_view more) {
     key += more;
     return Text::translatable(key);
-}
-
-// ComponentUtils.formatList: the one, or all of them with grey commas between.
-Text format_list(std::vector<Text> each) {
-    if (each.size() == 1) return std::move(each[0]);
-    Text all;
-    for (usize i = 0; i < each.size(); ++i) {
-        if (i) all.append(Text::literal(", ").color(Color::kGray));
-        all.append(std::move(each[i]));
-    }
-    return all;
-}
-
-// ComponentUtils.formatList(Collection<String>): in the order of the alphabet - String.compareTo, of what is ASCII -, in green.
-Text format_names(std::vector<std::string> names) {
-    std::sort(names.begin(), names.end());
-    std::vector<Text> each;
-    each.reserve(names.size());
-    for (const std::string& name : names) each.push_back(Text::literal(name).color(Color::kGreen));
-    return format_list(std::move(each));
 }
 
 std::vector<u8> encoded(const Text& text) {

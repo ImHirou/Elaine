@@ -345,7 +345,7 @@ bool Game::apply_effect_tick(u32& row, const entity::Effect& e) {
             break;
         }
         case fx::kKindSaturation:  // "if (mob instanceof Player player) player.getFoodData().eat(amplification + 1, 1.0f)"
-            if (row < players_.size()) food_eat(players_[row].food, amplifier + 1, 1.0f);
+            if (row < players_.size() && LIKELY(has_.hunger)) food_eat(players_[row].food, amplifier + 1, 1.0f);
             break;
         case fx::kKindBadOmen: {
             // BadOmenMobEffect, of a player who is no spectator, and not in peace: "if (level.isVillage(blockPosition())) { raid

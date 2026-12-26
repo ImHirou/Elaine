@@ -59,7 +59,7 @@ branch predictors and palettes.
 - Baseline is AVX2 + BMI2 + AES-NI (`-march=x86-64-v3 -maes -mpclmul`): use those intrinsics unguarded. AVX-512/VAES
   code goes under `#if defined(__AVX512F__)` / `__VAES__` next to the AVX2 version, which must remain.
 - **Give vector loops a compile-time width.** With a runtime lane count the compiler keeps the vectors in memory and
-  every round pays a store-forward: `cfb8_encrypt_batch` went from 230 to 358 MB/s (i5-9300H) just by templating the
+  every round pays a store-forward: `Cfb8Lanes::run` (`cfb8_encrypt_batch` then) went from 230 to 358 MB/s (i5-9300H) just by templating the
   kernel on `W` (`run_lanes<8>` in `src/crypto/cfb8.cpp`). Handle remainders with smaller fixed widths.
 - Break dependency chains by interleaving independent streams when one stream is latency-bound (same file).
 - Know the port limit before chasing it: on a core with one AES unit, 8 lanes cannot beat ~10 cycles/byte for

@@ -53,6 +53,10 @@ class Names {
     u64 ask(std::string_view name);
     bool answered(u64 question) const;
 
+    // Somebody else has asked Mojang (server/profiles.hpp), and this is what it says: known from now on, in online mode. (An
+    // offline server's players have other UUIDs than Mojang gave them.)
+    void learnt(const Profile& p);
+
     // PlayerList.placeNewPlayer: "profileCache.get(id)", then "profileCache.add(gameProfile)". The name it was known by until
     // now, its own where it was not.
     std::string joined(const Uuid& who, const std::string& name);

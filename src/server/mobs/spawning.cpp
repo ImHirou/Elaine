@@ -140,7 +140,7 @@ const sp::List* Game::spawns_at(const world::Chunk& c, u32 category, BlockPos po
 
 // DistanceManager.addPlayer / removePlayer (Game::move_simulation's caller): the chunks within eight of the
 // chunk a player is in are where mobs spawn, and their number is what the caps are measured by. (Every
-// player counts, a spectator too: the game rule spectators_generate_chunks is not built, and is true.)
+// player counts for whom chunks are loaded: a spectator by the game rule spectators_generate_chunks.)
 void Game::move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz) {
     if (had && has && old_cx == cx && old_cz == cz) return;
     const auto in = [](i32 x, i32 z, i32 mx, i32 mz) {
@@ -234,6 +234,10 @@ void Game::tick_spawning() {
     build_spawn_grid();
     count_inhabited();
     if (!spawn_mobs_) return;
+    // (By the option mobs.spawn_every only every so manieth tick has a round of it.)
+    const Options& how = s_.options;
+    const u64 every = static_cast<u64>(how.mobs.spawn_every);
+    if (UNLIKELY(every != 1) && time_ % every != 0) return;
     // NaturalSpawner.createState: what there is of each category - of everything but a mob that is to stay
     // (isPersistenceRequired; requiresCustomPersistence: one that rides, one on a lead, an enderman that carries a block, a
     // raider of a raid). Counted, not kept: a tag makes a mob persistent, and takes it back, wherever it likes.
@@ -250,15 +254,27 @@ void Game::tick_spawning() {
     for (u32 row = np; row < n; ++row) ++counts[category_of(row)];
     // NaturalSpawner.getFilteredSpawningCategories: no enemy where the rules keep them out, what is persistent
     // (the animals) on one tick in four hundred, and nothing that is at its cap - seventy monsters to 289
-    // chunks, as many more or fewer as there are chunks about the players.
+    // chunks, as many more or fewer as there are chunks about the players. (So many by the options mobs.caps, which are
+    // vanilla's unless somebody says otherwise. And of fewer rounds than one a tick the first of each four hundred ticks is that
+    // of the animals.)
+    const u32 most[sp::kCategories] = {static_cast<u32>(how.mobs.caps.monster),
+                                       static_cast<u32>(how.mobs.caps.creature),
+                                       static_cast<u32>(how.mobs.caps.ambient),
+                                       static_cast<u32>(how.mobs.caps.axolotls),
+                                       static_cast<u32>(how.mobs.caps.underground_water_creature),
+                                       static_cast<u32>(how.mobs.caps.water_creature),
+                                       static_cast<u32>(how.mobs.caps.water_ambient),
+                                       0};
+    static_assert(sp::kMonster == 0 && sp::kCreature == 1 && sp::kAmbient == 2 && sp::kAxolotls == 3 &&
+                  sp::kUndergroundWaterCreature == 4 && sp::kWaterCreature == 5 && sp::kWaterAmbient == 6 && sp::kMisc == 7);
     const bool enemies = spawn_enemies_;
-    const bool persistent = time_ % 400 == 0;
+    const bool persistent = time_ % 400 < every;
     u32 open = 0;
     for (u32 c = 0; c < sp::kCategories; ++c) {
         const sp::Category& cat = sp::kCategory[c];
         if (!(spawn_categories_ >> c & 1)) continue;  // (nothing would ever fill it)
         if ((!enemies && !cat.friendly) || (!persistent && cat.persistent)) continue;
-        if (counts[c] >= static_cast<u32>(cat.max) * spawn_area_.size() / kMagicNumber) continue;
+        if (counts[c] >= most[c] * spawn_area_.size() / kMagicNumber) continue;
         open |= 1u << c;
     }
     if (LIKELY(!open)) return;
@@ -303,8 +319,7 @@ void Game::tick_spawning() {
             // SpawnState.canSpawnForCategoryLocal: a player near the chunk who has fewer than a cap of them.
             bool room = false;
             for (u32 i = 0; i < cell.near_count && !room; ++i)
-                room =
-                    spawn_local_[spawn_near_[cell.near_first + i] * sp::kCategories + c] < static_cast<u32>(sp::kCategory[c].max);
+                room = spawn_local_[spawn_near_[cell.near_first + i] * sp::kCategories + c] < most[c];
             if (!room) continue;
             // NaturalSpawner.spawnCategoryForChunk, getRandomPosWithin: a column of the chunk, and a height
             // in it from the bottom of the world to one over its highest block.

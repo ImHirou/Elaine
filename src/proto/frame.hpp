@@ -33,6 +33,10 @@ inline constexpr i32 kNoCompression = -1;
 // marker byte, and must stay below 128).
 inline constexpr usize kShortBody = 126;
 
+// How hard whatever is deflated for a client is pressed: libdeflate's 1 to 12, 4 unless somebody says so - before the first
+// thread that deflates anything is made (the option network.compression_level).
+void set_deflate_level(int level);
+
 // Body reached `threshold`: replace out[mark..] (header + raw body of n bytes) with a compressed frame. False: no frame
 // can hold it, and out[mark..] is gone.
 bool frame_compress(base::ByteBuf& out, u32 mark, u32 n);

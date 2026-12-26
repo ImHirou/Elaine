@@ -37,7 +37,7 @@ tick - lying still, and drawn to a player - what a player that takes one has the
 that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
 inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
 and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
-they face there - on open ground, in a boat's place, on a slab, on water, on and under a roof (vanilla's respawn_radius is 0
+they face there - on open ground, in a boat's place, on a slab, on water, on and under a roof (respawn_radius is 0
 for it, and each world's spawn is given back after) - and another
 dimension (section dimension): `execute in ... run tp`, all a player who goes is told in its order, what the one it
 leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
@@ -2013,14 +2013,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("weather clear 1d", ticks=40)
 
     # ---- the world's spawn: where it is said to be and how one faces there, who is told, where the dead come back.
-    # (A vanilla server puts the dead and the newcomers somewhere ten blocks around it: its rule respawn_radius,
-    # which ours has not, is 0 for this - and the spawn each world had is given back at the end.)
+    # (A server puts the dead and the newcomers somewhere ten blocks around it: the rule respawn_radius is 0 on both for all of a
+    # comparison, compare.py says so - and the spawn each world had is given back at the end.)
     section("spawn")
     if wanted():
         was = next(spawn for name, spawn in reversed(a.log) if name == "set_default_spawn_position")
         r_was = mc.Reader(bytes.fromhex(was))
         world_spawn = (r_was.str(), mc.unpack_block_pos(r_was.u64()), r_was.f32(), r_was.f32())
-        type_on_console("gamerule minecraft:respawn_radius 0")
     run(f"tp @s {home[a]}")
     run(f"tp {name_b} {home[b]}")
     run("tp @s ~ ~ ~ 30 15")
@@ -2052,7 +2051,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("defaultgamemode creative")
     run(f"setblock {ox + 6} {oy + 4} {oz + 2} air")
     if wanted():
-        type_on_console("gamerule minecraft:respawn_radius 10")
         dimension, (x, y, z), yaw, pitch = world_spawn
         type_on_console(f"setworldspawn {x} {y} {z} {yaw!r} {pitch!r}")
 
@@ -2526,11 +2524,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     nx, ny, nz = _nether_spot(origin)
     if wanted():
         # Where the dead come back to: the world's spawn, beside the spot - each world's own is given back afterwards
-        # (and vanilla's respawn_radius is 0 for it: section spawn). Hurt is what stays hurt: no healing by itself.
+        # (and respawn_radius is 0: section spawn). Hurt is what stays hurt: no healing by itself.
         was = next(spawn for name, spawn in reversed(a.log) if name == "set_default_spawn_position")
         r_was = mc.Reader(bytes.fromhex(was))
         world_spawn = (r_was.str(), mc.unpack_block_pos(r_was.u64()), r_was.f32(), r_was.f32())
-        type_on_console("gamerule minecraft:respawn_radius 0")
         type_on_console("difficulty normal")
         type_on_console("gamerule minecraft:natural_health_regeneration false")
     run(f"tp @s {home[a]}")
@@ -2878,7 +2875,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"tp @s {home_a(9)}")
     run("gamemode survival")
     if wanted():
-        type_on_console("gamerule minecraft:respawn_radius 10")
         type_on_console("difficulty peaceful")
         type_on_console("gamerule minecraft:natural_health_regeneration true")
         dimension, (x, y, z), yaw, pitch = world_spawn

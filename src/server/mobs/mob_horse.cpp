@@ -435,14 +435,8 @@ void Game::horse_step(u32 row, ai::Mind& m) {
         trader_llama_step(row, m);
         if (ents_.by_slot(slot) == kNone) return;
     } else if (UNLIKELY(type == entity_type::kSkeletonHorse)) {
-        // SkeletonHorse.aiStep: "if (!isPersistenceRequired() && isTrap() && trapTime++ >= 18000) discard()"
-        SkeletonHorseOwn& s = own<SkeletonHorseOwn>(m, mobs::kClassSkeletonHorse);
-        const entity::Cold* c = ents_.cold(row);
-        if (UNLIKELY(s.trap) && !(c && (c->bits & entity::cold::kPersistent))) {
-            const i32 waited = s.trap_time;
-            s.trap_time = java_add(waited, 1);
-            if (waited >= horses::kTrapTicks) return remove_entity(slot);
-        }
+        skeleton_trap_waits(row, m);
+        if (ents_.by_slot(slot) == kNone) return;
     }
     if (UNLIKELY(h.mouth_counter > 0) && ++h.mouth_counter > kMouthTicks) {
         h.mouth_counter = 0;
@@ -452,6 +446,26 @@ void Game::horse_step(u32 row, ai::Mind& m) {
     h.stand_anim_o = h.stand_anim;
     const bool stands = ents_.horse_flag(row, entity::horse::kStanding);
     if (UNLIKELY(stands || h.stand_anim > 0.0f)) h.stand_anim = horses::next_stand_anim(h.stand_anim, stands);
+}
+
+// SkeletonHorse.aiStep: "if (!isPersistenceRequired() && isTrap() && trapTime++ >= 18000) discard()"
+void Game::skeleton_trap_waits(u32 row, ai::Mind& m) {
+    SkeletonHorseOwn& s = own<SkeletonHorseOwn>(m, mobs::kClassSkeletonHorse);
+    const entity::Cold* c = ents_.cold(row);
+    if (LIKELY(!s.trap) || (c && (c->bits & entity::cold::kPersistent))) return;
+    const i32 waited = s.trap_time;
+    s.trap_time = java_add(waited, 1);
+    if (waited >= horses::kTrapTicks) remove_entity(ents_.slot[row]);
+}
+
+// ...and whether a horse has anything that runs out by itself: a trap, and a trader's llama that nobody has made theirs.
+bool Game::horse_under_way(u32 row, const ai::Mind& m) const {
+    const u32 type = ents_.type[row];
+    if (LIKELY(type != entity_type::kTraderLlama && type != entity_type::kSkeletonHorse)) return false;
+    const entity::Cold* c = ents_.cold(row);
+    if (c && (c->bits & entity::cold::kPersistent)) return false;
+    if (type == entity_type::kSkeletonHorse) return own<SkeletonHorseOwn>(m, mobs::kClassSkeletonHorse).trap;
+    return !ents_.horse_flag(row, entity::horse::kTame) && !(c && (c->bits & entity::cold::kAgeLocked));
 }
 
 // The step it takes with somebody on it, for what is heard of that (AbstractHorse.playStepSound: gallopSoundCounter); nought: it
@@ -869,9 +883,10 @@ u32 Game::make_skeleton_trap(double x, double y, double z) {
 }
 
 // "getGameRules().get(SPAWN_MOBS) && random.nextDouble() < getCurrentDifficultyAt(pos).getEffectiveDifficulty() * 0.01 &&
-// !getBlockState(pos.below()).is(BlockTags.LIGHTNING_RODS)"
+// !getBlockState(pos.below()).is(BlockTags.LIGHTNING_RODS)" (By the option mobs.think no trap would ever spring: there is none.)
 bool Game::skeleton_trap_at(proto::BlockPos pos, bool on_rod) {
-    if (!spawn_mobs_ || !(random_double() < static_cast<double>(effective_difficulty(pos)) * 0.01) || on_rod) return false;
+    if (!spawn_mobs_ || !(random_double() < static_cast<double>(effective_difficulty(pos)) * 0.01) || on_rod || !has_.think)
+        return false;
     make_skeleton_trap(static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z));
     return true;
 }

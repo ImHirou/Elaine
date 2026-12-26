@@ -14,6 +14,7 @@
 #include "item/components.hpp"
 #include "net/reactor.hpp"
 #include "proto/body_limits.hpp"
+#include "proto/frame.hpp"
 #include "proto/gen/current.hpp"
 #include "server/access.hpp"
 #include "server/console.hpp"
@@ -22,6 +23,7 @@
 #include "server/hub.hpp"
 #include "server/login/prelogin.hpp"
 #include "server/mail.hpp"
+#include "server/remote_console.hpp"
 #include "server/save/world_info.hpp"
 #include "server/settings.hpp"
 #include "server/shared.hpp"
@@ -38,6 +40,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
+    proto::set_deflate_level(s.options.network.compression_level);
 
     // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
     // game for each dimension, on a thread of its own. Everything there is one of for each owner is
@@ -63,7 +66,13 @@ int main(int argc, char** argv) {
     std::vector<std::unique_ptr<base::Workers>> workers;  // by owner
     for (u32 owner = 0; owner < kOwners; ++owner)
         workers.push_back(std::make_unique<base::Workers>(pool, owner, &mail.bell(owner)));
-    // Who may come in, before anything that takes long: a list of bans that cannot be read is no server.
+    // Who is in front of the server, and who may come in, before anything that takes long: a list of bans that cannot be read is
+    // no server, and no more is one that would take anybody's word for who he is.
+    server::Proxy proxy;
+    if (!server::open_proxy(s, proxy, err)) {
+        LOG_ERROR("%s", err.c_str());
+        return 1;
+    }
     server::Access access;
     if (!server::load_access(s, access, err)) {
         LOG_ERROR("%s", err.c_str());
@@ -80,13 +89,17 @@ int main(int argc, char** argv) {
     }
     server::Shared shared(world.seed, world.kept);
     server::load_scoreboard(world.dir, shared.scoreboard());
-    shared.names().open(server::AccessFiles(s).names, s.online_mode, s.profile_server);
+    shared.names().open(server::AccessFiles(s).names, s.authenticates(), s.profile_server);
+    shared.profiles().open(s.session_server, s.profile_server);
     shared.door().set(std::make_shared<const server::Door::Snapshot>(server::Door::Snapshot{std::move(access), ops}));
 
     std::atomic<u32> online{0};
     server::Prelogin prelogin(s, online, shared.door());
+    prelogin.stands_behind(proxy);
 
-    if (s.net_threads > net::Reactor::kMaxThreads) {
+    if (s.net_threads == 0) {
+        s.net_threads = std::min(server::net_threads_for(s, processors), net::Reactor::kMaxThreads);
+    } else if (s.net_threads > net::Reactor::kMaxThreads) {
         LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
         s.net_threads = net::Reactor::kMaxThreads;
     }
@@ -99,6 +112,10 @@ int main(int argc, char** argv) {
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
         rc.owners = kOwners;
         rc.play_limits = proto::kPlayBodyLimits;
+        // (Three bytes at the most for each letter of the address, and what stands about it in the packet.)
+        if (proxy.in_the_handshake()) rc.most_handshake = 3 * server::kMostForwardedHost + 32;
+        rc.header_first = proxy.haproxy;
+        rc.most_unsent_in_all /= s.net_threads;  // (what the server keeps for all of its connections, a share to each)
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
         // (A game does not: it reads its ports at the top of every loop.)
@@ -117,15 +134,23 @@ int main(int argc, char** argv) {
             r->run();
         });
     }
-    LOG_INFO("Minecraft %.*s (protocol %d) listening on %s:%u - %s mode, compression %d, %u net thread(s)",
+    std::string mode = s.online_mode ? "online mode" : "OFFLINE mode";
+    if (proxy.mode != server::ProxyMode::kNone)
+        mode = "behind a proxy (" + std::string(server::kProxyModes[s.options.proxy.mode]) +
+               (s.authenticates() ? ")" : ") that is in OFFLINE mode itself");
+    if (proxy.haproxy) mode += ", connections begin with a PROXY header";
+    LOG_INFO("Minecraft %.*s (protocol %d) listening on %s:%u - %s, compression %d, %u net thread(s)",
              static_cast<int>(proto::gen::kVersionName.size()), proto::gen::kVersionName.data(), proto::gen::kProtocolVersion,
-             s.bind_ip.c_str(), s.port, s.online_mode ? "online" : "OFFLINE", s.compression_threshold, s.net_threads);
+             s.bind_ip.c_str(), s.port, mode.c_str(), s.compression_threshold, s.net_threads);
 
     base::set_thread_name("hub");
     {
         server::Console console;
         console.start(&mail.bell(server::kHub));
-        server::Hub hub(s, reactors, mail, online, &console, world, *workers[server::kHub], shared, ops);
+        // RCON and the query: gone when the games and the hub are - whoever typed `/stop` there reads what it said.
+        server::RemoteConsole remote;
+        remote.start(s, &mail.bell(server::kHub));
+        server::Hub hub(s, reactors, mail, online, &console, world, *workers[server::kHub], shared, ops, &remote);
         // A game is made on its own thread - its pools, the first touch of its pages - and never
         // touched by this one.
         std::vector<std::thread> games;

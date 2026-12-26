@@ -65,21 +65,31 @@ class NoiseGenerator final : public world::ChunkGenerator {
 // down, whose upper face is whole, if that ground is no water's bed. `block(x, y, z)`: the blocks, by the same x and z;
 // `min_y`, `height`: the dimension's; `under_ceiling`: where the look begins in one that has a ceiling (its generator's
 // spawn height), and not at its highest block - kNoCeiling, of any other. False: nowhere.
+// `tops`: the highest block of the column that counts for each of two heightmaps, where a chunk has them - in a world that runs
+// it does, and a search over hundreds of columns of an ocean does not walk down from the top of the world three times in each
+// (hundreds of blocks: now some more than the water is deep).
 inline constexpr i32 kNoCeiling = INT32_MIN;
+struct ColumnTops {
+    static constexpr i32 kUnknown = INT32_MIN;
+    i32 motion_blocking = kUnknown, world_surface = kUnknown;
+};
 template <class BlockAt>
-bool spawn_in_column(i32 x, i32 z, i32 min_y, i32 height, i32 under_ceiling, BlockAt&& block, i32& stands) {
+bool spawn_in_column(i32 x, i32 z, i32 min_y, i32 height, i32 under_ceiling, BlockAt&& block, i32& stands, ColumnTops tops = {}) {
     namespace wg = proto::gen::worldgen;
     const i32 top_of_world = min_y + height - 1;
     // ChunkAccess.getHeight of three heightmaps: the highest block that counts for each.
-    const auto highest = [&](u8 bit) {
-        i32 y = top_of_world;
+    const auto highest = [&](u8 bit, i32 y) {
         while (y >= min_y && !(wg::kHeightmaps[block(x, y, z)] & bit)) --y;
         return y;
     };
-    const i32 top = under_ceiling == kNoCeiling ? highest(wg::kMotionBlocking) : under_ceiling;
+    const i32 top = under_ceiling != kNoCeiling                    ? under_ceiling
+                    : tops.motion_blocking != ColumnTops::kUnknown ? tops.motion_blocking
+                                                                   : highest(wg::kMotionBlocking, top_of_world);
     if (top < min_y) return false;
-    const i32 surface = highest(wg::kWorldSurface);
-    if (surface <= top && surface > highest(wg::kOceanFloor)) return false;
+    const i32 surface =
+        tops.world_surface != ColumnTops::kUnknown ? tops.world_surface : highest(wg::kWorldSurface, top_of_world);
+    // (Nothing over the surface counts for the ocean's floor: that is air.)
+    if (surface <= top && surface > highest(wg::kOceanFloor, surface)) return false;
     for (i32 y = top + 1; y >= min_y; --y) {
         const u16 state = y > top_of_world ? world::kAir : block(x, y, z);
         if (world::flags_of(state) & world::state::kHasFluid) return false;

@@ -113,9 +113,15 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     asked->search.y = proto::floor_int(in.source.y);
     asked->search.z = std::clamp(proto::floor_int(in.source.z), -kFarthest, kFarthest);
     asked->began_ns = base::now_ns();
+    if (UNLIKELY(in.wanted)) {
+        while (!asked->search.done) noise_generator_->locate(asked->search);
+        const i32 distance = answer_locating(*asked);
+        in.failed = !asked->search.found;
+        return distance;
+    }
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
-    return 1;
+    return 1;  // (how far off it is nobody knows yet, and nobody asks: Invocation::wanted)
 }
 
 // LocateCommand.locateBiome. `wanted`: a biome, or those of a tag, a bit each; `id`: as it was asked for.
@@ -148,6 +154,12 @@ i32 Game::locate_biome(cmd::Invocation& in, std::string_view id, bool tag, const
     asked->biomes->x = from[0], asked->biomes->y = from[1], asked->biomes->z = from[2];
     asked->biomes->wanted[0] = wanted[0], asked->biomes->wanted[1] = wanted[1];
     asked->began_ns = base::now_ns();
+    if (UNLIKELY(in.wanted)) {  // (as of a structure: at once)
+        while (!asked->biomes->done) noise_generator_->locate_biome(*asked->biomes);
+        const i32 distance = answer_locating(*asked);
+        in.failed = !asked->biomes->found;
+        return distance;
+    }
     locating_.waiting.push_back(std::move(asked));
     if (!locating_.out) send_locating();
     return 1;
@@ -256,8 +268,9 @@ bool Game::forget_map_searches(MapWork& work) {
     return locating_.out && !locating_.waiting.empty() && locating_.waiting.front()->map == &work;
 }
 
-// LocateCommand.showLocateResult, or ERROR_STRUCTURE_NOT_FOUND, ERROR_BIOME_NOT_FOUND.
-void Game::answer_locating(const Locating& l) {
+// LocateCommand.showLocateResult, or ERROR_STRUCTURE_NOT_FOUND, ERROR_BIOME_NOT_FOUND. How far off it is; nought where there is
+// none.
+i32 Game::answer_locating(const Locating& l) {
     const auto took = [&](const std::string& name) {
         LOG_INFO("Locating element %s took %llu ms", name.c_str(),
                  static_cast<unsigned long long>((base::now_ns() - l.began_ns) / 1'000'000));
@@ -266,18 +279,18 @@ void Game::answer_locating(const Locating& l) {
         const worldgen::BiomeSearch& b = *l.biomes;
         if (!b.found) {
             command_failure(l.source, tr("commands.locate.biome.not_found").arg(l.name));
-            return;
+            return 0;
         }
         const std::string which = l.tag ? l.name + " (" + std::string(world::biome_name(b.biome)) + ")" : l.name;
         i32 off = 0;
         command_success(l.source, located_high("commands.locate.biome.success", which, {b.x, b.y, b.z}, b.at, off), false);
         took(which);
-        return;
+        return off;
     }
     const worldgen::Search& s = l.search;
     if (!s.found) {
         command_failure(l.source, tr("commands.locate.structure.not_found").arg(l.name));
-        return;
+        return 0;
     }
     // What was found: the structure asked for, or the tag with the one of it that was found.
     const std::string found = minecraft(worldgen::structure_name(s.structure));
@@ -285,9 +298,18 @@ void Game::answer_locating(const Locating& l) {
     i32 distance = 0;
     command_success(l.source, located("commands.locate.structure.success", name, s.x, s.z, s.at[0], s.at[2], distance), false);
     took(name);
+    return distance;
 }
 
 // The server is closing: what is asked is not answered, and what is out is waited for.
+// The server stops: whoever waits for a place is told that nobody looks for it any more, while it can be told - by another game
+// too.
+void Game::stop_telling_places() {
+    locating_.stopped = true;
+    for (const std::unique_ptr<Locating>& l : locating_.waiting)
+        if (!l->map && !l->found) not_done(l->source, (l->biomes ? "locate biome " : "locate structure ") + l->name);
+}
+
 void Game::stop_locating() {
     locating_.stopped = true;
     while (locating_.out) workers_.drain();

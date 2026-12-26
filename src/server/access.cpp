@@ -84,8 +84,6 @@ bool parse_v6(std::string_view s, u8 (&out)[16]) {
     return at == sizeof out;
 }
 
-constexpr u64 kMapped = 0xFFFFull << 32;  // ::ffff:0:0/96, the lower half
-
 }  // namespace
 
 // ipStringToBytes
@@ -108,7 +106,7 @@ bool parse_address(std::string_view text, Address& out) {
     u8 v4[4];
     if (!colon) {
         if (!dot || percent != std::string_view::npos || !parse_v4(text, v4)) return false;
-        out = {0, kMapped | load_be32(v4)};
+        out = v4_address(load_be32(v4));
         return true;
     }
     std::string s(text.substr(0, percent));

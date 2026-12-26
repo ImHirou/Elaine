@@ -131,8 +131,9 @@ void Reactor::ask_held() {
 }
 
 // A stop and the deadlines can wait a quarter of a second. Who waits for room in a ring cannot, and an owner tells nobody
-// that it has drained: then the loop looks for itself.
+// that it has drained: then the loop looks for itself. And while there is something to encipher it does not sleep at all.
 u32 Reactor::wait_ms() const {
+    if (lanes_.count() != 0 || !little_.empty() || !much_.empty()) return 0;
     bool waits = !held_.empty();
     for (const auto& port : ports_) waits |= !port->backlog.empty();
     return waits ? 5 : 250;
@@ -156,6 +157,13 @@ void Reactor::turn(u64& next_house) {
     if (now >= next_house) {
         housekeeping(now);
         next_house = now + base::kNsPerSec;
+    }
+    // Last: nobody waits for it who is waited for. And an owner that rings meanwhile is heard ahead of the system, which has what
+    // was enciphered to send first: what it posted may be a Route, and it waits for the answer (Game::finish_departures). (That
+    // it has rung stands until the system says so: what is posted from here on is read then.)
+    if (encipher()) {
+        drain_outbox();
+        publish_ports();
     }
 }
 
@@ -277,6 +285,8 @@ void Reactor::adopt(base::Socket fd) {
     c.told_ns = now_ns_;
     c.deadline_ns = base::now_ns() + cfg_.prelogin_timeout_ns;
     set_phase(c, Phase::Handshake);
+    c.max_frame = cfg_.most_handshake;
+    c.header_due = cfg_.header_first;
 
     prepare_socket(fd, c.remote);
     sink_.on_open(*this, c);
@@ -383,7 +393,23 @@ void Reactor::pace(Conn& c) {
     }
 }
 
+// What comes in front of a connection's first frame, for as long as it does; what follows it in the same bytes is read as ever.
+void Reactor::read_header(Conn& c, const u8* data, u32 n) {
+    c.in.append(data, n);
+    const i32 length = sink_.on_header(*this, c, {c.in.data + c.in.rd, c.in.readable()});
+    if (length == 0) return;
+    if (length < 0) {
+        close(c);
+        return;
+    }
+    c.header_due = false;
+    c.in.rd += static_cast<u32>(length);
+    read_kept(c);
+    if (c.held) pace(c);
+}
+
 HOT void Reactor::process(Conn& c, u8* data, u32 n) {
+    if (UNLIKELY(c.header_due)) return read_header(c, data, n);
     if (c.encrypted) c.dec.decrypt(data, n);
 
     // Fast path: no partial frame pending -> parse straight out of the kernel-provided buffer.
@@ -481,7 +507,6 @@ void Reactor::flush_staged(Conn& c) {
     b->tag = kBufOwnerNet;
     c.out.len = 0;
     c.told_ns = now_ns_;
-    if (c.encrypted) c.enc.encrypt(b->data, b->len);
     queue_send(c, b);
 }
 
@@ -492,10 +517,11 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
         c.send_tail->next = b;
     } else {
         c.send_head = b;
-        c.took_ns = now_ns_;
+        c.took_ns = now_ns_, c.went = 0;
     }
     c.send_tail = b;
     c.unsent += b->len;
+    if (!c.encrypted) c.ready += b->len;
     unsent_in_all_ += b->len;
     unsent_[c.slot].store(c.unsent, std::memory_order_relaxed);
     if (UNLIKELY(c.unsent > cfg_.most_unsent) &&
@@ -504,8 +530,73 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
         close(c);
         return;
     }
-    if (!c.send_busy) start_send(c);
+    go_on(c);
     if (UNLIKELY(unsent_in_all_ > cfg_.most_unsent_in_all)) close_who_has_most();
+}
+
+// What is next of what waits to be sent to a connection goes to the system, unless something of it is on its way there: as it is,
+// or through the cipher first. A connection is in a line for the cipher, or in a lane, or has a send out - one of the three -,
+// so its bytes are enciphered in the order in which they were queued, each once: whoever queued them, and however they are cut.
+void Reactor::go_on(Conn& c) {
+    if (c.send_busy || c.in_cipher != Conn::InCipher::kNo || !c.send_head) return;
+    if (c.ready != 0) return start_send(c);
+    const bool much = c.send_head->readable() > kCipherLittle;
+    c.in_cipher = much ? Conn::InCipher::kMuch : Conn::InCipher::kLittle;
+    (much ? much_ : little_).push({c.slot, c.gen});
+}
+
+// The next in line into a lane. A lane is free again as soon as its stream is through, so nobody waits for a longer one beside
+// it; but one that is alone in the end goes at a quarter of the speed (Cfb8Lanes). So who is sent much is begun first, beside
+// each other - and in half of the lanes while there is anybody who is told little: a hundred who join and are sent the ground
+// they stand on do not hold up what four hundred others are told of a tick.
+bool Reactor::fill_lane() {
+    while (!little_.empty() || !much_.empty()) {
+        u32 of_much = 0;
+        for (u32 l = 0; l < lanes_.count(); ++l) of_much += conns_[lanes_[l].who].in_cipher == Conn::InCipher::kMuch;
+        const bool much = !much_.empty() && (of_much < crypto::Cfb8Lanes::kLanes / 2 || little_.empty());
+        const Held h = (much ? much_ : little_).pop();
+        Conn& c = conns_[h.slot];
+        if (UNLIKELY(c.gen != h.gen || c.in_cipher == Conn::InCipher::kNo)) continue;  // it has closed since
+        base::ByteBuf* b = c.send_head;
+        lanes_.add(&c.enc, b->data + b->rd, std::min(b->readable(), kCipherPiece), c.slot);
+        return true;
+    }
+    return false;
+}
+
+// A pass's part of what is to be enciphered. Whoever is through is sent at once: with the next call of the system, which is
+// when this returns. That is after kCipherPass bytes of each, or kCipherSends of them that are through - or sooner, when an
+// owner has rung: true.
+HOT bool Reactor::encipher() {
+    u32 sends = 0;
+    for (u32 left = kCipherPass; left != 0 && sends < kCipherSends;) {
+        while (!lanes_.full() && fill_lane()) {}
+        if (lanes_.count() == 0) return false;
+        left -= static_cast<u32>(lanes_.run(std::min(left, kCipherLook)));
+        for (u32 l = 0; l < lanes_.count();) {
+            const crypto::Cfb8Lanes::Lane& lane = lanes_[l];
+            if (lane.left != 0) {
+                ++l;
+                continue;
+            }
+            Conn& c = conns_[lane.who];
+            c.ready = static_cast<u32>(lane.at - (c.send_head->data + c.send_head->rd));
+            c.in_cipher = Conn::InCipher::kNo;
+            lanes_.drop(l);  // (another has this one now, and is looked at next)
+            start_send(c);
+            ++sends;
+        }
+        if (wake_pending_.load(std::memory_order_acquire)) return true;
+    }
+    return false;
+}
+
+// It closes: what waits for it is not enciphered any more. (In a line it is passed over when its turn comes.)
+void Reactor::leave_cipher(Conn& c) {
+    if (c.in_cipher == Conn::InCipher::kNo) return;
+    c.in_cipher = Conn::InCipher::kNo;
+    for (u32 l = 0; l < lanes_.count(); ++l)
+        if (lanes_[l].who == c.slot) return lanes_.drop(l);
 }
 
 // What waits to be sent to all of them together is more than this server keeps: whoever has the most of it goes.
@@ -529,8 +620,10 @@ void Reactor::on_send(Conn& c, int res) {
         close(c);
         return;
     }
-    c.took_ns = now_ns_;
+    c.went += static_cast<u32>(res);
+    if (c.went >= kSendPiece) c.took_ns = now_ns_, c.went = 0;
     c.unsent -= static_cast<u32>(res);
+    c.ready -= static_cast<u32>(res);
     unsent_in_all_ -= static_cast<u32>(res);
     unsent_[c.slot].store(c.unsent, std::memory_order_relaxed);
     base::ByteBuf* b = c.send_head;
@@ -541,7 +634,7 @@ void Reactor::on_send(Conn& c, int res) {
         recycle(b);
     }
     if (c.send_head)
-        start_send(c);
+        go_on(c);
     else if (c.close_after_send && !c.dirty)
         begin_linger(c);
 }
@@ -559,7 +652,7 @@ void Reactor::recycle(base::ByteBuf* b) {
 // ---------------------------------------------------------------------------- state changes / close
 
 void Reactor::enable_encryption(Conn& c, const u8 key[16]) {
-    flush_staged(c);  // anything staged so far belongs to the plaintext part of the stream
+    flush_staged(c);  // anything staged so far belongs to the plaintext part of the stream, and is queued as such (Conn::ready)
     c.enc.init(key);
     c.dec.init(key);
     c.encrypted = true;
@@ -577,10 +670,7 @@ bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
     std::vector<u8> rec(sizeof(InHeader) + sizeof(JoinTransport) + blob.size());
     if (rec.size() > port.inbound.largest()) return false;
     const InHeader h{c.slot, c.gen, InKind::Join, 0};
-    JoinTransport t;
-    t.enc = c.enc;
-    t.threshold = c.threshold;
-    t.encrypted = c.encrypted ? 1 : 0;
+    const JoinTransport t{c.threshold};
     std::memcpy(rec.data(), &h, sizeof h);
     std::memcpy(rec.data() + sizeof h, &t, sizeof t);
     copy_bytes(rec.data() + sizeof h + sizeof t, blob.data(), blob.size());
@@ -618,8 +708,9 @@ void Reactor::close(Conn& c) {
     if (!c.open || c.fd < 0) return;
     if (!c.closing) {
         c.closing = true;
+        leave_cipher(c);
         unsent_in_all_ -= c.unsent;  // (what waited for it goes with it, as soon as nothing of it is in flight)
-        c.unsent = 0;
+        c.unsent = c.ready = 0;
         unsent_[c.slot].store(0, std::memory_order_relaxed);
         shut(c, true);  // makes the armed recv / in-flight send complete
     }
