@@ -750,7 +750,9 @@ TEST(Worldgen, OneStandsOnTheGroundOfAColumn) {
         const auto counted = [&](i32 x, i32 at, i32 z) { return ++reads, block(x, at, z); };
         const i32 sooner = spawn_in_column(3, 5, kMinY, kHeight, under_ceiling, counted, y = kNowhere, tops) ? y : kNowhere;
         EXPECT_EQ(sooner, found);
-        if (under_ceiling == kNoCeiling) EXPECT_LE(reads, 2 * (tops.world_surface - kMinY + 1) + 2);
+        if (under_ceiling == kNoCeiling) {
+            EXPECT_LE(reads, 2 * (tops.world_surface - kMinY + 1) + 2);
+        }
         return found;
     };
     EXPECT_EQ(stands({}), kNowhere);
