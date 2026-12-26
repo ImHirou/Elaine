@@ -72,6 +72,8 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # online mode, whose a name is that a command names)
                                                            # (`ops-file`: the operators; whitelist.json, banned-players.json,
                                                            # banned-ips.json and usercache.json, in vanilla's formats, lie beside it)
+                                                           # (`allow-flight`: nobody is put out who hangs in the air for eighty ticks;
+                                                           # false unless it is set, as in vanilla)
                                                            # (`enable-rcon`, `rcon.port`, `rcon.password`: a console from outside;
                                                            # `enable-query`, `query.port`: docs/conventions/remote-console.md)
                                                            # its stdin is the console: `op <name>` there makes the first operator

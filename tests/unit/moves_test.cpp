@@ -337,7 +337,8 @@ TEST(Moves, WhatThereIsRoomForIsTheLevelsToSay) {
 // who goes where it is low - under a roof of every shape there is, crawling, crouching where it may, upright again between - is
 // believed.
 TEST_P(Shapes, NobodyWhoStoopsIsPutBack) {
-    const std::vector<BlockState> all = every_shape();
+    std::vector<BlockState> all = every_shape();
+    all.push_back(state_of(kTip));  // (one of the many that have the same number for "moved in its block")
     u32 low = 0;
     for (usize i = GetParam(); i < all.size(); i += 8) {
         Place p;
