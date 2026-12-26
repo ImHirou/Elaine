@@ -17,7 +17,8 @@ using text::Text;
 namespace {
 
 // Vanilla has no bound. All of them go out in one packet, whenever one is added, and into the player's file: here their names
-// come to so many bytes at the most, and one that would be too much is not added.
+// come to so many bytes at the most, each with the comma and the blank that `list` puts between them - all of that is one string,
+// which has no room for more -, and one that would be too much is not added.
 constexpr usize kMostBytes = 1u << 16;
 
 }  // namespace
@@ -68,8 +69,8 @@ Game::Shown::Deed Game::Shown::post_effect(cmd::Invocation& in) {
         deed.each = [&g, changed, &effect](u32 pi) {  // addPostEffect
             std::vector<std::string>& effects = g.players_[pi].post_effects;
             if (std::find(effects.begin(), effects.end(), effect) != effects.end()) return Did::kNothing;
-            usize bytes = effect.size() + 1;
-            for (const std::string& e : effects) bytes += e.size() + 1;
+            usize bytes = effect.size() + 2;
+            for (const std::string& e : effects) bytes += e.size() + 2;
             if (bytes > kMostBytes) return Did::kNothing;
             effects.push_back(effect);
             return changed(pi);
@@ -102,7 +103,7 @@ i32 Game::Shown::post_effects(cmd::Invocation& in, u32 pi) {
     }
     std::string names;
     for (const std::string& e : effects) {
-        if (!names.empty()) names += ',';
+        if (!names.empty()) names += ", ";
         names += e;
     }
     in.success(Text::translatable("commands.posteffect.list.success").arg(in.game.display_name(pi)).arg(n).arg(names), false);

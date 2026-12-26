@@ -207,7 +207,7 @@ def show_post_effects_stay_with_their_player():
         assert b.post_effect_log[-1] == both and a.post_effects == ["a:b/c"], (a.post_effect_log, b.post_effect_log)
         assert b.post_effect_log[told:] in ([both], [both[:1], both]), b.post_effect_log
         assert said_one(a, "posteffect add Bob minecraft:invert") == failure(tr("commands.posteffect.add.failed"))
-        assert said_one(a, "posteffect list Bob") == tr("commands.posteffect.list.success", bob, 2, "minecraft:invert,a:b/c")
+        assert said_one(a, "posteffect list Bob") == tr("commands.posteffect.list.success", bob, 2, "minecraft:invert, a:b/c")
         assert run_command(a, "posteffect list @a")["said"][0] == failure(tr("argument.player.toomany"))
         saved = said_one(a, "data get entity Bob post_effects")
         assert saved["translate"] == "commands.data.entity.query" and _show_words(saved["with"][-1]) == '["minecraft:invert", "a:b/c"]', saved
@@ -327,7 +327,7 @@ def show_no_more_than_a_client_can_take(srv: Server):
         said = said_one(a, "posteffect add Bob " + letter * 32000)
         assert (said == failure(tr("commands.posteffect.add.failed"))) != fits, str(said)[:200]
     said = said_one(a, "posteffect list Bob")
-    assert said["with"][1] == 2 and len(said["with"][2]) == 2 * 32010 + 1, str(said)[:200]
+    assert said["with"][1] == 2 and len(said["with"][2]) == 2 * 32010 + 2, str(said)[:200]
     settle(b)
     assert (len(b.particles), len(b.dialog_log), len(b.title_log)) == (marks[0] + 2, marks[1], marks[2])
     assert [len(e) for e in b.post_effects] == [32010, 32010]

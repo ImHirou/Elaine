@@ -13573,10 +13573,18 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
+PLAYER_VERSION = 20    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+
+
 def player_file(name: str) -> str:
     """The file an offline player's state is kept in: its UUID, dashed."""
     h = mc.offline_uuid(name)
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}.bin"
+
+
+def players_kept(world: str) -> list[str]:
+    """The players' files of a world. (Beside them lies the lock of the server that writes them.)"""
+    return sorted(set(os.listdir(os.path.join(world, "playerstate"))) - {"session.lock"})
 
 
 def as_shown(degrees: float) -> float:
@@ -13715,7 +13723,7 @@ def a_player_comes_back(srv: Server):
     check_join(join(c, "Carol"), "Carol")
     assert c.slots == [None] * 46
     # Bob's file is there; Alice's and Carol's come when they leave, or with the next autosave.
-    assert os.listdir(os.path.join(srv.world, "playerstate")) == [player_file("Bob")]
+    assert players_kept(srv.world) == [player_file("Bob")]
 
 
 @test(gamemode="survival")
@@ -22006,7 +22014,7 @@ def the_world_is_kept():
         assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END][1:] == (0.0, 1.0), (now, clocks)
         assert abs(clocks[THE_END][0] - (now + the_ends)) < ticks_before / 2, (now, the_ends, ticks_before, clocks)
         assert ticks_before <= now <= ticks_before + 400, (ticks_before, now)
-        assert sorted(os.listdir(os.path.join(world, "playerstate"))) == sorted(player_file(n) for n in ("Alice", "Bob"))
+        assert players_kept(world) == sorted(player_file(n) for n in ("Alice", "Bob"))
         # ...and a world is one server's: a second one on it does not start.
         try:
             Server(EXE, world=world)
@@ -22277,7 +22285,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([18, 1]), kept[:2]
+        assert kept[:2] == bytes([PLAYER_VERSION, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -29363,7 +29371,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 18 and kept[1] == 0, kept[:2]
+        assert kept[0] == PLAYER_VERSION and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -29500,7 +29508,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([18, 1])
+            assert f.read(2) == bytes([PLAYER_VERSION, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
