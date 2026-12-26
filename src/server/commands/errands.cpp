@@ -57,10 +57,11 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 const std::string_view name = commands_.node_name(s.node);
                 const bool read = name == "destination" || name == "facingEntity" || name == "cause" || name == "entity" ||
                                   name == "vehicle" || (root == "spectate" && name == "target") || root == "bossbar" ||
-                                  (root == "item" && name == "source");
+                                  ((root == "item" || root == "data") && name == "source");
                 out.push_back({&s.value.selector, s.value.type == cmd::Type::kPlayer || s.value.type == cmd::Type::kPlayers,
                                s.value.type == cmd::Type::kEntity || s.value.type == cmd::Type::kPlayer, !read,
                                root == "bossbar"});
+                out.back().tag = root == "data" && name == "source";
                 if (root == "item" && name == "source")  // (its slots stand behind it)
                     for (usize k = i + 1; k < parsed.steps.size() && !out.back().from; ++k)
                         if (parsed.steps[k].has_value) out.back().from = parsed.steps[k].value.slots.get();
@@ -80,9 +81,12 @@ void Game::selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelect
                 if (s.value.selector.uses_selector || s.value.selector.by_uuid)
                     out.push_back({&s.value.selector, false, false, false, true});
                 break;
-            // ...and those a text shows (Game::Scores::resolve).
+            // ...and those a text shows (Game::Scores::resolve) - or whose data it does: that comes with who they are.
             case cmd::Type::kComponent:
-                for (cmd::MessagePart& part : s.value.parts) out.push_back({&part.selector, false, false, false, true});
+                for (cmd::MessagePart& part : s.value.parts) {
+                    out.push_back({&part.selector, false, false, false, !part.tag});
+                    out.back().tag = part.tag;
+                }
                 break;
             default: break;
         }
@@ -171,13 +175,26 @@ void Game::name_here(const cmd::Selector& sel, const cmd::Source& now, bool play
     for (const u32 slot : slots) out.all.push_back(named(ents_.by_slot(slot)));
 }
 
-// ...for another game, and of whom the line takes stacks what lies in their slots now; nothing at all, not even how many they
+// ...for another game, and of whom the line reads the data (`/data ... from entity`) what they save as, and of whom it takes
+// stacks what lies in their slots now; nothing at all, not even how many they
 // are, of those that are more than one errand brings. (Those of who runs the line - a source's `this` - are not asked for here:
 // where somebody runs it, a line that does is refused.)
 void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedList& out) {
     name_here(*s.sel, now, s.players_only, out);
-    if (!s.from) return;
+    if (!s.from && !s.tag) return;
     usize left = Slots::kMostPacked;
+    if (s.tag) {  // (it is one of them in the end, or an error)
+        constexpr usize kMostOfThem = 256;
+        base::ByteBuf saved;
+        for (usize i = 0; i < std::min(out.all.size(), kMostOfThem); ++i) {
+            saved.clear();
+            save_entity(ents_.by_slot(out.all[i].slot), saved);
+            if (saved.len > left) break;
+            left -= saved.len;
+            out.all[i].stacks.assign(saved.data, saved.data + saved.len);
+        }
+        return;
+    }
     for (cmd::Named& n : out.all) {
         std::vector<ItemStack> stacks;
         Slots::OfEntity its(*this, n.slot);
@@ -187,9 +204,12 @@ void Game::name_here(const LineSelector& s, const cmd::Source& now, cmd::NamedLi
     }
 }
 
-// The line is one that brings stacks from somewhere (`/item ... from`): what a game that has no part in that is told.
+// The line is one that brings stacks, or tags, from somewhere (`/item ... from`, `/data modify ... from`): what a game that has
+// no part in that is told.
 bool Game::brings_stacks(const cmd::Parsed& parsed, usize first) const {
-    if (first >= parsed.steps.size() || commands_.node_name(parsed.steps[first].node) != "item") return false;
+    if (first >= parsed.steps.size()) return false;
+    const std::string_view root = commands_.node_name(parsed.steps[first].node);
+    if (root != "item" && root != "data") return false;
     for (usize i = first; i < parsed.steps.size(); ++i)
         if (parsed.steps[i].has_value && commands_.node_name(parsed.steps[i].node) == "source") return true;
     return false;

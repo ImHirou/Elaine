@@ -1390,6 +1390,40 @@ bool parse_nbt_path(std::string_view line, u32& cursor, nbt::Path& out, Error& e
     return true;
 }
 
+// ---------------------------------------------------------------------------- what a text component is read with
+
+namespace {
+
+// CompilableString.CommandParserHelper: a string that is an argument, and nothing behind it (SelectorContents, NbtContents and
+// its sources: text/component.hpp).
+template <class Read>
+bool whole(std::string_view text, Read&& read) {
+    u32 cursor = 0;
+    Error none;
+    return read(cursor, none) && cursor == text.size();
+}
+[[maybe_unused]] const bool compilers_set =
+    (text::set_compilers(
+         {.selector =
+              [](std::string_view text) {
+                  Selector s;
+                  return whole(text,
+                               [&](u32& at, Error& err) { return parse_selector(text, at, Type::kEntities, true, s, err); });
+              },
+          .path =
+              [](std::string_view text) {
+                  nbt::Path p;
+                  return whole(text, [&](u32& at, Error& err) { return parse_nbt_path(text, at, p, err); });
+              },
+          .position =
+              [](std::string_view text) {
+                  Coordinates c;
+                  return whole(text, [&](u32& at, Error& err) { return parse_coordinates(text, at, Type::kBlockPos, c, err); });
+              }}),
+     true);
+
+}  // namespace
+
 // ---------------------------------------------------------------------------- what a data pack would have, or written out
 
 namespace {

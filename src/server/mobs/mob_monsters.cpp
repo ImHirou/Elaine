@@ -167,6 +167,9 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         if (tag.monster & cold::kBabyZombie) {
             ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: its damage goes with it)
             set_baby_zoglin(row, true);
+        } else if (tag.was_baby) {
+            ents_.make_cold(row).monster |= cold::kBabyZombie;
+            set_baby_zoglin(row, false);
         }
     } else if (is_a(*m, mobs::kClassEndermite)) {
         own<EndermiteOwn>(*m, mobs::kClassEndermite).life = tag.lifetime;

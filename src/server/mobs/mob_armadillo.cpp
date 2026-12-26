@@ -312,14 +312,13 @@ u32 Game::armadillo_state_named(std::string_view name) {
 }
 
 // ...once the entity is what the tag says: "switchToState(...)" - shown, and its count from nought - and the scute's time.
-void Game::armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time) {
+// `entered`: it was not in that state before.
+void Game::armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time, bool entered) {
     ai::Mind* m = mind_of(ents_.slot[row]);
     if (!m || !is_a(*m, mobs::kClassArmadillo)) return;
     ArmadilloOwn& a = own<ArmadilloOwn>(*m, mobs::kClassArmadillo);
-    if (ents_.state(row) != kIdle) {
-        ents_.dirty[row] |= 1u << ed::armadillo::kArmadilloState;
-        a.in_state_ticks = 0;
-    }
+    if (ents_.state(row) != kIdle) ents_.dirty[row] |= 1u << ed::armadillo::kArmadilloState;
+    if (entered) a.in_state_ticks = 0;
     if (has_scute_time) a.scute_time = scute_time;
 }
 

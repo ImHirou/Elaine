@@ -1658,9 +1658,9 @@ void Game::write_saved(u32 row, nbt::Writer& w, u32 depth) {
         put_block_state(w, "BlockState", ents_.block_state[row]);
         w.put_int("Time", f.time);
         w.put_byte("DropItem", f.drop_item);
-        w.put_byte("HurtEntities", 0);
-        w.put_float("FallHurtAmount", 0.0f);
-        w.put_int("FallHurtMax", 40);
+        w.put_byte("HurtEntities", f.hurts);
+        w.put_float("FallHurtAmount", f.damage_per_distance);
+        w.put_int("FallHurtMax", f.damage_max);
         w.put_byte("CancelDrop", f.cancel_drop);
     } else if (slot < orbs_.size() && orbs_[slot].alive) {  // ---- ExperienceOrb
         const Orb& orb = orbs_[slot];

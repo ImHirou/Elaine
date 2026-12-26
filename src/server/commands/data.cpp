@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// /data (net.minecraft.server.commands.data.DataCommands, 26.3): merge, get, modify and remove, of an entity, a block entity and
+// a storage. What each of the three is, read and written, is server/commands/data_access.cpp; what is done to a tag along a path
+// nbt/edit.hpp. docs/conventions/commands.md, "/data".
+//
+// `modify ... compute` is not here: its number is a loot table's (ContextIntProvider, ContextFloatProvider), and those are read
+// by
+// `/compute`'s side of the server.
+#include <algorithm>
+
+#include "nbt/snbt.hpp"
+#include "server/commands/data_access.hpp"
+
+namespace server {
+
+using text::Text;
+
+namespace {
+
+Text tr(std::string_view key) { return Text::translatable(key); }
+
+// A list of these, as ListTag.write writes one: of one type, or - where they are of several - of compounds, in which what is
+// none, and what would be taken for a wrapper, is wrapped.
+void write_list(const std::vector<nbt::Tag>& tags, base::ByteBuf& out) {
+    nbt::Writer w(out);
+    nbt::Type of = tags.empty() ? nbt::kEnd : tags[0].type;
+    for (const nbt::Tag t : tags)
+        if (t.type != of) of = nbt::kCompound;
+    w.root(nbt::kList);
+    w.begin_list(of, static_cast<u32>(tags.size()));
+    for (const nbt::Tag t : tags) {
+        const bool wrap = of == nbt::kCompound && (t.type != nbt::kCompound || t.wrapper());
+        if (wrap) w.entry(t.type, {});
+        w.put_raw(t.bytes());
+        if (wrap) w.end_compound();
+    }
+}
+
+// String.substring of modified UTF-8: a unit of Java's is a sequence of its own there, a half of a pair too.
+std::string_view units(std::string_view s, i32 from, i32 to) {
+    const auto at = [&](i32 unit) {
+        usize i = 0;
+        for (; i < s.size() && unit > 0; --unit) {
+            ++i;
+            while (i < s.size() && (static_cast<u8>(s[i]) & 0xC0) == 0x80) ++i;
+        }
+        return i;
+    };
+    const usize begin = at(from), end = at(to);
+    return s.substr(begin, end - begin);
+}
+
+}  // namespace
+
+// What a modification is made with: views into the one of the others that has them.
+struct Game::DataAccess::Sources {
+    DataRead read;
+    std::vector<u8> given;  // (`value`: the argument's own)
+    base::ByteBuf made;
+    nbt::Doc doc;
+    std::vector<nbt::Tag> tags;
+
+    bool take_list(std::span<const u8> bytes) {
+        tags.clear();
+        if (doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kList)
+            return false;
+        for (const nbt::Tag t : doc.root().elements()) tags.push_back(t);
+        return true;
+    }
+};
+
+// decorateModification: getSingletonSource, resolveSourcePath, stringifyTagList, NbtTagArgument.getNbtTag.
+bool Game::DataAccess::sources(cmd::Invocation& in, At at, Sources& out) {
+    // (The game that read the line has found them for this one.)
+    if (in.stacks) return out.take_list(*in.stacks) || in.fail(Text::literal("What was brought could not be read"));
+    if (in.value("source") == nullptr) {
+        const std::vector<u8>& value = in.value("value")->tag;
+        if (out.doc.parse(value, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+            return in.fail(tr("arguments.nbtpath.too_deep"));
+        out.tags.assign(1, out.doc.root());
+        return true;
+    }
+    DataTarget source;
+    if (!at(in, "source", source, out.read)) return false;
+    Text why;
+    if (!out.read.root && !read(in.game, source, out.read, why)) return in.fail(why);
+    if (const cmd::Value* path = in.value("sourcePath")) {
+        std::string_view missing;
+        if (!nbt::find(path->path, out.read.root, out.tags, missing))
+            return in.fail(tr("arguments.nbtpath.nothing_found").arg(missing));
+    } else {
+        out.tags.assign(1, out.read.root);
+    }
+    if (!in.has("string")) return true;
+    // stringifyTagList: "StringTag.valueOf(stringProcessor.process(getAsText(tag)))", of each
+    nbt::Writer w(out.made);
+    w.root(nbt::kList);
+    w.begin_list(nbt::kString, static_cast<u32>(out.tags.size()));
+    std::string number;
+    for (const nbt::Tag tag : out.tags) {
+        std::string_view text;
+        if (tag.type == nbt::kString) {
+            text = tag.str();
+        } else if (tag.numeric()) {  // "primitiveTag.toString()"
+            number.clear();
+            nbt::print_snbt(tag, number);
+            text = number;
+        } else {
+            return in.fail(tr("commands.data.modify.expected_value").arg(nbt::said_of(tag)));
+        }
+        if (in.value("start")) {
+            // substring: "getOffset(index, length)": from the end if it is below nought; validatedSubstring
+            const i32 length = static_cast<i32>(nbt::utf16_length(text));
+            const auto offset = [&](std::string_view name) {
+                const i32 index = in.integer(name);
+                return index < 0 ? length + index : index;
+            };
+            const i32 start = offset("start"), end = in.value("end") ? offset("end") : length;
+            if (start < 0 || end > length || start > end)
+                return in.fail(tr("commands.data.modify.invalid_substring").arg(start).arg(end));
+            text = units(text, start, end);
+        }
+        w.put_string_raw(text);
+    }
+    return out.take_list({out.made.data, out.made.len});
+}
+
+bool Game::DataAccess::sources(cmd::Invocation& in, At at, std::vector<u8>& out) {
+    Sources found;
+    if (!sources(in, at, found)) return false;
+    base::ByteBuf list;
+    write_list(found.tags, list);
+    if (list.len > Storages::kMostOfOne)
+        return in.fail(Text::literal("What it is to be changed with is too much to bring from one dimension to another"));
+    out.assign(list.data, list.data + list.len);
+    return true;
+}
+
+i32 Game::DataAccess::command(cmd::Invocation& in, At at) {
+    Game& g = in.game;
+    DataTarget target;
+    DataRead unused;
+    Text why;
+    const std::string_view what = in.steps[1].name;
+
+    if (what == "get") {
+        DataRead data;
+        if (!at(in, "target", target, unused)) return 0;
+        if (!read(g, target, data, why)) return in.fail(why);
+        const auto show = [&](nbt::Tag tag) {
+            Text t;
+            if (!printed(g, target, tag, t)) return in.fail(Text::literal("The tag is too large to show"));
+            in.success(t, false);
+            return 1;
+        };
+        const cmd::Value* path = in.value("path");
+        if (!path) return show(data.root);
+        // getSingleTag
+        std::vector<nbt::Tag> found;
+        std::string_view missing;
+        if (!nbt::find(path->path, data.root, found, missing)) return in.fail(tr("arguments.nbtpath.nothing_found").arg(missing));
+        if (found.size() > 1) return in.fail(tr("commands.data.get.multiple"));
+        const nbt::Tag tag = found[0];
+        if (const cmd::Value* scale = in.value("scale")) {  // getNumeric
+            if (!tag.numeric()) return in.fail(tr("commands.data.get.invalid").arg(path->path.text));
+            const i32 result = proto::floor_int(tag.as_double() * scale->number);
+            in.success(scaled(g, target, path->path, scale->number, result), false);
+            return result;
+        }
+        // getData: a number, floored; how many a list, an array or a compound holds; how long a string is.
+        const i32 result = tag.numeric()              ? proto::floor_int(tag.as_double())
+                           : tag.type == nbt::kString ? static_cast<i32>(nbt::utf16_length(tag.str()))
+                                                      : static_cast<i32>(tag.size());
+        show(tag);
+        return in.failed ? 0 : result;
+    }
+
+    Sources source;
+    if (what == "modify" && !sources(in, at, source)) return 0;
+    if (!at(in, "target", target, unused)) return 0;
+    const Text said = target.kind == DataTarget::kEntity ? modified(g, target) : Text();
+    i32 count = 0;
+    bool done;
+    if (what == "merge") {
+        // mergeData: "old.copy().merge(nbt)", of the whole tag: what `{}` leads to.
+        if (source.doc.parse(in.value("nbt")->tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
+            return in.fail(tr("arguments.nbtpath.too_deep"));
+        source.tags.assign(1, source.doc.root());
+        nbt::Path whole;
+        whole.nodes.push_back({nbt::Path::Node::kMatchRoot, {}, 0, {nbt::kCompound, nbt::kEnd}, 0});
+        done = change(g, target, [&](nbt::Edit& e) { return e.merge(whole, source.tags); }, count, why);
+    } else if (what == "remove") {
+        const nbt::Path& path = in.value("path")->path;
+        done = change(g, target, [&](nbt::Edit& e) { return e.remove(path); }, count, why);
+    } else {
+        const nbt::Path& path = in.value("targetPath")->path;
+        const std::string_view how = in.steps[5].name;
+        done = change(
+            g, target,
+            [&](nbt::Edit& e) {
+                if (how == "insert") return e.insert(path, in.integer("index"), source.tags);
+                if (how == "prepend") return e.insert(path, 0, source.tags);
+                if (how == "append") return e.insert(path, -1, source.tags);
+                if (how == "merge") return e.merge(path, source.tags);
+                return e.set(path, source.tags.back());  // "Iterables.getLast(source)"
+            },
+            count, why);
+    }
+    if (!done) return in.fail(why);
+    // (What was changed so that it is no more - an item without a stack - is named as it was.)
+    const bool gone = target.kind == DataTarget::kEntity && g.ents_.by_slot(target.slot) == kNone;
+    in.success(gone ? said : modified(g, target));
+    return count;
+}
+
+}  // namespace server

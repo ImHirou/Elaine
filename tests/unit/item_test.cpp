@@ -576,7 +576,7 @@ TEST(Components, NamesAreTextComponents) {
         EXPECT_EQ(read_value(type, n::root(10, n::compound({n::s("color", "red")}))), Verdict::kMalformed);
         EXPECT_EQ(read_value(type, n::root(8, n::be16(1) + Bytes{0x80})), Verdict::kMalformed);  // not modified UTF-8
         // A component with parts this server does not read, and strings it would not write back as they came.
-        EXPECT_EQ(read_value(type, n::root(10, n::compound({n::s("selector", "@a")}))), Verdict::kUnsupported);
+        EXPECT_EQ(read_value(type, n::root(10, n::compound({n::s("sprite", "x")}))), Verdict::kUnsupported);
         EXPECT_EQ(read_value(type, n::root(8, n::be16(1) + Bytes{0x00})), Verdict::kUnsupported);
     }
     // Nests deeper than vanilla's reader goes.
@@ -602,7 +602,7 @@ TEST(Components, LoreIsAListOfLines) {
     expect_kept(comp::kLore, vi(0), vi(0));
     EXPECT_EQ(read_value(comp::kLore, vi(2) + one), Verdict::kMalformed);  // a line short
     EXPECT_EQ(read_value(comp::kLore, vi(1) + n::root(1, {1})), Verdict::kMalformed);
-    EXPECT_EQ(read_value(comp::kLore, vi(2) + one + n::root(10, n::compound({n::s("nbt", "x")}))), Verdict::kUnsupported);
+    EXPECT_EQ(read_value(comp::kLore, vi(2) + one + n::root(10, n::compound({n::s("sprite", "x")}))), Verdict::kUnsupported);
     Bytes many = vi(257);
     for (int i = 0; i < 257; ++i) many = many + n::root(8, n::str(""));
     EXPECT_EQ(read_value(comp::kLore, many), Verdict::kMalformed);  // ItemLore: at most 256

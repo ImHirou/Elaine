@@ -227,6 +227,11 @@ void Game::set_love_time(u32 row, i32 ticks, const Uuid* cause, bool aged) {
     if (cause) own_.love_cause = *cause, own_.has_cause = true;
 }
 
+void Game::forget_love_cause(u32 row) {
+    if (ai::Mind* m = mind_of(ents_.slot[row]); m && is_a(*m, mobs::kClassAnimal))
+        own<AnimalOwn>(*m, mobs::kClassAnimal).has_cause = false;
+}
+
 // Animal.resetLove
 void Game::reset_love(u32 row) {
     ai::Mind* m = mind_of(ents_.slot[row]);

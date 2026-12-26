@@ -28,6 +28,7 @@
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
@@ -250,6 +251,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         // input.getIntOr("last_hurt_by_player_memory_time", 0)". (Below nought is over, as nought is.)
         out.hurt_by_player.some = uuid_of(tag.get("last_hurt_by_player"), out.hurt_by_player.id);
         out.hurt_by_player_time = std::max(number(tag, "last_hurt_by_player_memory_time", 0), 0);
+        out.hurt_time = short_or(tag, "HurtTime", 0), out.death_time = short_or(tag, "DeathTime", 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
             out.health = health.as_float();
             out.has_health = true;
@@ -386,6 +388,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.villager_settled = tag.get("VillagerData").type == nbt::kCompound || bool_or(tag, "VillagerDataFinalized", false);
     if (const nbt::Tag data = tag.get("VillagerData");
         data.type == nbt::kCompound && entity::villager_data_of(type) != entity::kNoData) {
+        out.has_villager = true;
         const u8 kind = named_entry(data, "type", gen::villager_type::kNames, true);
         const u8 trade = named_entry(data, "profession", gen::villager_profession::kNames, true);
         const nbt::Tag level = data.get("level");
@@ -461,6 +464,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             return false;
         }
         if (const nbt::Tag pose = tag.get("Pose"); pose.type == nbt::kCompound) {
+            out.has_pose = true;
             for (u32 i = 0; i < 6; ++i) {
                 if (!doubles_of(pose.get(kPoseNames[i]), v)) continue;
                 for (double& d : v) {  // Rotations' constructor: "Float.isInfinite(x) || Float.isNaN(x) ? 0.0f : x % 360.0f"
@@ -513,6 +517,12 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             out.has_falling = true;
         }
         out.falling_time = number(tag, "Time", 0);
+        // "defaultHurtEntities = blockState.is(BlockTags.ANVIL); hurtEntities = input.getBooleanOr("HurtEntities",
+        // defaultHurtEntities)"
+        const bool anvil = out.has_falling && world::block_info_of(out.falling).kind == proto::gen::block_kind::kAnvil;
+        out.falling_hurts = bool_or(tag, "HurtEntities", anvil);
+        out.falling_per_distance = float_or(tag, "FallHurtAmount", 0.0f);
+        out.falling_most = number(tag, "FallHurtMax", 40);
         out.drop_item = bool_or(tag, "DropItem", true);
         out.cancel_drop = flag(tag, "CancelDrop");
     } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
@@ -627,6 +637,43 @@ void Game::take_gravity(u32 slot) {
     if (movers_[slot].kind == gp::kMoverArmorStand) movers_[slot].body.no_physics = true;
 }
 
+// Entity.setNoGravity(false), of one that is in the world: what a tag took of it, it has again. (What nothing here moves keeps
+// the flag: that is not vanilla's NoGravity.)
+void Game::give_gravity(u32 slot) {
+    namespace gp = proto::gen::physics;
+    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
+    ents_.set_no_gravity(ents_.by_slot(slot), false);
+    movers_[slot].body.no_gravity = false;
+    if (movers_[slot].kind == gp::kMoverArmorStand) movers_[slot].body.no_physics = false;
+}
+
+// What a tag is the whole of is replaced as one is loaded (apply_entity_tag); what is no tag's - what sticks in it, what its
+// goals and its class show of it, how far it is with what it does - is as it `had` it.
+void Game::keep_untold(const entity::Cold& had, u32 type, EntityTag& t) {
+    entity::Cold& c = t.cold;
+    c.arrows = had.arrows, c.stingers = had.stingers;
+    c.bits |= had.bits & cold::kEffectAmbience;
+    // ("if (input.getBooleanOr("ignited", false)) ignite()": a creeper that is lit no tag puts out.)
+    c.monster |= had.monster & (cold::kAggressive | cold::kIgnited | cold::kSwelling | cold::kClimbing | cold::kConverting |
+                                cold::kCreepy | cold::kStaredAt | cold::kCharged | cold::kStanding);
+    c.horse |= had.horse & (entity::horse::kStanding | entity::horse::kOpenMouth);
+    c.mount |= had.mount & (entity::mount::kDash | entity::mount::kSuffocating);
+    c.boost_time = had.boost_time;
+    c.tongue_target = had.tongue_target;
+    c.drop_seed_at = had.drop_seed_at;
+    if (type == entity_type::kSniffer) c.state = had.state;
+    // "input.read("Pose", ArmorStandPose.CODEC).ifPresent(..)"
+    if (type == entity_type::kArmorStand && !t.has_pose) {
+        c.posed = had.posed;
+        std::copy(&had.pose[0][0], &had.pose[0][0] + 18, &c.pose[0][0]);
+    }
+    // "if (input.getBooleanOr("VillagerDataFinalized", false) || villagerDataOptional.isPresent())": else it is what it was.
+    if (entity::villager_data_of(type) != entity::kNoData && !t.has_villager && !c.villager_settled) {
+        c.villager_type = had.villager_type, c.villager_profession = had.villager_profession;
+        c.villager_level = had.villager_level, c.villager_settled = had.villager_settled;
+    }
+}
+
 // What a tag said, onto the entity that was made for it - or onto one that is more than made: a spawn egg's mob, which
 // finalizeSpawn has drawn over and dressed (load_over). What the tag's keys are the whole of is replaced: its Cold, its
 // effects, its own state behind its mind; and what is put over what is there, as vanilla puts it, stays under that: its
@@ -635,7 +682,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const u32 row = ents_.by_slot(slot);
     if (t.has_motion) {
         ents_.vx[row] = t.motion[0], ents_.vy[row] = t.motion[1], ents_.vz[row] = t.motion[2];
-        tracker_.created_with_velocity(row);
+        if (LIKELY(!t.live)) tracker_.created_with_velocity(row);
     }
     // Entity.load: "setYRot(rotation.x); setXRot(rotation.y)" - whose pitch is held to a quarter turn -, "setYHeadRot(getYRot());
     // setYBodyRot(getYRot())" - in this order: a goat's head goes only so far from where its body was - and in the end
@@ -649,14 +696,21 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (UNLIKELY(t.lit_by.some)) tnt_lit_.make(slot) = t.lit_by;
     if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.has_yaw) ents_.yaw[row] = std::fmod(t.yaw, 360.0f);
-    if (t.has_yaw || t.has_pitch) tracker_.created_turned(row);
-    if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
-    tracker_.created_on_ground(row);
-    if (t.no_gravity) take_gravity(slot);
-    // (Whose lead it is, is looked for with its first tick: Game::restore_lead.)
+    if ((t.has_yaw || t.has_pitch) && LIKELY(!t.live)) tracker_.created_turned(row);
+    if (t.on_ground)
+        ents_.flags[row] |= entity::flag::kOnGround;
+    else if (UNLIKELY(t.live))
+        ents_.flags[row] &= static_cast<u16>(~entity::flag::kOnGround);
+    if (LIKELY(!t.live)) tracker_.created_on_ground(row);
+    if (t.no_gravity)
+        take_gravity(slot);
+    else if (UNLIKELY(t.live))
+        give_gravity(slot);
+    // (Whose lead it is, is looked for with its first tick - or its next: Game::restore_lead. "if (getLeashData() != null &&
+    // newLeashData == null) removeLeash()": who sees one that was on a lead sees it on none.)
     if (UNLIKELY(t.lead.has_value()))
         ents_.leads.make(slot) = *t.lead;
-    else
+    else if (LIKELY(!t.live) || !let_go(slot, false))
         ents_.leads.drop(slot);
     if (UNLIKELY(t.home.has_value()))
         set_home(slot, {t.home->at[0], t.home->at[1], t.home->at[2]}, t.home->radius);
@@ -670,6 +724,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (UNLIKELY(ents_.type[row] == entity_type::kEvokerFangs)) load_fangs(slot, t.fangs);
     if (t.glowing) ents_.set_shared_flag(row, 6, true);    // Entity.FLAG_GLOWING
     if (t.invisible) ents_.set_shared_flag(row, 5, true);  // FLAG_INVISIBLE
+    if (UNLIKELY(t.live)) {
+        // setGlowingTag: "setSharedFlag(6, isCurrentlyGlowing())", which an effect may say as well.
+        if (!t.glowing) ents_.set_shared_flag(row, 6, ents_.effects.has(slot, proto::gen::effect::kGlowing));
+        if (!t.invisible && ents_.type[row] == entity_type::kArmorStand) ents_.set_shared_flag(row, 5, false);
+    }
     // Entity.load, of its `Team`: "success = team != null && scoreboard.addPlayerToTeam(getStringUUID(), team); if (!success)
     // LOGGER.warn(...)". (No entity is written with one: whose it is the team knows.)
     if (UNLIKELY(t.team.has_value()) && !Teams::join(*this, row, *t.team))
@@ -680,7 +739,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         movers_[slot].body.fall_distance = t.fall_distance;
         movers_[slot].body.fire_ticks = t.cold.fire;  // (from here on the body's: Game::fire_of)
         // Entity.load: onGround is what the tag says - what it stands on, its first move finds.
-        if (t.on_ground) movers_[slot].body.on_ground = true;
+        if (t.on_ground || UNLIKELY(t.live)) movers_[slot].body.on_ground = t.on_ground;
     }
     // LivingEntity.readAdditionalSaveData: "getAttributes().apply(...)" - an attribute its type
     // has not is passed over - then "setHealth(input.getFloatOr("Health", getMaxHealth()))": a
@@ -708,8 +767,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
     std::vector<entity::Active> effects = std::move(t.effects);
     // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
-    if (t.in_love != 0 || t.has_love_cause)
+    if (t.in_love != 0 || t.has_love_cause || UNLIKELY(t.live))
         set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr, t.cold.age != 0);
+    if (UNLIKELY(t.live) && !t.has_love_cause) forget_love_cause(row);  // ("loveCause = EntityReference.read(..)": null)
     if (UNLIKELY(ents_.type[row] == entity_type::kChicken)) set_chicken_jockey(row, t.chicken_jockey);
     if (t.has_egg_time) set_egg_time(row, t.egg_time);
     if (t.has_brain) load_brain(row, t.memories);
@@ -726,14 +786,22 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         v.by_mob_tick = java_sub(tick_count(row), t.hurt_by_ticks);
         v.by_mob = {t.hurt_by, 0, t.has_hurt_by};
         v.by_player = t.hurt_by_player, v.by_player_time = t.hurt_by_player_time;
+        // (Two shorts, which are counted in twenties here: what is below nought is over.)
+        v.hurt_time = static_cast<u8>(std::clamp(t.hurt_time, 0, 255)),
+        v.death_time = static_cast<u8>(std::clamp(t.death_time, 0, 255));
         // (What nothing ticks has its counters looked at beside the others' ticks from then on, as from a hit: hurt_living. And
         // one whose tag says that it is dead - "Health:0f" - has its death counted.)
         const bool was_dead = dead_or_dying(row);
         const bool dies = healthy && health <= 0.0f;
         if (was_at_rest && !was_dead && (!v.at_rest() || dies)) count_vitals_apart(row);
     }
-    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.anger_end,
-                             t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at,    t.lifetime};
+    const entity::Cold* const as_it_was = t.live ? ents_.cold(row) : nullptr;
+    const u8 state_before = as_it_was ? as_it_was->state : u8{0};
+    const bool was_baby = as_it_was && (as_it_was->monster & cold::kBabyZombie) != 0;
+    const bool live = t.live;
+    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time,
+                             t.anger_end,    t.anger_time,   t.angry_at,       t.has_anger_end,   t.has_anger_time,
+                             t.has_angry_at, t.lifetime,     was_baby};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
@@ -747,7 +815,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (!m) return;
         const mobs::ClassMask classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
         if (classes & mobs::kClassMonster) monster_loaded(ents_.by_slot(slot), monster);
-        if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
+        // ("switchToState(..)": "entityData.set(ARMADILLO_STATE, state)", of which it hears - inStateTicks = 0 - where it is
+        // another.)
+        if (classes & mobs::kClassArmadillo)
+            armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time,
+                             !live || ents_.state(ents_.by_slot(slot)) != state_before);
         if (classes & mobs::kClassPolarBear) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);
         if (classes & mobs::kClassIronGolem) anger_loaded(ents_.by_slot(slot), *mind_of(slot), monster);  // (IronGolem's)
         if (classes & mobs::kClassRaider) raider_loaded(ents_.by_slot(slot), t.raider);
@@ -762,6 +834,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         if (!ents_.cold(row)) draw_trade(row);  // (from a chunk whose bytes say nothing of it: Game::summon draws it else)
         t.cold.villager_profession = ents_.cold(row)->villager_profession;
     }
+    if (UNLIKELY(t.live) && t.cold.safe_until != 0) t.cold.safe_until = java_add(t.cold.safe_until, tick_count(row));
     if (!t.has_cold && !healthy && !ents_.cold(row)) {
         if (affected) load_effects(row, std::move(effects));
         of_its_class();
@@ -776,6 +849,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
             if (!(t.cold.state & entity::creaking::kHasHome)) std::copy_n(had->home_pos, 3, t.cold.home_pos);
             t.cold.state |= had->state;
         }
+        if (UNLIKELY(t.live)) keep_untold(*had, ents_.type[row], t);
     }
     const i32 age_before = age_of(row);  // (nought, of one just made)
     entity::Cold& c = ents_.make_cold(row);
@@ -1022,8 +1096,7 @@ u32 Game::make_tagged(u32 type, double x, double y, double z, EntityTag&& read, 
         // says is read just the same.
         const auto state = read.has_falling ? read.falling : static_cast<world::BlockState>(proto::gen::block::kSand);
         slot = add_falling(uuid, state, x, y, z, read.falling_time, false);
-        falling_[slot].drop_item = read.drop_item;
-        falling_[slot].cancel_drop = read.cancel_drop;
+        falling_told(slot, read);
     } else if (type == entity_type::kExperienceOrb) {
         const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
         slot = add_orb(uuid, yaw, x, y, z, 0, 0, 0, read.orb_value, read.orb_count, read.orb_age, read.orb_health);
@@ -1042,6 +1115,13 @@ u32 Game::make_tagged(u32 type, double x, double y, double z, EntityTag&& read, 
     if (is_item_spawner(slot)) load_item_spawner(slot, std::move(item_spawner));
     if (is_cloud(slot)) load_cloud(slot, std::move(cloud));  // (behind it: what a tag said of an entity is its whole Cold)
     return slot;
+}
+
+// What a tag said of a falling block beside what it is of and how long it has fallen.
+void Game::falling_told(u32 slot, const EntityTag& t) {
+    Falling& f = falling_[slot];
+    f.drop_item = t.drop_item, f.cancel_drop = t.cancel_drop;
+    f.hurts = t.falling_hurts, f.damage_per_distance = t.falling_per_distance, f.damage_max = t.falling_most;
 }
 
 // LivingEntity.addAdditionalSaveData: "last_hurt_by_player" and how long it is that player's, "last_hurt_by_mob" and how
