@@ -357,6 +357,15 @@ def waypoints_are_of_a_dimension(srv: Server):
     settle(a, b)
     assert _waypoints_news(a, "Bob") == [("track", "Bob", kind, at, 0xFF5555, "minecraft:bowtie")]
     assert b.waypoints[mc.offline_uuid("Alice")]["at"] == at
+    # ...and of one who does not wait until its body is gone: taken out of the level as it comes back, and there once.
+    _waypoints_quiet(a, b)
+    b.send("chat_command", mc.mc_str("kill @s"))
+    settle(a, b, ticks=2)
+    assert b.health <= 0 and mc.offline_uuid("Bob") in a.waypoints, "it is dead, and its twenty ticks are not over"
+    come_back(b)
+    settle(a, b)
+    assert _waypoints_news(a, "Bob") == [("untrack", "Bob", "empty", None), ("track", "Bob", kind, at, 0xFF5555, "minecraft:bowtie")]
+    assert _waypoints_news(b, "Alice") == [("untrack", "Alice", "empty", None), ("track", "Alice", kind, at)]
 
 
 @test()
@@ -390,3 +399,105 @@ def waypoints_keep_their_icon(srv: Server):
     b.send("player_loaded")
     settle(a, b)
     assert _waypoints_news(a, "Bob")[-1] == ("track", "Bob", *WAYPOINT_AT_SPAWN, 0x123456), a.waypoint_log
+
+
+@test()
+def waypoints_of_who_stays_stay(srv: Server):
+    """One of three leaves whom the others came before and after: he is taken off both bars, what the two know of each other goes on,
+    each told of the other and not of itself; and who comes then finds both."""
+    (a, b, c), _ = _waypoints_start(srv, "Alice", "Bob", "Carol")
+    kind, at = WAYPOINT_AT_SPAWN
+    everybody = ("Alice", "Bob", "Carol", "Dave")
+    _waypoints_quiet(a, c)
+    b.close()
+    for one in (a, c):
+        one.expect("player_info_remove")
+    settle(a, c)
+    for one in (a, c):
+        assert _waypoints_news(one, *everybody) == [("untrack", "Bob", "empty", None)]
+    c.go(9.5, -60.0, 8.5)
+    settle(a, c)
+    assert _waypoints_news(a, *everybody) == [("update", "Carol", kind, (9, -60, 8))]
+    assert _waypoints_news(c, *everybody) == []
+    a.go(8.5, -60.0, 9.5)
+    settle(a, c)
+    assert _waypoints_news(c, *everybody) == [("update", "Alice", kind, (8, -60, 9))]
+    assert _waypoints_news(a, *everybody) == []
+    d = srv.client()
+    join(d, "Dave")
+    d.send("player_loaded")
+    for one in (a, c):
+        one.expect("player_info_update")
+    settle(a, c, d)
+    assert sorted(_waypoints_news(d, *everybody)) == [("track", "Alice", kind, (8, -60, 9)), ("track", "Carol", kind, (9, -60, 8))]
+    for one in (a, c):
+        assert _waypoints_news(one, *everybody) == [("track", "Dave", kind, at)]
+    c.close()
+    for one in (a, d):
+        one.expect("player_info_remove")
+    settle(a, d)
+    for one in (a, d):
+        assert _waypoints_news(one, *everybody) == [("untrack", "Carol", "empty", None)]
+
+
+@test(chunk_unload_seconds=1)
+def waypoints_go_with_their_chunk(srv: Server):
+    """A mob that is one is none while its chunk is out of the world - who went far away has the way to it until then -, and is there
+    again with its chunk."""
+    (a,), (ja,) = _waypoints_start(srv, "Alice")
+    sent_to_chunk(srv, a, ja, "Alice", 408.5, SPAWN[1], 8.5)
+    srv.console(f'summon pig 410.5 -60 8.5 {{PersistenceRequired:1b,attributes:[{NO_SPEED_ATTRIBUTE},{{id:"minecraft:waypoint_transmit_range",base:1000.0d}}]}}')
+    pass_ticks((a,), lambda got: bool(a.waypoints))
+    settle(a)
+    (pig,) = a.waypoints
+    there = [("track", pig, "block", (410, -60, 8))]
+    assert _waypoints_news(a) == there
+    sent_to_chunk(srv, a, ja, "Alice", 8.5, SPAWN[1], 8.5)
+    pass_ticks((a,), lambda got: a.waypoints == {}, ticks=4000)
+    way, gone = _waypoints_news(a)
+    assert way[:3] == ("track", pig, "azimuth") and abs(way[3] - math.atan2(8.5 - 410.5, 0.0)) < 2e-5, way
+    assert gone == ("untrack", pig, "empty", None)
+    sent_to_chunk(srv, a, ja, "Alice", 408.5, SPAWN[1], 8.5)
+    pass_ticks((a,), lambda got: pig in a.waypoints, ticks=2000)
+    assert _waypoints_news(a) == there
+
+
+@test()
+def waypoints_of_the_tame_have_their_owners_colour(srv: Server):
+    """A tame wolf's team is its owner's (TamableAnimal.getTeam), and is asked for where somebody comes to know of it: red while its
+    owner is on the server, none when that one has left, and red again when it is back. Of such a change itself nobody is told."""
+    (a, b), _ = _waypoints_start(srv, "Alice", "Bob")
+    run_command(a, "team add reds")
+    run_command(a, "team modify reds color red")
+    run_command(a, "team join reds Bob", ticks=4)
+    settle(a, b)
+    _waypoints_quiet(a, b)
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))))
+    run_command(a, f'summon wolf 10.5 -60 8.5 {{Sitting:1b,Owner:[I;{owner}],attributes:[{NO_SPEED_ATTRIBUTE},'
+                   '{id:"minecraft:waypoint_transmit_range",base:5.0d}]}')
+    settle(a, b)
+    (wolf,) = [e.uuid for e in of_type(a, "kWolf").values()]
+
+    def anew(*color) -> None:
+        """She goes out of its range, and comes back."""
+        assert _waypoints_news(a) == [], "nobody was told"
+        a.go(4.5, -60.0, 8.5)
+        settle(a)
+        assert _waypoints_news(a) == [("untrack", wolf, "empty", None)]
+        a.go(8.5, -60.0, 8.5)
+        settle(a)
+        assert _waypoints_news(a) == [("track", wolf, "block", (10, -60, 8)) + color]
+    assert _waypoints_news(a) == [("track", wolf, "block", (10, -60, 8), 0xFF5555)]
+    anew(0xFF5555)
+    b.close()
+    a.expect("player_info_remove")
+    settle(a)
+    assert _waypoints_news(a, "Bob") == [("untrack", "Bob", "empty", None)]
+    anew()
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    a.expect("player_info_update")
+    settle(a, b)
+    assert {news[1] for news in _waypoints_news(a, "Bob")} == {"Bob"}
+    anew(0xFF5555)

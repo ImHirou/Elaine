@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The locator bar (server/waypoints.hpp) of five hundred players in one dimension: what a tick of it costs, how much it sends,
-// and what that is through AES-CFB8, as the flush would have it in online mode.
+// and what that is through AES-CFB8, which is what the reactors do with it in online mode.
 //
 // The scenarios:
 //   crowd     all of them inside one another's view, walking: every pair knows the block, and hears of one step in four - a
@@ -10,6 +10,8 @@
 //   ranges    ...with a range of two hundred blocks each (`/attribute @a waypoint_transmit_range base set 200`): nearly nobody
 //             knows anybody, and all of them have to be asked how far they are.
 //   standing  ...where nobody moves: what is left is to say where everybody is.
+//   view 32   over a square of 1000 blocks: whoever is in view and farther than 332 blocks is told whole with each step of
+//             either (EntityAzimuthConnection.isBroken). Beside it the same with a view distance of 10, where that is nobody.
 //   joins     somebody comes and goes in the spread: known to 499, and forgotten.
 #include <cmath>
 #include <memory>
@@ -18,6 +20,7 @@
 #include <vector>
 
 #include "bench.hpp"
+#include "cfb8_batch.hpp"
 
 #include "crypto/cfb8.hpp"
 #include "server/waypoints.hpp"
@@ -35,16 +38,17 @@ struct Bars {
     std::vector<std::unique_ptr<base::ByteBuf>> bufs;
     std::vector<base::ByteBuf*> outs;
     std::vector<crypto::Cfb8> ciphers;
-    std::vector<crypto::Cfb8Job> jobs;
+    std::vector<CipherJob> jobs;
     struct Walker {
         double x, z, heading;
     };
     std::vector<Walker> walkers;
     std::mt19937 draw{42};
     double speed = kWalk, spread;
+    i32 view;
     u64 bytes = 0;
 
-    Bars(double about, double range) : spread(about) {
+    Bars(double about, double range, i32 view_distance) : spread(about), view(view_distance) {
         std::uniform_real_distribution<double> unit(-1.0, 1.0);
         for (u32 i = 0; i < kPlayers; ++i) {
             walkers.push_back({unit(draw) * about / 2, unit(draw) * about / 2, unit(draw) * 3.14159});
@@ -79,7 +83,7 @@ struct Bars {
     void place() {
         for (u32 i = 0; i < kPlayers; ++i) {
             const Walker& w = walkers[i];
-            table.hear(i, w.x, 64, w.z, static_cast<i32>(std::floor(w.x / 16)), static_cast<i32>(std::floor(w.z / 16)), 10,
+            table.hear(i, w.x, 64, w.z, static_cast<i32>(std::floor(w.x / 16)), static_cast<i32>(std::floor(w.z / 16)), view,
                        false);
             table.place(i, w.x, 64, w.z);
         }
@@ -90,7 +94,7 @@ struct Bars {
             bytes += outs[i]->len;
             if (aes && outs[i]->len) jobs.push_back({&ciphers[i], outs[i]->data, outs[i]->len});
         }
-        if (aes) crypto::cfb8_encrypt_batch(jobs);
+        if (aes && !jobs.empty()) encipher_all(jobs);
         for (base::ByteBuf* b : outs) b->clear();
     }
     void tick(bool aes) {
@@ -100,10 +104,10 @@ struct Bars {
     }
 };
 
-void scenario(const char* name, double about, double range, double speed) {
+void scenario(const char* name, double about, double range, double speed, i32 view = 10) {
     const std::string base = std::string("waypoints: ") + name;
     if (!selected(base.c_str())) return;
-    Bars bars(about, range);
+    Bars bars(about, range, view);
     bars.speed = speed;
     constexpr int kTicks = 200;
     // (The walk itself is not what is measured.)
@@ -144,8 +148,10 @@ void waypoint_benchmarks() {
     scenario("500 spread over 5000 blocks", 5000, kAll, kWalk);
     scenario("500 spread, ranges of 200", 5000, 200, kWalk);
     scenario("500 spread, standing", 5000, kAll, 0);
+    scenario("500 over 1000 blocks, view 10", 1000, kAll, kWalk);
+    scenario("500 over 1000 blocks, view 32", 1000, kAll, kWalk, 32);
     if (selected("waypoints: a join and a leave")) {
-        Bars bars(5000, kAll);
+        Bars bars(5000, kAll, 10);
         const double took = best_seconds(50, [&] {
             bars.table.remove(7, bars.outs.data(), kThreshold);
             bars.appear(7, kAll);

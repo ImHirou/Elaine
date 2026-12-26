@@ -20,6 +20,11 @@
 //                 The answer comes with how many blocks the nearest of the eight is from that - and until the two sides have gone
 //                 so far, together, the eight are not asked again (`due`): of who is a thousand blocks away for some seconds.
 //
+// The dearest of all is a way to somebody in view, which there is where a view is wider than what is really far (332 blocks: a
+// view distance of nineteen and more): vanilla makes that one anew each time it is asked, so with every step of either it is told
+// whole. All that can be done about it here is to say it cheaply: a packet about a way is the same to everybody but for its last
+// four bytes, so it is written once and copied, and the angles are worked out four at a time.
+//
 // Where a pair may be news, and where anything else could make another kind of it, that one pair is asked as vanilla asks it
 // (`step`).
 //
@@ -126,7 +131,7 @@ class Waypoints {
         ~Lane() { base::aligned_delete(at); }
         T& operator[](u32 i) { return at[i]; }
         const T& operator[](u32 i) const { return at[i]; }
-        void grow(u32 had, u32 now);
+        void resize(u32 kept, u32 now);
     };
     enum : u32 { kKinds = 3 };  // the three rows of bits: kBlock - 1, kChunk - 1, kAzimuth - 1
     struct Row {
@@ -166,7 +171,7 @@ class Waypoints {
     const u64* row_of(const Row& row, u32 kind) const { return row.bits.data() + (kind - 1) * words_; }
     Kind kind_of(const Row& row, u32 s) const;
     void set_kind(Row& row, u32 s, Kind had, Kind now);
-    void grow();
+    void resize(u32 words);
     void limit(u32 s);
     static bool out_there(double x, double y, double z);
 
@@ -174,7 +179,9 @@ class Waypoints {
     float distance(const Row& row, u32 s) const;  // Entity.distanceTo
     float angle_to(const Row& row, u32 s) const;
     void point(Row& row, u32 s, float angle) const;
-    void turn(Row& row, u32 s, base::ByteBuf& out, i32 threshold);  // EntityAzimuthConnection.update
+    void turn(Row& row, u32 s, float angle, base::ByteBuf& out, i32 threshold);  // EntityAzimuthConnection.update
+    void tell_way(base::ByteBuf& out, i32 threshold, u8 operation, u32 s, float angle);
+    void eight_angles(const Row& row, u32 first, float* out) const;  // `angle_to`, to the bit
     u64 due(const Row& row, u32 w) const;
     static bool sees(const Row& row, i32 cx, i32 cz);                          // isChunkVisible
     void step(Row& row, u32 s, bool make, base::ByteBuf& out, i32 threshold);  // createConnection, updateConnection
@@ -196,6 +203,15 @@ class Waypoints {
     u32 seen(const Row& row, u32 first) const;   // its chunk is one of the receiver's view (`sees`: this is no maybe)
     void frame_steps(i32 threshold);
 
+    // The packet about the way to somebody, framed: to be copied, with what is to be done and the angle - its last four bytes -
+    // put into it. `len` 0: it is still to be written, or is of a size (a style is any name) that is written anew each time.
+    struct Way {
+        u8 len = 0;
+        u8 operation_at = 0;
+        bool too_long = false;
+        u8 bytes[61] = {};
+    };
+
     std::vector<Row> rows_;
     u32 entering_ = 0;
 
@@ -213,11 +229,12 @@ class Waypoints {
     Lane<double> stride_;  // ...and since the last pass
     std::vector<double> range_;
     std::vector<Meta> meta_;
+    std::vector<Way> ways_;
     bool news_ = false;  // ...any of those, or a row's `asked`, `anew`
 
     // The packets of this pass that are the same to everybody (stepped_), one behind the other, and where in it each begins: of a
     // column that has none, where the next one's would.
-    base::ByteBuf steps_;
+    base::ByteBuf steps_, scratch_;
     std::vector<u32> step_at_;
 };
 

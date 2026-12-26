@@ -245,12 +245,14 @@ struct Both {
         of.x = x, of.y = y, of.z = z;
         table.place(s, x, y, z);
     }
-    // Where a receiver is; its view is around it, unless `view` says so.
-    void hear(u32 r, double x, double y, double z, bool nudged = false) {
+    // Where a receiver is; its view is around it - or around where it was, if that is a chunk away at the most (`behind`: who is
+    // carried has its view follow with the next loop).
+    void hear(u32 r, double x, double y, double z, bool nudged = false, bool behind = false) {
         Plain::Receiver& to = plain.receivers[r];
         to.asked |= to.range > 0 && (nudged || x != to.x || y != to.y || z != to.z);
         to.x = x, to.y = y, to.z = z;
-        to.cx = static_cast<i32>(std::floor(x / 16)), to.cz = static_cast<i32>(std::floor(z / 16));
+        const i32 cx = static_cast<i32>(std::floor(x / 16)), cz = static_cast<i32>(std::floor(z / 16));
+        if (!behind || std::abs(cx - to.cx) > 1 || std::abs(cz - to.cz) > 1) to.cx = cx, to.cz = cz;
         if (nudged) table.nudge(r);
         table.hear(r, x, y, z, to.cx, to.cz, to.view, to.spectator);
         for (const u32 s : to.on) table.carriers(r).push_back(s);
@@ -479,6 +481,82 @@ TEST(Waypoints, WhoIsFarIsAskedInTime) {
     EXPECT_EQ(b.told().size(), 1u);  // (it is one of its view now, and really far all the same: told anew)
 }
 
+// One in view that is really far is told whole whenever it is asked. Out of view it hears of half a degree again - from what it
+// was told last, however long ago that was.
+TEST(Waypoints, AWayInViewIsToldWhole) {
+    Both b(1);
+    b.plain.receivers[0].view = 32;
+    b.hear(0, 0, 64, 0);
+    const u32 s = b.add(0, 64, 400), other = b.add(300, 64, 300);
+    b.tick(s), b.tick(other);
+    ASSERT_EQ(b.told().size(), 2u);
+    for (u32 i = 0; i < 5; ++i) {
+        b.hear(0, 0, 64, 0, true);
+        const std::vector<std::string> is = b.told();
+        ASSERT_EQ(is.size(), 2u);
+        EXPECT_EQ(is[0].substr(0, 7), "track 1");
+        EXPECT_EQ(is[1].substr(0, 7), "track 2");
+    }
+    b.place(s, 1.0, 64, 400);
+    ASSERT_EQ(b.told().size(), 1u);
+    b.plain.receivers[0].view = 10;
+    for (u32 i = 0; i < 40; ++i) {  // (three blocks aside, and no more: 0.0087 of 400 is 3.49)
+        b.place(s, 1.0 + (i % 7) * 0.5, 64, 400);
+        b.hear(0, 0, 64, 0, true);
+        ASSERT_EQ(b.told(), Lines{}) << i;
+    }
+    b.place(s, 4.6, 64, 400);
+    EXPECT_EQ(b.told().size(), 1u);
+    b.place(s, 1.2, 64, 400);
+    EXPECT_EQ(b.told(), Lines{});
+    // The other has been told nothing since. The way it was told is the angle it was told: to its mirror image is a turn.
+    b.place(other, 300, 64, -300);
+    EXPECT_EQ(b.told().size(), 1u);
+}
+
+// A style is any name: a packet with a long one is another size, and says the same.
+TEST(Waypoints, AStyleMayBeLong) {
+    Both b(1);
+    b.hear(0, 0, 64, 0);
+    for (const u32 length : {1u, 13u, 14u, 15u, 30u, 60u, 90u, 91u, 120u, 200u}) {
+        const u32 s = b.add(5, 64, 400);
+        const std::string style = "a:" + std::string(length, 'b');
+        b.plain.sources[s].look = style;
+        b.table.dress(s, style, false, 0);
+        b.tick(s);
+        ASSERT_EQ(b.told().size(), 1u) << length;
+        b.place(s, 15, 64, 400);
+        ASSERT_EQ(b.told().size(), 1u) << length;
+        b.plain.sources[s].look = style + " #7";  // (dressed anew: the next packet has it)
+        b.table.dress(s, style, true, 7);
+        b.place(s, 25, 64, 400);
+        ASSERT_EQ(b.told().size(), 1u) << length;
+        b.remove(s);
+        ASSERT_TRUE(b.same());
+    }
+}
+
+// Ten thousand come and go: what was made for them goes with them, and who stays knows whom it knew.
+TEST(Waypoints, WhatHasGrownIsGivenBack) {
+    Both b(2);
+    b.hear(0, 0, 64, 0), b.hear(1, 10, 64, 0);
+    b.tick(b.add(0, 64, 0, 0)), b.tick(b.add(10, 64, 0, 1));
+    b.tick(b.add(500, 64, 0));
+    ASSERT_TRUE(b.pass());
+    const u64 before = b.table.memory_bytes();
+    std::vector<u32> more;
+    for (u32 i = 0; i < 1200; ++i) more.push_back(b.add(400 + i, 64, 700)), b.tick(more.back());
+    ASSERT_TRUE(b.pass());
+    EXPECT_GT(b.table.memory_bytes(), before * 8);
+    for (const u32 s : more) b.remove(s);
+    ASSERT_TRUE(b.same());
+    EXPECT_LE(b.table.memory_bytes(), before * 3);
+    b.place(2, 500, 64, 6), b.place(1, 11, 64, 0), b.hear(1, 11, 64, 0);
+    ASSERT_TRUE(b.pass());
+    EXPECT_EQ(b.table.kind(0, 2), Waypoints::kAzimuth);
+    EXPECT_EQ(b.table.kind(0, 1), Waypoints::kBlock);
+}
+
 // What a pass passes over goes by no arc tangent: it passes over nobody who has turned as far as vanilla's says. All around, near
 // the angle where it is decided, at every distance.
 TEST(Waypoints, NoTurnIsPassedOver) {
@@ -514,6 +592,7 @@ struct Walk {
     double teleport;  // how often one is somewhere else
     double turmoil;   // how often something else about somebody changes
     double range;     // the ranges some of them have
+    i32 view = 10;
 };
 
 void walk(const Walk& how, u32 players, u32 mobs, u32 ticks, u64 seed) {
@@ -529,6 +608,7 @@ void walk(const Walk& how, u32 players, u32 mobs, u32 ticks, u64 seed) {
     std::vector<std::array<double, 3>> at(players + mobs);
     std::vector<i64> column(players + mobs, -1);
     for (auto& a : at) somewhere(a.data());
+    for (Plain::Receiver& r : b.plain.receivers) r.view = how.view;
     const auto appear = [&](u32 i) {
         column[i] = b.add(at[i][0], at[i][1], at[i][2], i < players ? static_cast<i64>(i) : -1);
         if (chance(draw) < 0.7) b.tick(static_cast<u32>(column[i]));
@@ -583,7 +663,7 @@ void walk(const Walk& how, u32 players, u32 mobs, u32 ticks, u64 seed) {
         }
         for (Plain::Receiver& to : b.plain.receivers) std::erase_if(to.on, [&](u32 s) { return !b.plain.sources[s].live; });
         for (u32 i = 0; i < at.size(); ++i) {
-            if (i < players) b.hear(i, at[i][0], at[i][1], at[i][2], chance(draw) < 0.3);
+            if (i < players) b.hear(i, at[i][0], at[i][1], at[i][2], chance(draw) < 0.3, chance(draw) < 0.3);
             if (column[i] >= 0) b.place(static_cast<u32>(column[i]), at[i][0], at[i][1], at[i][2]);
         }
         ASSERT_TRUE(b.pass()) << "tick " << tick << " of seed " << seed;
@@ -606,6 +686,11 @@ TEST(Waypoints, WalksFarApart) {
 // ...and step by step, as players go: most of what is far is asked once in some seconds, and hears of nothing late.
 TEST(Waypoints, WalksFarApartStepByStep) {
     for (u64 seed = 1; seed <= 2; ++seed) walk({1500, 0.6, 0.0, 0.0005, 4000}, 10, 90, 150, seed);
+}
+// Where a view is wider than what is really far: whoever is in the one and beyond the other is told whole with each step.
+TEST(Waypoints, WalksInAWideView) {
+    for (u64 seed = 1; seed <= 2; ++seed) walk({450, 3, 0.003, 0.01, 900, 32}, 8, 90, 40, seed);
+    for (u64 seed = 1; seed <= 2; ++seed) walk({420, 0.4, 0.0, 0.003, 900, 24}, 6, 70, 80, seed);
 }
 // Out where a range that is the most there is ends, and where the square of a chunk's distance does not fit an int.
 TEST(Waypoints, WalksAtTheEndOfTheWorld) {

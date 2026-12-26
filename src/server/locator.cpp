@@ -80,7 +80,7 @@ void Game::Locator::dress(Game& g, u32 s, u32 row) {
         has_color = true, rgb = color == text::Color::kBlack ? kForBlack : text::rgb_of(color);
     }
     g.waypoints_.dress(s, icon ? icon->shown_style() : WaypointIcon::kDefaultStyle, has_color, rgb);
-    g.waypoints_.mark(s) = mark_of(team);
+    if (row < g.players_.size()) g.waypoints_.mark(s) = mark_of(team);  // (teams_changed: of nobody else it asks)
 }
 
 // ---------------------------------------------------------------------------- into the level, and out of it
@@ -185,6 +185,9 @@ void Game::Locator::tick(Game& g) {
         DCHECK(row != kNone);  // (whoever goes says so: gone, leaves)
         if (UNLIKELY(row == kNone)) return;
         w.place(s, g.ents_.x[row], g.ents_.y[row], g.ents_.z[row]);
+        // A connection is made with the icon as it is then (cloneAndAssignStyle), and the team of what is tame is its owner's
+        // (TamableAnimal.getTeam) - who tames it, joins the server or leaves it without a word to anybody here.
+        if (UNLIKELY(row >= n && !g.ents_.teams.none() && g.is_tame(row))) dress(g, s, row);
         if (LIKELY(row < n)) w.set_spectator(s, (g.ents_.flags[row] & entity::flag::kSpectator) != 0);
         if (LIKELY(w.ticked(s))) return;
         // Entity.firstTick. A player's ends with the ranges it was made with, which are news to it: "trackWaypoint(this)".

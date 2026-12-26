@@ -37,40 +37,49 @@ constexpr float kSquareMargin = 1.0e-5f;
 
 double across(double dx, double dz) { return std::sqrt(dx * dx + dz * dz); }
 
+// A vector of the length kToldLength at the most, in sixteen bits each. The sign of its x says on which side of the jump it is.
+u32 packed(double x, double z) {
+    i32 to = static_cast<i32>(std::lrint(x));
+    if (to == 0 && x < 0) to = -1;
+    return static_cast<u16>(to) | static_cast<u32>(std::lrint(z)) << 16;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- rows and columns
 
 template <class T>
-void Waypoints::Lane<T>::grow(u32 had, u32 now) {
+void Waypoints::Lane<T>::resize(u32 kept, u32 now) {
     T* const more = static_cast<T*>(base::aligned_new(64, static_cast<usize>(now) * sizeof(T)));
     if (UNLIKELY(!more)) std::abort();
-    copy_bytes(more, at, static_cast<usize>(had) * sizeof(T));
-    std::memset(more + had, 0, static_cast<usize>(now - had) * sizeof(T));
+    copy_bytes(more, at, static_cast<usize>(kept) * sizeof(T));
+    std::memset(more + kept, 0, static_cast<usize>(now - kept) * sizeof(T));
     base::aligned_delete(at);
     at = more;
 }
 
-// Twice as many columns. (Its cost is one's who is transmitted as there were never as many before.)
-void Waypoints::grow() {
-    const u32 had = words_, now = words_ ? words_ * 2 : 1;
+// Twice as many columns, or half as many where nobody has one of the others. (Its cost is one's who is transmitted as there were
+// never as many before, or one's who goes when three in four have gone.)
+void Waypoints::resize(u32 now) {
+    const u32 had = words_, kept = std::min(had, now);
     for (std::vector<u64>* bits : {&live_, &ticked_, &spectators_, &limited_, &moved_, &stepped_, &jumped_, &crossed_, &anew_})
-        bits->resize(now, 0);
-    for (Lane<double>* lane : {&x_, &y_, &z_}) lane->grow(had * 64, now * 64);
-    for (Lane<i32>* lane : {&cx_, &cz_}) lane->grow(had * 64, now * 64);
-    reach_.grow(had * 64, now * 64);
-    gone_.grow(had * 8, now * 8), stride_.grow(had * 8, now * 8);
-    range_.resize(now * 64, 0.0);
-    meta_.resize(now * 64);
-    step_at_.resize(now * 64 + 1, 0);
+        bits->resize(now, 0), bits->shrink_to_fit();
+    for (Lane<double>* lane : {&x_, &y_, &z_}) lane->resize(kept * 64, now * 64);
+    for (Lane<i32>* lane : {&cx_, &cz_}) lane->resize(kept * 64, now * 64);
+    reach_.resize(kept * 64, now * 64);
+    gone_.resize(kept * 8, now * 8), stride_.resize(kept * 8, now * 8);
+    range_.resize(now * 64, 0.0), range_.shrink_to_fit();
+    meta_.resize(now * 64), meta_.shrink_to_fit();
+    ways_.resize(now * 64), ways_.shrink_to_fit();
+    step_at_.resize(now * 64 + 1, 0), step_at_.shrink_to_fit();
     for (Row& row : rows_) {
         if (row.bits.empty()) continue;
         std::vector<u64> bits(static_cast<usize>(now) * kKinds, 0);
-        for (u32 k = 0; k < kKinds; ++k) std::copy_n(row.bits.begin() + k * had, had, bits.begin() + k * now);
+        for (u32 k = 0; k < kKinds; ++k) std::copy_n(row.bits.begin() + k * had, kept, bits.begin() + k * now);
         row.bits = std::move(bits);
         if (!row.angle.at) continue;
-        row.angle.grow(had * 64, now * 64), row.told.grow(had * 64, now * 64);
-        row.due.grow(had * 8, now * 8);
+        row.angle.resize(kept * 64, now * 64), row.told.resize(kept * 64, now * 64);
+        row.due.resize(kept * 8, now * 8);
     }
     words_ = now;
 }
@@ -116,6 +125,7 @@ void Waypoints::deafen(u32 r, base::ByteBuf& out, i32 threshold) {
             tell(out, threshold, cb::TrackedWaypoint::kUntrack, w * 64 + static_cast<u32>(std::countr_zero(known)), kNobody, 0);
     }
     row.known = 0;
+    row.angle = {}, row.told = {}, row.due = {};  // (nine bytes a column, for as long as it knows a way)
 }
 
 void Waypoints::silence(base::ByteBuf* const* outs, i32 threshold) {
@@ -129,13 +139,14 @@ void Waypoints::silence(base::ByteBuf* const* outs, i32 threshold) {
 u32 Waypoints::add(u64 whose, const Uuid& id, double x, double y, double z, u32 self) {
     u32 w = 0;
     while (w < words_ && live_[w] == ~0ull) ++w;
-    if (w == words_) grow();
+    if (w == words_) resize(words_ ? words_ * 2 : 1);
     const u32 s = w * 64 + static_cast<u32>(std::countr_one(live_[w]));
     put(live_, s, true);
     ++count_;
     top_ = std::max(top_, s + 1);
     Meta& meta = meta_[s];
     meta = {};
+    ways_[s] = {};
     meta.whose = whose, meta.id = id;
     x_[s] = x, y_[s] = y, z_[s] = z;
     meta.bx = proto::floor_int(x), meta.by = proto::floor_int(y), meta.bz = proto::floor_int(z);
@@ -161,6 +172,9 @@ void Waypoints::remove(u32 s, base::ByteBuf* const* outs, i32 threshold) {
     meta_[s] = {};
     --count_;
     while (top_ > 0 && !live(top_ - 1)) --top_;
+    u32 enough = words_;
+    while (enough > 1 && top_ <= enough * 16) enough /= 2;
+    if (UNLIKELY(enough != words_)) resize(enough);
 }
 
 void Waypoints::remake(u32 s) {
@@ -182,8 +196,10 @@ void Waypoints::set_transmit_range(u32 s, double range) {
 
 void Waypoints::dress(u32 s, std::string_view style, bool has_color, u32 rgb) {
     Meta& meta = meta_[s];
-    meta.style = style == entity::WaypointIcon::kDefaultStyle ? std::string_view() : style;
-    meta.has_color = has_color, meta.rgb = rgb;
+    if (style == entity::WaypointIcon::kDefaultStyle) style = {};
+    if (meta.style == style && meta.has_color == has_color && meta.rgb == rgb) return;
+    meta.style = style, meta.has_color = has_color, meta.rgb = rgb;
+    ways_[s] = {};
 }
 
 // Entity.setPosRaw, of where somebody has come to since the last pass - by however many steps: what lies between was never told.
@@ -209,7 +225,8 @@ void Waypoints::place(u32 s, double x, double y, double z) {
 }
 
 u64 Waypoints::memory_bytes() const {
-    u64 bytes = rows_.capacity() * sizeof(Row) + static_cast<u64>(words_) * 64 * (3 * 8 + 2 * 4 + 4 + 2 + 8 + sizeof(Meta) + 4);
+    u64 bytes = rows_.capacity() * sizeof(Row) +
+                static_cast<u64>(words_) * 64 * (3 * 8 + 2 * 4 + 4 + 2 + 8 + sizeof(Meta) + sizeof(Way) + 4);
     for (const Row& row : rows_) bytes += row.bits.capacity() * 8 + (row.angle.at ? static_cast<u64>(words_) * 64 * 9 : 0);
     return bytes;
 }
@@ -253,18 +270,19 @@ float Waypoints::angle_to(const Row& row, u32 s) const {
     return static_cast<float>(phys::mth_atan2(row.x - x_[s], -(row.z - z_[s])));
 }
 
-// Closer than this, across, and an azimuth may have to give way to another kind: what is really far, or the last chunk that can
-// be seen, which is no farther from where in its own its receiver is.
+// Closer than this, across, and an azimuth may have to give way to another kind, or be told whole: what is really far, or the
+// last chunk that can be seen. That one is no farther from the chunk the view is around than the view and a corner; and who is
+// carried may be a chunk further by now than its view, which follows with the next loop (Game::move_riders, view_behind).
 float Waypoints::edge(const Row& row) {
-    return std::max(kReallyFar, 16.0f * (static_cast<float>(row.view) + 3.0f)) * (1.0f + kSquareMargin);
+    return std::max(kReallyFar, 16.0f * (static_cast<float>(row.view) + 5.0f)) * (1.0f + kSquareMargin);
 }
 
 // It is told this angle, and hears of no other before the two have gone so far that it may be half a degree more or less: of the
 // eight it is of, that is the first to be asked again if none was to be sooner.
 void Waypoints::point(Row& row, u32 s, float angle) const {
     if (!row.angle.at) {
-        row.angle.grow(0, words_ * 64), row.told.grow(0, words_ * 64);
-        row.due.grow(0, words_ * 8);
+        row.angle.resize(0, words_ * 64), row.told.resize(0, words_ * 64);
+        row.due.resize(0, words_ * 8);
     }
     row.angle[s] = angle;
     const double x = row.x - x_[s], z = row.z - z_[s], far = across(x, z);
@@ -274,22 +292,25 @@ void Waypoints::point(Row& row, u32 s, float angle) const {
         return;
     }
     const double length = static_cast<double>(kToldLength) / far;
-    i32 told_x = static_cast<i32>(std::lrint(x * length));
-    if (told_x == 0 && x < 0) told_x = -1;  // (its sign says on which side of the jump it is)
-    row.told[s] = static_cast<u16>(told_x) | static_cast<u32>(std::lrint(z * length)) << 16;
+    row.told[s] = packed(x * length, z * length);
     const double slack = std::min(
         {far * static_cast<double>(kTurnSine) * 0.99, far - static_cast<double>(edge(row)) - 0.01, std::max(std::fabs(x), -z)});
     due = std::min(due, row.gone + gone_[s >> 3] + std::max(slack, 0.0) * 0.999);
 }
 
-void Waypoints::turn(Row& row, u32 s, base::ByteBuf& out, i32 threshold) {
-    const float angle = angle_to(row, s);
-    if (std::fabs(angle - row.angle[s]) <= kAzimuthThreshold) {
+// `angle`: of the way as it is now.
+void Waypoints::turn(Row& row, u32 s, float angle, base::ByteBuf& out, i32 threshold) {
+    const float was = row.angle[s];
+    if (std::fabs(angle - was) <= kAzimuthThreshold) {
         row.due[s >> 3] = 0.0;  // (it is about to be: asked again with the next step)
+        // (It was told whole while it was in view, and which way that was is not written down there: `pass`.)
+        if (UNLIKELY(row.told[s] == 0))
+            row.told[s] = packed(std::sin(static_cast<double>(was)) * static_cast<double>(kToldLength),
+                                 -std::cos(static_cast<double>(was)) * static_cast<double>(kToldLength));
         return;
     }
     point(row, s, angle);
-    tell(out, threshold, cb::TrackedWaypoint::kUpdate, s, kAzimuth, angle);
+    tell_way(out, threshold, cb::TrackedWaypoint::kUpdate, s, angle);
 }
 
 // "receiver.getChunkTrackingView().isInViewDistance(x, z)": ChunkTrackingView.isWithinDistance(..., includeNeighbors = false).
@@ -327,6 +348,29 @@ void Waypoints::tell(base::ByteBuf& out, i32 threshold, u8 operation, u32 s, Kin
     proto::write_packet(out, threshold, packet);
 }
 
+void Waypoints::tell_way(base::ByteBuf& out, i32 threshold, u8 operation, u32 s, float angle) {
+    Way& way = ways_[s];
+    if (UNLIKELY(way.len == 0)) {
+        if (!way.too_long) {
+            scratch_.clear();
+            tell(scratch_, threshold, cb::TrackedWaypoint::kUpdate, s, kAzimuth, 0);
+            // A frame whose length is one byte, and that is stored: what is behind that stands in it as it is.
+            const u8* const b = scratch_.data;
+            if (scratch_.len <= sizeof way.bytes && b[0] + 1u == scratch_.len && (threshold < 0 || b[1] == 0)) {
+                static_assert(cb::TrackedWaypoint::kId >= 0x80 && cb::TrackedWaypoint::kId < 0x4000);  // (two bytes)
+                way.len = static_cast<u8>(scratch_.len), way.operation_at = threshold < 0 ? 3 : 4;
+                std::memcpy(way.bytes, b, scratch_.len);
+            }
+            way.too_long = way.len == 0;
+        }
+        if (way.len == 0) return tell(out, threshold, operation, s, kAzimuth, angle);
+    }
+    u8* const p = out.reserve(sizeof way.bytes);
+    std::memcpy(p, way.bytes, sizeof way.bytes);
+    p[way.operation_at] = operation;
+    out.commit(proto::put_f32(p + way.len - 4, angle));
+}
+
 // One pair, as vanilla asks it. `make`: createConnection - what there was gives way to what there is now; else updateConnection -
 // what there is is told of what is new, unless it is broken: then it is made anew too.
 void Waypoints::step(Row& row, u32 s, bool make, base::ByteBuf& out, i32 threshold) {
@@ -350,7 +394,7 @@ void Waypoints::step(Row& row, u32 s, bool make, base::ByteBuf& out, i32 thresho
             }
             case kAzimuth:  // EntityAzimuthConnection
                 if (ignores(row, s) || sees(row, cx_[s], cz_[s]) || distance(row, s) <= kReallyFar) break;
-                return turn(row, s, out, threshold);
+                return turn(row, s, angle_to(row, s), out, threshold);
         }
         if (!broken) {
             if (news) tell(out, threshold, cb::TrackedWaypoint::kUpdate, s, had, 0);
@@ -366,9 +410,10 @@ void Waypoints::step(Row& row, u32 s, bool make, base::ByteBuf& out, i32 thresho
         if (had != kNobody) tell(out, threshold, cb::TrackedWaypoint::kUntrack, s, kNobody, 0);
         return;
     }
-    const float angle = now == kAzimuth ? angle_to(row, s) : 0.0f;
-    if (now == kAzimuth) point(row, s, angle);
-    tell(out, threshold, cb::TrackedWaypoint::kTrack, s, now, angle);
+    if (now != kAzimuth) return tell(out, threshold, cb::TrackedWaypoint::kTrack, s, now, 0);
+    const float angle = angle_to(row, s);
+    point(row, s, angle);
+    tell_way(out, threshold, cb::TrackedWaypoint::kTrack, s, angle);
 }
 
 // ---------------------------------------------------------------------------- all of them
@@ -383,7 +428,43 @@ ALWAYS_INLINE __m256 from(double at, const double* those) {
 }
 ALWAYS_INLINE u32 bits_of(__m256 mask) { return static_cast<u32>(_mm256_movemask_ps(mask)); }
 
+// phys::mth_atan2 of four, statement by statement: the same doubles to the last bit.
+ALWAYS_INLINE __m256d four_atan2(__m256d y, __m256d x) {
+    const phys::AtanTables& tab = phys::atan_tables();
+    const auto all = [](double v) { return _mm256_set1_pd(v); };
+    const __m256d sign = all(-0.0), none = _mm256_setzero_pd();
+    const __m256d square = _mm256_add_pd(_mm256_mul_pd(x, x), _mm256_mul_pd(y, y));
+    const __m256d neg_y = _mm256_cmp_pd(y, none, _CMP_LT_OQ), neg_x = _mm256_cmp_pd(x, none, _CMP_LT_OQ);
+    y = _mm256_xor_pd(y, _mm256_and_pd(neg_y, sign)), x = _mm256_xor_pd(x, _mm256_and_pd(neg_x, sign));
+    const __m256d steep = _mm256_cmp_pd(y, x, _CMP_GT_OQ);
+    const __m256d less = _mm256_blendv_pd(y, x, steep), more = _mm256_blendv_pd(x, y, steep);
+    const __m256i halved = _mm256_srli_epi64(_mm256_castpd_si256(square), 1);  // (of a square: its sign is none)
+    __m256d inverse = _mm256_castsi256_pd(_mm256_sub_epi64(_mm256_set1_epi64x(6910469410427058090LL), halved));
+    inverse = _mm256_mul_pd(
+        inverse, _mm256_sub_pd(all(1.5), _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(all(0.5), square), inverse), inverse)));
+    const __m256d sine = _mm256_mul_pd(less, inverse), cosine = _mm256_mul_pd(more, inverse);
+    const __m256d bias = _mm256_castsi256_pd(_mm256_set1_epi64x(4805340802404319232LL));
+    const __m256d rounded = _mm256_add_pd(bias, sine);
+    const __m256i at = _mm256_and_si256(_mm256_castpd_si256(rounded), _mm256_set1_epi64x(0xFFFFFFFFLL));
+    const __m256d phi = _mm256_i64gather_pd(tab.asin, at, 8), cos_phi = _mm256_i64gather_pd(tab.cos, at, 8);
+    const __m256d sin_phi = _mm256_sub_pd(rounded, bias);
+    const __m256d sd = _mm256_sub_pd(_mm256_mul_pd(sine, cos_phi), _mm256_mul_pd(cosine, sin_phi));
+    const __m256d d = _mm256_mul_pd(_mm256_mul_pd(_mm256_add_pd(all(6.0), _mm256_mul_pd(sd, sd)), sd), all(0.16666666666666666));
+    __m256d theta = _mm256_add_pd(phi, d);
+    theta = _mm256_blendv_pd(theta, _mm256_sub_pd(all(1.5707963267948966), theta), steep);
+    theta = _mm256_blendv_pd(theta, _mm256_sub_pd(all(3.141592653589793), theta), neg_x);
+    return _mm256_xor_pd(theta, _mm256_and_pd(neg_y, sign));
+}
+
 }  // namespace
+
+void Waypoints::eight_angles(const Row& row, u32 first, float* out) const {
+    for (u32 four = 0; four < 8; four += 4) {
+        const __m256d x = _mm256_sub_pd(_mm256_set1_pd(row.x), _mm256_load_pd(x_.at + first + four));
+        const __m256d z = _mm256_sub_pd(_mm256_set1_pd(row.z), _mm256_load_pd(z_.at + first + four));
+        _mm_storeu_ps(out + four, _mm256_cvtpd_ps(four_atan2(x, _mm256_xor_pd(z, _mm256_set1_pd(-0.0)))));
+    }
+}
 
 // The angle between the way there was and the way there is, by its sine: "|told x now| > sin(half a degree) * |told| * |now|"; or
 // it is a quarter turn and more; or (x, -z) has gone over from half a turn to minus that, where an angle jumps. Of who is no way
@@ -536,7 +617,9 @@ void Waypoints::pass(base::ByteBuf* const* outs, i32 threshold) {
                 return found;
             };
             u64 found = 0;
-            u64 turns = 0;  // (of these it is known that nothing else can be news: neither out of range, nor close)
+            // Of these it is known that nothing else can be news: neither out of range, nor close - `again` in view, and really
+            // far all the same: broken, and made once more as what it was.
+            u64 turns = 0, again = 0;
             if (ways)
                 turns = eights(ways & due(row, w), [&](u32 g, u32 these) {
                     const Turned is = turned(row, w * 64 + g, (way >> g) & 0xFF);
@@ -544,8 +627,9 @@ void Waypoints::pass(base::ByteBuf* const* outs, i32 threshold) {
                     next = row.gone + gone_[w * 8 + (g >> 3)] + static_cast<double>(is.slack);
                     if (is.turned & ~these) next = 0.0;  // (of one that is not asked now: it stands, and so does its receiver)
                     if (UNLIKELY(is.close & these)) {
-                        const u32 closer = close(row, w * 64 + g) | seen(row, w * 64 + g);
-                        found |= static_cast<u64>(closer & these) << g;
+                        const u32 closer = close(row, w * 64 + g) & these;
+                        found |= static_cast<u64>(closer) << g;
+                        again |= static_cast<u64>(seen(row, w * 64 + g) & these & ~closer) << g;
                     }
                     return is.turned;
                 });
@@ -553,7 +637,7 @@ void Waypoints::pass(base::ByteBuf* const* outs, i32 threshold) {
             if (near | ends) found |= eights(near | ends, [&](u32 g, u32) { return reach(row, w * 64 + g).out; });
             if (maybe) found |= eights(maybe & ~one, [&](u32 g, u32) { return reach(row, w * 64 + g).in; });
             one |= found;
-            turns &= ~one;
+            again &= ~one, turns &= ~(one | again);
 
             const u64 same = update & block & stepped_[w] & ~one, others = stepped_[w] & ~same;
             for (u64 left = same; left;) {
@@ -563,7 +647,26 @@ void Waypoints::pass(base::ByteBuf* const* outs, i32 threshold) {
                 copy(step_at_[w * 64 + begin], step_at_[w * 64 + end]);
                 left &= end == 64 ? 0 : ~0ull << end;
             }
-            for (; turns; turns &= turns - 1) turn(row, w * 64 + static_cast<u32>(std::countr_zero(turns)), out, threshold);
+            for (u64 left = turns | again; left;) {
+                const u32 g = static_cast<u32>(std::countr_zero(left)) & ~7u;
+                u32 these = static_cast<u32>((left >> g) & 0xFF);
+                left &= ~(0xFFull << g);
+                float angles[8];
+                if (these & (these - 1))
+                    eight_angles(row, w * 64 + g, angles);
+                else
+                    angles[std::countr_zero(these)] = angle_to(row, w * 64 + g + static_cast<u32>(std::countr_zero(these)));
+                for (; these; these &= these - 1) {
+                    const u32 i = static_cast<u32>(std::countr_zero(these)), s = w * 64 + g + i;
+                    if (LIKELY(!((again >> (g + i)) & 1))) {
+                        turn(row, s, angles[i], out, threshold);
+                        continue;
+                    }
+                    // (Which way that is is asked for when it is out of view: until then it is told again whatever it is.)
+                    row.angle[s] = angles[i], row.told[s] = 0, row.due[s >> 3] = 0.0;
+                    tell_way(out, threshold, cb::TrackedWaypoint::kTrack, s, angles[i]);
+                }
+            }
             for (; one; one &= one - 1) {
                 const u32 s = w * 64 + static_cast<u32>(std::countr_zero(one));
                 step(row, s, (make >> (s & 63)) & 1, out, threshold);
