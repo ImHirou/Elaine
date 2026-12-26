@@ -271,10 +271,11 @@ void Game::tick_entities() {
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
-        // which is so within a view and for a while after the last player has gone.)
+        // which is so within a view and for a while after the last player has gone - and not where it is there for something
+        // else alone: Chunk::still.)
         const world::Chunk* chunk = world_.find(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
         const u8 kind = movers_[slot].kind;
-        if (UNLIKELY(!chunk || !chunk->ticking || waits)) {
+        if (UNLIKELY(!chunk || !chunk->entity_ticking() || waits)) {
             // ...and what is passed by is no older for it: Entity.tickCount goes up in commonTick, behind that question
             // (ServerLevel.tickNonPassenger), and what counts by it waits - the seed a sniffer digs for, a bow that is
             // drawn, an effect that lasts for ever -, and so does what its aiStep counts. (Nobody has gone by above that is in
@@ -997,7 +998,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (UNLIKELY(!asked || cx != asked_x || cz != asked_z)) {
             const world::Chunk* chunk = world_.find(cx, cz);
             asked = true, asked_x = cx, asked_z = cz;
-            ticks = chunk != nullptr && chunk->ticking;
+            ticks = chunk != nullptr && chunk->entity_ticking();
         }
         return ticks;
     };

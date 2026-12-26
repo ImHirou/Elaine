@@ -316,6 +316,36 @@ void NoiseGenerator::locate(Search& search) {
     if (any || ++search.radius > search.max_radius) finish();
 }
 
+void NoiseGenerator::locate_biome(BiomeSearch& search) {
+    // "possibleBiomes().stream().filter(allowed)": of the source's own.
+    const u64 candidates[2] = {search.wanted[0] & world_.preset().biomes[0], search.wanted[1] & world_.preset().biomes[1]};
+    if (!(candidates[0] | candidates[1])) {
+        search.done = true;
+        return;
+    }
+    // (createCachingResolver: one context for all of the search. A cache answers for the place it was asked last, so it is begun
+    // anew with every step, whichever worker takes that.)
+    Work& w = work_for(world_);
+    w.starts.reset();
+    const i32 low = world_.level_min_y() + 1, high = world_.level_min_y() + world_.level_height();
+    for (u32 column = 0; column < BiomeSearch::kColumnsAStep; ++column) {
+        if (!search.spiral.next()) {
+            search.done = true;
+            return;
+        }
+        const i32 x = search.x + search.spiral.x * BiomeSearch::kAcross, z = search.z + search.spiral.z * BiomeSearch::kAcross;
+        out_from_origin(search.y, low, high, BiomeSearch::kUp, [&](i32 y) {
+            const u16 biome = biome_by_value(w.starts, world_.preset(), x >> 2, y >> 2, z >> 2, search.last);
+            if (!(candidates[biome >> 6] >> (biome & 63) & 1)) return true;
+            search.at[0] = x, search.at[1] = y, search.at[2] = z;
+            search.biome = biome;
+            search.done = search.found = true;
+            return false;
+        });
+        if (search.done) return;
+    }
+}
+
 void NoiseGenerator::find_ring(RingStarts& rings) {
     const u32 index = static_cast<u32>(rings.places.size());
     if (index < placements_.ring_count()) {

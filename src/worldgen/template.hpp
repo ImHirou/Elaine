@@ -9,10 +9,13 @@
 // row (proto::gen::worldgen::tpl::kTemplates), which the tables of whoever places it hold.
 #pragma once
 
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "worldgen/box.hpp"
 #include "worldgen/feature.hpp"
+#include "worldgen/names.hpp"
 
 namespace worldgen {
 
@@ -52,8 +55,40 @@ struct TemplateSettings {
 
 // StructureTemplate.getSize
 Pos template_size(u32 id);
-// The name a template goes by, without its namespace ("igloo/top").
-std::string_view template_name(u32 id);
+// (Their names: worldgen/names.hpp.)
+// A word of the template tables (the name of a jigsaw, of a pool), by its number; 0xFFFF: no template says it.
+u16 template_word(std::string_view word);
+
+// A template as the game holds one once it is loaded (StructureTemplate), out of whatever it came from: what is placed in the
+// live world (server/structures.hpp). One of the jar's is taken out of the tables.
+struct LooseTemplate {
+    struct Block {  // StructureBlockInfo
+        Pos at;
+        u16 state;
+        i32 tag = -1;  // of `tags`; -1: it carries none
+    };
+    struct Tag {
+        std::vector<u8> bytes;  // the compound, in the network form
+        // ...of a container that draws a seed for its loot as it is placed ("blockEntity instanceof RandomizableContainer").
+        bool draws = false;
+    };
+    struct Entity {  // StructureEntityInfo
+        double x = 0, y = 0, z = 0;
+        Pos block{0, 0, 0};
+        float yaw = 0, pitch = 0;
+        bool hangs = false;       // its tag names the block it hangs at (`block_pos`)
+        std::vector<u8> entries;  // its tag but for Pos, UUID, Rotation and block_pos: the entries, without an end
+    };
+    Pos size{0, 0, 0};
+    std::vector<std::vector<Block>> palettes;  // the blocks of each, in the order they are kept and placed in
+    std::vector<Tag> tags;
+    std::vector<Entity> entities;
+};
+void take_template(u32 id, LooseTemplate& out);
+// StructureTemplate.placeEntities, of one of them: the tag it is made of where the template lies at `position`, turned and
+// mirrored so - appended to `tag` - and in which block it is then (`block`), and where it stands (`at`).
+void template_entity_tag(const LooseTemplate::Entity& e, Pos position, u32 mirror, u32 rotation, Pos pivot, base::ByteBuf& tag,
+                         Pos& block, double at[3]);
 // A jigsaw block of a template, as StructureTemplate.JigsawBlockInfo has it: where it is, its state
 // (which way it looks and where its top is), its name, the name it looks for and the pool it draws
 // from - words of the template tables, compared and looked up by number - whether what joins it may

@@ -236,6 +236,7 @@ set(MC_GAME_SOURCES
   src/server/blocks/ice.cpp
   src/server/blocks/water_plants.cpp
   src/server/blocks/trees.cpp
+  src/server/structures.cpp
   src/server/blocks/bone_meal.cpp
   src/server/blocks/pots.cpp
   src/server/blocks/golems.cpp
@@ -431,6 +432,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/place.cpp
   src/worldgen/mobs.cpp
   src/worldgen/spawn_boxes.cpp
   src/worldgen/mineshaft.cpp

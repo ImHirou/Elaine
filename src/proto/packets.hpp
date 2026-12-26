@@ -627,6 +627,31 @@ struct ForgetLevelChunk {
     }
 };
 
+// ClientboundChunksBiomesPacket: the biomes of chunks the client has are others than it was sent them with (`/fillbiome`) - of
+// each its place and, behind their length, the biomes of its sections (world::put_chunk_biomes; at most 2097152 bytes a chunk).
+struct ChunksBiomes {
+    static constexpr u32 kId = ids::play::cb::kChunksBiomes;
+    struct Chunk {
+        i32 x, z;
+        std::span<const u8> biomes;
+    };
+    std::span<const Chunk> chunks;
+    usize bound() const {
+        usize n = kVarIntMaxBytes;
+        for (const Chunk& c : chunks) n += 8 + kVarIntMaxBytes + c.biomes.size();
+        return n;
+    }
+    u8* encode(u8* p) const {
+        p = put_varint(p, static_cast<u32>(chunks.size()));
+        for (const Chunk& c : chunks) {
+            p = put_be64(p, (static_cast<u64>(static_cast<u32>(c.z)) << 32) | static_cast<u32>(c.x));
+            p = put_varint(p, static_cast<u32>(c.biomes.size()));
+            p = put_bytes(p, c.biomes.data(), c.biomes.size());
+        }
+        return p;
+    }
+};
+
 // ---- block changes (ChunkHolder.broadcastChanges): one changed block in a section goes out as
 // block_update, several as one section_blocks_update.
 struct BlockUpdate {

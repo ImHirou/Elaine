@@ -8,9 +8,11 @@ state it changes ("rotations"); here they become rows. What placing one *does* i
 """
 from __future__ import annotations
 
+import gzip
 import struct
+import zipfile
 
-from mcgen import die, vdir
+from mcgen import die, jar_for, vdir
 
 TAG_KINDS = ["kBlockEntity", "kMarker", "kJigsaw", "kNothing"]
 
@@ -64,6 +66,60 @@ def nbt_entries(data: bytes) -> dict:
         return out
 
     return compound(True)
+
+
+def saved_tags(data: bytes) -> dict[tuple, bytes]:
+    """Of a template's .nbt (binary NBT, inflated) what each block carries besides its state: by the block's place the entries of
+    its `nbt`, byte for byte."""
+
+    def text(at: int) -> tuple[str, int]:
+        n = struct.unpack_from(">H", data, at)[0]
+        return data[at + 2:at + 2 + n].decode(), at + 2 + n
+
+    def skip(kind: int, at: int) -> int:
+        if 1 <= kind <= 6:
+            return at + (1, 2, 4, 8, 4, 8)[kind - 1]
+        if kind == 8:
+            return at + 2 + struct.unpack_from(">H", data, at)[0]
+        if kind == 9:
+            of, n = struct.unpack_from(">bi", data, at)
+            at += 5
+            for _ in range(n):
+                at = skip(of, at)
+            return at
+        if kind == 10:
+            while data[at] != 0:
+                inner = data[at]
+                at = skip(inner, text(at + 1)[1])
+            return at + 1
+        n = struct.unpack_from(">i", data, at)[0]
+        return at + 4 + n * {7: 1, 11: 4, 12: 8}[kind]
+
+    out: dict[tuple, bytes] = {}
+    at = text(1)[1]   # (the root's name)
+    while data[at] != 0:
+        kind = data[at]
+        name, at = text(at + 1)
+        if name != "blocks":
+            at = skip(kind, at)
+            continue
+        of, n = struct.unpack_from(">bi", data, at)
+        at += 5
+        for _ in range(n):
+            pos = tag = None
+            while data[at] != 0:
+                inner = data[at]
+                entry, at = text(at + 1)
+                end = skip(inner, at)
+                if entry == "pos":
+                    pos = struct.unpack_from(">3i", data, at + 5)
+                elif entry == "nbt":
+                    tag = data[at:end - 1]
+                at = end
+            at += 1
+            if tag is not None:
+                out[pos] = tag
+    return out
 
 
 class TemplateBlob:
@@ -127,6 +183,7 @@ class TemplateBlob:
         if at != len(data):
             die("gen_templates: worldgen/templates.bin does not end where its templates do")
         self.ids: dict[str, int] = {}
+        self.jar = jar_for(version, client=False)
 
     def add(self, name: str) -> int:
         name = name if ":" in name else "minecraft:" + name
@@ -161,23 +218,42 @@ class TemplateBlob:
         held = bytearray()
         blocks = bytearray()
         rows, palettes, tags, jigsaws, entities = [], [], [], [], []
+        held_at: dict[bytes, int] = {}
+        jar = zipfile.ZipFile(self.jar)
+
+        def as_saved(tag: int) -> tuple[int, int]:
+            """Where the bytes are that the block of that tag carries in the template's file (of a jigsaw, a structure block: what
+            `/place template` gives their block entities - a structure's own code takes the words instead)."""
+            nonlocal saved
+            if saved is None:
+                saved = saved_tags(gzip.decompress(jar.read(f"data/minecraft/structure/{name.removeprefix('minecraft:')}.nbt")))
+            at = next(((x, y, z) for palette in made["palettes"] for x, y, z, _, t in struct.iter_unpack("<3Bii", palette) if t == tag + 1), None)
+            if at is None or at not in saved:
+                die(f"gen_templates: {name} has a tag that no block of its file has")
+            entries = saved[at]
+            if entries not in held_at:
+                held_at[entries] = len(held)
+                held.extend(entries)
+            return held_at[entries], len(entries)
+
         for name in self.ids:
             made = self.all[name]
+            saved = None
             first_tag = len(tags)
-            for tag in made["tags"]:
+            for number, tag in enumerate(made["tags"]):
                 if tag["kind"] == 0:
                     tags.append((0, tag["draws"], tag["keeps"], word(tag["id"]), len(held), len(tag["bytes"]), 0))
                     held += tag["bytes"]
                 elif tag["kind"] == 1:
-                    tags.append((1, 0, 0, word(tag["word"]), 0, 0, 0))
+                    tags.append((1, 0, 0, word(tag["word"]), *as_saved(number), 0))
                 elif tag["kind"] == 2:
-                    tags.append((2, 0, 0, 0, 0, 0, len(jigsaws)))
+                    tags.append((2, 0, 0, 0, *as_saved(number), len(jigsaws)))
                     if tag["joint"] not in ("rollable", "aligned"):
                         die(f"gen_templates: a jigsaw of {name} is joined {tag['joint']}: JigsawBlockEntity.JointType had rollable and aligned")
                     jigsaws.append((word(tag["name"]), word(tag["target"]), word(tag["pool"]), "true" if tag["joint"] == "rollable" else "false",
                                     tag["state"] if tag["state"] >= 0 else 0xFFFF, tag["placement_priority"], tag["selection_priority"]))
                 else:
-                    tags.append((3, 0, 0, 0, 0, 0, 0))
+                    tags.append((3, 0, 0, 0, *as_saved(number), 0))
             first_palette = len(palettes)
             for palette in made["palettes"]:
                 palettes.append((len(blocks) // 8, len(palette) // 11))
@@ -216,9 +292,9 @@ class TemplateBlob:
             die("gen_templates: more tags, names or jigsaws than 16 bits count")
         cstr = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out = [hdr, f"""
-// The structure templates src/worldgen places (tools/mcgen/gen_templates.py), as the game holds them
+// The structure templates of the game (tools/mcgen/gen_templates.py), as it holds them
 // once they are loaded: made of worldgen/templates.bin, which `mcgen.py worldgen` writes of the
-// jar's data/minecraft/structure/. Included by src/worldgen/template.cpp only.
+// jar's data/minecraft/structure/, and of those files. Included by src/worldgen/template.cpp only.
 
 #include <string_view>
 
@@ -251,7 +327,7 @@ struct Block {{
 // its compound but for id, x, y, z and LootTableSeed; `draws`: placing it draws a seed for its loot,
 // `keeps`: and the block entity keeps it (the tag names a loot table). kMarker: a structure block
 // that marks a place for the piece's own code, `name` the word. kJigsaw: kJigsaws[jigsaw]. kNothing:
-// a tag nothing reads.
+// a tag nothing reads. Of these three the bytes are the entries of the tag as the template's file has it.
 enum class TagKind : u8 {{ {", ".join(TAG_KINDS)} }};
 struct Tag {{
     TagKind kind;

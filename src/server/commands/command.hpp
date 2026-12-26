@@ -125,8 +125,8 @@ enum class Type : u8 {
     // the identifier in `text`, `flag` for a tag. Whether there is one of that name is the command's to say;
     // the server suggests them (a client has no list of structures).
     kStructure,
-    // biome_or_tag, poi_or_tag: the same of a biome and of a point of interest (ResourceOrTagArgument, which
-    // vanilla looks up as it reads). Read as written, looked up nowhere: for the commands that are named and refused.
+    // biome_or_tag, poi_or_tag: a biome or a point of interest, or "#" and a tag of them (ResourceOrTagArgument, which looks
+    // them up as it reads). `text`, `flag` for a tag.
     kBiomeOrTag,
     kPoiOrTag,
     // dimension: the name of a dimension (DimensionArgument: an identifier as it is read - whether there is such a
@@ -166,6 +166,19 @@ enum class Type : u8 {
     kDialog,      // dialog: the name of one of minecraft:dialog, its id in `integer` - or one written out, which is `tag`, and -1
     kPostEffect,  // post_effect: an identifier the client completes from the shaders it has
     kVec3Exact,   // vec3_exact: a vec3 whose whole numbers are those numbers (Vec3Argument.vec3(false)): `coords`
+    // ---- the land's (server/commands/land.hpp)
+    kColumnPos,  // column_pos: x and z, whole numbers or "~" and what is added (ColumnPosArgument); as vec2 has them in `coords`
+    kBiome,      // biome: a biome (ResourceArgument over minecraft:worldgen/biome), its id in `integer`
+    // feature: a feature by its name (ResourceOrIdArgument over minecraft:worldgen/feature), its row in `integer`. (One that is
+    // written out as SNBT is refused.)
+    kFeature,
+    // structure_key, template_pool, template: the name of a structure, a template pool, a template. Whether there is one of that
+    // name is the command's to say; the server suggests them.
+    kStructureKey,
+    kTemplatePool,
+    kTemplate,
+    kTemplateRotation,  // template_rotation, template_mirror: Rotation and Mirror by their names, the ordinal in `integer`
+    kTemplateMirror,
     // ---- /enchant, /random, /fetchprofile, /stopwatch
     kIntRange,     // int_range: "1..6", "3", "..5", "2.." (RangeArgument.Ints): `range`
     kUuid,         // uuid: `uuid` (UuidArgument)
@@ -180,6 +193,8 @@ enum class Type : u8 {
     kFloatProvider,
     kSlot,  // slot: the name of one slot of somebody (SlotArgument), its number in `integer`
 };
+inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
+inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};
 
 inline constexpr std::string_view kOperations[] = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"};
 
@@ -628,6 +643,8 @@ bool parse_slot(std::string_view line, u32& cursor, i32& slot, Error& err);
 // registry, or -1 and one as a tag (item::inline_dialog_from_nbt).
 bool parse_particle(std::string_view line, u32& cursor, i32& type, std::vector<u8>& wire, Error& err);
 bool parse_dialog(std::string_view line, u32& cursor, i32& id, std::vector<u8>& written, Error& err);
+// ResourceOrIdArgument.feature's: the name, and its row of the features' table.
+bool parse_feature(std::string_view line, u32& cursor, std::string& name, i32& row, Error& err);
 // TagParser.parseAsArgument / parseCompoundAsArgument, the tag appended to `out`.
 bool parse_nbt(std::string_view line, u32& cursor, bool compound, std::vector<u8>& out, Error& err);
 

@@ -39,6 +39,7 @@
 #include "server/commands/access.hpp"
 #include "server/commands/assorted.hpp"
 #include "server/commands/data_access.hpp"
+#include "server/commands/land.hpp"
 #include "server/commands/shown.hpp"
 #include "server/game.hpp"
 #include "server/items/loot_level.hpp"
@@ -2245,7 +2246,12 @@ struct Game::Commands {
         return in.game.locate_structure(in, asked.text, asked.flag);
     }
     // ---- /locate biome <biome>
-    static i32 locate_biome(Invocation& in) { return in.fail(Text::literal("This server cannot search for a biome yet")); }
+    static i32 locate_biome(Invocation& in) {
+        const cmd::Value& asked = *in.value("biome");
+        u64 wanted[2];
+        Land::biomes_named(asked, wanted);
+        return in.game.locate_biome(in, asked.text, asked.flag, wanted);
+    }
     // ---- /locate poi <poi>
     static i32 locate_poi(Invocation& in) {
         const cmd::Value& asked = *in.value("poi");
@@ -3472,6 +3478,16 @@ struct Game::Commands {
     }
 };
 
+// Two questions of the commands of the land (server/commands/land.hpp) that Commands has the answers to.
+BlockPos Game::Land::block_named(const Invocation& in, std::string_view name) {
+    double at[3];
+    Commands::position(in, in.value(name)->coords, at);
+    return {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
+}
+bool Game::Land::matches(Game& g, const cmd::BlockArg& filter, BlockPos at, BlockState state) {
+    return Commands::block_matches(g, filter, at, state);
+}
+
 // The commands that do something of their own with a source whose dimension is another than this game's
 // (`execute in`): every other is refused there (run_command).
 bool Game::reaches_across(cmd::Handler run) { return run == &Commands::teleport_cmd; }
@@ -3571,6 +3587,16 @@ void Game::init_commands() {
     r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
     r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
+    // CloneCommands: beginEndDestinationAndModeSuffix, destinationAndStrictSuffix, modeSuffix, wrapWithCloneMode
+    for (const std::string from : {"", "from <sourceDimension:dimension> "})
+        for (const std::string to : {"", "to <targetDimension:dimension> "})
+            for (const std::string strict : {"", " strict"}) {
+                const std::string rest = from + "<begin:block_pos> <end:block_pos> " + to + "<destination:block_pos>" + strict;
+                r.add("clone " + rest, cmd::kGamemasters, &Land::clone);
+                r.add("clone " + rest + " (replace|masked) [(force|move|normal)]", cmd::kGamemasters, &Land::clone);
+                r.add("clone " + rest + " filtered <filter:block_predicate> [(force|move|normal)]", cmd::kGamemasters,
+                      &Land::clone);
+            }
     // ComputeCommand (LootContextSources.addContextSources)
     for (const std::string_view of : {"default", "block <computePos:block_pos>", "entity <computeTarget:entity>"}) {
         const std::string compute = "compute " + std::string(of) + " ";
@@ -3630,6 +3656,12 @@ void Game::init_commands() {
         "[(outline|hollow|destroy|strict)]]",
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
+    r.add("fillbiome <from:block_pos> <to:block_pos> <biome:biome> [replace <filter:biome_or_tag>]", cmd::kGamemasters,
+          &Land::fillbiome);
+    r.add("forceload add <from:column_pos> [<to:column_pos>]", cmd::kGamemasters, &Land::forceload_add);
+    r.add("forceload remove <from:column_pos> [<to:column_pos>]", cmd::kGamemasters, &Land::forceload_remove);
+    r.add("forceload remove all", cmd::kGamemasters, &Land::forceload_remove_all);
+    r.add("forceload query [<pos:column_pos>]", cmd::kGamemasters, &Land::forceload_query);
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
     // GameRuleCommand: a rule goes by its name, and by its name with the namespace. (In the order the client is sent vanilla's
     // rules in: the tree is compared.)
@@ -3661,7 +3693,7 @@ void Game::init_commands() {
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
     r.add("kill [<targets:entities>]", cmd::kGamemasters, &C::kill);
     r.add("list [uuids]", cmd::kAll, &C::list);
-    // LocateCommand. A biome is named as vanilla names it, and refused.
+    // LocateCommand
     r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_biome);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_poi);
@@ -3688,6 +3720,14 @@ void Game::init_commands() {
         "particle <name:particle> <pos:vec3> <delta:vec3_exact> <speed:float(0)> <count:int(0)> "
         "[(force|normal) [<viewers:players>]]",
         cmd::kGamemasters, &C::particle);
+    r.add("place feature <feature:feature> [<pos:block_pos>]", cmd::kGamemasters, &Land::place_feature);
+    r.add("place jigsaw <pool:template_pool> <target:identifier> <max_depth:int(1,20)> [<position:block_pos>]", cmd::kGamemasters,
+          &Land::place_jigsaw);
+    r.add("place structure <structure:structure_key> [<pos:block_pos>]", cmd::kGamemasters, &Land::place_structure);
+    r.add(
+        "place template <template:template> [<pos:block_pos> [<rotation:template_rotation> [<mirror:template_mirror> "
+        "[<integrity:float(0,1)> [<seed:int> [strict]]]]]]",
+        cmd::kGamemasters, &Land::place_template);
     r.add("playsound <sound:sound> [" + sources +
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
@@ -3836,6 +3876,9 @@ void Game::init_commands() {
     r.add("op <targets:profile=@no_operators>", cmd::kAdmins, &C::op);
     r.add("pardon <targets:profile=@banned>", cmd::kAdmins, &Gate::pardon);
     r.add("pardon-ip <target:word=@banned_addresses>", cmd::kAdmins, &Gate::pardon_ip);
+    r.add("save-all [flush]", cmd::kOwners, &Land::save_all);
+    r.add("save-off", cmd::kOwners, &Land::save_off);
+    r.add("save-on", cmd::kOwners, &Land::save_on);
     r.add("setidletimeout <minutes:int(0)>", cmd::kAdmins, &C::setidletimeout);
     r.add("stop", cmd::kOwners, &C::stop);
     r.add("transfer <hostname:string> [<port:int(1,65535)> [<players:players>]]", cmd::kAdmins, &C::transfer);

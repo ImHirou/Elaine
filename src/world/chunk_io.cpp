@@ -2,6 +2,7 @@
 #include "world/chunk_io.hpp"
 
 #include "nbt/nbt.hpp"
+#include "world/biomes.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/light_alone.hpp"
 #include "world/ticks.hpp"
@@ -253,9 +254,12 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
             std::memcpy(p, s.data, packed_bytes(s.bits));
             p += packed_bytes(s.bits);
         }
-        store_le<u16>(p, c.biome[si]);
+        u16 one = c.biome[si];
+        BiomeSection kept;
+        const BiomeSection* b = nullptr;
+        if (c.biomes && c.biomes[si].count) kept = biomes_to_keep(c.biomes[si], one), b = &kept;
+        store_le<u16>(p, one);
         p += 2;
-        const BiomeSection* b = c.biomes ? &c.biomes[si] : nullptr;
         *p++ = b ? b->count : 0;
         if (b && b->count) {
             std::memcpy(p, b->palette, 2u * b->count);
