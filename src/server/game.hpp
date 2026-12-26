@@ -25,7 +25,6 @@
 #include "ai/navigation.hpp"
 #include "base/buf.hpp"
 #include "base/workers.hpp"
-#include "crypto/cfb8.hpp"
 #include "entity/damage.hpp"
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
@@ -272,12 +271,10 @@ class Game {
 
     struct Player {
         u32 reactor = 0, slot = 0, gen = 0;
-        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as its connection's cipher)
+        Address address{};  // ServerPlayer.getIpAddress (moved as it is, as all that is its connection's)
         Uuid uuid;
         std::string name;
         std::vector<u8> profile_wire;  // uuid + name + properties as sent in tab-list entries; encoded once
-        crypto::Cfb8 enc;
-        bool encrypted = false;
         i32 threshold = proto::kNoCompression;
         u32 teleport_id = 0;
         bool awaiting_teleport = false;
@@ -6111,7 +6108,6 @@ class Game {
     base::ByteBuf scratch_;
     base::ByteBuf text_scratch_;                                      // one text component, encoded, on its way into a packet
     base::ByteBuf chat_name_, chat_target_, chat_shown_, chat_tail_;  // a chat message being encoded
-    std::vector<crypto::Cfb8Job> jobs_;
     std::vector<u8> touched_;  // per reactor: needs a wake after flush
     std::vector<u32> viewers_, border_;
     std::vector<entity::PendingChunks> pending_views_;  // what the tracker reads of senders_

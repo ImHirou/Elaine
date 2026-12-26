@@ -103,24 +103,18 @@ void Cfb8::decrypt(u8* data, usize n) {
 
 namespace {
 
-struct Lane {
-    Cfb8* st;
-    u8* p;
-    usize left;
-};
-
 // Advance W streams by `run` bytes each, with the 10 AES rounds of all W interleaved. W is a
 // compile-time constant so states and blocks live in registers; the loop-carried dependency of
 // one stream (AES latency) is hidden behind the other W-1.
 template <int W>
-ALWAYS_INLINE void run_lanes(Lane* lane, usize run) {
+ALWAYS_INLINE void run_lanes(const Cfb8Lanes::Lane* lane, usize run) {
     __m128i s[W];
     const __m128i* k[W];
     u8* p[W];
     for (int l = 0; l < W; ++l) {
-        s[l] = lane[l].st->sr;
-        k[l] = lane[l].st->rk;
-        p[l] = lane[l].p;
+        s[l] = lane[l].state->sr;
+        k[l] = lane[l].state->rk;
+        p[l] = lane[l].at;
     }
     for (usize i = 0; i < run; ++i) {
         __m128i b[W];
@@ -134,51 +128,48 @@ ALWAYS_INLINE void run_lanes(Lane* lane, usize run) {
             s[l] = feed(s[l], c);
         }
     }
-    for (int l = 0; l < W; ++l) {
-        lane[l].st->sr = s[l];
-        lane[l].p += run;
-        lane[l].left -= run;
-    }
+    for (int l = 0; l < W; ++l) lane[l].state->sr = s[l];
 }
 
 }  // namespace
 
-void cfb8_encrypt_batch(std::span<Cfb8Job> jobs) {
-    // Lane scheduler: keep up to 8 streams in flight; when one finishes, the next job takes its
-    // lane. Once fewer than 8 jobs remain the width steps down 4 -> 2 -> 1.
-    Lane lane[kLanes];
-    int active = 0;
-    usize next_job = 0;
-    auto refill = [&](int l) -> bool {
-        while (next_job < jobs.size()) {
-            Cfb8Job& j = jobs[next_job++];
-            if (j.n == 0) continue;
-            lane[l] = {j.state, j.data, j.n};
-            return true;
-        }
-        return false;
-    };
-    while (active < kLanes && refill(active)) ++active;
+// A width for every number of lanes, so that none ever stands still behind others. (Measured on an i5-9300H, which has one AES
+// port, with other work on the machine: four lanes are as fast as eight, three are nine tenths of that, two six tenths, one is a
+// third. With two ports it takes eight.)
+usize Cfb8Lanes::run(usize most) {
+    static_assert(kLanes == 8);
+    usize run = most;
+    for (u32 l = 0; l < count_; ++l) run = lane_[l].left < run ? lane_[l].left : run;
+    switch (count_) {
+        case 0: return 0;
+        case 1: lane_[0].state->encrypt(lane_[0].at, run); break;
+        case 2: run_lanes<2>(lane_, run); break;
+        case 3: run_lanes<3>(lane_, run); break;
+        case 4: run_lanes<4>(lane_, run); break;
+        case 5: run_lanes<5>(lane_, run); break;
+        case 6: run_lanes<6>(lane_, run); break;
+        case 7: run_lanes<7>(lane_, run); break;
+        default: run_lanes<8>(lane_, run); break;
+    }
+    for (u32 l = 0; l < count_; ++l) {
+        lane_[l].at += run;
+        lane_[l].left -= run;
+    }
+    return run;
+}
 
-    while (active > 0) {
-        const int w = active >= 8 ? 8 : active >= 4 ? 4 : active >= 2 ? 2 : 1;
-        usize run = lane[0].left;
-        for (int l = 1; l < w; ++l) run = lane[l].left < run ? lane[l].left : run;
-        switch (w) {
-            case 8: run_lanes<8>(lane, run); break;
-            case 4: run_lanes<4>(lane, run); break;
-            case 2: run_lanes<2>(lane, run); break;
-            default:
-                lane[0].st->encrypt(lane[0].p, run);
-                lane[0].left -= run;
-                break;
-        }
-        for (int l = 0; l < w && l < active;) {
-            if (lane[l].left == 0 && !refill(l)) {
-                lane[l] = lane[--active];  // compact; the lane moved into slot l is examined next
-                continue;
-            }
-            ++l;
+void cfb8_encrypt_batch(std::span<Cfb8Job> jobs) {
+    Cfb8Lanes lanes;
+    for (usize next = 0;;) {
+        for (; next < jobs.size() && !lanes.full(); ++next)
+            if (jobs[next].n) lanes.add(jobs[next].state, jobs[next].data, jobs[next].n);
+        if (lanes.count() == 0) return;
+        lanes.run(~usize{0});
+        for (u32 l = 0; l < lanes.count();) {
+            if (lanes[l].left == 0)
+                lanes.drop(l);  // (the one that is in its place now is looked at next)
+            else
+                ++l;
         }
     }
 }

@@ -1,32 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <gtest/gtest.h>
 
-#include <openssl/evp.h>
 #include <openssl/x509.h>
 
 #include <random>
 #include <vector>
 
+#include "cfb8_ref.hpp"
 #include "crypto/auth.hpp"
 #include "crypto/cfb8.hpp"
 
 using namespace crypto;
 
 namespace {
-
-// Reference: OpenSSL's AES-128-CFB8 with key == iv.
-struct Ref {
-    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    Ref(const u8 key[16], bool encrypt) { EVP_CipherInit_ex(ctx, EVP_aes_128_cfb8(), nullptr, key, key, encrypt ? 1 : 0); }
-    ~Ref() { EVP_CIPHER_CTX_free(ctx); }
-    void run(u8* data, usize n) {
-        std::vector<u8> out(n + 32);
-        int len = 0;
-        EVP_CipherUpdate(ctx, out.data(), &len, data, static_cast<int>(n));
-        ASSERT_EQ(static_cast<usize>(len), n);
-        std::memcpy(data, out.data(), n);
-    }
-};
 
 std::vector<u8> random_vec(std::mt19937& rng, usize n) {
     std::vector<u8> v(n);
@@ -42,7 +28,7 @@ TEST(Cfb8, EncryptMatchesOpenSslAcrossChunkings) {
     const auto plain = random_vec(rng, 10000);
 
     auto expect = plain;
-    Ref ref(key.data(), true);
+    Cfb8Ref ref(key.data(), true);
     ref.run(expect.data(), expect.size());
 
     for (usize chunk : {1u, 3u, 15u, 16u, 17u, 64u, 1000u, 10000u}) {
@@ -59,7 +45,7 @@ TEST(Cfb8, DecryptMatchesOpenSslAcrossChunkings) {
     const auto key = random_vec(rng, 16);
     const auto plain = random_vec(rng, 10000);
     auto cipher = plain;
-    Ref ref(key.data(), true);
+    Cfb8Ref ref(key.data(), true);
     ref.run(cipher.data(), cipher.size());
 
     for (usize chunk : {1u, 2u, 7u, 15u, 16u, 17u, 23u, 24u, 25u, 31u, 32u, 33u, 100u, 2048u, 10000u}) {
@@ -112,6 +98,61 @@ TEST(Cfb8, BatchEqualsSerial) {
             EXPECT_EQ(0, std::memcmp(&batch_states[i].sr, &serial_states[i].sr, 16)) << "round " << round << " job " << i;
         }
     }
+}
+
+// Streams that come and go in every number of lanes, in parts of every length: each goes on where it was, whatever lies beside it
+// and whichever lane it is in by then.
+TEST(Cfb8, LanesGoOnWhereTheyWere) {
+    std::mt19937 rng(46);
+    struct Stream {
+        std::vector<u8> bytes, expect;
+        Cfb8 state;
+        usize done = 0;
+    };
+    constexpr u32 kStreams = 40;
+    std::vector<Stream> streams(kStreams);
+    for (Stream& s : streams) {
+        const auto key = random_vec(rng, 16);
+        s.state.init(key.data());
+        s.bytes = random_vec(rng, 1 + rng() % 2000);
+        s.expect = s.bytes;
+        Cfb8Ref ref(key.data(), true);
+        ref.run(s.expect.data(), s.expect.size());
+    }
+    Cfb8Lanes lanes;
+    EXPECT_EQ(lanes.run(100), 0u);
+    u32 widths = 0, through = 0;
+    bool in[kStreams] = {};
+    while (through < kStreams) {
+        // As many as there are lanes, or fewer; each for all it has left, or a part.
+        for (u32 tries = rng() % 12; tries != 0 && !lanes.full(); --tries) {
+            const u32 who = rng() % kStreams;
+            Stream& s = streams[who];
+            const usize left = s.bytes.size() - s.done;
+            if (in[who] || left == 0) continue;
+            lanes.add(&s.state, s.bytes.data() + s.done, rng() % 2 ? left : 1 + rng() % left, who);
+            in[who] = true;
+        }
+        if (lanes.count() == 0) continue;
+        widths |= 1u << lanes.count();
+        usize least = ~usize{0};
+        for (u32 l = 0; l < lanes.count(); ++l) least = std::min(least, lanes[l].left);
+        const usize most = 1 + rng() % 600;
+        EXPECT_EQ(lanes.run(most), std::min(least, most));
+        for (u32 l = 0; l < lanes.count();) {
+            Stream& s = streams[lanes[l].who];
+            s.done = static_cast<usize>(lanes[l].at - s.bytes.data());
+            if (lanes[l].left != 0 && rng() % 8 != 0) {  // (now and then one is taken out before it is through)
+                ++l;
+                continue;
+            }
+            in[lanes[l].who] = false;
+            through += s.done == s.bytes.size();
+            lanes.drop(l);
+        }
+    }
+    EXPECT_EQ(widths, 0b111111110u);  // (each of the eight was seen)
+    for (const Stream& s : streams) EXPECT_EQ(s.bytes, s.expect);
 }
 
 TEST(Auth, ServerHashKnownVectors) {

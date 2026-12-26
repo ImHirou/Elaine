@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Micro-benchmarks: the network hot paths here, the world in world_bench.cpp, entities in
+// Micro-benchmarks: the network hot paths here (what goes out: net_bench.cpp), the world in world_bench.cpp, entities in
 // entity_bench.cpp. Usage: bench [filter-substring]
 // Numbers are only meaningful from an optimized build (preset `release` or `native`), on a quiet
 // machine; compare before/after on the same machine and report both.
@@ -192,6 +192,7 @@ int main(int argc, char** argv) {
             bench(name.c_str(), 2.0 * clients, "M packets/s", [&] { g_sink = inbound.pass(tick); });
         }
     }
+    net_benchmarks();
     world_benchmarks();
     entity_benchmarks();
     item_benchmarks();

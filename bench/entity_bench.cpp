@@ -13,8 +13,8 @@
 //              tracker alone, then what each packet and each tick asks of a player's body as well,
 //              then with their steps told, each to 499 others. And the same of 500 who stand, who
 //              sprint and jump, and who climb stairs: the tracker alone, and all of it.
-// For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8 as the
-// flush would do in online mode - the number that says where the time really goes.
+// For each: milliseconds per tick, bytes per tick, and the same bytes through AES-CFB8, which is what
+// the reactors do with them in online mode - the number that says where the time really goes.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>

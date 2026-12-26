@@ -353,7 +353,6 @@ void Game::kick(u32 pi, const Text& reason) {
     reason.encode(text_scratch_);
     send(pi, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
     base::ByteBuf* b = out_[pi];
-    if (p.encrypted) p.enc.encrypt(b->data, b->len);
     b->tag = net::buf_tag(owner_);
     post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, 0, b});
     out_[pi] = pool_.get(kOutInitial);

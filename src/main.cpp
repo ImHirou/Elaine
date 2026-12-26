@@ -86,7 +86,9 @@ int main(int argc, char** argv) {
     std::atomic<u32> online{0};
     server::Prelogin prelogin(s, online, shared.door());
 
-    if (s.net_threads > net::Reactor::kMaxThreads) {
+    if (s.net_threads == 0) {
+        s.net_threads = std::min(server::net_threads_for(s, processors), net::Reactor::kMaxThreads);
+    } else if (s.net_threads > net::Reactor::kMaxThreads) {
         LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
         s.net_threads = net::Reactor::kMaxThreads;
     }
@@ -99,6 +101,7 @@ int main(int argc, char** argv) {
         rc.prelogin_timeout_ns = static_cast<u64>(s.login_timeout) * 1'000'000'000ull;
         rc.owners = kOwners;
         rc.play_limits = proto::kPlayBodyLimits;
+        rc.most_unsent_in_all /= s.net_threads;  // (what the server keeps for all of its connections, a share to each)
         reactors.push_back(std::make_unique<net::Reactor>(rc, prelogin, i));
         // The hub sleeps until there is something for it: a connection that has logged in is.
         // (A game does not: it reads its ports at the top of every loop.)
