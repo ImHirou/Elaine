@@ -174,6 +174,17 @@ void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     WaitOnAddress(&word, &expected, sizeof expected, static_cast<DWORD>(std::min<u64>(ms, 60'000)));
 }
 
+// A wait on an address ends by the millisecond, and a tick wants better: the last two are slept by the timer that has it
+// (sleep_until_ns), deaf to a ring - which is found when they are over.
+void wait_on_until(std::atomic<u32>& word, u32 expected, u64 at_ns) {
+    const u64 now = now_ns();
+    if (at_ns <= now) return;
+    if (at_ns - now > 2 * kNsPerMs)
+        wait_on(word, expected, at_ns - now - kNsPerMs);
+    else if (word.load(std::memory_order_seq_cst) == expected)
+        sleep_until_ns(at_ns);
+}
+
 void wake_one(std::atomic<u32>& word) { WakeByAddressSingle(&word); }
 
 void sleep_until_ns(u64 at_ns) {

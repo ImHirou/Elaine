@@ -37,6 +37,7 @@
 #include "base/bell.hpp"
 #include "base/spsc.hpp"
 #include "base/types.hpp"
+#include "server/floor.hpp"
 
 namespace server {
 
@@ -97,6 +98,10 @@ enum class MailKind : u16 {
     kNote,  // a Note (server/note.hpp) and what follows it: a word between two games that is no command's
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
+    // ---- a game to a game that stands still for it (server/floor.hpp), and nothing else goes from game to game directly: what
+    // it is to do, and that it is done
+    kCall,
+    kAnswered,
 };
 
 class Mail {
@@ -123,6 +128,8 @@ class Mail {
     // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
     // reactors' ports).
     base::Bell& bell(u32 owner) { return bells_[owner]; }
+    // Which game may have the others stand still (server/floor.hpp).
+    Floor& floor() { return floor_; }
 
     class Box {
       public:
@@ -145,6 +152,8 @@ class Mail {
         }
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
+        // ...of what was sent to one of them: a call to a game that waits for it (server/floor.hpp) is no word of this loop's.
+        void flush(u32 to);
         // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
         bool settled() const { return waiting() == 0; }
         // ...and how many records do.
@@ -245,6 +254,7 @@ class Mail {
 
     u32 owners_;
     std::unique_ptr<base::Bell[]> bells_;
+    Floor floor_;
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
     std::unique_ptr<Count[]> held_;

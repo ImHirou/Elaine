@@ -135,6 +135,12 @@ void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
     futex(word, FUTEX_WAIT_PRIVATE, expected, &timeout);
 }
 
+// (FUTEX_WAIT takes a time from now, FUTEX_WAIT_BITSET a moment of CLOCK_MONOTONIC. Whoever wakes one wakes the other.)
+void wait_on_until(std::atomic<u32>& word, u32 expected, u64 at_ns) {
+    const timespec at{static_cast<time_t>(at_ns / kNsPerSec), static_cast<long>(at_ns % kNsPerSec)};
+    syscall(SYS_futex, reinterpret_cast<u32*>(&word), FUTEX_WAIT_BITSET_PRIVATE, expected, &at, nullptr, FUTEX_BITSET_MATCH_ANY);
+}
+
 void wake_one(std::atomic<u32>& word) { futex(word, FUTEX_WAKE_PRIVATE, 1, nullptr); }
 
 void sleep_until_ns(u64 at_ns) {

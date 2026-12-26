@@ -29,28 +29,45 @@ dimension. (Until this was built a line that did so was held, and answered a loo
 For one line that was bearable. A function of ten such lines would take half a second, a pack's tick function never end, and what stands
 behind it would run in between.)
 
-### The floor
+### The floor (built: `server/floor.hpp`, whose head has the proof that nobody waits for ever)
 
 A game whose run needs another dimension **takes the floor**: one game at a time has it. It asks the games it needs to listen. Each does so at its
 next safe place: it stops where it is, on its own thread, and does what it is told by the one that has the floor, and nothing else, until it is
 let go. So nobody reads another game's memory, as ever: what is asked and answered goes through the rings between the two games, whole.
 
 - **Taking it**: a word both sides may write, of who has the floor (nobody: 0). One that finds it taken waits, and **listens while it waits**: whoever
-  has the floor may be about to ask for it. That is why two games that want each other never stand still.
-- **Safe places** are those where a command may run anyway: ahead of the packets at the top of a loop, where the console's lines are run, between two
-  loops (the wait for the next tick is a sleep on the game's bell, no longer on the clock alone), while it waits to be led (`await_begin`), while it
-  waits for the floor. Never inside a phase of a tick. A game that has the floor is itself at such a place: in the middle of its own command.
+  has the floor may be about to ask for it. That is why two games that want each other never stand still. It goes round: the next in turn that waits
+  is handed it.
+- **Safe places** are those where a command may run anyway: behind a loop's packets - who came in this loop is there by then, and what this game's own
+  players typed is done -, where the console's lines are run (`Game::listen`), between two loops (`Game::rest`: the wait for the next tick is a sleep on
+  the game's bell, no longer on the clock alone, and as punctual: `Bell::sleep_until`), while it waits to be led (`await_begin`) or for the first loop
+  of all, while it waits for the floor. Never inside a phase of a tick. A game that has the floor is itself at such a place: in the middle of its own
+  command. **Whoever makes a game wait for something new waits by `FloorEnd::wait`**, or the others wait for it.
+  A game that is *led* - frozen, stepping or sprinting - listens between two loops alone: what another game does there in loop *n* is then behind that
+  loop, and goes out with *n + 1*, on every run (this file first had it at every safe place: a probe's recording would have hung on which of the two
+  threads was faster).
 - **Only who is needed is asked**, at the line that needs it, and keeps listening until the run is over: a run asks each game once. A run that stays in
   its own dimension - every line of a server with one dimension, nearly all of any other - asks for nothing and costs what it costs today.
-- **Who does not answer**: a game that has left its loop says so in the same word that says "I listen" and is not waited for; one that stands
-  (`game_stands`: ten seconds without a loop) is given up. What such a line would have done there is not done, and is said as today.
+- **A call** is a function and what it is about - a struct on the caller's stack, plain things and bytes, which lies still while the caller waits
+  (`FloorEnd::call`; `MailKind::kCall`, `kAnswered`: the only mail that goes from game to game directly). The one that is called may call back, or a
+  third: calls lie on one another as those of one thread do, and whoever waits for an answer carries out what it is asked. It costs half a
+  microsecond there and back where both have a processor (each looks for the next word for 20 us before it sleeps), five where they have not
+  (measured by themselves, 2026-12-26).
+- **Who does not answer**: a game that has left its loop says so in the same word that says "I listen" and is not waited for; one that hangs - it has
+  not come to a safe place for ten seconds - is given up, and not asked again until it loops. What such a line would have done there is not done,
+  and is said as today.
 - A game that listens has its bytes of that loop still to send: what a command writes to its players goes out with its next flush, as in any loop.
+- **While it stands** it takes what its workers finish, wherever it stands (`Game::take_finished`): a worker waits where a game's ring of answers is
+  full, and the game it is needed for next may be the one that has the floor.
+- **No mutex is held by who asks for another game**: not `Shared::Held`, not the scoreboard's. The one that is asked may want it before it comes to a safe
+  place, and neither would go on.
+- **Behind the wait for the floor a game's own world may be another** - somebody else's run was done in it. So a run waits between two commands and never
+  within one: who writes a handler that asks another game itself (`Game::have`) looks up again what it had found.
 - What it costs: the game that runs the line waits until the slowest of those it needs has come to a safe place - a part of a tick - and those stand for
   as long as the run takes. That is the price of a line that reaches further; vanilla pays it for every line. What does not reach further
   pays nothing.
 
-`/tick freeze` and the hub know nothing of it: a conducted game that waits to be led listens too. Stopping: a game that leaves its loop says it is gone
-before it does anything else.
+`/tick freeze` and the hub know nothing of it. Stopping: a game that leaves its loop says it is gone before it does anything else.
 
 ### A line, with the floor
 

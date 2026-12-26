@@ -183,6 +183,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       has_weather_(can_have_weather(dimension)),
       box_(mail.box(owner_of_dimension(dimension))),
       owner_(owner_of_dimension(dimension)),
+      floor_(mail, owner_of_dimension(dimension), this, &Game::take_finished),
       others_(s.seats()),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
@@ -361,6 +362,7 @@ void Game::run() {
         // before what its own tick does).
         if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(views_behind_)) update_views();  // (what somebody who arrived just now had sent ahead moved it on)
+        listen();  // (behind this loop's own commands, with everybody here who has come)
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -457,6 +459,7 @@ void Game::run() {
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
+        listen();
         run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/commands/errands.cpp)
         if (UNLIKELY(!notes_in_.empty())) run_notes();
         if (UNLIKELY(!loot_waits_.empty())) begin_waiting_loot();
@@ -532,15 +535,10 @@ void Game::run() {
                 next = now;  // fell more than a second behind: do not try to replay the backlog
         }
         led_ = (rate_.frozen || rate_.sprinting()) && !stop_requested_;
-        if (UNLIKELY(led_)) {
+        if (UNLIKELY(led_))
             await_begin(due);
-        } else if (due) {
-            // Until the next tick. What the workers finish meanwhile is taken as it comes: a chunk
-            // that is made in stages goes on to its next stage now, not a tick later - which would
-            // be a tick a stage, with the workers idle in between.
-            while (workers_.in_flight() != 0 && workers_.wait(next)) workers_.poll(next);
-            if (base::now_ns() < next) base::sleep_until_ns(next);
-        }
+        else if (due)
+            rest(next);
     }
     stop_with_the_hub();
     while (!players_.empty()) kick(static_cast<u32>(players_.size()) - 1, kServerStops);
@@ -641,15 +639,35 @@ void Game::read_mail() {
               });
 }
 
+// Until the next tick. What the workers finish meanwhile is taken as it comes: a chunk that is made in stages goes on to its next
+// stage now, not a tick later - which would be a tick a stage, with the workers idle in between.
+void Game::rest(u64 until_ns) {
+    base::Bell& bell = box_.bell();
+    for (;;) {
+        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        // (Ahead of whoever may ask for this game: one that is asked for again and again has its own tick between.)
+        if (base::now_ns() >= until_ns) return;
+        floor_.wait(seen, until_ns, true);
+    }
+}
+
+// FloorEnd::Meanwhile. A worker stands where a game has not taken what it finished, so whoever stands still takes it.
+bool Game::take_finished(void* game, u64 until_ns) {
+    base::Workers& workers = static_cast<Game*>(game)->workers_;
+    if (LIKELY(workers.in_flight() == 0 || !workers.ready())) return false;
+    workers.poll(until_ns);
+    return true;
+}
+
 // This game is ready to tick: the hub is told, and begins every game's first loop together.
 void Game::await_start() {
     box_.send(kHub, MailKind::kReady);
     box_.flush();
     base::Bell& bell = box_.bell();
     for (;;) {
-        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        const u32 seen = bell.seen();
         if (box_.begun() != begun_) break;
-        bell.sleep(seen, 250 * base::kNsPerMs);
+        floor_.wait(seen, base::now_ns() + 250 * base::kNsPerMs, true);
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);
@@ -662,14 +680,10 @@ void Game::await_begin(u64 due_ns) {
     box_.flush();
     base::Bell& bell = box_.bell();
     for (;;) {
-        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        const u32 seen = bell.seen();
         if (box_.begun() != begun_) break;
         const u64 now = base::now_ns();
-        if (now < due_ns && workers_.in_flight() != 0 && workers_.ready()) {
-            workers_.poll(due_ns);
-            continue;
-        }
-        bell.sleep(seen, now < due_ns ? due_ns - now : 250 * base::kNsPerMs);
+        floor_.wait(seen, now < due_ns ? due_ns : now + 250 * base::kNsPerMs, now < due_ns);
     }
     begun_ = box_.begun();
     box_.set_loop(begun_);  // (what this game mails from here on is this loop's)
@@ -682,6 +696,7 @@ void Game::await_begin(u64 due_ns) {
 // last word, when every game is quiet), and who came is turned away - with what is kept of it, which the hub
 // writes: nobody is lost between two dimensions.
 void Game::stop_with_the_hub() {
+    floor_.leave();  // (before anything else: nobody waits for a game that has no loop)
     // (Who was marked to leave when this loop ended has left; who was marked in a loop that did not end stays - with what it
     // rides -, and is put out with the others.)
     for (const Departure& d : departures_)

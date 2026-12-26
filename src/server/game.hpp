@@ -821,6 +821,14 @@ class Game {
     void close_menus_to_leave(u32 pi);
     // A loop of a game that stands or sprints begins when the hub says so (server/hub.hpp, "conducting").
     void await_begin(u64 due_ns);
+    // The safe places of this game's loop, where a command may run and so may another game's (server/floor.hpp): between two
+    // loops - whatever it waits for there -, behind a loop's packets, and where the console's lines are run. One that is led has
+    // the first alone: what another game does here in a loop is then there behind that loop's own, on every run.
+    void rest(u64 until_ns);
+    void listen() {
+        if (floor_.asked() && !led_) floor_.listen();
+    }
+    static bool take_finished(void* game, u64 until_ns);
     void stop_with_the_hub();
     // What the server is set to (server/setting.hpp): this game has changed its copy, and says so;
     // and the hub's word of a change, here or elsewhere.
@@ -6001,6 +6009,7 @@ class Game {
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;                   // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
+    FloorEnd floor_;              // what it has of the floor: whom it has stand still for it, and for whom it does (server/floor.hpp)
     u32 begun_ = 0;               // the last loop the hub told it to begin (Mail::Box::begun)
     bool led_ = false;            // this loop was begun by the hub: only what was mailed before it is read
     bool hub_stop_ = false;       // the hub has said that the server stops (MailKind::kStop)
