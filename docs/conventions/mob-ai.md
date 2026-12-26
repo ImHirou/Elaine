@@ -746,7 +746,8 @@ test of one has to know are `mob-brains.md`.
   since a mark (`Watcher.added`), not an id unseen, and an entity is told by its type beside its id. What an arrow is
   shown as is read in the tick it is added. What is put out of the world (`tp ... -300`) dies there when ticks run
   (forty points of health take a hundred of them), and what it drops is shown: items are counted near the plot, and
-  mobs above the floor. There is no `/data merge` here: a state a step needs is summoned with it. What a bot uses on a
+  mobs above the floor. A state a step needs is summoned with it, or
+  written by `/data merge`. What a bot uses on a
   mob it uses in creative and from within eight blocks: `give` is a creative packet, and from nine blocks off nothing
   is fed on either server, which is no difference and no comparison.
 - **...of a fight.** A monster is after a player at once, and by no draw, when it is summoned as one that player

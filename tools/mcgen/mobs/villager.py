@@ -65,7 +65,7 @@ CLASSES = {
             # ---- how it comes, what is kept of it, how it goes
             "finalizeSpawn": "ported", "getBreedOffspring": "ported", "thunderHit": "ported", "die": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
-            "postDataManipulated": "left out: what /data does behind an entity whose tag it has changed (EntityDataAccessor.setData): here it only reads",
+            "postDataManipulated": "ported",
         },
     },
 }

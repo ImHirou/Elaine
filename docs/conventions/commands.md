@@ -21,8 +21,8 @@ game (`Game::remote`): it is answered through `Invocation` / `command_success` a
 `/bossbar` (`server/commands/bossbar.cpp`) is about a bar and not about the players it names: its `targets` are such a read
 argument, so one game runs the line, whoever they are and wherever, and takes the whole list from `Invocation::named_for`.
 So is `/scoreboard` about scores and `/team` about teams: whose, an argument of the type `score_holder(s)` says, and `score_holders()`
-(`server/records/score_holders.hpp`) answers. A component that is typed may hold a score: a handler takes it by `Game::Scores::resolved`, not
-by its tag (`records.md`, "A score in a text").
+(`server/records/score_holders.hpp`) answers. A component that is typed may ask for a score, for whom a selector names or for somebody's data:
+a handler takes it by `Game::Scores::resolved`, not by its tag (`records.md`, "A score in a text"; "/data", below).
 `/item ... from` reads more of whom it names than a `cmd::Named` says, and gives it to others: what lies in their slots comes with the
 answer (`Named::stacks`), the game that has the line puts it together - a block's too, and through the modifier - and sends it with the
 line (`Errand::stacks`, `Invocation::stacks`; `Game::line_stacks`), so that everybody is given the same and what is wrong with it is said
@@ -77,3 +77,44 @@ or sent on for another dimension has not succeeded yet when it returns, and is c
 Whoever goes by a rule reads its field (`g.mob_griefing_`): every dimension's game has its own copy. It is entered together with
 everything vanilla asks it for: a rule that is told and does nothing is worse than none. What somebody has set is kept in `world.json`
 and stands over `server.properties`, which says what a rule is until then.
+
+## /data
+
+`server/commands/data.cpp` is the command (`DataCommands`: merge, get, modify, remove), `data_access.*` what it reads and writes -
+`Game::DataAccess`, which `/execute if data`, `/execute store` and a function's arguments go by too -, `nbt/edit.*` what a path does to a tag
+(`NbtPathArgument.NbtPath`), `storages.*` the storages. A `DataTarget` says what is meant; **`read`** looks at it, **`change`** takes it, has
+something done to it along a path and puts it back, as one; `get` and `set` are the two halves of that, `store` is `/execute store`'s.
+
+- **A path changes a tag as vanilla's nodes do**, half done where vanilla leaves it half done: what a path leads through is made on the way
+  (`getOrCreate`), and a change that then comes to nothing leaves it. Of an entity or a block nobody sees that; a storage hands out its own tag,
+  so `change` puts a storage back after a failure too (`Edit::touched`). An edit costs what stands beside its path and a copy of the rest.
+  How much one may add has an end that is ours (`Edit::kMostAdded`, 16 MiB; `kMostNodes`).
+- **A block entity** is loaded by `load_block_entity` (`server/save/saved_tags.cpp`), the function that reads the tag of `/setblock`; what follows - the
+  chunk is to be written, comparators look again, whoever sees it is sent the block and its data - is `DataAccess::set_block`'s, whatever kind it is.
+  A menu on it reads the entry it has open, so nothing has to be told. A new kind of block entity needs its case there and nothing here.
+- **An entity that lives** is loaded over by `DataAccess::set_entity`: the same two functions that read a summoned one's tag
+  (`read_entity_tag`, `apply_entity_tag`), with `EntityTag::live`. All of the tag is read before anything is done: what this server does not read is
+  refused, and nothing has changed. **What a tag is the whole of is replaced** - a key that is missing is its default, as in `Entity.load` -, and what no
+  tag says of it stays: `Game::keep_untold` has the list, and **whoever gives an entity a new thing to show that no tag has enters it there** (a bit of
+  `Cold::monster`, a field of `Cold`). A hook `loaded` (`ClassHooks`) is run for it as for a new one: it sets everything it reads, whatever was there.
+  What a class keeps beside its row and its maker sets of a tag (a stack, a fuse, how long it has fallen) has its case in `set_entity`, beside the
+  one in `make_tagged`.
+- **Who sees it is told what is another, and no more**: the values of its data before and after are compared (`Tracker::values`, `changed_since`),
+  so no loader has to know that somebody is looking. What is sent as something else than data (its equipment, its lead, its attributes) the
+  functions that set it send. It is put where the tag says by `DataAccess::put`, which knows every grid an entity may stand in, and it is woken.
+- Its UUID, and whom it carries (`Passengers`), are not the tag's to change. A player is refused, once there is something to write.
+- **A storage** (`Shared::storages()`) is a whole tag that nobody ever changes, behind a mutex of its own: a reader takes it and goes on with it, a
+  writer puts another in the place of the one it read and begins again if a game was quicker. One is at most 16 MiB, all of them 48: ours, and said in
+  words. They are suggested from the namespaces that were asked for since the server began, as vanilla opens a namespace's file when it is named.
+- **Across dimensions**: `target` is whom the line is about, `source` is only read. An entity that is a source and elsewhere comes as its tag
+  (`Named::stacks`); a line whose target is elsewhere has its source found where the line is read, whatever that is - a block of that level, a storage -,
+  and takes it along (`Game::line_stacks`, `Invocation::stacks`: a list of tags).
+
+**In a text** (`text/component.*`: `SelectorContents`, `NbtContents`; `server/commands/data_text.cpp`): a component keeps a selector and a path as they are
+written, and is none where they cannot be read (`text::set_compilers`). Where a text is resolved - and nowhere else - `Game::Scores::resolve` puts something in
+their place: the names, the tag in its colours, `plain`, or `interpret`ed as a text of its own, whose own scores, selectors and data are resolved as
+well, twelve deep. What one text shows of tags is 64 KiB at the most: ours. A text of a command shows entities of every dimension, one of a sign or a
+book those of its own.
+
+`tools/vanilla/record_steps/data.py` (`compare.py records_probe -k data`) has the steps against vanilla, `component_probe.py` what a component with one of them
+is read as.
