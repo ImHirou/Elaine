@@ -471,7 +471,7 @@ TEST(ReadOnly, FilesAreReadAndNotWritten) {
 namespace {
 
 // A floor of stone at the bottom of the world, and nothing else.
-struct Floor final : world::ChunkGenerator {
+struct OneFloor final : world::ChunkGenerator {
     void generate(world::Chunk& c, world::SectionAllocator& a) override {
         std::vector<world::BlockState> states(world::Section::kVolume, world::kAir);
         std::fill_n(states.begin(), 256, static_cast<world::BlockState>(blk::kStone));
@@ -484,7 +484,7 @@ struct Floor final : world::ChunkGenerator {
 };
 
 struct World {
-    Floor gen;
+    OneFloor gen;
     world::Dimension dim;
     World(const std::string& dir, bool writes)
         : dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression, nullptr, dir, false,
@@ -573,7 +573,7 @@ TEST(ReadOnly, WhatIsKeptHasABound) {
 // Who is let go of is whose bytes were saved longest ago, however often they were saved before that.
 TEST(ReadOnly, WhatWasSavedLastIsKeptLongest) {
     TempDir dir;
-    Floor gen;
+    OneFloor gen;
     base::Workers workers(0);
     world::ChunkStore store(workers, {-64, -4, 24, true}, gen, dir.path, false, false);
     const std::vector<u8> bytes(300, 7);

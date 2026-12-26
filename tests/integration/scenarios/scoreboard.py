@@ -280,7 +280,7 @@ def scoreboard_lines_keep_their_order_over_two_dimensions(srv: Server):
     # Who has five pays them once.
     typed(*["scoreboard players remove @a[scores={x=5..}] x 5"] * 3, "scoreboard players add #done x 1",
           then=lambda _: (_value(b, "#done", "x"), _value(b, "Bob", "x")) == (1, 0))
-    # Who pays is given what they paid for: the levels are given where Bob is, a loop or two after the line behind has taken the price.
+    # Who pays is given what they paid for, where Bob is, before the line behind takes the price.
     typed("scoreboard players set Bob x 5", then=lambda _: _value(b, "Bob", "x") == 5)
     typed("experience add @a[scores={x=5..}] 3 levels", "scoreboard players remove @a[scores={x=5..}] x 5",
           "experience add @a[scores={x=5..}] 40 levels", then=lambda _: (b.xp and b.xp[2], _value(b, "Bob", "x")) == (3, 0))

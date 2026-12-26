@@ -118,6 +118,7 @@ class Roster {
     // that is about nobody (a seat there is none of, a player this copy never had).
     const Row* hear(const RosterWord& w, std::span<const u8> tail) {
         if (w.seat >= rows_.size()) return nullptr;
+        changes_ += w.what == RosterWord::kArrived || w.what == RosterWord::kGone;
         Row& row = rows_[w.seat];
         switch (w.what) {
             case RosterWord::kArrived:
@@ -168,6 +169,7 @@ class Roster {
     // brings to the game that sent it.
     void put(u32 seat, Row row) {
         if (seat >= rows_.size()) return;
+        ++changes_;
         count_ += !rows_[seat].here;
         row.here = true;
         rows_[seat] = std::move(row);
@@ -175,6 +177,7 @@ class Roster {
     // ...and one came from another game: it is a player here, and no row.
     void drop(u32 seat) {
         if (seat >= rows_.size() || !rows_[seat].here) return;
+        ++changes_;
         rows_[seat] = {};
         --count_;
     }
@@ -199,7 +202,8 @@ class Roster {
             if (rows_[seat].here) fn(seat, rows_[seat]);
     }
 
-    u32 count() const { return count_; }  // how many players are in other games
+    u32 count() const { return count_; }      // how many players are in other games
+    u64 changes() const { return changes_; }  // another number whenever they are others: whoever keeps their names compares it
     // fn(const Row&), of everyone who is elsewhere, by seat.
     template <class F>
     void each(F&& fn) const {
@@ -214,6 +218,7 @@ class Roster {
     std::vector<Row> rows_;
     Row gone_;  // the row hear() last took out
     u32 count_ = 0;
+    u64 changes_ = 0;
 };
 
 // The last of what everyone was told, each by its number - one more than the one before it. Who was between two games when they

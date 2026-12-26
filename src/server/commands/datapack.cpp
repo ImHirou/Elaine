@@ -67,7 +67,9 @@ bool portable(std::string_view s) {
 
 bool Game::Packs::busy(Invocation& in) {
     // (Whoever types has as much again: a pack that asks with every tick shuts nobody out.)
-    const bool typed = !in.source.silent && in.source.block == cmd::kNone;
+    const cmd::Source::Ear told = in.source.told;
+    const bool typed =
+        !in.source.silent && (told == cmd::Source::kPlayer || told == cmd::Source::kConsole || told == cmd::Source::kRemote);
     if (LIKELY(in.game.packs_->asked.size() < (typed ? 2 : 1) * kMostAsked)) return false;
     in.fail(Text::literal("The data packs are still being read, more than once: this is not done"));
     return true;

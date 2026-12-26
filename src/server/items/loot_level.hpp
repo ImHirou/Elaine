@@ -118,6 +118,14 @@ struct Game::Tables {
     static bool wait_for_chest(Game& g, proto::BlockPos pos, Asked& asked);
     static bool chest_waits(Game& g, proto::BlockPos pos);
     static bool again(const Game& g);  // what is carried out now has waited: the places are known
+    // The lines whose places are known by now, where a game's lines are run (Game::run); and when the server stops: they are not
+    // done.
+    static void run_lines(Game& g);
+    static bool lines_ready(const Game& g);
+    static void stop_lines(Game& g);
+    // What is carried out from here on has not waited: another game's, that this one does in the middle of its own
+    // (Game::ForAnother). What it was: to be given back.
+    static const void* carrying_out(Game& g, const void* what);
 
     // ---- /loot and /compute (server/commands/loot.cpp)
     static i32 loot(cmd::Invocation& in);

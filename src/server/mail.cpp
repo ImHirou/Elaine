@@ -19,6 +19,7 @@ Mail::Mail(u32 owners, u32 ring_bytes, u32 there)
     : owners_(owners),
       there_((there | 1u << kHub) & ((1u << owners) - 1)),
       bells_(new base::Bell[owners]),
+      floor_(owners, bells_.get(), there_),
       begun_(new Count[owners]),
       looped_(new Count[owners]),
       held_(new Count[owners]),
@@ -91,18 +92,20 @@ void Mail::Box::send(u32 to, MailKind kind, std::span<const u8> bytes, std::span
 }
 
 void Mail::Box::flush() {
-    for (u32 to = 0; to < out_.size(); ++to) {
-        Out& out = out_[to];
-        while (UNLIKELY(!out.kept.empty())) {
-            Kept& k = out.kept.front();
-            if (!push(to, k.kind, k.form, k.loop, k.bytes, {}, k.parcel)) break;
-            out.kept.pop_front();
-        }
-        if (!out.unseen) continue;
-        out.unseen = false;
-        mail_->ring(owner_, to).publish();
-        mail_->bell(to).ring();
+    for (u32 to = 0; to < out_.size(); ++to) flush(to);
+}
+
+void Mail::Box::flush(u32 to) {
+    Out& out = out_[to];
+    while (UNLIKELY(!out.kept.empty())) {
+        Kept& k = out.kept.front();
+        if (!push(to, k.kind, k.form, k.loop, k.bytes, {}, k.parcel)) break;
+        out.kept.pop_front();
     }
+    if (!out.unseen) return;
+    out.unseen = false;
+    mail_->ring(owner_, to).publish();
+    mail_->bell(to).ring();
 }
 
 void Mail::Box::begin(u32 game, u32 loop) {

@@ -31,7 +31,8 @@ bool about_packs(std::string_view line) {
 
 // Whoever types: a player, or the console - which is neither a command block nor what runs the functions of a pack.
 bool same_source(const cmd::Source& a, const cmd::Source& b) {
-    return a.player == cmd::kNone ? b.player == cmd::kNone && a.block == b.block && a.silent == b.silent : a.entity == b.entity;
+    if (a.told == cmd::Source::kPlayer || b.told == cmd::Source::kPlayer) return a.told == b.told && a.ear == b.ear;
+    return a.ear == b.ear && a.block == b.block && a.silent == b.silent;  // (a cart's ear is its handle, a console's nought)
 }
 
 }  // namespace
@@ -130,8 +131,8 @@ cmd::Source Game::Packs::sender(const Game& g) {
 
 void Game::Packs::tick(Game& g) {
     Packs& p = *g.packs_;
-    if (std::exchange(p.post_reload, false)) run(g, p.loading, sender(g));
-    if (!p.ticking.empty()) run(g, p.ticking, sender(g));
+    if (std::exchange(p.post_reload, false)) g.run_functions(p.loading, sender(g));
+    if (!p.ticking.empty()) g.run_functions(p.ticking, sender(g));
     g.functions_tick_ = !p.ticking.empty();
 }
 
@@ -142,25 +143,12 @@ void Game::Packs::tick_timers(Game& g) {
     for (ScheduledFunction due; timers.take(now, due);) {
         const packs::Library& library = *g.library_;
         if (due.tag) {
-            if (const packs::FunctionTag* const tag = library.function_tag(due.function)) run(g, tag->functions, sender(g));
+            if (const packs::FunctionTag* const tag = library.function_tag(due.function))
+                g.run_functions(tag->functions, sender(g));
         } else if (const packs::Function* const function = library.function(due.function)) {
             const u32 at = static_cast<u32>(function - library.functions.data());
-            run(g, {&at, 1}, sender(g));
+            g.run_functions(std::span<const u32>(&at, 1), sender(g));
         }
-    }
-}
-
-// (The agent `engine` runs functions: this is where its Game::run_functions is called, and nothing else of this file knows how it
-// is done. Until it is there each line is run as if it was typed - by somebody who may do what the lines may, for it is read once
-// more -, and a macro's not at all.)
-void Game::Packs::run(Game& g, std::span<const u32> functions, const cmd::Source& source) {
-    const std::shared_ptr<const packs::Library> library = g.library_;  // (whose functions these are, whatever a line brings)
-    cmd::Source as = source;
-    as.level = library->level;
-    for (const u32 at : functions) {
-        const packs::Function& f = library->functions[at];
-        if (f.macro) continue;
-        for (const std::string& line : f.lines) g.run_command(as, line);
     }
 }
 
@@ -182,12 +170,12 @@ bool Game::Packs::waits(Game& g, const cmd::Source& source, std::string_view lin
             if (mine(l)) until = std::max(until, l.until_ms != kNever ? l.until_ms : l.since_ms + kMostWaitMs);
         if (g.tick_ms_ >= until) return false;
     }
-    const usize most = source.player == cmd::kNone ? kMostOfConsole : kMostWaiting;
+    const usize most = source.told == cmd::Source::kPlayer ? kMostWaiting : kMostOfConsole;
     if (static_cast<usize>(std::count_if(p.lines.begin(), p.lines.end(), mine)) >= most) {
         g.command_failure(source, Text::literal("Too many lines wait for the data packs to be read: this one is not done"));
         return true;
     }
-    p.lines.push_back({source, std::string(line), p.ids, until, g.tick_ms_});
+    p.lines.push_back({source, std::string(line), g.text_name(source), p.ids, until, g.tick_ms_});
     return true;
 }
 
@@ -208,14 +196,14 @@ void Game::Packs::run_lines(Game& g) {
         const Line next = std::move(p.lines[i]);
         p.lines.erase(p.lines.begin() + static_cast<std::ptrdiff_t>(i));
         const u32 ids = p.ids;
-        if (next.source.player == cmd::kNone) {
+        if (next.source.told != cmd::Source::kPlayer) {
             g.run_command(g.console_source({{}, next.source.listener}), next.line);
-        } else if (const u32 pi = g.player_of(next.source); pi != Game::kNone) {
+        } else if (const u32 pi = g.told_row(next.source); pi != Game::kNone) {
             cmd::Source source = g.source_of(pi);
             source.signing = next.source.signing;  // (checked as it was typed: what a client signs is one chain)
             g.run_command(source, next.line);
         } else {
-            LOG_INFO("%s has left, and this is not done: /%s", next.source.name.c_str(), next.line.c_str());
+            LOG_INFO("%s has left, and this is not done: /%s", next.name.c_str(), next.line.c_str());
         }
         if (p.ids == ids) continue;
         // It has asked for something: whoever is behind it waits for that, two seconds from now. (Nobody types a line while one
@@ -235,9 +223,9 @@ std::vector<std::pair<cmd::Source, std::string>> Game::Packs::take_lines(Game& g
 }
 
 void Game::Packs::send_along(Game& g, u32 pi, std::vector<WaitingLine>& out) {
-    const u64 entity = g.source_of(pi).entity;
+    const entity::Handle who = g.ents_.handle(pi);
     std::erase_if(g.packs_->lines, [&](Line& l) {
-        if (l.source.player == cmd::kNone || l.source.entity != entity) return false;
+        if (l.source.told != cmd::Source::kPlayer || l.source.ear != who) return false;
         out.push_back({std::move(l.line), std::move(l.source.signing), l.until_ms});
         return true;
     });
@@ -258,7 +246,7 @@ void Game::Packs::arrive(Game& g, u32 pi, std::vector<WaitingLine> lines) {
     for (WaitingLine& w : lines) {
         cmd::Source source = asked.source;
         source.signing = std::move(w.signing);
-        p.lines.push_back({std::move(source), std::move(w.line), asked.id, w.until_ms, g.tick_ms_});
+        p.lines.push_back({std::move(source), std::move(w.line), g.players_[pi].name, asked.id, w.until_ms, g.tick_ms_});
     }
     p.asked.push_back(std::move(asked));
 }

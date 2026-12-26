@@ -235,25 +235,23 @@ void Game::command_block_from_stack(BlockPos pos, const ItemStack& stack) {
 // ---------------------------------------------------------------------------- what it says
 
 CommandBlockState* Game::command_block_of(const cmd::Source& source) {
-    if (source.cart) {
-        const u32 row = ents_.resolve(source.entity);
+    if (source.told == cmd::Source::kCart) {
+        const u32 row = ents_.resolve(source.ear);
         Cart* const cart = row == kNone ? nullptr : carts_.find(ents_.slot[row]);
         return cart ? cart->command.get() : nullptr;
     }
+    if (source.block == cmd::kNone || source.home != dimension_) return nullptr;
     const world::BlockEntityRef* ref = world_.block_entity(source.block_x, source.block_y, source.block_z);
     if (!ref || (ref->data & kOpaqueBlockEntity) || ref->data != source.block) return nullptr;  // (it is gone: the block it was)
     return command_block_of(ref->data);
 }
 
-// BaseCommandBlock.getName: its name, or "@". A cart's source has the cart's (CommandSourceStack(..., Entity): getDisplayName).
-text::Text Game::command_block_name(const cmd::Source& source) const {
-    if (source.cart) {
-        const u32 row = ents_.resolve(source.entity);
-        return row == kNone ? text::Text::literal(source.name) : display_name(row);
-    }
-    if (const CommandBlockState* c = const_cast<Game*>(this)->command_block_of(source); c && !c->custom_name.empty())
+// BaseCommandBlock.getName: its name, or "@" - or what it was called when its command began, of one that has gone since. (A cart
+// is called as any entity is: CommandSourceStack(..., Entity).)
+text::Text Game::command_block_name(const cmd::Source& source) {
+    if (const CommandBlockState* c = command_block_of(source); c && !c->custom_name.empty())
         return text::Text::encoded(c->custom_name);
-    return text::Text::literal("@");
+    return text::Text::literal(source.name);
 }
 
 // CloseableCommandBlockSource.sendSystemMessage: "[HH:mm:ss] " - the time where the server is - and the message, as
@@ -271,7 +269,7 @@ void Game::command_block_said(const cmd::Source& source, const text::Text& messa
     base::ByteBuf bytes;
     said.encode(bytes);
     c->last_output.assign(bytes.data, bytes.data + bytes.len);
-    if (source.cart) return show_cart_command(ents_.resolve(source.entity));
+    if (source.told == cmd::Source::kCart) return show_cart_command(ents_.resolve(source.ear));
     world_.mark_dirty(source.block_x, source.block_z);
     world_.block_changed(source.block_x, source.block_y, source.block_z);
 }
@@ -335,21 +333,23 @@ bool Game::perform_command(State&& state, From&& source_of) {
     c->success = 0;
     if (command_blocks_work_ && !c->command.empty()) {
         c->last_output.clear();
-        // createCommandSourceStack: a game master's, in this level - and heard (CloseableCommandBlockSource) only while it tracks
-        // its output: CommandSource.NULL else.
+        // createCommandSourceStack: a game master's, in this level.
         cmd::Source source;
         source.level = cmd::kGamemasters;
         source.dimension = static_cast<u8>(dimension_);
-        source.silent = !c->track_output;
         source_of(*c, source);
+        // "Objects.requireNonNullElse(commandSource, CommandSource.NULL)": it hears itself (CloseableCommandBlockSource) only
+        // while it tracks its output.
+        if (!c->track_output) source.told = cmd::Source::kNobody;
         // performPrefixedCommand: a slash in front is no part of the command.
         std::string line = c->command;
         if (!line.empty() && line[0] == '/') line.erase(0, 1);
-        const bool succeeded = run_command(source, line);
+        const i32 succeeded = run_command(source, line, true).count;
         c = state();  // (what the command did may have moved the entries - or taken it away)
         if (!c) return true;
-        // (its callback: "if (success) successCount++" - of what the command itself may have set: a /setblock of its own block)
-        if (succeeded) c->success = java_add(c->success, 1);
+        // (its callback: "if (success) successCount++", once for each source of a line that has forked - of what the command
+        // itself may have set: a /setblock of its own block)
+        c->success = java_add(c->success, succeeded);
     }
     c->last_execution = c->update_last_execution ? now : -1;
     return true;
@@ -365,7 +365,9 @@ bool Game::command_block_perform(BlockPos pos) {
                             source.yaw = y_rot(facing_of(world_.block(pos.x, pos.y, pos.z)));
                             source.pitch = 0.0f;
                             source.name = c.custom_name.empty() ? std::string("@") : text::Text::encoded(c.custom_name).plain();
+                            source.told = cmd::Source::kBlock;
                             source.block = ref->data;
+                            source.home = static_cast<u8>(dimension_);
                             source.block_x = pos.x, source.block_y = pos.y, source.block_z = pos.z;
                         });
     if (ran) world_.mark_dirty(pos.x, pos.z);
@@ -384,8 +386,9 @@ bool Game::command_cart_perform(u32 slot) {
             const u32 row = ents_.by_slot(slot);
             source.x = ents_.x[row], source.y = ents_.y[row], source.z = ents_.z[row];
             source.yaw = ents_.yaw[row], source.pitch = ents_.pitch[row];
-            source.name = entity_name(row).plain();  // (getPlainTextName)
-            source.block = slot, source.cart = true, source.entity = self;
+            source.told = cmd::Source::kCart;
+            source.ear = source.entity = self;
+            source.uuid = ents_.uuid[row];
         });
 }
 
@@ -421,7 +424,8 @@ void Game::command_block_tick(BlockState state, BlockPos pos) {
     const bool command_set = !c->command.empty();
     const Mode mode = mode_of(state);
     const bool was_met = c->condition_met;
-    const auto execute = [&] {  // CommandBlock.execute
+    const auto execute = [&] {       // CommandBlock.execute
+        const InOneGo chain(*this);  // (what one of them needs of another dimension stands for the rest of the chain)
         if (command_set) {
             command_block_perform(pos);
         } else if (CommandBlockState* now = command_block_at(pos)) {

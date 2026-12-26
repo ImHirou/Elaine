@@ -55,7 +55,6 @@ struct Game::Assorted {
     struct Question {
         u64 number = 0;  // Profiles::ask
         cmd::Source source;
-        Uuid who{};            // answer()
         std::string_view key;  // "commands.fetchprofile.name", ".id": what is said of it
         std::string argument;
         std::string line;  // as it was typed: what is not done when the server stops
@@ -81,10 +80,8 @@ struct Game::Assorted {
     // What Mojang said (null: there is nobody), told to who asked.
     static void answer_question(Game& g, const Question& q, const FullProfile* found);
 
-    // Who is told what comes later: the player that the source is now, if it is one - wherever that is by then.
-    static Uuid told(const Game& g, const cmd::Source& source);
-    static cmd::Source found_again(Game& g, const cmd::Source& source, const Uuid& who);
-    static void answer(Game& g, const cmd::Source& source, const Uuid& who, const text::Text& text, bool success, bool broadcast);
+    // What comes later is told to who typed the line, wherever that is by then (Game::told_in).
+    static void answer(Game& g, const cmd::Source& source, const text::Text& text, bool success, bool broadcast);
 };
 
 }  // namespace server

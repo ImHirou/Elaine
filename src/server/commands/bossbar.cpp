@@ -214,7 +214,7 @@ std::vector<Text> Game::bar_players_online(const CustomBar& bar) const {
 }
 
 // `bossbar add | remove | list | set | get`: BossBarCommands, a method of its for each - what it asks, what it does, what
-// it says, what it returns. (Of /execute there is no `store ... bossbar`: `store` is not here.)
+// it says, what it returns. (`/execute store ... bossbar` writes a value as well: Game::Run::write.)
 i32 Game::run_bossbar(cmd::Invocation& in) {
     const std::string_view what = in.steps[1].name;
     if (what == "list") {  // listBars

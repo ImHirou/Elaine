@@ -300,7 +300,7 @@ def record(p) -> dict:
             told(a)
             before = tired()
             where, answer = answers(*on)
-            p.said(a, "tp @s " + line)          # (she herself: the server this is held against has no more of /execute than `in`)
+            p.said(a, "tp @s " + line)
             answer()
             steps.append((what, told(a) | {"what that cost": cost(before), "put": beside(where)}))
             go(a.pos[0], y, a.pos[2])

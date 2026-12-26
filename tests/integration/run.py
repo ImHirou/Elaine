@@ -22694,8 +22694,9 @@ def unannounced(order: list) -> list:
 
 
 def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
-    """A command whose answer may come some loops later - it reached into another dimension (server/commands/errands.cpp):
-    what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
+    """A command that may reach into another dimension (server/commands/errands.cpp) - which is answered in the tick it was typed, and
+    what others see of it comes with their own dimension's next: what `c` is told of it, when `answers` system messages have come.
+    Everybody's packets are taken meanwhile."""
     return reaching(c, line, others, answers)[0]
 
 
@@ -22710,8 +22711,9 @@ def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tupl
 @test()
 def a_command_reaches_into_another_dimension(srv: Server):
     """EntitySelector.findEntities looks in every level, and `execute in` makes another level the command's: a
-    line is run where those it is about are and where its level is, by mail (server/commands/errand.hpp), and whoever
-    typed it is told what vanilla tells - of one by its name, of several, wherever they are, by their number."""
+    line is run where those it is about are and where its level is, while those dimensions stand still for it
+    (server/commands/errand.hpp), and whoever typed it is told what vanilla tells - of one by its name, of several, wherever
+    they are, by their number."""
     a, b = srv.client(), srv.client()
     join(a, "Alice"), join(b, "Bob")
     a.expect("player_info_update")
@@ -45115,7 +45117,6 @@ def a_snow_golem_melts_in_the_nether(srv: Server):
     run_command(b, "fill 4 69 4 12 69 12 stone")
     run_command(b, 'summon snow_golem 10.5 70 10.5 {Tags:["n"]}')
     def health(tag: str) -> str:
-        # (Of an entity in another dimension than the operator's the answer comes a loop later: eight ticks.)
         said = run_command(b, f"data get entity @e[tag={tag},limit=1] Health", ticks=8)["said"]
         assert len(said) == 1 and said[0].get("translate") == "commands.data.entity.query", said
         return shown(said[0]["with"][-1])
@@ -50337,7 +50338,6 @@ def a_hoglin_stays_one_in_the_nether(srv: Server):
     there = _mob(b, "kHoglin", f"summon hoglin 10.5 70 10.5 {turning % 'n'}")
     settle(b, ticks=30)
     assert set(of_type(b, "kHoglin")) == {there.id} and not of_type(b, "kZoglin"), (of_type(b, "kHoglin"), of_type(b, "kZoglin"))
-    # (Every dimension is asked for who `@e` is: the answer comes a loop or two later.)
     said = run_command(b, "data get entity @e[tag=n,limit=1] TimeInOverworld", ticks=8)["said"]
     assert len(said) == 1 and shown(said[0]["with"][-1]) == "0", said
 

@@ -266,6 +266,9 @@ constexpr TypeName kTypes[] = {
     {"float_provider", Type::kFloatProvider},
     {"slot", Type::kSlot},
     {"hex_color", Type::kHexColor},
+    {"float_range", Type::kFloatRange},
+    {"swizzle", Type::kSwizzle},
+    {"heightmap", Type::kHeightmap},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -528,7 +531,7 @@ u32 Registry::find(std::string_view path) const {
     return node;
 }
 
-bool Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain, std::string& err) {
+bool Registry::redirect(std::string_view path, Level level, std::string_view target, Onward how, Handler run, std::string& err) {
     const u32 to = find(target);
     if (to == kNone) {
         err = "there is no '" + std::string(target) + "' to go on at";
@@ -538,24 +541,31 @@ bool Registry::redirect(std::string_view path, Level level, std::string_view tar
         err = "a line that redirects is one path";
         return false;
     }
-    if (!add(path, level, nullptr, nullptr, err)) return false;
+    if (!add(path, level, run, nullptr, err)) return false;
     const u32 from = find(path);
     if (from == kNone || from == 0 || !nodes_[from].children.empty()) {
         err = "'" + std::string(path) + "' has more behind it: it cannot go on elsewhere";
         return false;
     }
     nodes_[from].redirect = to;
-    nodes_[from].chain = chain;
+    nodes_[from].onward = how;
     ++version_;
     return true;
 }
 
-void Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain) {
+void Registry::redirect(std::string_view path, Level level, std::string_view target, Onward how, Handler run) {
     std::string err;
-    if (!redirect(path, level, target, chain, err)) {
+    if (!redirect(path, level, target, how, run, err)) {
         LOG_ERROR("command '%.*s': %s", static_cast<int>(path.size()), path.data(), err.c_str());
         std::abort();
     }
+}
+
+void Registry::end(std::string_view path, Level level, Stage what) {
+    add(path, level, [](Invocation&) -> i32 { return 0; });
+    const u32 at = find(path);
+    DCHECK(at != kNone && at != 0);
+    nodes_[at].onward.stage = what;
 }
 
 bool Registry::remove(std::string_view name) {
@@ -578,6 +588,7 @@ struct Registry::Reading {
     void* user = nullptr;
     u32 cursor = 0;
     u32 last_node = 0;
+    u32 goes_on = kNone;  // it ends at a node that redirects, with more behind it: the node to go on at (read_on)
     std::vector<Error> errors;
 };
 
@@ -983,6 +994,30 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kIntRange: ok = parse_int_range(line, r.at, out.range, err); break;
+        case Type::kFloatRange: ok = parse_float_range(line, r.at, out.range, err); break;
+        case Type::kSwizzle: {  // SwizzleArgument.parse: the error stands behind the letter that is none, or that came before
+            out.integer = 0;
+            while (r.can_read() && r.peek() != ' ') {
+                const char letter = r.s[r.at++];
+                const i32 bit = letter >= 'x' && letter <= 'z' ? 1 << (letter - 'x') : 0;
+                if (bit == 0 || (out.integer & bit)) {
+                    err = error_at(r, Text::translatable("arguments.swizzle.invalid"));
+                    return false;
+                }
+                out.integer |= bit;
+            }
+            break;
+        }
+        case Type::kHeightmap: {  // StringRepresentableArgument.parse: the error stands behind the word
+            const std::string_view name = read_unquoted(r);
+            const auto at = std::find(std::begin(kHeightmaps), std::end(kHeightmaps), name);
+            if (at == std::end(kHeightmaps)) {
+                err = error_at(r, Text::translatable("argument.enum.invalid").arg(name));
+                return false;
+            }
+            out.integer = static_cast<i32>(at - std::begin(kHeightmaps));
+            break;
+        }
         case Type::kUuid: ok = parse_uuid_argument(line, r.at, out.uuid, err); break;
         case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
@@ -1083,7 +1118,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
 }
 
 // CommandDispatcher.parseNodes
-void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, const Reading& so_far, Reading& out) const {
+void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level, Reading&& so_far, Reading& out) const {
     const Node& parent = nodes_[node];
     // CommandNode.getRelevantNodes: a literal child spelled exactly like the next word is the
     // only candidate; otherwise the arguments are, in the order they were added.
@@ -1093,14 +1128,21 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
     u32 literal = kNone;
     for (const u32 c : parent.children)
         if (nodes_[c].kind == Node::kLiteral && nodes_[c].name == word) literal = c;
+    const auto tried = [&](u32 c) {
+        const Node& n = nodes_[c];
+        return (literal != kNone ? c == literal : n.kind == Node::kArgument) && n.level <= level;  // canUse
+    };
+    // (What was read so far is the last one's own that is tried - the only one, as a rule: a copy for each node of a line would
+    // be the square of them, and a step is eight hundred bytes.)
+    u32 last = kNone;
+    for (const u32 c : parent.children)
+        if (tried(c)) last = c;
 
     std::vector<Error> errors;
     std::vector<Reading> potentials;
     for (const u32 c : parent.children) {
+        if (!tried(c)) continue;
         const Node& n = nodes_[c];
-        if (literal != kNone ? c != literal : n.kind != Node::kArgument) continue;
-        if (n.level > level) continue;  // canUse
-        Reading reading = so_far;
         u32 at = cursor;
         Error err;
         bool ok = true;
@@ -1120,6 +1162,7 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
             continue;
         }
         step.end = at;
+        Reading reading = c == last ? std::move(so_far) : Reading(so_far);
         reading.steps.push_back(std::move(step));
         reading.run = n.run;  // withCommand: also when the node has none
         reading.user = n.user;
@@ -1129,28 +1172,24 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
         if (at + (n.redirect == kNone ? 2u : 1u) <= line.size()) {
             ++at;  // the separator
             if (n.redirect != kNone) {
-                // A new context under the node redirected to; its command is the one that counts.
-                Reading child;
-                child.cursor = at;
-                Reading deeper;
-                parse_nodes(n.redirect, line, at, level, child, deeper);
-                reading.steps.insert(reading.steps.end(), std::make_move_iterator(deeper.steps.begin()),
-                                     std::make_move_iterator(deeper.steps.end()));
-                reading.run = deeper.run;
-                reading.user = deeper.user;  // (last_node stays the redirecting node: the top context ends there)
-                reading.cursor = deeper.cursor;
-                reading.errors = std::move(deeper.errors);
+                // A new context under the node redirected to; its command is the one that counts. (Vanilla reads on in here, a
+                // call inside of a call for each stage of the line. This one is ended, and gone on with by who asked: read_on.)
+                reading.cursor = at;
+                reading.goes_on = n.redirect;
                 out = std::move(reading);
                 return;
             }
             Reading deeper;
-            parse_nodes(c, line, at, level, reading, deeper);
+            parse_nodes(c, line, at, level, std::move(reading), deeper);
             potentials.push_back(std::move(deeper));
         } else {
             potentials.push_back(std::move(reading));
         }
     }
     if (!potentials.empty()) {
+        // (Of several the one is taken that comes further, so each is read to its end. No line of the server's own has that.)
+        if (UNLIKELY(potentials.size() > 1))
+            for (Reading& p : potentials) read_on(line, level, p);
         // The reading that used the whole line comes first, then one without errors; otherwise
         // the first that was tried.
         std::stable_sort(potentials.begin(), potentials.end(), [&](const Reading& a, const Reading& b) {
@@ -1161,14 +1200,38 @@ void Registry::parse_nodes(u32 node, std::string_view line, u32 cursor, u8 level
         out = std::move(potentials[0]);
         return;
     }
-    out = so_far;
+    out = std::move(so_far);
     out.cursor = cursor;
     out.errors = std::move(errors);
 }
 
+// ...and on: one context behind the other, each from the node that the one before it goes on at. Whether it can be run, and what
+// is wrong with it, is the last one's to say; `last_node` stays where the first ended (ParseResults.getContext().getNodes()).
+void Registry::read_on(std::string_view line, u8 level, Reading& r) const {
+    for (u32 stages = 1; r.goes_on != kNone; ++stages) {
+        const u32 from = std::exchange(r.goes_on, kNone);
+        if (stages > kMostStages) {
+            r.run = nullptr;
+            r.errors.clear();
+            r.errors.push_back({Text::literal("This line has more parts than this server reads"), -1});
+            return;
+        }
+        Reading begin, next;
+        begin.cursor = r.cursor;
+        parse_nodes(from, line, r.cursor, level, std::move(begin), next);
+        r.steps.insert(r.steps.end(), std::make_move_iterator(next.steps.begin()), std::make_move_iterator(next.steps.end()));
+        r.run = next.run;
+        r.user = next.user;
+        r.cursor = next.cursor;
+        r.goes_on = next.goes_on;
+        r.errors = std::move(next.errors);
+    }
+}
+
 void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
     Reading start, got;
-    parse_nodes(0, line, 0, level, start, got);
+    parse_nodes(0, line, 0, level, std::move(start), got);
+    read_on(line, level, got);
     out.steps = std::move(got.steps);
     out.any = !out.steps.empty();
     out.last_node = got.last_node;
@@ -1189,6 +1252,23 @@ void Registry::parse(std::string_view line, u8 level, Parsed& out) const {
         return;
     }
     out.run = got.run;
+}
+
+std::string error_text(const Error& error, std::string_view line) {
+    std::string out = error.message.plain();
+    if (error.cursor < 0) return out;
+    // (Java's characters are UTF-16 units: ten of those, and as many before the place are its number.)
+    const usize cursor = std::min(line.size(), static_cast<usize>(error.cursor));
+    usize from = cursor;
+    for (u32 units = 0; from > 0 && units < 10;) {
+        do --from;
+        while (from > 0 && (static_cast<u8>(line[from]) & 0xC0) == 0x80);
+        units += (static_cast<u8>(line[from]) & 0xF8) == 0xF0 ? 2 : 1;
+    }
+    out += " at position " + std::to_string(proto::utf16_length(line.substr(0, cursor))) + ": ";
+    if (from > 0) out += "...";
+    out += line.substr(from, cursor - from);
+    return out + "<--[HERE]";
 }
 
 // Commands.finishParsing: "...stone extra<--[HERE]" - grey, clickable back into the chat box.
@@ -1345,6 +1425,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kDamageType: p = put_str(put_varint(p, argument::kResource), "minecraft:damage_type"); break;
                 case Type::kEnchantment: p = put_str(put_varint(p, argument::kResource), "minecraft:enchantment"); break;
                 case Type::kIntRange: p = put_varint(p, argument::kIntRange); break;
+                case Type::kFloatRange: p = put_varint(p, argument::kFloatRange); break;
+                case Type::kSwizzle: p = put_varint(p, argument::kSwizzle); break;
+                case Type::kHeightmap: p = put_varint(p, argument::kHeightmap); break;
                 case Type::kUuid: p = put_varint(p, argument::kUuid); break;
                 case Type::kMobEffect: p = put_str(put_varint(p, argument::kResource), "minecraft:mob_effect"); break;
                 case Type::kStructure:
@@ -1405,7 +1488,8 @@ bool suggests_word(std::string_view typed, std::string_view word) { return match
 // children offers for that word, and all of it as one list (Suggestions.merge).
 void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Suggestions& out) const {
     Reading begin, got;
-    parse_nodes(0, line, 0, level, begin, got);
+    parse_nodes(0, line, 0, level, std::move(begin), got);
+    read_on(line, level, got);
     const std::vector<Parsed::Step>& steps = got.steps;
     const u32 cursor = static_cast<u32>(line.size());
     u32 parent = 0, start = 0;
@@ -1559,6 +1643,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kDisplaySlot) {
             for (const std::string_view slot : display_slot::kNames)
                 if (matches_sub_str(typed, slot)) offer(start, slot);
+        } else if (n.type == Type::kHeightmap) {
+            for (const std::string_view kind : kHeightmaps)
+                if (matches_sub_str(typed, kind)) offer(start, kind);
         } else if (n.type == Type::kParticle || n.type == Type::kDialog) {  // suggestResource: the registry's elements
             for (const std::string_view name : n.type == Type::kParticle ? particle_names() : item::dialog_names())
                 if (suggests_resource(typed, name)) offer(start, name);

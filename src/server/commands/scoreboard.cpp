@@ -6,6 +6,7 @@
 // meant is only read (Game::Scores::holders). What an argument names is looked up before the store is held, and all that a line
 // writes is written while it is - no other dimension sees half of it, or comes between -; then this game's players are told of
 // it, and behind that the source is answered, as in vanilla, where every write sends its packet there and then.
+#include "server/commands/run.hpp"
 #include "server/records/scores.hpp"
 
 namespace server {
@@ -66,8 +67,10 @@ const Objective* objective(const Scoreboard::Held& held, const std::string& name
     return nullptr;
 }
 
+}  // namespace
+
 // OperationArgument.getSimpleOperation, by the operation's place among cmd::kOperations. False: divided by nought.
-bool operate(u32 op, i32 a, i32 b, i32& out) {
+bool Game::Scores::operate(u32 op, i32 a, i32 b, i32& out) {
     switch (op) {
         case 0: out = b; return true;
         case 1: out = java_add(a, b); return true;
@@ -85,8 +88,6 @@ bool operate(u32 op, i32 a, i32 b, i32& out) {
         default: out = std::max(a, b); return true;
     }
 }
-
-}  // namespace
 
 // ---------------------------------------------------------------------------- /scoreboard objectives
 
@@ -397,6 +398,7 @@ i32 Game::Scores::operation(Invocation& in) {
     for (const Invocation::Step& s : in.steps)
         if (s.value && s.value->type == cmd::Type::kOperation) op = static_cast<u32>(s.value->integer);
     const bool swaps = cmd::kOperations[op] == "><";
+    bool broke = false;
     Tracker done;
     Text title;
     {
@@ -443,8 +445,10 @@ i32 Game::Scores::operation(Invocation& in) {
                 }
                 a.set(now, target.called);
                 if (swaps && !b.set(was, source.called)) {
-                    // (an exception nobody expects: Commands.performCommand says "An unexpected error ..." with what it says)
+                    // (an exception nobody expects: it ends the run, and Commands.performCommand says "An unexpected error ..."
+                    // with what it says)
                     why = tr("command.failed").hover_text(Text::literal("Cannot modify read-only score"));
+                    broke = true;
                     break;
                 }
             }
@@ -452,6 +456,11 @@ i32 Game::Scores::operation(Invocation& in) {
         }
     }
     g.tell_scoreboard();
+    if (broke && g.run_->running) {
+        g.run_->broke("Cannot modify read-only score");
+        in.failed = true;
+        return 0;
+    }
     if (!why.empty()) return in.fail(why);
     return done.say(
         in, true,

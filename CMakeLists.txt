@@ -550,6 +550,7 @@ add_library(core STATIC
   src/server/commands/access.cpp
   src/server/hub.cpp
   src/server/custom_bars.cpp
+  src/server/floor.cpp
   src/server/mail.cpp
 )
 target_link_libraries(core

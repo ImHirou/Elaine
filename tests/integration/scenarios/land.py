@@ -107,7 +107,6 @@ def land_a_block_that_hangs_on_another_is_cloned_strictly(srv: Server):
     assert got["blocks"] == {(8, -60, 4): 0, (9, -60, 4): 0, (8, -48, 4): mc.BLOCK["kStone"]}, got
 
 
-# WAITS FOR `engine`: red until Land::across (server/commands/land.cpp) has another dimension's game do something at once.
 @test()
 def land_a_clone_goes_into_the_nether(srv: Server):
     """`from` and `to` a dimension: a chest of the overworld's stands in the nether with what is in it, and comes back from there."""
@@ -396,7 +395,6 @@ def land_what_looks_for_ground_finds_it_from_any_height(srv: Server):
     assert len(ice) > 10 and min(p[1] for p in ice) < 0, sorted(ice)[:5]
 
 
-# WAITS FOR `engine`: red until there is `execute positioned`.
 @test()
 def land_a_place_of_any_numbers_is_no_place(srv: Server):
     """/place about a place that only a line can name: where no chunk is, beyond the world, and so high that the way down to the ground

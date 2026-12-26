@@ -385,6 +385,11 @@ void Game::say_to(const Note& note, std::span<const u8> message) {
         ++again.hops;
         return send_note(again, message);
     }
+    if (note.whole == Note::kFrame) return tell_one(pi, Tell{Tell::kChatFull}, message);
+    if (note.whole == Note::kWords) {
+        if (begin_heard_chat(message, chat::Relay::Reach::kSome)) chat_one(pi);
+        return;
+    }
     if ((ents_.flags[pi] & entity::flag::kGone) || chat_visibility_[pi] == sb::ClientInformation::kChatHidden) return;
     try_write_packet(out(pi), players_[pi].threshold, cb::SystemChatComponent{message, false});
 }

@@ -24,6 +24,8 @@ struct Game::Scores {
     // ---- whose they are
     static std::string name_of(const Game& g, u32 row);     // Entity.getScoreboardName
     static std::vector<u8> called(const Game& g, u32 row);  // Entity.getDisplayName, as a score keeps it
+    // ...of whoever has that name of these: a player's, a UUID. Nothing: nobody that this game knows of.
+    static std::vector<u8> called_now(Game& g, std::string_view name);
 
     // ---- what a game counts
     static void tick(Game& g, u32 pi);   // ServerPlayer.doTick: its health, its food, ... where one is another than it was
@@ -36,7 +38,6 @@ struct Game::Scores {
     // The option `scores` of a selector: of these rows those who have what it asks for - all of them asked at once.
     static void keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows);
     static bool scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits);
-    static std::shared_ptr<const std::vector<std::string>> who_has(Game& g, const cmd::Selector& sel);  // Selector::scored
     static void suggest(Game& g, u32 pi, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
     // ScoreHolderArgument.Result.getNames, of an argument (`in`: of a line that brings whom its selectors name everywhere). What
     // is said where that is nobody; null: `out` has them.
@@ -66,6 +67,7 @@ struct Game::Scores {
     static i32 modify(cmd::Invocation& in);
     static i32 players(cmd::Invocation& in);
     static i32 operation(cmd::Invocation& in);
+    static bool operate(u32 op, i32 a, i32 b, i32& out);
     static bool number_format(cmd::Invocation& in, NumberFormat& out);
     static i32 trigger(cmd::Invocation& in, u32 pi);
 };

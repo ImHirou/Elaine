@@ -17,6 +17,10 @@ BlockPos Game::Land::source_block(const Invocation& in) {
     return {proto::floor_int(in.source.x), proto::floor_int(in.source.y), proto::floor_int(in.source.z)};
 }
 
+BlockPos Game::Land::block_named(const Invocation& in, std::string_view name) {
+    return in.game.block_pos_of(in.source, in.value(name)->coords);
+}
+
 const char* Game::Land::not_loaded(Game& g, BlockPos at) {
     if (!g.world_.find(at.x >> 4, at.z >> 4)) return "argument.pos.unloaded";
     // Level.isInWorldBounds
@@ -30,6 +34,17 @@ bool Game::Land::loaded_block(Invocation& in, std::string_view name, BlockPos& o
     out = block_named(in, name);
     if (const char* wrong = not_loaded(in.game, out)) return in.fail(Text::translatable(wrong));
     return true;
+}
+
+bool Game::Land::matches(Game& g, const cmd::BlockArg& filter, BlockPos at, world::BlockState state) {
+    if (!filter.test(state)) return false;
+    if (filter.nbt.empty()) return true;
+    nbt::Doc want, has;
+    base::ByteBuf saved;
+    return g.save_block_entity(at.x, at.y, at.z, saved) == Saved::kOk &&
+           want.parse(filter.nbt, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+           has.parse({saved.data, saved.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+           nbt::matches(want.root(), has.root(), true);
 }
 
 bool Game::Land::chunks_there(Game& g, i32 x0, i32 z0, i32 x1, i32 z1) {
@@ -63,10 +78,14 @@ void Game::Land::biomes_named(const cmd::Value& v, u64 (&out)[2]) {
     }
 }
 
-// The other half of in_game. (Another dimension's game does what the one that has the floor asks of it, on its own thread, while
-// this one waits: docs/conventions/command-execution.md, "The floor". That is not here yet, and until it is no game answers.)
-bool Game::Land::across(Game& /*g*/, u32 /*dimension*/, void (* /*what*/)(Game& there, void* with), void* /*with*/) {
-    return false;
+// The other half of in_game: that dimension's game does it on its own thread, while this one waits. The floor stays this one's
+// until its line is done (InOneGo: Game::run_command), so nothing comes between two of these.
+bool Game::Land::across(Game& g, u32 dimension, void (*what)(Game& there, void* with), void* with) {
+    struct Asked {
+        void (*what)(Game&, void*);
+        void* with;
+    } asked{what, with};
+    return g.have(dimension, +[](Game& there, Asked& ask) { ask.what(there, ask.with); }, asked);
 }
 
 // SharedSuggestionProvider.suggestRegistryElements, ELEMENTS, and PlaceCommand.SUGGEST_TEMPLATES ("suggestResource(

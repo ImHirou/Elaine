@@ -76,6 +76,8 @@ void give_memory_back();
 // Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
 // passed; may return early. (std::atomic's own wait has no time limit.)
 void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);
+// ...or until base::now_ns() is `at_ns`; as punctual as sleep_until_ns.
+void wait_on_until(std::atomic<u32>& word, u32 expected, u64 at_ns);
 void wake_one(std::atomic<u32>& word);
 // Sleep until base::now_ns() is `at_ns`.
 void sleep_until_ns(u64 at_ns);

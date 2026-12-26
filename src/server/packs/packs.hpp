@@ -14,7 +14,6 @@
 
 #include <deque>
 #include <memory>
-#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,8 +44,6 @@ struct Game::Packs {
     // told")
     static void tell_some(Game& g);
 
-    // ServerFunctionManager.execute of each, one after the other. By their places in this game's library.
-    static void run(Game& g, std::span<const u32> functions, const cmd::Source& source);
     // getGameLoopSender: the server, at the world's spawn, with a gamemaster's rights - and nobody hears what is answered.
     static cmd::Source sender(const Game& g);
 
@@ -74,9 +71,9 @@ struct Game::Packs {
     };
     struct Line {
         cmd::Source source;
-        std::string line;
-        u32 behind = 0;    // it waits for what was asked up to this one (Asked::id), and for nothing that is asked later
-        u64 until_ms = 0;  // ...and no longer than to then (Game::tick_ms_); kNever: it is about packs
+        std::string line, name;  // `name`: who typed it is called that
+        u32 behind = 0;          // it waits for what was asked up to this one (Asked::id), and for nothing that is asked later
+        u64 until_ms = 0;        // ...and no longer than to then (Game::tick_ms_); kNever: it is about packs
         u64 since_ms = 0;
     };
 

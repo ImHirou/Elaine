@@ -126,6 +126,26 @@ std::vector<u8> Game::Scores::called(const Game& g, u32 row) {
     return {shown.data, shown.data + shown.len};
 }
 
+std::vector<u8> Game::Scores::called_now(Game& g, std::string_view name) {
+    for (u32 pi = 0; pi < g.players_.size(); ++pi)
+        if (g.players_[pi].name == name) return called(g, pi);
+    const Roster::Row* away = nullptr;
+    g.others_.each([&](const Roster::Row& row) {
+        if (row.name == name) away = &row;
+    });
+    if (away) {
+        base::ByteBuf shown;
+        g.player_display_name(away->name, away->uuid).encode(shown);
+        return {shown.data, shown.data + shown.len};
+    }
+    u32 at = 0;
+    Uuid uuid;
+    cmd::Error none;
+    if (name.size() != 36 || !cmd::parse_uuid_argument(name, at, uuid, none) || at != name.size()) return {};
+    const u32 row = g.entity_with(uuid);
+    return row != kNone ? called(g, row) : std::vector<u8>{};
+}
+
 // ---------------------------------------------------------------------------- what is counted
 
 // Scoreboard.forAllObjectives(criterion, holder, ...), noted down. (What its holder is called is asked only where an objective
@@ -232,7 +252,7 @@ void Game::Scores::kill_from_afar(Game& g, u32 victim) {
 // server that keeps none pays a load for it.
 void Game::Scores::gone(Game& g, u32 row) {
     if (row < g.players_.size()) return;
-    if (UNLIKELY(!g.named_away_.empty())) g.named_is_gone(g.ents_.uuid[row]);
+    g.remember_name(row);
     if (UNLIKELY(g.counted_uuids_)) g.write_counted();  // (what it was counted for in this loop goes with it)
     if (LIKELY(!g.shared_.scoreboard().knows_uuids())) return;
     const bool of_team = g.ents_.teams.of(g.ents_.slot[row]) != 0;
@@ -246,10 +266,6 @@ void Game::Scores::gone(Game& g, u32 row) {
 // lock. False: nobody has what is asked for.
 bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<std::string>& names, std::vector<bool>& fits) {
     fits.assign(names.size(), true);
-    if (sel.scored) {
-        for (usize i = 0; i < names.size(); ++i) fits[i] = std::binary_search(sel.scored->begin(), sel.scored->end(), names[i]);
-        return true;
-    }
     const Scoreboard::Held held(g.scoreboard());
     for (const auto& [objective, range] : sel.scores)
         if (!held.objective(objective)) return fits.assign(names.size(), false), false;
@@ -263,33 +279,25 @@ bool Game::Scores::scored(Game& g, const cmd::Selector& sel, const std::vector<s
     }
     return true;
 }
-std::shared_ptr<const std::vector<std::string>> Game::Scores::who_has(Game& g, const cmd::Selector& sel) {
-    auto who = std::make_shared<std::vector<std::string>>();
-    {
-        const Scoreboard::Held held(g.scoreboard());
-        const auto& [first, within] = sel.scores.front();
-        held.scores_in(first, [&](const std::string& name, const Score& score) {
-            if (!within.matches(score.value)) return;
-            for (usize i = 1; i < sel.scores.size(); ++i) {
-                const Score* const other = held.score(name, sel.scores[i].first);
-                if (!other || !sel.scores[i].second.matches(other->value)) return;
-            }
-            who->push_back(name);
-        });
-    }
-    std::sort(who->begin(), who->end());
-    return who;
-}
 void Game::Scores::keep_scored(Game& g, const cmd::Selector& sel, std::vector<u32>& rows) {
-    std::vector<std::string> names;
-    names.reserve(rows.size());
-    for (const u32 row : rows) names.push_back(name_of(g, row));
-    std::vector<bool> fits;
-    scored(g, sel, names, fits);
-    usize kept = 0;
-    for (usize i = 0; i < rows.size(); ++i)
-        if (fits[i]) rows[kept++] = rows[i];
-    rows.resize(kept);
+    if (rows.empty()) return;
+    const Scoreboard::Held held(g.scoreboard());
+    constexpr usize kFew = 8;
+    const Objective* few[kFew];
+    std::vector<const Objective*> many(sel.scores.size() > kFew ? sel.scores.size() : 0);
+    const Objective** const of = many.empty() ? few : many.data();
+    for (usize i = 0; i < sel.scores.size(); ++i)
+        if (!(of[i] = held.objective(sel.scores[i].first))) return rows.clear();
+    std::erase_if(rows, [&](u32 row) {
+        char uuid[36];
+        const std::string_view name =
+            row < g.players_.size() ? std::string_view(g.players_[row].name) : text::uuid_letters(g.ents_.uuid[row], uuid);
+        for (usize i = 0; i < sel.scores.size(); ++i) {
+            const Score* const score = held.score(name, *of[i]);
+            if (!score || !sel.scores[i].second.matches(score->value)) return true;
+        }
+        return false;
+    });
 }
 
 // What a client that types is offered: the objectives (ObjectiveArgument), those that somebody's `/trigger` could write
@@ -367,6 +375,7 @@ const Text* Game::Scores::holders(Game& g, const cmd::Value& v, const cmd::Sourc
     const cmd::Selector& sel = v.selector;
     if (sel.by_name) {
         // "getPlayerList().getPlayerByName(text)", whatever the case: whoever is online, in whichever dimension
+        if (g.nobody_called(sel.name)) return by_name(v.text), nullptr;
         std::vector<u32> slots;
         g.select(sel, source, false, slots);
         if (!slots.empty()) {
@@ -427,13 +436,13 @@ bool Game::Scores::resolve(Game& g, std::vector<u8>& text, const cmd::Source& so
         std::string name = of;
         if (of == "*") {
             // ResolutionContext.Builder.withSource: "this.defaultScoreboardEntity = source.getEntity()", if it is not said who
-            // reads it. (One of another dimension, whose line is run here, has brought who it is.)
+            // reads it. (Entity.getScoreboardName, which is known of one that is in another dimension too.)
             if (const u32 row = reader != kNone ? reader : g.entity_of(source); row != kNone)
                 name = name_of(g, row);
-            else if (g.remote(source) && source.cart)
+            else if (source.is_player)
+                name = g.text_name(source);
+            else if (source.entity != 0)
                 name = text::uuid_string(source.uuid);
-            else if (g.remote(source) && source.player != cmd::kNone)
-                name = source.name;
         } else {
             cmd::Value v;
             cmd::Error none;
@@ -517,7 +526,7 @@ cmd::Source Game::Scores::source_at(const Game& g, proto::BlockPos pos, std::str
     s.dimension = static_cast<u8>(g.dimension_);
     s.x = pos.x + 0.5, s.y = pos.y + 0.5, s.z = pos.z + 0.5;
     s.yaw = s.pitch = 0;
-    s.silent = true;
+    s.told = cmd::Source::kNobody;
     if (pi == kNone) s.name = name;
     return s;
 }

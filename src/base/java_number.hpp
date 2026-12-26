@@ -22,4 +22,10 @@ std::string java_float(float v);
 // ("%.2f" of 1.005 is "1.01").
 std::string java_format_fixed(double v, u32 decimals);
 
+// new DecimalFormat("#"), with fifteen digits behind the point at the most (MacroFunction.stringify): "1", "1.5" - and ".5", for
+// the pattern asks for no digit before the point; "-0" of what is less than nought and rounds to it. No exponent. Rounded half to
+// even, by what the double is and not by the digits it is written with. (Held against the JDK's over 200 000 numbers: two
+// differed in their seventeenth digit, of 10^25, where the digits that class goes by are not the nearest.)
+std::string java_decimal(double v);
+
 }  // namespace base
