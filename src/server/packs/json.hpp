@@ -41,6 +41,8 @@ class Json {
 // An object's member of that name - of two that are called the same the last, which is what a map keeps; one that is null is as
 // if it were not there (JsonOps.getMap). Null: there is none.
 yyjson_val* member(yyjson_val* object, std::string_view name);
+// ...one that is null is there, as a null (JsonObject.get: the sections of a pack.mcmeta).
+yyjson_val* section_of(yyjson_val* object, std::string_view name);
 std::string_view text_of(yyjson_val* string);
 
 // The tag, in the network form (type, payload), appended. False, with `why`: it goes deeper than a tag may, or is null.
@@ -49,5 +51,8 @@ bool to_tag(yyjson_val* value, base::ByteBuf& out, std::string& why);
 // ...and the way back, for a text component that is written to a file (NbtOps.convertTo over JsonOps): a byte that is 0 or 1 is
 // written as false or true - a component's bytes are its style's flags, and those have to be a boolean where JSON is read.
 std::string component_json(nbt::Tag tag);
+
+// Gson's JsonWriter with an indent of two blanks (setIndent("  ")): a member and an element a line, nothing behind the last.
+std::string indented(std::string_view json);
 
 }  // namespace server::packs

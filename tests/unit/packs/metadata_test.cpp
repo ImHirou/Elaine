@@ -96,14 +96,26 @@ TEST(PackMetadata, FormatsThatVanillaRefuses) {
 
 TEST(PackMetadata, WhatIsNoPack) {
     for (const char* wrong :
-         {"", "{", "[]", "{}", "{\"pack\":{}}", "{\"pack\":{\"pack_format\":48}}",
-          "{\"pack\":{\"pack_format\":48,\"description\":5}}", "{\"pack\":7}",
-          "{\"pack\":{\"pack_format\":48,\"description\":\"d\"},\"overlays\":{}}",
+         {"", "{", "[]", "{\"pack\":{}}", "{\"pack\":{\"pack_format\":48}}", "{\"pack\":{\"pack_format\":48,\"description\":5}}",
+          "{\"pack\":7}", "{\"pack\":{\"pack_format\":48,\"description\":\"d\"},\"overlays\":{}}",
           "{\"pack\":{\"pack_format\":48,\"description\":\"d\"},\"features\":{\"enabled\":[\"minecraft:nothing\"]}}"}) {
         const Read r = read(wrong);
         EXPECT_FALSE(r.is_one) << wrong;
         EXPECT_FALSE(r.log.empty()) << wrong;
     }
+    // A section that is null is there, and is wrong (ResourceMetadata.getSection asks for JsonObject.get's null, not for
+    // JsonNull).
+    for (const char* section : {"features", "overlays"}) {
+        const Read r = read("{\"pack\":{\"pack_format\":48,\"description\":\"d\"},\"" + std::string(section) + "\":null}");
+        EXPECT_FALSE(r.is_one) << section;
+        EXPECT_FALSE(r.log.empty()) << section;
+    }
+    Read none = read("{\"pack\":null}");
+    EXPECT_FALSE(none.is_one || none.log.empty());
+    // One that says nothing of a pack is none, and there is nothing more to say of it.
+    none = read("{\"packs\":{}}");
+    EXPECT_FALSE(none.is_one);
+    EXPECT_TRUE(none.log.empty());
 }
 
 TEST(PackMetadata, FeaturesAndTheDescription) {
@@ -114,6 +126,10 @@ TEST(PackMetadata, FeaturesAndTheDescription) {
     EXPECT_EQ(r.said.features, (std::vector<std::string>{"minecraft:minecart_improvements", "minecraft:vanilla"}));
     EXPECT_EQ(missing_features(r.said.features), "minecraft:minecart_improvements");
     EXPECT_EQ(missing_features({"minecraft:vanilla"}), "");
+    // (In the order of a HashSet, whatever the file's is.)
+    EXPECT_EQ(missing_features({"minecraft:minecart_improvements", "minecraft:trade_rebalance", "minecraft:vanilla",
+                                "minecraft:redstone_experiments"}),
+              "minecraft:redstone_experiments, minecraft:trade_rebalance, minecraft:minecart_improvements");
     EXPECT_EQ(text::Text::encoded(r.said.description).plain(), "ab");
 }
 
@@ -141,7 +157,8 @@ TEST(PackMetadata, TheOverlaysOfThisVersion) {
     ASSERT_TRUE(r.is_one);
     EXPECT_EQ(r.said.overlays, (std::vector<std::string>{"b"}));
     EXPECT_TRUE(said(r, "Unknown or broken overlay entry a"));
-    for (const char* folder : {"..", ".", "a/b", "", "a b"})
+    EXPECT_TRUE(with("{\"directory\":\".\",\"min_format\":121,\"max_format\":130}").is_one);  // (itself, laid over itself)
+    for (const char* folder : {"..", "a/b", "", "a b"})
         EXPECT_FALSE(with("{\"directory\":\"" + std::string(folder) + "\",\"min_format\":121,\"max_format\":130}").is_one)
             << folder;
 }
@@ -171,6 +188,13 @@ TEST(PackMetadata, ANewPacksFile) {
     base::ByteBuf tag;
     text::Text::literal("mine").encode(tag);
     const std::string made = new_metadata({tag.data, tag.data + tag.len});
-    EXPECT_EQ(made, "{\"pack\":{\"description\":\"mine\",\"min_format\":121,\"max_format\":121}}");
+    EXPECT_EQ(made,
+              "{\n"
+              "  \"pack\": {\n"
+              "    \"description\": \"mine\",\n"
+              "    \"min_format\": 121,\n"
+              "    \"max_format\": 121\n"
+              "  }\n"
+              "}");
     EXPECT_TRUE(read(made).said.formats);
 }

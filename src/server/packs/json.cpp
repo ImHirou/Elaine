@@ -154,6 +154,73 @@ void write(yyjson_mut_doc* doc, nbt::Tag tag, yyjson_mut_val*& out, u32 deep) {
     }
 }
 
+// JsonWriter.string, of a writer that is not html-safe.
+void quote(std::string_view text, std::string& out) {
+    out += '"';
+    for (usize i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (static_cast<u8>(c) < 0x20) {
+            constexpr std::string_view kNamed = "\b\t\n\f\r", kNames = "btnfr", kHex = "0123456789abcdef";
+            out += '\\';
+            if (const usize at = kNamed.find(c); at != std::string_view::npos) {
+                out += kNames[at];
+            } else {
+                out += "u00";
+                out += kHex[static_cast<u8>(c) >> 4];
+                out += kHex[static_cast<u8>(c) & 15];
+            }
+        } else if (const std::string_view three = text.substr(i, 3); three == "\u2028" || three == "\u2029") {
+            out += three == "\u2028" ? "\\u2028" : "\\u2029";
+            i += 2;
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+}
+
+void write_indented(yyjson_val* v, u32 deep, std::string& out) {
+    const auto line = [&](u32 of) {
+        out += '\n';
+        out.append(usize{of} * 2, ' ');
+    };
+    usize i, n;
+    if (yyjson_is_str(v)) return quote(text_of(v), out);
+    if (yyjson_is_obj(v)) {
+        yyjson_val *key, *value;
+        out += '{';
+        yyjson_obj_foreach(v, i, n, key, value) {
+            if (i != 0) out += ',';
+            line(deep + 1);
+            quote(text_of(key), out);
+            out += ": ";
+            write_indented(value, deep + 1, out);
+        }
+        if (yyjson_obj_size(v) != 0) line(deep);
+        out += '}';
+        return;
+    }
+    if (yyjson_is_arr(v)) {
+        yyjson_val* element;
+        out += '[';
+        yyjson_arr_foreach(v, i, n, element) {
+            if (i != 0) out += ',';
+            line(deep + 1);
+            write_indented(element, deep + 1, out);
+        }
+        if (yyjson_arr_size(v) != 0) line(deep);
+        out += ']';
+        return;
+    }
+    usize length = 0;
+    char* const text = yyjson_val_write(v, YYJSON_WRITE_NOFLAG, &length);
+    if (text) out.append(text, length);
+    std::free(text);
+}
+
 }  // namespace
 
 Json::~Json() { yyjson_doc_free(doc_); }
@@ -178,12 +245,17 @@ std::string_view text_of(yyjson_val* string) {
     return yyjson_is_str(string) ? std::string_view(yyjson_get_str(string), yyjson_get_len(string)) : std::string_view();
 }
 
-yyjson_val* member(yyjson_val* object, std::string_view name) {
+yyjson_val* section_of(yyjson_val* object, std::string_view name) {
     yyjson_val *found = nullptr, *key, *value;
     usize i, n;
     yyjson_obj_foreach(object, i, n, key, value) {
         if (text_of(key) == name) found = value;
     }
+    return found;
+}
+
+yyjson_val* member(yyjson_val* object, std::string_view name) {
+    yyjson_val* const found = section_of(object, name);
     return yyjson_is_null(found) ? nullptr : found;
 }
 
@@ -206,6 +278,13 @@ std::string component_json(nbt::Tag tag) {
     std::string out = text ? text : "\"\"";
     std::free(text);
     yyjson_mut_doc_free(doc);
+    return out;
+}
+
+std::string indented(std::string_view json) {
+    Json read;
+    std::string out, why;
+    if (read.parse(json, why)) write_indented(read.root(), 0, out);
     return out;
 }
 

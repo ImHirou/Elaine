@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "../temp_dir.hpp"
+#include "server/commands/command.hpp"
 #include "server/packs/keeper.hpp"
 #include "server/packs/kinds.hpp"
 #include "server/packs/reader.hpp"
@@ -279,6 +280,71 @@ TEST_F(Packs, OverlaysLieOverThePackAndAFilterOverThoseBelow) {
     EXPECT_EQ(lines(read({"file/b", "file/a"}), "x:f"), (Strings{"say high"}));  // nor what lies over it
 }
 
+// An overlay that is the pack itself is the pack once; and one whose tag file is of nothing has a tag of nothing.
+TEST_F(Packs, AnOverlayOfItselfAndAnEmptyTag) {
+    put("a/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"overlays\":{\"entries\":["
+        "{\"directory\":\".\",\"min_format\":121,\"max_format\":121}]}}");
+    put("a/data/x/function/f.mcfunction", "say pack");
+    put("a/data/x/tags/function/t.json", "{\"values\":[\"x:f\",\"#x:empty\"]}");
+    put("a/data/x/tags/function/empty.json", "");
+    const std::shared_ptr<const Library> l = read({"file/a"});
+    EXPECT_EQ(l->functions.size(), 1u);
+    EXPECT_EQ(lines(l, "x:f"), (Strings{"say pack"}));
+    ASSERT_TRUE(l->function_tag("x:t") && l->function_tag("x:empty"));
+    EXPECT_EQ(l->function_tag("x:t")->functions, (std::vector<u32>{0}));
+    EXPECT_TRUE(l->function_tag("x:empty")->functions.empty());
+}
+
+// A file of a registry that is no object: a predicate may be a list, an item modifier not (LootItemFunctions.TYPED_CODEC).
+TEST_F(Packs, AListIsNoItemModifier) {
+    const std::string one = "{\"function\":\"minecraft:set_count\",\"count\":1}";
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/item_modifier/m.json", one);
+    put("a/data/x/predicate/p.json", "[]");
+    u32 broken = 0;
+    std::shared_ptr<const Library> l = read({"file/a"}, &broken);
+    EXPECT_EQ(broken, 0u);
+    EXPECT_TRUE(l->modifier("x:m") && l->predicate("x:p"));
+    put("a/data/x/item_modifier/m.json", "[" + one + "]");
+    l = read({"file/a"}, &broken);
+    EXPECT_EQ(broken, 1u);
+    EXPECT_FALSE(l->modifier("x:m"));
+}
+
+// The jar has predicates, numbers and loot tables of its own: a pack's of that name counts where it lies over them, and a filter
+// over them takes them away.
+TEST_F(Packs, WhatTheJarHasOfItsOwnLiesWhereItsPackDoes) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/minecraft/predicate/tool/can_shear.json", "{}");
+    put("a/data/minecraft/predicate/mine.json", "{}");
+    put("a/data/minecraft/loot_table/blocks/stone.json", "{}");
+    std::shared_ptr<const Library> l = read({"vanilla", "file/a"});
+    EXPECT_TRUE(l->predicate("minecraft:tool/can_shear") && l->loot_table("minecraft:blocks/stone"));
+    l = read({"file/a", "vanilla"});
+    EXPECT_FALSE(l->predicate("minecraft:tool/can_shear"));
+    EXPECT_FALSE(l->loot_table("minecraft:blocks/stone"));
+    EXPECT_TRUE(l->predicate("minecraft:mine"));
+    EXPECT_TRUE(l->gone.empty());
+    put("b/pack.mcmeta",
+        "{\"pack\":{\"description\":\"\",\"min_format\":121,\"max_format\":121},\"filter\":{\"block\":["
+        "{\"path\":\"^predicate/tool\"},{\"path\":\"^context_int_provider/brewing\"},{\"path\":\"^loot_table/blocks/"
+        "stone.json\"}]}}");
+    put("b/data/minecraft/predicate/tool/can_silk_touch.json", "{}");
+    l = read({"vanilla", "file/a", "file/b"});
+    EXPECT_FALSE(l->predicate("minecraft:tool/can_shear"));
+    EXPECT_TRUE(l->predicate("minecraft:mine"));
+    EXPECT_TRUE(l->predicate("minecraft:tool/can_silk_touch"));  // (its own is not meant)
+    EXPECT_TRUE(l->took_away("predicate", "minecraft:tool/can_shear"));
+    EXPECT_FALSE(l->took_away("predicate", "minecraft:tool/can_silk_touch"));
+    EXPECT_FALSE(l->took_away("predicate", "minecraft:block/fast_cooking"));
+    EXPECT_TRUE(l->took_away("context_int_provider", "minecraft:brewing/uses_default"));
+    EXPECT_FALSE(l->took_away("context_float_provider", "minecraft:brewing/speed_default"));
+    EXPECT_TRUE(l->took_away("loot_table", "minecraft:blocks/stone"));
+    EXPECT_TRUE(l->loot_table("minecraft:blocks/stone"));  // (one that makes nothing: that is what the game asks for)
+    EXPECT_FALSE(read({"file/b", "vanilla", "file/a"})->took_away("predicate", "minecraft:tool/can_shear"));
+}
+
 // ---------------------------------------------------------------------------- the start
 
 // Which are on is known before the world is opened: from its world.json, from the level.dat of one that is vanilla's, or, where
@@ -434,6 +500,48 @@ TEST_F(Packs, WhereOneCannotBeReadWhatThereWasStays) {
     EXPECT_EQ(got[0]->outcome, PackWord::kFailed);
     EXPECT_EQ(got[0]->library, nullptr);
     EXPECT_EQ(got[0]->answers, 1u);
+}
+
+// function-permission-level is what the lines are read with, and what whoever reads one of them later goes by.
+TEST_F(Packs, ALibraryKnowsWhatItsLinesMayDo) {
+    put("a/pack.mcmeta", kMeta);
+    put("a/data/x/function/all.mcfunction", "for_all");
+    put("a/data/x/function/masters.mcfunction", "for_masters");
+    put("a/data/x/function/owners.mcfunction", "for_owners");
+    const Resources all(look().those({"file/a"}));
+    const auto with = [&](u8 level) {
+        u32 broken = 0;
+        return read_library(all,
+                            {level,
+                             [](cmd::Registry& r) {
+                                 const cmd::Handler run = [](cmd::Invocation&) { return 1; };
+                                 r.add("for_all", cmd::kAll, run);
+                                 r.add("for_masters", cmd::kGamemasters, run);
+                                 r.add("for_owners", cmd::kOwners, run);
+                             }},
+                            1, broken);
+    };
+    for (const auto& [level, functions] : {std::pair<u8, usize>{1, 1}, {2, 2}, {4, 3}}) {
+        const std::shared_ptr<const Library> l = with(level);
+        EXPECT_EQ(l->level, level);
+        EXPECT_EQ(l->functions.size(), functions) << u32{level};
+    }
+}
+
+// A world that is only read has its packs, and none is made in it - nor the folder they would lie in.
+TEST_F(Packs, NothingIsMadeInAWorldThatIsOnlyRead) {
+    place.writes = false;
+    EXPECT_EQ(look().available.size(), 4u);
+    EXPECT_FALSE(fs::exists(place.folder));
+    put("a/pack.mcmeta", kMeta);
+    EXPECT_NE(look().pack("file/a"), nullptr);
+    Desk desk({nullptr, nullptr, nullptr, place, 2, nullptr});
+    desk.ask(2, PackRequest::kCreate, 1, "mine");
+    desk.pass();
+    const auto got = desk.read(2);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0]->outcome, PackWord::kFailed);
+    EXPECT_FALSE(fs::exists(place.folder + "/mine"));
 }
 
 TEST_F(Packs, LookingAndMakingOne) {

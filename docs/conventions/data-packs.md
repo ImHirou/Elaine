@@ -15,6 +15,7 @@ their tags, predicates, item modifiers, loot tables**. The others are a wave of 
 | `src/server/packs/functions.*`, `json.*`, `pattern.*` | A function's lines and the tags of functions; JSON, and the tag it stands for; Java's regular expressions |
 | `src/server/packs/resources.*` | **`packs::Resources`: everything under `data/` of the packs that are on, laid over one another.** The one place that knows of order, overlays and filters |
 | `src/server/packs/kinds.*` | The folders vanilla reads, at which moment each, and whether this server does |
+| `src/server/packs/own.*` | Which loot tables, predicates and number providers the jar's own pack has, by name |
 | `src/server/packs/reader.*` | `read_library`: what the start and every `/reload` make of a `Resources` |
 | `src/server/packs/start.*` | The start: `find_packs`, `read_once`, `read_first` |
 | `src/server/packs/keeper.*` | `packs::Keeper`, the hub's: one request after the other, a worker for each, and what came of it to every game |
@@ -44,8 +45,9 @@ overlays or filters.
 - A pack's `filter` takes away what the packs *below* it have, whatever kind it is, never its own.
 - Identifiers come in the order of `Identifier.compareTo`: by the path, then the namespace.
 - **What the jar holds is no file here** but tables of the program. It is the pack `vanilla`, and has its place in the order: `over_own(resource)` says whether a file lies over the jar's of that
-  name, `own_is_blocked(space, path)` whether the filter of a pack over it has taken the jar's away. So a loot table of a pack below `vanilla` is not read where the jar has one of that name, and a filter
-  that names one of the jar's leaves an empty table in its place. A tag of the jar's lies in the stack where `over_own` changes from no to yes.
+  name, `own_is_blocked(space, path)` whether the filter of a pack over it has taken the jar's away. So a loot table, a predicate or a number provider of a pack below `vanilla` is not read where the jar has one
+  of that name (`jar_has`), and what a filter takes of the jar's is named in the `Library`: **whoever finds nothing in it and would ask the jar asks `took_away(registry, id)` first**. (Of a loot table an empty one
+  stands in its place as well: that is what the game draws from.) A tag of the jar's lies in the stack where `over_own` changes from no to yes.
 
 ## Two moments
 
@@ -69,10 +71,14 @@ warning. A row that is there and not read is counted in one line a pack ("The da
 `function/*.mcfunction`, `tags/function/*.json`, `predicate/*.json`, `item_modifier/*.json`, `loot_table/*.json`, at any depth, in every namespace.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
-  `Game::fill_commands`), with the rights of `function-permission-level`. The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against
-  `StringTemplate` alone: what they come to is known when they are run.
+  `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
+  names a command, or a form of one, that this server lacks is wrong as well, and takes its whole function with it: the log says which.
+- **What a line may do is `function-permission-level`, and is asked while it is read, never when it is run** (`CommandFunction.fromLines` parses with the reading's rights; `ExecuteCommand` asks nobody). It is
+  `Library::level`: every line of every function is parsed with it, a macro's too when it is called. Who *runs* a function is another matter: `load`, `tick` and what `/schedule` put off are run by a gamemaster (2),
+  whatever the level, and a function that somebody calls by that one.
 - **A table, a predicate or a modifier that is wrong** is a registry that cannot be loaded: a reload fails ("Reload failed; keeping old data"), and all stays as it was. At the start it is left out
   and named; vanilla does not start then.
+- A predicate may be a list (all of them); an item modifier may not, though what somebody types may (`LootItemFunctions.TYPED_CODEC`).
 - JSON becomes the tag that `JsonOps` over `NbtOps` makes of it, and is read by what reads the same thing typed as SNBT: `read_loot_table`, `read_loot_condition`,
   `read_item_modifier` (`mining-and-loot.md`).
 
@@ -89,12 +95,12 @@ without, and the log says so. `vanilla` cannot be switched off: what it holds is
 4. When the last has said so, **the overworld's game takes it over**: it is the one that runs functions, so what they do in another dimension finds the same packs there. (A
    game that stands is not waited for.)
 5. Its next tick of a game that runs begins with `#minecraft:load`, then `#minecraft:tick` (`ServerFunctionManager.tick`, the first thing of `tickChildren`), at
-   `getGameLoopSender`: the world's spawn, a gamemaster's rights, nobody told. What `/schedule` put off runs right behind the overworld's game time (`ServerLevel.tickTime`).
+   `getGameLoopSender`: the world's spawn, a gamemaster's rights, nobody told. (A server that nobody is on - `pause-when-empty-seconds` - runs neither, as in vanilla; what its console asks of the packs is done.) What `/schedule` put off runs right behind the overworld's game time (`ServerLevel.tickTime`).
 
 **Lines that wait.** Vanilla stands still while it reads; here everything goes on. So that a line that is typed behind a `/reload` finds what the packs hold then, the
 lines of whoever asked, and every line about packs by whomever (`reload`, `datapack`, `function`, `schedule`), wait in that game until the answer is there, and are run in their order, each as if typed then
 (`Packs::waits`). `/stop` waits for nothing. A player has 32 waiting at the most, the console a thousand. What still waits when the server stops is named in the log.
-**Whoever has another way in for typed lines asks `Packs::waits` first.**
+**Whoever has another way in for typed lines asks `Packs::waits` first.** (What comes by RCON is the console's, and is answered when its line is done: its listener waits with it.)
 
 `/datapack list` and `create` ask the disk, so they are answered when a worker has looked: a loop or more later. What they return is what was known when they were run.
 
@@ -117,7 +123,13 @@ none. No link is followed, and a pack that has one is none, unless `allowed_syml
 - The games take a new library over one after the other, each between two of its ticks: for a loop a command that reaches into another dimension may find the other's there.
 - `/datapack list`, `create`: above. `vanilla` cannot be disabled.
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting.
-- An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs). A pattern that takes more than two million tries matches nothing.
+- An overlay called `..` is a mistake (vanilla's pattern lets it through, and it is the folder of all packs).
+- A filter's regular expression that refers back (`\1`, `\k<name>`), has a flag of `(?m)` or `(?x)`, or a class such as `\p{L}` is refused (`pattern.hpp` has the list): then that pack's *whole* filter is not applied, and
+  the log says which expression it was. One that takes more than two million tries matches nothing.
+- `true` and `1` are one thing in a tag, and what reads a file is given a tag: `"add": 1` or `"chance": true` is taken, where vanilla says "Not a boolean", "Not a number", and does not reload. What vanilla takes is taken.
+- A macro's variable may be called by any character that is not ASCII; in vanilla by letters and digits (`Character.isLetterOrDigit`): `$say $(a–b)` is no function there, and here is one that nobody can call but
+  with an argument of that name.
+- Of a world that is only read (`saving.world`) the packs are read, and `/datapack create` fails.
 - While a tag of functions is put off, vanilla suggests nothing for `/schedule clear`; here the functions are suggested.
 - A link that is not absolute is followed from where it lies; vanilla looks from where the server was started.
 

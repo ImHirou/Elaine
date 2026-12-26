@@ -1123,14 +1123,14 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
             n.kind != Node::kArgument     ? std::string_view()
             : !n.offers.empty()           ? "minecraft:ask_server"
             : n.type == Type::kStopwatch  ? "minecraft:ask_server"
+            : n.type == Type::kFunction   ? "minecraft:ask_server"
             : n.type == Type::kSound      ? "minecraft:available_sounds"
             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
             // (A structure, a recipe and an advancement are asked for without the tree
             // saying so: the argument's own suggestions are a registry's the client lacks.)
             : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage ||
                     n.type == Type::kAttributeModifier || n.type == Type::kBossBar || n.type == Type::kCriterion ||
-                    n.type == Type::kTriggerObjective || n.type == Type::kScoreHolder || n.type == Type::kScoreHolders ||
-                    n.type == Type::kFunction
+                    n.type == Type::kTriggerObjective || n.type == Type::kScoreHolder || n.type == Type::kScoreHolders
                 ? "minecraft:ask_server"  // (Registry::suggest answers)
                 : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS

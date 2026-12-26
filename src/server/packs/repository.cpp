@@ -53,7 +53,7 @@ void forbidden_links(const fs::path& folder, const AllowedLinks& links, u32 deep
         if (fs::is_symlink(what)) {
             const std::string target = fs::read_symlink(it->path(), of_it).string();
             if (links.allows(target)) continue;
-            if (!out.empty()) out += ',';
+            if (!out.empty()) out += ", ";
             out += it->path().string() + "->" + target;
         } else if (fs::is_directory(what)) {
             forbidden_links(it->path(), links, deep + 1, seen, out);
@@ -127,7 +127,7 @@ bool read_meta(Pack& pack) {
     const bool is_one = files.read(meta, may, bytes, why) ? read_metadata(bytes, said, log) : (log.push_back(why), false);
     for (const std::string& line : log) LOG_WARN("%s: %s", pack.id.c_str(), line.c_str());
     if (!is_one) {
-        LOG_WARN("Failed to read pack %s metadata", pack.id.c_str());
+        LOG_WARN(log.empty() ? "Missing metadata in pack %s" : "Failed to read pack %s metadata", pack.id.c_str());
         return false;
     }
     pack.description = std::move(said.description);

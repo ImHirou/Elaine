@@ -9,12 +9,11 @@
 #include "nbt/nbt.hpp"
 #include "server/commands/command.hpp"
 #include "server/items/item_modifier.hpp"
-#include "server/items/loot.hpp"
 #include "server/items/loot_table.hpp"
 #include "server/packs/functions.hpp"
 #include "server/packs/json.hpp"
 #include "server/packs/kinds.hpp"
-#include "world/block.hpp"
+#include "server/packs/own.hpp"
 
 namespace server::packs {
 
@@ -25,32 +24,18 @@ using Stack = std::span<const Resource>;
 
 // ---------------------------------------------------------------------------- registries
 
-// The loot tables that are the jar's (gen::loot), as far as a pack below it, or a filter above it, asks after them.
-bool own_table(std::string_view id) {
-    if (!id.starts_with("minecraft:")) return false;
-    const std::string_view path = id.substr(10);
-    const auto named = [&](std::string_view folder, u32 (*find)(std::string_view)) {
-        return path.starts_with(folder) && find("minecraft:" + std::string(path.substr(folder.size()))) != world::kNoId;
-    };
-    return named("blocks/", &world::find_block) || named("entities/", &world::find_entity_type) || loot::named_table(id) != 0;
-}
-template <class F>
-void each_own_table(F&& fn) {
-    for (u32 b = 0; world::block_name(b) != "?"; ++b) fn("minecraft:blocks/" + std::string(world::block_name(b).substr(10)));
-    for (u32 t = 0; world::entity_type_name(t) != "?"; ++t)
-        fn("minecraft:entities/" + std::string(world::entity_type_name(t).substr(10)));
-    for (u32 i = 0; !loot::chest_table_name(i).empty(); ++i) fn(std::string(loot::chest_table_name(i)));
-    for (u32 i = 0; !loot::equipment_table_name(i).empty(); ++i) fn(std::string(loot::equipment_table_name(i)));
+void by_id(auto& entries) {
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
 }
 
-// A registry's entries, each by its codec (ResourceManagerRegistryLoadTask): JSON, as the tag it stands for. `own`: whether the
-// jar has one of that name - of the kinds this server has as tables -: a pack's that lies under it is none.
+// A registry's entries, each by its codec (ResourceManagerRegistryLoadTask): JSON, as the tag it stands for. A pack's that lies
+// under one the jar has of that name is none.
 template <class T>
 void read_registry(const Resources& all, std::string_view registry, bool (*read)(nbt::Tag, T&, std::string&),
-                   std::vector<Entry<T>>& out, u32& broken, bool (*own)(std::string_view) = nullptr) {
+                   std::vector<Entry<T>>& out, u32& broken) {
     all.each(registry, ".json", [&](std::string id, Stack stack) {
         const Resource& top = stack.back();
-        if (own && !all.over_own(top) && own(id)) return;
+        if (!all.over_own(top) && jar_has(registry, id)) return;
         auto made = std::make_shared<T>();
         std::string bytes, why;
         Json json;
@@ -69,25 +54,31 @@ void read_registry(const Resources& all, std::string_view registry, bool (*read)
                   static_cast<int>(registry.size()), registry.data(), id.c_str(), top.file.path.c_str(),
                   all.pack_of(top).id.c_str(), why.c_str());
     });
+    by_id(out);
 }
 
-void by_id(auto& entries) {
-    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+// A registry whose codec is a TYPED_CODEC - "RegistryData(Registries.ITEM_MODIFIER, LootItemFunctions.TYPED_CODEC)", and
+// SLOT_SOURCE's -: one of them, where what somebody types may be a list too (DIRECT_CODEC, which is what `Read` reads).
+template <class T, bool (*Read)(nbt::Tag, T&, std::string&)>
+bool read_typed(nbt::Tag tag, T& out, std::string& why) {
+    if (tag.type == nbt::kCompound) return Read(tag, out, why);
+    why = "Not a JSON object";
+    return false;
 }
 
-// The tables of the packs; and where a pack has taken one of the jar's away, one that makes nothing.
-void read_loot_tables(const Resources& all, Library& out, u32& broken) {
-    std::vector<Entry<LootTable>>& tables = out.loot_tables;
-    read_registry(all, "loot_table", &read_loot_table, tables, broken, &own_table);
-    by_id(tables);
+// What a filter has taken away of the jar's own and no pack has another of; and in the place of a table, one that makes nothing.
+void read_what_is_gone(const Resources& all, Library& out) {
     if (!all.filters_own()) return;
-    std::vector<Entry<LootTable>> gone;
-    each_own_table([&](std::string id) {
-        if (all.own_is_blocked("minecraft", "loot_table/" + id.substr(10) + ".json") && !out.loot_table(id))
-            gone.push_back({std::move(id), std::make_shared<const LootTable>()});
-    });
-    tables.insert(tables.end(), std::make_move_iterator(gone.begin()), std::make_move_iterator(gone.end()));
-    by_id(tables);
+    for (const std::string_view registry : {"loot_table", "predicate", "context_int_provider", "context_float_provider"})
+        each_of_jar(registry, [&](std::string id) {
+            const std::string folder = std::string(registry) + "/", file = folder + id.substr(id.find(':') + 1) + ".json";
+            // (What a pack beneath the filter had of that name is gone as well: what is there still lies over it.)
+            if (!all.own_is_blocked("minecraft", file) || !all.stack("minecraft", file).empty()) return;
+            out.gone.push_back(folder + id);
+            if (registry == "loot_table") out.loot_tables.push_back({std::move(id), std::make_shared<const LootTable>()});
+        });
+    std::sort(out.gone.begin(), out.gone.end());
+    by_id(out.loot_tables);
 }
 
 // ---------------------------------------------------------------------------- functions
@@ -166,12 +157,12 @@ std::shared_ptr<const Library> read_library(const Resources& all, const Compilat
     broken = 0;
     auto out = std::make_shared<Library>();
     out->version = version;
+    out->level = lines.level;
     warn_of_unread(all, When::kReload);
-    read_loot_tables(all, *out, broken);
+    read_registry(all, "loot_table", &read_loot_table, out->loot_tables, broken);
     read_registry(all, "predicate", &read_loot_condition, out->predicates, broken);
-    by_id(out->predicates);
-    read_registry(all, "item_modifier", &read_item_modifier, out->modifiers, broken);
-    by_id(out->modifiers);
+    read_registry(all, "item_modifier", &read_typed<ItemModifier, &read_item_modifier>, out->modifiers, broken);
+    read_what_is_gone(all, *out);
     read_functions(all, lines, *out);
     read_function_tags(all, *out);
     if (!out->functions.empty() || !out->function_tags.empty() || !out->predicates.empty() || !out->modifiers.empty() ||

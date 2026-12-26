@@ -127,6 +127,10 @@ TEST(PackFunctionTags, AFileOfOne) {
     }
     EXPECT_FALSE(read_tag("{", replaces, all, began, why));
     EXPECT_FALSE(began);
+    for (const char* text : {"", " \r\n\t", "\xEF\xBB\xBF\n"}) {  // (nothing is a document to Gson: the tag is known of)
+        EXPECT_FALSE(read_tag(text, replaces, all, began, why)) << text;
+        EXPECT_TRUE(began) << text;
+    }
 }
 
 TEST(PackFunctionTags, ATagHoldsEachFunctionOnceInItsOrder) {
@@ -156,7 +160,7 @@ TEST(PackFunctionTags, WhatIsMissingTakesTheTagWithItUnlessItMay) {
     ASSERT_EQ(b.log.size(), 2u);
     EXPECT_NE(
         std::find(b.log.begin(), b.log.end(),
-                  "Couldn't load tag x:needs as it is missing following references: x:gone (from file/p),#x:none (from file/p)"),
+                  "Couldn't load tag x:needs as it is missing following references: x:gone (from file/p), #x:none (from file/p)"),
         b.log.end());
 }
 

@@ -230,7 +230,7 @@ bool read_overlays(yyjson_val* section, std::vector<std::string>& out, std::vect
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
         });
         // (".." is let through by vanilla's pattern, and is the folder of all packs: it is none here.)
-        if (!named || e.folder == "." || e.folder == "..") {
+        if (!named || e.folder == "..") {
             why = e.folder + " is not accepted directory name";
             return false;
         }
@@ -290,9 +290,9 @@ Format current_format() {
 
 std::string missing_features(const std::vector<std::string>& asked) {
     std::string out;
-    for (const std::string& flag : asked) {
-        if (flag == kFeatureFlags[0]) continue;
-        if (!out.empty()) out += ',';
+    for (const std::string_view flag : kFeatureFlags) {
+        if (flag == kFeatureFlags[0] || std::find(asked.begin(), asked.end(), flag) == asked.end()) continue;
+        if (!out.empty()) out += ", ";
         out += flag;
     }
     return out;
@@ -314,11 +314,9 @@ bool read_metadata(std::string_view bytes, Metadata& out, std::vector<std::strin
         log.push_back("Error reading pack metadata, attempting fallback type: " + why);
         return false;
     }
-    yyjson_val* const section = member(json.root(), "pack");
-    if (!section) {
-        log.push_back("Missing metadata in pack");
-        return false;
-    }
+    // (ResourceMetadata.getSection: a section that is null is one, and no codec takes it.)
+    yyjson_val* const section = section_of(json.root(), "pack");
+    if (!section) return false;
     Said said;
     Formats formats;
     if (read_description(section, out.description, why) && read_said(section, "supported_formats", true, said, why) &&
@@ -328,11 +326,12 @@ bool read_metadata(std::string_view bytes, Metadata& out, std::vector<std::strin
         log.push_back("Error reading pack metadata, attempting fallback type: " + why);
         if (out.description.empty() && !read_description(section, out.description, why)) return false;
     }
-    if (yyjson_val* const features = member(json.root(), "features"); features && !read_features(features, out.features, why)) {
+    if (yyjson_val* const features = section_of(json.root(), "features");
+        features && !read_features(features, out.features, why)) {
         log.push_back(why);
         return false;
     }
-    if (yyjson_val* const overlays = member(json.root(), "overlays");
+    if (yyjson_val* const overlays = section_of(json.root(), "overlays");
         overlays && !read_overlays(overlays, out.overlays, log, why)) {
         log.push_back(why);
         return false;
@@ -344,7 +343,7 @@ bool read_filter(std::string_view bytes, Filter& out, std::string& why) {
     out = {};
     Json json;
     if (!json.parse(bytes, why, true)) return false;
-    yyjson_val* const section = member(json.root(), "filter");
+    yyjson_val* const section = section_of(json.root(), "filter");
     if (!section) return true;
     yyjson_val* const block = member(section, "block");
     if (!yyjson_is_arr(block)) {
@@ -371,16 +370,16 @@ bool read_filter(std::string_view bytes, Filter& out, std::string& why) {
     return true;
 }
 
-// PackMetadataSection.SERVER_TYPE's codec of (description, current.minorRange()), in JsonWriter's compact form: the range is of
-// formats behind the last without a minor one, so there is neither a pack_format nor supported_formats.
+// PackMetadataSection.SERVER_TYPE's codec of (description, current.minorRange()), as DataPackCommand.createPack writes it: the
+// range is of formats behind the last without a minor one, so there is neither a pack_format nor supported_formats.
 std::string new_metadata(const std::vector<u8>& description) {
     nbt::Doc doc;
     doc.parse(description, nbt::Form::kNameless, nbt::kTrusted);
     const Format now = current_format();
     const std::string least =
         now.minor == 0 ? std::to_string(now.major) : "[" + std::to_string(now.major) + "," + std::to_string(now.minor) + "]";
-    return "{\"pack\":{\"description\":" + component_json(doc.root()) + ",\"min_format\":" + least +
-           ",\"max_format\":" + std::to_string(now.major) + "}}";
+    return indented("{\"pack\":{\"description\":" + component_json(doc.root()) + ",\"min_format\":" + least +
+                    ",\"max_format\":" + std::to_string(now.major) + "}}");
 }
 
 }  // namespace server::packs

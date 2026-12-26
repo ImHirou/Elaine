@@ -249,8 +249,10 @@ def packs_are_made_by_a_command(srv: Server):
     a = _packs_op(srv)
     said = {"text": "Mine", "bold": 1}
     assert _packs_ask(a, 'datapack create mine {text:"Mine",bold:true}') == [tr("commands.datapack.create.success", "mine")]
-    with open(os.path.join(srv.world, "datapacks", "mine", "pack.mcmeta")) as f:
-        assert json.load(f) == {"pack": {"description": {"text": "Mine", "bold": True}, "min_format": 121, "max_format": 121}}
+    with open(os.path.join(srv.world, "datapacks", "mine", "pack.mcmeta")) as f:   # (as Gson writes it with an indent of two)
+        made = f.read()
+    assert made in {json.dumps({"pack": {"description": dict(said), **PACKS_META}}, indent=2)
+                    for said in ((("text", "Mine"), ("bold", True)), (("bold", True), ("text", "Mine")))}, made
     assert os.path.isdir(os.path.join(srv.world, "datapacks", "mine", "data"))
     assert _packs_ask(a, "datapack list available") == [_packs_list("available", _packs_link("file/mine", False, said))]
     os.makedirs(os.path.join(srv.world, "datapacks", "no_pack"))
@@ -363,6 +365,46 @@ def packs_of_a_vanilla_world_are_what_they_were():
         w.stop()
         with open(os.path.join(w.path, "world.json")) as f:
             assert json.load(f)["scheduled_events"] == [{"trigger_time": 1 << 40, "id": "#x:t", "function": "x:t", "tag": True}]
+
+
+PACKS_LEVELS = {"a/function/owners.mcfunction": ["whitelist add Bob"], "a/function/masters.mcfunction": ["scoreboard players add x n 1"],
+                "a/function/all.mcfunction": ["list"], "minecraft/tags/function/load.json": [{"id": "a:owners", "required": False}]}
+
+
+def _packs_there(a: Client, *names: str) -> list:
+    """Which of these functions there are."""
+    said = _packs_ask(a, *(f"schedule function a:{name} 1000s" for name in names), answers=len(names))
+    return [name for name, m in zip(names, said) if m.get("translate") == "commands.schedule.created.function"]
+
+
+@test()
+def packs_an_owners_line_is_run_where_functions_may_do_that():
+    """`function-permission-level` is what the lines of a function may do, whoever runs it: with 4 what `minecraft:load` holds, and what was
+    put off - run with a gamemaster's rights, both -, does what an administrator's line says."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", PACKS_LEVELS)
+        a = _packs_op(w.start(function_permission_level=4))
+        assert _packs_there(a, "owners", "masters", "all") == ["owners", "masters", "all"]
+        until(a, lambda _: said_one(a, "whitelist list") == tr("commands.whitelist.list", 1, "Bob"), ticks=200)
+        run_command(a, "whitelist remove Bob")
+        assert said_one(a, "whitelist list") == tr("commands.whitelist.none")
+        run_command(a, "schedule function a:owners 1")
+        until(a, lambda _: said_one(a, "whitelist list") == tr("commands.whitelist.list", 1, "Bob"), ticks=200)
+
+
+@test()
+def packs_a_line_that_asks_for_more_than_functions_may_is_none():
+    """...with 1 not even what a gamemaster may is a line of a function: it is not there, and the log says at which line. (With 2, which is
+    what there is without the key, an administrator's is not: whatever holds it is not there, and what else a tag holds is.)"""
+    for level, there in ((1, ["all"]), (None, ["masters", "all"])):
+        with _PacksWorld() as w:
+            _packs_write(w.path, "p", PACKS_LEVELS)
+            a = _packs_op(w.start(**({"function_permission_level": level} if level else {})))
+            assert _packs_there(a, "owners", "masters", "all") == there, level
+            assert said_one(a, "whitelist list") == tr("commands.whitelist.none")
+            log = w.srv.read_log()
+            for name in {"owners", "masters", "all"} - set(there):
+                assert f"Failed to load function a:{name}: Whilst parsing command on line 1: Unknown or incomplete command" in log, (level, name, log)
 
 
 @test()

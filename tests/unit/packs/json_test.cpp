@@ -74,3 +74,9 @@ TEST(PackJson, AComponentGoesBackWithItsFlags) {
     ASSERT_EQ(doc.parse(said), nbt::Error::kNone);
     EXPECT_EQ(component_json(doc.root()), "{\"text\":\"a \\\"b\\\"\",\"bold\":true,\"extra\":[\"c\"]}");
 }
+
+TEST(PackJson, AsGsonWritesItWithAnIndent) {
+    EXPECT_EQ(indented("{\"a\":[1,-2.5,true],\"b\":{},\"c\":[],\"d\":null}"),
+              "{\n  \"a\": [\n    1,\n    -2.5,\n    true\n  ],\n  \"b\": {},\n  \"c\": [],\n  \"d\": null\n}");
+    EXPECT_EQ(indented("\"q\\\"\\\\ \\n\\u001b/\\u2028\\u00e9\""), "\"q\\\"\\\\ \\n\\u001b/\\u2028\u00e9\"");
+}

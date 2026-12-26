@@ -147,7 +147,12 @@ bool read_tag(std::string_view bytes, bool& replaces, std::vector<TagEntry>& out
     out.clear();
     replaces = began = false;
     Json json;
-    if (!json.parse(bytes, why)) return false;
+    if (!json.parse(bytes, why)) {
+        // (A file of nothing is JsonNull to Gson, which is a document: the tag is there, and this adds nothing to it.)
+        if (bytes.starts_with("\xEF\xBB\xBF")) bytes.remove_prefix(3);
+        began = bytes.find_first_not_of(" \t\r\n") == std::string_view::npos;
+        return false;
+    }
     began = true;
     // ExtraCodecs.TAG_OR_ELEMENT_ID: "foo:bar", or "#foo:bar"
     const auto named = [&](yyjson_val* v, TagEntry& to) {
@@ -283,7 +288,7 @@ void build_tags(const TagFiles& files, const Library& library, std::vector<Funct
                 add(static_cast<u32>(f - library.functions.data()));
             }
             if (found || !e.required) continue;
-            if (!missing.empty()) missing += ',';
+            if (!missing.empty()) missing += ", ";
             missing += e.shown() + " (from " + e.pack + ")";
         }
         all_held += held[t].size();

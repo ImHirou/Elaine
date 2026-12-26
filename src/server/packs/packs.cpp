@@ -137,13 +137,16 @@ void Game::Packs::tick_timers(Game& g) {
 }
 
 // (The agent `engine` runs functions: this is where its Game::run_functions is called, and nothing else of this file knows how it
-// is done. Until it is there each line is run as if it was typed, and a macro's not at all.)
+// is done. Until it is there each line is run as if it was typed - by somebody who may do what the lines may, for it is read once
+// more -, and a macro's not at all.)
 void Game::Packs::run(Game& g, const std::vector<std::string>& functions, const cmd::Source& source) {
     const std::shared_ptr<const packs::Library> library = g.library_;  // (a line may be `/reload`)
+    cmd::Source as = source;
+    as.level = library->level;
     for (const std::string& id : functions) {
         const packs::Function* const f = library->function(id);
         if (!f || packs::is_macro(*f)) continue;
-        for (const std::string& line : f->lines) g.run_command(source, line);
+        for (const std::string& line : f->lines) g.run_command(as, line);
     }
 }
 

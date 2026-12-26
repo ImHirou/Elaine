@@ -6,6 +6,7 @@ The world of either server has a folder of packs, and the recording writes into 
 folder is found (vanilla's world is called after its console, ours lies beside the recording). A pack is another only once it has been read, so
 whatever is written is followed by a /reload."""
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -91,7 +92,10 @@ def command(p) -> list:
                  "datapack enable \"file/made\" after nothing", "datapack enable \"file/made\" before minecart_improvements", "datapack enable \"file/made\" after \"file/made\"",
                  "datapack enable \"file/made\" sideways", "datapack list available"):
         step(line)
-    out.append(("the file it made", {"it": json.loads((packs_folder() / "made" / "pack.mcmeta").read_text())}))
+    out.append(("the file it made", {"it": (packs_folder() / "made" / "pack.mcmeta").read_text().split("\n")}))
+    step("datapack create plain \"q\\\"\\\\ \u2028\u00e9\"")
+    out.append(("...of a name and no more", {"it": (packs_folder() / "plain" / "pack.mcmeta").read_text(encoding="utf-8").split("\n")}))
+    shutil.rmtree(packs_folder() / "plain")
     for line in ("/datapack ", "/datapack enable ", "/datapack enable f", "/datapack disable ", "/datapack disable v", "/datapack enable \"file/made\" ",
                  "/datapack enable \"file/made\" after "):
         out.append((f"suggested for {line!r}", {"it": suggested(p, line)}))
@@ -137,6 +141,11 @@ def reload(p) -> list:
     out.append(("...what there was", {"said": told(p, "schedule function x:there 1000")}))
     out.append(("...what is new", {"said": told(p, "schedule function x:new 1000")}))
     (packs_folder() / "wrong" / "data" / "x" / "predicate" / "p.json").unlink()
+    # An item modifier is one function; a list of them is what somebody types.
+    one = {"function": "minecraft:set_count", "count": 1}
+    for name, what in (("an item modifier that is a list", [one]), ("...that is one", one)):
+        write("wrong", {"data/x/item_modifier/m.json": what})
+        out.append((name, {"said": told(p, "reload", 1 if what is one else 2)}))
     told(p, "schedule clear x:there")
     anew(p)
     off(p, "wrong")
@@ -160,6 +169,8 @@ def functions(p) -> list:
         "data/x/function/Upper.mcfunction": [count("upper")], "data/x/function/deep/er.mcfunction": [count("deep")],
         "data/x/tags/function/all.json": {"values": ["x:both", "x:lines", "x:both"]}, "data/x/tags/function/lacks.json": {"values": ["x:both", "x:bad"]},
         "data/x/tags/function/may_lack.json": {"values": [{"id": "x:bad", "required": False}, "#x:all"]},
+        "data/x/tags/function/nothing.json": "", "data/x/tags/function/blank.json": " \n", "data/x/tags/function/broken.json": "{",
+        "data/x/tags/function/needs_nothing.json": {"values": ["#x:nothing", "#x:blank", "x:both"]}, "data/x/tags/function/needs_broken.json": {"values": ["#x:broken", "x:both"]},
         "data/minecraft/tags/function/load.json": {"values": ["x:both"]}, "data/minecraft/tags/function/tick.json": {"values": ["x:lines"]}})
     write("over", {"data/x/function/both.mcfunction": [count("over")], "data/x/tags/function/all.json": {"values": ["x:joined"]}})
     anew(p)
@@ -170,7 +181,7 @@ def functions(p) -> list:
     out.append(("one tick", score(p, "low", "over", "lines")))
     p.run(3)
     out.append(("three more", score(p, "low", "over", "lines")))
-    for tag in ("all", "lacks", "may_lack", "none"):
+    for tag in ("all", "lacks", "may_lack", "none", "nothing", "blank", "broken", "needs_nothing", "needs_broken"):
         before = f"scoreboard players set {{}} packs {0}"
         for holder in ("low", "over", "joined"):
             p.console(before.format(holder))
@@ -195,6 +206,9 @@ def formats(p) -> list:
         "range": {"pack": {**say, "pack_format": 48, "supported_formats": [41, 57]}}, "number": {"pack": {"description": 5, **META}},
         "component": {"pack": {"description": [{"text": "a", "color": "red"}, {"translate": "block.minecraft.stone"}], **META}},
         "feature": {"pack": {**say, **META}, "features": {"enabled": ["minecraft:trade_rebalance"]}},
+        "features": {"pack": {**say, **META}, "features": {"enabled": ["minecart_improvements", "trade_rebalance", "vanilla", "redstone_experiments"]}},
+        "null_pack": {"pack": None}, "null_features": {"pack": {**say, **META}, "features": None}, "null_overlays": {"pack": {**say, **META}, "overlays": None},
+        "null_filter": {"pack": {**say, **META}, "filter": None}, "self_overlay": {"pack": {**say, **META}, "overlays": {"entries": [{"directory": ".", **META}]}},
         "no_feature": {"pack": {**say, **META}, "features": {"enabled": ["minecraft:nothing"]}},
         "bad_filter": {"pack": {**say, **META}, "filter": {"block": [{"path": "("}]}},
         "overlays": {"pack": {**say, **META}, "overlays": {"entries": [{"directory": "a", **META}, {"directory": "b", "min_format": 122, "max_format": 130}]}},
@@ -209,6 +223,8 @@ def formats(p) -> list:
     (packs_folder() / "no.zip").write_text("no archive")
     anew(p)
     out.append(("which there are", {"said": told(p, "datapack list", 2)}))
+    for name in ("feature", "features"):
+        out.append((f"enable {name}", {"said": told(p, f'datapack enable "file/m_{name}"')}))
     told(p, "schedule function o:f 1")
     p.run(1)
     out.append(("the overlay of this version", score(p, "overlay")))

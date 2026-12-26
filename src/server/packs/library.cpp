@@ -26,5 +26,9 @@ const FunctionTag* Library::function_tag(std::string_view id) const { return nam
 const LootCondition* Library::predicate(std::string_view id) const { return what(predicates, id); }
 const ItemModifier* Library::modifier(std::string_view id) const { return what(modifiers, id); }
 const LootTable* Library::loot_table(std::string_view id) const { return what(loot_tables, id); }
+bool Library::took_away(std::string_view registry, std::string_view id) const {
+    if (LIKELY(gone.empty())) return false;
+    return std::binary_search(gone.begin(), gone.end(), std::string(registry) + "/" + std::string(id));
+}
 
 }  // namespace server::packs
