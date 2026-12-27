@@ -2,7 +2,8 @@
 
 Pass them by value (`item::ItemStack`, 8 bytes); a copy of one with components takes a
 reference on its patch, so move where a copy is not meant. Nothing from a client becomes a stack except
-through `item::read_untrusted`, nothing from a tag except through `item::stack_from_nbt`; the server makes
+through `item::read_untrusted`, nothing from a file of ours except through `item::read_kept` (which takes what `write_kept` wrote, in the
+world's numbers: `data-packs.md`, "Numbers"), nothing from a tag except through `item::stack_from_nbt`; the server makes
 a patch of its own with `item::PatchBuilder`. A new component gets a decoder in `src/item/components.cpp`
 written from both of its vanilla codecs (StreamCodec = layout, Codec = ranges) with a test of hand-written
 bytes, and its tag form both ways in `src/item/codec.cpp` (the Codec over NbtOps: what a command spells,

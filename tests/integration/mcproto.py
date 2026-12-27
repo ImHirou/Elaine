@@ -841,6 +841,7 @@ class Client:
         self.waypoints: dict[str, dict] = {}
         self.waypoint_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
+        self.highlights: list[tuple] = []      # game_test_highlight_pos: (the block, its place in its test's structure)
         self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
         # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
@@ -2377,7 +2378,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "update_tags",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor", "open_book",
-                 "block_destruction", "test_instance_block_status", "debug/event", "mount_screen_open", "merchant_offers"}
+                 "block_destruction", "test_instance_block_status", "game_test_highlight_pos", "debug/event", "mount_screen_open", "merchant_offers"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -2733,6 +2734,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "test_instance_block_status":   # ComponentSerialization.STREAM_CODEC, optional Vec3i (three VarInts)
         status = r.nbt()
         self.test_statuses.append((status, (r.varint(), r.varint(), r.varint()) if r.bool() else None))
+    elif name == "game_test_highlight_pos":      # ClientboundGameTestHighlightPosPacket: two BlockPos
+        self.highlights.append((unpack_block_pos(r.u64()), unpack_block_pos(r.u64())))
     elif name == "level_event":   # ClientboundLevelEventPacket: int type, BlockPos, int data, boolean globalEvent
         kind = r.i32()
         self.level_events.append((kind, unpack_block_pos(r.u64()), r.i32(), r.bool()))

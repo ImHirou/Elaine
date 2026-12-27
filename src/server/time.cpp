@@ -19,8 +19,10 @@
 #include "server/commands/assorted.hpp"
 #include "server/commands/land.hpp"
 #include "server/game.hpp"
+#include "server/items/loot_level.hpp"
 #include "server/packs/packs.hpp"
 #include "server/records/scores.hpp"
+#include "server/tests/registry.hpp"
 
 namespace server {
 
@@ -82,7 +84,8 @@ void Game::hear_clocks(std::span<const u8> record) {
 }
 
 void Game::update_sky_brightness() {
-    sky_darken_ = sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
+    sky_darken_ =
+        sky_darken(dim_.type, clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_, day_runs());
 }
 
 // createFullSyncPacket, for someone who joins.
@@ -264,6 +267,9 @@ void Game::answer_suggestions() {
         const u32 slash = line.starts_with('/') ? 1 : 0;
         line.remove_prefix(slash);
         AskContext who{this, pi};
+        // (A selector in it may ask the packs' conditions, of everybody there is, with every letter that is typed: as much as a
+        // draw of the game's own.)
+        const Tables::Line pays(*this, nullptr);
         commands_.suggest(line, players_[pi].level, &ask_server, &who, found);
         // A StringRange counts chars as Java does, and from the slash.
         const u32 start = found.texts.empty() ? 0 : slash + utf16_length(line.substr(0, found.start));
@@ -348,6 +354,12 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
     if (asked.type == cmd::Type::kStorage) {  // StorageDataAccessor.SUGGEST_STORAGE: suggestResource(getGlobalTags(c).keys(), p)
         for (std::string& id : static_cast<const AskContext*>(ctx)->game->shared_.storages().keys())
             if (cmd::suggests_resource(asked.typed, id)) out.push_back(std::move(id));
+        return;
+    }
+    if (asked.type == cmd::Type::kTests) {
+        // TestCommand.suggestTestInstanceIds: held against what is typed as they are called, and minecraft's shown without that.
+        for (const TestInstance& t : all_tests())
+            if (cmd::suggests_resource(asked.typed, t.id)) out.push_back(t.id.starts_with("minecraft:") ? t.id.substr(10) : t.id);
         return;
     }
     if (asked.type == cmd::Type::kFeature || asked.type == cmd::Type::kTemplatePool || asked.type == cmd::Type::kStructureKey ||

@@ -1553,7 +1553,7 @@ TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
     ASSERT_TRUE(s.has_patch());
     ASSERT_EQ(item::patches().entries(s.patch()).size(), 1u);
     EXPECT_EQ(item::patches().entries(s.patch())[0].type, comp::kRarity);
-    EXPECT_EQ(read("{id:\"nope\"}", true, s), Verdict::kMalformed);                          // a required field: nothing is left
+    EXPECT_EQ(read("{id:\"nope\"}", true, s), Verdict::kMalformed);  // a required field: nothing is left
     EXPECT_EQ(read("{id:\"apple\",components:{block_transformer:\"axe\"}}", true, s),
               Verdict::kUnsupported);  // not read is not "wrong"
 

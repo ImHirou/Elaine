@@ -79,7 +79,7 @@ struct Place {
 // What a server is started with: made by the thread that opens the world, before any other is there (server/packs/start.hpp).
 struct Opened {
     std::shared_ptr<const Repository> repository;  // null: nobody has looked (a test)
-    std::shared_ptr<const Resources> resources;  // all they hold, while the server starts; null once it has - and without a pack
+    std::shared_ptr<Resources> resources;  // all they hold, while the server starts; null once it has - and without a pack
     std::shared_ptr<const Library> library;
     Place place;
     u8 level = 2;                                // function-permission-level

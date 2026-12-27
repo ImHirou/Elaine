@@ -108,7 +108,9 @@ unit that counts it (`LootWork.*`), never a clock.
   by its command, for each of its sources, of however many entities, by however many names and in whichever dimensions. It is the run's
   (`Game::Run::Purse`, in the queue: filled as a line is come to, and put by with what waits of that line while a function runs lines of its own);
   `Game::loot_work_` points at it, every `Asked` of `kTheLine` and every `predicate=` of a selector pays from there, and `Game::have` hands it to the
-  game that does something for the line. (A line that has waited is no part of a run, and has a `Tables::Line`.) What comes to the end is refused -
+  game that does something for the line. (A line that has waited is no part of a run, and has a `Tables::Line`; what is only being typed, whose selectors
+  are asked for what is offered, has one of a draw's worth. Whoever calls `Game::select` outside of a line makes one, or each entity has a line's worth.)
+  What comes to the end is refused -
   whatever a handler fails of then, `Invocation::fail` says that; `Run::command` and `Run::modify` say so where nobody has, once for all of the
   sources -, and nothing is done by half of it (`Tables::come_to_an_end`): a selector that was not asked to the end names nobody, in no dimension, a
   condition holds neither for `if` nor for `unless`, a stage ends its line, `/item modify` tries on copies with half of it first, `/loot` pays for

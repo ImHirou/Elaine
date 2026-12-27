@@ -107,7 +107,6 @@ MOBS_MAY_LACK = {
     "get": "what a stack takes of a mob: no path makes a stack of one",
     "followMommy": "a horse's and a llama's way to its mother: nobody follows it, and only a tag has one make it",
     "wantsItem": "a pillager's white banner: never asked",
-    "postDataManipulated": "what /data does behind a villager it has changed: it only reads",
 }
 
 
@@ -299,7 +298,8 @@ DONE_AREAS = [
     "Protocol 26.3", "Chunks & light", "World saving & Anvil import", "Terrain generation", "Nether", "The End", "Blocks",
     "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
     "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
-    "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border",
+    "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border", "Movement checks", "Secure chat",
+    "RCON", "Proxy support", "Server options",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
@@ -308,16 +308,31 @@ IN_PROGRESS = [
 ]
 NEXT = []
 LATER = [
-    "Movement checks", "RCON", "Proxy support", "Secure chat", "500 players in online mode", "Lua plugins",
+    "Data packs", "500 players in online mode", "Plugins (WASM)",
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
-    "Movement checks": "Who moves too quickly is put back; who goes through a wall, or flies, is not yet.",
-    "500 players in online mode": "Encryption moves off the tick threads.",
+    "Data packs": "Functions, loot tables, predicates, item modifiers and structures are read. Recipes, advancements, tags, world generation "
+                  "and the rest are not yet.",
+    "500 players in online mode": "Encryption has left the tick threads. A crowd of 500 is still to be measured with it.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-26", "Commands", "Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, "
+     "/title, /particle and some thirty more - and all of its game rules.", "commands.html"),
+    ("2026-12-26", "Data packs", "Put a folder or a .zip into the world's datapacks/ and /reload: its functions run - on load, with every "
+     "tick, or later with /schedule -, its loot tables take the place of the game's, and its structures can be placed.", ""),
+    ("2026-12-26", "Movement checks", "Who walks through a wall is put back, and who hangs in the air is put out - unless allow-flight in "
+     "server.properties lets them.", ""),
+    ("2026-12-26", "Secure chat", "Chat is signed in online mode: clients check who said what. Where enforce-secure-profile is on, who has no "
+     "chat key cannot speak, as on a vanilla server.", ""),
+    ("2026-12-26", "Proxy support", "The server runs behind Velocity, BungeeCord and HAProxy: skins, UUIDs and addresses come through.", ""),
+    ("2026-12-26", "Server options", "elaine.json: leave out what a server does not need - the nether, the end, statistics, advancements, "
+     "hunger, mobs' minds and more - and pay nothing for it. And a server that nobody is on sleeps.", ""),
+    ("2026-12-26", "RCON", "The remote console: RCON clients and panels run commands and see what came of them; the query answers too.", ""),
+    ("2026-12-26", "Scoreboards & teams", "The locator bar: other players show on it, by their place or the way there, in the colour of their "
+     "team - and /waypoint paints them.", ""),
     ("2026-12-26", "World border", "/worldborder works, in each dimension by itself: the border grows and shrinks, throws arrows back, hurts "
      "whoever is outside, and stops hoppers, pistons and hands there. The world keeps it, and one from a vanilla world comes along.", ""),
     ("2026-12-23", "Advancements & statistics", "Advancements are made: pick up cobblestone and it is Stone Age, build a beacon, breed the "

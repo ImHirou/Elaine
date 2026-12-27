@@ -54,10 +54,18 @@ Read every hit and ask what it does for your block. The ones that were missed:
   (`server/save/persist.cpp`). Whatever your block keeps beside its entry - an open screen, a sound, an entry in a list
   walked every tick - is ended on each of those paths, or on the one they share.
 
+- **What a call may have moved.** A list that is walked by index while each step calls something that may spill, break or free (a bee let
+  out into a hive that goes): behind the call ask again whether the entry is still there and whose it is.
 - **A bit of a mask.** Two branches can take the same bit of one mask and git merges them without a word. A new bit goes into the
   `static_assert` beside the mask (`dirty_` in game.hpp has one: the sum of its bits is their `or`); a mask without one gets one.
 - **A number that is an entity's.** An id is given to another entity half a minute after its own has gone and no sooner
   (`entity::Store::kRestMs`). A test that waits for a number to come back waits that long, or tells who it is by its UUID or its type.
+
+- **After a merge, `mcgen.py generate`.** The tables are not in git: with old ones every scenario fails, with words that name
+  something else ("a command argument type this client cannot read").
+- **What is made once and kept for good** hangs in something that is never taken down (`static auto& x = *new ...`): a static that goes at exit
+  leaves what it pointed at, LeakSanitizer runs behind that, and the dev server ends with 1.
+- **A test that derives from a class of the server's** is built without RTTI, as that is (CMakeLists.txt has the list), or it does not link.
 
 If a shared path has no room for what vanilla asks of your block (it does not know the player, it has no hook
 where you need one), change the path and say so in the commit message. Do not leave it and do not work around it
@@ -87,6 +95,12 @@ Before a value from a tag or a packet is used, decide which of these it is:
   (`phys::apply_block_effects`) - 1.6e12 of them, one dimension standing still for hours. It was no loop to look at, but
   one call that took a box (`Dimension::holds`): of every function that takes one, ask how large the box may be.
 - **An index.** Bounded where it is decoded, not where it is used. You do this already; keep doing it.
+- **A depth.** A chain is as long as somebody writes it: a hundred thousand predicates that each name the next, a function that
+  calls itself with a `store` in front. Whoever walks one by a call inside a call ends the server, and so does whoever
+  *lets go* of one so (a destructor that frees the next). A loop, or a list of what is still to be done.
+- **The bound itself.** `len + most` runs over where `most` is "all there is", and `x * y * z` before `x`, `y` and `z` were looked
+  at. Ask each factor first; of a sum ask `most > room - len`. And what is made for each of something, for each of something else
+  (sources and stores) is counted as it is made, not when it is all there.
 - **A copy of what may be nothing.** `memcpy` may be given no null address, whatever the size, and an empty view, vector
   or buffer has no other: undefined, and the dev build stops on it. `copy_bytes` (`base/types.hpp`) asks first.
 

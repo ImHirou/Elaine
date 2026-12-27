@@ -494,7 +494,7 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     EXPECT_EQ(s.resolve(s.handle(p2)), p2);
     EXPECT_EQ(s.resolve(s.handle(m2)), m2);
     EXPECT_EQ(s.resolve(0), entity::kNone);
-    EXPECT_LT(s.handle(m2), 1ull << 53) << "a handle must survive being a Lua number";
+    EXPECT_LT(s.handle(m2), 1ull << 53) << "a handle has 53 bits";
 
     // A non-player's freed slot is another non-player's, once it has rested.
     const entity::Handle zombie = s.handle(m2);
@@ -741,7 +741,7 @@ TEST(EntityStore, AHandleNamesItsDimension) {
     EXPECT_EQ(entity::handle_dimension(pig0), 0u);
     EXPECT_EQ(entity::handle_dimension(pig1), 1u);
     EXPECT_EQ(entity::handle_dimension(player2), 2u);
-    EXPECT_LT(player2, 1ull << 53) << "a handle must survive being a Lua number";
+    EXPECT_LT(player2, 1ull << 53) << "a handle has 53 bits";
     // ...and the dimension stays through the generations.
     end.destroy(end.resolve(player2), mv);
     const entity::Handle again = end.handle(end.create(et::kPlayer, true, Uuid{3, 5}, 0, 0, 0, 0, 0, mv, 1));

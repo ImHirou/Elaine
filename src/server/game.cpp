@@ -24,6 +24,7 @@
 #include "server/records/teams.hpp"
 #include "server/save/persist.hpp"
 #include "server/structures.hpp"
+#include "server/tests/runner.hpp"
 #include "text/text.hpp"
 #include "worldgen/random.hpp"
 
@@ -547,6 +548,7 @@ void Game::run() {
         listen();
         run_held();  // (the lines that waited for Mojang: server/commands/errands.cpp)
         if (UNLIKELY(Tables::lines_ready(*this))) Tables::run_lines(*this);  // (...and for the places of their maps)
+        if (UNLIKELY(tests_ != nullptr)) TestRunner::tick(*this, runs);  // ("gameTests": behind the players, ahead of the chunks)
         say_owed();
         if (UNLIKELY(assorted_ != nullptr)) Assorted::tend(*this);
         if (UNLIKELY(!notes_in_.empty())) run_notes();
@@ -819,7 +821,7 @@ bool Game::unsettled() {
            (save_now_ && writes_level()) || saving() || !console_lines_.empty() || !held_.empty() || !owed_words_.empty() ||
            !notes_in_.empty() || !arrivals_.empty() || !came_across_.empty() || !locals_.empty() || !gateway_searches_.empty() ||
            !loot_waits_.empty() || !routed_.none() || poi_.writing() || assorted_ != nullptr || !packs_->lines.empty() ||
-           Tables::lines_ready(*this);
+           Tables::lines_ready(*this) || TestRunner::unsettled(*this);
 }
 
 // The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has

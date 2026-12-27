@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/chunk_io.hpp"
 
+#include <vector>
+
 #include "nbt/nbt.hpp"
+#include "proto/registries.hpp"
 #include "world/biomes.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/light_alone.hpp"
 #include "world/ticks.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
-#include PROTO_GEN_SPAWNING_HPP
 
 namespace world {
 
 namespace {
+
+namespace reg = proto::reg;
 
 constexpr u8 kVersion = 5, kVersionWithoutMadeEntities = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2,
              kVersionWithoutTicks = 1;
@@ -103,16 +107,49 @@ bool made_entities_valid(std::span<const u8> records) {
     return in.ok;
 }
 
-// Chunk::structure_boxes: whole boxes, each of a structure there is, with its first block before its last.
-bool structure_boxes_valid(std::span<const u8> bytes) {
+// ---- what a file has by numbers that are the world's (proto/registries.hpp, "In a file of ours")
+
+const reg::Registry& biomes() { return reg::registries[reg::worldgen_biome::kRegistry]; }
+const reg::Registry& structures() { return reg::registries[reg::worldgen_structure::kRegistry]; }
+
+// The number here of what a file calls `number`. One that is gone is plains, each of a palette by itself
+// (PalettedContainerFactory.defaultBiome, ExtraCodecs.orElsePartial), and `gone` says so: the chunk is to be written. False: no
+// biome ever had that number.
+bool biome_here(u16& number, bool& gone) {
+    const u32 here = reg::from_file(biomes(), number);
+    if (UNLIKELY(here == reg::kGone)) {
+        if (!reg::in_a_file(biomes(), number)) return false;
+        gone = true;
+    }
+    number = static_cast<u16>(here == reg::kGone ? u32{reg::worldgen_biome::kPlains} : here);
+    return true;
+}
+// ...and the numbers that a file is to have for those of a section: `one`, where it has no more of them.
+void biomes_to_file(u16& one, BiomeSection& b) {
+    if (b.count == 0) one = static_cast<u16>(reg::to_file(biomes(), one));
+    for (u32 i = 0; i < b.count; ++i) b.palette[i] = static_cast<u16>(reg::to_file(biomes(), b.palette[i]));
+}
+
+// Chunk::structure_boxes: whole boxes, each of a structure there is, with its first block before its last. Those of one that is
+// gone are left out, and `gone` says so (SerializableChunkData.unpackStructureStart: "Unknown structure start: {}", and the chunk
+// is there without it).
+bool structure_boxes_here(std::span<u8>& bytes, bool& gone) {
     if (bytes.size() % sizeof(StructureBox)) return false;
+    usize kept = 0;
     for (usize i = 0; i < bytes.size(); i += sizeof(StructureBox)) {
         StructureBox b;
         std::memcpy(&b, bytes.data() + i, sizeof b);
-        if (b.structure >= proto::gen::spawning::kStructures || b.whole > 1 || (b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 ||
+        if (!reg::in_a_file(structures(), b.structure) || b.whole > 1 || (b.x & 15) > b.x >> 4 || (b.z & 15) > b.z >> 4 ||
             b.y0 > b.y1)
             return false;
+        const u32 here = reg::from_file(structures(), b.structure);
+        if (UNLIKELY(here == reg::kGone)) continue;
+        b.structure = static_cast<u8>(here);
+        std::memcpy(bytes.data() + kept, &b, sizeof b);
+        kept += sizeof b;
     }
+    gone |= kept != bytes.size();
+    bytes = bytes.first(kept);
     return true;
 }
 
@@ -258,6 +295,7 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         BiomeSection kept;
         const BiomeSection* b = nullptr;
         if (c.biomes && c.biomes[si].count) kept = biomes_to_keep(c.biomes[si], one), b = &kept;
+        if (UNLIKELY(reg::apart)) biomes_to_file(one, kept);
         store_le<u16>(p, one);
         p += 2;
         *p++ = b ? b->count : 0;
@@ -276,6 +314,14 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
         put_layer(out, alone ? LightLayer{} : c.sky_layer(li));
         put_layer(out, alone ? LightLayer{} : c.block_layer(li));
     }
+    std::span<const u8> boxes{c.structure_boxes.bytes, c.structure_boxes.len};
+    std::vector<u8> numbered;  // ...as the file numbers them
+    if (UNLIKELY(reg::apart) && !boxes.empty()) {
+        numbered.assign(boxes.begin(), boxes.end());
+        for (usize i = offsetof(StructureBox, structure); i < numbered.size(); i += sizeof(StructureBox))
+            numbered[i] = static_cast<u8>(reg::to_file(structures(), numbered[i]));
+        boxes = numbered;
+    }
     const std::span<const u8> tail[8] = {parts.block_entities,
                                          parts.entities,
                                          {c.keep.bytes, c.keep.len},
@@ -283,7 +329,7 @@ void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
                                          parts.fluid_ticks,
                                          {c.post_process.bytes, c.post_process.len},
                                          {c.made_entities.bytes, c.made_entities.len},
-                                         {c.structure_boxes.bytes, c.structure_boxes.len}};
+                                         boxes};
     for (const std::span<const u8> part : std::span(tail).first(c.boxes_known ? 8 : 7)) {
         p = out.reserve(4 + part.size());
         store_le<u32>(p, static_cast<u32>(part.size()));
@@ -374,6 +420,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
                 std::memcpy(pal, pal_bytes, 2u * n);
                 if (!s.load(out.alloc, bits, pal, n, data)) return fail("a section that is not one");
             }
+            bool gone = false;
             c.biome[si] = in.num<u16>();
             const u8 count = in.num<u8>();
             if (count) {
@@ -388,10 +435,12 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
                 for (u32 i = 0; i < 64; ++i)
                     if (b.index[i] >= count) return fail("biomes that are not biomes");
                 for (u32 i = 0; i < count; ++i)
-                    if (b.palette[i] >= biome_count()) return fail("a biome that does not exist");
-            } else if (c.biome[si] >= biome_count()) {
+                    if (!biome_here(b.palette[i], gone)) return fail("a biome that does not exist");
+                if (UNLIKELY(gone)) b = biomes_repacked(b, c.biome[si]);
+            } else if (!biome_here(c.biome[si], gone)) {
                 return fail("a biome that does not exist");
             }
+            c.dirty |= gone;  // (it is forgotten in the file as well: the pack's return brings nothing back)
         }
         for (u32 li = 0; li < l.sections + 2; ++li)
             if (!get_layer(in, out.arena, c.sky[li]) || !get_layer(in, out.arena, c.block[li]))
@@ -415,9 +464,11 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
             if (terrain) c.made_entities = {static_cast<u32>(made.size()), const_cast<u8*>(made.data())};
         }
         if (boxes) {  // (...and the boxes)
-            const std::span<const u8> held = copy_into(out.arena, in.bytes());
-            if (!structure_boxes_valid(held)) return fail("boxes of structures that are none");
-            if (terrain) c.structure_boxes = {static_cast<u32>(held.size()), const_cast<u8*>(held.data())}, c.boxes_known = true;
+            const std::span<const u8> copied = copy_into(out.arena, in.bytes());
+            std::span<u8> held{const_cast<u8*>(copied.data()), copied.size()};
+            bool gone = false;
+            if (!structure_boxes_here(held, gone)) return fail("boxes of structures that are none");
+            if (terrain) c.structure_boxes = {static_cast<u32>(held.size()), held.data()}, c.boxes_known = true, c.dirty |= gone;
         }
         if (inhabited) {
             const i64 ticks = in.num<i64>();

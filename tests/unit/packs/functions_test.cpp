@@ -117,9 +117,9 @@ TEST(PackFunctions, AMacrosLineIsKeptAndItsVariablesLookedAt) {
 
 namespace {
 
-Library with(std::initializer_list<const char*> ids) {
-    Library l;
-    for (const char* id : ids) l.functions.push_back({id, {}, {}, false});
+Functions with(std::initializer_list<const char*> ids) {
+    Functions l;
+    for (const char* id : ids) l.all.push_back({id, {}, {}, false});
     return l;
 }
 std::vector<TagEntry> entries(std::string_view text) {
@@ -139,11 +139,12 @@ struct Built {
         return nullptr;
     }
 };
-Built build(const TagFiles& files, const Library& library) {
+Built build(const TagFiles& files, Functions made) {
     Built b;
     const std::string packs[] = {"file/p"};
     Allowance may;
-    build_tags(files, library, packs, may, b.tags, b.log);
+    build_tags(files, made, packs, may, b.log);
+    b.tags = std::move(made.tags);
     EXPECT_FALSE(may.over());
     return b;
 }
@@ -176,7 +177,7 @@ TEST(PackFunctionTags, AFileOfOne) {
 }
 
 TEST(PackFunctionTags, ATagHoldsEachFunctionOnceInItsOrder) {
-    const Library l = with({"x:a", "x:b", "x:c"});
+    const Functions l = with({"x:a", "x:b", "x:c"});
     const Built b = build({{"x:all", entries("{\"values\":[\"x:c\",\"#x:two\",\"x:c\",\"x:a\"]}")},
                            {"x:two", entries("{\"values\":[\"x:b\",\"x:a\"]}")}},
                           l);
@@ -186,7 +187,7 @@ TEST(PackFunctionTags, ATagHoldsEachFunctionOnceInItsOrder) {
 }
 
 TEST(PackFunctionTags, WhatIsMissingTakesTheTagWithItUnlessItMay) {
-    const Library l = with({"x:a"});
+    const Functions l = with({"x:a"});
     const Built b =
         build({{"x:needs", entries("{\"values\":[\"x:a\",\"x:gone\",\"#x:none\"]}")},
                {"x:may",
@@ -207,7 +208,7 @@ TEST(PackFunctionTags, WhatIsMissingTakesTheTagWithItUnlessItMay) {
 }
 
 TEST(PackFunctionTags, ACircleIsBrokenWhereItMayBe) {
-    const Library l = with({"x:a", "x:b"});
+    const Functions l = with({"x:a", "x:b"});
     // (By their names the one that may is looked at first: what has to be is waited for all the same.)
     Built b = build({{"x:p", entries("{\"values\":[\"x:a\",{\"id\":\"#x:q\",\"required\":false}]}")},
                      {"x:q", entries("{\"values\":[\"x:b\",\"#x:p\"]}")}},
@@ -226,18 +227,20 @@ TEST(PackFunctionTags, ACircleIsBrokenWhereItMayBe) {
 
 // A tag that names another two thousand times has what that holds once, and looks at it once.
 TEST(PackFunctionTags, ATagIsOpenedOnceInAnother) {
-    Library l;
+    Functions l;
     TagFiles files;
     constexpr u32 kFunctions = 20'000, kTimes = 2000;
     for (u32 i = 0; i < kFunctions; ++i) {
         const std::string n = std::to_string(i);
-        l.functions.push_back({"x:" + std::string(5 - n.size(), '0') + n, {}, {}, false});
-        files["x:all"].push_back({l.functions.back().id});
+        l.all.push_back({"x:" + std::string(5 - n.size(), '0') + n, {}, {}, false});
+        files["x:all"].push_back({l.all.back().id});
     }
     for (u32 i = 0; i < kTimes; ++i) files["x:b"].push_back({"x:all", 0, true});
     const auto built = [&](Allowance& may) {
         Built b;
-        build_tags(files, l, {}, may, b.tags, b.log);
+        Functions made = l;
+        build_tags(files, made, {}, may, b.log);
+        b.tags = std::move(made.tags);
         return b;
     };
     Allowance may;
@@ -254,14 +257,14 @@ TEST(PackFunctionTags, ATagIsOpenedOnceInAnother) {
 
 // Tags that name one another by the thousand: every edge is a look for a circle.
 TEST(PackFunctionTags, ManyCirclesHaveAnEnd) {
-    Library l;
+    Functions l;
     TagFiles files;
     for (u32 i = 0; i < 2000; ++i)
         for (u32 k = 0; k < 40; ++k)
             files["x:" + std::to_string(i)].push_back({"x:" + std::to_string((i + k * 7 + 1) % 2000), 0, true});
-    Built b;
+    std::vector<std::string> log;
     Allowance little(nullptr, {0, 64 << 20, 5'000'000});
-    build_tags(files, l, {}, little, b.tags, b.log);
+    build_tags(files, l, {}, little, log);
     EXPECT_TRUE(little.over());
     EXPECT_LE(little.taken(Allowance::kSteps), 5'000'000u);
 }

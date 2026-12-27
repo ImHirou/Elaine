@@ -136,6 +136,10 @@ class Text {
         return *this;
     }
     Text&& rgb(u32 value) && { return std::move(rgb(value)); }
+    Text& bold() & {
+        bold_ = true;
+        return *this;
+    }
     Text& italic() & {
         italic_ = true;
         return *this;
@@ -237,7 +241,7 @@ class Text {
     void write(struct Loose& w) const;
 
     bool translate_ = false;
-    bool italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, click_opens_ = false,
+    bool bold_ = false, italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, click_opens_ = false,
          click_runs_ = false, has_insertion_ = false;
     Color color_ = Color::kNone;
     i32 rgb_ = -1;  // ...or one that is given by its value; -1: none is

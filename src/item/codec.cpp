@@ -212,19 +212,19 @@ void put_ints(nbt::Writer& w, std::string_view name, std::span<const i32> v) {
 Names registry_names(u32 type) {
     switch (type) {
         case component::kVillagerVariant: return sreg::kVillagerTypeNames;
-        case component::kWolfVariant: return reg::wolf_variant::kNames;
-        case component::kWolfSoundVariant: return reg::wolf_sound_variant::kNames;
-        case component::kPigVariant: return reg::pig_variant::kNames;
-        case component::kPigSoundVariant: return reg::pig_sound_variant::kNames;
-        case component::kCowVariant: return reg::cow_variant::kNames;
-        case component::kCowSoundVariant: return reg::cow_sound_variant::kNames;
-        case component::kChickenVariant: return reg::chicken_variant::kNames;
-        case component::kChickenSoundVariant: return reg::chicken_sound_variant::kNames;
-        case component::kZombieNautilusVariant: return reg::zombie_nautilus_variant::kNames;
-        case component::kFrogVariant: return reg::frog_variant::kNames;
-        case component::kCatVariant: return reg::cat_variant::kNames;
-        case component::kCatSoundVariant: return reg::cat_sound_variant::kNames;
-        case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::kNames;
+        case component::kWolfVariant: return reg::wolf_variant::names();
+        case component::kWolfSoundVariant: return reg::wolf_sound_variant::names();
+        case component::kPigVariant: return reg::pig_variant::names();
+        case component::kPigSoundVariant: return reg::pig_sound_variant::names();
+        case component::kCowVariant: return reg::cow_variant::names();
+        case component::kCowSoundVariant: return reg::cow_sound_variant::names();
+        case component::kChickenVariant: return reg::chicken_variant::names();
+        case component::kChickenSoundVariant: return reg::chicken_sound_variant::names();
+        case component::kZombieNautilusVariant: return reg::zombie_nautilus_variant::names();
+        case component::kFrogVariant: return reg::frog_variant::names();
+        case component::kCatVariant: return reg::cat_variant::names();
+        case component::kCatSoundVariant: return reg::cat_sound_variant::names();
+        case component::kProvidesPotteryPattern: return reg::decorated_pot_pattern::names();
         default: return {};
     }
 }
@@ -1286,9 +1286,9 @@ Verdict from(u32 type, Tag t, Out& out) {
                 std::string full(id.ns);
                 full += ':';
                 full += id.path;
-                const auto it = std::find(std::begin(reg::enchantment::kNames), std::end(reg::enchantment::kNames), full);
-                if (it == std::end(reg::enchantment::kNames)) return kBad;
-                out.varint(static_cast<u32>(it - std::begin(reg::enchantment::kNames)));
+                const u32 enchantment = reg::find(reg::registries[reg::enchantment::kRegistry], full);
+                if (enchantment == reg::kGone) return kBad;
+                out.varint(enchantment);
                 out.varint(static_cast<u32>(level));
             }
             return kOk;
@@ -1373,9 +1373,9 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kPaintingVariant: {  // a Holder: the entry's name - or the entry itself, which is not read
             if (t.type == nbt::kCompound) return kNotRead;
             u32 id;
-            const Names names = type == component::kInstrument        ? Names(reg::instrument::kNames)
-                                : type == component::kJukeboxPlayable ? Names(reg::jukebox_song::kNames)
-                                                                      : Names(reg::painting_variant::kNames);
+            const Names names = type == component::kInstrument        ? Names(reg::instrument::names())
+                                : type == component::kJukeboxPlayable ? Names(reg::jukebox_song::names())
+                                                                      : Names(reg::painting_variant::names());
             if (!as_entry(t, names, id)) return kBad;
             out.varint(id + 1);
             return kOk;
@@ -1388,7 +1388,7 @@ Verdict from(u32 type, Tag t, Out& out) {
                 const Tag pattern = layer.get("pattern");
                 if (pattern.type == nbt::kCompound) return kNotRead;
                 u32 id, colour;
-                if (!as_entry(pattern, reg::banner_pattern::kNames, id) || !as_enum(layer.get("color"), kDyes, colour))
+                if (!as_entry(pattern, reg::banner_pattern::names(), id) || !as_enum(layer.get("color"), kDyes, colour))
                     return kBad;
                 out.varint(id + 1);
                 out.varint(colour);
@@ -1504,7 +1504,7 @@ Verdict from(u32 type, Tag t, Out& out) {
             const Tag material = t.get("material"), pattern = t.get("pattern");
             if (material.type == nbt::kCompound || pattern.type == nbt::kCompound) return kNotRead;
             u32 m, p;
-            if (!as_entry(material, reg::trim_material::kNames, m) || !as_entry(pattern, reg::trim_pattern::kNames, p))
+            if (!as_entry(material, reg::trim_material::names(), m) || !as_entry(pattern, reg::trim_pattern::names(), p))
                 return kBad;
             out.varint(m + 1);
             out.varint(p + 1);
@@ -1513,11 +1513,11 @@ Verdict from(u32 type, Tag t, Out& out) {
         case component::kProvidesTrimMaterial: {
             if (t.type == nbt::kCompound) return kNotRead;
             u32 id;
-            if (!as_entry(t, reg::trim_material::kNames, id)) return kBad;
+            if (!as_entry(t, reg::trim_material::names(), id)) return kBad;
             out.varint(id + 1);
             return kOk;
         }
-        case component::kProvidesBannerPatterns: return holders_from(t, out, find_in(reg::banner_pattern::kNames));
+        case component::kProvidesBannerPatterns: return holders_from(t, out, find_in(reg::banner_pattern::names()));
         case component::kLodestoneTracker: {  // target: {dimension, pos} or left out; tracked: true if left out
             if (t.type != nbt::kCompound) return kBad;
             bool tracked;
@@ -1746,7 +1746,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.begin_compound(name);
             for (u32 n = in.varint(); n > 0; --n) {
                 const u32 id = in.varint();
-                w.put_int(reg::enchantment::kNames[id], static_cast<i32>(in.varint()));
+                w.put_int(reg::enchantment::names()[id], static_cast<i32>(in.varint()));
             }
             w.end_compound();
             break;
@@ -1804,14 +1804,14 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             w.end_compound();
             break;
         }
-        case component::kInstrument: w.put_string(name, reg::instrument::kNames[in.varint() - 1]); break;
-        case component::kPaintingVariant: w.put_string(name, reg::painting_variant::kNames[in.varint() - 1]); break;
-        case component::kJukeboxPlayable: w.put_string(name, reg::jukebox_song::kNames[in.varint() - 1]); break;
+        case component::kInstrument: w.put_string(name, reg::instrument::names()[in.varint() - 1]); break;
+        case component::kPaintingVariant: w.put_string(name, reg::painting_variant::names()[in.varint() - 1]); break;
+        case component::kJukeboxPlayable: w.put_string(name, reg::jukebox_song::names()[in.varint() - 1]); break;
         case component::kBannerPatterns: {
             const u32 n = in.varint();
             w.begin_list(name, n ? nbt::kCompound : nbt::kEnd, n);
             for (u32 i = 0; i < n; ++i) {
-                w.put_string("pattern", reg::banner_pattern::kNames[in.varint() - 1]);
+                w.put_string("pattern", reg::banner_pattern::names()[in.varint() - 1]);
                 w.put_string("color", kDyes[in.varint()]);
                 w.end_compound();
             }
@@ -1905,12 +1905,12 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         }
         case component::kTrim:
             w.begin_compound(name);
-            w.put_string("material", reg::trim_material::kNames[in.varint() - 1]);
-            w.put_string("pattern", reg::trim_pattern::kNames[in.varint() - 1]);
+            w.put_string("material", reg::trim_material::names()[in.varint() - 1]);
+            w.put_string("pattern", reg::trim_pattern::names()[in.varint() - 1]);
             w.end_compound();
             break;
-        case component::kProvidesTrimMaterial: w.put_string(name, reg::trim_material::kNames[in.varint() - 1]); break;
-        case component::kProvidesBannerPatterns: holders_to(in, w, name, named_in(reg::banner_pattern::kNames)); break;
+        case component::kProvidesTrimMaterial: w.put_string(name, reg::trim_material::names()[in.varint() - 1]); break;
+        case component::kProvidesBannerPatterns: holders_to(in, w, name, named_in(reg::banner_pattern::names())); break;
         case component::kLodestoneTracker: {
             w.begin_compound(name);
             if (in.u8v()) {

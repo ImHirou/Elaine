@@ -90,7 +90,8 @@ class Patches {
     // length-prefixed - from `r`. kOk: `out` is the patch (0 for an empty one) and the caller
     // owns one reference. Otherwise `out` is 0; after kUnsupported the reader stands behind the
     // patch, as it does after kOk.
-    Verdict read_untrusted(proto::Reader& r, PatchId& out);
+    // `of_file`: it stands in a file of ours, whose numbers are the world's (item::read_kept).
+    Verdict read_untrusted(proto::Reader& r, PatchId& out, bool of_file = false);
 
     ALWAYS_INLINE void retain(PatchId id) { ++slots_[id]->refs; }
     ALWAYS_INLINE void release(PatchId id) {
@@ -209,6 +210,10 @@ Verdict check_value(u32 type, std::span<const u8> value, base::ByteBuf& out, Kno
 // ...and one that has been read before (Known::kAll), where it lies in another's bytes: `in` is behind it then. It has no
 // length: a value in a value is as long as reading it takes.
 Verdict skip_value(u32 type, proto::Reader& in);
+
+// ...and one of a store's as a file of ours has it: with the numbers that the world has given to what packs brought
+// (proto/registries.hpp: to_file).
+void value_to_file(u32 type, std::span<const u8> value, base::ByteBuf& out);
 
 // A stack in a stack in a stack: a shulker box in a bundle is two. Vanilla recurses for as long as the packet
 // lasts; a patch that lies in more than this many others is not read. (Bundles alone make it sixteen, each of which weighs

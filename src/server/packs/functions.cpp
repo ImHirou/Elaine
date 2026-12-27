@@ -288,8 +288,8 @@ struct Sorter {
 
 }  // namespace
 
-void build_tags(const TagFiles& files, const Library& library, std::span<const std::string> packs, Allowance& may,
-                std::vector<FunctionTag>& out, std::vector<std::string>& log) {
+void build_tags(const TagFiles& files, Functions& made, std::span<const std::string> packs, Allowance& may,
+                std::vector<std::string>& log) {
     std::vector<const TagFiles::value_type*> tags;
     std::unordered_map<std::string_view, u32> number;
     for (const auto& tag : files) {
@@ -313,7 +313,7 @@ void build_tags(const TagFiles& files, const Library& library, std::span<const s
     std::vector<std::vector<u32>> held(tags.size());
     std::vector<bool> there(tags.size());
     // Which tag a function, or another tag, was last put into: each is in one once, however often that names it.
-    std::vector<u32> holds(library.functions.size(), ~0u), opened(tags.size(), ~0u);
+    std::vector<u32> holds(made.all.size(), ~0u), opened(tags.size(), ~0u);
     for (const u32 t : order) {  // tryBuildTag
         std::string missing;
         const auto add = [&](u32 function) {
@@ -334,9 +334,9 @@ void build_tags(const TagFiles& files, const Library& library, std::span<const s
                     for (const u32 function : held[of->second])
                         if (!add(function)) return;
                 }
-            } else if (const Function* const f = library.function(e.id)) {
+            } else if (const Function* const f = made.function(e.id)) {
                 found = true;
-                if (!add(static_cast<u32>(f - library.functions.data()))) return;
+                if (!add(static_cast<u32>(f - made.all.data()))) return;
             }
             if (found || !e.required) continue;
             if (missing.size() > kMostSaid) continue;  // (a line of the log is no longer)
@@ -349,7 +349,7 @@ void build_tags(const TagFiles& files, const Library& library, std::span<const s
         log.push_back("Couldn't load tag " + tags[t]->first + " as it is missing following references: " + missing);
     }
     for (u32 t = 0; t < tags.size(); ++t)
-        if (there[t]) out.push_back({tags[t]->first, std::move(held[t])});
+        if (there[t]) made.tags.push_back({tags[t]->first, std::move(held[t])});
 }
 
 }  // namespace server::packs

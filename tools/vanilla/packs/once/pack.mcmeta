@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "What is read once, ahead of the world: for `compare.py <probe> --pack tools/vanilla/packs/once`. Each area has a namespace of its own, probe_<area>",
+    "min_format": 121,
+    "max_format": 121
+  }
+}

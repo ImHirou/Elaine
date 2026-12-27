@@ -190,6 +190,7 @@ struct Game::Run {
     usize worked_ = 0;
     u64 began_ns_ = 0;
     bool told_of_ = false;
+    bool broken_off_ = false;  // the server stops, and it did not come to its end
 
     // ---- the stages (server/commands/execute.cpp)
     // Somebody a stage has found - whom its selector names, whose owner is asked for -, for the source at `of`: what of them
@@ -306,6 +307,10 @@ struct Game::Run {
     // How long all the names together are that wait to be written to: `execute as @e store result score @e` for ten thousand of
     // them is a hundred million names. More than this and the line is not carried out. (Vanilla ends when its memory does.)
     static constexpr usize kMostNames = usize{64} << 20;
+
+    // The blocks of `blocks_motion_in_heightmap` as the packs have it (height): of KeptLines::edition().
+    std::vector<bool> stops_;
+    u32 stops_of_ = 0;
 
     std::vector<Runner> next_;
     std::vector<Whom> found_;

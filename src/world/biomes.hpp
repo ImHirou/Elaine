@@ -60,14 +60,9 @@ class BiomeFill {
     u32 room_ = 1;
 };
 
-// PalettedContainer.pack: what is written of a section - no biome that none of its cells has. `single`: the one of a section
-// whose count comes out as nought.
-inline BiomeSection biomes_to_keep(const BiomeSection& b, u16& single) {
-    bool used[64] = {};
-    for (const u8 i : b.index) used[i] = true;
-    bool all = true;
-    for (u32 i = 0; i < b.count; ++i) all &= used[i];
-    if (b.count == 0 || all) return b;
+// The same cells over a palette that has each biome once, and none that no cell has. `single`: the one of a section whose count
+// comes out as nought.
+inline BiomeSection biomes_repacked(const BiomeSection& b, u16& single) {
     BiomeSection out;
     for (u32 cell = 0; cell < 64; ++cell) {
         const u16 biome = b.palette[b.index[cell]];
@@ -79,6 +74,15 @@ inline BiomeSection biomes_to_keep(const BiomeSection& b, u16& single) {
     single = out.palette[0];
     if (out.count == 1) out.count = 0;
     return out;
+}
+
+// PalettedContainer.pack: what is written of a section - no biome that none of its cells has.
+inline BiomeSection biomes_to_keep(const BiomeSection& b, u16& single) {
+    bool used[64] = {};
+    for (const u8 i : b.index) used[i] = true;
+    bool all = true;
+    for (u32 i = 0; i < b.count; ++i) all &= used[i];
+    return b.count == 0 || all ? b : biomes_repacked(b, single);
 }
 
 }  // namespace world

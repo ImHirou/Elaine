@@ -103,8 +103,8 @@ if(MC_SANITIZE)
 endif()
 target_include_directories(mc_flags INTERFACE ${CMAKE_SOURCE_DIR}/src)
 
-# Server code is built without exceptions and RTTI (smaller, faster, and LuaJIT unwinding through
-# C++ frames is off the table anyway). Tests keep the defaults because GoogleTest wants them.
+# Server code is built without exceptions and RTTI (smaller, faster; nothing unwinds
+# through a frame of ours). Tests keep the defaults because GoogleTest wants them.
 add_library(mc_core_flags INTERFACE)
 target_compile_options(mc_core_flags INTERFACE -fno-exceptions -fno-rtti)
 
@@ -258,7 +258,9 @@ set(MC_GAME_SOURCES
   src/server/structures.cpp
   src/server/templates.cpp
   src/server/tests/registry.cpp
+  src/server/tests/plan.cpp
   src/server/tests/instance.cpp
+  src/server/tests/runner.cpp
   src/server/blocks/bone_meal.cpp
   src/server/blocks/pots.cpp
   src/server/blocks/golems.cpp
@@ -384,7 +386,7 @@ set(MC_GAME_SOURCES
 # is not entered here.
 # So are the files of what is kept of what players did (docs/conventions/records.md), the commands' and the data packs'.
 file(GLOB mc_mob_sources RELATIVE ${CMAKE_SOURCE_DIR} CONFIGURE_DEPENDS src/server/mobs/*.cpp src/server/records/*.cpp
-  src/server/commands/*.cpp src/server/packs/*.cpp)
+  src/server/commands/*.cpp src/server/packs/*.cpp src/server/packs/read/*.cpp)
 list(REMOVE_ITEM mc_mob_sources src/server/mobs/ageable.cpp src/server/commands/command.cpp src/server/commands/command_args.cpp
   src/server/commands/access.cpp)
 list(APPEND MC_GAME_SOURCES ${mc_mob_sources})
@@ -394,10 +396,13 @@ add_library(core STATIC
   src/base/log.cpp
   src/base/java_number.cpp
   src/base/workers.cpp
+  src/base/live.cpp
   ${MC_PLATFORM_SOURCES}
   src/proto/wire.cpp
   src/proto/frame.cpp
   src/proto/static_data.cpp
+  src/proto/registries.cpp
+  src/proto/tags.cpp
   src/nbt/nbt.cpp
   src/nbt/snbt.cpp
   src/nbt/ops.cpp
@@ -678,6 +683,7 @@ if(MC_TESTS)
       tests/unit/redstone_test.cpp
       tests/unit/minecart_test.cpp
       tests/unit/physics_test.cpp
+      tests/unit/live_test.cpp
       tests/unit/boat_test.cpp
       tests/unit/steps_test.cpp
       tests/unit/riding_test.cpp

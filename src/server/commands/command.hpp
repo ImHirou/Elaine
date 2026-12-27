@@ -37,8 +37,8 @@
 // It reads what was typed by name (in.integer("count"), in.has("hollow")), asks the game for
 // what a name stands for once the line runs (Game::select: "@e[type=item]" is whoever matches
 // *now*), and answers through in.success / in.fail. This is the whole surface a plugin needs:
-// a Lua plugin's command will be the same registration with one C trampoline as the handler
-// and the script's function as `user`.
+// a plugin's command will be the same registration with one C trampoline as the handler and what
+// names the module's function as `user` (docs/plugins.md).
 //
 // To read a line is a cold path, and allocates as it pleases: one that a person types is rate-limited (Game::on_chat_command),
 // and one that a pack or a command block says over and over is read once (server/commands/kept_lines.hpp). To run one is not - a
@@ -46,6 +46,8 @@
 // put into words (Invocation::heard). A game's thread only.
 #pragma once
 
+#include <algorithm>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -208,6 +210,9 @@ enum class Type : u8 {
     kFloatRange,  // float_range: "0..5.2", "-5.4" (RangeArgument.Floats): `range`
     kSwizzle,     // swizzle: some of x, y and z, each once (SwizzleArgument): a bit each in `integer`
     kHeightmap,   // heightmap: one of kHeightmaps, its place among them in `integer` (HeightmapTypeArgument)
+    // ---- /test. tests: those of minecraft:test_instance that a pattern takes, `*` and `?` in it (ResourceSelectorArgument): the
+    // pattern in `text`, for which there is one test at the least. The server suggests their names.
+    kTests,
 };
 inline constexpr std::string_view kTemplateRotations[] = {"none", "clockwise_90", "180", "counterclockwise_90"};
 inline constexpr std::string_view kTemplateMirrors[] = {"none", "left_right", "front_back"};
@@ -708,7 +713,19 @@ class Registry {
         u32 redirect = kNone;
         Onward onward;
         std::vector<u32> children;
+        // Of each of those the first eight letters of its name: the root has a hundred, and whoever reads a line looks for one
+        // word among them (parse_nodes).
+        std::vector<u64> heads;
     };
+    static u64 head_of(std::string_view name) {
+        u64 head = 0;
+        if (!name.empty()) std::memcpy(&head, name.data(), std::min(name.size(), sizeof head));
+        return head;
+    }
+    void enter_child(u32 parent, u32 id) {
+        nodes_[parent].children.push_back(id);
+        nodes_[parent].heads.push_back(head_of(nodes_[id].name));
+    }
     struct Reading;
 
     u32 child(u32 parent, const Node& like, std::string& err);

@@ -188,6 +188,12 @@ struct ClassCode<Wolf> {
         if (tame) g.set_health(row, static_cast<float>(kTameHealth));
     }
 
+    // WolfSoundVariants.pickRandomSoundVariant: Registry.getRandom.
+    static u32 random_sound(Game& g) {
+        const reg::Registry& all = reg::registries[reg::wolf_sound_variant::kRegistry];
+        return reg::drawn(all, g.random_int(reg::to_draw(all)));
+    }
+
     // finalizeSpawn: the first of a pack is what lives in its biome, and the others are what it is (WolfPackData: none of them is
     // young); each has a voice of its own.
     static void finalize(Game& g, u32 slot, SpawnGroup& group, SpawnReason reason) {
@@ -200,7 +206,7 @@ struct ClassCode<Wolf> {
                                                                    : static_cast<i16>(reg::wolf_variant::kPale);
         }
         g.set_variant(row, static_cast<u32>(group.coat));
-        g.set_sound_variant(row, g.random_int(reg::wolf_sound_variant::kCount));  // pickRandomSoundVariant: Registry.getRandom
+        g.set_sound_variant(row, random_sound(g));
         g.finalize_shared(slot, group, reason);
     }
 
@@ -214,7 +220,7 @@ struct ClassCode<Wolf> {
         young.variant = of ? of->variant : 0;
         young.of_class[0] =
             g.is_tame(row) ? g.mixed_dye(static_cast<u8>(collar(g, row)), static_cast<u8>(collar(g, partner))) : kDefaultCollar;
-        young.of_class[1] = g.random_int(reg::wolf_sound_variant::kCount);
+        young.of_class[1] = random_sound(g);
         return true;
     }
     static void born(Game& g, u32 row, const Game::Offspring& young) {

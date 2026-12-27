@@ -198,7 +198,7 @@ bool Game::meal_dripleaf(u32 how, BlockState state, const BlockInfo& info, Block
 // "day" says yes from 12600 of the day to 23401 - and where there is no day nothing says anything (its default,
 // TriState.DEFAULT): each stays as it is.
 bool Game::eyeblossom_opens(bool open) const {
-    if (!type_of(kDimensions[dimension_]).has_day) return open;
+    if (!day_runs()) return open;
     const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
     return day >= 12600 && day < 23401;
 }

@@ -53,6 +53,9 @@ Outcome Game::do_command(const cmd::Source& source, std::string_view words, u8 l
     return came;
 }
 
+// The packs are others: what was read of the old ones goes now, and they with it.
+void Game::packs_changed() { run_->lines.look(); }
+
 // Commands.finishParsing: what is wrong with a line, and the line up to there.
 void Game::unreadable(const cmd::Source& source, std::string_view words, const cmd::Error& why) {
     command_failure(source, why.message);
@@ -79,6 +82,9 @@ Outcome Game::Run::line(const cmd::Source& source, std::string_view words, bool 
         g.command_failure(source, tr("command.failed").hover_text(Text::literal(broken)));
         broken.clear();
     }
+    // (As Game::not_done says it of a line that was not begun: an answer of nothing is what one gets that was done.)
+    if (UNLIKELY(broken_off_) && (source.told == cmd::Source::kPlayer || source.told == cmd::Source::kRemote))
+        g.command_failure(source, Text::literal("The server stops, and this is not carried out to its end"));
     return came;
 }
 void Game::Run::begin(Begun&& what) {
@@ -86,12 +92,12 @@ void Game::Run::begin(Begun&& what) {
     if (!what.function) return line(what.source, what.what, false, nullptr), void();
     // (By its name, which is the same in every game.)
     if (const packs::Function* const f = g.library_->function(what.what))
-        call(static_cast<u32>(f - g.library_->functions.data()), what.source);
+        call(static_cast<u32>(f - g.library_->functions->all.data()), what.source);
 }
 
 void Game::Run::go() {
     running = true;
-    worked_ = 0, began_ns_ = 0, told_of_ = false;
+    worked_ = 0, began_ns_ = 0, told_of_ = false, broken_off_ = false;
     LootWork* const outer = std::exchange(g.loot_work_, &queue.purse());
     queue.run(g.max_command_sequence_length_, g.max_command_forks_);
     g.loot_work_ = outer;
@@ -109,11 +115,13 @@ void Game::Run::empty_all() {
     run::empty(next_, kKept), run::empty(found_, kKept), run::empty(slots_, kKept), run::empty(answers_, kKept);
     run::empty(counts_, kKept), run::empty(name_ends_, kKept);
     if (UNLIKELY(names_.capacity() > kKept)) names_ = {};
+    called_of_.reset();  // (a library that is another's by then would be kept by this alone)
 }
 
 void Game::Run::stopped() {
     const std::string_view what = queue.at();
     LOG_WARN("the server stops, and this is not carried out to its end: %.*s", static_cast<int>(what.size()), what.data());
+    broken_off_ = true;
 }
 // (From the first look on: what a run did before that is no time.)
 void Game::Run::look_at_the_clock() {
