@@ -30,7 +30,7 @@ std::string shown(float v) {
 
 // Number.intValue of what Gson has read (LazilyParsedNumber): the low 32 bits of a whole number, and of any other what stands
 // before its point.
-i32 int_of(yyjson_val* v) {
+i32 low_bits(yyjson_val* v) {
     if (yyjson_is_uint(v)) return static_cast<i32>(yyjson_get_uint(v));
     if (yyjson_is_sint(v)) return static_cast<i32>(yyjson_get_sint(v));
     const double d = std::fmod(std::trunc(yyjson_get_real(v)), 4294967296.0);
@@ -38,6 +38,8 @@ i32 int_of(yyjson_val* v) {
 }
 
 }  // namespace
+
+i32 Record::int_of(yyjson_val* number) { return low_bits(number); }
 
 Record::Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why) : r_(r), json_(json), tag_(tag), why_(why) {
     if (!yyjson_is_obj(json_)) no("Not a JSON object: " + shown(json_));
@@ -74,7 +76,8 @@ float Record::number(std::string_view key, float least, float most) {
     if (!v) return 0.0f;
     if (!yyjson_is_num(v)) return no("Not a number: " + shown(v)), 0.0f;
     const float its = static_cast<float>(yyjson_get_num(v));
-    if (its >= least && its <= most) return its;
+    // (Float.compareTo: a nought with a sign is less than one without.)
+    if (its >= least && its <= most && !(its == 0.0f && least == 0.0f && std::signbit(its) && !std::signbit(least))) return its;
     no("Value " + shown(its) + " outside of range [" + shown(least) + ":" + shown(most) + "] (" + std::string(key) + ")");
     return 0.0f;
 }

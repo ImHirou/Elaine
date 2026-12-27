@@ -93,9 +93,9 @@ void Text::write(Loose& l) const {
         for (const Text& child : extra_) child.write(l);
     }
     if (!style_.empty()) {
-        nbt::Doc doc;
-        if (doc.parse(style_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && doc.root().type == nbt::kCompound)
-            for (const nbt::Tag e : doc.root().entries()) w.put_raw(e.name(), e.type, e.bytes());
+        nbt::Doc said;
+        if (said.parse(style_, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && said.root().type == nbt::kCompound)
+            for (const nbt::Tag e : said.root().entries()) w.put_raw(e.name(), e.type, e.bytes());
     }
     if (rgb_ >= 0) {
         char hex[8];

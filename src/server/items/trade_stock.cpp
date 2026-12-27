@@ -125,15 +125,6 @@ std::shared_ptr<const Stock> with_tags(std::shared_ptr<const Stock> stock, const
     return made ? std::shared_ptr<const Stock>(std::move(made)) : stock;
 }
 
-namespace {
-std::shared_ptr<const Stock>& of_the_start() {
-    static std::shared_ptr<const Stock>& stock = *new std::shared_ptr<const Stock>;
-    return stock;
-}
-}  // namespace
-void open(std::shared_ptr<const Stock> stock) { of_the_start() = std::move(stock); }
-const std::shared_ptr<const Stock>& opened() { return of_the_start(); }
-
 // ---------------------------------------------------------------------------- drawn
 
 namespace {

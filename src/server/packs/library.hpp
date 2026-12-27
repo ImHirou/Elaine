@@ -114,8 +114,10 @@ struct Parts {
     bool operator==(const Parts&) const = default;
 };
 
-struct Advancements;  // what `advancement/` says (server/records/advancement_set.hpp)
-struct Templates;     // where the templates of `structure/` lie (server/packs/templates.hpp)
+struct Advancements;          // what `advancement/` says (server/records/advancement_set.hpp)
+struct Templates;             // where the templates of `structure/` lie (server/packs/templates.hpp)
+struct EnchantmentProviders;  // server/packs/enchantment_provider.hpp
+struct BlockTransformers;     // server/packs/block_transformer.hpp
 
 struct Library {
     u32 version = 0;  // another for each that is made: of whatever is worked out of several parts
@@ -126,9 +128,11 @@ struct Library {
     std::shared_ptr<const item::Recipes> recipes;  // item/recipe_tables.hpp
     std::shared_ptr<const Advancements> advancements;
     std::shared_ptr<const Templates> templates;
-    // What merchants sell. Which trades there are is read once, as the server starts; what the tags hold that they name is of
-    // these.
+    // What is read once, as the server starts, and names tags, which are of these (server/packs/of_the_start.hpp): what merchants
+    // sell, what a mob's equipment is enchanted by, what an item makes of a block.
     std::shared_ptr<const trades::Stock> trades;
+    std::shared_ptr<const EnchantmentProviders> providers;
+    std::shared_ptr<const BlockTransformers> transformers;
     // What the program's own tables come to say with these tags: the rows, and the patches that lead there. (Nobody makes any
     // yet, and nobody puts them in place.)
     std::shared_ptr<const base::LiveRows> tables;

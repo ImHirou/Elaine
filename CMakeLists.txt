@@ -473,6 +473,7 @@ add_library(core STATIC
   src/world/poi.cpp
   src/worldgen/random.cpp
   src/worldgen/noise.cpp
+  src/worldgen/normal_noise.cpp
   src/worldgen/density.cpp
   src/worldgen/cells.cpp
   src/worldgen/climate.cpp
@@ -787,7 +788,7 @@ if(MC_TESTS)
     # (A class of these derives from one of the server's with functions of its own in a .cpp: that is built without RTTI, and there
     # is no type information of it to point to.)
     set_source_files_properties(tests/unit/item_command_test.cpp tests/unit/commands/loot_test.cpp  # (loot_world.hpp)
-      tests/unit/packs/advancements_test.cpp tests/unit/packs/trades_test.cpp
+      tests/unit/packs/advancements_test.cpp tests/unit/packs/trades_test.cpp tests/unit/packs/providers_test.cpp
       PROPERTIES COMPILE_OPTIONS -fno-rtti SKIP_PRECOMPILE_HEADERS ON)
     mc_needs_generated(unit_tests)
     mc_lto_cache(unit_tests)

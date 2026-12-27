@@ -74,7 +74,7 @@ Vanilla reads packs at two moments (`WorldLoader.load`), and every kind belongs 
 
 - **Once**: `RegistryDataLoader.WORLD_REGISTRIES` and `DIMENSION_REGISTRIES` - what a world is made of and what a client is told of as it logs in: biomes and what makes them,
   dimensions, enchantments, damage types, variants, trims, dialogs, tests. A `/reload` does not touch them. What the readers make of it is `WorldInfo`'s to keep, for as long as the server runs (`WorldInfo::once`).
-  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`); all that a client is told of but biomes, dimension types, damage types, clocks, timelines and block transformers ("What a client is told of, kind by kind"); and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
+  Read of them today: the tests and their environments (`read/tests.cpp`, `game-tests.md`); trades and their sets (`read/trades.cpp`, `trading.md`), trial spawners' configs (`read/trial_spawners.cpp`, `spawning.md`), what enchants a mob's things (`read/enchantment_providers.cpp`, `mob-ai.md`), what an item makes of a block (`read/transformers.cpp`, `item-stacks.md`); all that a client is told of but biomes, dimension types, damage types, clocks and timelines ("What a client is told of, kind by kind"); and enchantments - these but for what they do (`effects`): one that a pack brings goes on a stack, is offered and shown, and does nothing yet, and the log says how many there are.
   **What a file of these names it finds among what is read once and what the program has**: a predicate, an item modifier, a number, a loot table of a file is not there yet ("Registry does not exist"), and may stand in it written out alone.
 - **With the start and with every `/reload`**: `ReloadableServerRegistries.RELOADABLE_REGISTRIES` (loot tables, predicates, item modifiers, number providers, slot sources, advancements, recipes), the functions, the
   tags of every registry, the templates. The place is `read_library`; what it makes is the `Library`.
@@ -209,8 +209,9 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
   By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
-**What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, by
-`trades_with`, is the first.
+**What a tag says of something that is read once** is of the last reload, though the thing is not read again (in vanilla a `HolderSet.Named` is bound anew). It is a part of the `Library` then, made from what was read at the start and the tags: `Library::trades`, `providers`, `transformers`.
+**A new kind of that sort** has a member in `OfTheStart` (`of_the_start.hpp`), a reader that can be given the jar's files alone (`Reading, bool`), a `with_tags(what there is, tags)` that hands back the same thing where no tag of its is another, and a line in
+`follow_tags`, which `read_library` calls behind all readers. Null is "the program's rows", there as everywhere: no pack says anything of the kind, and no tag that the jar's files name is another.
 
 **In place.** The tables by what no pack adds to - a state, a block, an item, an entity type -, of which some value is a tag's to say, stand in `IN_PLACE` of the same file: `world::state::kFlags`, `physics::kState`, `kItems`... The header has `extern constinit T kX[N];`, and the rows are defined once, in `proto/live.cpp`:
 the same array at one address, read by the same instructions as the constant it was - but it is none, so nothing of it stands in a `static_assert` or a `constexpr`. One value of it is changed by `LiveRows::set(kFlags[state], value)`, a stretch by `set(kFlags + first, span)`; whoever makes such patches makes them for all the tables that a tag has a bit in.
@@ -231,7 +232,11 @@ What a data pack may change in place - the tables of both kinds above, and the r
 ## What is read
 
 `function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`).
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`.
+
+**What several kinds have in them is read in one place**: a number that is drawn (`IntProvider`: `int_provider.hpp`; a loot table's, which asks its context as well, is `LootNumber`), a set of a registry's entries (`NamedSet`), a list by weights (`read_weighted`), a block state that is
+provided and a question about blocks (`StateProvider`, `BlockPredicate`: `state_provider.hpp`), a noise by its parameters and a seed (`worldgen/normal_noise.hpp`). They know no game: what they ask is a `StateLevel`, which has so much work to give and answers "no" when it is spent. All kinds there are of each are
+there, though the jar's own files in these folders use four; features will ask the same ones.
 
 - **A function whose line is wrong is not there**, nor is a tag that needs it. Each line is read once with the server's commands (a registry of the reading's own:
   `Game::fill_commands`). The log has vanilla's words, and the line's number is that of the file. A macro's lines are held against `StringTemplate` alone: what they come to is known when they are run. A line that
@@ -398,6 +403,8 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 - A pack with a mistake in a table, a predicate or a modifier does not keep the server from starting; nor does one in what is read once, but for what a world is made of: its entry is there and does nothing until it is mended (vanilla does not start: "Failed to load datapacks, can't proceed with server load").
 - A pack that the world has on, that lies there and cannot be read - an archive that is none, a `pack.mcmeta` with a mistake in it - keeps the server from starting where it holds something of the world's, or may; vanilla starts without it, and forgets what it brought.
 - A trade whose template makes no stack is not offered, and what one set draws has an end (`trading.md`, "Trades of packs").
+- What a pack's transformers ask of the blocks about them has an end, for all clicks of a game's tick together (`item-stacks.md`): behind it a click makes nothing of its block. Vanilla asks a `volume_match` in a `volume_match` in a `volume_match` 46 million million times.
+- A state of a pack's own `worldgen/block_state_provider/` cannot be named yet: the file that names it is wrong, and the log says why. The jar's eight can. A `randomized_int` whose number the property has not leaves the state as it was; vanilla throws, and whoever clicked is out of the game.
 - A registry's entries stand in another order: the jar's, then what packs add, by when the world first saw it; in vanilla all by their names. A player sees it in lists (an enchantment book, a painting, a trim of a pack stands last), a
   client in the packet; and where vanilla takes the first there is (`Registry.getAny`: a painting without a variant) it may be another.
 - One of the jar's own entries that a filter takes away is told to a client all the same ("Numbers").
@@ -419,4 +426,4 @@ A name in an archive that would leave the pack (`..`, an absolute one) is none. 
 
 `compare.py records_probe -k packs -k datapack -k schedule` (`record_steps/packs.py`, which writes packs into the folder of either server's world) and `-k pack_recipes` (a recipe of each serializer, shown and made, before a reload and after it, and some that
 are none: a pack with one mistake is taken by neither server, and then both agree on everything - so its `anew` looks whether it was taken); scenarios `packs_*`; `-k login_ --pack tools/vanilla/packs/once` (an entry of each kind that a client is told of, told and used: the pack lies in the world of both servers from the start); scenarios `login_*`, `trades_*`; unit suites `Pack*`, `Packs`,
-`TimerQueue`. (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.
+`TimerQueue`; `PackProviders.*`, `Provided.*` (`tests/unit/packs/providers_test.cpp`: the three small kinds, each kind of number, provider and predicate; their steps on both servers are those of `-k pack_trades`). (`Packs.AViewHasWhateverLiesUnderData` holds the layering to kinds that nobody reads.) The Python of the tests makes its archives with `zipfile`, the unit tests theirs byte by byte.

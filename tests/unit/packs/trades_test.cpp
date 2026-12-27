@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What merchants sell, as packs say it (server/packs/read/trades.cpp, server/items/trade_stock.hpp).
+// What merchants sell, as packs say it (server/packs/read/trades.cpp, server/items/trade_stock.hpp, of_the_start.hpp).
 //
 // The oracle here is asked of what is *made* of a file as well as of what stands in it: what a trade does to what it gives are
 // loot functions, compiled rows on one side and a tree on the other, and what the two draw from one source has to be the same
@@ -21,6 +21,7 @@
 #include "server/items/loot.hpp"
 #include "server/items/trade_stock.hpp"
 #include "server/items/trades.hpp"
+#include "server/packs/library.hpp"
 #include "server/packs/once.hpp"
 #include "server/packs/read/readers.hpp"
 #include "worldgen/random.hpp"
@@ -182,19 +183,19 @@ TEST(PackTrades, OfTheJarsFilesItMakesTheProgramsRows) {
     oracle::Jar jar;
     Once made;
     read_trades(jar.reading(), made);
-    ASSERT_NE(made.trades, nullptr);
-    EXPECT_TRUE(oracle::same_rows<rows::Trade>(rows_of(*made.trades, 0), rows_of_the_jar(), reg::villager_trade::names()));
-    sets_are_the_jars(*made.trades, 0);
+    ASSERT_NE(made.start.trades, nullptr);
+    EXPECT_TRUE(oracle::same_rows<rows::Trade>(rows_of(*made.start.trades, 0), rows_of_the_jar(), reg::villager_trade::names()));
+    sets_are_the_jars(*made.start.trades, 0);
 }
 TEST(PackTrades, OfTheSameFilesInAPackItMakesTheSameRows) {
     oracle::Twice twice({"villager_trade", "trade_set"});
     Once made;
     read_trades(twice.reading(), made);
-    ASSERT_NE(made.trades, nullptr);
-    ASSERT_EQ(made.trades->trades.size(), std::size(rows::kTrades) * 2);
-    EXPECT_TRUE(oracle::same_rows<rows::Trade>(rows_of(*made.trades, std::size(rows::kTrades)), rows_of_the_jar(),
+    ASSERT_NE(made.start.trades, nullptr);
+    ASSERT_EQ(made.start.trades->trades.size(), std::size(rows::kTrades) * 2);
+    EXPECT_TRUE(oracle::same_rows<rows::Trade>(rows_of(*made.start.trades, std::size(rows::kTrades)), rows_of_the_jar(),
                                                reg::villager_trade::names()));
-    sets_are_the_jars(*made.trades, std::size(rows::kSets));
+    sets_are_the_jars(*made.start.trades, std::size(rows::kSets));
 }
 
 // Every set of the jar's, for every kind of villager and for who is none, where maps lead somewhere and where they do not: the
@@ -203,7 +204,7 @@ TEST(PackTrades, WhatIsDrawnIsWhatTheRowsDraw) {
     oracle::Jar jar;
     Once made;
     read_trades(jar.reading(), made);
-    ASSERT_NE(made.trades, nullptr);
+    ASSERT_NE(made.start.trades, nullptr);
     usize offers = 0, maps = 0, dearer = 0;
     i64 dearest = 0;
     for (u32 set = 0; set < trades::set_count(); ++set)
@@ -214,7 +215,7 @@ TEST(PackTrades, WhatIsDrawnIsWhatTheRowsDraw) {
             Random mine(seed * 0x9E3779B97F4A7C15ull + set, 77), rows_own = mine;
             i64 left = 0;
             const Offers of_the_rows = sold_by_the_rows(set, market.kind, market.leads, rows_own);
-            const Offers of_the_files = sold(*made.trades, set, market, mine, &left);
+            const Offers of_the_files = sold(*made.start.trades, set, market, mine, &left);
             ASSERT_EQ(of_the_files.size(), of_the_rows.size()) << trades::set_name(set) << ", seed " << seed;
             for (usize i = 0; i < of_the_rows.size(); ++i) {
                 ASSERT_EQ(of_the_files[i], of_the_rows[i]) << trades::set_name(set) << ", seed " << seed << ", offer " << i;
@@ -248,7 +249,7 @@ struct PackTrade : PackNumbers {
         Once made;
         read_trades(Reading{files, numbers, problems, {}}, made);
         wrong = problems.all();
-        return made.trades;
+        return made.start.trades;
     }
     static std::string trade(const std::string& wants, const std::string& gives, const std::string& more = {}) {
         return "{\"wants\":" + wants + ",\"gives\":" + gives + more + "}";
@@ -541,7 +542,12 @@ TEST_F(PackTrade, AReloadBringsOtherTags) {
 
 // No pack says anything of trades: they are rows, until a tag that they name is another - then all of them are read.
 TEST(PackTrades, TheJarsGoByOtherTagsToo) {
-    ASSERT_EQ(trades::opened(), nullptr);
+    ASSERT_EQ(of_the_start().trades, nullptr);
+    const auto trades_with = [](const proto::Tags* with, const Library* last) {
+        Library made;
+        follow_tags(with, last, made);
+        return made.trades;
+    };
     EXPECT_EQ(trades_with(nullptr, nullptr), nullptr);
     std::vector<proto::Tags::Registry> all = proto::Tags::of_the_jar().all();
     const auto same = std::make_unique<proto::Tags>(all);

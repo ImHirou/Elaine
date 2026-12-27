@@ -20,8 +20,9 @@ import re
 # start looks that each has the rows it needs (proto/live.hpp: ByEntry).
 #
 # Not here, on purpose: the rows of what an enchantment does (combat.hpp: kDamage, kProtection...). They are walked, not indexed, at every
-# hit, and say constants of the jar's: what a pack's enchantment does stands beside them. Nor what merchants sell (trades.hpp): with a pack that says something of
-# trades all of them are read into another thing (server/items/trade_stock.hpp), and the rows are asked by numbers of the jar's alone. And tables by a biome or
+# hit, and say constants of the jar's: what a pack's enchantment does stands beside them. Nor what merchants sell and what trial
+# spawners are (trades.hpp, trials.hpp): with a pack that says something of either all there is of it is read into another thing (server/items/trade_stock.hpp,
+# TrialConfigs), and the rows are asked by numbers of the jar's alone. And tables by a biome or
 # a structure, which are entered when a pack's are read.
 BASES: dict[str, tuple[str, int, int]] = {
     "chat_type::kChat": ("chat_type", 1, 0),
@@ -45,7 +46,6 @@ BASES: dict[str, tuple[str, int, int]] = {
     "spawning::kMonsterLight": ("dimension_type", 1, 0),
     "timeline::kDefaultClock": ("dimension_type", 1, 0),
     "timeline::kTimelines": ("timeline", 1, 0),
-    "trials::kConfigs": ("trial_spawner", 1, 0),
 }
 
 LONGER = {"loot::kItemSets", "loot::kSetItems", "mobs::sulfur_cube::kGiven", "mobs::sulfur_cube::kSwallowed", "mobs::sulfur_cube::kTouches"}

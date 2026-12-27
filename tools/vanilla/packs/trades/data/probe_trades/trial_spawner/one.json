@@ -1,0 +1,32 @@
+{
+  "total_mobs": 1,
+  "simultaneous_mobs": 1,
+  "ticks_between_spawn": 5,
+  "spawn_potentials": [
+    {
+      "weight": 1,
+      "data": {
+        "entity": {
+          "id": "pig",
+          "NoAI": true,
+          "Tags": [
+            "probe_trades"
+          ]
+        },
+        "custom_spawn_rules": {
+          "block_light_limit": [
+            0,
+            15
+          ],
+          "sky_light_limit": 15
+        }
+      }
+    }
+  ],
+  "loot_tables_to_eject": [
+    {
+      "weight": 1,
+      "data": "probe_trades:prize"
+    }
+  ]
+}

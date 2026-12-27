@@ -27,6 +27,7 @@
 #include "item/food.hpp"
 #include "phys/mth.hpp"
 #include "server/items/loot.hpp"
+#include "server/packs/enchantment_provider.hpp"
 #include "server/save/tag_values.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -482,8 +483,8 @@ void Game::enderman_drops(u32 row) {
     const BlockState carried = static_cast<BlockState>(ents_.carried(row));
     if (carried == world::kAir) return;
     ItemStack tool(gen::item::kDiamondAxe, 1);
-    loot::enchant_stack(tool, gen::reg::enchantment::kSilkTouch, 1);
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    enchant_by(packs::kEndermanLootDrop, tool, special_multiplier({floor_int(x), floor_int(y), floor_int(z)}));
     std::vector<ItemStack> drops;
     block_drops(carried, {floor_int(x), floor_int(y), floor_int(z)}, tool, true, drops, 0, nullptr, row);
     for (ItemStack& stack : drops) spawn_item(std::move(stack), x, y, z, 10);  // spawnAtLocation: setDefaultPickUpDelay

@@ -135,6 +135,7 @@ class Record {
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
     static bool is_record(yyjson_val* value);                 // an object, whatever stands in it
+    static i32 int_of(yyjson_val* number);                    // Codec.INT, of what is a number: 1.5 is 1
     // An entry's number; Numbers::kNone, and it is said: it is none.
     u32 entry_of(yyjson_val* value, std::string_view registry);
     template <class F>
