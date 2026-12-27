@@ -99,7 +99,7 @@ Game::Used Game::shear_equipment(u32 pi, u32 row, u32 hand) {
     if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
     Criteria::player_sheared_equipment(*this, pi, taken, row);
     if (const entity::Cold* c = ents_.cold(row); !(c && (c->bits & entity::cold::kSilent)))
-        play_sound(sound, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
+        play_sound(sound, row, sound_source(row), ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     return Used::kSuccess;
 }
 

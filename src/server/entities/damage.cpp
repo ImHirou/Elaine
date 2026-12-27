@@ -569,7 +569,7 @@ bool Game::hurt_living(u32 row, const DamageSource& source, float damage) {
             // BlocksAttacks.onBlocked: the hit on the shield is heard, at a pitch that is drawn - and
             // that is told in the place of the hit.
             if (shield.block_sound)
-                play_sound(shield.block_sound, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                play_sound(shield.block_sound, row, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
                            0.8f + random_float() * 0.4f);
         } else {
             // ServerLevel.broadcastDamageEvent
@@ -739,7 +739,7 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
                 add_cooldown(pi, equipment(pi, slot), ticks);
                 stop_using(pi);
                 if (b.disabled_sound)
-                    play_sound(b.disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
+                    play_sound(b.disabled_sound, pi, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
                                0.8f + random_float() * 0.4f);
             }
         }

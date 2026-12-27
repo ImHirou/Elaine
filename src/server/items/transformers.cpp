@@ -126,7 +126,7 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
         hurt_and_break(pi, u.hand, made.item_damage);
     }
     set_block(pos, now);
-    play_sound(made.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
+    play_sound(made.sound, pi, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
     if (made.level_event) level_event(made.level_event, pos, 0, pi);
     game_event(events::kBlockChange, pos, pi, now);
     BlockPos other;

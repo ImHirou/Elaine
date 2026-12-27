@@ -64,7 +64,10 @@ bool Game::has_correct_tool(u32 pi, BlockState state) const {
 
 // BlockState.getDestroyProgress(player, level, pos): the share of the block this player takes off it in a tick.
 float Game::destroy_progress(u32 pi, BlockState state) {
-    const Player& p = players_[pi];
+    Player& p = players_[pi];
+    // (What a stack says of blocks is gone through before the first of them, which its holder pays for: until then it takes
+    // nothing off any. Everything else that asks a tool comes behind this one.)
+    if (const u64 cost = item::tool_to_make(p.menu.inv.selected_item()); UNLIKELY(cost != 0) && !admit_copy(p, cost)) return 0.0f;
     const u32 block = world::block_of(state);
     const u32 slot = ents_.slot[pi];
     mining::Miner m;

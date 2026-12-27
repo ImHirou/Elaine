@@ -400,8 +400,8 @@ void Game::apply_effects(u32 pi) {
         switch (fx.kind) {
             case Effect::kDrop: drop(pi, std::move(fx.stack), fx.thrown, fx.predicted); break;
             case Effect::kEquipSound:
-                play_sound(fx.stack.empty() ? item::Sound::of(fx.value) : item::equip_sound(fx.stack), cb::Sound::kSourcePlayers,
-                           ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
+                play_sound(fx.stack.empty() ? item::Sound::of(fx.value) : item::equip_sound(fx.stack), pi,
+                           cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
                 break;
             case Effect::kEquipped: game_event_of(fx.value ? events::kEquip : events::kUnequip, pi); break;
             case Effect::kInventorySlot:
