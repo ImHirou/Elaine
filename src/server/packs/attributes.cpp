@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/buf.hpp"
+#include "proto/entity_codec.hpp"
 #include "proto/identifier.hpp"
 #include "server/packs/json.hpp"
 #include "server/save/particle_tags.hpp"
@@ -72,9 +73,7 @@ constexpr u32 library(Kind kind) {
 
 // ---------------------------------------------------------------------------- colours
 
-u32 channel(float v) {
-    return static_cast<u32>(static_cast<i64>(std::floor(std::clamp(v, -1e9f, 1e9f) * 255.0f))) & 255;
-}  // as8BitChannel
+u32 channel(float v) { return static_cast<u32>(proto::java_int(std::floor(v * 255.0f))) & 255; }    // as8BitChannel
 float channel_of(u32 argb, u32 shift) { return static_cast<float>(argb >> shift & 255) / 255.0f; }  // from8BitChannel
 
 // hexColor(digits): "#" and as many of them.

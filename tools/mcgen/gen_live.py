@@ -74,7 +74,7 @@ WORLDGEN = {
         kNoiseProviders kSurvive kSurvivePairs kColumnLayers kColumns kBamboos kMushrooms kFungi kSimpleBlocks kProviderRules kDisks kMagmas kSprings
         kLakes kDeltas kNeighborSpreads kPillars kPatchySquares kColumnClusters kTrunks kFoliages kTreeSizes kRoots kTreeDecorators kTrees kFallenTrees
         kFloats kPatches kRootSystems kSpeleothems kSpeleothemClusters kLargeDripstones kGeodes kMultifaces kSculkPatches kProcessors kPositionTests
-        kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedNames kNamedFeatures
+        kProcessorRules kLootTables kTemplateEntries kTemplateFeatures kFossilTemplates kFossils kPlaced kMealFeatures kPlacedMeal kPlacedSame kPlacedNames kNamedFeatures
         kStepLists kStepRows""",
     "worldgen::jigsaw": "kElements kChildren kPools kPoolElements kPoolOfName kStructures kAliases kAliasGroups kAliasEntries kTagBytes",
     "worldgen::structure": """kStepFirst kStepStructures kEntries kTags kTagStructures kOceanRuins kFossilHeights kPortalSetups kPortals

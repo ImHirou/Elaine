@@ -49,6 +49,9 @@ class SpawnLists {
     std::span<const Entry> entries() const { return entries_; }  // (a test's question)
 
   private:
+    static bool weighs(const IntProvider& n) {
+        return n.kind == IntProvider::kWeightedList || (n.kind == IntProvider::kClamped && weighs(n.terms.front()));
+    }
     Entry row_of(const MobSpawns::Spawner& s, Allowance& may) {
         Entry out{static_cast<u16>(s.type), 0, s.weight, 0, 0};
         const IntProvider& n = s.count;
@@ -58,8 +61,10 @@ class SpawnLists {
             out.min = static_cast<i16>(n.min), out.max = static_cast<i16>(n.max);
             return out;
         }
+        // (WeightedListInt is no record and has no equals: two that are written alike are two, and who walks from one biome into
+        // the other is not in that one's list - canSpawnMobAt.)
         if (!may.step(counts_.size())) return out;
-        auto at = std::ranges::find(counts_, n);
+        auto at = weighs(n) ? counts_.end() : std::ranges::find(counts_, n);
         if (at == counts_.end()) {
             if (counts_.size() == UINT16_MAX) return out;  // (none at a time)
             counts_.push_back(n), at = counts_.end() - 1;
