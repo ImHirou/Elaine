@@ -38,13 +38,13 @@
             <h3>In progress <small>1</small></h3>
             <p class="legend bars"><span class="on">done</span><span class="part">in part</span><span class="off">not yet</span></p>
             <ul class="progress">
-                <li><a href="commands.html">Commands</a><span class="bar"><i style="width:64%"></i></span><span class="n">57/89</span></li>
+                <li><a href="commands.html">Commands</a><span class="bar"><i style="width:96.5%"></i></span><span class="n">83/86</span></li>
             </ul>
         </div>
         <div class="grid">
             <div class="card c1">
-                <h3>Done <small>26</small></h3>
-                <p>Each was compared with a vanilla server before it was called done.</p>
+                <h3>Done <small>31</small></h3>
+                <p>What vanilla has was compared with a vanilla server before it was called done - but RCON and signed chat: those, and proxies, only our own tests have spoken to yet.</p>
                 <ul>
                     <li>Protocol 26.3</li>
                     <li>Chunks &amp; light</li>
@@ -72,28 +72,30 @@
                     <li>Scoreboards &amp; teams</li>
                     <li>Whitelist &amp; bans</li>
                     <li>World border</li>
+                    <li>Movement checks</li>
+                    <li>Secure chat</li>
+                    <li>RCON</li>
+                    <li>Proxy support</li>
+                    <li>Server options</li>
                 </ul>
             </div>
             <div class="card c3">
-                <h3>Later <small>6</small></h3>
+                <h3>Later <small>3</small></h3>
                 <ul>
-                    <li>Movement checks <span class="why">Who moves too quickly is put back; who goes through a wall, or flies, is not yet.</span></li>
-                    <li>RCON</li>
-                    <li>Proxy support</li>
-                    <li>Secure chat</li>
-                    <li>500 players in online mode <span class="why">Encryption moves off the tick threads.</span></li>
-                    <li>Lua plugins</li>
+                    <li>Data packs <span class="why">Functions, loot tables, predicates, item modifiers and structures are read. Recipes, advancements, tags, world generation and the rest are not yet.</span></li>
+                    <li>500 players in online mode <span class="why">Encryption has left the tick threads. A crowd of 500 is still to be measured with it.</span></li>
+                    <li>Plugins (WASM)</li>
                 </ul>
             </div>
         </div>
         <h2>Recently done</h2>
         <ul class="recent">
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>World border</span><span>/worldborder works, in each dimension by itself: the border grows and shrinks, throws arrows back, hurts whoever is outside, and stops hoppers, pistons and hands there. The world keeps it, and one from a vanilla world comes along.</span></li>
-            <li><time datetime="2026-12-23">23 Dec 2026</time><span>Advancements &amp; statistics</span><span>Advancements are made: pick up cobblestone and it is Stone Age, build a beacon, breed the animals, find a stronghold, win a raid. They slide in at the corner, are told to everybody and fill their screen; /advancement gives and takes them.</span></li>
-            <li><time datetime="2026-12-23">23 Dec 2026</time><span>Advancements &amp; statistics</span><span>The statistics screen is filled: how far you walked, swam, rode and fell, what you mined, crafted, used and dropped, whom you killed and what killed you.</span></li>
-            <li><time datetime="2026-12-23">23 Dec 2026</time><span>Recipes</span><span>The recipe book works: what you pick up and make teaches you recipes, and a click lays one into the grid. With it come the knowledge book, /recipe and the rule limited_crafting.</span></li>
-            <li><time datetime="2026-12-23">23 Dec 2026</time><span>Scoreboards &amp; teams</span><span>/scoreboard and /trigger count whatever can be counted, in the sidebar, the player list and under the name; /team makes teams, of mobs too - names, chat, friendly fire, pushing and death messages go by them. All three dimensions share them, and the world keeps them.</span></li>
-            <li><time datetime="2026-12-23">23 Dec 2026</time><span>Whitelist &amp; bans</span><span>A server can be closed: /whitelist, /ban, /ban-ip and their kin, in vanilla's files. Who is banned is told why, and until when - and a player who has never been here can be named too.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span><a href="commands.html">Commands</a></span><span>Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, /title, /particle and some thirty more - and all of its game rules.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Data packs</span><span>Put a folder or a .zip into the world's datapacks/ and /reload: its functions run - on load, with every tick, or later with /schedule -, its loot tables take the place of the game's, and its structures can be placed.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Movement checks</span><span>Who walks through a wall is put back, and who hangs in the air is put out - unless allow-flight in server.properties lets them.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Secure chat</span><span>Chat is signed in online mode: clients check who said what. Where enforce-secure-profile is on, who has no chat key cannot speak, as on a vanilla server.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Proxy support</span><span>The server runs behind Velocity, BungeeCord and HAProxy: skins, UUIDs and addresses come through.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Server options</span><span>elaine.json: leave out what a server does not need - the nether, the end, statistics, advancements, hunger, mobs' minds and more - and pay nothing for it. And a server that nobody is on sleeps.</span></li>
         </ul>
         <!-- End of what roadmap.py writes. -->
         <h2>Non-goals</h2>
