@@ -8,6 +8,7 @@
     structure_probe.py ours <exe> <out.bin> <vanilla.json>                # src/worldgen, the same (build/<preset>/feature_dump)
     structure_probe.py diff <vanilla.json> <out.bin>
     structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
+    structure_probe.py ported --pack=PATH... [-k WORD]... <exe>           # ...of a world with those data packs: where their structures start
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
@@ -201,10 +202,32 @@ def tool_beside(exe: str, name: str) -> Path:
     return tool
 
 
-def ported_structures(exe: str) -> list[str]:
-    """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`)."""
+def with_packs(packs: list[str]) -> list[str]:
+    """`--pack <each>`, as both dumps take them (tools/vanilla/packs_of.hpp)."""
+    return [word for pack in packs for word in ("--pack", str(pack))]
+
+
+def ported_structures(exe: str, packs: list[str] = ()) -> list[str]:
+    """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`), those of the packs among them."""
     tool = tool_beside(exe, "structure_dump")
-    return subprocess.run([str(tool), "ported"], capture_output=True, text=True, check=True).stdout.split()
+    return subprocess.run([str(tool), "ported", *with_packs(packs)], capture_output=True, text=True, check=True).stdout.split()
+
+
+def pack_stops(exe: str, seed: int, packs: list[str], words: list[str], per: int = 1) -> list[tuple[int, int, str]]:
+    """Where the structures of the packs start next to the origin, as src/worldgen has it: a chunk five east and five south of each
+    (ported_stops), once where two come to the same."""
+    named = [name for name in ported_structures(exe, packs) if ":" in name and (not words or any(w in name for w in words))]
+    if not named:
+        raise SystemExit("the packs have no structure that is named so and starts")
+    said = subprocess.run([str(tool_beside(exe, "structure_dump")), "sites", str(seed), str(per), *named, *with_packs(packs)],
+                          capture_output=True, text=True, check=True).stdout
+    stops = {}
+    for line in said.splitlines():
+        name, x, z = line.split()
+        stops.setdefault((int(x) + 5, int(z) + 5), name)
+    if missing := sorted(set(named) - {line.split()[0] for line in said.splitlines()}):
+        print(f"{len(missing)} structures start nowhere near in the overworld: {', '.join(missing[:12])}")
+    return [(x, z, name) for (x, z), name in stops.items()]
 
 
 def isolation_pack(ported: list[str]):
@@ -224,7 +247,7 @@ def isolation_pack(ported: list[str]):
                 raise SystemExit(f"the structure {name} names its biomes as {biomes!r}: this probe empties a tag")
             tags.setdefault(biomes[len("#minecraft:"):], set()).add(name)
         for name in ported:
-            if not any(name in of for of in tags.values()):
+            if ":" not in name and not any(name in of for of in tags.values()):
                 raise SystemExit(f"the jar has no structure {name}")
         for tag, of in sorted(tags.items()):
             if of <= set(ported):
@@ -239,8 +262,9 @@ def isolation_pack(ported: list[str]):
     return write
 
 
-def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name: str | None = None, ported: list[str] | None = None) -> None:
-    """`ported`: the structures the world has (None: the game's own, all of them)."""
+def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name: str | None = None, ported: list[str] | None = None,
+                   packs: list[str] = ()) -> None:
+    """`ported`: the structures the world has (None: the game's own, all of them). `packs`: the data packs it has on."""
     world = SERVER_DIR / WORLD
     if world.exists():
         shutil.rmtree(world)
@@ -249,7 +273,8 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
     before = set(debug.glob("*.jfr")) if debug.exists() else set()
     t0 = time.time()
     try:
-        write_world(world, seed, pack=None if ported is None else isolation_pack(ported), pack_name="only-some-structures", structures=True)
+        write_world(world, seed, pack=None if ported is None else isolation_pack(ported), pack_name="only-some-structures", structures=True,
+                    packs=[Path(p) for p in packs])
         v = Vanilla(WORLD, log, ("--jfrProfile",))
         try:
             v.until(r"Done \(")
@@ -295,7 +320,7 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
                 if of:
                     of["status"] = tag["Status"].removeprefix("minecraft:")
                     structures[key] = of
-        Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "only": ported, "stops": stops, "events": events, "attempts": attempts,
+        Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "only": ported, "packs": [str(p) for p in packs], "stops": stops, "events": events, "attempts": attempts,
                                          "chunks": chunks, "of": structures, "statuses": status_of}))
         print(f"vanilla was taken to {len(stops)} places in {time.time() - t0:.0f} s and saved {sum(statuses.values())} chunks: "
               + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items(), key=lambda kv: fp.rank(kv[0].removeprefix("minecraft:")))))
@@ -408,16 +433,17 @@ def record_ours(exe: str, out: str, vanilla_path: str) -> None:
     theirs = json.loads(Path(vanilla_path).read_text())
     if theirs.get("only") is None:
         raise SystemExit(f"{vanilla_path} is of a world with every structure: src/worldgen is held to one that has the ported ones (vanilla --ported=<exe>)")
-    if sorted(theirs["only"]) != sorted(ported_structures(exe)):
-        raise SystemExit(f"{vanilla_path} is of a world with {theirs['only']}: src/worldgen makes {ported_structures(exe)} now")
-    tool = fp.dump_tool(exe)
+    packs = theirs.get("packs", [])
+    if sorted(theirs["only"]) != sorted(now := ported_structures(exe, packs)):
+        raise SystemExit(f"{vanilla_path} is of a world with {theirs['only']}: src/worldgen makes {now} now")
+    tool = tool_beside(exe, "feature_dump")
     early = "".join(f"{'S' if status == 'structure_starts' else 'R'} {key.replace(',', ' ')}\n" for key, status in theirs["statuses"].items()
                     if fp.rank(status) < fp.rank("terrain") and status != "empty")
     asked = "".join(f"{what} {x} {z}\n" for what, x, z in fp.steps(theirs["events"])) + early
     t0 = time.time()
 
     def replay(back: set[str]):
-        made = subprocess.run([str(tool), str(theirs["seed"]), out, "--structures"],
+        made = subprocess.run([str(tool), *with_packs(packs), str(theirs["seed"]), out, "--structures"],
                               input="".join(f"B {key.replace(',', ' ')}\n" for key in sorted(back)) + asked, text=True, capture_output=True)
         if made.returncode != 0:
             raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
@@ -517,6 +543,17 @@ PLACED = {
 }
 
 
+def as_told(saved: dict, made: dict) -> dict:
+    """A start a server saved, with no more said of the element of each of a jigsaw's pieces than src/worldgen says of it: of a
+    data pack's that is which one it is, and not all that its file says (worldgen::write_jigsaw)."""
+    pieces = []
+    for x, y in zip(saved.get("Children", []), made.get("Children", [])):
+        if "pool_element" in x and "projection" not in y.get("pool_element", {"projection": 0}):
+            x = {**x, "pool_element": {k: v for k, v in x["pool_element"].items() if k in y["pool_element"]}}
+        pieces.append(x)
+    return {**saved, "Children": pieces + saved.get("Children", [])[len(pieces):]} if pieces else saved
+
+
 def placed(saved: dict, made: dict) -> bool:
     """Whether a start a server saved is the one src/worldgen made, but for what placing its pieces left in them."""
     a, b = dict(saved), dict(made)
@@ -591,7 +628,7 @@ def diff(a_path: str, b_path: str) -> int:
             kinds[name] = kinds.get(name, 0) + 1
             sa, sb = a.get("starts", {}).get(name), b.get("starts", {}).get(name)
             if sa != sb and sa is not None and sb is not None and "start_tags" in a \
-                    and reloaded(mc.Reader(base64.b64decode(a["start_tags"][name])).nbt(), b["start_tags"][name]):
+                    and reloaded(as_told(mc.Reader(base64.b64decode(a["start_tags"][name])).nbt(), b["start_tags"][name]), b["start_tags"][name]):
                 counts["reloaded"] += 1
             elif sa != sb and sa is not None and sb is not None and made and "start_tags" in a \
                     and placed(mc.Reader(base64.b64decode(a["start_tags"][name])).nbt(), b["start_tags"][name]):
@@ -651,7 +688,7 @@ def attempts(exe: str, vanilla_path: str) -> int:
     chunks = sorted({(e["x"], e["z"]) for e in theirs["events"] if e["status"] == "structure_starts"} | set(tried))
     asked = "".join(f"{x} {z} {''.join('1' if a['success'] else '0' for a in tried.get((x, z), [])) or '-'}\n" for x, z in chunks)
     t0 = time.time()
-    ran = subprocess.run([str(tool), "attempts", str(theirs["seed"])] + (["ported"] if theirs.get("only") is not None else []),
+    ran = subprocess.run([str(tool), *with_packs(theirs.get("packs", [])), "attempts", str(theirs["seed"])] + (["ported"] if theirs.get("only") is not None else []),
                          input=asked, capture_output=True, text=True)
     if ran.returncode != 0:
         raise SystemExit(f"structure_dump failed:\n{ran.stdout[-2000:]}{ran.stderr[-2000:]}")
@@ -1310,8 +1347,10 @@ def main() -> int:
         work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="structure-probe-"))
         work.mkdir(parents=True, exist_ok=True)
         try:
-            ported = ported_structures(args[1])
-            record_vanilla(str(work / "vanilla.json"), seed, ported_stops(ported), None, ported)
+            packs = [str(Path(a.split("=", 1)[1]).resolve()) for a in argv if a.startswith("--pack=")]
+            ported = ported_structures(args[1], packs)
+            where_to = pack_stops(args[1], seed, packs, words) if packs and not option("stops") else ported_stops(ported)
+            record_vanilla(str(work / "vanilla.json"), seed, where_to, None, ported, packs)
             record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"))
             failed = diff(str(work / "vanilla.json"), str(work / "ours.bin"))
             return attempts(args[1], str(work / "vanilla.json")) or failed

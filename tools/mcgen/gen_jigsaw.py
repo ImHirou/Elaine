@@ -249,6 +249,11 @@ class JigsawTables:
 
     def emit(self, hdr: str, names: dict[str, int]) -> dict:
         """`names`: the words of the template tables (tpl::kNames), by what they say."""
+        def said(name: str) -> int:
+            if name not in names:
+                die(f"gen_jigsaw: {name} is a name that no jigsaw of a template says: src/worldgen/jigsaw.cpp looks its letters up")
+            return names[name]
+
         t = self.t
         if len(self.elements) > 65535 or len(self.pools) > 65535:
             die("gen_jigsaw: more elements or pools than 16 bits count")
@@ -291,7 +296,7 @@ struct Pool {{
     u32 first, count;
     i32 max_size;
 }};
-// A JigsawStructure. start_jigsaw: tpl::kNames, or 0xFFFF for none (0xFFFE: a name no jigsaw has).
+// A JigsawStructure. start_jigsaw: tpl::kNames, or 0xFFFF for none.
 // heightmap: the bit of the one its start is projected to, 0 for none.
 // `height`, where it is not 0: feature::kHeights[height - 1] says how high it starts, and not start_low, start_high.
 struct Structure {{
@@ -307,8 +312,8 @@ struct Structure {{
     u16 aliases, alias_count;          // kAliases: its PoolAliasBindings, in their order
     u16 height = 0;
 }};
-// A PoolAliasBinding: a name a jigsaw may say for a pool - a word of tpl::kNames, 0xFFFE if no jigsaw
-// says it - and the pool it stands for in one structure. kDirect: kPools[first]. kRandom: one of
+// A PoolAliasBinding: a name a jigsaw may say for a pool - a word of tpl::kNames (a group has none:
+// 0xFFFE) - and the pool it stands for in one structure. kDirect: kPools[first]. kRandom: one of
 // kAliasEntries[first .. first + count), drawn by weight, whose `a` is the pool. kRandomGroup: one
 // such entry drawn, which is a group of bindings - kAliasGroups[a .. a + n), groups among them - all of which hold.
 enum class AliasKind : u8 {{ kDirect, kRandom, kRandomGroup }};
@@ -362,7 +367,7 @@ inline constexpr u8 kFront[12] = {{{', '.join(map(str, front))}}};
 inline constexpr u8 kTop[12] = {{{', '.join(map(str, top))}}};
 // The state FeaturePoolElement makes a jigsaw of: it looks down, its top to the south.
 inline constexpr u16 kJigsawDownSouth = {jigsaw_first + ORIENTATIONS.index("down_south")};
-inline constexpr u16 kEmptyName = {names.get("minecraft:empty", 0xFFFE)};  // JigsawBlockEntity.EMPTY_ID, as a word of tpl::kNames
+inline constexpr u16 kEmptyName = {said("minecraft:empty")};  // JigsawBlockEntity.EMPTY_ID, as a word of tpl::kNames
 inline constexpr u16 kStructureVoid = {t.blocks.state("minecraft:structure_void")};
 
 // The jigsaw structures, by Structure::param of proto::gen::worldgen::structure.
@@ -372,7 +377,7 @@ inline constexpr Structure kStructures[{max(1, len(self.structures))}] = {{
             pool = pool if ":" in pool else "minecraft:" + pool
             if pool not in self.pool_of:
                 die(f"gen_jigsaw: {name} starts with the pool {pool}, which there is none of")
-            word = 0xFFFF if start_jigsaw is None else names.get(start_jigsaw, 0xFFFE)
+            word = 0xFFFF if start_jigsaw is None else said(start_jigsaw)
             out.append(f"    {{{self.pool_of[pool]}, {word}, {depth}, {low}, {high}, {str(hack).lower()}, {'::proto::gen::worldgen::' + HEIGHTMAPS[heightmap] if heightmap else 0}, "
                        f"{horizontal}, {vertical}, {bottom}, {top_pad}, {str(waterlog).lower()}, {first_alias}, {alias_count}}},  // {name}\n")
         out.append("};\n")
@@ -384,7 +389,7 @@ inline constexpr Structure kStructures[{max(1, len(self.structures))}] = {{
 
         def alias_row(row) -> str:
             kind, alias, first, count, total = row
-            return f"{{AliasKind::{kind}, {names.get(alias, 0xFFFE)}, {pool_row(first) if kind == 'kDirect' else first}, {count}, {total}}}"
+            return f"{{AliasKind::{kind}, {said(alias) if alias else 0xFFFE}, {pool_row(first) if kind == 'kDirect' else first}, {count}, {total}}}"
 
         out.append(f"inline constexpr Alias kAliases[{max(1, len(self.alias_rows))}] = {{{', '.join(alias_row(r) for r in self.alias_rows)}}};\n")
         out.append(f"inline constexpr Alias kAliasGroups[{max(1, len(self.alias_groups))}] = {{{', '.join(alias_row(r) for r in self.alias_groups)}}};\n")

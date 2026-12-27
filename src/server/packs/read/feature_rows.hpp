@@ -153,10 +153,4 @@ class FeatureRows {
 // Those of this reading, made when they are first asked for.
 FeatureRows& features_of(const Reading& r, Once& out);
 
-// ---- what features ask of structures' readers (templates and processors are theirs)
-// The row of worldgen::tpl::kTemplates that the template of this name has, or will have when it is first placed.
-u32 template_row(const Reading& r, Once& out, Record& in, const std::string& id);
-// StructureProcessorType.LIST_CODEC: a name of worldgen/processor_list, or {processors: [...]}, or a list.
-ft::ProcessorList processors_of(const Reading& r, Once& out, Record& in, std::string_view key);
-
 }  // namespace server::packs

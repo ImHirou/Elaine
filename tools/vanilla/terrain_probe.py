@@ -143,16 +143,16 @@ def write_pack(path: Path, beneath: list[Path] = ()) -> int:
     return len(biomes)
 
 
-def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False, beneath: list[Path] = ()) -> None:
+def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False, packs: list[Path] = ()) -> None:
     """A world vanilla has not run yet, as LevelStorageSource reads one (26.3: the dimensions and the
     seed are in data/minecraft/world_gen_settings.dat, the rest in level.dat). `pack` writes the data
-    pack the world has beside vanilla's (None: it has none), `beneath` are packs that lie under it; `structures`: WorldOptions.generateStructures."""
+    pack the world has beside vanilla's (None: it has none), `packs` lie under it, each a folder or an archive, in this order; `structures`: WorldOptions.generateStructures."""
     version = mc.META["world_version"]
     (path / "data" / "minecraft").mkdir(parents=True)
     if pack:
         pack(path / "datapacks" / pack_name)
     given = []
-    for i, one in enumerate(beneath):
+    for i, one in enumerate(packs):
         given.append(f"given-{i}{'.zip' if one.is_file() else ''}")
         (path / "datapacks").mkdir(exist_ok=True)
         (shutil.copytree if one.is_dir() else shutil.copy2)(one, path / "datapacks" / given[-1])
@@ -286,7 +286,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
         shutil.rmtree(world)
     log = Path(tempfile.gettempdir()) / "terrain_probe_vanilla.log"
     try:
-        write_world(world, seed, pack=lambda path: write_pack(path, PACKS), beneath=PACKS)
+        write_world(world, seed, pack=lambda path: write_pack(path, PACKS), packs=PACKS)
         v = Vanilla(WORLD, log)
         try:
             v.until(r"Done \(")

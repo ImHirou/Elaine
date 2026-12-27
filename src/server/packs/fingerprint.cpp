@@ -57,9 +57,9 @@ constexpr Named kAsked[] = {{"minecraft:block", "minecraft:air"},
                             {"minecraft:worldgen/feature", "minecraft:can_spawn_from_bone_meal"}};
 std::span<const std::pair<std::string_view, std::string_view>> tags_of_generation() { return kAsked; }
 
-std::string fingerprint(const Reading& r) {
+// What packs say of it into the hash; whether there is anything of theirs.
+static bool add_files(const Reading& r, Hash& hash) {
     constexpr std::string_view kTags = "tags/worldgen";
-    Hash hash;
     bool any = false;
     std::string bytes, why;
     // Which tags count is said by the jar's files, whether or not their kind is read here yet, and by the list above; of those
@@ -108,7 +108,14 @@ std::string fingerprint(const Reading& r) {
                 hash.add(space), hash.add(path), hash.add(bytes);
             }
         });
-    if (!any) return {};
+    return any;
+}
+
+std::string fingerprint(const Reading* of, std::string_view more) {
+    Hash hash;
+    const bool any = of && add_files(*of, hash);
+    if (!more.empty()) hash.add(more);
+    if (!any && more.empty()) return {};
     char text[17];
     std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(hash.is));
     return text;
