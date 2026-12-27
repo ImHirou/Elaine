@@ -84,6 +84,7 @@ struct Opened {
     Place place;
     u8 level = 2;                                // function-permission-level
     void (*commands)(cmd::Registry&) = nullptr;  // Game::fill_commands
+    bool was_there = false;                      // the world has a file of its own already: there may be chunks of it
 };
 
 // PackRepository.discoverAvailable. What is no pack is named in the log. Reads the disk. `give_up`: Allowance's - which each pack

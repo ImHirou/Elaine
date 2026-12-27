@@ -206,7 +206,8 @@ void NoiseGenerator::locate(Search& search) {
                 const QuartCell cell =
                     zoom_cell(zoom_seed, (start_x + column) * scale, world_.sea_level(), (start_z + row) * scale);
                 const u16 biome = climate.biome(cell.x, cell.y, cell.z);
-                search.watery[static_cast<usize>(row * 128 + column)] = base::BitView(st::kWaterOnMapOutlines).has(biome);
+                search.watery[static_cast<usize>(row * 128 + column)] =
+                    proto::gen::tag::has(proto::gen::tag::biome::kWaterOnMapOutlines, biome);
             }
         search.done = true;
         return;

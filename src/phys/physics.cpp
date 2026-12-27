@@ -108,7 +108,7 @@ ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
                 m.pos[1], true, false, true};
     if (UNLIKELY(b.fall_distance > 2.5)) return {world::Who::kSnowFalling, m.pos[1], true, k.carefully};
     if (UNLIKELY(k.falling_block)) return {world::Who::kSnowFull, m.pos[1], true};
-    if (UNLIKELY(k.snow_walker || b.leather_boots) && !k.carefully) return {world::Who::kSnowAbove, m.pos[1], true};
+    if (UNLIKELY(walks_on_snow(k) || b.leather_boots) && !k.carefully) return {world::Who::kSnowAbove, m.pos[1], true};
     return {world::Who::kSnowNone, m.pos[1], true, k.carefully};
 }
 
@@ -178,7 +178,8 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     struct Current {
         double height = 0, sum[3] = {0, 0, 0};
         u32 count = 0;
-    } current[2];  // FluidTags.WATER, LAVA: fluid::kWaterFamily, kLavaFamily
+    } current[2];  // FluidTags.WATER, LAVA
+    enum : u32 { kWater, kLava };
     double height[2] = {0, 0};
     bool any = false;
     b.eyes_in_water = false;
@@ -207,23 +208,26 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
                     const double top = static_cast<double>(y) + static_cast<double>(stands);
                     if (top < box.min[1]) continue;
                     any = true;
-                    const u32 tag = world::fluid_family(f);
+                    // (Each fluid is kept by itself, and asked for by the tag: getFluidHeight, isEyeInFluid. What is in neither
+                    // is a fluid, and is nothing to it.)
+                    const bool water = world::is_water(f), lava = world::is_lava(f);
                     // FluidTracker.eyesInside: the cell its eyes are in, up to where the fluid
                     // stands for a camera (FluidState.getHeightForCamera: all of the cell, for a
                     // source under something whole).
-                    if ((k.living || k.eyes) && tag == world::fluid::kWaterFamily && x == eye_x && z == eye_z &&
-                        !(eye_y < static_cast<double>(y))) {
+                    if ((k.living || k.eyes) && water && x == eye_x && z == eye_z && !(eye_y < static_cast<double>(y))) {
                         const float camera =
                             world::fluid_source(f) && world::face_sturdy(w.blocks.block(x, y + 1, z), world::kDown) ? 1.0f
                                                                                                                     : stands;
                         if (!(eye_y > static_cast<double>(y) + static_cast<double>(camera))) b.eyes_in_water = true;
                     }
-                    height[tag] = std::max(top - feet, height[tag]);
-                    if (!carried) continue;
+                    const double over = top - feet;
+                    if (LIKELY(water)) height[kWater] = std::max(over, height[kWater]);
+                    if (UNLIKELY(lava)) height[kLava] = std::max(over, height[kLava]);
+                    if (!carried || UNLIKELY(!water && !lava)) continue;
                     double flow[3];
                     world::fluid_flow(w.blocks, f, x, y, z, flow);
-                    Current& c = current[tag];
-                    c.height = std::max(height[tag], c.height);
+                    Current& c = current[water ? kWater : kLava];  // getCurrentAccumulatorFor: the first whose tag it is of
+                    c.height = std::max(over, c.height);
                     if (c.height < 0.4) flow[0] = flow[0] * c.height, flow[1] = flow[1] * c.height, flow[2] = flow[2] * c.height;
                     c.sum[0] = c.sum[0] + flow[0], c.sum[1] = c.sum[1] + flow[1], c.sum[2] = c.sum[2] + flow[2];
                     ++c.count;
@@ -231,8 +235,8 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
             }
         }
     }
-    b.water_height = height[world::fluid::kWaterFamily];
-    b.lava_height = height[world::fluid::kLavaFamily];
+    b.water_height = height[kWater];
+    b.lava_height = height[kLava];
     const bool in_water = b.water_height > 0;
     if (in_water) {
         end_fall(b);  // resetFallDistance
@@ -248,7 +252,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     b.in_water = in_water;
     if (!carried || !any) return any;
     const double scale[2] = {0.014, w.lava_flow_scale};  // Entity.WATER_FLOW_SCALE, LAVA_SLOW / FAST_FLOW_SCALE
-    for (const u32 tag : {static_cast<u32>(world::fluid::kWaterFamily), static_cast<u32>(world::fluid::kLavaFamily)}) {
+    for (const u32 tag : {u32{kWater}, u32{kLava}}) {
         const Current& c = current[tag];
         if (!(height[tag] > 0) || c.count == 0) continue;
         if (c.sum[0] * c.sum[0] + c.sum[1] * c.sum[1] + c.sum[2] * c.sum[2] < 9.999999747378752e-6) continue;
@@ -942,7 +946,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         }
         if (const world::FluidState f = world::fluid_of(s);
             UNLIKELY(f) && collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))) {
-            if (world::fluid_family(f) == world::fluid::kLavaFamily)
+            if (world::fluid_family(f) == world::fluid::kLavaFamily)  // (Fluid.entityInside: its class's)
                 ++fx.lava;
             else
                 fx.water = true;
@@ -1272,7 +1276,7 @@ bool way_is_free(const World& w, const Kind& k, const double from[3], const doub
         if (world::is(s, how.avoided)) return false;
         if (const world::FluidState f = world::fluid_of(s);
             f && (!on_way || collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))))
-            return on_way && (world::fluid_family(f) == world::fluid::kLavaFamily ? how.in_lava : how.in_water);
+            if (world::is_water(f) || world::is_lava(f)) return on_way && (world::is_water(f) ? how.in_water : how.in_lava);
         return free;
     };
     if (how.careful &&  // BlockPos.betweenClosed(aabbAtDestination.inflate(1.0))
@@ -1663,7 +1667,7 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
     // "if (level().getFluidState(blockPosition()).is(FluidTags.LAVA))": thrown up, and a little sideways.
     if (UNLIKELY(w.wet)) {
         const world::FluidState f = world::fluid_of(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])));
-        if (f && world::fluid_family(f) == world::fluid::kLavaFamily) {
+        if (world::is_lava(f)) {
             const float x0 = random_float(rng), x1 = random_float(rng);
             const float z0 = random_float(rng), z1 = random_float(rng);
             m.vel[0] = static_cast<double>((x0 - x1) * 0.2f);
@@ -2279,7 +2283,8 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
 
 // LivingEntity.travelInFluid, all of it: what travelInWater or travelInLava did, then floatInLiquidWhileRidden(ENTITY_FLOATABLE)
 // - "if (isVehicle() && is(EntityTypeTags.CAN_FLOAT_WHILE_RIDDEN) && isInFluidDeeperThan(getFluidJumpThreshold(), fluidTag))
-// setDeltaMovement(getDeltaMovement().add(0.0, 0.03999999910593033, 0.0))". (#entity_floatable is #water: gen_mobs looks.)
+// setDeltaMovement(getDeltaMovement().add(0.0, 0.03999999910593033, 0.0))". (A data
+// pack may tell #entity_floatable and #water apart: here it is the water that counts, docs/conventions/data-packs.md.)
 void travel_in_a_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     travel_in_fluid(w, k, m, b, s, yaw);
     if (UNLIKELY(k.floats_ridden) && b.water_height > k.jump_threshold)
@@ -2441,7 +2446,7 @@ void travel_alone(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, f
     // "if ((horizontalCollision || jumping) && (onClimbable() || wasInPowderSnow &&
     // PowderSnowBlock.canEntityWalkOnPowderSnow(this))) movement = new Vec3(movement.x, 0.2, movement.z)".
     if (UNLIKELY(climbs || b.was_in_powder_snow) && (b.horizontal_collision || jumping) &&
-        (climbs || (b.was_in_powder_snow && (k.snow_walker || b.leather_boots))))
+        (climbs || (b.was_in_powder_snow && (walks_on_snow(k) || b.leather_boots))))
         m.vel[1] = 0.2;
     double y = m.vel[1];
     // travelInAir: what levitates rises towards a twentieth of a block a tick a level, a fifth of
@@ -2966,7 +2971,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.jump_strength = static_cast<float>(v.jump_strength);
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
-    k.snow_walker |= proto::gen::tag::has(gp::kSnowWalkers, type);
+    k.type = static_cast<u16>(type);
     k.steps = proto::gen::steps::kRows[type].told;
     k.lands = proto::gen::steps::kRows[type].lands;
     const gp::Flight& air = gp::kFlight[type];

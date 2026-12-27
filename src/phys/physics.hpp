@@ -60,6 +60,8 @@
 
 #include "world/collide.hpp"
 
+#include PROTO_GEN_PHYSICS_HPP
+
 namespace phys {
 
 // What physics has to know about the kind of entity it moves: EntityType, and what its class overrides.
@@ -135,7 +137,7 @@ struct Kind {
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
-    bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
+    u16 type = 0;                // ...of what lives: of #powder_snow_walkable_mobs or not (walks_on_snow)
     // AbstractMinecart.getBlockSpeedFactor: with a rail where it is, nothing slows it.
     bool on_wheels = false;
     bool on_rails = false;  // AbstractMinecart.isOnRails(): it takes its steps there without standing on anything
@@ -173,6 +175,11 @@ struct Kind {
     bool buoyant = false;
     float bobs = 0.0f;
 };
+// mob.is(EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS): asked where it counts, for a data pack may change it, and a Kind is made
+// once.
+ALWAYS_INLINE bool walks_on_snow(const Kind& k) {
+    return k.living && proto::gen::tag::has(proto::gen::physics::kSnowWalkers, k.type);
+}
 // AbstractWindCharge.makeBoundingBox: "position.y - 0.15000000596046448" ((double) 0.15f)
 inline constexpr double kWindChargeDown = 0.15000000596046448;
 // Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column

@@ -26,7 +26,8 @@ bool BiomeSources::wanted(const Reading& r) { return r.wants(kLists); }
 BiomeSources::BiomeSources(const Reading& r)
     : r_(r),
       nodes_(std::begin(wg::jar::kClimate), std::end(wg::jar::kClimate)),
-      squares_(std::begin(wg::jar::kBiomeSquares), std::end(wg::jar::kBiomeSquares)) {}
+      squares_(std::begin(wg::jar::kBiomeSquares), std::end(wg::jar::kBiomeSquares)),
+      biomes_(std::begin(wg::jar::kPresetBiomes), std::end(wg::jar::kPresetBiomes)) {}
 
 // MultiNoiseBiomeSourceParameterList.DIRECT_CODEC: the name of a list that is code, and there are two (Preset.BY_NAME).
 void BiomeSources::read_list(Record& its) {
@@ -49,25 +50,23 @@ void BiomeSources::read_all() {
     });
 }
 
-// What a source can come to, each where it is named first: "Collectors.toSet" over collectPossibleBiomes().distinct(), which
-// keeps that order.
-void BiomeSources::possible(std::vector<u16> all, wg::Preset& preset) {
-    biomes_.clear();
+// What a source can come to, each where it is named first: possibleBiomes is "collectPossibleBiomes().distinct()", put into a
+// set that keeps that order. (Which of two biomes stands first is which of their features comes first, and by that what every
+// feature is seeded with: worldgen::FeatureOrder.)
+void BiomeSources::possible(std::span<const u16> all, wg::Preset& preset) {
     base::Bits has;
+    preset.first_biome = static_cast<u32>(biomes_.size());
     for (const u16 biome : all)
         if (!has.has(biome)) has.set(biome), biomes_.push_back(biome);
+    preset.biome_count = static_cast<u16>(biomes_.size() - preset.first_biome);
     const base::BitView set = has;
-    std::vector<u64> words(set.words, set.words + set.count);
-    const u32 count = set.count;
-    preset.biomes = {held_.hold(std::move(words)).data(), count};
+    preset.biomes = {held_.hold(std::vector<u64>(set.words, set.words + set.count)).data(), set.count};
 }
 
 void BiomeSources::of_the_jar(u32 of, wg::Preset& preset) {
-    preset.biome_source = wg::BiomeSource::kMultiNoise, preset.climate_root = wg::jar::kPresets[of].climate_root;
-    // (In the order of the list, which is that of the tree's leaves by no means: the generated rows have it.)
-    std::vector<u16> all;
-    wg::jar::kPresets[of].biomes.each([&](u32 biome) { all.push_back(static_cast<u16>(biome)); });
-    possible(std::move(all), preset);
+    const wg::Preset& its = wg::jar::kPresets[of];
+    preset.biome_source = wg::BiomeSource::kMultiNoise, preset.climate_root = its.climate_root;
+    preset.biomes = its.biomes, preset.first_biome = its.first_biome, preset.biome_count = its.biome_count;
 }
 
 bool BiomeSources::of_the_list(std::string_view name, wg::Preset& preset, std::string& why) {
@@ -119,7 +118,7 @@ bool BiomeSources::climate(Record& in, yyjson_val* json, wg::Preset& preset) {
     const u32 root = worldgen::append_climate_tree(points, nodes_, why);
     if (root == ~0u) return in.no(std::move(why));
     preset.biome_source = wg::BiomeSource::kMultiNoise, preset.climate_root = static_cast<u16>(root);
-    possible(std::move(biomes), preset);
+    possible(biomes, preset);
     return true;
 }
 
@@ -139,7 +138,7 @@ bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) 
             preset.biome_source = wg::BiomeSource::kFixed, preset.first_square = static_cast<u32>(squares_.size()),
             preset.squares = 1;
             squares_.push_back(static_cast<u16>(biome));
-            possible({static_cast<u16>(biome)}, preset);
+            possible(std::span(squares_).last(1), preset);
         }
     } else if (type == "minecraft:checkerboard") {
         const std::vector<u32> biomes = its.entries("biomes", kBiomes);
@@ -152,7 +151,7 @@ bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) 
             preset.squares = static_cast<u16>(biomes.size());
             preset.square_shift = static_cast<u8>((scale + 2) & 31);  // ("quartX >> bitShift", of an int: its low five bits)
             for (const u32 biome : biomes) squares_.push_back(static_cast<u16>(biome));
-            possible({squares_.end() - static_cast<isize>(biomes.size()), squares_.end()}, preset);
+            possible(std::span(squares_).last(biomes.size()), preset);
         }
     } else if (type == "minecraft:the_end") {
         preset.biome_source = wg::BiomeSource::kTheEnd;
@@ -163,7 +162,7 @@ bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) 
             if (biome == Numbers::kNone) its.no("Can't access registry element: " + std::string(name));
             biomes.push_back(static_cast<u16>(biome));
         }
-        if (its.good()) possible(std::move(biomes), preset);
+        if (its.good()) possible(biomes, preset);
     } else if (type == "minecraft:multi_noise") {
         // "Codec.mapEither(DIRECT_CODEC, PRESET_CODEC)": a list that can be read, or else the name of one.
         yyjson_val* const biomes = its.look("biomes").json;
@@ -197,6 +196,7 @@ bool BiomeSources::source(Record& in, std::string_view key, wg::Preset& preset) 
 void BiomeSources::put(base::LiveRows& rows) {
     rows.take(wg::kClimate, std::move(nodes_));
     rows.take(wg::kBiomeSquares, std::move(squares_));
+    rows.take(wg::kPresetBiomes, std::move(biomes_));
     rows.take_all(std::move(held_));
 }
 

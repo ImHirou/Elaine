@@ -4,6 +4,8 @@
 // made of the same files here has to be the same program - sampler for sampler, cache for cache. (It does not lie there in the
 // same order, and a function that is written out twice is two in the one and one in the other: so they are held against each
 // other from what a world asks for on down.)
+#include <yyjson.h>
+
 #include <bit>
 #include <functional>
 #include <map>
@@ -15,6 +17,7 @@
 #include "server/packs/once.hpp"
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
+#include "worldgen/biomes.hpp"
 
 #include PROTO_GEN_WORLDGEN_HPP
 
@@ -312,4 +315,86 @@ TEST(PackGeneration, OfTheSameFilesInAPackTheSameProgramIsMade) {
             jar.plain_layer = jar.plain_layers = 0;
         expect_same_noise(rows.made_for(wg::kNoises)[at], jar, rows.made_for(wg::kNoiseLayers));
     }
+}
+
+// What a world places is what its biomes say, and which those are is its source's to say, whichever of the four kinds it is: a
+// preset that has no order of its biomes would be a world without a tree in it, and nothing would tell of it.
+TEST_F(PackNumbers, AWorldHasTheFeaturesOfItsBiomesWhicheverSourceTheyComeFrom) {
+    namespace biome = reg::worldgen_biome;
+    constexpr char kPoint[] = R"("parameters":{"temperature":0,"humidity":0,"continentalness":0,"erosion":0,"depth":0,)"
+                              R"("weirdness":0,"offset":0})";
+    const std::vector<u16> nether(wg::jar::kPresetBiomes + wg::jar::kPresets[wg::preset::kNether].first_biome,
+                                  wg::jar::kPresetBiomes + wg::jar::kPresets[wg::preset::kNether].first_biome +
+                                      wg::jar::kPresets[wg::preset::kNether].biome_count);
+    const struct {
+        std::string source;
+        std::vector<u16> biomes;
+    } kSources[] = {
+        {R"({"type":"fixed","biome":"plains"})", {biome::kPlains}},
+        {R"({"type":"checkerboard","biomes":["taiga","desert","taiga","plains"],"scale":1})",
+         {biome::kTaiga, biome::kDesert, biome::kPlains}},
+        {R"({"type":"the_end"})",
+         {biome::kTheEnd, biome::kEndHighlands, biome::kEndMidlands, biome::kSmallEndIslands, biome::kEndBarrens}},
+        {std::string(R"({"type":"multi_noise","biomes":[{"biome":"savanna",)") + kPoint + R"(},{"biome":"plains",)" + kPoint +
+             R"(},{"biome":"savanna",)" + kPoint + R"(},{"biome":"desert",)" + kPoint + "}]}",
+         {biome::kSavanna, biome::kPlains, biome::kDesert}},
+        {R"({"type":"multi_noise","preset":"nether"})", nether},
+    };
+    Strings files = {"minecraft/worldgen/noise/calcite.json={\"first_octave\":-7,\"amplitudes\":[1.0]}"};
+    put("one", files);
+    const auto registries = run({"one"});
+    const Resources all = laid({"one"});
+    const Numbers numbers;
+    Problems problems(all);
+    const Compilation lines;
+    const Reading reading{all, numbers, problems, lines};
+    base::LiveRows rows;
+    Generators made(reading, rows);
+    for (const auto& w : problems.all()) ADD_FAILURE() << w.folder << " " << w.id << ": " << w.what;
+    for (const auto& of : kSources) {
+        const std::string text = "{\"biome_source\":" + of.source + "}";
+        yyjson_doc* const doc = yyjson_read(text.data(), text.size(), 0);
+        ASSERT_NE(doc, nullptr) << text;
+        std::string why;
+        Record in(reading, yyjson_doc_get_root(doc), nbt::Tag{}, why);
+        // (All else is the overworld's: a number of its row that is left standing is found by that.)
+        wg::Preset preset = wg::jar::kPresets[wg::preset::kOverworld];
+        EXPECT_TRUE(made.sources.source(in, "biome_source", preset)) << of.source << ": " << why;
+        made.presets.push_back(preset);
+        yyjson_doc_free(doc);
+    }
+    made.put(rows);
+    base::LiveTables tables;
+    tables.apply(rows.patches());
+    std::string why;
+    EXPECT_TRUE(worldgen::biomes_are_whole(why)) << why;
+    for (usize i = 0; i < std::size(kSources); ++i) {
+        SCOPED_TRACE(kSources[i].source);
+        const wg::Preset& preset = wg::kPresets[wg::preset::kCount + i];
+        const std::span<const u16> its = worldgen::possible_biomes(preset);
+        EXPECT_EQ(std::vector<u16>(its.begin(), its.end()), kSources[i].biomes);
+        base::Bits set;
+        for (const u16 b : kSources[i].biomes) set.set(b);
+        EXPECT_TRUE(preset.biomes == base::BitView(set));
+        worldgen::FeatureOrder order;
+        ASSERT_TRUE(order.make(its, why)) << why;
+        u32 placed = 0;
+        preset.biomes.each([&](u32 b) {
+            for (u32 step = 0; step < worldgen::steps_of(b); ++step) {
+                u32 here = 0;
+                order.of(b, step).each([&](u32) { ++here; });
+                EXPECT_EQ(here, worldgen::features_of(b, step).size()) << biome::kNames[b] << ", step " << step;
+                placed += here;
+            }
+        });
+        EXPECT_GT(placed, 0u);
+    }
+    // ...and whoever forgets to say it is told as the server starts.
+    base::LiveRows forgotten;
+    std::vector<wg::Preset> presets(wg::kPresets.begin(), wg::kPresets.end());
+    presets.back().biome_count = 0;
+    forgotten.take(wg::kPresets, std::move(presets));
+    base::LiveTables over;
+    over.apply(forgotten.patches());
+    EXPECT_FALSE(worldgen::biomes_are_whole(why));
 }

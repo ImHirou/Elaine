@@ -204,6 +204,14 @@ TEST_F(PackTags, ARegistryLeftWithoutAnyKeepsThemAtAReload) {
     put("a", {R"(x/tags/fluid/t.json={"values":["water"]})"});
     last.tags = read({"a"});
     EXPECT_EQ(read({"none"}, true), last.tags);
+    // ...and the only ones it ever had when the pack that brought them goes: the jar has none of effects, and has of fluids.
+    put("b", {R"(x/tags/mob_effect/t.json={"values":["speed"]})", R"(x/tags/fluid/t.json={"values":["water"]})"});
+    last.tags = read({"b"});
+    const Made off = read({}, true);
+    EXPECT_EQ(of(off, "minecraft:mob_effect", "x:t"), Strings{"minecraft:speed"});
+    EXPECT_EQ(of(off, "minecraft:fluid", "x:t"), Strings{"(none)"});
+    last.tags = off;
+    EXPECT_EQ(read({}, true), off);
 }
 
 // What a client is told: every registry's that it knows, a pack's among them - and nothing of those it does not.

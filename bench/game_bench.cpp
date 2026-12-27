@@ -126,7 +126,7 @@ void crowded_benchmarks(u32 rows, const char* name) {
     item::use_recipes(&packs);
     ItemStack full[9];
     for (u32 k = 0; k < 9; ++k) full[k] = ItemStack(kItems[k == 8 ? 7 : k], 1);
-    bench(name, 1e-3, "K/s", [&] { g_sink = item::craft(full, 3, 3).item(); });
+    bench(name, 1e3, "K/s", [&] { g_sink = item::craft(full, 3, 3).item(); });
     item::use_recipes(nullptr);
 }
 

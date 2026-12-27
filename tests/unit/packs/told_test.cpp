@@ -3,6 +3,7 @@
 // readers it was built with: pictures, wolves, enchantments.
 #include <algorithm>
 #include <map>
+#include <numeric>
 
 #include "item/components.hpp"
 #include "item/stations.hpp"
@@ -344,4 +345,29 @@ TEST(PackEnchantments, OfTheSameFilesInAPackAreTheSameRows) {
                                   reg::enchantment::kNames));
     EXPECT_TRUE(oracle::same_rows(oracle::of_the_pack(made.rows.made_for(gen::recipe::kEnchantmentMinCost)),
                                   gen::recipe::jar::kEnchantmentMinCost, reg::enchantment::kNames));
+}
+
+// What no client would take is said, and is nobody's: a pack of a few hundred kilobytes whose tags name one another makes a
+// packet of more than a frame may hold - as the server starts, and at a reload, which then has failed (Keeper::read: "What there
+// was is kept").
+TEST(ConfigBurst, TagsThatAreMoreThanAPacketHoldsAreRefused) {
+    const proto::Tags& jars = proto::Tags::of_the_jar();
+    const std::vector<proto::Tags::Registry> all = jars.all();
+    std::vector<u32> every(gen::item::kCount);
+    std::iota(every.begin(), every.end(), 0u);
+    const auto with = [&](u32 n) {
+        std::vector<proto::Tags::Registry> some = all;
+        auto& of = std::ranges::find(some, std::string_view("minecraft:item"), &proto::Tags::Registry::key)->tags;
+        for (u32 i = 0; i < n; ++i) of.push_back({"x:" + std::to_string(i), every});
+        return proto::Tags(std::move(some));
+    };
+    for (const i32 threshold : {-1, 256}) {
+        base::ByteBuf out;
+        std::string err;
+        const proto::Tags few = with(4), many = with(8192);
+        EXPECT_TRUE(proto::build_config_burst(out, threshold, {}, &few, err)) << err;
+        out.clear();
+        EXPECT_FALSE(proto::build_config_burst(out, threshold, {}, &many, err));
+        EXPECT_FALSE(err.empty());
+    }
 }

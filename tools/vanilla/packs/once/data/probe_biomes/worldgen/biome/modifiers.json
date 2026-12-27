@@ -1,0 +1,137 @@
+{
+  "has_precipitation": true,
+  "temperature": 0.5,
+  "downfall": 0.25,
+  "effects": {
+    "water_color": "#000000",
+    "grass_color_modifier": "none"
+  },
+  "carvers": [
+    "cave"
+  ],
+  "features": [
+    [
+      "ice_spike",
+      "blue_ice"
+    ]
+  ],
+  "temperature_modifier": "none",
+  "attributes": {
+    "visual/fog_color": {
+      "modifier": "alpha_blend",
+      "argument": "#80ffffff"
+    },
+    "visual/water_fog_color": {
+      "modifier": "add",
+      "argument": "#010203"
+    },
+    "visual/sky_color": {
+      "modifier": "multiply",
+      "argument": "#808080"
+    },
+    "visual/night_vision_color": {
+      "modifier": "subtract",
+      "argument": "#010101"
+    },
+    "visual/ambient_light_color": {
+      "modifier": "blend_to_gray",
+      "argument": {
+        "brightness": 0.5,
+        "factor": 1
+      }
+    },
+    "visual/block_light_tint": {
+      "modifier": "override",
+      "argument": 255
+    },
+    "visual/cloud_color": {
+      "modifier": "multiply",
+      "argument": "#40808080"
+    },
+    "visual/sunrise_sunset_color": {
+      "modifier": "add",
+      "argument": "#101010"
+    },
+    "visual/fog_end_distance": {
+      "modifier": "multiply",
+      "argument": -0.5
+    },
+    "visual/fog_start_distance": {
+      "modifier": "alpha_blend",
+      "argument": {
+        "value": 3,
+        "alpha": 0.5
+      }
+    },
+    "visual/cloud_height": {
+      "modifier": "alpha_blend",
+      "argument": {
+        "value": 3
+      }
+    },
+    "visual/water_fog_end_distance": {
+      "modifier": "alpha_blend",
+      "argument": 7
+    },
+    "visual/star_brightness": {
+      "modifier": "maximum",
+      "argument": 0.5
+    },
+    "visual/sun_angle": {
+      "modifier": "minimum",
+      "argument": 30
+    },
+    "visual/moon_angle": {
+      "modifier": "override",
+      "argument": 30
+    },
+    "visual/ambient_particles": {
+      "modifier": "append",
+      "argument": [
+        {
+          "particle": {
+            "type": "ash"
+          },
+          "probability": 0.5
+        }
+      ]
+    },
+    "audio/background_music": {
+      "modifier": "override",
+      "argument": {
+        "default": {
+          "sound": "music.game",
+          "min_delay": 1,
+          "max_delay": 2
+        }
+      }
+    },
+    "audio/firefly_bush_sounds": {
+      "modifier": "xor",
+      "argument": true
+    },
+    "gameplay/water_evaporates": {
+      "modifier": "nand",
+      "argument": false
+    },
+    "gameplay/piglins_zombify": {
+      "modifier": "override",
+      "argument": true
+    },
+    "gameplay/snow_golem_melts": {
+      "modifier": "xor",
+      "argument": true
+    },
+    "gameplay/natural_mob_spawns": {
+      "modifier": "overlay",
+      "argument": {
+        "spawns_by_category": {},
+        "spawn_costs": {}
+      }
+    },
+    "gameplay/creature_world_gen_spawn_probability": {
+      "modifier": "add",
+      "argument": 0.25
+    }
+  }
+}

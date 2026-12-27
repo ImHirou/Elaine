@@ -12,6 +12,7 @@
 #include "server/packs/read/generation.hpp"
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
+#include "server/packs/read/spawns.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -41,11 +42,11 @@ constexpr Kind kKinds[] = {
     {"function", ".mcfunction", When::kReload, &read_functions},
     // RegistryDataLoader.WORLD_REGISTRIES, in its order
     of_the_world("dimension_type"),
-    of_the_world("worldgen/biome"),
     once("chat_type", &read_chat_types),
     of_the_world("worldgen/carver"),
     of_the_world("worldgen/feature"),
     of_the_world("worldgen/placed_feature"),
+    of_the_world("worldgen/biome", &read_biomes),  // (vanilla's second; here behind what it names: read/world.hpp)
     of_the_world("worldgen/structure"),
     of_the_world("worldgen/structure_set"),
     of_the_world("worldgen/processor_list"),
@@ -180,6 +181,7 @@ void read_kinds(const Reading& r, Once& out) {
     call(&Kind::once, r, out);
     if (out.sounds) out.sounds->put(out.rows);
     if (out.generators) out.generators->put(out.rows), out.generators.reset();  // (it reads by `r`, which ends here)
+    if (out.spawns) out.spawns->put(out.rows);
 }
 
 }  // namespace server::packs

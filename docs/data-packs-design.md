@@ -335,7 +335,7 @@ the rows by the oracle of P5 anyway.
 - **Physics' materials:** neither a `u16` nor a 33rd: what a tag says of a block has left the material (`physics::kTagged[state]`, a byte), and `physics::kState` is a constant again. Who asks for a fence, a ladder, a cobweb has one load where there were two; the collision loop, which asks for none, is what it was.
 - **Tags that were one come apart**: each is asked where vanilla asks it. That, not the tables, was most of the work: some hundred and fifty places, of which a third asked a class where vanilla asks a tag.
 - **Item facts** that a tag's name stands in (`repairable`, `damage_resistant`, a tool's rules, whom gear fits) are sets and copies like all else.
-- **Loaded chunks:** masks and random ticks as designed, by a number a state (`world::StateTables`) instead of a list a reload: a chunk that has seen no reload for a while asks once. The heightmaps are left as they are: vanilla keeps a chunk's, and they right themselves with the next change in a column.
+- **Loaded chunks:** masks and random ticks as designed, by a number a state (`world::StateTables`) instead of a list a reload: a chunk that has seen no reload for a while asks once. The heightmaps of a loaded chunk are left as they are, as vanilla leaves them (of one that is read from the disk they are made again: we keep none there), and they right themselves with the next change in a column.
 - **What is read once and becomes rows** (variants, the sulfur cube's archetypes) is read a second time from what was kept of its files, by the tags of now. (`with_tags`, what the trees have, would have been a second reader for each.)
 - **World generation keeps the tags it started with** until the server is started again (4.2): what it shares with the game of the tables that a tag has a part in it reads from `world::start_tables`.
 
@@ -543,7 +543,7 @@ P0 ground ──┬── P1 tags ──────┬── P2 recipes   P3 ad
 | `proto/tags.hpp`: the tags of every registry by name; `tag::block::k...` | P1 and all | built: `read_tags` |
 | `Library::tables`: what a reload changes of the program's tables | P0, P1 | built: put in place by the switch, made by `tag_tables.cpp` |
 | `Once::rows`: the rows of world generation's tables, by a base each | W0 and W1, W3 to W6 | each adds rows to its own tables only |
-| `worldgen/biomes.hpp`: a row a biome: climate, features, carvers, spawns, attributes, the client's tag | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
+| `worldgen/biomes.hpp` (climate, features, carvers, their order), `packs/attributes.hpp`, `packs/read/world.hpp` (what a reader of `worldgen/` has of another): built | W3 owns; W4 reads the carvers, W6 the attributes, P6 sends the tag, P5 and P3 name biomes | read as one file by W3 |
 | `loot`'s evaluator (`loot_context.hpp`, `predicates.hpp`) | P3, P5 | used, not changed; what is missing is asked of whoever holds `loot` |
 | `worldgen::LooseTemplate` and `server/structures.hpp` | W1, W2, `game-tests.md` | W1 owns the type; structure blocks and tests write and save templates; W2 changes the tag before either reads it |
 | `game.hpp`, `kinds.cpp`, `gen.py`, the generator of `registries.hpp` | nobody | a package that needs an edit there makes it as small as it can be |
@@ -662,7 +662,7 @@ Sizes are lines of C++ and Python without tests, which are half as much again. "
   `/place template` on both servers, each block and tag. It is also what an import of an older world would need, and what a stack in a pack's old NBT needs; those are not
   part of it.
 
-**W3 Features and biomes** · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
+**W3 Features and biomes** · **biomes built** (`docs/conventions/data-packs.md`, "Biomes") · 3500 · risk high (size); two pieces of work, features and biomes, if the seam `biomes.hpp` is written first
 - *Scope.* 58 features, 18 placement modifiers, 10 state providers, 16 block predicates, 10 rule tests to rows; `FeatureSorter`, its cycles named as vanilla names them;
   what stands where (4.4); biomes: climate, carvers, features, spawns and costs, effects, attributes, the client's tag; growers, bone meal and `/place feature` by the new
   rows; spawns of any type that has a mind.

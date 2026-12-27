@@ -228,10 +228,12 @@ TEST(PackGoneTags, WhatAStackHas) {
              return has;
          }},
         {"RemoveStatusEffectsConsumeEffect.apply: effects.iterator()", Use::kWalked,
-         [](bool) {
-             const item::ItemStack meal = stack_bytes::stack(
-                 "{id:stick,components:{consumable:{on_consume_effects:[{type:remove_effects,effects:'#x:mine'}]}}}");
-             item::ConsumeEffects all = item::edible_of(meal).effects;
+         [meal = std::make_shared<item::ItemStack>()](bool again) {
+             // (Somebody has it when the tag goes: none can be read from then on.)
+             if (!again)
+                 *meal = stack_bytes::stack(
+                     "{id:stick,components:{consumable:{on_consume_effects:[{type:remove_effects,effects:'#x:mine'}]}}}");
+             item::ConsumeEffects all = item::edible_of(*meal).effects;
              item::ConsumeEffect one;
              std::vector<item::EffectInstance> room;
              EXPECT_TRUE(all.next(one, room));

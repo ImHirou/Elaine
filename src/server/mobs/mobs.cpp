@@ -311,9 +311,9 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     // CollisionContext.of(mob), of what a block asks of it (phys: who_of).
     s.who.somebody = true;
     s.who.bottom = s.y;
-    s.who.snow = mv.body.fall_distance > 2.5                 ? world::Who::kSnowFalling
-                 : kind.snow_walker || mv.body.leather_boots ? world::Who::kSnowAbove
-                                                             : world::Who::kSnowNone;
+    s.who.snow = mv.body.fall_distance > 2.5                          ? world::Who::kSnowFalling
+                 : phys::walks_on_snow(kind) || mv.body.leather_boots ? world::Who::kSnowAbove
+                                                                      : world::Who::kSnowNone;
     s.who.lava = kind.lava_walker;
     s.max_head_x = mob.max_head_x, s.max_head_y = mob.max_head_y, s.head_rot_speed = mob.head_rot_speed;
     // Armadillo.getMaxHeadYRot: "isScared() ? 0 : 32"

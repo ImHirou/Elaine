@@ -1,0 +1,7 @@
+{
+  "pack": {
+    "description": "Biomes with elements that are none, which vanilla passes over with a line in its log (Codec.promotePartial): beside `once`, for `compare.py records_probe -k biomes_`",
+    "min_format": 121,
+    "max_format": 121
+  }
+}

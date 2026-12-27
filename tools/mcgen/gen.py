@@ -44,6 +44,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   loot_data.hpp       which of the jar's loot tables a block's and an entity type's are (gen_loot_data.py)
   vanilla_pack.hpp    the jar's own data pack as files (vanilla_pack.deflate), for who lays a world's packs over it
                       (gen_vanilla_pack.py)
+  biomes.hpp          the attributes of a place, and what a biome says of those the game asks (gen_biomes.py)
   raids.hpp           a raid's waves and who comes with them, who leads, where raids and patrols can be (gen_raids.py)
   upgrade.hpp         what the jar's data fixes have as tables: templates of older versions (gen_upgrade.py)
   steps.hpp           what is heard of an entity type as it walks and swims (gen_steps.py)
@@ -82,6 +83,7 @@ import worldgen
 import gen_advancements
 import check_criteria
 import gen_attributes
+import gen_biomes
 import gen_combat
 import gen_damage
 import gen_effects
@@ -1425,6 +1427,11 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         fluid_amount.append(fs["amount"])
         fluid_flags.append((fsbit["kIsSource"] if fs["source"] else 0) | (fsbit["kIsFalling"] if falling else 0))
         fluid_legacy.append(fs["legacy_block"])
+    # What vanilla asks of #water and #lava the port asks of these flags (world::is_water, is_lava), what it asks of a fluid's class of its family
+    # (Fluid.isSame, entityInside): a pack may tell the two apart. In the jar they are one - else a place that asks the wrong one shows.
+    for k, tag in enumerate(("water", "lava")):
+        if set(tags._members("fluid", tag)) != {fluid_ids[f] for f, fam in family_of.items() if fam == k}:
+            die(f"#{tag} of fluids is not the family of minecraft:{tag} any more: hold every fluid_family and is_{tag} against the jar again")
     tags.table("fluid::kFlags", len(fluid_states), of="fluid_state")
     for flag, tag in (("kInWater", "water"), ("kInLava", "lava"), ("kFloatable", "entity_floatable")):
         for i, f in enumerate(tags.column("fluid::kFlags", fsbit[flag], [("fluid", tag, fsbit[flag]), (None, None, 0)], {"fluid": fluid_type})):
@@ -2657,20 +2664,11 @@ namespace proto::gen {
     for b in ext_blocks:
         f = sum(one for one, those in fire_flags if those[b["id"]])
         meal_table.append(f"    {{{ignite.get(b['name'], 0)}, {burn.get(b['name'], 0)}, {f}}},  // {b['name'].split(':', 1)[1]}\n")
-    # EnvironmentAttributes.INCREASED_FIRE_BURNOUT: a biome's (asked of the cell of four blocks the fire is in).
-    burnout = []
-    for i, biome in enumerate(biome_names):
-        attributes = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{biome.split(':', 1)[-1]}.json")).get("attributes", {})
-        value = attributes.get("minecraft:gameplay/increased_fire_burnout", False)
-        if not isinstance(value, bool):
-            die(f"biome {biome}: increased_fire_burnout is {value!r}, not a plain boolean")
-        if value:
-            burnout.append(i)
-    if not burnout:
-        die("no biome has gameplay/increased_fire_burnout: read FireBlock.tick again")
-    meal_table.append("};\n// The biomes whose gameplay/increased_fire_burnout is true: a fire there burns out sooner and spreads less.\n"
-                      f"inline constexpr unsigned short kBurnoutBiomes[{len(burnout)}] = {{" + ", ".join(map(str, burnout)) +
-                      "};\n}  // namespace fire\n\n")
+    # EnvironmentAttributes.INCREASED_FIRE_BURNOUT, by which a fire burns out sooner and spreads less, is a biome's (gen_biomes.py).
+    if any(b"increased_fire_burnout" in vanilla.zip.read(n) for n in vanilla.zip.namelist()
+           if n.startswith(("data/minecraft/dimension_type/", "data/minecraft/timeline/")) and n.endswith(".json")):
+        die("a dimension type or a timeline says something of gameplay/increased_fire_burnout: read FireBlock.tick again")
+    meal_table.append("};\n}  // namespace fire\n\n")
     # SculkSpreader, SculkBlock, SculkVeinBlock (server/blocks/sculk.cpp): the tags a charge asks, as block ids, and what
     # grows on sculk - a sensor, a shrieker that summons nothing - dry and in water.
     grown = {}
@@ -3002,7 +3000,7 @@ struct Type {
     // bed's is, its BlockInfo::alt[0] says)
     unsigned short bed_rules[2];
     // EnvironmentAttributes.SNOW_GOLEM_MELTS of the dimension: a snow golem here melts (a biome that says yes says it
-    // too: gen::mobs::kSnowGolemMeltsBiomes)
+    // too: environment::kSays)
     bool snow_golem_melts;
     // DimensionType.hasFixedTime ("has_fixed_time", false where it is not said): Level.isBrightOutside is never true
     // here, nor isDarkOutside - whatever the overworld's sky does
@@ -4003,6 +4001,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
     tables["trials.hpp"] = gen_trials.emit(hdr, version, data, static_regs)
+    tables["biomes.hpp"] = gen_biomes.emit(hdr, version, static_regs, data)
     tables["raids.hpp"] = gen_raids.emit(hdr, version, game, data, static_regs)
     tables["upgrade.hpp"] = gen_upgrade.emit(hdr, version)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}

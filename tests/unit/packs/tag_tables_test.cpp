@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "entity/variant_choice.hpp"
+#include "proto/frame.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/registries.hpp"
 #include "proto/tags.hpp"
@@ -21,6 +22,8 @@
 #include "server/packs/standstill.hpp"
 #include "world/block.hpp"
 #include "world/chunk.hpp"
+#include "world/dimension.hpp"
+#include "world/generator.hpp"
 
 #include PROTO_GEN_COMBAT_HPP
 #include PROTO_GEN_DAMAGE_HPP
@@ -320,4 +323,115 @@ TEST(PackTagTables, WhatIsReadOnceGoesByThem) {
     ASSERT_EQ(gone.size(), 1u);
     const With with(std::make_shared<const Tags>(all, gone));
     EXPECT_EQ(coat(reg::worldgen_biome::kSnowyPlains), reg::cow_variant::kTemperate);
+}
+
+// ...and what is made anew of it, section by section, is what all of it would be, whatever the tags come to hold: against the
+// long way, with chunks of all that has something to do with a tag.
+TEST(PackTagTables, WhatIsMadeAnewOfAChunkIsWhatAllOfItWouldBe) {
+    std::mt19937 draw(9);
+    constexpr u32 kPalette[] = {blk::kAir,         blk::kGrassBlock, blk::kDirt,     blk::kStone,          blk::kSnow,
+                                blk::kWater,       blk::kLava,       blk::kFire,     blk::kKelp,           blk::kNetherrack,
+                                blk::kMycelium,    blk::kLadder,     blk::kCobweb,   blk::kWarpedNylium,   blk::kAir,
+                                blk::kCopperBlock, blk::kVine,       blk::kCampfire, blk::kSweetBerryBush, blk::kPointedDripstone,
+                                blk::kAir,         blk::kAir};
+    const auto shuffled = [&] {
+        return changed([&](std::vector<Tags::Registry>& all) {
+            for (const std::string_view key : {kBlock, std::string_view("minecraft:fluid")})
+                for (Tags::Tag& t : of(all, key)) {
+                    std::erase_if(t.members, [&](u32) { return draw() % 3 == 0; });
+                    if (draw() % 2 == 0)
+                        t.members.push_back(key == kBlock ? block(kPalette[draw() % std::size(kPalette)]) : 1 + draw() % 4);
+                    std::ranges::sort(t.members), t.members.erase(std::ranges::unique(t.members).begin(), t.members.end());
+                }
+        });
+    };
+    world::SectionAllocator alloc;
+    InForce tables;
+    for (u32 round = 0; round < 24; ++round) {
+        auto c = std::make_unique<world::Chunk>();
+        c->sections_count = 5;
+        for (u32 si = 0; si < c->sections_count; ++si) {
+            std::vector<BlockState> states(world::Section::kVolume);
+            const u32 kinds = 1 + draw() % 6;
+            u32 of_these[6];
+            for (u32& k : of_these) k = kPalette[draw() % std::size(kPalette)];
+            for (BlockState& s : states) s = static_cast<BlockState>(of_these[draw() % kinds]);
+            c->sections[si].assign(alloc, states.data());
+        }
+        c->facts_by = world::state_tables.number;
+        world::count_random_ticks(*c), world::fill_section_masks(*c);
+        const auto facts = [&] {
+            std::vector<u32> out{c->large_sections,  c->entity_sections,  c->fall_sections,   c->danger_sections,
+                                 c->poi_sections,    c->ticking_sections, c->always_sections, c->dying_sections,
+                                 c->target_sections, c->filled_sections,  c->fluid_sections};
+            for (u32 si = 0; si < c->sections_count; ++si)
+                for (const u32 n : {c->random[si].always, c->random[si].dying, c->random[si].targets}) out.push_back(n);
+            return out;
+        };
+        for (u32 reload = 0; reload < 3; ++reload) {
+            const auto tags = shuffled();
+            tables.put(reload == 2 ? nullptr : tables_of(tags.get(), nullptr));
+            world::renew_facts(*c);
+            const std::vector<u32> made = facts();
+            world::count_random_ticks(*c), world::fill_section_masks(*c);
+            EXPECT_EQ(made, facts()) << "round " << round << ", reload " << reload;
+        }
+        for (world::Section& s : c->sections) s.release(alloc);
+    }
+}
+
+// A chunk that a worker read by the tables of before, and that the game takes in when they are others already: `pump` has time
+// for one of two, and there is a reload before it comes to the other.
+TEST(PackTagTables, AChunkThatIsOnItsWayFollows) {
+    world::FlatGenerator gen(-64, 24, world::FlatGenerator::default_layers(), 39);
+    world::Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.request(0, 0), dim.request(1, 0);
+    for (u64 tick = 1; tick < 100 && !dim.find(0, 0) && !dim.find(1, 0); ++tick) dim.pump(tick, 1);  // (a deadline long past)
+    const world::Chunk *first = dim.find(0, 0), *second = dim.find(1, 0);
+    ASSERT_TRUE((first != nullptr) != (second != nullptr)) << "one of them is in the world, and one waits";
+    const u32 bedrock = block(blk::kBedrock);
+    const auto tags = changed([&](std::vector<Tags::Registry>& all) {
+        one(all, kBlock, "minecraft:fall_damage_resetting").members.push_back(bedrock);
+    });
+    InForce tables;
+    tables.put(tables_of(tags.get(), nullptr));
+    dim.follow_state_tables();  // (the one that is there; as Game::Packs::take_over)
+    dim.pump(100);
+    first = dim.find(0, 0), second = dim.find(1, 0);
+    ASSERT_TRUE(first && second);
+    EXPECT_NE(first->fall_sections, 0u);
+    EXPECT_EQ(second->fall_sections, first->fall_sections);
+}
+
+// What is generated goes by the tables of the start, however often they are changed behind it (AGENTS.md, rule 12: a chunk is a
+// function of the seed): what a fence and a wall join, and of which biomes an animal is.
+TEST(PackTagTables, WhatIsGeneratedGoesByTheStart) {
+    const struct Kept {
+        world::StartTables was = world::start_tables;
+        ~Kept() { world::start_tables = was; }
+    } kept;
+    const auto joins = [](const u8* table) { return std::vector<u8>(table, table + world::state::kCount); };
+    const auto start = changed([](std::vector<Tags::Registry>& all) {
+        one(all, kBlock, "minecraft:walls").members.push_back(block(blk::kStone));
+        one(all, "minecraft:worldgen/biome", "minecraft:spawns_cold_variant_farm_animals").members = {
+            proto::reg::worldgen_biome::kPlains};
+    });
+    const auto later = changed([](std::vector<Tags::Registry>& all) {
+        one(all, kBlock, "minecraft:walls").members.clear();
+        one(all, kBlock, "minecraft:fences").members.clear();
+        one(all, kBlock, "minecraft:wall_post_override").members.clear();
+        one(all, "minecraft:worldgen/biome", "minecraft:spawns_cold_variant_farm_animals").members.clear();
+    });
+    InForce tables;
+    tables.put(tables_of(start.get(), nullptr)), tables.started();
+    const std::vector<u8> connect = joins(world::state::kConnect), above = joins(world::state::kWallAbove);
+    EXPECT_TRUE(connect[blk::kStone] & world::state::kConnectWall);
+    for (u32 reload = 0; reload < 3; ++reload) {
+        tables.put(reload == 1 ? nullptr : tables_of(later.get(), nullptr));
+        EXPECT_NE(joins(world::state::kConnect), connect);
+        EXPECT_EQ(joins(world::start_tables.connect), connect) << "reload " << reload;
+        EXPECT_EQ(joins(world::start_tables.wall_above), above) << "reload " << reload;
+        EXPECT_TRUE(world::start_tables.has(gen::mobs::kColdBiomes, proto::reg::worldgen_biome::kPlains));
+        EXPECT_FALSE(tag::has(gen::mobs::kColdBiomes, proto::reg::worldgen_biome::kPlains));
+    }
 }

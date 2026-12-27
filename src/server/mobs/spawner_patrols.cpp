@@ -3,13 +3,12 @@
 // minutes of the overworld's, by day and one time in five, a patrol comes over the land two or three chunks off somebody - as
 // many as the place is hard, and one, whose first leads. What it does from there on is its goals' (goals_raid.cpp;
 // docs/conventions/raids.md).
-#include <algorithm>
 #include <cmath>
-#include <iterator>
 
 #include "server/mobs/goals.hpp"
 #include "server/mobs/spawning.hpp"
 
+#include PROTO_GEN_BIOMES_HPP
 #include PROTO_GEN_RAIDS_HPP
 
 namespace server {
@@ -26,9 +25,8 @@ constexpr u32 kPatroller = entity_type::kPillager;
 // and not in the first five days of the overworld's clock.
 bool Game::patrols_come_to(BlockPos pos) const {
     if (raids::kPatrolsWait[dim_.type] && clocks_[reg::world_clock::kOverworld].total_ticks < raids::kPatrolsFrom) return false;
-    const u16 biome = noise_biome_at(pos.x, pos.y, pos.z);
-    return std::find(std::begin(raids::kNoPatrolBiomes), std::end(raids::kNoPatrolBiomes), biome) ==
-           std::end(raids::kNoPatrolBiomes);
+    namespace environment = proto::gen::environment;
+    return environment::says(noise_biome_at(pos.x, pos.y, pos.z), environment::kAsksCanPillagerPatrolSpawn, true);
 }
 
 // PatrolSpawner.tick. `enemies`: spawnEnemies.

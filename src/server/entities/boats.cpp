@@ -501,10 +501,7 @@ Game::Used Game::use_boat(u32 pi, const ItemStack& held, u32 hand) {
 // BoatDispenseItemBehavior.execute: beside the dispenser at `pos`, a boat's half width off its face - in the water before it, a
 // block up; or over the water below that, where nothing is before it. False: it is dropped as an item is.
 bool Game::dispense_boat(BlockPos pos, u32 facing, const ItemStack& stack) {
-    const auto water = [&](i32 x, i32 y, i32 z) {
-        const world::FluidState f = world::fluid_of(world_.block(x, y, z));
-        return f && world::fluid_family(f) == world::fluid::kWaterFamily;
-    };
+    const auto water = [&](i32 x, i32 y, i32 z) { return world::holds_water(world_.block(x, y, z)); };
     const u32 type = boat_of(stack.item());
     const i32 x = pos.x + world::kStepX[facing], y = pos.y + world::kStepY[facing], z = pos.z + world::kStepZ[facing];
     double up;

@@ -129,7 +129,10 @@ TEST(WorldgenRows, BiomesMayHaveNumbersBeyondTwoWords) {
             rows.hold(std::vector<u64>(base::BitView(all).words, base::BitView(all).words + base::BitView(all).count));
         return {its.data(), static_cast<u32>(its.size())};
     };
-    by_biome(wg::kBiomeTemperature), by_biome(ft::kBiomeMeal), by_biome(ft::kBiomeFeatures);
+    by_biome(wg::kBiomeTemperature), by_biome(ft::kBiomeSteps), by_biome(wg::kBiomeCarvers);
+    auto possible = copied(wg::kPresetBiomes);
+    for (u16& b : possible) b = static_cast<u16>(moved(b));
+    rows.take(wg::kPresetBiomes, std::move(possible));
     auto climate = copied(wg::kClimate);
     for (wg::ClimateNode& n : climate)
         if (n.children == 0) n.first = static_cast<u16>(moved(n.first));
@@ -146,8 +149,8 @@ TEST(WorldgenRows, BiomesMayHaveNumbersBeyondTwoWords) {
     auto sets = copied(st::kSets);
     for (st::Set& s : sets) s.preferred = set_of(s.preferred);
     rows.take(st::kSets, std::move(sets));
-    for (base::Rows<u64>* tag : {&st::kMineshaftBlocking, &st::kMoreFrequentDrowned, &st::kCoralNautilus,
-                                 &st::kMonumentSurrounding, &st::kWaterOnMapOutlines}) {
+    for (base::Rows<u64>* tag :
+         {&st::kMineshaftBlocking, &st::kMoreFrequentDrowned, &st::kCoralNautilus, &st::kMonumentSurrounding}) {
         const base::BitView all = set_of(*tag);
         rows.take(*tag, std::vector<u64>(all.words, all.words + all.count));
     }
