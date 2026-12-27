@@ -7,10 +7,13 @@
 #include <cmath>
 #include <limits>
 
+#include "item/combat.hpp"
+#include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "item/patched.hpp"
 #include "item/using.hpp"
 #include "server/items/food.hpp"
+#include "server/mobs/pickup.hpp"
 #include "stack_bytes.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
@@ -304,6 +307,116 @@ TEST(PatchedConsumable, NoFoodLeavesAPlayerWithNonsense) {
     EXPECT_EQ(f.saturation, 12.0f);
     server::food_add(f, 0, -kInf);
     EXPECT_EQ(f.saturation, 0.0f);
+}
+
+// ---------------------------------------------------------------------------- equippable
+
+namespace equip = item::equip;
+namespace et = proto::gen::entity_type;
+
+// Equippable.STREAM_CODEC. `slot`: EquipmentSlot.getId, which is not its ordinal: 5 is the off hand, 4 the head.
+Bytes equippable(u32 slot, const Bytes& heard, const Bytes& look, const Bytes& eyes, const Bytes& whom, const Bytes& five,
+                 const Bytes& shorn) {
+    return vi(slot) + heard + look + eyes + whom + five + shorn;
+}
+const Bytes kNone = {0}, kGeneric = vi(sound::kItemArmorEquipGeneric + 1), kSnip = vi(sound::kItemShearsSnip + 1);
+
+TEST(PatchedEquippable, AClientsBytes) {
+    const Bytes plain = equippable(4, kGeneric, kNone, kNone, kNone, {1, 1, 1, 0, 0}, kSnip);
+    expect_kept(comp::kEquippable, plain, plain);
+    const Bytes all =
+        equippable(6, vi(0) + str("my:clink") + Bytes{0}, Bytes{1} + str("my:look"), Bytes{1} + str("my:eyes"),
+                   Bytes{1} + vi(3) + vi(et::kPig) + vi(et::kPlayer), {0, 0, 0, 1, 1}, vi(0) + str("a:b") + Bytes{1} + f32(2.0f));
+    expect_kept(comp::kEquippable, all, all);
+    const Bytes tagged =
+        equippable(7, kGeneric, kNone, kNone, Bytes{1} + vi(0) + str("minecraft:can_equip_saddle"), {1, 1, 1, 0, 0}, kSnip);
+    expect_kept(comp::kEquippable, tagged, tagged);
+    // A slot that is none is the first (ByIdMap ... ZERO); a flag is one whatever it says.
+    expect_kept(comp::kEquippable, equippable(8, kGeneric, kNone, kNone, kNone, {9, 1, 1, 0, 0}, kSnip),
+                equippable(0, kGeneric, kNone, kNone, kNone, {1, 1, 1, 0, 0}, kSnip));
+    EXPECT_EQ(kept(comp::kEquippable, equippable(4, kGeneric, Bytes{1} + str("Not An Id"), kNone, kNone, {1, 1, 1, 0, 0}, kSnip))
+                  .verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(
+        kept(comp::kEquippable, equippable(4, kGeneric, kNone, kNone, Bytes{1} + vi(2) + vi(et::kCount), {1, 1, 1, 0, 0}, kSnip))
+            .verdict,
+        Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kEquippable,
+                   equippable(4, kGeneric, kNone, kNone, Bytes{1} + vi(0) + str("minecraft:none"), {1, 1, 1, 0, 0}, kSnip))
+                  .verdict,
+              Verdict::kMalformed);
+    EXPECT_EQ(kept(comp::kEquippable, equippable(4, kGeneric, kNone, kNone, kNone, {1, 1, 1, 0, 0}, {})).verdict,
+              Verdict::kMalformed);
+}
+
+TEST(PatchedEquippable, AsTags) {
+    EXPECT_EQ(through(comp::kEquippable, "{slot:head}"), "{slot:\"head\"}");
+    EXPECT_EQ(through(comp::kEquippable,
+                      "{slot:offhand,equip_sound:\"item.armor.equip_generic\",dispensable:1b,swappable:1b,damage_on_hurt:1b,"
+                      "equip_on_interact:0b,can_be_sheared:0b,shearing_sound:\"item.shears.snip\"}"),
+              "{slot:\"offhand\"}");
+    EXPECT_EQ(through(comp::kEquippable,
+                      "{slot:body,equip_sound:{sound_id:x},asset_id:look,camera_overlay:\"a:eyes\",allowed_entities:pig,"
+                      "dispensable:0b,swappable:0b,damage_on_hurt:0b,equip_on_interact:1b,can_be_sheared:1b,"
+                      "shearing_sound:\"entity.pig.ambient\"}"),
+              "{allowed_entities:\"minecraft:pig\",asset_id:\"minecraft:look\",camera_overlay:\"a:eyes\",can_be_sheared:1b,"
+              "damage_on_hurt:0b,"
+              "dispensable:0b,equip_on_interact:1b,equip_sound:{sound_id:\"minecraft:x\"},shearing_sound:\"minecraft:entity.pig."
+              "ambient\","
+              "slot:\"body\",swappable:0b}");
+    EXPECT_EQ(through(comp::kEquippable, "{slot:saddle,allowed_entities:\"#can_equip_saddle\"}"),
+              "{allowed_entities:\"#minecraft:can_equip_saddle\",slot:\"saddle\"}");
+    for (const char* wrong :
+         {"{}", "{slot:hat}", "{slot:0}", "{slot:head,asset_id:\"No No\"}", "{slot:head,allowed_entities:nobody}",
+          "{slot:head,allowed_entities:\"#nobodies\"}", "{slot:head,swappable:x}", "{slot:head,equip_sound:\"no.sound\"}"})
+        EXPECT_EQ(through(comp::kEquippable, wrong), "malformed") << wrong;
+    EXPECT_EQ(hash_of(comp::kEquippable,
+                      "{slot:body,equip_sound:{sound_id:\"my:clink\"},asset_id:\"my:look\",camera_overlay:\"my:eyes\","
+                      "allowed_entities:[pig,player],dispensable:0b,can_be_sheared:1b,shearing_sound:\"entity.pig.ambient\"}"),
+              0x38b7e9e9u);
+}
+
+TEST(PatchedEquippable, WhereAStackIsWornAndByWhom) {
+    using server::pickup::fits;
+    // A stone on the head, a helmet on the feet, a sword in the off hand: every slot by its id.
+    static constexpr std::pair<const char*, u32> kSlots[] = {
+        {"mainhand", equip::kMainhand}, {"offhand", equip::kOffhand}, {"feet", equip::kFeet}, {"legs", equip::kLegs},
+        {"chest", equip::kChest},       {"head", equip::kHead},       {"body", equip::kBody}, {"saddle", equip::kSaddle}};
+    for (const auto& [name, slot] : kSlots) {
+        const ItemStack worn = stack(std::string("{id:stone,components:{equippable:{slot:") + name + "}}}");
+        EXPECT_EQ(worn.equip_slot(), slot) << name;
+        // As it is where it says nothing else.
+        EXPECT_TRUE(item::swappable(worn) && item::wears_when_hurt(worn) && item::dispensable(worn) && worn.players_may_wear());
+        EXPECT_FALSE(item::put_on_others(worn) || item::shorn_off(worn));
+        EXPECT_EQ(item::equip_sound(worn).id, sound::kItemArmorEquipGeneric);
+        EXPECT_EQ(item::shearing_sound(worn).id, sound::kItemShearsSnip);
+        EXPECT_TRUE(fits(worn, et::kPlayer) && fits(worn, et::kCow));
+    }
+    const ItemStack odd = stack(
+        "{id:saddle,components:{equippable:{slot:head,equip_sound:{sound_id:\"my:clink\"},allowed_entities:[player,cow],"
+        "dispensable:0b,swappable:0b,damage_on_hurt:0b,equip_on_interact:1b,can_be_sheared:1b,shearing_sound:{sound_id:\"my:"
+        "off\"}}}}");
+    EXPECT_EQ(odd.equip_slot(), equip::kHead);
+    EXPECT_FALSE(item::swappable(odd) || item::wears_when_hurt(odd) || item::dispensable(odd));
+    EXPECT_TRUE(item::put_on_others(odd) && item::shorn_off(odd));
+    EXPECT_TRUE(odd.players_may_wear() && fits(odd, et::kPlayer) && fits(odd, et::kCow) &&
+                !fits(odd, et::kPig));  // (a saddle fits a pig)
+    EXPECT_EQ(item::equip_sound(odd).name, "my:clink");
+    EXPECT_EQ(item::shearing_sound(odd).name, "my:off");
+    const ItemStack saddled = stack("{id:stone,components:{equippable:{slot:saddle,allowed_entities:\"#can_equip_saddle\"}}}");
+    EXPECT_TRUE(fits(saddled, et::kPig) && fits(saddled, et::kStrider) && !fits(saddled, et::kCow) &&
+                !saddled.players_may_wear());
+    // Another patch leaves the item's own; one that takes it away leaves nothing.
+    const ItemStack worn = stack("{id:diamond_helmet,components:{damage:5}}"),
+                    bare = stack("{id:saddle,components:{\"!equippable\":{}}}");
+    EXPECT_EQ(worn.equip_slot(), equip::kHead);
+    EXPECT_EQ(item::equip_sound(worn).id, world::item_info(it::kDiamondHelmet).equip_sound);
+    EXPECT_TRUE(item::wears_when_hurt(worn));
+    EXPECT_EQ(bare.equip_slot(), item::kNoEquipSlot);
+    EXPECT_FALSE(item::put_on_others(bare) || item::shorn_off(bare));
+    // An elytra is glided with where it is worn (LivingEntity.canGlideUsing) - as anything is that says so.
+    const ItemStack kite = stack("{id:stone,components:{glider:{},equippable:{slot:legs}}}");
+    EXPECT_TRUE(item::can_glide_with(kite, equip::kLegs) && !item::can_glide_with(kite, equip::kChest));
 }
 
 }  // namespace

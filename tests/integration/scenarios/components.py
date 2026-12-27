@@ -83,3 +83,73 @@ def components_a_stone_is_eaten(srv: Server):
     assert [a.entities[e].type for e in set(a.entities) - before] == [mc.ENTITY_TYPE["kSnowball"]], a.entities
     settle(a, b)
     assert b.slots[36][:2] == (I["kSnowball"], 1), b.slots[36]
+
+
+@test(gamemode="survival")
+def components_a_stone_is_worn(srv: Server):
+    """`equippable` of a stack's own. A right click puts a stone on Bob's head, heard as it says it is, and on his body, where an animal
+    wears its armor - a player has that slot too; and does not where the stack says it is not swapped (it is eaten then, or held up: here
+    nothing), or is made for a pig. A cow is given a stick to wear, which shears take off again. What hits him wears what he wears, but
+    where that says no. A dispenser puts a stone on him, and drops one that is not dispensable. A helmet that says it is no helmet stays in the hand."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    HEAD, CHEST, BODY = mc.EQUIPMENT_SLOT["kHead"], mc.EQUIPMENT_SLOT["kChest"], mc.EQUIPMENT_SLOT["kBody"]
+    bob = a.entities[idb]
+    seq = [10]
+
+    def click_with(what: str) -> tuple:
+        """The stack, and what Alice heard as he clicked with it."""
+        held = _bob_gets(a, b, what)
+        mark = len(a.sounds)
+        seq[0] += 1
+        use(b, seq[0], 0.0, 0.0)
+        settle(a, b)
+        return held, [s[:2] for s in a.sounds[mark:]]
+
+    held, heard = click_with("stone[equippable={slot:head,equip_sound:{sound_id:'my:clink'},asset_id:'my:look'}]")
+    assert held[2]["kEquippable"][:3] == (4, ("my:clink"), "my:look"), held
+    assert bob.equipment.get(HEAD) == held and b.slots[5] == held and b.slots[36] is None, (bob.equipment, b.slots[5])
+    assert heard == [("my:clink", 7)], heard
+    held, heard = click_with("dirt[equippable={slot:body}]")
+    assert bob.equipment.get(BODY) == held and b.slots[36] is None and heard == [(mc.SOUND["kItemArmorEquipGeneric"], 7)], (bob.equipment, heard)
+    for what in ("stick[equippable={slot:chest,swappable:false}]", "stick[equippable={slot:chest,allowed_entities:pig}]", "iron_chestplate[!equippable]",
+                 "saddle"):
+        held, heard = click_with(what)
+        assert CHEST not in bob.equipment and b.slots[36] == held and heard == [], (what, bob.equipment, heard)
+    # ---- what hits its wearer wears it: a quarter of the hit, one at the least
+    for says, worn in ((True, 2), (False, 0)):
+        run_command(a, f"item replace entity Bob armor.chest with stick[equippable={{slot:chest,damage_on_hurt:{str(says).lower()}}},max_stack_size=1,max_damage=50,damage=0]")
+        run_command(a, "effect give Bob instant_health 1 4")
+        run_command(a, "damage Bob 8 minecraft:mob_attack")
+        settle(a, b)
+        assert b.slots[6][2].get("kDamage", 0) == worn, (says, b.slots[6])
+    run_command(a, "item replace entity Bob armor.chest with air")
+    # ---- on a cow, and off again
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2] + 2
+    run_command(a, f"summon cow {x} {y} {z} {{NoAI:1b,Tags:[c]}}")
+    settle(a, b)
+    (cow,) = [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kCow"]]
+    held = _bob_gets(a, b, "stick[equippable={slot:head,equip_on_interact:true,can_be_sheared:true,shearing_sound:'entity.pig.ambient',allowed_entities:cow}] 3")
+    b.send("interact", mc.interact(cow.id, 0))
+    settle(a, b)
+    assert cow.equipment == {HEAD: (held[0], 1, held[2])} and b.slots[36][1] == 2, (cow.equipment, b.slots[36])
+    b.send("interact", mc.interact(cow.id, 0))              # it has one on
+    settle(a, b)
+    assert b.slots[36][1] == 2
+    _bob_gets(a, b, "shears")
+    b.send("interact", mc.interact(cow.id, 0))
+    settle(a, b)
+    assert cow.equipment == {} and b.slots[36] == (I["kShears"], 1, {"kDamage": 1}), (cow.equipment, b.slots[36])
+    # ---- out of a dispenser
+    run_command(a, "clear Bob")
+    bx, by, bz = int(SPAWN[0]) + 4, int(SPAWN[1]), int(SPAWN[2])
+    b.send("move_player_pos", struct.pack(">dddB", bx - 0.5, by, bz + 0.5, 1))
+    for says, worn in (("false", False), ("true", True)):
+        run_command(a, f'setblock {bx} {by} {bz} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:stone",count:1,components:{{equippable:{{slot:"head",dispensable:{says}}}}}}}]}}')
+        run_command(a, f"setblock {bx} {by + 1} {bz} redstone_block")
+        settle(a, b, ticks=10)
+        assert (HEAD in bob.equipment) == worn, (says, bob.equipment)
+        run_command(a, f"fill {bx} {by} {bz} {bx} {by + 1} {bz} air")
+        run_command(a, "kill @e[type=item]")
+        run_command(a, "clear Bob")
+        settle(a, b)

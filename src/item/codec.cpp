@@ -26,6 +26,7 @@ using proto::Reader;
 namespace reg = proto::reg;
 namespace sreg = proto::gen::static_registry;
 namespace variant = proto::gen::variant;
+namespace snd = proto::gen::sound;
 
 namespace {
 
@@ -60,6 +61,12 @@ struct Out {
     }
 };
 
+// Equippable's five yes or no, in the order they travel in, and what each is where it is left out.
+constexpr std::pair<std::string_view, bool> kEquippableBits[] = {{"dispensable", true},
+                                                                 {"swappable", true},
+                                                                 {"damage_on_hurt", true},
+                                                                 {"equip_on_interact", false},
+                                                                 {"can_be_sheared", false}};
 constexpr float kConsumeSeconds = 1.6f;  // Consumable.DEFAULT_CONSUME_SECONDS
 
 constexpr Verdict kOk = Verdict::kOk, kBad = Verdict::kMalformed, kNotRead = Verdict::kUnsupported;
@@ -1179,11 +1186,34 @@ Verdict from(u32 type, Tag t, Out& out) {
                 return kBad;
             out.be32(std::bit_cast<u32>(seconds));
             out.varint(animation);
-            if (const Verdict v = sound_from(t, "sound", proto::gen::sound::kEntityGenericEat, out); v != kOk) return v;
+            if (const Verdict v = sound_from(t, "sound", snd::kEntityGenericEat, out); v != kOk) return v;
             out.u8v(crumbs);
             return consume_effects_from(t.get("on_consume_effects"), out);
         }
         case component::kUseRemainder: return template_from(t, out);  // UseRemainder.CODEC: a template and nothing around it
+        case component::kEquippable: {
+            u32 slot;
+            if (t.type != nbt::kCompound || !as_enum(t.get("slot"), equip::kNames, slot)) return kBad;
+            out.varint(equip::kIds[slot]);
+            if (const Verdict v = sound_from(t, "equip_sound", snd::kItemArmorEquipGeneric, out); v != kOk) return v;
+            for (const std::string_view key : {"asset_id", "camera_overlay"}) {
+                std::string id;
+                const Tag given = t.get(key);
+                if (given && !as_identifier(given, id)) return kBad;
+                out.u8v(static_cast<bool>(given));
+                if (given) out.str(id);
+            }
+            const Tag allowed = t.get("allowed_entities");
+            out.u8v(static_cast<bool>(allowed));
+            if (allowed)
+                if (const Verdict v = holders_from(allowed, out, world::find_entity_type); v != kOk) return v;
+            for (const auto& [key, otherwise] : kEquippableBits) {
+                bool is;
+                if (!optional(t, key, is, otherwise, as_bool)) return kBad;
+                out.u8v(is);
+            }
+            return sound_from(t, "shearing_sound", snd::kItemShearsSnip, out);
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed: return t.type == nbt::kCompound ? kOk : kBad;  // Unit.CODEC: a map, of whatever
@@ -1670,11 +1700,24 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             if (const float seconds = in.f32(); seconds != kConsumeSeconds) w.put_float("consume_seconds", seconds);
             if (const u32 animation = in.varint(); animation != kAnimationEat)
                 w.put_string("animation", kItemUseAnimations[animation]);
-            sound_to(in, w, "sound", proto::gen::sound::kEntityGenericEat);
+            sound_to(in, w, "sound", snd::kEntityGenericEat);
             if (!in.u8v()) w.put_byte("has_consume_particles", 0);
             consume_effects_to(in, w, "on_consume_effects");
             w.end_compound();
             break;
+        case component::kEquippable: {
+            w.begin_compound(name);
+            w.put_string("slot", equip::kNames[equip::kById[in.varint()]]);
+            sound_to(in, w, "equip_sound", snd::kItemArmorEquipGeneric);
+            for (const std::string_view key : {"asset_id", "camera_overlay"})
+                if (in.u8v()) w.put_string(key, take_str(in));
+            if (in.u8v()) holders_to(in, w, "allowed_entities", world::entity_type_name);
+            for (const auto& [key, otherwise] : kEquippableBits)
+                if (const bool is = in.u8v() != 0; is != otherwise) w.put_byte(key, is);
+            sound_to(in, w, "shearing_sound", snd::kItemShearsSnip);
+            w.end_compound();
+            break;
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed:

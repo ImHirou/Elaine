@@ -30,6 +30,7 @@
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
 #include "item/combat.hpp"
+#include "item/equippable.hpp"
 #include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"

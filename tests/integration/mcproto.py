@@ -2502,6 +2502,9 @@ COMPONENT_READERS = {
     # seconds, ItemUseAnimation, sound, crumbs, what it gives
     "kConsumable": lambda r: (r.f32(), r.varint(), _sound_event(r), r.bool(), _consume_effects(r)),
     "kUseRemainder": _template,
+    # the slot's id, how it sounds, how it looks, what is before one's eyes, whom it is made for; five yes or no; shorn off
+    "kEquippable": lambda r: (r.varint(), _sound_event(r), _optional(r, Reader.str), _optional(r, Reader.str), _optional(r, _holder_set),
+                              tuple(r.bool() for _ in range(5)), _sound_event(r)),
     "kUnbreakable": _UNIT, "kGlider": _UNIT, "kWaxed": _UNIT,
     "kEnchantmentGlintOverride": Reader.bool, "kMinimumAttackCharge": Reader.f32, "kPotionDurationScale": Reader.f32,
     "kDyedColor": Reader.i32,

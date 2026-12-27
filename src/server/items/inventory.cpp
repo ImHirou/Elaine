@@ -316,7 +316,7 @@ bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
 // LivingEntity.onEquipItem, for the two kinds of slot that call it (armour, off hand).
 void Menu::equip_hook(u32 slot, const ItemStack& old, const ItemStack& now, const Ctx& cx) {
     if (same_item_same_components(old, now)) return;
-    if (now.equip_slot() == slot) cx.fx.push_back(Effect::equip_sound(now.info().equip_sound));
+    if (now.equip_slot() == slot) cx.fx.push_back(Effect::equip_sound(now));
     // Player.doesEmitEquipEvent: "slot.getType() == HUMANOID_ARMOR"
     if (item::humanoid_armor(slot)) cx.fx.push_back(Effect::station(Effect::kEquipped, now.equip_slot() != item::kNoEquipSlot));
 }

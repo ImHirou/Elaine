@@ -7,7 +7,7 @@ import struct
 
 import mcproto as mc
 
-PARTS = {"components_eaten"}
+PARTS = {"components_eaten", "components_worn"}
 
 
 class Bench:
@@ -113,6 +113,75 @@ def eaten(p) -> list:
     return out
 
 
+def worn(p) -> list:
+    out: list = []
+    h = Bench(p)
+    p.console("difficulty normal")
+    b = p.b
+
+    def on(client, eid: int) -> list:
+        """What a client sees somebody wear."""
+        e = client.entities.get(eid)
+        return sorted([slot, stack] for slot, stack in e.equipment.items()) if e else []
+
+    def wears(do, ticks: int = 2) -> dict:
+        return {**h.facts(do, ticks), "seen on B": on(p.a, b.entity_id)}
+    for name, what in (
+            ("a stone on the head", "stone[equippable={slot:head,equip_sound:{sound_id:'probe:clink',range:8},asset_id:'probe:look',camera_overlay:'probe:eyes'}]"),
+            ("two more of them", "stone[equippable={slot:head,equip_sound:{sound_id:'probe:clink',range:8},asset_id:'probe:look',camera_overlay:'probe:eyes'}] 2"),
+            ("dirt on it, for the stone", "dirt[equippable={slot:head}]"),
+            ("two of dirt with a name", "dirt[equippable={slot:head},custom_name='x'] 2"),
+            ("in the off hand", "stick[equippable={slot:offhand}] 5"), ("in the main hand", "stick[equippable={slot:mainhand}]"),
+            ("on the body", "stick[equippable={slot:body}]"), ("where a saddle is", "stick[equippable={slot:saddle}]"),
+            ("a helmet on the legs", "iron_helmet[equippable={slot:legs}]"), ("a helmet that is none", "iron_helmet[!equippable]"),
+            ("not swapped", "stick[equippable={slot:feet,swappable:false}]"), ("for a pig", "stick[equippable={slot:feet,allowed_entities:pig}]"),
+            ("for a player", "stick[equippable={slot:feet,allowed_entities:[pig,player]},use_remainder={id:bowl}]"),
+            ("eaten, not worn", "stick[equippable={slot:feet},consumable={consume_seconds:0}] 2"), ("a saddle", "saddle"),
+            ("a bow is drawn", "bow[equippable={slot:feet}]")):
+        h.hold(what)
+        out.append((name, wears(h.use)))
+        h.let_go()
+        p.run(1)
+    p.console(f"clear {b.name}")
+    # What hits its wearer wears it; the shift-click that puts it on; and what a mob is given.
+    for says in ("true", "false"):
+        h.hold(f"stick[equippable={{slot:chest,damage_on_hurt:{says}}},max_stack_size=1,max_damage=50,damage=0]", "armor.chest")
+        p.console(f"effect give {b.name} instant_health 1 4")
+        p.run(12)
+        out.append((f"hit, damage_on_hurt {says}", wears(lambda: p.console(f"damage {b.name} 9 minecraft:mob_attack"))))
+    h.hold("air", "armor.chest")
+    for name, what in (("shift-clicked", "stone[equippable={slot:chest}] 3"), ("shift-clicked, for a pig", "stone[equippable={slot:chest,allowed_entities:pig}]")):
+        h.hold(what)
+        out.append((name, wears(lambda: b.send("container_click", mc.varint(0) + mc.varint(b.state_id) + struct.pack(">hb", 36, 0) + mc.varint(1) + mc.varint(0) + b"\x00"))))
+    p.console(f"clear {b.name}")
+    p.console(f"summon cow {p.w(1, 0, 2)} {{NoAI:1b,Tags:[c]}}")
+    p.run(2)
+    cow = next(i for i, e in p.b.entities.items() if e.type == mc.ENTITY_TYPE["kCow"])
+    for name, what in (("for a cow", "stick[equippable={slot:head,equip_on_interact:true,can_be_sheared:true,shearing_sound:'entity.pig.ambient',allowed_entities:cow}] 3"),
+                       ("one more", "stick[equippable={slot:head,equip_on_interact:true}]"), ("on its feet", "stick[equippable={slot:feet,equip_on_interact:true}]"),
+                       ("not by a click", "stick[equippable={slot:legs}]"), ("for a pig", "stick[equippable={slot:legs,equip_on_interact:true,allowed_entities:pig}]"),
+                       ("shears", "shears"), ("shears again", "shears")):
+        h.hold(what)
+        out.append((f"on a cow: {name}", {**wears(lambda: b.send("interact", mc.interact(cow, 0))), "seen on the cow": on(p.b, cow)}))
+    p.console("kill @e[type=!player]")
+    # Out of a dispenser, on who stands before it.
+    p.console(f"clear {b.name}")
+    x, y, z = p.at(4, 0, 0)
+    p.console(f"tp {b.name} {x - 0.5} {y} {z + 0.5}")
+    p.run(2)
+    for name, item, says in (("dispensable", "stone", '{slot:"head"}'), ("not dispensable", "stone", '{slot:"feet",dispensable:false}'), ("for a pig", "stone", '{slot:"feet",allowed_entities:"pig"}'),
+                             ("on the body", "stone", '{slot:"body"}'), ("a boot on the legs", "iron_boots", '{slot:"legs"}')):
+        p.console(f'setblock {x} {y} {z} dispenser[facing=west]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1,components:{{equippable:{says}}}}}]}}')
+        out.append((f"out of a dispenser: {name}", {**wears(lambda: p.console(f"setblock {x} {y + 1} {z} redstone_block"), 8),
+                                                    "fell": p.said(p.a, "execute if entity @e[type=item,distance=..20]")}))
+        p.console(f"fill {x} {y} {z} {x} {y + 1} {z} air")
+        p.console("kill @e[type=item]")
+        p.run(2)
+    p.console("clear @a")
+    p.run(2)
+    return out
+
+
 def record(p) -> dict:
-    parts = {"components_eaten": eaten}
+    parts = {"components_eaten": eaten, "components_worn": worn}
     return {part: play(p) for part, play in parts.items() if not p.only or part in p.only}

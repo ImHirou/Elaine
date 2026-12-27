@@ -198,9 +198,9 @@ struct ClassCode<AbstractNautilus> {
         return slot == eq::kBody || slot == eq::kSaddle ? Answer::kYes : Answer::kSuper;
     }
     // getEquipSound, of a saddle; an armour's is what the stack says.
-    static u32 equip_sound(const Game& g, u32 row, u32 slot, u32 sound) {
-        return slot == eq::kSaddle ? heard(g, row, {snd::kItemNautilusSaddleUnderwaterEquip, snd::kItemNautilusSaddleEquip})
-                                   : sound;
+    static item::Sound equip_sound(const Game& g, u32 row, u32 slot, const item::Sound& sound) {
+        if (slot != eq::kSaddle) return sound;
+        return item::Sound::of(heard(g, row, {snd::kItemNautilusSaddleUnderwaterEquip, snd::kItemNautilusSaddleEquip}));
     }
 
     // ---- somebody on it

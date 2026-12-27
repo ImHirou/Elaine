@@ -20,7 +20,7 @@
 //
 // Numberings, all vanilla's:
 //   inventory index   Inventory's own: 0..8 hotbar, 9..35 the rest, 36..39 feet/legs/chest/head,
-//                     40 off hand (41 body, 42 saddle: no player can fill them). Used by
+//                     40 off hand, 41 body, 42 saddle (of a stack that says it is worn there). Used by
 //                     set_player_inventory and by "swap with hotbar key N" clicks.
 //   menu slot         by menu, used by every container packet:
 //     own (46)        0 crafting result, 1..4 crafting grid, 5..8 head/chest/legs/feet,
@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "item/equippable.hpp"
 #include "item/recipes.hpp"
 #include "item/stack.hpp"
 #include "item/stations.hpp"
@@ -128,12 +129,17 @@ struct Effect {
     // kEquipSound, kTakeSound, kBundleSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
     // kLevelEvent: which. kGrindstoneTaken: what was ground off cost. kEquipped: what is there now can be worn. kCrafted: an item
     u16 value = 0;
-    ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
+    // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment; kEquipSound: whose sound it is, or none
+    ItemStack stack;
 
     static Effect drop(ItemStack s, bool thrown_from_hand, bool client_predicted) {
         return {kDrop, thrown_from_hand, client_predicted, 0, 0, std::move(s)};
     }
-    static Effect equip_sound(u32 sound_event) { return {kEquipSound, false, false, 0, static_cast<u16>(sound_event), {}}; }
+    // (Of a sound that nobody has registered - a patch's - the stack goes along: 65535, and it is asked then.)
+    static Effect equip_sound(const ItemStack& now) {
+        const u32 id = item::equip_sound(now).id;
+        return {kEquipSound, false, false, 0, static_cast<u16>(id), id == item::Sound::kNone ? now : ItemStack{}};
+    }
     static Effect inventory_slot(u32 index, ItemStack now) {
         return {kInventorySlot, false, false, static_cast<u8>(index), 0, std::move(now)};
     }

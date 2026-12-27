@@ -55,7 +55,7 @@ vanilla's flags (18), and only a block that `/setblock` would set; what it has c
 
 What the server acts by - what is eaten, worn, mined and hit with - is a row of the generated tables for an item's own components, and
 stands in the patch of a stack that says otherwise. **One accessor each** knows both (`item/food.hpp`, `tool.hpp`, `combat.hpp`, `stack.hpp`,
-`using.hpp`), and nobody asks `ItemInfo` or a table beside it: `edible_of`, `food_of`, `remainder_of`, ... A stack without a patch costs what the
+`equippable.hpp`, `using.hpp`), and nobody asks `ItemInfo` or a table beside it: `edible_of`, `food_of`, `remainder_of`, ... A stack without a patch costs what the
 row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch is asked by a bit whether that says anything of the component
 (`Patches::find`), and read where it does.
 

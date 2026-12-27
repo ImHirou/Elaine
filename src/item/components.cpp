@@ -568,6 +568,29 @@ Verdict t_food(Reader& in, Out& out) {
     return t_bool(in, out);
 }
 
+// An optional value (ByteBufCodecs.optional): a flag, and the value where it is set.
+template <class Value>
+Verdict t_optional(Reader& in, Out& out, Value&& value) {
+    const bool there = in.u8v() != 0;
+    if (!in.ok) return Verdict::kMalformed;
+    out.u8v(there);
+    return there ? value() : Verdict::kOk;
+}
+
+// Equippable.STREAM_CODEC: the slot by its id (EquipmentSlot.BY_ID: ZERO), the sound of putting it on, how it looks (a
+// ResourceKey) and what is before its wearer's eyes, whom it is made for; dispensable, swappable, damageOnHurt, equipOnInteract,
+// canBeSheared; the sound of shearing it off.
+Verdict t_equippable(Reader& in, Out& out) {
+    t_enum(in, out, proto::gen::equipment_slot::kCount);
+    if (const Verdict v = t_sound_event(in, out); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 2; ++i)
+        if (const Verdict v = t_optional(in, out, [&] { return t_identifier(in, out); }); v != Verdict::kOk) return v;
+    const auto wearers = [&] { return t_holder_set(in, out, "minecraft:entity_type", entity_type::kCount); };
+    if (const Verdict v = t_optional(in, out, wearers); v != Verdict::kOk) return v;
+    for (u32 i = 0; i < 5; ++i) t_bool(in, out);
+    return t_sound_event(in, out);
+}
+
 // ByteBufCodecs.GAME_PROFILE_PROPERTIES: at most 16 properties - a name (64), a value (32767),
 // perhaps a signature (1024). Vanilla holds them in a multimap and writes that: the properties
 // of one name together, the names in the order they first came.
@@ -991,6 +1014,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kFood: return t_food(in, out);
         case component::kConsumable: return t_consumable(in, out);
         case component::kUseRemainder: return t_template(in, out);  // UseRemainder.STREAM_CODEC: a template and nothing else
+        case component::kEquippable: return t_equippable(in, out);
         case component::kOminousBottleAmplifier: return t_int_range(in, out, 0, 4);  // P intRange(0, 4)
         case component::kMapId: return t_varint(in, out);                            // P INT, N VAR_INT
         case component::kUnbreakable:

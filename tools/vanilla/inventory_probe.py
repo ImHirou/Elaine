@@ -265,6 +265,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
                                   {"type": "minecraft:teleport_randomly", "diameter": mc.Float(4.0), "directional_particles": False}]},
               "kFood": {"nutrition": 4, "saturation": mc.Float(2.5), "can_always_eat": True},
               "kUseRemainder": {"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}}),
+            ("a stone that is worn", "kStone", {
+                "kEquippable": varint(6) + varint(0) + utf8("probe:clink") + b"\x00\x01" + utf8("probe:look") + b"\x01" + utf8("probe:eyes") + b"\x01" + varint(3) + varint(
+                    mc.ENTITY_TYPE["kPig"]) + varint(mc.ENTITY_TYPE["kPlayer"]) + b"\x00\x01\x01\x00\x01" + varint(1 + mc.SOUND["kEntityPigAmbient"])},
+             {"kEquippable": {"slot": "body", "equip_sound": {"sound_id": "probe:clink"}, "asset_id": "probe:look", "camera_overlay": "probe:eyes",
+                              "allowed_entities": ["minecraft:pig", "minecraft:player"], "dispensable": False, "can_be_sheared": True,
+                              "shearing_sound": "minecraft:entity.pig.ambient"}}),
         ]
         said = lambda mark: [name for name, _ in b.log[mark:] if name in MENU]   # noqa: E731
         for label, item, wire, values in cases:

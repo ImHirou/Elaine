@@ -582,6 +582,24 @@ def acting_cases() -> list[tuple]:
     add("use remainder: a worn sword", "kUseRemainder", varint(mc.ITEM["kDiamondSword"]) + varint(1) + varint(1) + varint(0) + varint(mc.COMPONENT["kDamage"]) + varint(7))
     add("use remainder: air", "kUseRemainder", varint(mc.ITEM["kAir"]) + varint(1) + no_patch)
     add("use remainder: a hundred", "kUseRemainder", varint(mc.ITEM["kBowl"]) + varint(100) + no_patch)
+    # ---- equippable: the slot's id, equip sound, asset, overlay, wearers, five flags, shearing sound
+    put_on, snip = varint(1 + mc.SOUND["kItemArmorEquipGeneric"]), varint(1 + mc.SOUND["kItemShearsSnip"])
+
+    def equippable(slot: int, sound: bytes = put_on, look: bytes = b"\x00", eyes: bytes = b"\x00", whom: bytes = b"\x00",
+                   five: bytes = b"\x01\x01\x01\x00\x00", shorn: bytes = snip) -> bytes:
+        return varint(slot) + sound + look + eyes + whom + five + shorn
+    pig, player = varint(mc.ENTITY_TYPE["kPig"]), varint(mc.ENTITY_TYPE["kPlayer"])
+    for slot in range(8):
+        add(f"equippable: slot {slot}", "kEquippable", equippable(slot))
+    add("equippable: a slot that is none", "kEquippable", equippable(8), "kDirt")
+    add("equippable: all of it", "kEquippable", equippable(
+        4, varint(0) + utf8("probe:clink") + b"\x00", b"\x01" + utf8("probe:look"), b"\x01" + utf8("probe:eyes"), b"\x01" + varint(3) + pig + player,
+        b"\x00\x00\x00\x01\x01", varint(0) + utf8("probe:off") + b"\x01" + f32(4.0)))
+    add("equippable: for one", "kEquippable", equippable(4, whom=b"\x01" + varint(2) + pig))
+    add("equippable: for nobody", "kEquippable", equippable(4, whom=b"\x01" + varint(1)))
+    add("equippable: for a tag", "kEquippable", equippable(7, whom=b"\x01" + varint(0) + utf8("minecraft:can_equip_saddle")))
+    add("equippable: for a tag there is not", "kEquippable", equippable(7, whom=b"\x01" + varint(0) + utf8("minecraft:no_such_tag")))
+    add("equippable: for what there is not", "kEquippable", equippable(7, whom=b"\x01" + varint(2) + varint(4000)))
     return out
 
 

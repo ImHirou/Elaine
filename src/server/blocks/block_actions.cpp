@@ -628,8 +628,9 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     const u32 slot = held.equip_slot();
-    // Player.canUseSlot: not what an animal wears; Equippable.canBeEquippedBy: what a player may wear.
-    if (slot == item::equip::kBody || slot == item::equip::kSaddle || !held.players_may_wear()) return Used::kPass;
+    // "!player.canUseSlot(slot) || !canBeEquippedBy(player.typeHolder())": a player has all the slots there are, an animal's too;
+    // what an animal wears is made for no player.
+    if (!held.players_may_wear()) return Used::kPass;
     static constexpr u8 kSlots[item::equip::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,
                                                        inv::kChest, inv::kHead,    inv::kBody, inv::kSaddle};
     ItemStack& in_hand = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
@@ -655,7 +656,7 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     }
     // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
     if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
-        play_sound(worn.info().equip_sound, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+        play_sound(item::equip_sound(worn), cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f);
     if (!item::same_item_same_components(before, worn) && item::humanoid_armor(slot))  // (Player.doesEmitEquipEvent)
         game_event_of(events::kEquip, pi);
     return Used::kSuccess;
