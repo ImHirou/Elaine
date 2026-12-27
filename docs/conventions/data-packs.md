@@ -208,7 +208,21 @@ reading, `ThreadTags` in `read_kinds`: a predicate of a new pack is not held aga
   By a biome or a structure there is none in the list yet: whoever reads those kinds enters them;
 - a game has its dimension's type at hand (`Game::dim_type_`).
 
+**In place.** The tables by what no pack adds to - a state, a block, an item, an entity type -, of which some value is a tag's to say, stand in `IN_PLACE` of the same file: `world::state::kFlags`, `physics::kState`, `kItems`... The header has `extern constinit T kX[N];`, and the rows are defined once, in `proto/live.cpp`:
+the same array at one address, read by the same instructions as the constant it was - but it is none, so nothing of it stands in a `static_assert` or a `constexpr`. One value of it is changed by `LiveRows::set(kFlags[state], value)`, a stretch by `set(kFlags + first, span)`; whoever makes such patches makes them for all the tables that a tag has a bit in.
+A new table with a bit that is a tag's is entered there in the change that brings it.
+
 **What the jar's enchantments do** (`combat::kDamage`, `kProtection`...) are constants that a hit walks, and stay so: what a pack's enchantment does stands beside them (the fourth way), and one of the jar's that a pack has changed is asked there as well.
+
+## Who may read what
+
+What a data pack may change in place - the tables of both kinds above, and the registries (`proto/registries.hpp`) - is read without a lock and without a question, so nobody may read it while it is changed. It is changed at two moments: as the server starts, by the thread that starts it, before a game or a worker has anything to do; and at a `/reload`, while every game and every worker stands.
+
+- **A game and a worker** read what they like: they are the ones that stand. A task that runs for long stands where it looks whether it is to stand.
+- **No other thread reads any of it**: not the hub, which hands players' files on as bytes; not a reactor, nor who asks Mojang, the consoles, the lists of who may come in. `tools/ci/checks.sh` looks through their files for the names of the tables and for the headers that lead to them. What one of them has to know - the frames a client is told the registries by - is made for it by who starts the server, and handed over whole.
+- What is worked out of such a table and kept - a cache, a mask of a chunk, a list by name - is worked out again when it has changed, or hangs in the part of the `Library` it came from. `static const auto x = [] {...}();` over one of them is a mistake: it is of what held when somebody first asked.
+
+**They lie in pages that cannot be written** (`LiveTables::seal`, as the server has started; `LiveTables` opens them while it writes): a stray write stops the server where it is made, and not a week later in another place. All of them are in one section (`LIVE_TABLE`), of which the linker says where it begins and ends; the last page may be something else's as well, and stays writable. (Linux. On Windows they are ordinary data.)
 
 ## What is read
 

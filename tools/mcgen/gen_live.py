@@ -9,6 +9,8 @@ makes of those that are listed here what can be changed:
           What a constant expression is made of asks `jar::kX`.
   LONGER  the same of a table that goes by no such number, but that rows of those point into: a list of sets, and what is in them. Packs
           append to it.
+  IN_PLACE  tables by what no pack adds to - a block state, a block, an item, an entity type -, some of whose values say what a tag holds:
+          `extern constinit T kX[N];`, the same array at one address, read by the same instructions. Nothing of it is a constant expression.
 
 What the headers declare so is defined once, in live_tables.inc, for proto/live.cpp."""
 import re
@@ -45,6 +47,21 @@ BASES: dict[str, tuple[str, int, int]] = {
 
 LONGER = {"loot::kItemSets", "loot::kSetItems"}
 
+# By the table's name behind proto::gen: those of which some value is a tag's to say (the generators' tagged()). (A list of what a tag holds -
+# `kHoglinRepellents`, asked with base::among - is none of these: it would have to become longer. Who has the packs' tags count for it makes
+# it a set.)
+IN_PLACE = {
+    "fluid::kFlags",
+    "state::kFlags", "state::kHooks", "state::kRandom", "state::kRedstone", "state::kConnect", "state::kWallAbove", "state::kSupportBytes",
+    "state::kGrow", "state::kHolds", "state::kTree", "state::kStand", "state::kFluidFacts",
+    "fire::kOdds", "kItems", "mining::kBlockSets",
+    "physics::kState", "physics::kMaterials",
+    "spawning::kState",
+    "path::kState", "path::kFloor", "path::kWalk",
+    "combat::kTypeSets", "damage::kEntity", "riding::kRows", "game_event::kRows",
+    "worldgen::kHeightmaps", "worldgen::kStateFacts", "worldgen::feature::kStateSetsFile",
+}
+
 ARRAY = re.compile(r"inline constexpr ([\w:]+(?: [\w:]+)*) (k\w+)((?:\[[^\]]*\])+) = \{")
 NAMESPACE = re.compile(r"namespace ([\w:]+) \{")
 
@@ -54,11 +71,28 @@ def code(line: str) -> str:
     return line.split("  //")[0].rstrip()
 
 
-class Live:
-    """The pass over all headers of a generation, and what it leaves for proto/live.cpp."""
+def elements(body: list[str], blob_len) -> int:
+    """How many elements an array has whose length its initializer says: of a file the bytes, else what stands between its commas."""
+    text = "\n".join(code(line) for line in body)
+    if m := re.search(r'#embed "([^"]+)"', text):
+        return blob_len(m.group(1))
+    n, depth, some = 0, 0, False
+    for c in text[text.index("{") + 1:text.rindex("}")]:
+        depth += (c == "{") - (c == "}")
+        if c == "," and depth == 0:
+            n, some = n + 1, False
+        elif not c.isspace():
+            some = True
+    return n + some
 
-    def __init__(self):
+
+class Live:
+    """The pass over all headers of a generation, and what it leaves for proto/live.cpp. `blob_len`: the length of a file that a header
+    embeds."""
+
+    def __init__(self, blob_len):
         self.found: dict[str, tuple[str, str]] = {}  # the table -> its header, and its definition
+        self.blob_len = blob_len
 
     def header(self, name: str, text: str) -> str:
         out: list[str] = []
@@ -70,11 +104,18 @@ class Live:
             space = "::".join(n for n in open_ if n)
             m = ARRAY.match(line)
             table = f"{space}::{m.group(2)}".removeprefix("proto::gen::") if m else ""
-            if table in BASES or table in LONGER:
+            if table in BASES or table in LONGER or table in IN_PLACE:
                 body = [line]
                 while not code(body[-1]).endswith("};"):
                     body.append(lines[i])
                     i += 1
+            if table in IN_PLACE:
+                shape = m.group(3) if not m.group(3).startswith("[]") else f"[{elements(body, self.blob_len)}]{m.group(3)[2:]}"
+                out.append(f"extern constinit {m.group(1)} {m.group(2)}{shape};  // (a data pack may change it)")
+                body[0] = body[0].replace(f"inline constexpr {m.group(1)} {m.group(2)}{m.group(3)}", f"LIVE_TABLE constinit {m.group(1)} {m.group(2)}{shape}", 1)
+                self.found[table] = (name, "\n".join([f"namespace {space} {{", *body, "}\n"]))
+                continue
+            if table in BASES or table in LONGER:
                 registry, each, ahead = BASES.get(table, ("", 1, 0))
                 rows = f"base::Rows<{m.group(1)}{re.sub(r'^.[^]]*.', '', m.group(3))}>"  # (`short kX[43][2]`: rows of short[2])
                 many = {1: "a row", 2: "two rows"}[each] + " an entry" + (f", behind {ahead} of none" if ahead else "")
@@ -96,7 +137,7 @@ class Live:
 
     def definitions(self, head: str, ns_ident) -> dict[str, str]:
         """live_tables.inc, and live_by_entry.inc: how many rows each has to have."""
-        if missing := sorted((set(BASES) | LONGER) - set(self.found)):
+        if missing := sorted((set(BASES) | LONGER | IN_PLACE) - set(self.found)):
             raise SystemExit(f"mcgen: gen_live names tables that no header has: {', '.join(missing)}")
         head = head.replace("#pragma once\n", "")
         tables = [head, "// What the headers declare and a data pack may change (tools/mcgen/gen_live.py): for proto/live.cpp.\n"]

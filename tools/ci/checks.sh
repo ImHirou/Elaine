@@ -76,6 +76,32 @@ EOF
 
 python3 tools/mcgen/mcgen.py check || fail=1
 
+# Who reads the tables that a data pack may change (docs/conventions/data-packs.md, "Who may read what"): the games, the workers and
+# who starts the server. They stand while the tables are changed; no other thread does, so none of the others names one of them, nor what
+# would bring it there.
+python3 - <<'EOF' || fail=1
+import re, subprocess, sys
+others = ["src/net", "src/crypto", "src/server/login", *(f"src/server/{name}.{end}" for end in ("cpp", "hpp")
+          for name in ("hub", "console", "remote_console", "access", "names", "profiles"))]
+lock = next(line for line in open("src/proto/gen/current.hpp") if "PROTO_GEN_LIVE_TABLES_INC" in line).split('"')[1]
+tables, space = set(), ""
+for line in open(f"src/{lock}"):
+    if m := re.match(r"namespace proto::gen(?:::([\w:]+))? \{", line):
+        space = (m.group(1) or "gen").split("::")[-1]
+    elif m := re.match(r"LIVE_TABLE constinit [^=]*?\b(k\w+)(?:\[|\{)", line):
+        tables.add(rf"\b{space}::{m.group(1)}\b")
+if len(tables) < 40:
+    sys.exit(f"checks: {lock} has {len(tables)} tables: this check does not know how it is written any more")
+named = re.compile("|".join(sorted(tables)) + r'|#include "(?:world/block|world/dimension|item/|phys/|ai/)')
+bad = 0
+for f in subprocess.run(["git", "ls-files", "--", *others], capture_output=True, text=True, check=True).stdout.split():
+    for n, line in enumerate(open(f, encoding="utf-8"), 1):
+        if named.search(line.split("//")[0]):
+            print(f"{f}:{n}: a thread that does not stand while data packs change the tables is to read none: {line.strip()}")
+            bad = 1
+sys.exit(bad)
+EOF
+
 # Every option of the server's own (src/server/options.cpp: kRows) stands in its manual.
 grep -oE '\{"[a-z_]+(\.[a-z_]+)+", FIELD' src/server/options.cpp | sed -E 's/^\{"(.*)", FIELD$/\1/' | while IFS= read -r option; do
     grep -qF "| \`$option\` |" docs/config.md || echo "docs/config.md has no line for the option $option"

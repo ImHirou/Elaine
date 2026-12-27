@@ -4033,7 +4033,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
 
     out.mkdir(parents=True, exist_ok=True)
     saved: dict[str, bool] = {}  # file name -> did its content change
-    live = gen_live.Live()  # (what a data pack may change of a header's tables is no constant)
+    tables: dict[str, str | bytes] = {}
+    live = gen_live.Live(lambda name: len(tables[name]))  # (what a data pack may change of a header's tables is no constant)
 
     def save(name: str, content: str | bytes) -> None:
         saved[name] = put(out / name, live.header(name, content) if name.endswith(".hpp") else content)
@@ -4077,7 +4078,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     blocks = json.loads(blk_report.read_text())
     save("blocks.hpp", emit_blocks(v, blocks))
     game = gen_game.load_gamedata(d)
-    tables = build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
+    tables |= build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
     stats.update(tables.pop("_stats"))
     placeable = tables.pop("_placeable")
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])

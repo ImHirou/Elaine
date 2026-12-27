@@ -161,6 +161,8 @@ std::string file_error() {
 bool file_missing() { return t_error == ERROR_FILE_NOT_FOUND || t_error == ERROR_PATH_NOT_FOUND; }
 bool file_taken() { return t_error == ERROR_FILE_EXISTS; }
 
+bool protect_pages(void*, usize, bool) { return true; }
+
 // ---------------------------------------------------------------------------- threads
 
 // (winpthreads': SetThreadDescription where the system has it.)
