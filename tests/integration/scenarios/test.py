@@ -604,10 +604,23 @@ def _test_pack(world: str) -> None:
         "my/test_instance/below.json": test("good", dimension="the_nether", rotation="180"),
         "my/test_instance/flaky.json": test("bad", max_attempts=3, required_successes=2),
         "my/test_instance/unknown.json": json.dumps({"type": "function", "function": "my:nothing", "environment": "my:plain", "structure": "my:good", "max_ticks": 5}),
-        "my/test_instance/homeless.json": test("nowhere")})
-    # (What fails is beside the start block, and hears it sooner than what accepts; what logs says so when it hears it, and once more.)
+        "my/test_instance/homeless.json": test("nowhere"),
+        # One environment in two dimensions, and tests for `verify`, the first of them - by its name - in the nether.
+        "my/test_environment/rules.json": json.dumps({"type": "all_of", "definitions": [
+            {"type": "clock_time", "clock": "overworld", "time": 6000}, {"type": "difficulty", "difficulty": "hard"},
+            {"type": "game_rules", "rules": {"minecraft:max_entity_cramming": 7}}]}),
+        "my/test_instance/two_above.json": test("good", environment="my:rules"),
+        "my/test_instance/two_below.json": test("good", environment="my:rules", dimension="the_nether"),
+        "my/test_instance/two_wait.json": test("deaf", environment="my:rules", dimension="the_nether", max_ticks=2000),
+        "my/test_instance/sure_a.json": test("good", dimension="the_nether"), "my/test_instance/sure_b.json": test("good"),
+        "my/test_instance/wide.json": test("wide"),
+        "my/test_instance/both_fail.json": test("both", rotation="180")})
+    # (What fails is beside the start block, and what accepts hears nothing: of two that hear it in one tick, what accepts has it. What logs
+    # says so when it hears it, and once more.)
     fails = [((0, 1, 0), "log", "It begins"), ((0, 1, 2), "fail", "Not today")]
-    for name, tag in {"good": _test_room(), "bad": _test_room(*fails), "deaf": _test_room(wired=False)}.items():
+    for name, tag in {"good": _test_room(), "bad": _test_room(*fails, wired=False), "deaf": _test_room(wired=False),
+                      "both": _test_room(((0, 1, 0), "fail", "The first"), ((0, 1, 2), "fail", "The second"), wired=False),
+                      "wide": {**_test_room(), "size": [120, 50, 120]}}.items():
         at = os.path.join(world, "datapacks", "tests", "data", "my", "structure", name + ".nbt")
         os.makedirs(os.path.dirname(at), exist_ok=True)
         with open(at, "wb") as f:
@@ -662,7 +675,7 @@ def test_runs_what_a_pack_brings():
         for line, hits in (("8 -59 12 smooth_stone", True), ("9 -58 13 redstone_wire[power=15]", True), ("7 -58 13 barrier", False)):
             key = "commands.execute.conditional." + ("pass" if hits else "fail")
             assert key in str(said_one(a, "execute if block " + line)), line
-        assert said_one(a, "forceload query") == tr("commands.forceload.added.none", "minecraft:overworld")
+        assert said_one(a, "forceload query") == failure(tr("commands.forceload.added.none", "minecraft:overworld"))
 
         said = _test_plain(_test_says(a, "test run my:fails", "commands.test.summary.failed"))
         fails = [s for s in said if s[0] == "red"]
@@ -687,6 +700,10 @@ def test_runs_what_a_pack_brings():
         # Flaky: twice in three it has to pass, and never does; the second time it is known that it cannot.
         said = _test_plain(_test_says(a, "test run my:flaky", "my:flaky failed!"))
         assert ("yellow", "Flaky test my:flaky failed, attempt: 1/3, successes: 0 (2 required)") in said, said
+        # Of two that hear it in one tick the first is told, as they lie in the template - and this one lies turned round about.
+        said = _test_plain(_test_says(a, "test run my:both_fail", "my:both_fail failed!"))
+        assert any(s[1].startswith("my:both_fail failed! The first on tick") for s in said), said
+        said = _test_plain(_test_says(a, "test run my:flaky", "my:flaky failed!"))
         assert any(s[0] == "red" and re.fullmatch(r"my:flaky failed! Not enough successes: 0 out of 2 attempts\. Required successes: 2\. max attempts: 3\. "
                                                   r"cause: Not today on tick \d+", s[1]) for s in said), said
 
@@ -723,7 +740,7 @@ def test_runs_again_and_beside_one_another():
         assert said_one(a, "test clearthese") == tr("commands.test.clear.success", 5)
         assert said_one(a, "test clearthese") == failure(tr("commands.test.clear.error.no_tests"))
         _test_says(a, "test run my:passes 1 false 1 2", "commands.test.summary.all_required_passed")
-        assert said_one(a, "execute if block 10 -58 12 test_block[mode=start]") == tr("commands.execute.conditional.pass")
+        assert said_one(a, "execute if block 9 -58 12 test_block[mode=start]") == tr("commands.execute.conditional.pass")
         assert "0-3. Got value 4" in str(said_one(a, "test run my:passes 1 false 4"))
 
 
@@ -740,12 +757,15 @@ def test_changes_the_world_while_it_runs_and_puts_it_back():
         rule = lambda name: said_one(a, f"gamerule minecraft:{name}")["with"][1]
         now = lambda: (said_one(a, "time query time")["with"][-1], rule("max_entity_cramming"), rule("mob_griefing"),
                        said_one(a, "difficulty")["with"][0]["translate"])
+        thunders = lambda: "conditional.pass" in str(said_one(a, 'execute if predicate {condition:"minecraft:weather_check",thundering:true}'))
         before = now()
-        assert before[1:] == ("24", "true", "options.difficulty.easy"), before
+        assert not thunders() and before[1:] == ("24", "true", "options.difficulty.easy"), before
         said = _test_plain(_test_says(a, "test run my:slow", "commands.test.batch.starting"))
         assert said[-1] == ("commands.test.batch.starting", "my:night", 0), said
         assert now() == (18000, "7", "false", "options.difficulty.hard"), now()
         assert _packs_score(a, "up") == 1
+        collect(a, ticks=110)      # (the thunder comes by a hundredth a tick)
+        assert thunders()
         a.send("chat_command", mc.mc_str("test stop"))
         collect(a, ticks=5)
         a.mark_chat_read()
@@ -767,17 +787,112 @@ def test_runs_where_its_dimension_is():
         said = _test_says(a, "test run my:below", "test.run.coordinates")
         green = [s for s in said if s.get("color") == "green" and "text" in s]
         assert len(green) == 1 and green[0]["text"].startswith("my:below passed!"), said
-        assert "/execute in minecraft:the_nether run tp @s 8 " in str(said[-1]) and "/execute in minecraft:overworld run tp @s 8 -60 8 0 0" in str(said[-2]), said[-2:]
+        # (What everybody is told comes from there a loop later than what is told to her.)
+        places = [s for s in said if "coordinates" in str(s)]
+        assert "/execute in minecraft:overworld run tp @s 8 -60 8 0 0" in str(places[0]) and "/execute in minecraft:the_nether run tp @s 8 0 8 0 0" in str(places[1]), places
         # From the nether's own floor of nothing, it lies turned round about; and `locate` finds it from here.
         found = _test_says(a, "test locate my:*", "commands.test.locate.done")
         assert "N/A" in str(found[1]) and " ->[the_nether]" in str(found[1]), found
         # Stopped from another dimension.
         cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
         _test_says(a, "execute in minecraft:overworld run test run my:slow", "commands.test.batch.starting")
-        assert said_one(a, "gamerule minecraft:max_entity_cramming")["with"][1] in ("7", "24")
+        cramming = lambda: said_one(a, "gamerule minecraft:max_entity_cramming")["with"][1]
+        let(a, lambda: cramming() == "7")
         a.send("chat_command", mc.mc_str("test stop"))
-        let(a, lambda: said_one(a, "gamerule minecraft:max_entity_cramming")["with"][1] == "24")
+        let(a, lambda: cramming() == "24")
+
+
+@test()
+def test_runs_in_two_dimensions_and_puts_all_back():
+    """One environment that is used in the overworld and in the nether, one behind the other and over and over: what there was before is
+    there again, in both. And one that is stopped from the other dimension, whose environment the next begins with in the same line."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        run_command(a, "gamerule minecraft:advance_time false")
+        run_command(a, "time set 1234")
+        run_command(a, "difficulty easy")
+
+        def there(dimension: str) -> tuple:
+            line = lambda command: str(said_one(a, f"execute in minecraft:{dimension} run {command}", ticks=6))
+            return ("'24'" in line("gamerule minecraft:max_entity_cramming"), "options.difficulty.easy" in line("difficulty"), "1234" in line("time query time"))
+        for line, n in (("test run my:two_?????", 2), ("test run my:two_????? 4", 8)):       # (two_above, two_below: not two_wait)
+            said = _test_plain(_test_says(a, line, "commands.test.summary.all_required_passed"))
+            assert ("commands.test.summary", n) in said, said
+            collect(a, ticks=5)
+            a.mark_chat_read()
+            assert there("overworld") == there("the_nether") == (True, True, True), (line, there("overworld"), there("the_nether"))
+        for _ in range(3):
+            _test_says(a, "test run my:two_wait", "commands.test.batch.starting")
+            said = _test_plain(_test_says(a, "test run my:two_above", "commands.test.summary.all_required_passed"))
+            collect(a, ticks=5)
+            a.mark_chat_read()
+            assert there("overworld") == there("the_nether") == (True, True, True), (there("overworld"), there("the_nether"))
+
+
+@test()
+def test_verified_in_two_dimensions_clears_where_it_stood():
+    """`verify` of a test of the nether and one of the overworld: each hundred is cleared away where it stood, and nothing is where it did
+    not; one that fails ends it, and what stands stays."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        # (In the nether of this world the ground is its lowest block: a hundred rooms from 8, 0, 11 on. Here there is something at one's place.)
+        run_command(a, "fill 9 1 12 12 2 13 emerald_block")
+        said = _test_plain(_test_says(a, "test verify my:sure_*", "commands.test.summary.all_required_passed"))
+        assert ("commands.test.summary", 800) in said, [s for s in said if s[0] != "green"]
+        assert "conditional.pass" in str(said_one(a, "execute if blocks 9 1 12 12 2 13 9 1 12 all")) and "conditional.pass" in str(said_one(a, "execute if block 12 2 13 emerald_block"))
+        assert "conditional.fail" in str(said_one(a, "execute in minecraft:the_nether if block 8 0 11 test_instance_block", ticks=6)) or \
+            "argument.pos.unloaded" in str(said_one(a, "execute in minecraft:the_nether if block 8 0 11 test_instance_block", ticks=6))
+        assert said_one(a, "test clearall 500") == tr("commands.test.clear.success", 100)
+        said = _test_plain(_test_says(a, "test verify my:fails", "my:fails failed!"))
+        assert not [s for s in said if s[0] == "commands.test.summary"], said[-3:]
+        assert said_one(a, "forceload query") == failure(tr("commands.forceload.added.none", "minecraft:overworld"))
+        assert said_one(a, "test clearall 500") == tr("commands.test.clear.success", 100)
+
+
+@test()
+def test_sets_up_over_many_ticks_and_far_away():
+    """A room that is more than one tick empties, and a place where nobody has been: the test begins when all of it stands, and passes. The
+    batch takes every forced chunk with it when it ends, `/forceload`'s as well; and who has left is named still."""
+    with _PacksWorld() as w:
+        _test_pack(w.path)
+        srv = w.start()
+        a = _packs_op(srv)
+        b = _packs_op(srv, "Bob")
+        run_command(a, "tp @s 8.5 -60 8.5 0 0")
+        said = _test_plain(_test_says(a, "test run my:wide", "commands.test.summary"))
+        assert said[-2:] == SUMMARY_WELL(1), said
+        run_command(a, "forceload add 5000 5000")
+        mark = len(a.chat)
+        srv.console("execute positioned 4000 0 4000 run test run my:passes")
+        let(a, lambda: "my:passes passed!" in str(a.said(mark)))
+        collect(a)
+        a.mark_chat_read()
+        assert said_one(a, "execute positioned 4000 0 4000 run test locate my:passes")["translate"] == "commands.test.locate.started"
+        assert said_one(a, "forceload query") == failure(tr("commands.forceload.added.none", "minecraft:overworld"))
+        # Outside of the world there is no test, and no end of it.
+        srv.console("execute positioned 3000000000 64 0 run test run my:passes")
+        srv.typed()
+        assert run_command(a, "setblock 8 -50 8 stone")["blocks"] == {(8, -50, 8): mc.BLOCK["kStone"]}
+        collect(b)
+        b.mark_chat_read()
+        _test_says(a, "test run my:slow", "commands.test.batch.starting")
+        mark = len(b.chat)
+        a.close()
+        let(b, lambda: "commands.test.summary" in str(b.said(mark)))
+        lines = [s for s in b.said(mark) if s.get("translate") == "chat.type.admin" and "commands.test.summary" in str(s)]
+        assert lines and all("Alice" in str(s["with"][0]) for s in lines), b.said(mark)
+        b.mark_chat_read()
+        # A server that stops in the middle puts nothing back, as in vanilla.
+        _test_says(b, "test run my:slow", "commands.test.batch.starting")
         w.stop()
+        c = _packs_op(w.start(), "Cleo")
+        assert said_one(c, "gamerule minecraft:max_entity_cramming")["with"][1] == "7"
 
 
 @test()
@@ -841,7 +956,8 @@ def test_blocks_are_found_reset_and_made(srv: Server):
     srv.console("test pos")
     srv.typed()
     log = srv.read_log()[since:]
-    assert "An unexpected error occurred trying to execute that command" in log and "A player is required to run this command here" in log, log
+    assert "An unexpected error occurred while trying to execute that command" in log and "A player is required to run this command here" in log, log
+    collect(a)
     assert suggestions(a, "/test run al")[2] == ["always_pass"] and suggestions(a, "/test verify minecraft:al")[2] == ["always_pass"]
 
 
@@ -859,7 +975,8 @@ def test_is_verified_four_ways_round(srv: Server):
 
 @test()
 def test_lines_have_an_end(srv: Server):
-    """More tests than one line may run, more room than one may clear: it says so, and the server goes on."""
+    """More tests than one line may run, more room than one may clear, a room as large as nobody walks through: it says so, and the server goes
+    on."""
     a = _test_start(srv)
     assert "more tests than one command may run" in str(said_one(a, "test runmultiple always_pass 2147483647"))
     assert said_one(a, "test runmultiple always_pass -1") == tr("commands.test.no_tests")
@@ -867,4 +984,6 @@ def test_lines_have_an_end(srv: Server):
     srv.typed()
     collect(a)
     a.mark_chat_read()
+    for line in ("test clearall", "test resetthese"):
+        assert "more room than one command may clear" in str(said_one(a, line)), line
     assert run_command(a, "setblock 8 -50 8 stone")["blocks"] == {(8, -50, 8): mc.BLOCK["kStone"]}

@@ -80,10 +80,16 @@ stands there, behind the players and ahead of the chunks, which is where vanilla
 
 **Whatever may run a function or ask another game may come back to a run that somebody has stopped**: hold the `shared_ptr`, and look at `TestRun::stopped` behind it.
 
-**A tick has an end.** A batch is set up by and by: half a million blocks of rooms are emptied in a loop (`kBlocksATick`), a structure is set down whole, and what is not there of the
-world is asked for and waited for (`chunks_open`) - fifty ordinary tests stand in the tick they were asked for in, as in vanilla. The batch begins to tick when all of it stands. One
-line runs 65 536 tests at the most, verifies 250, and empties 2^25 blocks; a run that goes on until somebody stops it (`run x 0`) keeps nothing of what is over. An environment is made of
-4096 at the most, and none of itself.
+**A tick has an end.** The rooms of a batch are opened by and by - their places follow from the sizes of the structures -: 2^17 blocks are emptied in a loop (`kBlocksATick`: 50 to 70 ms; a block is 0.32 us
+over air and 0.54 over stone, a quick build on a laptop with other work on it, 2026-12-27), and what is not there of the world is asked for and waited for (`chunks_open`). **Then all its structures are set
+down in one tick**, as vanilla has them: what stands lives, and none is to have lived longer than another, or without its environment. That tick is as long as they are large. Fifty ordinary tests over chunks
+that are loaded stand in the tick they were asked for in. A screen or a line that empties rooms itself - `reset*`, `clear*`, a test instance block's Reset - does it at once, and so 2^21 blocks at the most
+(`TestBlocks::kAtOnce`: about a second), of all it means together. One line runs 65 536 tests at the most and verifies 250, which is asked before a structure is read; a run that goes on until somebody stops
+it (`run x 0`) keeps nothing of what is over. An environment is made of 4096 at the most, and none of itself.
+
+**What there was before is read in the game's own copy**, and the server has one of a rule, the difficulty, a clock: what the batch before put back in another dimension is here when the hub has passed it on.
+So a batch waits, ahead of its structures, until this game has heard all that the run said there (`TestsWord::changed`, `Game::sets_said_`, `sets_heard_`): a loop or two. **A run has a number** (`TestsWord::stop`
+raises it): one that is on its way between two games when somebody stops it finds where it comes that it goes on no more.
 
 **A test of blocks** (`BlockBasedTestInstance`) asks its test blocks with every tick, which are found among the block entities of its chunks and not by going through its structure. Of the functions a test
 may name there is one, `minecraft:always_pass`; a pack cannot bring another.
@@ -93,9 +99,11 @@ the batch ends, when the run is stopped, and when it leaves for another dimensio
 new one that does asks them, never `dimension::Type::has_day`.
 
 **What differs from vanilla**
-- What a batch of another dimension changes is put back before the next one's structures are set down, not behind that. A test whose block stands in another dimension than the test names
+- What a batch of another dimension changes is put back before the next one's structures are set down, not behind that; between two dimensions a run is a loop or two on its way. A test whose block stands in another dimension than the test names
   runs in the world of the block, its environment as well.
 - A batch of whose tests none has a place - above the world - is passed over; vanilla waits for ever.
+- Over land that is not loaded, or with rooms larger than a loop empties, a batch stands some ticks later than in vanilla, where the server waits for all of it.
+- Where a line means more than 256 structures, whether each is there is asked by its name: one that cannot be read fails its test, and is not said to be missing.
 - `verify` drops the others of a batch when one fails, where vanilla has them tick once more.
 - A timeline that runs in a dimension already does not run there twice.
 - A server that stops in the middle of a run puts nothing back, as in vanilla: rules, time and forced chunks stay as they are.

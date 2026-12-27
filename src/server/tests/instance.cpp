@@ -177,6 +177,11 @@ bool Game::TestBlocks::walkable(const Box& b) {
     return b.x0 >= -29'999'984 && b.z0 >= -29'999'984 && b.x1 < 29'999'984 && b.z1 < 29'999'984;
 }
 
+i64 Game::TestBlocks::blocks_in(const Box& b) {
+    if (!walkable(b)) return std::numeric_limits<i32>::max();
+    return i64{b.x1 - b.x0 + 1} * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
+}
+
 // processStructureBoundary: the blocks of the shell about its structure - its sides and its floor, and its ceiling unless its
 // test is to see the sky -, as BlockPos.betweenClosed goes through them: x first, then y, then z.
 template <class F>
@@ -243,6 +248,29 @@ bool Game::TestBlocks::clear_some(Game& g, const Box& box, u64& at, i64& left) {
             g.update_neighbors_at({x, y, z}, world::block_of(state));
         }
     }
+    sweep(g, box);
+    return true;
+}
+
+void Game::TestBlocks::empty_again(Game& g, const Box& box) {
+    constexpr u32 kFlags = kUpdateClients | kUpdateKnownShape | kUpdateSuppressDrops | kUpdateSkipContainer | kUpdateSkipOnPlace;
+    const i32 y0 = std::max(box.y0, g.world_.min_y()), y1 = std::min(box.y1, g.world_.max_y());
+    for (i32 cz = box.z0 >> 4; cz <= box.z1 >> 4; ++cz)
+        for (i32 cx = box.x0 >> 4; cx <= box.x1 >> 4; ++cx)
+            for (i32 sy = y0 >> 4; sy <= y1 >> 4; ++sy) {
+                // (Section by section: as a rule there is nothing in any.)
+                const world::Chunk* const c = g.world_.find(cx, cz);
+                if (!c || !(c->filled_sections >> (sy - (g.world_.min_y() >> 4)) & 1)) continue;
+                for (i32 y = std::max(y0, sy * 16); y <= std::min(y1, sy * 16 + 15); ++y)
+                    for (i32 z = std::max(box.z0, cz * 16); z <= std::min(box.z1, cz * 16 + 15); ++z)
+                        for (i32 x = std::max(box.x0, cx * 16); x <= std::min(box.x1, cx * 16 + 15); ++x)
+                            if (!world::is_air(g.world_.block(x, y, z))) g.set_block({x, y, z}, world::kAir, kFlags);
+            }
+    sweep(g, box);
+}
+
+// ...what else is in it: ticks and block events that are due there, and whoever is no player.
+void Game::TestBlocks::sweep(Game& g, const Box& box) {
     const i32 lo[3] = {box.x0, box.y0, box.z0}, hi[3] = {box.x1, box.y1, box.z1};
     g.world_.clear_ticks(lo, hi);
     g.clear_block_events(lo, hi);
@@ -252,7 +280,6 @@ bool Game::TestBlocks::clear_some(Game& g, const Box& box, u64& at, i64& left) {
                    {static_cast<double>(box.x1) + 1.0, static_cast<double>(box.y1) + 1.0, static_cast<double>(box.z1) + 1.0}},
                   rows);
     discard(g, rows);
-    return true;
 }
 
 void Game::TestBlocks::discard(Game& g, const std::vector<u32>& rows) {
@@ -285,7 +312,7 @@ bool Game::TestBlocks::place_structure(Game& g, BlockPos block) {
     const TestInstance* const test = test_of(d);
     const Templates::Ptr structure = test ? g.shared_.templates().get(test->structure) : nullptr;
     const Box room = test_box(block, d);
-    if (!structure || !walkable(room)) return false;
+    if (!structure || blocks_in(room) > kAtOnce) return false;
     force_chunks(g, structure_box(block, d));
     clear_space(
         g, room);  // (removeEntities, which comes behind this, finds nobody: whoever was in the same box went with its blocks)
@@ -297,7 +324,7 @@ bool Game::TestBlocks::place_structure(Game& g, BlockPos block) {
 
 // BlockBasedTestInstance.findTestBlocks goes through every block of the structure; each of these has a block entity, and there
 // are few of those.
-std::vector<BlockPos> Game::TestBlocks::blocks_of(Game& g, const Box& b, Mode mode) {
+std::vector<BlockPos> Game::TestBlocks::blocks_of(Game& g, const Box& b, u32 turn, Mode mode) {
     std::vector<BlockPos> out;
     for (i32 cz = b.z0 >> 4; cz <= b.z1 >> 4; ++cz)
         for (i32 cx = b.x0 >> 4; cx <= b.x1 >> 4; ++cx) {
@@ -313,7 +340,16 @@ std::vector<BlockPos> Game::TestBlocks::blocks_of(Game& g, const Box& b, Mode mo
                     out.push_back(p);
             }
         }
-    std::ranges::sort(out, [](BlockPos a, BlockPos z) { return std::tie(a.z, a.y, a.x) < std::tie(z.z, z.y, z.x); });
+    // "forEveryBlockInStructure": by the place in the template - z, y, x -, each turned then to where it stands (absolutePos).
+    const auto place = [&](BlockPos p) {
+        const i32 dx = p.x - b.x0, dz = p.z - b.z0, wx = b.x1 - b.x0, wz = b.z1 - b.z0;
+        i32 x = dx, z = dz;
+        if (turn == worldgen::kClockwise90) x = dz, z = wx - dx;
+        if (turn == worldgen::kClockwise180) x = wx - dx, z = wz - dz;
+        if (turn == worldgen::kCounterclockwise90) x = wz - dz, z = dx;
+        return std::tuple(z, p.y, x);
+    };
+    std::ranges::sort(out, {}, place);
     return out;
 }
 bool Game::TestBlocks::triggered(Game& g, BlockPos p) {
@@ -333,6 +369,8 @@ void Game::TestBlocks::reset(Game& g, BlockPos block, const Say& say) {
     clear_errors(g, block);
     TestBlockData d;
     if (!at(g, block, d)) return;
+    if (const i64 blocks = blocks_in(test_box(block, d)); test_of(d) && blocks > kAtOnce)
+        say(red(Text::literal("That room is larger than this server empties at once: " + std::to_string(kAtOnce) + " blocks")));
     // (A room of no size at all is the two blocks the block itself is one of: then it is gone, and has said so all the same.)
     if (place_structure(g, block))
         say(std::move(Text::translatable("test_instance_block.reset_success").arg(name_of(d)).color(text::Color::kGreen)));
@@ -361,13 +399,15 @@ void Game::TestBlocks::export_test(Game& g, BlockPos block, const Say& say) {
     if (save(g, block, say)) say(red(Text::literal("Test structure exporting is disabled")));
 }
 
-// runTest: its structure is set down - which its run does once more -, whatever runs is stopped, and it runs, for the server.
+// runTest: whatever runs is stopped, and its test runs, for the server. (Its structure is set down first, which its run does once
+// more: here the run alone does it.)
 void Game::TestBlocks::run(Game& g, BlockPos block, const Say& say) {
     TestBlockData d;
     if (!at(g, block, d)) return;
     const TestInstance* const test = test_of(d);
     if (!test) return say(at_block("test_instance_block.error.no_test", block));
-    if (!place_structure(g, block)) return say(at_block("test_instance_block.error.no_test_structure", block));
+    if (!g.shared_.templates().get(test->structure) || !walkable(test_box(block, d)))
+        return say(at_block("test_instance_block.error.no_test_structure", block));
     clear_errors(g, block);
     TestRunner::stop(g);
     g.shared_.tests().forget_failed();

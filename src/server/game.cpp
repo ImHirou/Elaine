@@ -2272,6 +2272,7 @@ void Game::tell_hub(Setting setting, std::span<const u8> value, Uuid key) {
     h.key_hi = key.hi, h.key_lo = key.lo;
     say(MailKind::kSet, {reinterpret_cast<const u8*>(&h), sizeof h}, value);
     unheard_.changed(setting, key.hi, key.lo);
+    ++sets_said_;
 }
 
 // The hub's word of a setting: what another game changed is changed here, and this game's players
@@ -2280,6 +2281,7 @@ void Game::hear_setting(std::span<const u8> record) {
     SetHeader h;
     if (record.size() < sizeof h) return;
     std::memcpy(&h, record.data(), sizeof h);
+    if (h.from < sets_heard_.size()) ++sets_heard_[h.from];
     // (Every change of a clock is counted, this game's own too: what its owner says of it later is
     // weighed by how many it had heard - ClockSync.)
     if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];

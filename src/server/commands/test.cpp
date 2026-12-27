@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <unordered_map>
 
 #include "server/commands/land.hpp"
 #include "server/tests/registry.hpp"
@@ -28,11 +29,11 @@ namespace {
 Text tr(std::string_view key) { return Text::translatable(key); }
 
 // Ours, all of them: vanilla has no end of any.
-constexpr usize kMostTests = 65536;        // of one run, copies and all
-constexpr usize kMostVerified = 250;       // tests of `verify`, each of which is four hundred
-constexpr usize kMostComplaints = 100;     // structures that are not there, each named as often as its test was wanted
-constexpr i64 kMostBlocks = i64{1} << 25;  // that one line empties: what TestBlocks::walkable lets one room have
-constexpr i32 kStructureSide = 48;         // StructureBlockEntity's, of `create`
+constexpr usize kMostTests = 65536;     // of one run, copies and all
+constexpr usize kMostVerified = 250;    // tests of `verify`, each of which is four hundred
+constexpr usize kMostRead = 256;        // structures that one line reads to know whether they are there
+constexpr usize kMostComplaints = 100;  // structures that are not there, each named as often as its test was wanted
+constexpr i32 kStructureSide = 48;      // StructureBlockEntity's, of `create`
 constexpr i32 kPerRow = 8, kPerRowVerified = 10, kCopiesVerified = 100;
 
 BlockPos on_from(BlockPos p, u32 rotation, i32 by) {  // relative(rotation.rotate(Direction.NORTH), by)
@@ -78,23 +79,29 @@ std::vector<const TestInstance*> Game::Testing::selected(const Invocation& in) {
     return out;
 }
 
-// "finder.findTests().filter(test -> verifyStructureExists(source, test.structure()))", each `times` over.
-std::vector<const TestInstance*> Game::Testing::with_structure(Invocation& in, const std::vector<const TestInstance*>& tests,
-                                                               i64 times) {
-    std::vector<const TestInstance*> out;
-    std::vector<bool> there;
-    for (const TestInstance* t : tests) there.push_back(in.game.shared_.templates().get(t->structure) != nullptr);
+// "finder.findTests().filter(test -> verifyStructureExists(source, test.structure()))", each `times` over. `most`: how many those
+// may be, asked before a structure is looked for. False: they are more, and that is said.
+bool Game::Testing::with_structure(Invocation& in, const std::vector<const TestInstance*>& tests, i64 times, usize most,
+                                   std::vector<const TestInstance*>& out) {
+    if (times > 0 && static_cast<i64>(tests.size()) > static_cast<i64>(most) / times)
+        return in.fail(Text::literal("Those are more tests than one command may run here: " + std::to_string(most))), false;
+    // "structureTemplateManager.get(structure).isEmpty()" reads each. Where they are very many it is asked whether there is one
+    // of that name; one that cannot be read fails its test then.
+    std::unordered_map<std::string_view, bool> there;
+    Templates& templates = in.game.shared_.templates();
+    for (const TestInstance* t : tests)
+        if (const auto at = there.try_emplace(t->structure, false); at.second)
+            at.first->second =
+                there.size() <= kMostRead ? templates.get(t->structure) != nullptr : templates.exists(t->structure);
     usize complaints = 0;
     for (i64 n = 0; n < times; ++n)
-        for (usize i = 0; i < tests.size(); ++i) {
-            if (there[i]) {
-                out.push_back(tests[i]);
-            } else if (complaints++ < kMostComplaints) {
-                in.game.command_failure(in.source, tr("commands.test.error.structure_not_found").arg(tests[i]->structure));
-            }
-            if (out.size() > kMostTests || (complaints >= kMostComplaints && out.empty() && n > 0)) return out;
+        for (const TestInstance* t : tests) {
+            if (there[t->structure])
+                out.push_back(t);
+            else if (complaints++ < kMostComplaints)
+                in.game.command_failure(in.source, tr("commands.test.error.structure_not_found").arg(t->structure));
         }
-    return out;
+    return true;
 }
 
 bool Game::Testing::dimension_of(Invocation& in, const TestInstance& test, u32& out) {
@@ -217,19 +224,15 @@ bool Game::Testing::planned(Invocation& in, BlockPos at, PlannedTest& out) {
     return true;
 }
 
-// More room than one line empties here.
+// More room than one line empties here - or a room that is none anybody walks through.
 bool Game::Testing::too_much(Invocation& in, const std::vector<BlockPos>& all) {
     i64 blocks = 0;
-    for (const BlockPos p : all) {
-        TestBlockData d;
-        if (!block_at(in.game, p, d)) continue;
-        const Box b = TestBlocks::test_box(p, d);
-        if (TestBlocks::walkable(b)) blocks += i64{b.x1 - b.x0 + 1} * (b.y1 - b.y0 + 1) * (b.z1 - b.z0 + 1);
-        if (blocks <= kMostBlocks) continue;
-        in.fail(Text::literal("That is more room than one command may clear here: " + std::to_string(kMostBlocks) + " blocks"));
-        return true;
-    }
-    return false;
+    for (const BlockPos p : all)
+        if (TestBlockData d; block_at(in.game, p, d)) blocks += TestBlocks::blocks_in(TestBlocks::test_box(p, d));
+    if (blocks <= TestBlocks::kAtOnce) return false;
+    in.fail(
+        Text::literal("That is more room than one command may clear here: " + std::to_string(TestBlocks::kAtOnce) + " blocks"));
+    return true;
 }
 
 // ---------------------------------------------------------------------------- what is done with them
@@ -266,7 +269,9 @@ i32 Game::Testing::run(Invocation& in) {
     }
     const i64 times = in.value("amount") ? in.integer("amount") : 1;
     const i32 steps = in.integer("rotationSteps", 0);
-    for (const TestInstance* const t : with_structure(in, tests, times)) {
+    std::vector<const TestInstance*> there;
+    if (!with_structure(in, tests, times, kMostTests, there)) return 0;
+    for (const TestInstance* const t : there) {
         u32 dimension = 0;
         if (!dimension_of(in, *t, dimension)) continue;
         if (steps < 0 || steps > 3)
@@ -294,9 +299,8 @@ i32 Game::Testing::verify(Invocation& in) {
     const std::vector<const TestInstance*> tests = selected(in);
     TestRunner::stop(g);
     const auto run = std::make_shared<TestRun>();
-    const std::vector<const TestInstance*> there = with_structure(in, tests, 1);
-    if (there.size() > kMostVerified)
-        return in.fail(Text::literal("Those are more tests than one command may verify here: " + std::to_string(kMostVerified)));
+    std::vector<const TestInstance*> there;
+    if (!with_structure(in, tests, 1, kMostVerified, there)) return 0;
     g.shared_.tests().forget_failed();
     for (const TestInstance* const t : there) {
         u32 dimension = 0;
@@ -403,9 +407,8 @@ i32 Game::Testing::locate(Invocation& in) {
             Text at = tr("chat.coordinates").arg(p.x).arg(p.y).arg(p.z);
             at.append(Text::literal(" ->[" + name.substr(name.find(':') + 1) + "]"));
             in.success(tr("commands.test.locate.found")
-                           .arg(std::move(Text::literal("[")
-                                              .append(std::move(at))
-                                              .append("]")
+                           .arg(std::move(tr("chat.square_brackets")
+                                              .arg(std::move(at))
                                               .color(text::Color::kGreen)
                                               .suggest_command(line)
                                               .hover_text(tr("chat.coordinates.tooltip"))))
@@ -477,7 +480,12 @@ i32 Game::Testing::create(Invocation& in) {
     bare.size[0] = x, bare.size[1] = y, bare.size[2] = z;
     d = bare;
     d.test = in.string("id");
-    const Box room = TestBlocks::structure_box(at, bare);
+    // StructureUtils.getStructureBoundingBox: the two corners, whichever is the lesser - of no size at all the one is a block
+    // before the other -, and so moved that x and z begin where the structure does.
+    Box room = TestBlocks::structure_box(at, bare);
+    const BlockPos begins = TestBlocks::structure_pos(at, bare);
+    room.x1 += begins.x - room.x0, room.x0 = begins.x;
+    room.z1 += begins.z - room.z0, room.z0 = begins.z;
     if (!TestBlocks::walkable(room) || !TestBlocks::walkable(TestBlocks::test_box(at, d)))
         return in.fail(Text::literal("A structure of that size has no room here"));
     TestBlocks::clear_space(g, room);

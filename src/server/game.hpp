@@ -6444,8 +6444,12 @@ class Game {
     };
     Seen seen_[kOwners];
     std::vector<cmd::ConsoleLine> console_lines_;  // the lines of the console and by RCON of this loop's mail, until they are run
-    Unheard unheard_;                              // the settings this game changed and the hub has not passed back yet
-    Roster others_;                                // the roster's rows of the players that are in other games
+    // How many settings this game has changed and told the hub, and how many changes of each game it has heard of (by owner, its
+    // own among them): TestsWord::changed.
+    u32 sets_said_ = 0;
+    std::array<u32, kDimensionCount + 1> sets_heard_{};
+    Unheard unheard_;  // the settings this game changed and the hub has not passed back yet
+    Roster others_;    // the roster's rows of the players that are in other games
     // The teams as this game sees them (follow_teams), and who has joined or left one since they were counted. Whether any of
     // them holds its own or others off, whether any lets its own not be hurt: what a push and a hit ask first.
     TeamsSeen teams_;

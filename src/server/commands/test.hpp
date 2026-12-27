@@ -32,8 +32,8 @@ struct Game::Testing {
     static i32 create(cmd::Invocation& in);
 
     static std::vector<const TestInstance*> selected(const cmd::Invocation& in);
-    static std::vector<const TestInstance*> with_structure(cmd::Invocation& in, const std::vector<const TestInstance*>& tests,
-                                                           i64 times);
+    static bool with_structure(cmd::Invocation& in, const std::vector<const TestInstance*>& tests, i64 times, usize most,
+                               std::vector<const TestInstance*>& out);
     static bool dimension_of(cmd::Invocation& in, const TestInstance& test, u32& out);
     static std::vector<proto::BlockPos> blocks_about(Game& g, proto::BlockPos center, i32 radius);
     static bool places(cmd::Invocation& in, Where where, i32 radius, std::vector<proto::BlockPos>& out);
