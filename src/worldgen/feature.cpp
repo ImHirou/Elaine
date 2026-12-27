@@ -626,7 +626,7 @@ bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin)
                     for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
                         // AbstractOreFeature.canPlaceOre: the target's test; then, for an ore that shuns the
                         // open, a draw - and failing that, no air on any of its six sides.
-                        if (!rule_holds(ft::kRules[ft::kOreTargets[t].rule], state, y, random)) continue;
+                        if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], state, y, random)) continue;
                         bool can = true;
                         if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard)) {
                             can = !(world::is_air(region.raw(x, y - 1, z)) || world::is_air(region.raw(x, y + 1, z)) ||
@@ -1811,7 +1811,7 @@ bool Decorator::place_fill_layer(i32 height, u16 state, Pos origin) {
 bool Decorator::place_replacement(u32 first, u32 count, FeatureRandom& random, Pos o) {
     if (!region_.pay(count)) return false;
     for (u32 t = first; t < first + count; ++t) {
-        if (!rule_holds(ft::kRules[ft::kOreTargets[t].rule], region_.block(o.x, o.y, o.z), o.y, random)) continue;
+        if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], region_.block(o.x, o.y, o.z), o.y, random)) continue;
         region_.set_block(o.x, o.y, o.z, ft::kOreTargets[t].state, 2);
         break;
     }

@@ -63,7 +63,7 @@ u32 pickup_sound(u32 type) {
 }
 
 // A tag's boolean, where it has one (CompoundTag.getBoolean: any number, by its byte).
-bool says(nbt::Tag tag, std::string_view key, bool& on) {
+bool has_flag(nbt::Tag tag, std::string_view key, bool& on) {
     const nbt::Tag t = tag.get(key);
     if (!t.numeric()) return false;
     on = t.byte_value() != 0;
@@ -288,12 +288,12 @@ void Game::load_from_bucket(u32 row, nbt::Tag tag) {
         entity::Cold& c = ents_.make_cold(row);
         c.bits = static_cast<u16>(on ? c.bits | which : c.bits & ~which);
     };
-    if (says(tag, "NoAI", on)) bit(cold::kNoAi), ents_.dirty[row] |= 1u << ed::mob::kMobFlags;
-    if (says(tag, "Silent", on)) bit(cold::kSilent), ents_.dirty[row] |= 1u << ed::entity::kSilent;
-    if (says(tag, "NoGravity", on) && on) take_gravity(slot);
-    if (says(tag, "Glowing", on)) bit(cold::kGlowing), ents_.set_shared_flag(row, entity::shared_flag::kGlowing, on);
-    if (says(tag, "Invulnerable", on)) bit(cold::kInvulnerable);
-    if (says(tag, "PersistenceRequired", on) && on) bit(cold::kPersistent);
+    if (has_flag(tag, "NoAI", on)) bit(cold::kNoAi), ents_.dirty[row] |= 1u << ed::mob::kMobFlags;
+    if (has_flag(tag, "Silent", on)) bit(cold::kSilent), ents_.dirty[row] |= 1u << ed::entity::kSilent;
+    if (has_flag(tag, "NoGravity", on) && on) take_gravity(slot);
+    if (has_flag(tag, "Glowing", on)) bit(cold::kGlowing), ents_.set_shared_flag(row, entity::shared_flag::kGlowing, on);
+    if (has_flag(tag, "Invulnerable", on)) bit(cold::kInvulnerable);
+    if (has_flag(tag, "PersistenceRequired", on) && on) bit(cold::kPersistent);
     if (const nbt::Tag health = tag.get("Health"); health.numeric() && !std::isnan(health.as_float()))
         set_health(row, health.as_float());
     const bool cube = type == entity_type::kSulfurCube;

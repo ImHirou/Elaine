@@ -10,6 +10,8 @@
 
 #include "server/packs/kinds.hpp"
 
+#include PROTO_GEN_WORLDGEN_FEATURES_HPP
+
 namespace server::packs {
 
 namespace {
@@ -74,12 +76,19 @@ std::string fingerprint(const Reading& r) {
         for (const u32 member : its->members) hash.add(names.name(member));
     };
     for (const auto& [registry, name] : kAsked) tag(registry, name);
+    // ...and those by which the code of features was made (FeatureRows::go_by_tags): a block's own, some of them.
+    for (const proto::gen::worldgen::feature::TagSet& set : proto::gen::worldgen::feature::kTagSets)
+        for (const std::string_view name : {set.with[0], set.with[1], set.without})
+            if (!name.empty())
+                tag(name.starts_with('#') ? "minecraft:fluid" : "minecraft:block", name.substr(name.starts_with('#')));
     std::vector<std::string> registries;
     for (const std::string_view registry : Numbers::registries()) registries.push_back("minecraft:" + std::string(registry));
     for (const Kind& kind : kinds()) {
         if (!kind.refuses) continue;
-        for (const std::string_view name : r.changed_tags_of(kind.folder))
-            for (const std::string& registry : registries) tag(registry, name);
+        // (Not a dimension type's: which timelines run in one, and what burns there for ever, moves no block that is generated.)
+        if (kind.folder.starts_with("worldgen/"))
+            for (const std::string_view name : r.changed_tags_of(kind.folder))
+                for (const std::string& registry : registries) tag(registry, name);
         if (!kind.read() || !r.files.touched(kind.folder)) continue;
         any = true;
         hash.add(kind.folder);

@@ -181,18 +181,19 @@ u16 WorldRows::number(Record& in, std::string_view key, std::string& why, i32 le
     // IntProviders.validateCodec
     if (const i32 low = made.least(), high = made.most(); low < least || high > most) {
         in.no("Value provider " + (low < least ? "too low: " + std::to_string(least) : "too high: " + std::to_string(most)) +
-              " [" + std::to_string(low) + "-" + std::to_string(high) + "]");
+              " [" + std::to_string(low) + "-" + std::to_string(high) + "] (" + std::string(key) + ")");
         return 0;
     }
     return number(in, made);
 }
 
-// VerticalAnchor.CODEC: one of four, and no more than one.
-bool WorldRows::anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from) {
+// VerticalAnchor.CODEC: one of four, and no more than one. `what`: the field it is.
+bool WorldRows::anchor(Record& in, Record::Both at, std::string_view what, i32& by, ft::Anchor& from) {
     static constexpr std::string_view kWays[] = {"absolute", "above_bottom", "below_top", "relative_to_sea_level"};
     static_assert(static_cast<u32>(ft::Anchor::kSeaLevel) == 3);
     constexpr i32 kLowest = -2032, kHighest = 2031;  // DimensionType.MIN_Y, MAX_Y
-    if (!Record::is_record(at.json)) return in.no("No height: it is none of an anchor's four forms");
+    const std::string of_it = what.empty() ? std::string() : " (" + std::string(what) + ")";
+    if (!Record::is_record(at.json)) return in.no("No height: it is none of an anchor's four forms" + of_it);
     u32 ways = 0;
     in.record_of(at, [&](Record& its) {
         for (u32 way = 0; way < std::size(kWays); ++way) {
@@ -201,7 +202,8 @@ bool WorldRows::anchor(Record& in, Record::Both at, i32& by, ft::Anchor& from) {
             by = its.whole(kWays[way], kLowest, kHighest), from = static_cast<ft::Anchor>(way);
         }
         if (ways != 1)
-            its.no(ways == 0 ? "No height: it is none of an anchor's four forms" : "Both alternatives read successfully");
+            its.no((ways == 0 ? "No height: it is none of an anchor's four forms" : "Both alternatives read successfully") +
+                   of_it);
     });
     return in.good();
 }
@@ -214,7 +216,7 @@ ft::Height WorldRows::height(Record& in, Record::Both at, u32 deep) {
     bool typed = false;
     in.record_of(at, [&](Record& its) { typed = its.has("type"); });
     if (!typed) {
-        anchor(in, at, row.min, row.min_anchor);
+        anchor(in, at, "", row.min, row.min_anchor);
         return row;
     }
     in.record_of(at, [&](Record& its) {
@@ -222,11 +224,11 @@ ft::Height WorldRows::height(Record& in, Record::Both at, u32 deep) {
         const std::string_view kind = plain(type);
         const auto range = [&](ft::HeightOp op) {
             row.op = op;
-            anchor(its, its.look("min_inclusive"), row.min, row.min_anchor);
-            if (its.good()) anchor(its, its.look("max_inclusive"), row.max, row.max_anchor);
+            anchor(its, its.look("min_inclusive"), "min_inclusive", row.min, row.min_anchor);
+            if (its.good()) anchor(its, its.look("max_inclusive"), "max_inclusive", row.max, row.max_anchor);
         };
         if (kind == "constant") {
-            anchor(its, its.look("value"), row.min, row.min_anchor);
+            anchor(its, its.look("value"), "value", row.min, row.min_anchor);
         } else if (kind == "uniform") {
             range(ft::HeightOp::kUniform);
         } else if (kind == "biased_to_bottom" || kind == "very_biased_to_bottom") {

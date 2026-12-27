@@ -139,7 +139,7 @@ bool Decorator::place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, P
         const Pos at{origin.x + xd, origin.y + yd, origin.z + zd};
         const u16 state = region.block(at.x, at.y, at.z);
         for (u32 t = ore.first; t < static_cast<u32>(ore.first) + ore.targets; ++t) {
-            if (!rule_holds(ft::kRules[ft::kOreTargets[t].rule], state, at.y, random)) continue;
+            if (!rule_holds(region_, ft::kRules[ft::kOreTargets[t].rule], state, at.y, random)) continue;
             bool can = true;
             if (discard > 0.0f && (discard >= 1.0f || random.next_float() < discard)) {
                 for (u32 d = 0; d < 6 && can; ++d)

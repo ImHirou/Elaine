@@ -49,6 +49,7 @@ struct InPlace {
     base::LiveTables tables;
     explicit InPlace(Once& once) : made(once) {
         made.features->put(made.rows), made.features.reset();
+        made.world->done(), made.world.reset();
         tables.apply(made.rows.patches());
     }
 };
@@ -98,6 +99,7 @@ TEST(PlacedOracle, OfTheJarsFilesAreWhatTheProgramHas) {
         EXPECT_EQ(ft::kPlacedNames[row], ft::jar::kPlacedNames[row]);
         if (!ft::kPlacedNames[row].empty()) {
             EXPECT_EQ(meals_of(row), meals[row]) << ft::kPlacedNames[row];
+            EXPECT_EQ(ft::kPlacedSame[row], ft::jar::kPlacedSame[row]) << ft::kPlacedNames[row];
         }
     }
 }
@@ -553,8 +555,7 @@ TEST_F(PackPlaced, WhatComesToNoEndIsStopped) {
              "patch",
              R"({"type":"vegetation_patch","replaceable":"#base_stone_overworld","ground_state":{"id":"clay"},"vegetation_feature":{"feature":)" +
                  kStone +
-                 R"(,"placement":[]},"surface":"floor","depth":128,"extra_bottom_block_chance":1,"vertical_range":256,"vegetation_chance":1,"xz_radius":)" +
-                 far + R"(,"extra_edge_column_chance":1})"),
+                 R"(,"placement":[]},"surface":"floor","depth":128,"extra_bottom_block_chance":1,"vertical_range":256,"vegetation_chance":1,"xz_radius":1000000,"extra_edge_column_chance":1})"),
          put_at("spikes", R"({"type":"end_spike","crystal_invulnerable":false,"spikes":[{"centerX":0,"centerZ":0,"radius":)" +
                               far + R"(,"height":)" + far + "}]}"),
          put_at("small", kStone)});
@@ -642,8 +643,9 @@ TEST_F(PackPlaced, WhatTheCodeAsksGoesByTheTagsOfPacks) {
     EXPECT_FALSE(worldgen::in_state_set(ft::kSetBubbleColumnIn, blk::kLava + 1)) << "that is no source";
 }
 
-// What others know of a placed feature: which row an entry of the registry has, by its number (ft::kPlacedOf), and what of it
-// bone meal may grow by itself (ft::kPlacedMeal) - its feature and those that it is made of, of which a tag has the ones.
+// What others know of a placed feature: which row an entry of the registry has, by its number (ft::kPlacedOf); what of it bone
+// meal may grow by itself (ft::kPlacedMeal) - its feature and those that it is made of, of which a tag has the ones -; and which
+// one says the same (ft::kPlacedSame).
 TEST_F(PackPlaced, WhatOthersAskOfOne) {
     Strings files = {
         feature("clay", block(R"({"id":"clay"})")), feature("stone", kStone), put_at("good", R"("x:clay")"),
@@ -654,6 +656,9 @@ TEST_F(PackPlaced, WhatOthersAskOfOne) {
         // (What a pillar ends in, or a patch grows, is no feature that it is made of: Feature.getSubFeatures.)
         put_at("cap", R"({"type":"single_block_pillar","block":{"id":"stone"},"direction":"up","cap_feature":"x:good"})"),
         R"(minecraft/tags/worldgen/feature/can_spawn_from_bone_meal.json={"values":["x:clay"]})",
+        R"(x/worldgen/placed_feature/a.json={"feature":{"type":"simple_block","to_place":{"id":"dirt"}},"placement":[{"type":"count","count":2}]})",
+        R"(x/worldgen/placed_feature/b.json={"placement":[{"count":2.0,"type":"minecraft:count"}],"feature":{"to_place":{"id":"minecraft:dirt"},"type":"simple_block"}})",
+        R"(x/worldgen/placed_feature/c.json={"feature":{"type":"simple_block","to_place":{"id":"dirt"}},"placement":[{"type":"count","count":3}]})",
         put_at("twice0", R"("x:clay")")};
     for (int i = 0; i < 30; ++i) {  // twice as many each time
         const std::string half = "\"x:twice" + std::to_string(i) + "\"";
@@ -671,6 +676,10 @@ TEST_F(PackPlaced, WhatOthersAskOfOne) {
     EXPECT_EQ(meals_of(placed("x:cap")), Strings{});
     EXPECT_EQ(meals_of(placed("x:twice3")).size(), 8u);
     EXPECT_EQ(meals_of(placed("x:twice30")).size(), 4096u);
+    EXPECT_EQ(ft::kPlacedSame[placed("x:b")], placed("x:a")) << "in another order, and the names in full";
+    EXPECT_EQ(ft::kPlacedSame[placed("x:a")], placed("x:a"));
+    EXPECT_EQ(ft::kPlacedSame[placed("x:c")], placed("x:c"));
+    EXPECT_EQ(ft::kPlacedSame[placed("x:twice0")], placed("x:good"));
 }
 
 // A pack that has nothing of these kinds costs nothing: no row is made anew.

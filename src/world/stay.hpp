@@ -5,15 +5,13 @@
 //
 // A template over whoever can say what is where:
 //
-//   block(x, y, z)                 getBlockState: VOID_AIR above and below the world
-//   raw_brightness(x, y, z)        getRawBrightness(pos, 0)
-//   sturdy(x, y, z, dir)           isFaceSturdy(dir), and center(...), rigid(x, y, z): the same with SupportType.CENTER, and
-//   upwards
-//                                  with RIGID. A table by state (StayByState) but for a block whose shape is its block entity's.
-//   holds_head(head, base)         PistonHeadBlock.canSurvive: is this the piston of that head, or one on its way?
-//   tables()                       StayTables: those of the program's tables that a tag has a say in - as they lie now, or as
-//   they
-//                                  were when the server started, by which a world is generated for as long as it runs.
+//   block(x, y, z)            getBlockState: VOID_AIR above and below the world
+//   raw_brightness(x, y, z)   getRawBrightness(pos, 0)
+//   sturdy(x, y, z, dir)      isFaceSturdy(dir); center(...), and rigid(x, y, z) of the face upwards: the same with
+//                             SupportType.CENTER and RIGID. By state (StayByState), but for a block entity's own shape
+//   holds_head(head, base)    PistonHeadBlock.canSurvive: is this the piston of that head, or one on its way?
+//   tables()                  StayTables: those of the program's tables that a tag has a say in - as they lie now, or as they
+//                             were when the server started, by which a world is generated for as long as it runs
 #pragma once
 
 #include <algorithm>
@@ -104,9 +102,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         const u32 back = opposite(facing);
         return level.sturdy(x + kStepX[back], y + kStepY[back], z + kStepZ[back], facing);
     };
-    const auto upper = [&](BlockState s, const BlockInfo& its, u32 stride) {
-        return (s - its.first_state) / stride % 2 == 0;
-    };  // DOUBLE_BLOCK_HALF: upper, lower
+    // DOUBLE_BLOCK_HALF: upper, lower
+    const auto upper = [&](BlockState s, const BlockInfo& its, u32 stride) { return (s - its.first_state) / stride % 2 == 0; };
     // DoublePlantBlock.canSurvive of the upper half: on the lower one of its own block.
     const auto on_its_lower = [&](u32 stride) {
         const BlockState under = below();
@@ -127,8 +124,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         case block_kind::kWallSign:  // WallSignBlock, WallBannerBlock: against what is solid
             return is_solid(at(opposite(horizontal(state, info, props::wall_sign::kFacingStride))));
         case block_kind::kWallBanner: return is_solid(at(opposite(horizontal(state, info, props::horizontal::kFacingStride))));
-        case block_kind::kHangingSign:  // CeilingHangingSignBlock: "isFaceSturdy(..., DOWN, SupportType.CENTER)", whatever the
-                                        // block is
+        case block_kind::kHangingSign:
+            // CeilingHangingSignBlock: "isFaceSturdy(..., DOWN, SupportType.CENTER)", whatever the block is
             return level.center(x, y + 1, z, kDown);
         case block_kind::kAmethystCluster:  // AmethystClusterBlock
             return against(kFacingOfSix[(state - info.first_state) / props::amethyst_cluster::kFacingStride]);
@@ -191,13 +188,13 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
             if (!lower(state, info)) return lower(under, block_info_of(under));
             return level.raw_brightness(x, y, z) >= 8 && (t.grow[under] & state::kSupportsCrops) != 0;
         }
-        case block_kind::kPropagule:  // MangrovePropaguleBlock: one that hangs, under mangrove leaves; one that stands, as a
-                                      // sapling
+        case block_kind::kPropagule:
+            // MangrovePropaguleBlock: one that hangs, under mangrove leaves; one that stands, as a sapling
             if ((state - info.first_state) / props::propagule::kHangingStride % 2 == 0)
                 return (t.tree[at(kUp)] & state::kHoldsPropagule) != 0;
             return (t.supports(below()) & info.alt[0]) != 0;
-        case block_kind::kSugarCane: {  // SugarCaneBlock: on sugar cane - or on what holds it, with water or frosted ice beside
-                                        // that
+        case block_kind::kSugarCane: {
+            // SugarCaneBlock: on sugar cane - or on what holds it, with water or frosted ice beside that
             const BlockState under = below();
             if (block_info_of(under).kind == block_kind::kSugarCane) return true;
             if (!(t.holds[under] & state::kSupportsSugarCane)) return false;
@@ -205,8 +202,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
                 if (t.holds[level.block(x + kStepX[dir], y - 1, z + kStepZ[dir])] & state::kWetsSugarCane) return true;
             return false;
         }
-        case block_kind::kCactus: {  // CactusBlock: nothing solid beside it, and no lava; on a cactus or on what holds one; no
-                                     // liquid on it
+        case block_kind::kCactus: {
+            // CactusBlock: nothing solid beside it, and no lava; on a cactus or on what holds one; no liquid on it
             for (const u32 dir : kHorizontal) {
                 const BlockState beside = at(dir);
                 if (is_solid(beside) || t.in_lava(beside)) return false;
@@ -297,8 +294,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
             return (t.fluid_is(under, tag::fluid::kSupportsFrogspawn) || t.is(under, tag::block::kSupportsFrogspawn)) &&
                    !fluid_of(level.block(x, y, z));
         }
-        case block_kind::kLilyPad: {  // LilyPadBlock.mayPlaceOn: "fluidAbove.is(Fluids.EMPTY)", of the block over the one it lies
-                                      // on
+        case block_kind::kLilyPad: {
+            // LilyPadBlock.mayPlaceOn: "fluidAbove.is(Fluids.EMPTY)", of the block over the one it lies on
             const BlockState under = below();
             return (t.fluid_is(under, tag::fluid::kSupportsLilyPad) || t.is(under, proto::gen::attached::kLilyPadBlocks)) &&
                    !fluid_of(level.block(x, y, z));
@@ -339,8 +336,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
             return vine_attaches(above, kUp) || block_of(above) == block_of(state);
         }
         case block_kind::kHangingRoots: return level.sturdy(x, y + 1, z, kDown);  // HangingRootsBlock
-        case block_kind::kSporeBlossom:  // SporeBlossomBlock: "Block.canSupportCenter(level, pos.above(), DOWN) &&
-                                         // !level.isWaterAt(pos)"
+        case block_kind::kSporeBlossom:
+            // SporeBlossomBlock: "Block.canSupportCenter(level, pos.above(), DOWN) && !level.isWaterAt(pos)"
             return hangs() && !t.in_water(level.block(x, y, z));
         case block_kind::kLantern:  // LanternBlock: Block.canSupportCenter of what it hangs from or stands on
             return (state - info.first_state) / props::lantern::kHangingStride != 0 ? level.center(x, y - 1, z, kUp) : hangs();
@@ -370,8 +367,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         }
         case block_kind::kSoulFire:  // SoulFireBlock: on what is of #soul_fire_base_blocks
             return (t.fire[block_of(below())].flags & proto::gen::fire::kSoulBase) != 0;
-        case block_kind::kFarmland: {  // FarmlandBlock: nothing solid on it - or what keeps farmland (a crop, a stem, a fence
-                                       // gate)
+        case block_kind::kFarmland: {
+            // FarmlandBlock: nothing solid on it - or what keeps farmland (a crop, a stem, a fence gate)
             const BlockState above = at(kUp);
             return !is_solid(above) || (t.grow[above] & state::kMaintainsFarmland) != 0;
         }
@@ -407,8 +404,8 @@ bool can_stay(Level& level, BlockState state, i32 x, i32 y, i32 z) {
         }
         case block_kind::kTripwireHook:  // TripWireHookBlock: on a whole face behind it
             return against(horizontal(state, info, props::tripwire_hook::kFacingStride));
-        case block_kind::kPistonHead: {  // PistonHeadBlock: on the piston it came out of (isFittingBase), or on one that is on
-                                         // its way
+        case block_kind::kPistonHead: {
+            // PistonHeadBlock: on the piston it came out of (isFittingBase), or on one that is on its way
             const u32 facing = kFacingOfSix[(state - props::piston_head::kFirst) / props::piston_head::kFacingStride];
             return level.holds_head(state, at(opposite(facing)));
         }
