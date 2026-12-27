@@ -17,10 +17,6 @@ namespace server::packs {
 
 // (kFixedPositions is one more: a table of arrays.)
 #define FEATURE_TABLES(X)                       \
-    X(ints, kInts)                              \
-    X(int_entries, kIntEntries)                 \
-    X(heights, kHeights)                        \
-    X(height_entries, kHeightEntries)           \
     X(floats, kFloats)                          \
     X(predicates, kPredicates)                  \
     X(predicate_lists, kPredicateLists)         \
@@ -31,8 +27,6 @@ namespace server::packs {
     X(chances, kChances)                        \
     X(placed_lists, kPlacedLists)               \
     X(weighted, kWeighted)                      \
-    X(rules, kRules)                            \
-    X(rule_lists, kRuleLists)                   \
     X(ore_targets, kOreTargets)                 \
     X(ores, kOres)                              \
     X(providers, kProviders)                    \
@@ -81,9 +75,7 @@ namespace server::packs {
     X(spikes, kSpikes)                          \
     X(placed, kPlaced)                          \
     X(placed_names, kPlacedNames)               \
-    X(named, kNamedFeatures)                    \
-    X(sets, kStateSets)
-
+    X(named, kNamedFeatures)
 template <class T>
 T row_of_table(const base::Rows<T>&);
 
@@ -95,7 +87,6 @@ struct FeatureRows::Tables {
     std::vector<std::array<i32, 3>> positions;
 
     // ---- how to come by them
-    std::map<std::array<u32, 6>, u16> int_of;
     std::map<std::array<i32, 4>, u16> predicate_of;
     std::unordered_map<u16, u16> simple_of;
     u16 by_rule = 0;  // of kSurvive: SurviveOp::kByRule

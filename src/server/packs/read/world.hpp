@@ -2,6 +2,10 @@
 // What a reader of worldgen/ has of another's kind: the row of a table that an entry stands for where a biome names it - by its
 // name, or written out in its place (RegistryCodecs.holder with a codec, holderSet), which is a row more each time. Each is the
 // kind's own reader's to answer: a biome asks nothing else of it, and does not look into its tables.
+//
+// Of a list of them vanilla keeps what of an element could be read (Codec.promotePartial over ListCodec's partial result): one
+// that is written out with a mistake in one of its placements is placed without that. Here it is right as a whole or none, and
+// the log says which: `written_out_...` owes nothing of what it could read.
 #pragma once
 
 #include <span>

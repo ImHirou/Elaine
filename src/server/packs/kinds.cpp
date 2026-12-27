@@ -13,6 +13,7 @@
 #include "server/packs/read/readers.hpp"
 #include "server/packs/read/sounds.hpp"
 #include "server/packs/read/spawns.hpp"
+#include "server/packs/read/world_rows.hpp"
 #include "server/packs/resources.hpp"
 
 namespace server::packs {
@@ -47,10 +48,10 @@ constexpr Kind kKinds[] = {
     of_the_world("worldgen/feature", &read_placed_features),
     of_the_world("worldgen/placed_feature", &read_placed_features),
     of_the_world("worldgen/biome", &read_biomes),  // (vanilla's second; here behind what it names: read/world.hpp)
-    of_the_world("worldgen/structure"),
-    of_the_world("worldgen/structure_set"),
-    of_the_world("worldgen/processor_list"),
-    of_the_world("worldgen/template_pool"),
+    of_the_world("worldgen/structure", &read_structures),
+    of_the_world("worldgen/structure_set", &read_structures),
+    of_the_world("worldgen/processor_list", &read_structures),
+    of_the_world("worldgen/template_pool", &read_structures),
     of_the_world("worldgen/noise_settings"),
     of_the_world("worldgen/noise"),
     of_the_world("worldgen/density_function"),
@@ -182,6 +183,7 @@ void read_kinds(const Reading& r, Once& out) {
     if (!r.files.may().over()) lay_spawns(r, out);
     if (out.sounds) out.sounds->put(out.rows);
     if (out.features) out.features->put(out.rows), out.features.reset();
+    if (out.world) out.world->done(), out.world.reset();
     if (out.spawns) out.spawns->put(out.rows);
 }
 

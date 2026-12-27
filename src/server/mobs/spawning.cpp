@@ -99,7 +99,7 @@ u32 natural_categories(const world::Chunk& c) {
             for (u32 i = 0; i < many->count; ++i) add(many->palette[i]);
     }
     for (const world::StructureBox& b : world::boxes_of(c))
-        if (const u8 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
+        if (const u16 row = sp::kOverrideOf[b.structure()]; row != sp::kNoOverride)
             for (u32 cat = 0; cat < sp::kCategories; ++cat)
                 if (cat != sp::kMisc && has_natural(sp::kOverrides[row][cat].list)) mask |= 1u << cat;
     return mask;
@@ -116,7 +116,7 @@ const sp::List* structure_spawns(std::span<const world::StructureBox> boxes, u32
     // the box around them all, as the list says. (Which of two that overlap is first is where the JVM put them: here it is the
     // registry's order, which the boxes are in.)
     for (const world::StructureBox& b : boxes) {
-        const u8 row = sp::kOverrideOf[b.structure()];
+        const u16 row = sp::kOverrideOf[b.structure()];
         if (row == sp::kNoOverride) continue;
         const sp::Override& own = sp::kOverrides[row][category];
         if (own.box == (b.whole() ? sp::kWholeBox : sp::kPieceBox) && b.contains(x, y, z)) return &own.list;
@@ -537,10 +537,13 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                 const BlockPos pos = top_spawn_pos(type, c, x, z);
                 if (known && spawn_position_ok(type, pos)) {
                     const double width = static_cast<double>(t.width);
-                    const double fx = std::clamp(static_cast<double>(x), static_cast<double>(xo) + width,
-                                                 static_cast<double>(xo) + 16.0 - width);
-                    const double fz = std::clamp(static_cast<double>(z), static_cast<double>(zo) + width,
-                                                 static_cast<double>(zo) + 16.0 - width);
+                    // Mth.clamp, "value < min ? min : Math.min(value, max)": of whoever is wider than half a chunk the ends are
+                    // the other way round.
+                    const auto within = [&](i32 at, i32 from) {
+                        const double v = static_cast<double>(at), least = static_cast<double>(from) + width;
+                        return v < least ? least : std::min(v, static_cast<double>(from) + 16.0 - width);
+                    };
+                    const double fx = within(x, xo), fz = within(z, zo);
                     const double fy = static_cast<double>(pos.y);
                     // (Neither of these moves on before the next attempt: the same place is asked again.)
                     if (!spawn_box_free(type, SpawnReason::kChunkGeneration, fx, fy, fz)) continue;

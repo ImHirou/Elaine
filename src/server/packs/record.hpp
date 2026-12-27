@@ -46,6 +46,9 @@ class Record {
     // Of what stands within one: the same as JSON and as a tag. `out`: where what is read is written, the entries of a compound
     // and its end.
     Record(const Reading& r, yyjson_val* json, nbt::Tag tag, std::string& why, base::ByteBuf* out = nullptr);
+    // Around what is none, where a codec takes a list by itself for what is else a record of one: it has no field, and what is
+    // read within it is as good as it is.
+    Record(const Reading& r, std::string& why) : r_(r), json_(nullptr), why_(why) {}
     ~Record() {
         if (out_) nbt::Writer(*out_).end_compound();
     }
@@ -173,9 +176,13 @@ class Record {
     // The elements of a list as they are, for whatever else they may be; nothing where it is no list. (One that is null has no
     // tag, for there is none for that.)
     std::vector<Both> elements(std::string_view key);
-    static std::vector<Both> elements_of(const Both& list);  // (of what is known to be one)
-    // The members of a map whose names are data, in the file's order; nothing where it is no map.
-    std::vector<std::pair<std::string_view, Both>> members(std::string_view key);
+    // The members of a map whose names are data, as a map has them: each name once, where it first stands in the file, with what
+    // was last said of it (JsonObject.add). Nothing where it is no map. **One that is null is there** (JsonOps.getMap(..).entries
+    // hands it on, and only `get` hides it): as a null, without a tag, which no codec takes.
+    using Members = std::vector<std::pair<std::string_view, Both>>;
+    Members members(std::string_view key);
+    // ...of what stands somewhere (look): of more of them than are gone through for a pack there is none, and Allowance::over.
+    static Members members_of(const Both& map, Allowance& may);
     // A field as it stands, for what is read by somebody else's reader - a predicate, a text, a stack: they read tags. Null, or
     // no tag: it is not there. (A client is told of it as it stands.)
     yyjson_val* json(std::string_view key) { return as_it_stands(key), field(key); }
@@ -190,7 +197,10 @@ class Record {
     // ---- the same of a value that is no field: an element of a list, a member of a map whose names are data
     static bool is_id(yyjson_val* value, std::string& full);  // false: it is no identifier
     static bool is_record(yyjson_val* value);                 // an object, whatever stands in it
-    static i32 int_of(yyjson_val* number);                    // Codec.INT, of what is a number: 1.5 is 1
+    static bool is_list(yyjson_val* value);
+    static bool is_number(yyjson_val* value);
+    static std::vector<Both> parts(const Both& list);  // the elements of one, which is no field; nothing of what is none
+    static i32 int_of(yyjson_val* number);             // Codec.INT, of what is a number: 1.5 is 1
     // An entry's number; Numbers::kNone, and it is said: it is none.
     u32 entry_of(yyjson_val* value, std::string_view registry);
     template <class F>
@@ -198,6 +208,11 @@ class Record {
         if (std::string full; is_id(at.json, full)) return entry_of(at.json, registry);
         inside(at.json, at.tag, written_out, nullptr);
         return Numbers::kNone;
+    }
+    // fn(record) for an element, or for a field that may be another thing as well, that is a record.
+    template <class F>
+    void record_of(const Both& at, F&& fn) {
+        inside(at.json, at.tag, fn, nullptr);
     }
 
   private:

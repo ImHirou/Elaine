@@ -31,6 +31,7 @@
 #include "server/packs/float_provider.hpp"
 #include "server/packs/int_provider.hpp"
 #include "server/packs/once.hpp"
+#include "server/packs/read/world_rows.hpp"
 #include "server/packs/record.hpp"
 #include "server/packs/state_provider.hpp"
 
@@ -97,6 +98,8 @@ class FeatureRows {
 
   private:
     void put_meals(base::LiveRows& rows) const;
+    void put_same(base::LiveRows& rows) const;
+    void jars_say();
     struct Tables;
     struct Predicate;  // one that is being made: a set of states, or a row
     struct Named;      // a registry's: what has become of each name
@@ -108,19 +111,13 @@ class FeatureRows {
     template <class T>
     u32 run(Record& in, std::vector<T>& table, std::span<const T> rows, std::string_view what);
 
-    u16 ints_of(Record& in, const IntProvider& p);
     u16 uniform(Record& in, i32 min, i32 max);
-    u16 heights_of(Record& in, const Record::Both& at);
     u16 floats_of(Record& in, const FloatProvider& p);
     u16 provider_of(Record& in, const StateProvider& p);
     Predicate made_of(Record& in, const BlockPredicate& p);
     u16 predicate_of(Record& in, const BlockPredicate& p);
     u16 row_of(Record& in, const Predicate& p);
     States states_of(const NamedSet& blocks);
-
-    struct Rule;
-    Rule rule_made(Record& in, const Record::Both& at);
-    u16 row_of(Record& in, const Rule& r);
 
     u16 placed_at(Record& in, const Record::Both& at);
     u16 feature_at(Record& in, const Record::Both& at);
@@ -137,14 +134,18 @@ class FeatureRows {
 
     const Reading& r_;
     Once& out_;
+    WorldRows& world_;  // numbers, heights, rule tests, sets of states: what structures are made of as well
     std::string apart_;
     std::string* why_;  // of the file that is being read; `apart_`: whoever asks reads one of its own
     std::unique_ptr<Tables> t_;
     std::unique_ptr<Named> placed_, features_;
-    std::unordered_map<std::string, u16> set_of_;  // the bytes of a set -> its number
     std::map<std::string, u16> provider_of_name_;
     std::vector<u16> placed_of_;  // ft::kPlacedOf
     std::vector<u16> meals_;      // the features of #can_spawn_from_bone_meal, by their rows
+    // What each placed feature that has been read says (put_same), by its row; and the one that has just been.
+    std::unordered_map<u32, std::string> says_;
+    std::string said_;
+    bool jars_have_said_ = false;
     u32 deep_ = 0;
 };
 
@@ -153,7 +154,7 @@ FeatureRows& features_of(const Reading& r, Once& out);
 
 // ---- what features ask of structures' readers (templates and processors are theirs)
 // The row of worldgen::tpl::kTemplates that the template of this name has, or will have when it is first placed.
-u32 template_row(const Reading& r, Once& out, std::string_view id);
+u32 template_row(const Reading& r, Once& out, Record& in, const std::string& id);
 // StructureProcessorType.LIST_CODEC: a name of worldgen/processor_list, or {processors: [...]}, or a list.
 ft::ProcessorList processors_of(const Reading& r, Once& out, Record& in, std::string_view key);
 

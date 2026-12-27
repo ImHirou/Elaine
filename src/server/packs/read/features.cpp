@@ -424,7 +424,7 @@ void FeatureRows::Features::read(ft::Feature& f, std::string_view type) {
                 for (const Record::Both& one : in.elements(key)) {
                     std::string id;
                     if (!Record::is_id(one.json, id)) return in.no("Not a valid resource location: " + std::string(key)), all;
-                    all.push_back(static_cast<u16>(template_row(rows.r_, rows.out_, id)));
+                    all.push_back(static_cast<u16>(template_row(rows.r_, rows.out_, in, id)));
                 }
                 if (in.good() && all.empty()) in.no("List must have contents: " + std::string(key));
                 return all;
@@ -607,7 +607,7 @@ void FeatureRows::Features::templates(ft::Feature& f) {
                     list.front() = static_cast<u8>(list.size() - 1);
                     ways = rows.run<u8>(its, t.template_rotations, list, "rotations of templates");
                 }
-                all.push_back({template_row(rows.r_, rows.out_, id) | ways << 16, 0});
+                all.push_back({template_row(rows.r_, rows.out_, its, id) | ways << 16, 0});
             });
         },
         true);

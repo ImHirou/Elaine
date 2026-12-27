@@ -280,3 +280,131 @@ def timelines_an_anchor_works_in_the_nether(srv: Server):
     a.send("player_loaded")
     settle(a)
     assert _tags_holds(a, "block 8 70 7 respawn_anchor[charges=1]")
+
+
+@test()
+def timelines_a_nether_with_a_sky_has_the_worlds_weather():
+    """`dimension_type/the_nether.json` with a sky and no roof: it rains there when it rains in the overworld, for the weather is one for the
+    server, whoever is asked for it; and each of the two levels counts it on with every tick, as vanilla's do."""
+    nether = json.loads(_timelines_overworld())
+    nether.update({"height": 256, "logical_height": 128, "min_y": 0, "timelines": "#in_nether", "infiniburn": "#infiniburn_nether"})
+    del nether["default_clock"]
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"minecraft/dimension_type/the_nether.json": json.dumps(nether)})
+        srv = w.start()
+        a, b = srv.client(), srv.client()
+        join(a, "Alice"), join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        make_op(srv, a, "Alice")
+        b.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+        crossed(b, said=False)
+        b.send("player_loaded")
+        settle(a, b)
+        run_command(a, "tick freeze")
+
+        def turns(line: str, level: float, last: tuple) -> None:
+            """The weather is set, the game goes on by as many ticks as the sky takes to follow, and both have seen it follow."""
+            run_command(a, line)
+            settle(a, b, ticks=8)           # (the other game has heard of it)
+            b.weather_log.clear()
+            step_game(a, 110)
+            pass_ticks((a, b), lambda got: b.rain_level == level)
+            assert (a.rain_level, b.rain_level) == (level, level), (a.rain_level, b.rain_level)
+            assert last in b.weather_log, b.weather_log[-5:]
+        turns("weather rain 1000", 1.0, (mc.START_RAINING, 0.0))
+        turns("execute in minecraft:the_nether run weather clear 1000", 0.0, (mc.STOP_RAINING, 0.0))
+        w.stop()
+        with open(os.path.join(w.path, "world.json")) as f:
+            kept = json.load(f)["weather"]
+        assert kept["clear_weather_time"] == 1000 - 2 * 110 and not kept["raining"], kept
+
+
+@test(gamemode="survival")
+def timelines_an_anchor_is_used_by_who_dies_and_not_by_who_comes_back_whole(srv: Server):
+    """Who dies in the overworld comes back beside an anchor in the nether, which has one charge less, once; who comes out of the end alive, through
+    the credits, stands there and takes none; and one that `/spawnpoint` named needs no charge at all."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    nether, beside = "minecraft:the_nether", (8.5, 70.0, 6.5)
+
+    def goes(to: str, x: float, y: float, z: float) -> None:
+        cross_over(a, f"execute in {to} run tp @s {x} {y} {z}")
+        a.send("player_loaded")
+        settle(a)
+
+    def charges(n: int) -> bool:
+        return said_one(a, f"execute in {nether} if block 8 70 7 respawn_anchor[charges={n}]")["translate"] == "commands.execute.conditional.pass"
+
+    def dies() -> tuple:
+        run_command(a, "kill @s")
+        a.send("client_command", varint(0))
+        back = by_portal(a, ticks=400)
+        a.send("player_loaded")
+        settle(a)
+        return back["respawn"]["dimension"], back["teleport"]["pos"]
+    goes(nether, 8.5, 70, 4.5)
+    run_command(a, "fill 0 69 0 16 69 16 minecraft:obsidian")
+    run_command(a, "setblock 8 70 7 respawn_anchor[charges=3]")
+    click(a, (8, 70, 7), 1, seq=1)
+    settle(a)
+    goes("minecraft:overworld", 8.5, -60, 8.5)
+    heard = len(a.sounds)
+    assert dies() == (nether, beside)
+    assert charges(2)
+    assert [s[0] for s in a.sounds[heard:]].count(mc.SOUND["kBlockRespawnAnchorDeplete"]) == 1, a.sounds[heard:]
+    # ---- out of the end, by its portal, alive
+    goes("minecraft:the_end", 100.5, 49, 0.5)
+    run_command(a, "fill 98 48 -2 102 48 4 minecraft:obsidian")
+    run_command(a, "setblock 100 49 3 minecraft:end_portal")
+    a.send("chat_command", mc.mc_str("tp 100.5 49 3.5"))
+    events = []
+
+    def won(got: list) -> bool:
+        for _, name, r in got:
+            if name == "game_event":
+                events.append(r.u8())
+            elif name == "player_position":
+                accept_teleport(a, {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                                    "rot": (r.f32(), r.f32()), "relative": r.i32()})
+        got.clear()
+        return 4 in events                  # WIN_GAME
+    pass_ticks((a,), won)
+    a.send("client_command", varint(0))
+    home = by_portal(a, ticks=400)
+    assert (home["respawn"]["dimension"], home["teleport"]["pos"]) == (nether, beside), home
+    a.send("player_loaded")
+    settle(a)
+    assert charges(2)
+    # ---- one that is named by a command
+    run_command(a, "setblock 8 70 7 respawn_anchor[charges=0]")
+    run_command(a, f"execute in {nether} run spawnpoint @s 8 70 7")
+    for _ in range(2):
+        assert dies() == (nether, beside)
+        assert charges(0)
+
+
+@test()
+def timelines_a_villagers_day_is_as_long_as_the_day_is():
+    """Villager.shouldRestock counts the periods of the timeline `minecraft:day` (Timeline.getPeriodCount): with a pack whose day is forty-eight thousand
+    ticks long, one that has restocked twice does not do so again half a day later, though the clock has gone by twenty-four thousand, but on the next."""
+    with _PacksWorld() as w:
+        _packs_write(w.path, "p", {"minecraft/timeline/day.json": json.dumps({"clock": "overworld", "period_ticks": 48000})})
+        a = brain_start(w.start())
+        run_command(a, "time set 50500")        # (its second day; and by the timeline of villagers, which is as it was, time to work)
+        x, y, z = (math.floor(v) for v in SPAWN)
+        run_command(a, f"setblock {x + 3} {y} {z} composter")
+        v = _villager(a, _villager_data("farmer") + f",Xp:1,RestocksToday:2,LastRestock:{_game_time(a)}L" + _villager_remembers(job_site=(x + 3, y, z))
+                      + _trader_offers(_trader_offer("stick*1", "bone*1", ",maxUses:4,uses:3,demand:5")))
+        screen = _trader_click(a, v)
+        for works, restocks, uses in ((1, "2", 3), (2, "2", 3), (3, "1", 0)):
+            assert _until_by(a, lambda: [s[0] for s in a.sounds].count(mc.SOUND["kEntityVillagerWorkFarmer"]) == works, 1600, 10), "it does not work"
+            assert _entity_tag(a, VILLAGER_ONE, "RestocksToday") == restocks, works
+            assert [o["uses"] for o in screen["trades"]["offers"]] == [uses], works
+            run_command(a, "time add 24000")

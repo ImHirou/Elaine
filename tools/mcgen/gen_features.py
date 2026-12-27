@@ -936,6 +936,14 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         rows = [self.placed_ref(v) for v in value]
         return self.placed_lists.run(rows), len(rows), rows
 
+    def same_placed(self) -> list[int]:
+        """PlacedFeature.equals, of a record: of each row the first that is equal to it. (Rows of one pool are equal where they are one row.)"""
+        def placement(first: int, count: int) -> tuple:
+            return tuple((op, *rest, placement(rest[1], rest[2])) if op == "kRandomlySelected" else (op, *rest)
+                         for op, *rest in self.modifiers.rows[first:first + count])
+        first: dict[tuple, int] = {}
+        return [first.setdefault((feature, placement(at, count)), row) for row, (feature, at, count, *_) in enumerate(self.placed)]
+
     def biome_features(self, vanilla, biome: str) -> list[list[int]]:
         """PlacedFeature.LIST_OF_LISTS_CODEC of a biome's file: the rows of its placed features, step by step."""
         steps = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{strip(biome)}.json"))["features"]
@@ -2053,6 +2061,11 @@ struct MealList {
     out.append(f"inline constexpr MealList kBiomeMeal[{len(meal['biomes'])}] = {{"
                + ", ".join(f"{{{a}, {b}}}" for a, b in meal["biomes"]) + "};\n")
     out.append(f"inline constexpr MealList kPlacedMeal[{len(of_rows)}] = {{" + ", ".join(f"{{{a}, {b}}}" for a, b in of_rows) + "};\n")
+    same = t.same_placed()
+    out.append(f"""// By the row of kPlaced: the first row that says the same - the same feature, placed the same way -, which for nearly all is itself. A
+// row is an object of vanilla's, and two that are equal are two to a FeatureSorter and one to hasFeature (a set of records).
+inline constexpr u16 kPlacedSame[{len(same)}] = {{{', '.join(map(str, same))}}};
+""")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
     out += [f'    "{name}",\n' for name in t.placed_names]
     out.append("};\n")

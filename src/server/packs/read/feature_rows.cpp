@@ -71,13 +71,95 @@ FeatureRows::Tables::Tables() {
     for (const auto& row : ft::kFixedPositions) positions.push_back({row[0], row[1], row[2]});
 }
 
+// A registry of which one names another: which row each entry has, and what has become of its file.
+struct FeatureRows::Named {
+    enum Is : u8 { kUnread, kReading, kRead };
+    struct At {
+        u32 row = 0;
+        Is is = kUnread;
+        u8 deep = 0;  // how many features one within another it comes to
+    };
+    std::string_view folder;
+    std::unordered_map<std::string, At> of;
+};
+
 void FeatureRows::put(base::LiveRows& rows) {
-    put_meals(rows);
+    put_meals(rows), put_same(rows);
 #define TAKE(member, table) rows.take(ft::table, std::move(t_->member));
     FEATURE_TABLES(TAKE)
 #undef TAKE
     rows.take(ft::kFixedPositions, std::move(t_->positions));
     rows.take(ft::kPlacedOf, std::move(placed_of_));
+}
+
+// What a value of JSON says, so that two that say the same are the same text: members by their names, a number as what it is
+// worth, a name in full.
+namespace {
+void say(yyjson_val* v, std::string& out) {
+    if (yyjson_is_obj(v)) {
+        std::vector<std::pair<std::string_view, yyjson_val*>> members;
+        usize i, n;
+        yyjson_val *key, *value;
+        yyjson_obj_foreach(v, i, n, key, value) members.emplace_back(text_of(key), value);
+        std::ranges::sort(members, {}, &std::pair<std::string_view, yyjson_val*>::first);
+        out += '{';
+        for (const auto& [name, its] : members) out.append(name), out += ':', say(its, out), out += ',';
+        out += '}';
+    } else if (yyjson_is_arr(v)) {
+        usize i, n;
+        yyjson_val* one;
+        out += '[';
+        yyjson_arr_foreach(v, i, n, one) say(one, out), out += ',';
+        out += ']';
+    } else if (yyjson_is_str(v)) {
+        const std::string_view text = text_of(v);
+        const bool tag = text.starts_with('#'), bare = text.find(':') == std::string_view::npos;
+        out += tag ? "\"#" : "\"";
+        if (bare) out += "minecraft:";
+        out.append(text.substr(tag)), out += '"';
+    } else if (yyjson_is_num(v)) {
+        char text[40];
+        std::snprintf(text, sizeof text, "%.17g", yyjson_get_num(v));
+        out += text;
+    } else {
+        out += yyjson_is_true(v) ? "true" : yyjson_is_false(v) ? "false" : "null";
+    }
+}
+}  // namespace
+
+// ...and what the jar's say, where none of these files is read (known): one that a biome writes out may be one of them.
+void FeatureRows::jars_say() {
+    if (jars_have_said_) return;
+    jars_have_said_ = true;
+    for (const auto& [id, at] : placed_->of) {
+        if (says_.contains(at.row)) continue;
+        const usize colon = id.find(':');
+        const std::span<const Resources::Resource> stack = r_.files.stack(
+            std::string_view(id).substr(0, colon), std::string(kPlacedFolder) + "/" + id.substr(colon + 1) + ".json");
+        Reading::Buffers buffers;
+        if (std::string why; stack.empty() || !r_.read(stack.back(), buffers, why)) continue;
+        std::string& says = says_[at.row];
+        say(yyjson_obj_get(buffers.json.root(), "feature"), says), say(yyjson_obj_get(buffers.json.root(), "placement"), says);
+    }
+}
+
+// PlacedFeature.equals, of a record: the same entry of worldgen/feature, or two that are written out alike; and the same
+// placements. By what stands in the files: one that writes a default out and one that leaves it are two here.
+void FeatureRows::put_same(base::LiveRows& rows) const {
+    std::vector<u16> same(t_->placed.size());
+    std::unordered_map<std::string_view, u16> first;
+    for (u32 row = 0; row < same.size(); ++row) {
+        same[row] = static_cast<u16>(row);
+        if (const auto says = says_.find(row); says != says_.end()) {
+            same[row] = first.try_emplace(says->second, static_cast<u16>(row)).first->second;
+        } else if (row < std::size(ft::jar::kPlacedSame)) {
+            // One of the program's that no file has said again: as it was, if the one it was the same as still is what it was.
+            const u16 as = ft::jar::kPlacedSame[row];
+            const ft::Placed &was = ft::jar::kPlaced[as], &is = t_->placed[as];
+            if (was.feature == is.feature && was.first == is.first && was.modifiers == is.modifiers) same[row] = as;
+        }
+    }
+    rows.take(ft::kPlacedSame, std::move(same));
 }
 
 // What of each placed feature bone meal may grow by itself (ft::kPlacedMeal): PlacedFeature.getFeatures - its feature, and those
@@ -138,18 +220,6 @@ FeatureRows& features_of(const Reading& r, Once& out) {
     return *out.features;
 }
 
-// A registry of which one names another: which row each entry has, and what has become of its file.
-struct FeatureRows::Named {
-    enum Is : u8 { kUnread, kReading, kRead };
-    struct At {
-        u32 row = 0;
-        Is is = kUnread;
-        u8 deep = 0;  // how many features one within another it comes to
-    };
-    std::string_view folder;
-    std::unordered_map<std::string, At> of;
-};
-
 class FeatureRows::Within {
   public:
     Within(FeatureRows& of, Record& in) : of_(of) {
@@ -167,6 +237,7 @@ class FeatureRows::Within {
 FeatureRows::FeatureRows(const Reading& r, Once& out)
     : r_(r),
       out_(out),
+      world_(world_rows_of(r, out)),
       why_(&apart_),
       t_(std::make_unique<Tables>()),
       placed_(std::make_unique<Named>()),
@@ -175,17 +246,12 @@ FeatureRows::FeatureRows(const Reading& r, Once& out)
     // Where no pack has a word in it - by a file of these kinds, a tag that one names, or a state provider -, what the jar has of
     // them is what the program's rows say, and is not read.
     const auto known = wanted(r) ? Named::kUnread : Named::kRead;
+    jars_have_said_ = known == Named::kUnread;  // (they will)
     for (const ft::NamedFeature& f : ft::kNamedFeatures) features_->of[std::string(f.name)] = {f.feature, known};
     for (u32 row = 0; row < std::size(ft::kPlacedNames); ++row)
         if (!ft::kPlacedNames[row].empty()) placed_->of[std::string(ft::kPlacedNames[row])] = {row, known};
     constexpr u8 kOfTheJar = 8;  // (what is not read again)
     t_->depth_of_feature.assign(t_->features.size(), kOfTheJar), t_->depth_of_placed.assign(t_->placed.size(), kOfTheJar);
-    std::vector<bool> by_tags(ft::kStateSetCount);  // (those are never another's: go_by_tags)
-    for (const ft::TagSet& its : ft::kTagSets) by_tags[its.set] = true;
-    for (u32 set = 0; set < t_->sets.size() / kSetBytes; ++set)
-        if (!by_tags[set])
-            set_of_.try_emplace(std::string(reinterpret_cast<const char*>(&t_->sets[usize{set} * kSetBytes]), kSetBytes),
-                                static_cast<u16>(set));
     // What the rows of packs have in common: whatever stands somewhere stays there by its block's own rule.
     t_->by_rule = static_cast<u16>(t_->survive.size());
     t_->survive.push_back({ft::SurviveOp::kByRule, 0, 0, 0});
@@ -217,58 +283,13 @@ u16 FeatureRows::none(Record& in, std::string why) { return in.no(std::move(why)
 // ---------------------------------------------------------------------------- numbers
 
 u16 FeatureRows::ints(Record& in, std::string_view key, i32 least, i32 most) {
-    IntProvider p;
-    if (!read_int_provider(r_, in, key, *why_, p)) return 0;
-    // IntProviders.validate
-    if (p.least() < least)
-        return none(
-            in, "Value provider too low: " + std::to_string(least) + " [" + std::to_string(p.least()) + "]: " + std::string(key));
-    if (p.most() > most)
-        return none(
-            in, "Value provider too high: " + std::to_string(most) + " [" + std::to_string(p.most()) + "]: " + std::string(key));
-    return ints_of(in, p);
-}
-
-u16 FeatureRows::ints_of(Record& in, const IntProvider& p) {
-    using P = IntProvider;
-    ft::Int row{ft::IntOp::kConstant, p.min, p.max, 0, 0.0f, 0.0f};
-    switch (p.kind) {
-        case P::kConstant: row.b = 0; break;
-        case P::kUniform: row.op = ft::IntOp::kUniform; break;
-        case P::kBiasedToBottom: row.op = ft::IntOp::kBiasedToBottom; break;
-        case P::kVeryBiasedToBottom: row.op = ft::IntOp::kVeryBiasedToBottom; break;
-        case P::kTrapezoid: row.op = ft::IntOp::kTrapezoid, row.c = p.plateau; break;
-        case P::kClampedNormal: row.op = ft::IntOp::kClampedNormal, row.fa = p.mean, row.fb = p.deviation; break;
-        case P::kClamped: row.op = ft::IntOp::kClamped, row.c = ints_of(in, p.terms.front()); break;
-        case P::kWeightedList: {
-            std::vector<ft::Entry> entries;
-            for (usize i = 0; i < p.terms.size(); ++i)
-                entries.push_back({ints_of(in, p.terms[i]), p.weights[i] - (i ? p.weights[i - 1] : 0)});
-            row = {ft::IntOp::kWeightedList,
-                   static_cast<i32>(run<ft::Entry>(in, t_->int_entries, entries, "numbers")),
-                   static_cast<i32>(entries.size()),
-                   p.weights.back(),
-                   0.0f,
-                   0.0f};
-            break;
-        }
-    }
-    // A number is drawn below what an int counts, or vanilla ends in an exception as it is drawn. Here that is said now.
-    if (!p.drawable())
-        return none(
-            in,
-            "No number can be drawn of it: its ends are further apart than an int counts, or its plateau lies outside of them");
-    const std::array<u32, 6> key{static_cast<u32>(row.op), static_cast<u32>(row.a),    static_cast<u32>(row.b),
-                                 static_cast<u32>(row.c),  std::bit_cast<u32>(row.fa), std::bit_cast<u32>(row.fb)};
-    if (const auto at = t_->int_of.find(key); at != t_->int_of.end()) return at->second;
-    const u16 at = add(in, t_->ints, row, "numbers");
-    if (in.good()) t_->int_of.emplace(key, at);
-    return at;
+    std::string why;
+    return world_.number(in, key, why, least, most);
 }
 u16 FeatureRows::uniform(Record& in, i32 min, i32 max) {
     IntProvider p;
     p.kind = IntProvider::kUniform, p.min = min, p.max = max;
-    return ints_of(in, p);
+    return world_.number(in, p);
 }
 
 u16 FeatureRows::floats(Record& in, std::string_view key, float least, float most) {
@@ -283,88 +304,18 @@ u16 FeatureRows::floats_of(Record& in, const FloatProvider& p) {
 
 u16 FeatureRows::heights(Record& in, std::string_view key) {
     if (!in.has(key)) return none(in, "No key " + std::string(key));
-    return heights_of(in, {in.json(key), in.tag(key)});
-}
-u16 FeatureRows::heights_of(Record& in, const Record::Both& at) {
-    using Anchor = BlockPredicate::Anchor;
-    static constexpr ft::Anchor kHow[] = {ft::Anchor::kAbsolute, ft::Anchor::kAboveBottom, ft::Anchor::kBelowTop,
-                                          ft::Anchor::kSeaLevel};
-    const Within deeper(*this, in);
-    if (!in.good()) return 0;
-    ft::Height row{ft::HeightOp::kConstant, 0, 0, 0, ft::Anchor::kAbsolute, ft::Anchor::kAbsolute};
-    // "Codec.either(VerticalAnchor.CODEC, ...dispatch(...))"
-    if (Anchor constant; read_anchor(r_, at, constant)) {
-        row.min = constant.at, row.min_anchor = kHow[constant.from];
-        return add(in, t_->heights, row, "heights");
-    }
-    Record its(r_, at.json, at.tag, *why_);
-    static constexpr std::string_view kKinds[] = {"minecraft:constant",         "minecraft:uniform",
-                                                  "minecraft:biased_to_bottom", "minecraft:very_biased_to_bottom",
-                                                  "minecraft:trapezoid",        "minecraft:weighted_list"};
-    static constexpr ft::HeightOp kOps[] = {ft::HeightOp::kConstant,       ft::HeightOp::kUniform,
-                                            ft::HeightOp::kBiasedToBottom, ft::HeightOp::kVeryBiasedToBottom,
-                                            ft::HeightOp::kTrapezoid,      ft::HeightOp::kWeightedList};
-    const std::string type = its.id("type");
-    const auto* const kind = std::ranges::find(kKinds, type);
-    if (its.good() && kind == std::end(kKinds)) its.no("Unknown registry key in minecraft:height_provider_type: " + type);
-    if (!its.good()) return none(in, *why_);
-    row.op = kOps[kind - kKinds];
-    const auto anchor = [&](std::string_view key, i32& by, ft::Anchor& how) {
-        Anchor a;
-        if (!its.has(key)) return void(its.no("No key " + std::string(key)));
-        if (!read_anchor(r_, {its.json(key), its.tag(key)}, a))
-            return void(its.no("Not one of absolute, above_bottom, below_top, relative_to_sea_level, from -2032 to 2031: " +
-                               std::string(key)));
-        by = a.at, how = kHow[a.from];
-    };
-    switch (row.op) {
-        case ft::HeightOp::kConstant: anchor("value", row.min, row.min_anchor); break;
-        case ft::HeightOp::kWeightedList: {
-            std::vector<ft::Entry> entries;
-            const std::vector<i32> weights = read_weighted(
-                its, "distribution", [&](Record& one, Record::Both data) { entries.push_back({heights_of(one, data), 0}); });
-            i32 total = 0;
-            for (usize i = 0; i < weights.size() && i < entries.size(); ++i) entries[i].weight = weights[i], total += weights[i];
-            row.min = static_cast<i32>(run<ft::Entry>(its, t_->height_entries, entries, "heights"));
-            row.max = static_cast<i32>(entries.size()), row.inner = total;
-            break;
-        }
-        default:
-            anchor("min_inclusive", row.min, row.min_anchor), anchor("max_inclusive", row.max, row.max_anchor);
-            if (row.op == ft::HeightOp::kTrapezoid) row.inner = its.whole_or("plateau", 0);
-            if (row.op == ft::HeightOp::kBiasedToBottom || row.op == ft::HeightOp::kVeryBiasedToBottom)
-                row.inner = its.whole_or("inner", 1, 1);
-            // (How far its ends are apart is known in a world alone; none is higher than 4064. Of a plateau that lies further
-            // outside of them than they are apart vanilla draws a number below nought, which is an exception.)
-            if (row.op == ft::HeightOp::kTrapezoid && row.inner < 0)
-                its.no("A plateau below nought is not read by this server: " + std::to_string(row.inner));
-            break;
-    }
-    return its.good() ? add(in, t_->heights, row, "heights") : none(in, *why_);
+    const ft::Height its = world_.height(in, in.look(key));
+    return in.good() ? world_.keep(in, its) : u16{0};
 }
 
 // ---------------------------------------------------------------------------- sets of block states
 
 FeatureRows::States FeatureRows::states_of(const NamedSet& blocks) {
     States out(kSetBytes, 0);
-    for (const u16 b : blocks.members) {
-        const world::BlockInfo& info = world::block_info(b);
-        for (u32 s = info.first_state; s < world::state::kCount && world::block_of(static_cast<world::BlockState>(s)) == b; ++s)
-            states_add(out, s);
-    }
+    for (const u16 b : blocks.members) WorldRows::add_block(out, b);
     return out;
 }
-u16 FeatureRows::set(Record& in, const States& states) {
-    if (!in.good() || !r_.files.may().step(kSetBytes / 64)) return none(in, "it takes more work than is done for data packs");
-    std::string bytes(reinterpret_cast<const char*>(states.data()), kSetBytes);
-    if (const auto at = set_of_.find(bytes); at != set_of_.end()) return at->second;
-    const usize number = t_->sets.size() / kSetBytes;
-    if (number > kMostRows) return none(in, "There are more sets of blocks than there is room for");
-    if (!r_.files.may().keep(2 * kSetBytes)) return none(in, "there is more of it than is kept");
-    t_->sets.insert(t_->sets.end(), states.begin(), states.end());
-    set_of_.emplace(std::move(bytes), static_cast<u16>(number));
-    return static_cast<u16>(number);
-}
+u16 FeatureRows::set(Record& in, const States& states) { return in.good() ? world_.set(in, states) : u16{0}; }
 u16 FeatureRows::blocks(Record& in, std::string_view key) {
     const NamedSet its = read_set(r_, in, key, "block", proto::Tags::Use::kAsked);
     return in.good() ? set(in, states_of(its)) : u16{0};
@@ -648,7 +599,7 @@ u16 FeatureRows::provider_of(Record& in, const StateProvider& p) {
                 if (!in.good()) return 0;
             }
             row = {Op::kRandomizedInt, inner, run<ft::IntStates>(in, t_->int_states, rows, "states with a number"),
-                   static_cast<u32>(rows.size()), ints_of(in, p.values)};
+                   static_cast<u32>(rows.size()), world_.number(in, p.values)};
             break;
         }
         case P::kRuleBased: {
@@ -698,112 +649,7 @@ u16 FeatureRows::provider(Record& in, std::string_view key) {
     return row;
 }
 
-// ---------------------------------------------------------------------------- rule tests
-
-struct FeatureRows::Rule {
-    bool is_set = false;
-    States states;
-    ft::Rule row{};
-};
-
-FeatureRows::Rule FeatureRows::rule_made(Record& in, const Record::Both& at) {
-    using Op = ft::RuleOp;
-    enum Kind { kAllOf, kAlways, kAnyOf, kBlock, kState, kNot, kTag, kHeight, kRandomBlock, kRandomState };
-    static constexpr std::string_view kKinds[] = {"minecraft:all_of",
-                                                  "minecraft:always_true",
-                                                  "minecraft:any_of",
-                                                  "minecraft:block_match",
-                                                  "minecraft:blockstate_match",
-                                                  "minecraft:not",
-                                                  "minecraft:tag_match",
-                                                  "minecraft:height_match",
-                                                  "minecraft:random_block_match",
-                                                  "minecraft:random_blockstate_match"};
-    Rule out;
-    const Within deeper(*this, in);
-    if (!in.good() || !r_.files.may().step(kSetBytes / 8)) return out;
-    Record its(r_, at.json, at.tag, *why_);
-    const std::string type = its.id("predicate_type");
-    const auto* const kind = std::ranges::find(kKinds, type);
-    if (its.good() && kind == std::end(kKinds)) its.no("Unknown registry key in minecraft:rule_test: " + type);
-    if (!its.good()) return in.no(*why_), out;
-    const auto of_block = [&] {
-        out.states.assign(kSetBytes, 0);
-        const u32 b = its.entry("block", "block");
-        if (!its.good()) return;
-        NamedSet one;
-        one.of({static_cast<u16>(b)});
-        out.states = states_of(one);
-    };
-    const auto of_state = [&] {
-        out.states.assign(kSetBytes, 0);
-        states_add(out.states, state(its, "block_state"));
-    };
-    const auto drawn = [&] {
-        out.row = {Op::kRandomStateIn, set(its, out.states), std::bit_cast<i32>(its.number("probability"))};
-    };
-    switch (static_cast<Kind>(kind - kKinds)) {
-        case kAlways: out.is_set = true, out.states = every_state(); break;
-        case kBlock: out.is_set = true, of_block(); break;
-        case kState: out.is_set = true, of_state(); break;
-        case kTag: {  // TagKey.codec: a name, whether there is such a tag or not
-            NamedSet tag;
-            tag.registry = "minecraft:block", tag.tag = its.id("tag");
-            tag.with(r_.tags(), &r_.files.may());
-            out.is_set = true, out.states = states_of(tag);
-            break;
-        }
-        case kRandomBlock: of_block(), drawn(); break;
-        case kRandomState: of_state(), drawn(); break;
-        case kHeight: out.row = {Op::kHeight, its.whole("min_inclusive"), its.whole("max_inclusive")}; break;
-        case kNot: {
-            if (!its.has("rule")) its.no("No key rule");
-            Rule inner = its.good() ? rule_made(its, {its.json("rule"), its.tag("rule")}) : Rule{};
-            if (!its.good()) break;
-            if (inner.is_set) {
-                out = std::move(inner);
-                const States all = every_state();
-                for (u32 i = 0; i < kSetBytes; ++i) out.states[i] = static_cast<u8>(~out.states[i] & all[i]);
-            } else {
-                out.row = {Op::kNot, row_of(its, inner), 0};
-            }
-            break;
-        }
-        case kAllOf:
-        case kAnyOf: {
-            const bool all = kind - kKinds == kAllOf;
-            std::vector<Rule> inner;
-            for (const Record::Both& one : its.elements("rules")) {
-                inner.push_back(rule_made(its, one));
-                if (!its.good()) break;
-            }
-            if (!its.good()) break;
-            if (!inner.empty() && std::ranges::all_of(inner, &Rule::is_set)) {
-                out = std::move(inner.front());
-                for (usize k = 1; k < inner.size(); ++k)
-                    for (u32 i = 0; i < kSetBytes; ++i)
-                        out.states[i] =
-                            static_cast<u8>(all ? out.states[i] & inner[k].states[i] : out.states[i] | inner[k].states[i]);
-                break;
-            }
-            std::vector<u16> rows;
-            for (const Rule& r : inner) rows.push_back(row_of(its, r));
-            out.row = {all ? Op::kAllOf : Op::kAnyOf, static_cast<i32>(run<u16>(its, t_->rule_lists, rows, "rule tests")),
-                       static_cast<i32>(rows.size())};
-            break;
-        }
-    }
-    if (!its.good()) in.no(*why_);
-    return out;
-}
-u16 FeatureRows::row_of(Record& in, const Rule& r) {
-    return add(in, t_->rules, r.is_set ? ft::Rule{ft::RuleOp::kStateIn, set(in, r.states), 0} : r.row, "rule tests");
-}
-u16 FeatureRows::rule(Record& in, std::string_view key) {
-    if (!in.has(key)) return none(in, "No key " + std::string(key));
-    const Rule made = rule_made(in, {in.json(key), in.tag(key)});
-    return in.good() ? row_of(in, made) : u16{0};
-}
+u16 FeatureRows::rule(Record& in, std::string_view key) { return world_.rule(in, key); }
 
 // ---------------------------------------------------------------------------- by name
 
@@ -843,7 +689,7 @@ void FeatureRows::need(Named& of, const std::string& id) {
                 ft::Placed made{};
                 u8 deep = 0;
                 if (its.good() && placed_row(its, made)) deep = t_->depth_of_feature[made.feature];
-                if (its.good()) t_->placed[row] = made, t_->depth_of_placed[row] = deep;
+                if (its.good()) t_->placed[row] = made, t_->depth_of_placed[row] = deep, says_[row] = std::move(said_);
             } else {
                 ft::Feature made{};
                 const u8 before = std::exchange(t_->deepest, u8{0});
@@ -894,12 +740,14 @@ u16 FeatureRows::placed_at(Record& in, const Record::Both& at) {
     return static_cast<u16>(row);
 }
 u32 FeatureRows::written_out(Record& its) {
+    jars_say();
     ft::Placed made{};
     if (!its.good() || !placed_row(its, made)) return kNone;
     const usize row = t_->placed.size();
     if (row > kMostRows) return its.no("There are more placed features than there is room for"), kNone;
     t_->placed.push_back(made), t_->placed_names.emplace_back();
     t_->depth_of_placed.push_back(t_->depth_of_feature[made.feature]);
+    says_[static_cast<u32>(row)] = std::move(said_);
     return static_cast<u32>(row);
 }
 
@@ -968,7 +816,7 @@ std::vector<u16> FeatureRows::placed_set(Record& in, const Record::Both& at, boo
         return out;
     }
     if (!yyjson_is_arr(at.json)) return one(at), out;
-    for (const Record::Both& its : Record::elements_of(at))
+    for (const Record::Both& its : Record::parts(at))
         if (!one(its)) return out;
     if (never_empty && out.empty()) in.no("List must have contents");
     return out;
@@ -977,6 +825,9 @@ std::vector<u16> FeatureRows::placed_set(Record& in, const Record::Both& at, boo
 // ---------------------------------------------------------------------------- where
 
 bool FeatureRows::placed_row(Record& in, ft::Placed& out) {
+    said_.clear();
+    say(in.json("feature"), said_), say(in.json("placement"), said_);
+    std::string said = std::move(said_);
     out.feature = feature(in, "feature");
     std::vector<ft::Modifier> made;
     in.each("placement", [&](Record& one) { modifier(one, made.emplace_back()); });
@@ -984,7 +835,8 @@ bool FeatureRows::placed_row(Record& in, ft::Placed& out) {
     out.first = static_cast<u16>(run<ft::Modifier>(in, t_->modifiers, made, "placements"));
     out.modifiers = static_cast<u8>(made.size());
     out.ported = out.where = true;
-    return in.good();
+    said_ = std::move(said);  // (what it is made of has said its own meanwhile)
+    return in.good() && (r_.files.may().keep(said_.size()) || (in.no("there is more of it than is kept"), false));
 }
 
 bool FeatureRows::modifier(Record& in, ft::Modifier& out) {
@@ -1150,8 +1002,8 @@ void FeatureRows::go_by_tags() {
         for (u32 i = 0; i < kSetBytes; ++i) to[i] = static_cast<u8>(becomes(to[i], with[i]));
     };
     const auto set_at = [&](u32 number) {
-        const auto at = t_->sets.begin() + static_cast<std::ptrdiff_t>(usize{number} * kSetBytes);
-        return States(at, at + kSetBytes);
+        const std::span<const u8> its = world_.set_at(number);
+        return States(its.begin(), its.end());
     };
     for (const ft::TagSet& its : ft::kTagSets) {
         States made = its.always == ~0u ? States(kSetBytes, 0) : set_at(its.always);
@@ -1159,7 +1011,7 @@ void FeatureRows::go_by_tags() {
             if (!with.empty()) each(made, tagged(with), [](u32 a, u32 b) { return a | b; });
         if (its.within != ~0u) each(made, set_at(its.within), [](u32 a, u32 b) { return a & b; });
         if (!its.without.empty()) each(made, tagged(its.without), [](u32 a, u32 b) { return a & ~b; });
-        std::ranges::copy(made, t_->sets.begin() + static_cast<std::ptrdiff_t>(usize{its.set} * kSetBytes));
+        std::ranges::copy(made, world_.set_at(its.set).begin());
     }
     // Heightmap.Types' predicates, and BlockTags.UNCARVABLE.
     const States moves = tagged("minecraft:blocks_motion_in_heightmap"),

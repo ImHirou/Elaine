@@ -40,6 +40,8 @@ void read_placed_features(const Reading& r, Once& out);  // feature_rows.cpp: wo
 void read_environment(const Reading& r, Once& out);  // timelines.cpp: world_clock/, timeline/, dimension_type/ (environment.hpp)
 void lay_spawns(const Reading& r, Once& out);        // ...and what that makes of what spawns, behind all others
 void read_biomes(const Reading& r, Once& out);       // biomes.cpp: worldgen/biome/ (behind all that a biome names: world.hpp)
+void read_structures(const Reading& r,
+                     Once& out);  // structures.cpp: worldgen/{structure,structure_set,template_pool,processor_list}/
 
 // ---- ...and what of that is a part of the Library, for it goes by the tags (server/packs/of_the_start.hpp): all there is of a
 // kind. `jars`: the jar's files alone, whose numbers are their places - of registries that no client is told of the program has

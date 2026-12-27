@@ -120,6 +120,7 @@ TEST(Biomes, AnEntryOfARegistryHasItsRow) {
             ASSERT_EQ(carvers_of(b).size(), preset.carvers) << biome::kNames[b];
             for (u32 i = 0; i < preset.carvers; ++i) EXPECT_EQ(carvers_of(b)[i], preset.first_carver + i) << biome::kNames[b];
         }
+    EXPECT_TRUE(biomes_of_other_carvers().empty());
 }
 
 // getBoneMealFeatures: of the jar's biomes what the generator found by going through their files.
@@ -193,6 +194,27 @@ TEST(Biomes, ABiomeHasAFeatureInWhicheverStep) {
         EXPECT_TRUE(order.has(0, step, 0));
         EXPECT_TRUE(order.has(1, step, 0));
         EXPECT_FALSE(order.has(2, step, 0));
+    }
+}
+
+// Two entries that say the same are two in the order, each placed where its biome is around; and to a place of either's biome
+// they are one: "featureSet.contains(feature)", of records. (The jar has four such pairs, and no biome that has both.)
+TEST(Biomes, TwoThatSayTheSameAreOneToABiome) {
+    u16 one = 0, other = 0;
+    for (u16 row = 0; row < ft::kPlacedSame.size(); ++row)
+        if (ft::kPlacedSame[row] != row) one = ft::kPlacedSame[row], other = row;
+    ASSERT_NE(one, other);
+    const OfBiomes of({{{one, 1}}, {{other}}, {{1}}});
+    FeatureOrder order;
+    ASSERT_EQ(of.sort(order), "");
+    ASSERT_EQ(order.count(0), 3u);
+    for (u32 index = 0; index < 3; ++index) {
+        const u16 placed = order.placed(0, index);
+        EXPECT_EQ(order.of(0, 0).has(index), placed == one || placed == 1);
+        EXPECT_EQ(order.of(1, 0).has(index), placed == other);
+        EXPECT_EQ(order.has(0, 0, index), true);
+        EXPECT_EQ(order.has(1, 0, index), placed != 1);
+        EXPECT_EQ(order.has(2, 0, index), placed == 1);
     }
 }
 
