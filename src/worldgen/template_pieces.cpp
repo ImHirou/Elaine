@@ -111,7 +111,7 @@ TemplateSettings igloo_settings(u32 rotation, u32 part) {
 // IglooPiece.postProcess: every piece as far up or down as the ground at the igloo's door is from
 // where it was planned - asked anew in every chunk; and under the igloo itself, snow where there is
 // no way down.
-void place_igloo(Placing& p, const Piece& piece) {
+void place_igloo(Placing& p, const Piece& piece, const world::GenNote& key) {
     Region& region = p.region;
     const u32 tmpl = static_cast<u32>(piece.own[kTemplate]), part = igloo_part(tmpl);
     TemplateSettings s = igloo_settings(static_cast<u32>(piece.own[kRotation]), part);
@@ -120,6 +120,7 @@ void place_igloo(Placing& p, const Piece& piece) {
         transform(Pos{3 - st::kIglooOffsets[part][0], 0, -st::kIglooOffsets[part][2]}, s.mirror, s.rotation, s.pivot);
     const i32 height = region.height(hm::kWorldSurfaceWg, at.x + door.x, at.z + door.z);
     at.y += height - 90 - 1;
+    p.stands_at(key, piece.box, piece.box.y0 + height - 90 - 1);
     place_template(p, tmpl, at, s, [&](Pos marker, std::string_view word) {
         if (word != "chest") return;
         region.set_block(marker.x, marker.y, marker.z, ps::kAir, 3);
@@ -183,6 +184,7 @@ void place_shipwreck(Placing& p, const Piece& piece, bool beached, const world::
             world::GenNote note = key;
             note.seq = 1;
             note.words[0] = at.y;
+            note.words[kNoteFloor] = piece.box.y0 + at.y - at_of(piece).y;
             region.put_note(note, cx0, cz0, cx1, cz1);
         }
     }
@@ -206,7 +208,7 @@ TemplateSettings ocean_ruin_settings(u32 rotation, float integrity, bool cold) {
 
 // OceanRuinPiece.postProcess: on the sea's floor under its corner - or, where the floor falls away
 // under much of it, on the lowest of it - asked anew in every chunk.
-void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
+void place_ocean_ruin(Placing& p, const Piece& piece, bool cold, const world::GenNote& key) {
     Region& region = p.region;
     const u32 tmpl = static_cast<u32>(piece.own[kTemplate]), rotation = static_cast<u32>(piece.own[kRotation]);
     TemplateSettings s = ocean_ruin_settings(rotation, std::bit_cast<float>(piece.own[kIntegrity]), cold);
@@ -231,6 +233,7 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
         }
     const i32 width = std::abs(at.x - corner.x);
     if (top - lowest > 2 && area > width - 2) at.y = lowest + 1;
+    p.stands_at(key, piece.box, piece.box.y0 + at.y - at_of(piece).y);
     const bool large = piece.own[kLarge] != 0;
     place_template(p, tmpl, at, s, [&](Pos marker, std::string_view word) {
         if (word == "chest") {
@@ -892,9 +895,11 @@ u16 mansion_template(std::string_view name) {
 void place_template_piece(Placing& p, const Piece& piece, const References::Of& of, u32 index) {
     const st::Structure& structure = st::kStructures[of.start->structure];
     switch (static_cast<PieceType>(piece.type)) {
-        case PieceType::kIgloo: place_igloo(p, piece); break;
+        case PieceType::kIgloo: place_igloo(p, piece, note_key(*of.start, index)); break;
         case PieceType::kShipwreckPiece: place_shipwreck(p, piece, structure.param != 0, note_key(*of.start, index)); break;
-        case PieceType::kOceanRuin: place_ocean_ruin(p, piece, st::kOceanRuins[structure.param].cold); break;
+        case PieceType::kOceanRuin:
+            place_ocean_ruin(p, piece, st::kOceanRuins[structure.param].cold, note_key(*of.start, index));
+            break;
         case PieceType::kWoodlandMansionPiece: place_mansion(p, piece); break;
         case PieceType::kNetherFossil: place_nether_fossil(p, piece); break;
         case PieceType::kEndCityPiece: place_end_city(p, piece); break;
