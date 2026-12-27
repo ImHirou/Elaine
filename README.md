@@ -18,9 +18,12 @@ is compared with a real vanilla server before it is called done.
 
 <!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
 
+### In progress
+
+- Data packs (15/27, 4 in part)
+
 ### Plans
 
-- Data packs
 - 500 players in online mode
 - Plugins (WASM)
 

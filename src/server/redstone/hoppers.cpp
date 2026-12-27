@@ -18,8 +18,8 @@
 // A cart with a hopper sucks as a hopper does (Game::Sucker), and where no block is a container an entity may be one: a cart, a
 // boat that holds something (Game::holds_).
 //
-// What is NOT here:
-//   * the composter as a container (WorldlyContainerHolder).
+// The one container that is no block entity's is the composter's (WorldlyContainerHolder): what it takes and gives is with the
+// rest of it, server/blocks/clicked.cpp (composter_takes, composter_gives).
 #include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/items/slots.hpp"
@@ -144,7 +144,13 @@ bool Game::entity_container_at(double x, double y, double z, ContainerView& out)
 bool Game::any_container_at(BlockPos pos, double x, double y, double z, ContainerView& out) {
     if (container_at(pos, out)) return true;
     // (A block that is a Container whose loot cannot be rolled here gives nothing, and hides who stands in it.)
-    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    const u32 kind = world::block_info_of(state).kind;
+    if (UNLIKELY(kind == block_kind::kComposter)) {
+        out = {};
+        out.kind = kind, out.pos[0] = pos, out.composter = state;
+        return true;
+    }
     const bool block = kind == block_kind::kFurnace || (chest_kind(kind) && kind != block_kind::kEnderChest &&
                                                         kind != block_kind::kCampfire && kind != block_kind::kLectern);
     return !block && entity_container_at(x, y, z, out);
@@ -310,6 +316,7 @@ bool Game::try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack,
 // HopperBlockEntity.addItem(from, container, stack, direction): into the slots its face has, in their order.
 // What is left of the stack stays in `stack`.
 void Game::add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 face) {
+    if (UNLIKELY(c.kind == block_kind::kComposter)) return composter_takes(c, stack, face);
     if (const std::span<const u8> slots = worldly_slots(c, face); !slots.empty() && face != kNoSide) {
         for (const u8 slot : slots) {
             if (stack.empty()) break;
@@ -335,6 +342,7 @@ bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
     } else {
         for (u32 i = 0; i < slot_count(to) && full; ++i)
             full = !slot_of(to, i).empty() && slot_of(to, i).count() >= slot_of(to, i).max_stack();
+        if (UNLIKELY(to.kind == block_kind::kComposter)) full = !composter_open(to, face);
     }
     if (full) return false;
     for (u32 slot = 0; slot < kHopperSlots; ++slot) {
@@ -374,6 +382,13 @@ bool Game::hopper_suck(const Sucker& by) {
         // and what a hopper that waits costs every tick.)
         ContainerView self;
         bool have_self = false;
+        if (UNLIKELY(from.kind == block_kind::kComposter)) {
+            ItemStack meal;
+            if (!composter_gives(from, meal) || !sucker_view(by, self)) return false;
+            if (by.cart != kNone) unpack_hold(by.cart);
+            add_item_to_container(kNone, self, meal, kNoSide);
+            return meal.empty();
+        }
         const auto take = [&](u32 slot) {
             ItemStack& stack = slot_of(from, slot);
             if (stack.empty()) return false;

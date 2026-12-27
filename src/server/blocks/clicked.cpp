@@ -4,13 +4,14 @@
 //
 // From the 26.3 jar, each function names the method it follows:
 //   DragonEggBlock (teleport; a FallingBlock five ticks after it is placed), BlockUtil.packDifferenceInPosition
-//   ComposterBlock (useItemOn, useWithoutItem, addLayer, extractProduce, tick), Compostable
+//   ComposterBlock (useItemOn, useWithoutItem, addLayer, extractProduce, tick; getContainer, with its InputContainer,
+//   OutputContainer, EmptyContainer), Compostable
 //   RespawnAnchorBlock (useItemOn, useWithoutItem, charge, explode and its ExplosionDamageCalculator)
 //   RedStoneOreBlock (interact, attack, stepOn, useItemOn, randomTick), LightBlock.useWithoutItem
+// (What a comparator reads of the composter, the anchor and the portal frame is Game::analog_output_signal,
+// server/redstone/diodes.cpp.)
 //
 // What is NOT here:
-//   * the composter as a container (WorldlyContainerHolder): it waits for hoppers (what a comparator reads of
-//     the composter, the anchor and the portal frame is Game::analog_output_signal, server/redstone/diodes.cpp);
 //   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS, the nether's): it blows up there too, as in
 //     the overworld and the end (mcgen stops if the overworld's changes) - where it would be a place to come back to;
 //   * experience of a redstone ore that is mined.
@@ -108,10 +109,46 @@ BlockState Game::take_compost(BlockState state, BlockPos pos, u32 by) {
     const double x = pos.x + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
     const double z = pos.z + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
     spawn_item(ItemStack(gen::item::kBoneMeal, 1), x, pos.y + 1.01, z, 10);
-    set_block(pos, empty);
-    game_event(events::kBlockChange, pos, ents_.by_slot(slot), empty);
+    empty_composter(state, pos, ents_.by_slot(slot));
     play_sound(gen::sound::kBlockComposterEmpty, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
     return empty;
+}
+
+// ComposterBlock.empty
+BlockState Game::empty_composter(BlockState state, BlockPos pos, u32 by) {
+    const BlockState empty = static_cast<BlockState>(world::block_info_of(state).first_state);
+    set_block(pos, empty);
+    game_event(events::kBlockChange, pos, by, empty);
+    return empty;
+}
+
+// ComposterBlock.getContainer: a composter is a container (WorldlyContainerHolder), made of its state each time somebody asks,
+// and good for one change. One that has room (InputContainer) has a place under its top, a ready one (OutputContainer) one over
+// its bottom, and one that is full and not ready yet none at all (EmptyContainer) - which is a container still: a dropper that
+// points at it keeps what it has, and a hopper under it looks for nothing that lies about.
+bool Game::composter_open(const ContainerView& c, u32 face) {
+    return face == world::kUp && !c.spent && c.composter - world::block_info_of(c.composter).first_state < 7;
+}
+// ...InputContainer.canPlaceItemThroughFace, setChanged: one of `stack`, if that is compost. It is gone whether a layer comes of
+// it or not.
+void Game::composter_takes(ContainerView& c, ItemStack& stack, u32 face) {
+    if (stack.empty() || !composter_open(c, face) || !item::compostable(stack)) return;
+    c.spent = true;
+    const BlockPos pos = c.pos[0];
+    const BlockState now = compost(c.composter, pos, compost_layers(stack, c.composter, pos), kNone);
+    level_event(kLevelEventComposterFill, pos, now != c.composter ? 1 : 0);
+    stack.shrink(1);
+    if (stack.empty()) stack = {};
+}
+// ...OutputContainer, asked from below: the bone meal of a ready one. It is empty as that is taken out, before anybody knows
+// whether there is a place for it (SimpleContainer.removeItem: "setChanged()"): a hopper that has none has lost it, in vanilla
+// too. (And setChanged() comes a second time, behind it: the change is told twice.)
+bool Game::composter_gives(const ContainerView& c, ItemStack& out) {
+    if (c.composter - world::block_info_of(c.composter).first_state != 8) return false;
+    empty_composter(c.composter, c.pos[0], kNone);
+    game_event(events::kBlockChange, c.pos[0], kNone, world::block_info_of(c.composter).first_state);
+    out = ItemStack(gen::item::kBoneMeal, 1);
+    return true;
 }
 
 // RespawnAnchorBlock.charge: one more, of an anchor that holds fewer than four; heard by everybody. (`by`: kNone, a dispenser.)

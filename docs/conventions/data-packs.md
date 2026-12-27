@@ -2,7 +2,7 @@
 
 A world has a folder `datapacks/` of packs, each a folder or a `.zip`. **They are wanted whole** (the user, 2026-12-26). The base is built for every kind of file: which packs
 there are, what lies over what, and the two moments at which vanilla reads. Of the kinds themselves the first that are read are those that commands reach: **tests and their environments (`game-tests.md`), functions and
-their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates** - and **recipes**, **advancements** and **what merchants sell** (`trading.md`, "Trades of packs"). The others are a wave of their own; until then the log names them, pack by pack ("A kind of its own").
+their tags, loot tables and what they are made of (predicates, item modifiers, slot sources, number providers), structure templates**; then **recipes**, **advancements**, **what merchants sell** (`trading.md`, "Trades of packs") and what a client is told of but biomes, dimension types, damage types and clocks. The others - tags, what an enchantment does, world generation - come next; until then the log names them, pack by pack ("A kind of its own").
 Why it is built as it is, what was counted for it, and what the others will take: `docs/data-packs-design.md`.
 
 ## Where things are
@@ -180,6 +180,7 @@ a name that is none, is what vanilla's codec makes of a name it does not know:
 | an enchantment of a stack, a layer of a banner, one of several patterns in `provides_banner_patterns` | that one is gone, the rest stays | `BaseMapCodec`, `ListCodec`: the entries that could be read |
 | something of a stack that lies in a stack: a sword in a box in a bundle | the sword loses it, and lies where it lay | the same, `ItemContainerContents.CODEC`, `ItemStackTemplate.CODEC` |
 | what a component names as the one thing it is: a trim's material or pattern, an instrument, a song, a variant, a tag | the component is gone, the stack keeps the rest | `DispatchedMapCodec` of `DataComponentPatch`, `TagValueInput.read` ("`error.partialValue()`") |
+| what a component need not say: the blocks of a `can_break`, whom a hat is for, what goes by a shield | it does not say it: such a `can_break` is one of any block, the hat is anybody's (`tools/vanilla/gone_probe.py`) | `RecordCodecBuilder`, `optionalFieldOf`: the partial result |
 | a biome of a chunk | plains, each entry of a section's palette by itself | `PalettedContainerFactory.defaultBiome`, `ExtraCodecs.orElsePartial` |
 | a structure of a chunk's boxes | the box is gone | - |
 | the variant of an entity, a painting | the default of its kind | `VariantUtils.readVariant` |
@@ -239,7 +240,7 @@ What a data pack may change in place - the tables of both kinds above, and the r
 ## What is read
 
 `function/*.mcfunction`, `tags/function/*.json`, `loot_table/*.json`, `predicate/*.json`, `item_modifier/*.json`, `slot_source/*.json`, `context_int_provider/*.json`, `context_float_provider/*.json`, `recipe/*.json`, `advancement/*.json`, `structure/*.nbt`, at any depth, in every
-namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `painting_variant/*.json`, `wolf_variant/*.json`, `enchantment/*.json`, `damage_type/*.json`.
+namespace. Once, as the server starts: `test_environment/*.json`, `test_instance/*.json` (`game-tests.md`), `villager_trade/*.json`, `trade_set/*.json` (`trading.md`), `trial_spawner/*.json`, `enchantment_provider/*.json`, `block_transformer/*.json`, `enchantment/*.json`, `damage_type/*.json`, and what "What a client is told of, kind by kind" is about: the variants and voices of animals, `sulfur_cube_archetype/`, `painting_variant/`, `jukebox_song/`, `instrument/`, `trim_pattern/`, `trim_material/`, `banner_pattern/`, `decorated_pot_pattern/`, `chat_type/`, `dialog/`. `kinds.cpp` has the list that counts.
 
 **What several kinds have in them is read in one place**: a number that is drawn (`IntProvider`: `int_provider.hpp`; a loot table's, which asks its context as well, is `LootNumber`), a set of a registry's entries (`NamedSet`), a list by weights (`read_weighted`), a block state that is
 provided and a question about blocks (`StateProvider`, `BlockPredicate`: `state_provider.hpp`), a noise by its parameters and a seed (`worldgen/normal_noise.hpp`). They know no game: what they ask is a `StateLevel`. **It has so much work to give** (`pay`: a unit is some fifty nanoseconds), and whoever answers a question or adds a kind pays for what it goes through - a layer of a noise, everybody who might be in the way -, not for having been asked. When that is spent, or where vanilla ends in an exception (`throws`: a number its property cannot be, a list of which nothing is possible, a number between ends that no int counts: `Draws::threw`), it is `over`, and nothing is made. **No number of a file is trusted to stay one**: a float that is multiplied may be infinite and what a noise makes of that is NaN, so an index out of it goes through `java_int` or is the first, as in Java. It has two pairs of heights: the level's, for what lies in the world, and what its generator fills (`gen_min_y`, `gen_height`), for a `VerticalAnchor`. All kinds there are of each are
@@ -323,7 +324,7 @@ Compared by `compare.py records_probe -k enchant_ --pack tools/vanilla/packs/onc
 
 ## What a client is told of, kind by kind
 
-(**Read from the jar and held to the generated tables; not yet run in a server, nor compared with a vanilla one: that is `records_probe -k login_`, below.**)
+(Read from the jar, held to the generated tables, and compared with a vanilla server entry by entry: `records_probe -k login_`, below.)
 
 What an animal is one of and sounds like, what a block makes of a sulfur cube, paintings, songs, instruments, trims, the patterns of banners and pots, chat types, dialogs: all read once, each by a reader that has the whole of its codec
 (`read/{variants,voices,archetypes,paintings,songs,looks,words}.cpp`), and used where the server has a use for it.

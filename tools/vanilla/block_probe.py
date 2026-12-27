@@ -133,7 +133,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "carts", "crafter", "composters", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "sculk_sensors", "sculk_events", "sculk_shriekers", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "trial", "portal", "hearts", "lightning", "boots", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2283,6 +2283,41 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              b.use(at(1, 3, 2), face=0, cursor=(0.5, 0.0, 0.5)), b.look(0.0, 0.0)))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(6, 4, 10), "minecraft:air")))
+
+        section("composters")       # (a container without a block entity: ComposterBlock.getContainer)
+        at = place(111)
+        pies = lambda n: 'Items:[{Slot:0b,id:"minecraft:stone",count:1},{Slot:1b,id:"minecraft:pumpkin_pie",count:%d}]' % n     # (a layer each, always)
+        step("a composter, a comparator behind it", ticks=4,
+             action=lambda: sets((at(0, 2, 3), "composter"), (at(1, 1, 3), "stone"), (at(1, 2, 3), "comparator[facing=west]"), (at(2, 1, 3), "stone"), (at(2, 2, 3), "redstone_wire")))
+        step("a hopper over it with a stone and nine pies: seven go in, and it is ready a second later", ticks=90,
+             action=lambda: setblock(at(0, 3, 3), "hopper[facing=down]{" + pies(9) + "}"))
+        step("a hopper under it with a comparator: it takes the bone meal, and the other two pies go in", ticks=40,
+             action=lambda: sets((at(-1, 1, 3), "comparator[facing=east]"), (at(-2, 1, 3), "redstone_wire"), (at(0, 1, 3), "hopper[facing=down]")))
+        step("it is half full, and a bone meal lies in it: the hopper under it takes nothing", ticks=20,
+             action=lambda: (sets((at(0, 1, 3), "air"), (at(0, 3, 3), "air"), (at(0, 2, 3), "composter[level=3]"), (at(0, 1, 3), "hopper[facing=down]")),
+                             console("summon item {} {} {} {{NoGravity:1b,Item:{{id:\"minecraft:bone_meal\",count:1}}}}".format(at(0, 2, 3)[0] + 0.5, at(0, 2, 3)[1] + 0.6, at(0, 2, 3)[2] + 0.5))))
+        step("...nor with a full one that is not ready", ticks=12, action=lambda: sets((at(0, 2, 3), "composter[level=7]")))
+        step("...ready: one", ticks=20)
+        five = ",".join('{Slot:%db,id:"minecraft:%s",count:1}' % (i, what) for i, what in enumerate(("stone", "dirt", "sand", "gravel", "clay")))
+        step("a hopper that has no place for it: it is lost", ticks=20,
+             action=lambda: (console("kill @e[type=minecraft:item]"), sets((at(0, 1, 3), "air"), (at(0, 2, 3), "composter[level=8]"), (at(0, 1, 3), "hopper[facing=down]{Items:[" + five + "]}"))))
+        step("the console clears the place", ticks=4, action=lambda: (fill(at(-3, 1, 1), at(3, 4, 4), "minecraft:air"), console("kill @e[type=minecraft:item]")))
+        step("droppers with pies over an empty composter, one that is not ready, a ready one - and beside an empty one", ticks=4,
+             action=lambda: sets(*[part for k, level in enumerate((0, 7, 8)) for part in
+                                   ((at(-4 + 2 * k, 1, 6), f"composter[level={level}]"), (at(-4 + 2 * k, 2, 6), "dropper[facing=down]{" + pies(3).replace("stone", "pumpkin_pie") + "}"))],
+                                 (at(3, 1, 6), "composter"), (at(4, 1, 6), "dropper[facing=west]{" + pies(3).replace("stone", "pumpkin_pie") + "}")))
+        step("...their signals", ticks=12, action=lambda: sets(*[(at(-4 + 2 * k, 3, 6), "redstone_block") for k in range(3)], (at(4, 2, 6), "redstone_block")))
+        cookies = '{Slot:0b,id:"minecraft:wheat",count:1},{Slot:1b,id:"minecraft:cocoa_beans",count:1},{Slot:2b,id:"minecraft:wheat",count:1}'
+        step("a crafter that makes eight cookies over a composter: one goes in", ticks=4,
+             action=lambda: sets((at(-3, 1, 9), "composter"), (at(-3, 2, 9), "crafter[orientation=down_north]{Items:[" + cookies + "]}")))
+        step("...its signal", lambda: sets((at(-3, 3, 9), "redstone_block")), ticks=12, chance=True)
+        step("a cart with a hopper under a ready one, a comparator behind that", ticks=12,
+             action=lambda: (sets((at(1, 1, 9), "rail[shape=north_south]"), (at(2, 1, 9), "stone"), (at(2, 2, 9), "comparator[facing=west]"), (at(3, 1, 9), "stone"),
+                                  (at(3, 2, 9), "redstone_wire"), (at(1, 2, 9), "composter[level=8]")), cart("hopper_minecart", at(1, 1, 9))))
+        step("...which a hopper under it empties", ticks=20, action=lambda: sets((at(1, 0, 9), "hopper[facing=down]"), (at(0, 0, 9), "comparator[facing=east]"), (at(-1, 0, 9), "redstone_wire")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[tag=carts]"), console("kill @e[type=minecraft:item]"), fill(at(-5, 0, 1), at(5, 5, 10), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
 
     # ---- the pitcher crop (server/blocks/crops.cpp): one block until its third age, two from there
     section("pitcher")

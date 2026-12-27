@@ -339,17 +339,16 @@ the properties it had (`world::waxed_block`: a table by block, the state's offse
 is none: since 26.x `Item.useOn` asks the stack for its `block_transformer` component, which
 names an entry of the registry `data/minecraft/block_transformer/` - a list of transforms, each
 a state provider, a sound, a particle, the faces it may not be used on. `gen_game.py`
-(`block_transforms`) turns the axe's file into tables - every rule in it is "this block becomes
-that one with its properties" - and stops at anything it has no table for; the hoe's and the
-shovel's files ask about the block above and make farmland and paths, and are left out by name
-(`UNPORTED_TRANSFORMERS`). `Game::transform_block` is `BlockTransformer.transformBlock`: the
+(`block_transforms`) turns the files of the axe, the hoe and the shovel into tables - every rule in the axe's is
+"this block becomes that one with its properties", the other two ask about the block above and make farmland and
+paths - and stops at anything it has no table for. `Game::transform_block` is `BlockTransformer.transformBlock`: the
 shield in the other hand that takes the click instead, the first transform with a rule for the
 block, the new state shaped by its neighbours where the transform says so, the sound and the
 level event to everyone but the player, and - a copper chest - the particles on the other half
 too, which becomes the same block by its own `updateShape`.
 
-A stack's transformer is its item's: `block_transformer` is not a component a patch may set
-here (it may take it away). A rule whose result is a block the server cannot simulate - copper
+A stack's transformer is its item's, or the one its patch names (`item::transformer_of`): any entry of the registry, one
+that a data pack brings too, whose rules are asked as they stand in its file (`transform_by_packs`). A rule whose result is a block the server cannot simulate - copper
 bulbs, lightning rods, golem statues - does nothing. A copper door's transforms are its own
 (`update_from_neighbors: false`): the half that was clicked is set, and the other half takes
 after it - asked of its neighbours first, the new half would be made the old block again. A honeycomb is used up
@@ -413,8 +412,8 @@ an entity becomes a stack - is `Game::save_to_bucket` for who goes into one (`se
 (`Game::hatch`), and a boat and a cart take them of their stack, out of a hand or a dispenser (`Game::make_boat`, `Game::put_cart`).
 What calls `applyComponentsFromItemStack` too and makes no entity here yet: a
 lingering potion its cloud (`AreaEffectCloud`: the potion's contents and duration scale). An arrow does
-(`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; not
-`Projectile`'s `can_break`), and what is thrown takes nothing of its stack.
+(`AbstractArrow`'s constructor, of the stack it is picked up as: `Game::name_after_stack` - a name, custom data; what it may
+break is asked of that stack, `Game::shot_may_break`), and what is thrown takes nothing of its stack.
 
 The middle click on a mob (`pick_item_from_entity`, `Mob.getPickResult`) gives its egg -
 `SpawnEggItem.byId`, which the generator turns round into `kSpawnEggOf` - and on an armor stand
@@ -474,7 +473,9 @@ What the handlers do with the answers:
   materials; pick block makes a stack only then, `/give` and a pickup destroy what does not fit
   only then - anyone else's rest stays on the ground.
 - **May not build** (an adventurer, a spectator): `ItemStack.useOn` is not run, a bucket and an
-  egg in the air do nothing (`Player.mayUseItemAt`), no block breaks (`blockActionRestricted`).
+  egg in the air do nothing (`Player.mayUseItemAt`), no block breaks (`blockActionRestricted`) - but where the
+  adventurer's stack names the block (`can_place_on`, `can_break`: `Game::Tables::names_block`). What is put on water asks nobody, in
+  vanilla either: an adventurer puts a lily pad down.
 - **Breaks at once, or mines**: a creative player's block is gone with the packet and drops
   nothing; a survivor's is counted, drops and wears its tool ("Mining").
 - **A spectator** is shown to spectators only, and to them nobody who looks through another's eyes
@@ -498,8 +499,6 @@ and an adventurer using things). What differs:
 
 - **`gamemode` is creative unless it is set**, where vanilla's default is survival: a survivor
   mines ("Mining", below), and has neither health nor hunger yet.
-- **`can_place_on` and `can_break`** are not read (a stack with one is refused), so an adventurer
-  places and breaks nothing at all.
 - A spectator's click on a portal, and the line over the hotbar when a container gives it no menu
   (`container.spectatorCantOpen`): there are no portals, and every container here has one.
 - `/give` leaves the rest of a stack at the player's feet with no delay, but not for that player
@@ -527,8 +526,9 @@ field (`Game::Player::Mining`, `handle_block_break_action`, `tick_mining`, `dest
   `block_break_speed`, times `submerged_mining_speed` with the eyes under water, a fifth off the
   ground. A block's destroy time and whether it drops only to the right tool
   (`requiresCorrectToolForDrops`) are columns of `gen::mining` by block - neither differs between
-  the states of one block, which the generator checks. An item's TOOL component is its default
-  one, as tables: rules in their order, each over a set of blocks (a tag or a list, as bits).
+  the states of one block, which the generator checks. An item's own TOOL component is
+  tables: rules in their order, each over a set of blocks (a tag or a list, as bits). One of a stack's own is gone through once, into a
+  speed and a yes or no for every block (`item/tool.cpp`; `docs/conventions/item-stacks.md`).
 - **What the others see** are the cracks (`block_destruction`: the miner's entity id, the block,
   a stage - sent when the stage changes, to everyone within 32 blocks but the miner, whose client
   draws its own) and a level event a tick (2019, and 2020 every fourth: the dust and the sound),
@@ -606,9 +606,6 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
   to its stack is not read (`gen_mining.UNREAD_COPIES`): a nest drops without its bees, a
   cracked pot nothing (its sherds are `DynamicLoot`). (A shulker box, a head and a banner are read:
   `READ_COPIES`, `Game::block_entity_component`.)
-- **A TOOL component of a stack's own** is refused as before (`item/components.cpp`); one that a
-  patch takes away (`!tool`) is gone.
-- **`can_break`** is not read, so an adventurer mines nothing.
 - The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
   been shown the silverfish when it would go.
 - `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) is not there.
@@ -947,15 +944,14 @@ what it cannot vouch for. Read today:
   `container_loot`, `map_decorations`, `debug_stick_state`, `intangible_projectile`. They are
   read by a port of their Codec and kept as that Codec and vanilla's tag writer put them out
   again (`item::tag_component`: every compound in the order of its HashMap);
-- and two of what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number, and
-  `attribute_modifiers`, which stand in the place of the item's own.
+- and what an item does: `villager_food` (what a villager takes for food, and how much of it), one positive number;
+  `attribute_modifiers`, which stand in the place of the item's own; and the twenty-five of `docs/conventions/item-stacks.md`, "What a
+  stack says of itself", from `food` to `block_transformer`, each read to a bound, for it is gone through again with every bite and
+  every hit.
 
-That is 97 of the 122. Not read: the behaviour components - what an item *does* (food,
-consumable, tool, weapon, equippable - an item's own of these, and of what a
-spear and a shield are made of, are tables the server reads, a stack's own is refused; death
-protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
-entry written out in place of its name (a trim material, an instrument); and in a text the
-parts listed under "Text components".
+That is all 122. Not read, and the stack that has it is refused: a registry entry written out in place of its name (a trim material, an
+instrument); a test of a component (`predicates`) in a block predicate or a lock; more of a list than its bound; and in a text the parts
+listed under "Text components".
 
 ### A heavy stack
 
@@ -982,6 +978,10 @@ a block entity shows, what a client's packets have others told:
 | the attribute modifiers a stack lists | the first 8 KiB of them are read (`item::kMostModifierBytes`), and one entity has 8 KiB of modifiers at the most, with a command's (`Game::kMaxModifierBytes`; put on in one go, `Game::change_worn_modifiers`) | the rest is kept and shown, and gives nothing; the log says so once a player |
 | the effects a stack lists - a potion's own, a stew's | the first 256 of them, for whoever drinks or eats it, is hit or splashed by it or stands in its cloud, and for its colour (`item::kMostGiven`) | the rest is kept, and does nothing |
 | what potions that break and clouds give | 4 096 effects a tick over all they reach, whoever threw them (`Game::may_give`) | a splash reaches nobody more; a cloud comes to the others with its next fifth tick |
+| what is had, at once or over time (`Game::use_consumable`, `complete_using`), a tool whose rules are gone through (`item::tool_to_make`), the block predicates an adventurer's click asks (`Tables::names_block`) | sixteen times their bytes, out of what may be copied (`Game::admit_copy`); of a list of consume effects 64 are done, 256 effects given, 4 leaps made | what is eaten is put down and not had; the tool takes nothing off a block; the adventurer may not |
+| the sounds a stack names | counted against whose stack it is, in a tick too; a name of more than a kilobyte is paid for by that player's purse, of a mob's stack by the ground's (`Game::play_sound` of an `item::Sound`) | it is not heard |
+| what a stack says of itself, as it is read | 64 KiB of a tool's rules, 8 KiB of a shield's reductions, 16 KiB of block predicates, 1 024 consume effects or 64 KiB of them, a cooldown group of 256 letters, no set of a registry's entries longer than the registry (`item/components.hpp`) | the stack is refused |
+| cooldowns | 64 groups a player (`Player::kMostCooldowns`) | the one that is over first ends |
 | a player's file | 64 MiB (`Files::kMaxSize`): 46 stacks of a megabyte | - |
 
 None of this is vanilla's but the limits of a frame and of a tag - there the answer to too much is a disconnect, of the sender or of
@@ -1477,7 +1477,8 @@ making is a function of `item/recipes.cpp` that does what the class's `matches` 
 recipe's `getRemainingItems` (`item::remaining`): an item's crafting remainder, and of a banner or a book copied the one
 copied - a crafting table and a crafter ask it alike. A map made larger is marked (`map_post_processing`) and made by
 the game when the stack is taken (`MenuWorld::crafted`); whether there is a map to make larger is asked of the level
-(`item::CraftWorld`).
+(`item::CraftWorld`). Where a data pack says something of recipes there are tables of the same rows made of its files and the jar's
+(`item/recipe_tables.hpp`), and whoever asks goes by its thread's: `docs/conventions/data-packs.md`, "Recipes".
 
 The first recipe in id order that matches wins, as in `RecipeManager` - which is why `decorated_pot` and
 `firework_rocket` are tried before their `_simple` twins, and make the same. Trying 1266 in a row on
@@ -2907,9 +2908,8 @@ that is none of them stops the generator. Bane of arthropods' slowness is such a
 (`apply_mob_effect`: one of some effects, for a time and of a strength drawn between two values
 a level - `Game::add_effect`, "Mob effects"). What needs weather (channeling) is left out by name.
 
-A stack's weapon is its item's, as its tool is: a patch may take one of these components away,
-and one that sets another is refused where it arrives. ENCHANTMENTS and MINIMUM_ATTACK_CHARGE,
-which a patch may say, are read from it.
+A stack's weapon is its item's, or what its patch says: each of these components has one accessor in `item/combat.*` that knows
+both, and a stack without a patch costs what the row costs.
 
 ### How hard an arm hits
 
@@ -2939,7 +2939,8 @@ most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`), and 
 the body of a horse and of a wolf (`Horse.hurtArmor`, `Wolf.hurtArmor`); any other mob's does not wear, as in vanilla. (A wolf's
 armor takes the whole of most hits before that: `Wolf.actuallyHurt`.) Before any of that a shield takes what comes from before its holder
 (`applyItemBlocking`: the angle on the ground between where the head looks and where the hit came
-from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds.
+from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds. So does whatever a mob
+uses that says so (`blocks_attacks` on the bow a skeleton draws): it does not wear, and nothing puts it down.
 
 ### The mace, the spear
 
@@ -3043,9 +3044,8 @@ tracker sends like any other synchronized value.
 What an item is to eat is a row of a table (`gen::food::kEdibles`, made by
 `tools/mcgen/gen_food.py` of the items' own components: how long, which sound, drink or bite,
 what it feeds, what is left of it, how long before the next, whether it takes its eater
-elsewhere). A patch can only take a component away - one that sets `food` or `consumable` is
-refused where every behaviour component is (`item/components.cpp`) - so `item::edible_of` reads
-the row and asks the patch what it removed.
+elsewhere). What a stack says in the place of that is in its patch: `item::edible_of` reads the row, or what the patch sets,
+and whoever acts by it holds a copy of the stack for as long.
 
 The order of a use is vanilla's: `use_item` -> not a spectator's, not on its cooldown ->
 `Consumable.canConsume` (`Player.canEat`: whom nothing hurts, what can always be eaten, who is
@@ -3155,8 +3155,8 @@ own effects, as rows. A potion's instant effect is done at once and in full
 (`applyInstantaneousEffect(level, player, player, ...)`: a player's own draught of harming is magic
 it did itself, `indirect_magic`); any other is an effect it has, for its time by
 `potion_duration_scale`. A chance is drawn where it is one too. A totem (`death_protection`, the
-item's own): `checkTotemDeathProtection` stands where a hit would be the end. Bane of arthropods;
-a turtle helmet, every tick its wearer's eyes are out of the water - and told every tick, as in
+item's own or the stack's): `checkTotemDeathProtection` stands where a hit would be the end. Bane of arthropods;
+a turtle helmet, in whichever slot it says it is worn, every tick its wearer's eyes are out of the water - and told every tick, as in
 vanilla, for the effect it has is a tick shorter than the one it is given.
 
 The stack is taken before the effects are given, where vanilla takes it after: a draught that
@@ -3507,7 +3507,8 @@ biomes, its light layers as they are - a layer that stores nothing is saved as s
 parts nobody in `world` reads: the game's block entities, the game's entities
 (`server/save/persist.cpp`), and whatever an import kept. Heightmaps, sky sources and counts are not
 stored; the worker that reads a chunk derives them. Ids are this version's: `world.json` names
-the data version a world was saved by, and another version refuses it until there is a converter.
+the data version a world was saved by, and another version refuses it until there is a converter. (What a data pack adds
+to a registry has the number this world gave it: `docs/conventions/data-packs.md`, "Numbers".)
 
 ### The stages of a chunk
 
@@ -5506,7 +5507,8 @@ that is deliberately not designed in — a proxy-side translator is the cheaper 
 
 Registry entries are sent by name only (the `select_known_packs` handshake proves the client has the
 vanilla `minecraft:core` pack of our version), in sorted order, which fixes the network ids that
-`registries.hpp` exposes as constants.
+`registries.hpp` exposes as constants. What a data pack adds to a registry comes behind them, by the number the world gave it, and is sent
+whole; how many there are is `count()` then, and `kCount` is the jar's alone (`docs/conventions/data-packs.md`, "Numbers").
 
 ## Plugins (design constraints, not built yet)
 
@@ -5542,7 +5544,9 @@ Roughly in dependency order:
 4. Network follow-ups, none needed for correctness: `SEND_ZC` for chunk bursts, VAES (4 streams per
    zmm) for `Cfb8Lanes` on AVX-512 machines, per-connection rate limits, thread pinning, IPv6 dual-stack by default.
 5. (Encryption is off the tick thread: "Reactor". What a crowd of 500 in online mode costs with it is still to be measured.)
-6. **Items**: the rest of the components (the behaviour components of a stack's own).
+6. (Items are done: a stack says of itself what it does.)
 7. (Blocks are done: `docs/blocks-roadmap.md`.)
-8. (Commands are done.) **Data packs**: the kinds that are not read yet (`docs/conventions/data-packs.md`).
+8. (Commands are done.) **Data packs**: tags of anything but functions, what an enchantment of a pack does, damage types, clocks and
+   timelines, and what a world is made of - biomes, features, structures, noise, dimensions (`docs/data-packs-design.md` has the packages,
+   `docs/conventions/data-packs.md` what is read).
 9. Plugins (WebAssembly).
