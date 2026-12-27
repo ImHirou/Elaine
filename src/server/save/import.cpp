@@ -742,6 +742,13 @@ bool read_nbt_gz(const std::string& path, std::vector<u8>& bytes, nbt::Doc& doc)
            doc.parse(bytes, nbt::Form::kNamed, nbt::kTrusted) == nbt::Error::kNone;
 }
 
+// A dimension's folder in a world of vanilla's: x/a/b of x:a/b.
+std::string folder_in(const std::string& dir, u32 dimension) {
+    std::string name(kDimensions[dimension].name);
+    std::ranges::replace(name, ':', '/');
+    return dir + "/dimensions/" + name;
+}
+
 }  // namespace
 
 bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& info, std::string& err) {
@@ -842,9 +849,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     for (u32 d = 0; d < dimension_count(); ++d) {
         std::vector<u8> border_bytes;
         nbt::Doc border_doc;
-        if (!read_nbt_gz(dir + "/dimensions/" + std::string(kDimensions[d].path) + "/data/minecraft/world_border.dat",
-                         border_bytes, border_doc))
-            continue;
+        if (!read_nbt_gz(folder_in(dir, d) + "/data/minecraft/world_border.dat", border_bytes, border_doc)) continue;
         const nbt::Tag said = border_doc.root().get("data");
         world::BorderSettings border;
         bool whole = true;
@@ -876,9 +881,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     for (u32 d = 0; d < dimension_count(); ++d) {
         std::vector<u8> ticket_bytes;
         nbt::Doc ticket_doc;
-        if (!read_nbt_gz(dir + "/dimensions/" + std::string(kDimensions[d].path) + "/data/minecraft/chunk_tickets.dat",
-                         ticket_bytes, ticket_doc))
-            continue;
+        if (!read_nbt_gz(folder_in(dir, d) + "/data/minecraft/chunk_tickets.dat", ticket_bytes, ticket_doc)) continue;
         const nbt::Tag tickets = ticket_doc.root().get("data").get("tickets");
         if (tickets.type != nbt::kList) continue;
         for (const nbt::Tag ticket : tickets.elements()) {
@@ -955,7 +958,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     std::set<Region> regions;
     std::error_code ec;
     for (u32 d = 0; d < dimension_count(); ++d) {
-        const std::string from = dir + "/dimensions/" + std::string(kDimensions[d].path);
+        const std::string from = folder_in(dir, d);
         for (const char* sub : {"/region", "/entities"}) {
             for (std::filesystem::directory_iterator it(from + sub, ec), end; !ec && it != end; it.increment(ec)) {
                 const std::string name = it->path().filename().string();
@@ -976,7 +979,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         const DimensionRow& dimension = kDimensions[region.dimension];
         const proto::gen::dimension::Type& type = type_of(dimension);
         const world::Layout layout{type.min_y, type.min_y >> 4, static_cast<u32>(type.height) / 16, type.has_skylight};
-        const std::string from = dir + "/dimensions/" + std::string(dimension.path);
+        const std::string from = folder_in(dir, region.dimension);
         const std::string to = info.chunk_dir(region.dimension);
         std::filesystem::create_directories(to, ec);
         const std::string name = "/r." + std::to_string(region.rx) + "." + std::to_string(region.rz);
@@ -1010,7 +1013,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     for (u32 d = 0; d < dimension_count(); ++d) {
         const proto::gen::dimension::Type& type = type_of(kDimensions[d]);
         world::poi::Index index(type.min_y / 16, static_cast<u32>(type.height) / 16, lowest_section_unsaid(d));
-        const std::string from = dir + "/dimensions/" + std::string(kDimensions[d].path) + "/poi";
+        const std::string from = folder_in(dir, d) + "/poi";
         for (std::filesystem::directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();
             int rx = 0, rz = 0, used = 0;

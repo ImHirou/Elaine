@@ -402,7 +402,7 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
     out["config"] = c.configure(view_distance=view, chat=chat)
     out["login"] = mc.parse_login(c.expect("login"))
     c.entity_id = out["login"]["entity_id"]
-    c.dimension = out["login"]["dimension"]
+    c.dimension, c.dimension_type = out["login"]["dimension"], out["login"]["dimension_type"]
     r = c.expect("player_abilities")
     out["abilities"] = (r.u8(), r.f32(), r.f32())
     r.done()
@@ -8683,6 +8683,28 @@ def frosted_ice_melts(srv: Server):
     assert step_game(a, 150) == {}
 
 
+@test()
+def frosted_ice_in_the_end_melts_by_a_light_alone(srv: Server):
+    """The sky of the end is as bright at any hour, and melts no frosted ice: in that dimension the light of blocks alone is asked
+    (FrostedIceBlock.tick: "level.dimension() == Level.END ? level.getBrightness(LightLayer.BLOCK, pos) : ..."). Beside a lamp it goes as anywhere."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+    ice, water = B["kFrostedIce"], B["kWater"]
+    cross_over(a, "execute in minecraft:the_end run tp @s 8.5 70 8.5")
+    run_command(a, "fill 2 68 2 14 69 14 stone")
+    plate = {(x, 69, z): ice for x in (3, 4) for z in (4, 5)}
+    assert run_command(a, "fill 3 69 4 4 69 5 frosted_ice")["blocks"] == plate
+    assert step_game(a, 400) == {}
+    run_command(a, "fill 3 70 4 4 70 5 glowstone")
+    seen: dict = {}
+    for _ in range(12):
+        seen.update(step_game(a, 100))
+        if all(seen.get(pos) == water for pos in plate):
+            break
+    else:
+        raise AssertionError(f"twelve hundred ticks beside a lamp and ice is left: {seen}")
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def ice_melts_beside_a_light(srv: Server):
     """Ice is water where the light of blocks at it is eleven or more (IceBlock.randomTick: above eleven less what it takes of the
@@ -13671,7 +13693,7 @@ def open_and_check_chest(c: Client, pos: tuple, seq: int) -> None:
     settle(c)
 
 
-PLAYER_VERSION = 21    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
+PLAYER_VERSION = 22    # what a player's file begins with (server/save/player_data.hpp: kPlayerVersion)
 
 
 def player_file(name: str) -> str:
@@ -13688,6 +13710,45 @@ def players_kept(world: str) -> list[str]:
 def as_shown(degrees: float) -> float:
     """An angle as a watcher has it: Mth.packDegrees - 256ths of a turn, rounded down."""
     return (math.floor(degrees * 256 / 360) + 128) % 256 * 360 / 256 - 180
+
+
+@test()
+def where_a_player_died_last_is_kept(srv: Server):
+    """Player.lastDeathLocation, which a recovery compass points to: the client has it out of the last `respawn` or `login` (CommonPlayerSpawnInfo). So it
+    is kept with the player - LastDeathLocation, a dimension and a block -, and told to one that comes back."""
+    a = srv.client()
+    joined = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    asks = "data get entity @s LastDeathLocation"
+    assert "death" not in joined["login"] and said_one(a, asks) == failure(tr("arguments.nbtpath.nothing_found", "LastDeathLocation"))
+    for where, (x, y, z) in (("minecraft:the_nether", (4.5, 90.0, -6.5)), ("minecraft:overworld", (-3.5, -60.0, 12.5))):
+        if where != a.dimension:
+            cross_over(a, f"execute in {where} run tp @s {x} {y} {z}")
+        else:
+            run_command(a, f"tp @s {x} {y} {z}")
+        a.send("chat_command", mc.mc_str("kill @s"))
+        pass_ticks((a,), lambda got: a.death_message is not None)
+        a.mark_chat_read()
+        come_back(a)
+        died = (where, tuple(math.floor(v) for v in (x, y, z)))
+        assert a.respawns[-1]["died_at"] == died, a.respawns[-1]
+        a.send("player_loaded")
+        settle(a)
+        a.close()
+        srv.wait_log("Alice left the game")
+
+        a = srv.client()
+        told = join(a, "Alice")["login"]["death"]
+        assert (told[0], mc.unpack_block_pos(told[1] & 0xFFFFFFFFFFFFFFFF)) == died, told
+        a.send("player_loaded")
+        settle(a)
+        said = said_one(a, asks)
+        assert said["translate"] == "commands.data.entity.query", said
+        text = shown(said["with"][1])
+        assert text in (f'{{pos: [I; {died[1][0]}, {died[1][1]}, {died[1][2]}], dimension: "{where}"}}',
+                        f'{{dimension: "{where}", pos: [I; {died[1][0]}, {died[1][1]}, {died[1][2]}]}}'), text
 
 
 @test()
@@ -29617,7 +29678,7 @@ def three_dimensions():
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
-        assert sorted(kept["time"]["games"]) == ["minecraft:the_end", "minecraft:the_nether"], kept["time"]
+        assert sorted(kept["time"]["games"]) == sorted(["minecraft:the_end", "minecraft:the_nether", *MORE_DIMENSIONS]), kept["time"]
         assert kept["time"]["game"] > 0 and all(abs(v - kept["time"]["game"]) <= 2 for v in kept["time"]["games"].values()), kept["time"]
         assert kept["time"]["clocks"][ow]["total_ticks"] >= 1000, kept["time"]
         assert kept["spawn"] == [5, 70, 5] and kept["spawn_dimension"] == "minecraft:the_nether", kept

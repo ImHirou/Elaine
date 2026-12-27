@@ -405,7 +405,8 @@ TEST_F(PackNumbers, AWorldOfWhateverFunctionsIsTheSameMadeQuickly) {
 TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
     constexpr u32 kAtOnce = 40;
     // (Of which it was said wrong once: two places further apart than an int is wide; a right side that is no number, where over
-    // a volume the left one stays; more multiples than an int has.)
+    // a volume the left one stays; more multiples than an int has; a surface that is looked for from below the world. And a curve
+    // within another of the same coordinate, which is none now and then.)
     static constexpr const char* kOdd[] = {
         R"({"type":"gradient","axis":"y","from_coordinate":-2147483648,"to_coordinate":2147483647,"from_value":1,"to_value":-1})",
         R"({"type":"max","left":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1},"right":{"type":"sqrt","input":)"
@@ -413,12 +414,19 @@ TEST_F(PackNumbers, WhateverFunctionsComeToIsWithinWhatWasSaidOfThem) {
         R"({"type":"min","left":{"type":"noise","noise":"surface","xz_scale":1,"y_scale":1},"right":{"type":"negate","input":)"
         R"({"type":"sqrt","input":{"type":"noise","noise":"cave_entrance","xz_scale":1,"y_scale":1}}}})",
         R"({"type":"round","multiple":0.0000000004,"input":)"
-        R"({"type":"gradient","axis":"y","from_coordinate":-64,"to_coordinate":320,"from_value":0.9,"to_value":1}})"};
+        R"({"type":"gradient","axis":"y","from_coordinate":-64,"to_coordinate":320,"from_value":0.9,"to_value":1}})",
+        R"({"type":"find_top_surface","density":1,"upper_bound":{"type":"mul","left":-1000000,"right":1000000},"lower_bound":-64,)"
+        R"("cell_height":2})",
+        R"({"type":"spline","spline":{"coordinate":"x:none","points":[{"location":-1,"value":0.5,"derivative":1},)"
+        R"({"location":0,"derivative":0,"value":{"coordinate":"x:none","points":[{"location":0,"value":1,"derivative":1}]}}]}})"};
     const u32 wanted = asked_for("GENERATION_FUNCTIONS", kAtOnce), seed = asked_for("GENERATION_SEED", 1);
     u32 made = 0, asked = 0, said[4] = {};
     for (u32 round = 0; round * kAtOnce < wanted; ++round) {
         Maker maker(seed * 7000 + round);
-        put("one", maker.files());
+        Strings files = maker.files();
+        files.push_back(R"(x/worldgen/density_function/none.json={"type":"log","input":)"
+                        R"({"type":"noise","noise":"surface","xz_scale":1,"y_scale":1}})");
+        put("one", files);
         Worlds worlds(*this, {"one"});
         std::vector<std::pair<std::string, u32>> all;
         for (u32 i = 0; i < kAtOnce; ++i) {

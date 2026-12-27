@@ -136,7 +136,12 @@ void same_template(const TemplateView& made, const TemplateView& jar, const std:
                           std::tie(k.rollable, k.state, k.placement_priority, k.selection_priority))
                     << where;
             }
-            same_entries(made.bytes_of(a), jar.bytes_of(b), where, more);
+            // (The jar's rows have a jigsaw's and a structure block's as the file has it: neither stands as it is, but for
+            // `/place`.)
+            std::map<std::string, u32> of_this;
+            same_entries(made.bytes_of(a), jar.bytes_of(b), where, of_this);
+            if (b.kind != tpl::TagKind::kBlockEntity) of_this.erase("the file alone: components {}");
+            for (const auto& [what, times] : of_this) more[what] += times;
         }
     }
     ASSERT_EQ(made.entities.size(), jar.entities.size()) << name;

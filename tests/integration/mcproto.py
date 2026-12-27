@@ -899,6 +899,7 @@ class Client:
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
         self.registries: dict[str, list] = {}  # what it was told of as it was configured: the names of each, by their numbers
+        self.registry_values: dict[str, dict] = {}  # ...and what those are that it has not itself, by their names
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
         # ...but for what a mob says now and then by itself (Mob.playAmbientSound: a draw a tick), which is here:
         # a scenario that lists the sounds it expects is not asked to expect those.
@@ -1039,6 +1040,7 @@ class Client:
         self.respawns: list[dict] = []
         self.left_behind: set[int] = set()   # the entities of the level before the last `respawn`
         self.dimension = None                # the level's, as the last `respawn` named it (a join: whoever reads `login`)
+        self.dimension_type = None           # ...and its type, by the number it was told of; None: whoever read `login` did not say
         # Every play packet's name in the order it came, model's or not, while a scenario keeps a list here:
         # what the order of a burst is asserted by (a change of dimension).
         self.order: list[str] | None = None
@@ -1182,12 +1184,20 @@ class Client:
             return None
         if pos in self._blocks.get(chunk, {}):
             return self._blocks[chunk][pos]
-        low, sections = self.heights.get(self.dimension) or \
-            ((0, 16) if self.dimension in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24))
+        low, sections = self.heights.get(self.dimension) or self.told_heights()
         if not 0 <= y - low < sections * 16:
             return BLOCK["kVoidAir"]
         held = self.chunks.of(chunk, sections)
         return chunk_block(held, x & 15, y, z & 15, low)
+
+    def told_heights(self) -> tuple[int, int]:
+        """Where the level this client is in begins, and how many sections high it is: as its dimension type says - which this client was told, of a
+        data pack's, and has itself of one of the jar's."""
+        names = self.registries.get("minecraft:dimension_type", [])
+        kind = names[self.dimension_type] if self.dimension_type is not None else self.dimension
+        if (told := self.registry_values.get("minecraft:dimension_type", {}).get(kind)) is not None:
+            return told["min_y"], told["height"] // 16
+        return (0, 16) if kind in ("minecraft:the_nether", "minecraft:the_end") else (-64, 24)
 
     def rides(self) -> int | None:
         """The entity this client sits on, as it was last told; None: it is on its feet."""
@@ -1363,7 +1373,7 @@ class Client:
             # vanilla": the dimensions' game times part when one falls behind). Within a dimension it never goes back.
             if info["dimension"] != self.dimension:
                 self.game_time = None
-            self.dimension = info["dimension"]
+            self.dimension, self.dimension_type = info["dimension"], info["dimension_type"]
             self.respawns.append(info)
             # What the level it leaves held: of those it may still be told that they are gone (a server that moves
             # it to another dimension says so behind this packet - ChunkMap.removeEntity, in ServerPlayer.teleport),
@@ -2021,7 +2031,7 @@ class Client:
                 key, entries, values = read_once(_read_registry, r)
                 assert key not in cfg["registries"], f"{key} sent twice"
                 cfg["registries"][key], cfg["values"][key] = entries, values
-                self.registries[key] = entries
+                self.registries[key], self.registry_values[key] = entries, values
             elif got == "update_tags":
                 cfg["tags"] = self.tags = read_once(read_tags, r)
             elif got == "finish_configuration":

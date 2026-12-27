@@ -163,8 +163,7 @@ NOINLINE u16 shape_by_rule(Level& level, u16 of, i32 x, i32 y, i32 z, u32 direct
     // SimpleWaterloggedBlock: "if (state.getValue(WATERLOGGED)) ticks.scheduleTick(pos, Fluids.WATER, ...)", which every class
     // that can be under water has in this method.
     const auto water = [&] {
-        if (prop::has(state, ft::Prop::kWaterlogged) && prop::flag(state, ft::Prop::kWaterlogged))
-            level.schedule_tick(x, y, z, world::fluid::kWater, true);
+        if (prop::flag(state, ft::Prop::kWaterlogged)) level.schedule_tick(x, y, z, world::fluid::kWater, true);
     };
     // Gone with what is in that direction, where it cannot stay without; else its water looks again.
     const auto held_from = [&](u32 from) -> u16 {

@@ -107,11 +107,21 @@ void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std
         case ElementType::kLegacySingle:
             template_jigsaws(e->a, at, rotation, out);
             shuffle(out, 0, random);
-            // "blocks.sort(HIGHEST_SELECTION_PRIORITY_FIRST)". (They are of one priority as a rule, and mostly few: one template
-            // of a pack has two and a half thousand.)
-            if (std::ranges::any_of(out,
-                                    [&](const TemplateJigsaw& j) { return j.selection_priority != out[0].selection_priority; }))
+            // "blocks.sort(HIGHEST_SELECTION_PRIORITY_FIRST)": by insertion, for they are few and mostly in order (measured: a
+            // sort that takes memory made the starts of 256 chunks a tenth dearer) - but one template of a pack has two and a
+            // half thousand.
+            if (out.size() > 64) {
                 std::ranges::stable_sort(out, std::ranges::greater(), &TemplateJigsaw::selection_priority);
+                return;
+            }
+            for (usize i = 1; i < out.size(); ++i) {
+                if (out[i - 1].selection_priority >= out[i].selection_priority) continue;
+                const TemplateJigsaw one = out[i];
+                usize at_place = i;
+                for (; at_place > 0 && out[at_place - 1].selection_priority < one.selection_priority; --at_place)
+                    out[at_place] = out[at_place - 1];
+                out[at_place] = one;
+            }
             return;
         case ElementType::kFeature:
             // One that looks down, at the feature's place: what looks up at it from below takes it.

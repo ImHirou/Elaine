@@ -447,7 +447,13 @@ TEST_F(PackNumbers, BoxesWithNoFaceInCommonAreFoundByTheTreeAlone) {
         for (i32 i = 0; i < 500; ++i) {
             worldgen::ClimateTarget at{};
             for (u32 p = 0; p < 6; ++p) at.v[p] = between(-21000, 21000);
-            const i32 found = worldgen::climate_search(of, at, worldgen::kNoLeaf);
+            i32 found = worldgen::climate_search(of, at, worldgen::kNoLeaf);
+            EXPECT_EQ(found, worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root)) << i;
+            // (And of a climate so far out that its way to a box is no number any more, whatever was found before.)
+            static constexpr i64 kFar[] = {1'300'000'000, -3'100'000'000, 1'000'000'000'000, INT64_MAX, INT64_MIN};
+            at.v[i % 6] = kFar[i % 5];
+            const i32 last = found;
+            found = worldgen::climate_search(of, at, last);
             EXPECT_EQ(found, worldgen::climate_search_tree(at, worldgen::kNoLeaf, of.preset.climate_root)) << i;
         }
     }

@@ -178,7 +178,8 @@ out of it (`Room`: what vanilla's `VoxelShape` is for boxes of whole blocks), an
 terrain. The pools a structure gives other names (`pool_aliases`: trial chambers) are resolved once a start, by a source of the seed
 and the start's place (`Placer::resolve_aliases`). **A mob of a template** is its tag there, moved and turned with the template, and what
 its `finalizeSpawn` makes of it is put over that (`add_spawned`: Mob's own bonus unless the template saved the mob with it); a
-kind that is not written is counted, and goes in as its template has it. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
+kind that is not written is counted, and goes in as its template has it - out of a pack's template with a word for the game in its
+tag (`kYetToSpawn`): the game finalizes that mob when it makes it (`make_generated_entity`), and the word is gone. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
 block that takes water its own way - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
 a structure that asks for it in `make_base` (`collect_beard`: pieces and junctions in the order the chunk refers to the starts).
 **A structure built by code** keeps vanilla's statics as its start's state (a stronghold's weights: `Building`), its rooms as

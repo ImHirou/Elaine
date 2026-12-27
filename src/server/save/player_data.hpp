@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (21)
+//     u8      version (22)
 //     u8      the dimension it is in, by its number in a file (dimension_in_file)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying, 4 gliding                - the last not before version 14
 //     u8      the game mode (GameType's id)                              - not in version 1
@@ -68,6 +68,8 @@
 //     VarInt e, then e x (VarInt n + n bytes)   its post effects (post_effects), an identifier each   - not before version 20
 //     u8      its icon on a locator bar (LivingEntity's locator_bar_icon): 1 a style, 2 a colour;    - not before version 21
 //             then of the first VarInt n + its n bytes, of the second an i32
+//     u8      1: where it died last (Player.lastDeathLocation), u8 the dimension by its number, i32 x3  - not before version 22
+//             the block; 0: it never did
 //   (No server was released that wrote version 18 without those places: such a file is refused, as any that ends too soon.)
 //
 // Big-endian, like everything else that is kept (server/save/persist.cpp). Ids are this data version's
@@ -173,6 +175,11 @@ struct PlayerData {
     std::vector<std::string> post_effects;
     // LivingEntity's `locator_bar_icon`: none where the file says nothing of it (of a version before 21).
     entity::WaypointIcon icon;
+    // Player.lastDeathLocation. It never died, where the file says nothing of it (of a version before 22), or names a dimension
+    // that the world knows nothing of.
+    bool died = false;
+    u8 death_dimension = 0;
+    proto::BlockPos death_at{};
     // (Not in the file.) It is not where the file has it, but in another dimension, and so is what it came on: whose clock is so
     // far ahead of the one that wrote the file (Game::begin_at_spawn).
     bool moved = false;
@@ -180,7 +187,7 @@ struct PlayerData {
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 21;
+inline constexpr u8 kPlayerVersion = 22;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;

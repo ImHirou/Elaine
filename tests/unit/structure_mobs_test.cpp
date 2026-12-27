@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/mobs.hpp"
 #include "worldgen/region.hpp"
@@ -659,8 +660,16 @@ TEST(StructureMobs, WhatIsNoMobGoesInAsItIs) {
         ASSERT_GE(held.size(), tag.size());
         EXPECT_TRUE(std::equal(tag.begin(), tag.end(), held.end() - static_cast<std::ptrdiff_t>(tag.size()))) << id;
     }
-    // ...and so does a mob nobody wrote down here, which is said.
-    EXPECT_FALSE(add_spawned(*n.region, et::kBat, Given{}.string("id", "minecraft:bat").done(), {kX, kY, kZ}));
+    // ...and so does a mob nobody wrote down here, but for the word to the game that it has yet to finalize it.
+    ASSERT_TRUE(
+        add_spawned(*n.region, et::kZombie, Given{}.string("id", "minecraft:zombie").byte("IsBaby", 0).done(), {kX, kY, kZ}));
+    std::string said;
+    nbt::print_snbt(n.last(), said);
+    EXPECT_EQ(said, "{IsBaby:0b,finalize_spawn:1b,id:\"minecraft:zombie\"}");  // (printed by name)
+    // Nothing of that has drawn. One whose class adds nothing to Mob's own is done here.
+    ASSERT_TRUE(add_spawned(*n.region, et::kBat, Given{}.string("id", "minecraft:bat").done(), {kX, kY, kZ}));
+    expect_mob(n.last(), draw_mob(source), 16.0);
+    EXPECT_FALSE(n.last().get(kYetToSpawn));
     EXPECT_EQ(n.region->random().next_long(), source.next_long());
 }
 

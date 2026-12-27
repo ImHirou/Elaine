@@ -116,11 +116,11 @@ void Game::world_begins_here() {
     save_time();
 }
 
-// LevelData.RespawnData.pos: the world's spawn - and of a world that has none (a flat one, a void) a block over the floor its
-// generator makes, in the middle of the first chunk.
+// LevelData.RespawnData.pos: the world's spawn - and of a world that has none (a flat one, a void) a block over the floor that
+// the overworld's generator makes, in the middle of the first chunk.
 BlockPos Game::world_begins() const {
     if (world_spawn_.has) return {world_spawn_.pos[0], world_spawn_.pos[1], world_spawn_.pos[2]};
-    return {8, generator_.spawn_height(), 8};
+    return {8, dimension_ == kOverworldDimension ? generator_.spawn_height() : info_.spawn_height(), 8};
 }
 
 // PlayerSpawnFinder.noCollisionNoLiquid: is there room for a player who stands in this block's middle - among the blocks, a
@@ -1461,6 +1461,8 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         p.warnings = saved->warnings;          // ...and warden_spawn_tracker
         p.post_effects = saved->post_effects;  // ...post_effects
         p.has_raid_omen_at = saved->has_raid_omen_at, p.raid_omen_at = saved->raid_omen_at;  // raid_omen_position
+        p.has_death_pos = saved->died, p.death_dimension = saved->death_dimension,
+        p.death_pos = saved->death_at;  // LastDeathLocation
         // ...entered_nether_pos and last_explosion_impact_pos (what blew up is in no file: null), and LivingEntity's impulse
         p.deeds.left_for_nether = saved->left_for_nether, p.deeds.thrown_at = saved->thrown_at;
         p.impulse = saved->impulse.set, p.impulse_grace = saved->impulse_grace;
@@ -1565,6 +1567,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat =
         info_.is_flat();  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
+    login.has_death = p.has_death_pos;
+    login.death_dimension = kDimensions[p.death_dimension].name;
+    login.death_pos = p.death_pos;
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.authenticates();
     login.enforces_secure_chat = enforces_secure_profile();
@@ -2113,6 +2118,7 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.warnings = p.warnings;
     d.post_effects = p.post_effects;
     d.has_raid_omen_at = p.has_raid_omen_at, d.raid_omen_at = p.raid_omen_at;
+    d.died = p.has_death_pos, d.death_dimension = p.death_dimension, d.death_at = p.death_pos;
     d.left_for_nether = p.deeds.left_for_nether, d.thrown_at = p.deeds.thrown_at;
     if (p.impulse) d.impulse.put(p.impulse_x, p.impulse_y, p.impulse_z);
     d.impulse_grace = p.impulse_grace;

@@ -34,6 +34,10 @@ bool uniform_in_y(u32 node);
 // first's and is given the outcome, `b` has the second's. (As a volume is computed.)
 void apply(const proto::gen::worldgen::Node& n, float* out, const float* b, u32 count);
 
+// How many steps down find_top_surface looks at a place, at the most. A pack's upper bound may be anything: from the end of an
+// int down it is two thousand million, for which vanilla's server stands still.
+inline constexpr i64 kMostProbes = 1 << 16;
+
 // Buffers for the volumes a sampler works in, handed out and given back in the order of a stack
 // (SamplerContext.acquireBuffer, closed when the sampler that asked is done): one after the
 // other in blocks that are kept, so that nothing is allocated once a thread has made its first chunk.

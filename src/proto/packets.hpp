@@ -245,13 +245,16 @@ struct Login {
     i8 previous_game_mode;  // -1 = none; 26.x: optional VarInt, encoded as value + 1
     bool is_debug;
     bool is_flat;
+    bool has_death = false;  // lastDeathLocation
+    std::string_view death_dimension;
+    BlockPos death_pos{};
     u32 portal_cooldown;
     u32 sea_level;
     bool online_mode;  // 26.x: new, sits before enforces_secure_chat
     bool enforces_secure_chat;
 
     usize bound() const {
-        usize n = 64 + str_bound(dimension);
+        usize n = 72 + str_bound(dimension) + str_bound(death_dimension);
         for (auto d : dimensions) n += str_bound(d);
         return n;
     }
@@ -273,7 +276,8 @@ struct Login {
         p = put_varint(p, static_cast<u32>(previous_game_mode + 1));
         p = put_bool(p, is_debug);
         p = put_bool(p, is_flat);
-        p = put_bool(p, false);  // no last death location
+        p = put_bool(p, has_death);
+        if (has_death) p = put_be64(put_str(p, death_dimension), pack_block_pos(death_pos.x, death_pos.y, death_pos.z));
         p = put_varint(p, portal_cooldown);
         p = put_varint(p, sea_level);
         p = put_bool(p, online_mode);
