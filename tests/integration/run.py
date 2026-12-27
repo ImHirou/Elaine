@@ -43805,9 +43805,10 @@ def a_young_zombie_steers_its_chicken(srv: Server):
     assert hit > 30, hit
     run_command(a, f"kill {RIDER}")
     assert _until(a, lambda: chicken.passengers == [], 30) is not None
+    run_command(a, "attribute @e[type=chicken,limit=1] movement_speed base set 0")  # (or it strolls out of what it is tempted from)
     # (It was tempted for the few ticks before its goals were put off, and is not again for a hundred that it is asked in: TemptGoal.stop,
     # "calmDown = reducedTickDelay(100)", which canUse counts down - and a goal that is off is not asked.)
-    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 300) is not None, _running(a, chicken)
+    assert _until(a, lambda: "TemptGoal" in _running(a, chicken), 300) is not None, (_running(a, chicken), chicken.pos, a.health, hit)
 
 
 @test()
