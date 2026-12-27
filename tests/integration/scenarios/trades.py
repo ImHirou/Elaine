@@ -175,11 +175,11 @@ def trades_a_merchant_whose_map_is_looked_for():
     """What may happen while a place is looked for: the merchant dies, and nothing comes of it; the packs are read again, and it sells what it was
     asked for; another of the same set is asked meanwhile, and each has offers of its own. A set that asks for seventeen maps has sixteen:
     what is behind that is as where there is no such place."""
-    village = {"wants": {"id": "emerald"}, "gives": "map", "given_item_modifier": [
-        {"type": "exploration_map", "destination": "#village", "decoration": "red_x", "zoom": 1, "search_radius": 100},
+    leads = lambda to: {"wants": {"id": "emerald"}, "gives": "map", "given_item_modifier": [                  # noqa: E731
+        {"type": "exploration_map", "destination": to, "decoration": "red_x", "zoom": 1, "search_radius": 100},
         {"type": "filtered", "item_filter": {"predicates": {"minecraft:map_id": {}}}, "on_fail": {"type": "discard"}}]}
-    files = _trades_of({"x:village": village, "cartographer/level_1": {"trades": "x:village", "amount": 2, "allow_duplicates": True, "random_sequence": "x:maps"},
-                        "cartographer/level_2": {"trades": "x:village", "amount": 17, "allow_duplicates": True}})
+    files = _trades_of({"x:village": leads("#village"), "x:shaft": leads("#mineshaft"), "cartographer/level_1": {"trades": "x:village", "amount": 2, "allow_duplicates": True, "random_sequence": "x:maps"},
+                        "cartographer/level_2": {"trades": "x:shaft", "amount": 17, "allow_duplicates": True}})
     with _PacksWorld() as w:
         _ground_pack(w.path, "shop", files)
         srv = w.start(level_type="minecraft:normal", level_seed=20261123)
@@ -258,7 +258,7 @@ def trades_an_axe_makes_what_a_pack_says():
         _ground_pack(w.path, "tools", files)
         a, put, hit, hold = block_start(srv := w.start())
         b = srv.client()
-        told = join(b, "Bob")["values"]["minecraft:block_transformer"]
+        told = join(b, "Bob")["config"]["values"]["minecraft:block_transformer"]
         b.send("player_loaded")
         settle(b)
         collect(a)
@@ -340,8 +340,8 @@ def trades_a_trial_goes_by_a_packs_config():
         put(other, 'trial_spawner{normal_config:"x:one"}')
         w.stop()
         shutil.rmtree(os.path.join(w.path, "datapacks", "trials"))
-        a, put, _, _ = trial_start(w.start())
-        put(at, 'trial_spawner{normal_config:"x:one"}')
+        a = wet_start(w.start())        # (she plays in survival, and the rules are the world's)
+        run_command(a, 'setblock 8 -60 13 trial_spawner{normal_config:"x:one"}')
         step_game(a, 90)
         assert not of_type(a, "kPig")
 

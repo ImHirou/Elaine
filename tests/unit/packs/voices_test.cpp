@@ -42,7 +42,7 @@ struct PackVoices : PackNumbers {
     // As read_once has it: every kind there is.
     void read(const Strings& on) {
         tables.undo(), registries.reset(), made.rows = {}, made.sounds.reset(), made.told = {}, wrong.clear();
-        registries = run(on);
+        registries.reset(), registries = run(on);  // (the last are taken back first, or they stay for the next test)
         const Resources files = laid(on);
         const Numbers numbers;
         const Compilation lines;
