@@ -155,7 +155,7 @@ run::Came Game::Run::command(const KeptLines::Line& line, const cmd::Source& sou
     if (UNLIKELY(line->last.stage != cmd::Stage::kNothing)) {
         came = tested(line, source, forked);
     } else {
-        if (line->quick != KeptLine::Quick::kNo && source.silent && quick(*line, source, came)) return came;
+        if (line->quick != KeptLine::Quick::kNo && source.silent && !traced() && quick(*line, source, came)) return came;
         if (UNLIKELY(line->in_turn) && g.waits_its_turn(*line, source)) return {};
         const Outcome all = g.carry_out(*line, source, forked, wanted, fault);
         came = {all.success, all.result};
@@ -185,6 +185,18 @@ void Game::Run::write(Write& w, bool success, i32 result) {
         case Write::kSays:  // (whatever it returned, a failure too: of that it says nought)
             g.command_success(w.says->source, tr("commands.function.result").arg(w.says->function->id()).arg(result), true);
             break;
+        case Write::kTraces: {  // RESPONSE_TRACE, of "tracker.dispatch(CommandResponseTracker.ElementType.ANY, ...)"
+            const Write::Says& says = *w.says;
+            Text said =
+                tr(says.functions == 1 ? "commands.debug.function.success.single" : "commands.debug.function.success.multiple");
+            said.arg(result);
+            if (says.functions == 1)
+                said.arg(says.function->id());
+            else
+                said.arg(says.functions);
+            g.command_success(says.source, said.arg(w.words), true);
+            break;
+        }
         case Write::kScores: store_scores(w, w.result ? result : success ? 1 : 0); break;
         case Write::kBar: {  // CustomBossEvent.setValue, setMax. (One that is gone by now is in vanilla's hand, and nobody's.)
             CustomBar* const bar = g.custom_bars_.find(w.part->v[0]->text);

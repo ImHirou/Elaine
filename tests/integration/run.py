@@ -164,6 +164,8 @@ class Server:
                 "services-server": "http://127.0.0.1:9",                        # nor what players' chat keys are signed with)
                 "pause-when-empty-seconds": 0}     # (it ticks whoever is on: a scenario may wait with nobody for longer than a minute)
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
+        # (`own_folder`: it runs in the directory of its lists, for what it writes where it stands: debug/, of `/debug` and `/perf`.)
+        self.folder = self.own_lists if args.pop("own_folder", False) else None
         # (`options`: of this server's own, by their paths - @test(options={"dimensions.nether": "false"}).)
         opts.update(args.pop("options", {}))
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
@@ -178,8 +180,8 @@ class Server:
         # would pass, and what was said would go with its log. (It means nothing to a build without them.)
         env = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", **os.environ}
         # stdin is the server's console: a pipe, so that a test can type on it.
-        self.proc = subprocess.Popen([exe] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
-                                     stdin=subprocess.PIPE, env=env)
+        self.proc = subprocess.Popen([os.path.abspath(exe)] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
+                                     stdin=subprocess.PIPE, env=env, cwd=self.folder)
         deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         while True:
             if self.proc.poll() is not None:

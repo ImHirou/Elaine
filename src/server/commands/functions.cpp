@@ -39,14 +39,14 @@ bool Game::Run::functions(const KeptLines::Line& line, u32 stage, const cmd::Sou
     } else {
         const packs::Function* const function = library.function(name.text);
         if (!function) {
-            if (!forked) wrong(source, tr("arguments.function.unknown").arg(name.text), false);
+            if (!forked || UNLIKELY(traced())) wrong(source, tr("arguments.function.unknown").arg(name.text), forked);
             return false;
         }
         called_.push_back(static_cast<u32>(function - library.functions->all.data()));
     }
-    if (!called_by_line_) return true;
+    if (!called_by_line_ || part.stage == Stage::kTrace) return true;
     if (called_.empty()) {
-        if (!forked) wrong(source, tr("commands.function.scheduled.no_functions").arg(name.text), false);
+        if (!forked || UNLIKELY(traced())) wrong(source, tr("commands.function.scheduled.no_functions").arg(name.text), forked);
         return false;
     }
     if (part.v[1]) {
@@ -130,12 +130,12 @@ KeptLines::Body Game::Run::function(u32 i, const cmd::Source& source, bool forke
     }
     KeptLines::Body body = at != ~0u ? lines.function(at, arguments_, why, thrown) : KeptLines::Body();
     if (UNLIKELY(!thrown.empty())) return broke(thrown), KeptLines::Body();
-    if (UNLIKELY(!body) && !forked)
+    if (UNLIKELY(!body) && (!forked || traced()))
         wrong(source,
               tr(called_by_line_ ? "commands.function.instantiationFailure" : "commands.execute.function.instantiationFailure")
                   .arg(id)
                   .arg(why),
-              false);
+              forked);
     return body;
 }
 

@@ -408,7 +408,7 @@ Outcome Game::carry_out(const KeptLine& line, const cmd::Source& source, bool fo
     // (For a loop behind a reload a game may have other packs than the one that has the run: what the line names is not there
     // then.)
     const auto other_packs = [&] { return no("The data packs are others there by now: this is no command"); };
-    const LineThere at{line.name, &source, forked, wanted};
+    const LineThere at{line.name, &source, forked, wanted, run_->traced()};
     DeedThere deed;
     deed.at = at;
     std::vector<cmd::NamedList> named;
@@ -491,6 +491,7 @@ cmd::Invocation Game::invocation(const KeptLine& line, const std::vector<LineSel
     cmd::Invocation in{*this, *deed.at.source, line.user, line.name.words, line.steps, false, deed.at.forked, deed.at.wanted, {}};
     if (deed.named && deed.named->size() == selectors.size())
         for (usize i = 0; i < selectors.size(); ++i) in.lists.push_back({selectors[i].sel, &(*deed.named)[i]});
+    in.traced = deed.at.traced;
     in.part = deed.part;
     in.stacks = deed.stacks;
     return in;

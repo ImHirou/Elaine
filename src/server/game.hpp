@@ -115,6 +115,7 @@ struct Bases;
 }  // namespace pickup
 struct KeptLine;  // (server/commands/kept_lines.hpp)
 struct LineSelector;
+struct ProfilingState;  // server/commands/perf.hpp
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -259,6 +260,7 @@ class Game {
     std::unique_ptr<Run> run_;
     struct DataAccess;  // what an entity, a block, a storage has, as one tag (server/commands/data_access.hpp)
     struct Packs;       // the data packs, what runs by itself of them, /datapack, /reload, /schedule (server/packs/packs.hpp)
+    struct Profiling;   // `/perf`, `/debug start`, and what the loop is timed by for them (server/commands/perf.hpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -4189,6 +4191,11 @@ class Game {
     void say_too_late();  // ...and what comes when that has been: a line is not done, and an answer is said
     void not_done(const cmd::Source& source, std::string_view line);
     std::shared_ptr<void> assorted_;  // Assorted::Waits; null: no line waits for chunks or a profile
+    // Null: nothing is recorded, or nothing that this game has a part in. (By a shared_ptr, which wants to know what it is where
+    // one is made, and nowhere else.)
+    std::shared_ptr<ProfilingState> profiling_;
+    u32 profiling_word_ = 0;  // Recorder::word, as it was last looked at
+    u32 profiling_out_ = 0;   // archives that a worker is writing
     // ---- who runs a line, and who is told (cmd::Source)
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;

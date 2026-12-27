@@ -14,6 +14,8 @@ What can be read off the jar and the generator is read, not kept by hand:
                   is not stops the script
   enchantments    every enchantment of the jar has a row below (Enchanting is done, so it has no page): a new one, or
                   one that is not done, stops the script
+  commands        every command that a dedicated server has is registered (Commands is done, so it has no page): one that is
+                  not stops the script, but for those of roadmap.NOT_A_SERVERS
   mobs            every entity type that is a Mob is ported whole (Mobs is done, so it has no page), but for what
                   MOBS_MAY_LACK names: one that is not stops the script
 (A block entity is done with its block: Blocks is, and stops the script for one that cannot be placed.)
@@ -299,13 +301,11 @@ DONE_AREAS = [
     "Redstone", "Physics", "Items", "Recipes", "Enchanting", "Mobs", "Villagers & trading", "Vehicles", "Combat",
     "Health & hunger", "Experience", "Effects & attributes", "Game modes", "Day, night & weather", "Chat",
     "Advancements & statistics", "Scoreboards & teams", "Whitelist & bans", "World border", "Movement checks", "Secure chat",
-    "RCON", "Proxy support", "Server options",
+    "RCON", "Proxy support", "Server options", "Commands",
 ]
-# (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
-# areas() makes). How far each is, is never written by hand.
-IN_PROGRESS = [
-    ("Commands", "commands"),
-]
+# (title, what counts it): the id of an area page (AREAS, or one of the pages areas() makes). How far each is, is never
+# written by hand.
+IN_PROGRESS = []
 NEXT = []
 LATER = [
     "Data packs", "500 players in online mode", "Plugins (WASM)",
@@ -319,8 +319,10 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-27", "Commands", "Every command of a vanilla server is here. The last of them: /test, which runs a data pack's tests; /debug function, "
+     "which writes down what a function did, line by line; and /perf, which says in ten seconds what a slow server is slow at.", ""),
     ("2026-12-26", "Commands", "Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, "
-     "/title, /particle and some thirty more - and all of its game rules.", "commands.html"),
+     "/title, /particle and some thirty more - and all of its game rules.", ""),
     ("2026-12-26", "Data packs", "Put a folder or a .zip into the world's datapacks/ and /reload: its functions run - on load, with every "
      "tick, or later with /schedule -, its loot tables take the place of the game's, and its structures can be placed.", ""),
     ("2026-12-26", "Movement checks", "Who walks through a wall is put back, and who hangs in the air is put out - unless allow-flight in "
@@ -349,7 +351,7 @@ RECENT = [
      "told why, and until when - and a player who has never been here can be named too.", ""),
     ("2026-12-23", "Items", "Every item does what it does in vanilla: the knowledge book was the last.", ""),
     ("2026-12-23", "Commands", "/item is here: put stacks into any slot of a player, a mob, a chest or a minecart, copy them "
-     "from one to another, and change what lies there with a loot modifier.", "commands.html"),
+     "from one to another, and change what lies there with a loot modifier.", ""),
     ("2026-12-23", "Villagers & trading", "Villagers live: they take up a trade where a workplace is free, work, meet "
      "at the bell, sleep in their beds - a click throws one out -, farm, have children and play. They fear zombies, "
      "call iron golems, and hide when a bell rings.", ""),
@@ -398,7 +400,7 @@ RECENT = [
      "a bed.", ""),
     ("2026-12-23", "Commands", "/locate poi finds the nearest bed, bell, lodestone or any other point of interest. And "
      "/gamerule has the rules mobs go by - mob_griefing, universal_anger, mob_drops, max_entity_cramming and more -, "
-     "which the world keeps.", "commands.html"),
+     "which the world keeps.", ""),
     ("2026-12-23", "Blocks", "What a creeper, a bed or a respawn anchor blows up loses some of its drops, as in "
      "vanilla.", ""),
     ("2026-12-22", "The End", "The ender dragon: it circles its island, spits, lands to breathe at you, is healed by its crystals, "
@@ -454,7 +456,7 @@ RECENT = [
      "fires and sends endermen away. Glass bottles take water from a lake and the dragon's breath, and a bottle of water makes "
      "mud out of dirt.", ""),
     ("2026-12-22", "Commands", "/bossbar: bars at the top of the screen, with a name, a colour, notches and how full they are - "
-     "for whom you say, in whichever dimension they are, and there again after a restart.", "commands.html"),
+     "for whom you say, in whichever dimension they are, and there again after a restart.", ""),
     ("2026-12-22", "Mobs", "Structures have who lives in them: villagers, cats, animals and an iron golem in a village - and a "
      "camel in a desert's -, vindicators and evokers in a mansion, shulkers in an end city, piglins and hoglins in a bastion, a "
      "witch and her cat in a hut, drowned in a ruin. Villagers, witches, evokers and piglins only stand there yet. And now and "
@@ -542,16 +544,16 @@ RECENT = [
      "carried.", ""),
     ("2026-12-20", "Commands", "Commands reach into every dimension: /give, /effect, /kill, /msg and the rest find "
      "players and entities in the nether and the end from anywhere, and /execute in <dimension> run works for every "
-     "command.", "commands.html"),
+     "command.", ""),
     ("2026-12-20", "Blocks", "Portals work: light a frame of obsidian and walk through to the nether - a portal is found or "
      "built on the other side - fill an end portal's frame with eyes to reach the end and come home by the credits, and "
      "end gateways send what enters them to their exit. Mobs and items go through too.", ""),
     ("2026-12-20", "Commands", "/execute in <dimension> run tp: players can be sent to the nether and the end and back - "
-     "each dimension ticks on a thread of its own - and who dies there comes back in the overworld.", "commands.html"),
+     "each dimension ticks on a thread of its own - and who dies there comes back in the overworld.", ""),
     ("2026-12-19", "Mobs", "The first mobs that think with a Brain: armadillos roll up when scared, follow spider eyes and "
      "shed scutes; zoglins attack whatever lives.", ""),
     ("2026-12-17", "Commands", "/version, /swing, /rotate, /spectate, /transfer and /setidletimeout - and players who do "
-     "nothing for player-idle-timeout minutes are thrown out.", "commands.html"),
+     "nothing for player-idle-timeout minutes are thrown out.", ""),
     ("2026-12-14", "Mobs", "Wither skeletons and the parched: a sword that withers, arrows that burn and that weaken.",
      ""),
     ("2026-12-14", "Mobs", "Strays and boggeds: arrows that slow and that poison, shears for a bogged's mushrooms - and a "
@@ -580,21 +582,17 @@ RECENT = [
     ("2026-12-12", "Day, night & weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
      ""),
 ]
-# The site's lists, each a page of its own (commands.html); every other count is an area page, area.html?a=<id>.
-LISTS = ("commands",)
-
-
 def page(key: str) -> str:
-    return f"{key}.html" if key in LISTS else f"area.html?a={key}"
+    return f"area.html?a={key}"
 
 
 def roadmap(counts: dict[str, tuple[int, int, int]]) -> dict:
     """The roadmap's lists, checked, with how far each area in progress is: counts holds (done, in part, of) of every
-    list and area page. Returns {"done": [title], "progress": [(title, page, done, part, of)], "next": [(title, note)],
+    area page. Returns {"done": [title], "progress": [(title, page, done, part, of)], "next": [(title, note)],
     "later": [(title, note)], "recent": [(date, area, what, page)]}."""
     unknown = sorted(key for _, key in IN_PROGRESS if key not in counts)
     if unknown:
-        die(f"site_areas.IN_PROGRESS counts by what is no list of the site and no area page: {unknown}")
+        die(f"site_areas.IN_PROGRESS counts by what is no area page: {unknown}")
     unlisted = sorted(set(counts) - {key for _, key in IN_PROGRESS})
     if unlisted:
         die(f"pages of the site that site_areas.IN_PROGRESS does not list: {unlisted} - an area with a page is in "

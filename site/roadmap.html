@@ -34,16 +34,9 @@
         <p class="lead">Minecraft 26.3. The goal: 500 players on one machine, and a client that cannot tell it from
             vanilla. A link leads to what is done in an area and what is not yet.</p>
         <!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
-        <div class="card c2 wide">
-            <h3>In progress <small>1</small></h3>
-            <p class="legend bars"><span class="on">done</span><span class="part">in part</span><span class="off">not yet</span></p>
-            <ul class="progress">
-                <li><a href="commands.html">Commands</a><span class="bar"><i style="width:96.5%"></i></span><span class="n">83/86</span></li>
-            </ul>
-        </div>
         <div class="grid">
             <div class="card c1">
-                <h3>Done <small>31</small></h3>
+                <h3>Done <small>32</small></h3>
                 <p>What vanilla has was compared with a vanilla server before it was called done - but RCON: that, and proxies, only our own tests have spoken to yet.</p>
                 <ul>
                     <li>Protocol 26.3</li>
@@ -77,6 +70,7 @@
                     <li>RCON</li>
                     <li>Proxy support</li>
                     <li>Server options</li>
+                    <li>Commands</li>
                 </ul>
             </div>
             <div class="card c3">
@@ -90,12 +84,12 @@
         </div>
         <h2>Recently done</h2>
         <ul class="recent">
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span><a href="commands.html">Commands</a></span><span>Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, /title, /particle and some thirty more - and all of its game rules.</span></li>
+            <li><time datetime="2026-12-27">27 Dec 2026</time><span>Commands</span><span>Every command of a vanilla server is here. The last of them: /test, which runs a data pack's tests; /debug function, which writes down what a function did, line by line; and /perf, which says in ten seconds what a slow server is slow at.</span></li>
+            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Commands</span><span>Vanilla's commands are here but for three: /execute, /function and /return, /data, /loot, /clone, /place, /title, /particle and some thirty more - and all of its game rules.</span></li>
             <li><time datetime="2026-12-26">26 Dec 2026</time><span>Data packs</span><span>Put a folder or a .zip into the world's datapacks/ and /reload: its functions run - on load, with every tick, or later with /schedule -, its loot tables take the place of the game's, and its structures can be placed.</span></li>
             <li><time datetime="2026-12-26">26 Dec 2026</time><span>Movement checks</span><span>Who walks through a wall is put back, and who hangs in the air is put out - unless allow-flight in server.properties lets them.</span></li>
             <li><time datetime="2026-12-26">26 Dec 2026</time><span>Secure chat</span><span>Chat is signed in online mode: clients check who said what. Where enforce-secure-profile is on, who has no chat key cannot speak, as on a vanilla server.</span></li>
             <li><time datetime="2026-12-26">26 Dec 2026</time><span>Proxy support</span><span>The server runs behind Velocity, BungeeCord and HAProxy: skins, UUIDs and addresses come through.</span></li>
-            <li><time datetime="2026-12-26">26 Dec 2026</time><span>Server options</span><span>elaine.json: leave out what a server does not need - the nether, the end, statistics, advancements, hunger, mobs' minds and more - and pay nothing for it. And a server that nobody is on sleeps.</span></li>
         </ul>
         <!-- End of what roadmap.py writes. -->
         <h2>Non-goals</h2>

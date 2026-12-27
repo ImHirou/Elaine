@@ -153,7 +153,7 @@ src/server/   one namespace (`server`) in twelve directories and what is left be
               mobs/ (mobs.cpp, goals*, behaviors*, brains.cpp, mob_*.cpp, own/ and class_hooks.* - "The families of mobs", below -, ageable.cpp,
               equipment.*, pickup.*, item_use.cpp, tame.cpp, merchants.*, villages.cpp, raids.*, reinforcements.cpp, interact.cpp, spawning.*,
               spawn_rules.cpp, custom_spawners.*, spawner_*.cpp, structure_mobs.cpp), records/ (what is kept of what players did - "The records", below); beside them what a game and the server are made of (game.*, players.cpp, chunks.cpp,
-              chat.*, chat_session.*, floor.*, waypoints.*, locator.*, structures.*, templates.*, options.*, remote_console.*, profiles.*, boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
+              chat.*, chat_session.*, floor.*, waypoints.*, locator.*, structures.*, templates.*, options.*, remote_console.*, profiles.*, profile.* (what `/perf` records and writes), boss_bars.*, custom_bars.*, riding.cpp (on, off, sit, steer: docs/conventions/riding.md), portals.cpp, game_events.* (what is told to who listens, and who that is) and vibrations.cpp (what a sensor and a shrieker hear, and how it gets to them) - docs/conventions/game-events.md, the clocks and the weather, hub.*, mail.*, travel.*, access.* and names.* (who may come in, and whose a name is), settings and the small headers).
               A new file goes into the directory of its kind, and into the list of CMakeLists.txt (one of mobs/, records/, commands/ and packs/ is found without). No directory here is named as
               one of src/ is (items/, not item/): an include in quotes is looked for beside the file first.
               prelogin.* (handshake/status/login/config), session_auth.* (Mojang auth; the request itself: session_http.hpp, session_auth_curl.cpp / _winhttp.cpp), forwarding.* (the server behind a proxy: what Velocity, BungeeCord, BungeeGuard and HAProxy say of a
@@ -337,7 +337,8 @@ src/server/commands/  **The commands** (docs/conventions/commands.md): command.*
               land.* (what the commands of the land share), clone.cpp, fillbiome.cpp, forceload.cpp, place.cpp, saving.cpp; shown.hpp,
               title.cpp, posteffect.cpp, dialog.cpp, particle.cpp (what a command puts on a client's screen); assorted.*, tag.cpp,
               enchant.cpp, random.cpp, spreadplayers.cpp, spread.hpp (the spread by itself), fetchprofile.cpp, stopwatch.cpp, stopwatches.*;
-              lists.hpp (ComponentUtils.formatList); datapack.cpp (`/datapack`, `/reload`), schedule.cpp
+              debug.cpp and trace_file.hpp (`/debug function`: who follows a run, and the file), perf.* (`/perf`, `/debug start`: what a game's
+              loop is timed by); lists.hpp (ComponentUtils.formatList); datapack.cpp (`/datapack`, `/reload`), schedule.cpp
 src/server/packs/  **The data packs** (docs/conventions/data-packs.md, which has a table of these files too): repository.* (which packs there are and which
               are on), metadata.* (`pack.mcmeta`), files.* (the files of a pack: a folder, an archive, the program's own), own.* (the pack `vanilla`),
               resources.* (all of them laid over one another), kinds.* (the folders vanilla reads, when, and whether this server does), pattern.*
@@ -518,8 +519,7 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               beside it); roadmap.html's lists and README.md's Roadmap are written by tools/mcgen/roadmap.py from
               the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              commands.html is a list drawn by app.js from data.js, which tools/mcgen/roadmap.py generates (every
-              vanilla command, done or not) and checks.sh holds to it; area.html is the
+              area.html is the
               page of an area in progress (area.html?a=<id>), drawn by area.js from areas.js, which roadmap.py
               writes from tools/mcgen/site_areas.py, where it is written by hand from docs/status.md (none has one now)
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
