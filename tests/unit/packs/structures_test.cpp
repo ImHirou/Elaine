@@ -236,7 +236,8 @@ struct PackStructures : PackNumbers {
         put("p", all);
         tables.undo(), registries.reset(), made.rows = {}, made.spawns.reset(), wrong.clear();
         registries = run({"p"});
-        const packs::Resources laid_over = laid({"p"});
+        // (As the server lays them: of the jar's own files those of the kinds that somebody reads.)
+        const packs::Resources laid_over(laid({"p"}).packs(), &packs::lies_there_at_the_start);
         const packs::Numbers numbers;
         packs::Problems problems(laid_over);
         packs::read_structures(packs::Reading{laid_over, numbers, problems, {}}, made);
@@ -567,6 +568,28 @@ TEST_F(PackStructures, WhatNeedsMoreThanThereIsDoesNotStart) {
     const jg::Element& hay = element("x:hay");
     ASSERT_EQ(hay.type, jg::ElementType::kFeature);
     EXPECT_EQ(ft::kFeatures[ft::kPlaced[hay.a].feature].type, ft::FeatureType::kNoOp);
+    for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
+}
+
+// A pack that brings one pool and one structure has all of the jar's read beside them, and those name placed features of the jar,
+// whose files the server does not lay as long as nobody reads that kind.
+TEST_F(PackStructures, TheJarsPoolsAreReadBesideOneOfAPack) {
+    read({"template_pool/p=" + pool_of(single()), "structure/a=" + jigsaw_file()});
+    EXPECT_EQ(wrong, Strings{});
+    u32 features = 0;
+    for (u32 i = 0; i < std::size(jg::jar::kPools); ++i) {
+        const jg::Pool &its = jg::kPools[i], &jar = jg::jar::kPools[i];
+        ASSERT_EQ(its.count, jar.count) << jar.name;
+        for (u32 k = 0; k < jar.count; ++k) {
+            const jg::Element &e = jg::kElements[jg::kPoolElements[its.first + k]],
+                              &of = jg::jar::kElements[jg::jar::kPoolElements[jar.first + k]];
+            ASSERT_EQ(e.type, of.type) << jar.name;
+            if (e.type != jg::ElementType::kFeature) continue;
+            EXPECT_EQ(e.a, of.a) << jar.name;
+            ++features;
+        }
+    }
+    EXPECT_GT(features, 50u);
     for (u32 i = 0; i < std::size(st::jar::kStructures); ++i) EXPECT_TRUE(st::kStructures[i].ported) << st::kStructures[i].name;
 }
 
