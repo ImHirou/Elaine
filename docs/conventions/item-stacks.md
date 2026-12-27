@@ -102,6 +102,8 @@ row costs (`UNLIKELY(has_patch())` is the first thing asked); one with a patch i
 - **A tag that is kept is read in part** (`Out::partial` in `codec.cpp`): lists through `all_of`, what need not be there through `maybe`, so
   that what is wrong or gone takes nothing else with it. **The bytes that a file of ours has are read so too** (`Out::gone` in `components.cpp`):
   lists through `t_list_of_entries`, what need not be there through `t_optional`. A list written by hand loses the whole component for one entry.
+  So a `can_break` or a `can_place_on` whose blocks went with a pack names any block, and an adventurer breaks everything with it: vanilla's does
+  (`tools/vanilla/gone_probe.py`, which starts a world twice, the second time without its pack).
 - **What would throw in vanilla's own encoder is malformed where it is read**: a map collected from a list (`Collectors.toMap`) with a name twice. A
   client that is sent such a stack hashes it by the same Codec with its next click.
 - **A mob's stack says as much as a player's.** What it uses keeps hits off (`Game::apply_item_blocking`), is eaten, leaves what it leaves; only what the
